@@ -525,11 +525,7 @@ export {
   ROUTER_INSTANCE_ID
 } from "./proxy.ts";
 export { safeAgentIdentity, safePrivacyWorkspace } from "./usage.ts";
-export {
-  isLoopbackAddress,
-  routerAuthorizationValid,
-  setRouterAuthTokenForTests
-} from "@simulatorlife/autodev-runtime/router/auth";
+export { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
 export {
   parseConcurrencyConfig,
   PROCESS_FALLBACK_SESSION_KEY

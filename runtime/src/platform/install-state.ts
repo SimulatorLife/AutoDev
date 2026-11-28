@@ -27,7 +27,6 @@ import {
   writeKeychainSecret
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
-export const ROUTER_AUTH_VARIABLE = "CODEX_ROUTER_AUTH_TOKEN";
 /**
 The private Router-to-bridge credentials, one per bridge that authenticates
 the router. Each is loaded by both the router's and that bridge's launcher,
@@ -146,19 +145,6 @@ function appendToken(filePath: string, variable: string, token: string): void {
   chmodSync(filePath, 0o600);
 }
 
-function publishLaunchdToken(token: string, environment: NodeJS.ProcessEnv): void {
-  if (environment.AUTODEV_SKIP_LAUNCHCTL === "1") return;
-  try {
-    execFileSync("launchctl", ["setenv", ROUTER_AUTH_VARIABLE, token], {
-      stdio: "ignore"
-    });
-  } catch {
-    /*
-    launchd may be inaccessible in a sandbox
-    */
-  }
-}
-
 function ensurePrivateToken(
   filePath: string,
   variable: string
@@ -174,20 +160,6 @@ function ensurePrivateToken(
   const generated = randomBytes(32).toString("hex");
   appendToken(filePath, variable, generated);
   return { token: generated, created: true };
-}
-
-export function ensureRouterAuth(
-  filePath: string,
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const result = ensurePrivateToken(filePath, ROUTER_AUTH_VARIABLE);
-  writeErrorLine(
-    result.created
-      ? `created router auth token in ${filePath}`
-      : `ok router auth token already exists in ${filePath}`
-  );
-  publishLaunchdToken(result.token, environment);
-  return result.token;
 }
 
 /**
@@ -326,10 +298,6 @@ export function checkRequiredKeychainSecrets(
 
 function cli(argv: string[]): number {
   const [command, subcommand, target, extra] = argv;
-  if (command === "auth" && subcommand && target === undefined) {
-    ensureRouterAuth(subcommand);
-    return 0;
-  }
   if (command === "keychain") {
     if (subcommand === "set" && target && extra === undefined) {
       if (!isKeychainSecretName(target)) {

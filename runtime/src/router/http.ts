@@ -22,11 +22,7 @@ import {
   createAgentActivityTracker,
   resolveAgentActivityTtlMs
 } from "@simulatorlife/autodev-runtime/agents";
-import {
-  authStatus,
-  isLoopbackAddress,
-  routerAuthorizationValid
-} from "@simulatorlife/autodev-runtime/router/auth";
+import { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
 import {
   ConcurrencyManager,
   getDefaultConcurrencyManager,
@@ -1091,7 +1087,6 @@ function buildRouterStatus(now = Date.now()) {
       exists: existsSync(effectiveStateFile()),
       updatedAt: getDefaultPersistenceManager().getUpdatedAt()
     },
-    authentication: authStatus(),
     routing: routingStatus(),
     limits: limitsStatus(),
     ...ROUTING_POLICY.runtimeState(),
@@ -1698,14 +1693,6 @@ export async function handleRequest(
   const pathname = new URL(request.url ?? "/", `http://${HOST}:${PORT}`)
     .pathname;
   if (await handlePreflightRoutes(pathname, request, response)) return;
-  if (
-    pathname === "/v1/responses" &&
-    request.method === "POST" &&
-    !routerAuthorizationValid(request)
-  ) {
-    sendRouterAuthFailure(response);
-    return;
-  }
   if (pathname === NATIVE_SESSION_EVENTS_PATH && request.method === "POST") {
     await handleNativeSessionObservation(request, response);
     return;

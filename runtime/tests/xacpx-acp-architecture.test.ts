@@ -498,7 +498,6 @@ test("a vendor ACP executor is spawned from where it is installed, with only the
         LANG: "en_US.UTF-8",
         AGY_CLI_PATH: executor,
         CODEX_HOME: process.env.CODEX_HOME!,
-        CODEX_ROUTER_AUTH_TOKEN: "router-secret",
         AUTODEV_CONTROL_API_TOKEN: "control-secret",
         PNPM_HOME: path.join(bin, "pnpm")
       }
@@ -513,7 +512,6 @@ test("a vendor ACP executor is spawned from where it is installed, with only the
     assert.equal(spec.env.USER, "operator");
     assert.equal(spec.env.LANG, "en_US.UTF-8");
     // Runtime tokens and unrelated variables are never handed over.
-    assert.equal(spec.env.CODEX_ROUTER_AUTH_TOKEN, undefined);
     assert.equal(spec.env.AUTODEV_CONTROL_API_TOKEN, undefined);
     assert.equal(spec.env.AGY_CLI_PATH, undefined);
     assert.equal(spec.env.PNPM_HOME, undefined);

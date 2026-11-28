@@ -1258,20 +1258,6 @@ deploys the bridge, reconciles the pinned browser and reloads the proxy; in
 your own Chrome, `opencli daemon stop` then lets the next command start a
 daemon with the patched adapter.
 
-To enable the router authentication boundary during a planned restart, run:
-
-```bash
-bash scripts/install.sh --enable-router-auth --materialize-only
-```
-
-This creates/reuses a private `CODEX_ROUTER_AUTH_TOKEN` in
-`$CODEX_HOME/.env`, exports it to launchd, and synchronizes the configured
-`local_model_router` provider without restarting the current services. Run the
-normal installer later, when no active task depends on the local router, to
-restart the supervisors and enforce the token on live requests. It is
-intentionally an explicit migration flag rather than an implicit install-time
-change so an existing Desktop session is not disconnected unexpectedly.
-
 Every normal install also reconciles the shared MCP gateway service
 (`com.codex.autodev-mcp-gateway`, Supergateway plus the backend pool on
 `127.0.0.1:3312`, one authenticated surface per published role at

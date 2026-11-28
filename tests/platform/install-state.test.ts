@@ -6,59 +6,28 @@ import test from "node:test";
 import {
   checkRequiredKeychainSecrets,
   ensureBridgeRouterAuth,
-  ensureRouterAuth,
   findPlaintextKeychainSecrets,
   migrateEnvSecretsToKeychain
 } from "@simulatorlife/autodev-runtime/platform/install-state";
 
 import { withTempDir } from "../support/test-helpers.ts";
 
-test("router auth creates a private token, preserves existing env content, and is idempotent", () =>
-  withTempDir((directory) => {
-    const path = join(directory, ".env");
-    writeFileSync(path, "OTHER=value\n");
-    const environment = { AUTODEV_SKIP_LAUNCHCTL: "1" };
-    const token = ensureRouterAuth(path, environment);
-    assert.match(token, /^[0-9a-f]{64}$/u);
-    assert.equal(
-      readFileSync(path, "utf8"),
-      `OTHER=value\nCODEX_ROUTER_AUTH_TOKEN=${token}\n`
-    );
-    assert.equal(lstatSync(path).mode & 0o777, 0o600);
-    assert.equal(ensureRouterAuth(path, environment), token);
-    assert.equal(
-      readFileSync(path, "utf8"),
-      `OTHER=value\nCODEX_ROUTER_AUTH_TOKEN=${token}\n`
-    );
-  }));
-
 test("bridge auth tokens are separate, private, and stable across installs", () =>
   withTempDir((directory) => {
     const path = join(directory, ".env");
-    writeFileSync(path, "OTHER=value\nCODEX_ROUTER_AUTH_TOKEN=router-token\n");
+    writeFileSync(path, "OTHER=value\n");
     const tokens = ensureBridgeRouterAuth(path);
     assert.match(tokens.Copilot, /^[0-9a-f]{64}$/u);
     assert.match(tokens.opencli, /^[0-9a-f]{64}$/u);
     assert.notEqual(tokens.Copilot, tokens.opencli);
     const contents =
-      `OTHER=value\nCODEX_ROUTER_AUTH_TOKEN=router-token\n` +
+      `OTHER=value\n` +
       `CODEX_ROUTER_COPILOT_API_KEY=${tokens.Copilot}\n` +
       `CODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
     assert.equal(readFileSync(path, "utf8"), contents);
     assert.equal(lstatSync(path).mode & 0o777, 0o600);
     assert.deepEqual(ensureBridgeRouterAuth(path), tokens);
     assert.equal(readFileSync(path, "utf8"), contents);
-  }));
-
-test("router auth replaces an empty token entry rather than treating it as configured", () =>
-  withTempDir((directory) => {
-    const path = join(directory, ".env");
-    writeFileSync(path, "CODEX_ROUTER_AUTH_TOKEN=\n");
-    const token = ensureRouterAuth(path, { AUTODEV_SKIP_LAUNCHCTL: "1" });
-    assert.match(
-      readFileSync(path, "utf8"),
-      new RegExp(`CODEX_ROUTER_AUTH_TOKEN=${token}`)
-    );
   }));
 
 test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env while preserving other entries", () =>
@@ -68,7 +37,7 @@ test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env whi
       environmentPath,
       [
         "# Keep comments",
-        "CODEX_ROUTER_AUTH_TOKEN=router-secret",
+        "OPENCLI_GEMINI_PROFILE=default",
         "MINIMAX_API_KEY=minimax-plaintext",
         'export CONTEXT7_API_KEY="context7-plaintext"',
         "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-plaintext",
@@ -120,7 +89,7 @@ test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env whi
       readFileSync(environmentPath, "utf8"),
       [
         "# Keep comments",
-        "CODEX_ROUTER_AUTH_TOKEN=router-secret",
+        "OPENCLI_GEMINI_PROFILE=default",
         "OPENCLI_GEMINI_ACCOUNT=me@example.com"
       ].join("\n") + "\n"
     );

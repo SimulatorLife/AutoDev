@@ -95,12 +95,10 @@ function fixture(options: { readonly login?: boolean } = {}): Fixture {
   const ambient = {
     CODEX_HOME: process.env.CODEX_HOME,
     CODEX_BIN: process.env.CODEX_BIN,
-    CODEX_ROUTER_AUTH_TOKEN: process.env.CODEX_ROUTER_AUTH_TOKEN,
     AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN
   };
   process.env.CODEX_HOME = codexHome;
   // Runtime credentials present in the Runtime's own environment.
-  process.env.CODEX_ROUTER_AUTH_TOKEN = "router-secret";
   process.env.AUTODEV_CONTROL_API_TOKEN = "control-secret";
   return {
     root,
@@ -182,7 +180,6 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
     const environment = record.env as Record<string, string>;
     assert.notEqual(environment.CODEX_HOME, f.codexHome);
     assert.equal(record.authLink, path.join(f.codexHome, "auth.json"));
-    assert.equal(environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
     assert.equal(environment.AUTODEV_CONTROL_API_TOKEN, undefined);
     assert.deepEqual(
       Object.keys(environment)

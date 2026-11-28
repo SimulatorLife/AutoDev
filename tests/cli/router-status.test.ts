@@ -11,7 +11,6 @@ const statusPayload = {
   pid: 17,
   routerInstanceId: "test-instance",
   startedAt: "2026-09-30T00:00:00.000Z",
-  authentication: { responseRequests: true, credential: "do-not-expose" },
   routing: {
     enabledOrchestratorProviders: ["openai"],
     disabledOrchestratorProviders: [],
@@ -235,7 +234,6 @@ test("router status JSON exposes only the operational runtime contract", async (
 
   assert.deepEqual(Object.keys(result).sort(), [
     "agents",
-    "authentication",
     "concurrency",
     "inFlightRequests",
     "limits",
@@ -248,7 +246,6 @@ test("router status JSON exposes only the operational runtime contract", async (
     "schema",
     "startedAt"
   ]);
-  assert.deepEqual(result.authentication, { responseRequests: true });
   assert.equal(result.providers.openai.active, 1);
   assert.equal("attempts" in result.providers.openai, false);
   assert.equal("usage" in result, false);
@@ -270,7 +267,6 @@ test("autodev router status uses the same operational JSON contract", async () =
     pid: statusPayload.pid,
     routerInstanceId: statusPayload.routerInstanceId,
     startedAt: statusPayload.startedAt,
-    authentication: { responseRequests: true },
     routing: statusPayload.routing,
     limits: statusPayload.limits,
     providers: {

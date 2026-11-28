@@ -172,7 +172,6 @@ test("the router process exits on SIGTERM with a request still in flight, and pe
     QUOTA_AXI_SNAPSHOT
   };
   delete environment.CODEX_ROUTER_STATE_FILE;
-  delete environment.CODEX_ROUTER_AUTH_TOKEN;
   const child = spawn(process.execPath, [ROUTER_SERVER], {
     env: environment,
     stdio: ["ignore", "ignore", "pipe"]

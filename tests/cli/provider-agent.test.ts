@@ -241,7 +241,6 @@ function playtesterEnvironment(
     OPENLIT_DB_USER: "fixture-user",
     OPENLIT_DB_NAME: "fixture-db",
     OPENAI_API_KEY: "runtime-provider-secret",
-    CODEX_ROUTER_AUTH_TOKEN: "local-router-token",
     AUTODEV_PLAYTEST_WORKSPACE_ID: "owner/game",
     AUTODEV_PLAYTEST_ROLE: "playtester",
     AUTODEV_PLAYTEST_ACTOR_ID: "control-api:actor",
@@ -312,8 +311,7 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
         "AUTODEV_PLAYTEST_CONTROL_API_ROLE=playtester\n" +
         "MINIMAX_API_KEY=minimax-file-secret\n" +
         "CONTEXT7_API_KEY=context7-file-secret\n" +
-        "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-file-secret\n" +
-        "CODEX_ROUTER_AUTH_TOKEN=router-from-file\n"
+        "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-file-secret\n"
     );
     const environment = {
       ...f.env,
@@ -367,11 +365,6 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
     assert.equal(calls[0]?.binary, f.codex);
     assert.equal(calls[0]?.checkOnly, false);
     assert.equal(calls[0]?.env.AUTODEV_CONTROL_API_TOKEN, undefined);
-    assert.equal(
-      calls[0]?.env.CODEX_ROUTER_AUTH_TOKEN,
-      undefined,
-      "roles run on Codex's own account and never receive the Router credential"
-    );
     assert.equal(
       calls[0]?.env.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN,
       undefined
@@ -876,7 +869,6 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
       AUTODEV_CONTROL_API_TOKEN: "runtime-control-secret",
       AUTODEV_OPENLIT_USAGE_TOKEN: "runtime-usage-secret",
       OPENAI_API_KEY: "runtime-provider-secret",
-      CODEX_ROUTER_AUTH_TOKEN: "local-router-token",
       CODEX_PROJECT_ROOT: repositoryRoot,
       AUTODEV_PLAYTEST_ANALYSIS_MODE: "1",
       AUTODEV_PLAYTEST_ANALYST_HOME: isolatedHome,
@@ -989,7 +981,6 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
     assert.equal(call.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR, undefined);
     assert.equal(call.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE, undefined);
     assert.equal(call.env.AUTODEV_CONTROL_API_BASE_URL, undefined);
-    assert.equal(call.env.CODEX_ROUTER_AUTH_TOKEN, undefined);
     assert.equal(
       call.env.CODEX_PROJECT_ROOT,
       join(f.root, "workspace"),
@@ -1085,8 +1076,7 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
       AUTODEV_CONTROL_API_BASE_URL: "http://127.0.0.1:4101",
       AUTODEV_OPENLIT_USAGE_TOKEN: "runtime-usage-secret",
       AUTODEV_GITHUB_TOKEN: "runtime-github-secret",
-      OPENAI_API_KEY: "runtime-provider-secret",
-      CODEX_ROUTER_AUTH_TOKEN: "runtime-router-secret"
+      OPENAI_API_KEY: "runtime-provider-secret"
     };
 
     await runProviderAgent(
@@ -1174,7 +1164,6 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
       call.environment.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN,
       undefined
     );
-    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -1277,7 +1266,6 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
     writeFileSync(
       credentialFile,
       [
-        "CODEX_ROUTER_AUTH_TOKEN=router-secret",
         "AUTODEV_CONTROL_API_TOKEN=general-secret",
         "AUTODEV_PLAYTEST_CONTROL_API_TOKEN=runner-secret",
         "OPENAI_API_KEY=provider-secret",
@@ -1345,7 +1333,6 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
         argument.startsWith("mcp_servers.playwright.args=")
       )
     );
-    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
     assert.equal(call.environment.AUTODEV_CONTROL_API_TOKEN, undefined);
     assert.equal(
       call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN,
@@ -1550,7 +1537,6 @@ test("playtester provider run enables only the exact read-only runner Playtestin
       undefined,
       "the runner token must remain in the protected CODEX_HOME file"
     );
-    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -1748,8 +1734,7 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
       [
         "MINIMAX_API_KEY=minimax-from-file",
         "CONTEXT7_API_KEY=ctx7-from-file",
-        "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-from-file",
-        "CODEX_ROUTER_AUTH_TOKEN=router-from-file"
+        "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-from-file"
       ].join("\n") + "\n",
       { mode: 0o600 }
     );
@@ -1802,7 +1787,7 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
       ]);
       writeFileSync(
         credentialFile,
-        "CODEX_ROUTER_AUTH_TOKEN=router-from-file\n",
+        "# Provider secrets live in the Keychain.\n",
         {
           mode: 0o600
         }

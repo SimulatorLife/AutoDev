@@ -15,39 +15,15 @@ export function isLoopbackAddress(address?: string | null): boolean {
   );
 }
 
-export function resolveRouterAuthToken(
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  return environment.CODEX_ROUTER_AUTH_TOKEN ?? "";
-}
-
-let configuredRouterAuthToken: string = resolveRouterAuthToken();
-
-export function getRouterAuthToken(): string {
-  return configuredRouterAuthToken;
-}
-
-export function setRouterAuthTokenForTests(token?: string | null): void {
-  configuredRouterAuthToken = typeof token === "string" ? token : "";
-}
-
-export function isRouterAuthEnabled(
-  configuredToken: string = getRouterAuthToken()
-): boolean {
-  return Boolean(configuredToken);
-}
-
-export function authStatus(configuredToken: string = getRouterAuthToken()): {
-  responseRequests: boolean;
-} {
-  return { responseRequests: isRouterAuthEnabled(configuredToken) };
-}
-
+/**
+Whether a request carries exactly the bearer credential a Router bridge was
+given. A bridge without a credential admits nothing.
+*/
 export function routerAuthorizationValid(
   request: RequestWithHeaders,
-  configuredToken: string = getRouterAuthToken()
+  configuredToken: string
 ): boolean {
-  if (!configuredToken) return true;
+  if (!configuredToken) return false;
   const raw = request.headers.authorization;
   const value = Array.isArray(raw) ? raw[0] : raw;
   return typeof value === "string" && value === `Bearer ${configuredToken}`;

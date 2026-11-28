@@ -40,7 +40,6 @@ export interface RouterRuntimeStatus {
   pid?: number;
   routerInstanceId?: string;
   startedAt?: string;
-  authentication?: { responseRequests?: boolean };
   routing?: {
     enabledOrchestratorProviders?: string[];
     enabledSubagentProviders?: string[];
@@ -207,17 +206,6 @@ export function parseRouterRuntimeStatus(value: unknown): RouterRuntimeStatus {
   const agents = selectObject(source.agents, AGENT_RUNTIME_KEYS);
   const error = asRecord(source.error);
 
-  if (source.authentication && typeof source.authentication === "object") {
-    const authentication = asRecord(source.authentication);
-    if (
-      authentication &&
-      typeof authentication.responseRequests === "boolean"
-    ) {
-      status.authentication = {
-        responseRequests: authentication.responseRequests
-      };
-    }
-  }
   if (routing) {
     status.routing = routing as NonNullable<RouterRuntimeStatus["routing"]>;
   }

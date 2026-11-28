@@ -5,7 +5,6 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { ensureLocalAdmission } from "@simulatorlife/autodev-runtime/mcp/gateway-admission";
-import { setRouterAuthTokenForTests } from "@simulatorlife/autodev-runtime/router/auth";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
   handleRequest,
@@ -149,7 +148,6 @@ test("catalog loading returns the public models/data envelope", async () => {
 });
 
 test("HTTP endpoint routing keeps health, status, models, control, and response contracts", async () => {
-  const previousAuthToken = process.env.CODEX_ROUTER_AUTH_TOKEN;
   const previousControlToken = process.env.AUTODEV_CONTROL_API_TOKEN;
   const previousControlViewers = process.env.AUTODEV_CONTROL_VIEWERS;
   const previousControlOperators = process.env.AUTODEV_CONTROL_OPERATORS;
@@ -157,7 +155,6 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
     "http-control-test-token-0123456789abcdef";
   process.env.AUTODEV_CONTROL_VIEWERS = "http-viewer";
   process.env.AUTODEV_CONTROL_OPERATORS = "http-operator";
-  setRouterAuthTokenForTests("");
   try {
     const healthResponse = responseRecorder();
     await handleRequest(
@@ -215,7 +212,6 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
       /Fields `role`, `cwd`, and `promptOrTask` are required/
     );
   } finally {
-    setRouterAuthTokenForTests(previousAuthToken ?? "");
     if (previousControlToken === undefined)
       delete process.env.AUTODEV_CONTROL_API_TOKEN;
     else process.env.AUTODEV_CONTROL_API_TOKEN = previousControlToken;

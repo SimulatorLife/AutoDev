@@ -3,7 +3,6 @@ import { createServer, type Server } from "node:http";
 import { type AddressInfo } from "node:net";
 import test from "node:test";
 
-import { setRouterAuthTokenForTests } from "@simulatorlife/autodev-runtime/router/auth";
 import {
   getRouterStatus,
   handle,
@@ -34,12 +33,6 @@ const NON_DELEGATING = "minimax";
 const restoreContract = useNonDelegatingContract(NON_DELEGATING);
 test.after(restoreContract);
 const NON_DELEGATING_ROLES = ["subagent"] as const;
-
-// The launcher publishes CODEX_ROUTER_AUTH_TOKEN into the launchd user
-// domain, so a maintainer's shell normally carries it. Without pinning, the
-// module would arm the auth gate and the request below -- which sends no
-// Authorization header -- would 401 on a correctly configured machine.
-setRouterAuthTokenForTests("");
 
 function listenServer(server: Server): Promise<void> {
   return new Promise<void>((resolve) => {

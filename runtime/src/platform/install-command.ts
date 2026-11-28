@@ -29,7 +29,6 @@ import {
   checkRequiredKeychainSecrets,
   ensureBridgeRouterAuth,
   ensureIngressControlSecret,
-  ensureRouterAuth,
   REQUIRED_INSTALL_KEYCHAIN_SECRETS
 } from "./install-state.ts";
 import { installOpencliBrowser } from "./opencli-browser-install.ts";
@@ -43,7 +42,6 @@ export interface InstallCommandOptions {
 
 interface InstallFlags {
   materializeOnly: boolean;
-  routerAuth: boolean;
   rotateIngressSecret: boolean;
   chatgptTunnel: ChatgptTunnelMode;
   /**
@@ -55,7 +53,6 @@ interface InstallFlags {
 function parseFlags(arguments_: readonly string[]): InstallFlags {
   const flags: InstallFlags = {
     materializeOnly: false,
-    routerAuth: false,
     rotateIngressSecret: false,
     chatgptTunnel: "reconcile"
   };
@@ -65,7 +62,6 @@ function parseFlags(arguments_: readonly string[]): InstallFlags {
         APPROVE_COMMAND_CATALOGUE_FLAG.length + 1
       );
     else if (argument === "--materialize-only") flags.materializeOnly = true;
-    else if (argument === "--enable-router-auth") flags.routerAuth = true;
     else if (argument === "--rotate-ingress-secret")
       flags.rotateIngressSecret = true;
     else if (
@@ -162,7 +158,6 @@ export function runInstallCommand(
     ensureIngressControlSecret(codexHome, {
       rotate: flags.rotateIngressSecret
     });
-    if (flags.routerAuth) ensureRouterAuth(codexEnvironmentFile, environment);
     if (!flags.materializeOnly) {
       const missingSecrets = checkRequiredKeychainSecrets(
         REQUIRED_INSTALL_KEYCHAIN_SECRETS,

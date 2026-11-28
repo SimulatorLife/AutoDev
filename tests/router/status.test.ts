@@ -10,7 +10,6 @@ test("router runtime status selects operational fields and excludes history", ()
     pid: 12,
     routerInstanceId: "router-1",
     startedAt: "2026-09-30T00:00:00.000Z",
-    authentication: { responseRequests: true, credential: "secret" },
     routing: {
       enabledOrchestratorProviders: ["openai"],
       providerGroups: { normal: [["openai"]] },
@@ -46,7 +45,6 @@ test("router runtime status selects operational fields and excludes history", ()
     pid: 12,
     routerInstanceId: "router-1",
     startedAt: "2026-09-30T00:00:00.000Z",
-    authentication: { responseRequests: true },
     routing: {
       enabledOrchestratorProviders: ["openai"],
       providerGroups: { normal: [["openai"]] }

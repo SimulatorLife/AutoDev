@@ -115,8 +115,6 @@ export interface InstallCheckOptions {
 
 const LINE_SPLIT_PATTERN = /\r?\n/u;
 const MD_EXTENSION_PATTERN = /\.md$/u;
-const WHITESPACE_SPLIT_PATTERN = /\s+/u;
-const CODEX_ROUTER_AUTH_TOKEN_PATTERN = /^CODEX_ROUTER_AUTH_TOKEN=([^\n]*)$/mu;
 const USER_CONFIG_FILE = "config.toml";
 const ENV_ASSIGNMENT_PATTERN = /^([A-Z0-9_]+)=([^\n]*)$/u;
 const GENERATED_SECRET_PATTERN = /^[0-9a-f]{64}$/u;
@@ -231,7 +229,7 @@ function staleCheck(
     failures.value = 1;
   }
 }
-function checkAuth(
+function checkSecrets(
   options: { codexHome: string },
   failures: { value: number }
 ): void {
@@ -252,191 +250,6 @@ function checkAuth(
       failures.value = 1;
     }
   }
-  if (!existsSync(environmentFile)) {
-    writeLine(
-      "router auth token not staged (use --enable-router-auth during a planned restart)"
-    );
-    return;
-  }
-  const token =
-    readFileSync(environmentFile, "utf8")
-      .match(CODEX_ROUTER_AUTH_TOKEN_PATTERN)?.[1]
-      ?.trim() ?? "";
-  if (!token) {
-    writeLine(
-      "router auth token not staged (use --enable-router-auth during a planned restart)"
-    );
-    return;
-  }
-  let status: { authentication?: { responseRequests?: boolean } };
-  try {
-    status = JSON.parse(
-      execFileSync(
-        "curl",
-        ["--silent", "--max-time", "5", "http://127.0.0.1:4100/status"],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
-      )
-    ) as { authentication?: { responseRequests?: boolean } };
-  } catch {
-    writeLine("router auth token staged (router status unavailable)");
-    return;
-  }
-  if (!status?.authentication?.responseRequests) {
-    writeLine(
-      "router auth token staged; active router still needs a planned restart"
-    );
-    return;
-  }
-  if (
-    process.env.AUTODEV_SKIP_LAUNCHCTL !== "1" &&
-    commandAvailable("launchctl")
-  ) {
-    let launchd = "";
-    try {
-      launchd = execFileSync(
-        "launchctl",
-        ["getenv", "CODEX_ROUTER_AUTH_TOKEN"],
-        { encoding: "utf8" }
-      ).trim();
-    } catch {
-      /*
-      unavailable
-      */
-    }
-    if (!launchd) {
-      writeLine(
-        "action required: router is enforcing auth but the launchd user environment has no token; Codex Desktop will 401 (restart the router agent, then relaunch Codex)"
-      );
-      failures.value = 1;
-      return;
-    }
-    if (launchd !== token) {
-      writeLine(
-        "action required: router is enforcing auth but the launchd user environment holds a stale token; Codex Desktop will 401 (restart the router agent, then relaunch Codex)"
-      );
-      failures.value = 1;
-      return;
-    }
-    const stalePids = findStaleCodexPids(token);
-    if (stalePids.length > 0) {
-      writeLine(
-        `action required: running Codex process predates the current auth token and will 401 (pid${stalePids.length === 1 ? "" : "s"} ${stalePids.join(" ")}); quit and relaunch Codex`
-      );
-      failures.value = 1;
-      return;
-    }
-  }
-  writeLine("ok router authentication is active");
-}
-
-export interface CodexProcessInspector {
-  readonly listCodexPids: () => readonly string[];
-  readonly readProcessCommandWithEnv: (pid: string) => string | null;
-  readonly readParentPid: (pid: string) => string | null;
-  readonly processExists?: (pid: string) => boolean;
-}
-
-const MAX_ANCESTOR_HOPS = 16;
-
-const defaultCodexProcessInspector: CodexProcessInspector = {
-  listCodexPids: () => {
-    try {
-      return execFileSync("pgrep", ["-x", "codex"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"]
-      })
-        .trim()
-        .split(WHITESPACE_SPLIT_PATTERN)
-        .filter(Boolean);
-    } catch {
-      return [];
-    }
-  },
-  readProcessCommandWithEnv: (pid: string) => {
-    try {
-      return execFileSync("ps", ["eww", "-o", "command=", pid], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"]
-      });
-    } catch {
-      return null;
-    }
-  },
-  readParentPid: (pid: string) => {
-    try {
-      return (
-        execFileSync("ps", ["-o", "ppid=", "-p", pid], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"]
-        }).trim() || null
-      );
-    } catch {
-      return null;
-    }
-  },
-  processExists: (pid: string) => {
-    const numeric = Number.parseInt(pid);
-    if (!Number.isInteger(numeric) || numeric <= 0) return false;
-    try {
-      process.kill(numeric, 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
-  }
-};
-
-function hasAuthenticatedAncestor(
-  pid: string,
-  authenticatedPids: ReadonlySet<string>,
-  inspector: CodexProcessInspector
-): boolean {
-  let current = pid;
-  for (let hop = 0; hop < MAX_ANCESTOR_HOPS; hop++) {
-    const parent = inspector.readParentPid(current);
-    if (!parent || parent === "0" || parent === "1" || parent === current) {
-      return false;
-    }
-    if (authenticatedPids.has(parent)) {
-      return true;
-    }
-    current = parent;
-  }
-  return false;
-}
-
-export function findStaleCodexPids(
-  token: string,
-  inspector: CodexProcessInspector = defaultCodexProcessInspector
-): string[] {
-  const pids = inspector.listCodexPids();
-  if (pids.length === 0) return [];
-  const expectedEnvironmentEntry = `CODEX_ROUTER_AUTH_TOKEN=${token}`;
-  const authenticatedPids = new Set<string>();
-  const unauthenticatedPids: string[] = [];
-
-  for (const pid of pids) {
-    const command = inspector.readProcessCommandWithEnv(pid);
-    if (command === null) {
-      if (inspector.processExists?.(pid) !== false) {
-        unauthenticatedPids.push(pid);
-      }
-      continue;
-    }
-    const hasCurrentToken = command
-      .split(" ")
-      .map((entry) => entry.trim())
-      .includes(expectedEnvironmentEntry);
-    if (hasCurrentToken) {
-      authenticatedPids.add(pid);
-    } else {
-      unauthenticatedPids.push(pid);
-    }
-  }
-
-  return unauthenticatedPids.filter(
-    (pid) => !hasAuthenticatedAncestor(pid, authenticatedPids, inspector)
-  );
 }
 
 interface RunInstallPaths {
@@ -1424,7 +1237,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
     checkGitExcludes(paths, failures);
     checkGlobalExcludes(paths, failures);
     checkDependencies(paths, failures);
-    checkAuth({ codexHome: paths.codexHome }, failures);
+    checkSecrets({ codexHome: paths.codexHome }, failures);
     staleCheck(
       {
         repositoryRoot: paths.repositoryRoot,

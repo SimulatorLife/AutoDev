@@ -27,13 +27,6 @@ if (process.env.CODEX_ROUTER_STATE_FILE === undefined) {
   );
 }
 
-// The live router's bearer token, exported by an operator's shell profile so
-// the installed router and bridges share it. A test process that inherits it
-// turns on request authentication for every router handler it imports, so
-// a request the test builds without credentials is refused with 401. Tests
-// that exercise authentication set their own token.
-delete process.env.CODEX_ROUTER_AUTH_TOKEN;
-
 // An agent session that runs the suite inherits the live OTLP receiver's
 // endpoint and credential. A test that drives a real telemetry producer would
 // then export its fixtures -- commits in `ws-test-commit-output`, sessions in
