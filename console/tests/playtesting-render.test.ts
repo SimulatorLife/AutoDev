@@ -2291,18 +2291,17 @@ test("session detail and session list render recorded highlight GIFs and thumbna
   const detailHtml = renderToStaticMarkup(
     React.createElement(PlaytestingSessionView, {
       detail: {
-        schema: "autodev-control-playtesting-detail-v1",
+        schema: "autodev-control-playtesting-detail-v4",
         workspaceId: WORKSPACE,
-        resource: "episodes",
+        resource: "episode",
+        readOnly: true,
         record: withHighlights,
         latestReview: null,
         latestDiscoveryReview: null,
         visualAssignment: null
       },
       scope: scope({ view: "sessions" }),
-      traceScope: scope({ view: "sessions" }),
-      window: null,
-      windowUnavailable: false
+      window: null
     })
   );
   assert.match(detailHtml, /data-playtest-highlights="true"/u);

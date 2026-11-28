@@ -478,7 +478,7 @@ interface OrderedFrame {
 }
 
 function orderedFramesFromLocators(
-  frames: readonly Extract<PlaytestEvidenceLocator, { kind: "frame" }>[]
+  frames: readonly PlaytestEvidenceLocator[]
 ): OrderedFrame[] {
   return frames
     .map((frame, index) => ({
@@ -529,7 +529,7 @@ Deterministically select up to `PLAYTEST_HIGHLIGHT_MAX_CLIPS_PER_EPISODE`
 highlight windows from captured episode frames and step signals.
 */
 export function selectHighlightClipWindows(
-  frameLocators: readonly Extract<PlaytestEvidenceLocator, { kind: "frame" }>[],
+  frameLocators: readonly PlaytestEvidenceLocator[],
   signals: readonly HighlightStepSignal[] = []
 ): readonly HighlightClipWindow[] {
   const ordered = orderedFramesFromLocators(frameLocators);
@@ -619,7 +619,7 @@ Fails gracefully if frames cannot be decoded as PNG, returning only valid persis
 */
 export function buildEpisodeHighlightClips(options: {
   readonly artifacts: PlaytestArtifactStore;
-  readonly frames: readonly Extract<PlaytestEvidenceLocator, { kind: "frame" }>[];
+  readonly frames: readonly PlaytestEvidenceLocator[];
   readonly signals?: readonly HighlightStepSignal[];
   readonly frameDelayMs?: number;
 }): readonly PlaytestHighlightClip[] {

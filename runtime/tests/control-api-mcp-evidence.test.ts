@@ -318,6 +318,110 @@ test("freshness requires a running recent publisher, including when its PID is r
   assert.equal(stale?.roles[0]?.health, "stale");
 });
 
+test("pending invocations are distinct from completed calls and settle exactly once", () => {
+  const ledger = new GatewayCallObservations();
+  const identity = {
+    server: "lsp",
+    tool: "lsp_hover",
+    role: "explorer",
+    workspace: "owner/repository",
+    sessionId: "session-1"
+  };
+  const first = ledger.begin(identity);
+  const second = ledger.begin(identity);
+  const foreign = ledger.begin({ ...identity, sessionId: "session-2" });
+  assert.equal(ledger.snapshot().servers.length, 0);
+  assert.deepEqual(ledger.snapshot().inFlight, {
+    scopes: [
+      { ...identity, count: 2 },
+      { ...identity, sessionId: "session-2", count: 1 }
+    ],
+    overflowCalls: 0
+  });
+  first("ok");
+  first("error");
+  assert.equal(ledger.snapshot().inFlight?.scopes[0]?.count, 1);
+  assert.equal(ledger.snapshot().servers[0]?.calls, 1);
+  foreign("error");
+  second("ok");
+  assert.deepEqual(ledger.snapshot().inFlight, { scopes: [], overflowCalls: 0 });
+  assert.equal(ledger.snapshot().servers[0]?.calls, 3);
+  assert.equal(ledger.snapshot().servers[0]?.failures, 1);
+});
+
+test("pending invocation scope is bounded, validated and never silently dropped", () => {
+  const ledger = new GatewayCallObservations();
+  const identity = {
+    server: "lsp",
+    tool: "lsp_hover",
+    role: "invalid role",
+    workspace: "/private/path",
+    sessionId: "https://private.example/session"
+  };
+  const first = ledger.begin(identity);
+  assert.deepEqual(ledger.snapshot().inFlight?.scopes, [
+    {
+      server: "lsp",
+      tool: "lsp_hover",
+      role: null,
+      workspace: null,
+      sessionId: null,
+      count: 1
+    }
+  ]);
+  const ends = Array.from({ length: 1024 }, (_, i) =>
+    ledger.begin({ ...identity, sessionId: `fixture-${i}` })
+  );
+  assert.equal(ledger.snapshot().inFlight?.scopes.length, 1024);
+  assert.equal(ledger.snapshot().inFlight?.overflowCalls, 1);
+  assert.equal(ledger.snapshot("stopped").inFlight, null);
+  first("ok");
+  // A completion with an overflowed scope must not remove a tracked scope.
+  ends[1023]?.("error");
+  assert.equal(ledger.snapshot().inFlight?.scopes.length, 1023);
+  assert.equal(ledger.snapshot().inFlight?.overflowCalls, 0);
+  for (const end of ends) end("ok");
+  assert.deepEqual(ledger.snapshot().inFlight, { scopes: [], overflowCalls: 0 });
+  assert.equal(ledger.snapshot().servers[0]?.calls, 1025);
+  assert.equal(ledger.snapshot().servers[0]?.failures, 1);
+});
+
+test("the private reader does not expose stale pending invocation counts", async () => {
+  const home = gatewayHome();
+  let now = new Date();
+  const ledger = publishedGatewayCallObservations(home.codexHome, {
+    now: () => now,
+    delayMs: 0,
+    heartbeatMs: 10
+  });
+  try {
+    const finish = ledger.observations.begin({
+      server: "lsp",
+      tool: "lsp_hover",
+      role: "explorer",
+      workspace: "owner/repository",
+      sessionId: "session-1"
+    });
+    await delay(0);
+    assert.equal(
+      readMcpGatewayObservations(home.codexHome)?.inFlight?.scopes.length,
+      1
+    );
+    now = new Date(0);
+    await delay(30);
+    assert.equal(ledger.observations.snapshot().inFlight?.scopes.length, 1);
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.inFlight, null);
+    finish("ok");
+    ledger.close();
+    const stopped = readMcpGatewayObservations(home.codexHome);
+    assert.equal(stopped?.inFlight, null);
+    assert.equal(stopped?.servers[0]?.calls, 1);
+  } finally {
+    ledger.close();
+    home.remove();
+  }
+});
+
 test("an idle publisher renews its evidence and a stopped empty publisher is unavailable", async () => {
   const home = gatewayHome();
   const h = harness(home.codexHome);

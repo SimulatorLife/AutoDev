@@ -3,8 +3,6 @@ name = "browser-tester"
 description = "Read-only Playwright tester for browser behavior, accessibility, and runtime evidence."
 nickname_candidates = ["BrowserTester", "PlaywrightTester", "UiVerifier"]
 
-model_provider = "local_model_router"
-model = "autodev/browser-tester"
 
 developer_instructions = """
 {{AUTODEV_BASE_PROMPT}}

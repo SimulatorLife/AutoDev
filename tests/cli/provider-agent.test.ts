@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -183,6 +184,10 @@ function fixture(): {
   const workspace = join(root, "workspace");
   mkdirSync(join(codexHome, "agents"), { recursive: true });
   mkdirSync(workspace);
+  // The operator's Codex login, which an isolated analyst home links to.
+  writeFileSync(join(codexHome, "auth.json"), '{"tokens":{}}\n', {
+    mode: 0o600
+  });
   const roleFile = join(codexHome, "agents", "smart.toml");
   writeFileSync(
     roleFile,
@@ -197,11 +202,6 @@ function fixture(): {
       ...process.env,
       HOME: root,
       CODEX_HOME: codexHome,
-      // The launcher publishes the router credential into the maintainer's
-      // shell, and the environment wins over the credential file. A host that
-      // carries one would answer these assertions with its own token instead
-      // of the fixture's, so the fixture starts without it.
-      CODEX_ROUTER_AUTH_TOKEN: undefined,
       MINIMAX_API_KEY: undefined,
       CONTEXT7_API_KEY: undefined,
       AUTODEV_CHATGPT_TUNNEL_API_KEY: undefined,
@@ -321,11 +321,7 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
       AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "analyst-env-secret",
       AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtest-analyst"
     };
-    const routerEnvironments: NodeJS.ProcessEnv[] = [];
     const dependencies: ProviderAgentDeps = {
-      ensureRouter: async (environment) => {
-        routerEnvironments.push(environment);
-      },
       runCodex: (binary, arguments_, runtimeEnvironment, checkOnly) => {
         calls.push({ binary, args: arguments_, env: runtimeEnvironment, checkOnly });
         return 0;
@@ -368,30 +364,6 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
       0
     );
     assert.equal(calls.length, 1);
-    assert.equal(
-      routerEnvironments[0]?.CODEX_ROUTER_AUTH_TOKEN,
-      "router-from-file",
-      "isolated provider-agent loads its protected router credential before ensuring the Router"
-    );
-    assert.equal(routerEnvironments[0]?.AUTODEV_CONTROL_API_TOKEN, undefined);
-    assert.equal(
-      routerEnvironments[0]?.AUTODEV_PLAYTEST_CONTROL_API_TOKEN,
-      undefined
-    );
-    assert.equal(
-      routerEnvironments[0]?.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN,
-      undefined
-    );
-    assert.equal(
-      routerEnvironments[0]?.MINIMAX_API_KEY,
-      "minimax-file-secret",
-      "isolated provider-agent passes MINIMAX_API_KEY to the Router"
-    );
-    assert.equal(routerEnvironments[0]?.CONTEXT7_API_KEY, undefined);
-    assert.equal(
-      routerEnvironments[0]?.AUTODEV_CHATGPT_TUNNEL_API_KEY,
-      undefined
-    );
     assert.equal(calls[0]?.binary, f.codex);
     assert.equal(calls[0]?.checkOnly, false);
     assert.equal(calls[0]?.env.AUTODEV_CONTROL_API_TOKEN, undefined);
@@ -503,7 +475,6 @@ test("provider agent disables direct Memory MCP access outside ordinary JIT", as
     for (const mode of modes) {
       const calls: string[][] = [];
       const dependencies: ProviderAgentDeps = {
-        ensureRouter: async () => undefined,
         runCodex: (_binary, arguments__) => {
           calls.push(arguments__);
           return 0;
@@ -543,7 +514,6 @@ test("provider agent check mode validates the role without requiring a prompt", 
   try {
     const calls: boolean[] = [];
     const dependencies: ProviderAgentDeps = {
-      ensureRouter: async () => undefined,
       runCodex: (_binary, _arguments, _environment, checkOnly) => {
         calls.push(checkOnly);
         return 0;
@@ -585,153 +555,95 @@ test("playtest-analyst runs through the provider-neutral role path", () => {
   }
 });
 
-test("playtest analyst materializes a trusted symlinked Codex model catalog", async () => {
-  const f = fixture();
-  try {
-    const sourceCodexHome = join(f.root, ".codex");
-    const sourceRole = join(sourceCodexHome, "agents", "playtest-analyst.toml");
-    const sourceCatalog = join(
-      repositoryRoot,
-      "config",
-      "catalogs",
-      "codex-model-catalog.json"
-    );
-    writeFileSync(
-      sourceRole,
-      [
-        "# role-access: read-only",
-        'name = "playtest-analyst"',
-        "[mcp_servers.playtest]",
-        "enabled = true",
-        'enabled_tools = ["playtest.prepareReview", "playtest.submitReview"]',
-        'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_ANALYSIS_ID"]'
-      ].join("\n") + "\n"
-    );
-    writeFileSync(join(sourceCodexHome, "config.toml"), "[model]\n");
-    symlinkSync(
-      sourceCatalog,
-      join(sourceCodexHome, "codex-model-catalog.json")
-    );
-    const isolatedHome = join(f.root, "analyst-home");
-    const isolatedCodexHome = join(isolatedHome, ".codex");
-    const environment: NodeJS.ProcessEnv = {
+function analystDispatchFixture(f: ReturnType<typeof fixture>): {
+  readonly sourceCodexHome: string;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly arguments_: string[];
+} {
+  const sourceCodexHome = join(f.root, ".codex");
+  writeFileSync(
+    join(sourceCodexHome, "agents", "playtest-analyst.toml"),
+    [
+      "# role-access: read-only",
+      'name = "playtest-analyst"',
+      "[mcp_servers.playtest]",
+      "enabled = true",
+      'enabled_tools = ["playtest.prepareReview", "playtest.submitReview"]',
+      'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_ANALYSIS_ID"]'
+    ].join("\n") + "\n"
+  );
+  writeFileSync(join(sourceCodexHome, "config.toml"), "[model]\n");
+  const isolatedHome = join(f.root, "analyst-home");
+  return {
+    sourceCodexHome,
+    environment: {
       ...f.env,
       AUTODEV_REPO_ROOT: repositoryRoot,
       AUTODEV_PLAYTEST_ANALYSIS_MODE: "1",
       AUTODEV_PLAYTEST_ANALYST_HOME: isolatedHome,
-      AUTODEV_PLAYTEST_ANALYST_CODEX_HOME: isolatedCodexHome,
+      AUTODEV_PLAYTEST_ANALYST_CODEX_HOME: join(isolatedHome, ".codex"),
       AUTODEV_PLAYTEST_ANALYST_SOURCE_HOME: f.root,
       AUTODEV_PLAYTEST_ANALYST_SOURCE_CODEX_HOME: sourceCodexHome
-    };
-    const arguments_ = [
+    },
+    arguments_: [
       "--role",
       "playtest-analyst",
       "--cwd",
       join(f.root, "workspace"),
       "--prompt",
       "inspect a bounded packet"
-    ];
+    ]
+  };
+}
+
+test("playtest analyst runs natively on the operator's linked Codex login", async () => {
+  const f = fixture();
+  try {
+    const { sourceCodexHome, environment, arguments_ } =
+      analystDispatchFixture(f);
+    const sourceAuth = join(sourceCodexHome, "auth.json");
+    const calls: string[][] = [];
     const dependencies: ProviderAgentDeps = {
-      ensureRouter: async () => undefined,
-      runCodex: (_binary, _arguments, childEnvironment) => {
-        const materialized = join(
-          childEnvironment.CODEX_HOME!,
-          "codex-model-catalog.json"
-        );
-        assert.equal(lstatSync(materialized).isFile(), true);
-        assert.equal(lstatSync(materialized).isSymbolicLink(), false);
-        assert.deepEqual(
-          readFileSync(materialized),
-          readFileSync(sourceCatalog)
+      runCodex: (_binary, codexArguments, childEnvironment) => {
+        calls.push(codexArguments);
+        const isolatedAuth = join(childEnvironment.CODEX_HOME!, "auth.json");
+        assert.equal(lstatSync(isolatedAuth).isSymbolicLink(), true);
+        assert.equal(readlinkSync(isolatedAuth), sourceAuth);
+        assert.equal(
+          existsSync(join(childEnvironment.CODEX_HOME!, "codex-model-catalog.json")),
+          false
         );
         return 0;
       }
     };
-    const result = await runProviderAgent(arguments_, environment, dependencies);
-    assert.equal(result, 0);
-
-    const sourceCatalogLink = join(sourceCodexHome, "codex-model-catalog.json");
-    rmSync(sourceCatalogLink);
-    const untrustedCatalog = join(f.root, "untrusted-model-catalog.json");
-    writeFileSync(untrustedCatalog, "{}");
-    symlinkSync(untrustedCatalog, sourceCatalogLink);
-    await assert.rejects(
-      () => runProviderAgent(arguments_, environment, dependencies),
-      /escapes trusted directories/u
-    );
+    assert.equal(await runProviderAgent(arguments_, environment, dependencies), 0);
+    // A second dispatch into the same isolated home replaces the link.
+    assert.equal(await runProviderAgent(arguments_, environment, dependencies), 0);
+    for (const codexArguments of calls) {
+      assert.equal(codexArguments.includes("--model"), false);
+      assert.equal(
+        codexArguments.some((argument) => argument.startsWith("autodev/")),
+        false
+      );
+    }
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
 });
 
-test("the analyst trusts AutoDev's configuration root when the Runtime runs from its materialized tree", async () => {
+test("playtest analyst refuses to dispatch without the operator's Codex login", async () => {
   const f = fixture();
   try {
-    const sourceCodexHome = join(f.root, ".codex");
-    const sourceRole = join(sourceCodexHome, "agents", "playtest-analyst.toml");
-    const sourceCatalog = join(
-      repositoryRoot,
-      "config",
-      "catalogs",
-      "codex-model-catalog.json"
+    const { sourceCodexHome, environment, arguments_ } =
+      analystDispatchFixture(f);
+    rmSync(join(sourceCodexHome, "auth.json"));
+    await assert.rejects(
+      () =>
+        runProviderAgent(arguments_, environment, {
+          runCodex: () => assert.fail("Codex must not start without a login")
+        }),
+      /source Codex login .* is missing; run `codex login` first/u
     );
-    writeFileSync(
-      sourceRole,
-      [
-        "# role-access: read-only",
-        'name = "playtest-analyst"',
-        "[mcp_servers.playtest]",
-        "enabled = true",
-        'enabled_tools = ["playtest.prepareReview", "playtest.submitReview"]',
-        'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_ANALYSIS_ID"]'
-      ].join("\n") + "\n"
-    );
-    writeFileSync(join(sourceCodexHome, "config.toml"), "[model]\n");
-    symlinkSync(
-      sourceCatalog,
-      join(sourceCodexHome, "codex-model-catalog.json")
-    );
-    const isolatedHome = join(f.root, "analyst-home");
-    const isolatedCodexHome = join(isolatedHome, ".codex");
-    const materializedRoot = join(f.root, "materialized-runtime");
-    mkdirSync(materializedRoot, { recursive: true });
-    const environment: NodeJS.ProcessEnv = {
-      ...f.env,
-      // The materialized Runtime tree the analyst child actually runs from,
-      // and the checkout that owns AutoDev's managed configuration.
-      AUTODEV_REPO_ROOT: materializedRoot,
-      AUTODEV_CONFIGURATION_ROOT: repositoryRoot,
-      AUTODEV_PLAYTEST_ANALYSIS_MODE: "1",
-      AUTODEV_PLAYTEST_ANALYST_HOME: isolatedHome,
-      AUTODEV_PLAYTEST_ANALYST_CODEX_HOME: isolatedCodexHome,
-      AUTODEV_PLAYTEST_ANALYST_SOURCE_HOME: f.root,
-      AUTODEV_PLAYTEST_ANALYST_SOURCE_CODEX_HOME: sourceCodexHome
-    };
-    const dependencies: ProviderAgentDeps = {
-      ensureRouter: async () => undefined,
-      runCodex: (_binary, _arguments, childEnvironment) => {
-        const materialized = join(
-          childEnvironment.CODEX_HOME!,
-          "codex-model-catalog.json"
-        );
-        assert.equal(lstatSync(materialized).isFile(), true);
-        assert.equal(lstatSync(materialized).isSymbolicLink(), false);
-        return 0;
-      }
-    };
-    const result = await runProviderAgent(
-      [
-        "--role",
-        "playtest-analyst",
-        "--cwd",
-        join(f.root, "workspace"),
-        "--prompt",
-        "inspect a bounded packet"
-      ],
-      environment,
-      dependencies
-    );
-    assert.equal(result, 0);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -758,7 +670,7 @@ test("playtest analyst process excludes every Control API credential", async () 
     );
     writeFileSync(
       join(f.root, ".codex", "config.toml"),
-      '[model_providers.local_model_router]\nname = "local"\nbase_url = "http://127.0.0.1:4100/v1"\nenv_key = "CODEX_ROUTER_AUTH_TOKEN"\nwire_api = "responses"\n'
+      'model_reasoning_effort = "high"\n'
     );
     const credentialFile = join(f.root, "analyst-provider.env");
     writeFileSync(
@@ -803,7 +715,6 @@ test("playtest analyst process excludes every Control API credential", async () 
         ],
         environment,
         {
-          ensureRouter: async () => undefined,
           runCodex: (_binary, arguments_, environment_) => {
             childCalls.push({ args: arguments_, environment: environment_ });
             return 0;
@@ -993,7 +904,6 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
       ],
       environment,
       {
-        ensureRouter: async () => undefined,
         runCodex: (_binary, arguments_, childEnvironment) => {
           captured.push({ args: arguments_, env: childEnvironment });
           return 0;
@@ -1074,7 +984,7 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
     assert.equal(call.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR, undefined);
     assert.equal(call.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE, undefined);
     assert.equal(call.env.AUTODEV_CONTROL_API_BASE_URL, undefined);
-    assert.equal(call.env.CODEX_ROUTER_AUTH_TOKEN, "local-router-token");
+    assert.equal(call.env.CODEX_ROUTER_AUTH_TOKEN, undefined);
     assert.equal(
       call.env.CODEX_PROJECT_ROOT,
       join(f.root, "workspace"),
@@ -1185,7 +1095,6 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
       ],
       childEnvironment,
       {
-        ensureRouter: async () => undefined,
         runCodex: (_binary, arguments_, environment) => {
           calls.push({ args: arguments_, environment });
           return 0;
@@ -1260,10 +1169,7 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
       call.environment.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN,
       undefined
     );
-    assert.equal(
-      call.environment.CODEX_ROUTER_AUTH_TOKEN,
-      "runtime-router-secret"
-    );
+    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -1385,7 +1291,6 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
       ],
       { ...f.env, CODEX_ENV_FILE: credentialFile },
       {
-        ensureRouter: async () => undefined,
         runCodex: (_binary, arguments_, environment) => {
           calls.push({ args: arguments_, environment });
           return 0;
@@ -1435,7 +1340,7 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
         argument.startsWith("mcp_servers.playwright.args=")
       )
     );
-    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, "router-secret");
+    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
     assert.equal(call.environment.AUTODEV_CONTROL_API_TOKEN, undefined);
     assert.equal(
       call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN,
@@ -1532,7 +1437,6 @@ test("playtester provider run enables only the exact read-only runner Playtestin
       ],
       environment,
       {
-        ensureRouter: async () => undefined,
         runCodex: (_binary, arguments_, environment) => {
           calls.push({ args: arguments_, environment });
           return 0;
@@ -1641,10 +1545,7 @@ test("playtester provider run enables only the exact read-only runner Playtestin
       undefined,
       "the runner token must remain in the protected CODEX_HOME file"
     );
-    assert.equal(
-      call.environment.CODEX_ROUTER_AUTH_TOKEN,
-      "local-router-token"
-    );
+    assert.equal(call.environment.CODEX_ROUTER_AUTH_TOKEN, undefined);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -1675,7 +1576,6 @@ test("playtester dispatch fails closed when trusted session credentials are abse
           ],
           f.env,
           {
-            ensureRouter: async () => undefined,
             runCodex: (_binary, arguments_, environment) => {
               calls.push({ args: arguments_, environment });
               return 0;
@@ -1720,7 +1620,6 @@ test("playtester dispatch fails closed when the materialized role drifts from th
           ],
           playtesterEnvironment(f),
           {
-            ensureRouter: async () => undefined,
             runCodex: (_binary, arguments_, environment) => {
               calls.push({ args: arguments_, environment });
               return 0;
@@ -1765,7 +1664,6 @@ test("playtester dispatch fails closed when the materialized role is missing the
           ],
           playtesterEnvironment(f),
           {
-            ensureRouter: async () => undefined,
             runCodex: (_binary, arguments_, environment) => {
               calls.push({ args: arguments_, environment });
               return 0;
@@ -1850,12 +1748,8 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
       ].join("\n") + "\n",
       { mode: 0o600 }
     );
-    const routerEnvironments: NodeJS.ProcessEnv[] = [];
     const calls: Array<{ env: NodeJS.ProcessEnv }> = [];
     const dependencies: ProviderAgentDeps = {
-      ensureRouter: async (environment) => {
-        routerEnvironments.push(environment);
-      },
       runCodex: (_binary, _arguments, runtimeEnvironment) => {
         calls.push({ env: runtimeEnvironment });
         return 0;
@@ -1883,7 +1777,6 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
       ),
       0
     );
-    assert.equal(routerEnvironments[0]?.MINIMAX_API_KEY, "minimax-from-file");
     assert.equal(calls[0]?.env.CONTEXT7_API_KEY, "ctx7-from-file");
     assert.equal(calls[0]?.env.MINIMAX_API_KEY, undefined);
     assert.equal(calls[0]?.env.AUTODEV_CHATGPT_TUNNEL_API_KEY, undefined);
@@ -1936,10 +1829,6 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
           dependencies
         ),
         0
-      );
-      assert.equal(
-        routerEnvironments[1]?.MINIMAX_API_KEY,
-        "minimax-from-keychain"
       );
       assert.equal(calls[1]?.env.CONTEXT7_API_KEY, "ctx7-from-keychain");
       assert.equal(calls[1]?.env.MINIMAX_API_KEY, undefined);

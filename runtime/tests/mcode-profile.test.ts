@@ -142,7 +142,7 @@ function canonicalDenyPatterns(home: string): Set<string> {
   )) {
     if (category.startsWith("mcp")) continue;
     for (const [pattern, decision] of Object.entries(rules)) {
-      if (decision !== "deny") continue;
+      if (decision !== "deny" || pattern === "*") continue;
       patterns.add(
         pattern.startsWith("~/") ? path.join(home, pattern.slice(2)) : pattern
       );
@@ -254,6 +254,13 @@ test("the MiniMax Code profile permissions carry the canonical deny rules", () =
     projected,
     canonicalDenyPatterns(home),
     "the profile deny list does not match the canonical deny rules"
+  );
+  assert.ok(
+    permissions.deny.some(
+      (entry) =>
+        entry.tool_name === "web_fetch" && entry.matcher.kind === "tool"
+    ),
+    "native web_fetch must be denied in the MiniMax Code profile"
   );
 });
 

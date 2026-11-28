@@ -21,8 +21,10 @@ and every MCP server on the page read "Not observed" while the Runtime held
 an observation of six of them.
 */
 const RUNTIME_PUBLISHED: ControlApiMcpRuntimeResponse = {
-  schema: "autodev-control-mcp-runtime-v1",
+  schema: "autodev-control-mcp-runtime-v2",
   source: "runtime.telemetry",
+  publishedAt: null,
+  inFlight: null,
   observedServers: 1,
   health: { ready: 0, error: 0, stale: 1, configured: 0, observed: 0 },
   servers: [

@@ -2,8 +2,6 @@ name = "worker"
 description = "Bounded implementation worker."
 nickname_candidates = ["ImplementationBuilder", "ImplementationCoder", "ImplementationWorker"]
 
-model_provider = "local_model_router"
-model = "autodev/worker"
 model_reasoning_summary = "none"
 
 developer_instructions = """

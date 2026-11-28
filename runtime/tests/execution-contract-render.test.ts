@@ -58,10 +58,11 @@ derives `readOnly` from `# role-access: read-only` or `AUTODEV_MCP_READ_ONLY`.
 function roleFiles(): Record<string, string> {
   return {
     orchestrator:
-      '# role-kind: orchestrator\nname = "orchestrator"\n\n[tools]\nweb_search = true\n',
-    smart: 'name = "smart"\n\n[tools]\nweb_search = true\n',
+      '# role-kind: orchestrator\nname = "orchestrator"\n\n[tools]\nweb_search = false\n',
+    smart:
+      'name = "smart"\n\n[mcp_servers.exa]\nenabled = true\n\n[tools]\nweb_search = false\n',
     "docs-researcher":
-      '# role-access: read-only\nname = "docs-researcher"\n\n[tools]\nweb_search = true\n',
+      '# role-access: read-only\nname = "docs-researcher"\n\n[mcp_servers.exa]\nenabled = true\n\n[tools]\nweb_search = false\n',
     explorer: '# role-access: read-only\nname = "explorer"\n',
     default: 'name = "default"\n'
   };

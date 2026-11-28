@@ -1,6 +1,7 @@
 import type {
   ControlApiMcpRuntimeEvidence,
-  ControlApiMcpRuntimeHealth
+  ControlApiMcpRuntimeHealth,
+  ControlApiMcpRuntimeResponse
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -15,6 +16,53 @@ import {
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
+
+/**
+The count is a gateway observation, not a connection or native Task verdict.
+Overflow makes each per-server count a lower bound, including zero.
+*/
+export function mcpPendingCallsLabel(
+  runtime: ControlApiMcpRuntimeResponse | null,
+  server: string
+): string {
+  const pending = runtime?.inFlight;
+  if (!pending) return NOT_OBSERVED_LABEL;
+  const count = pending.scopes.reduce(
+    (total, scope) => total + (scope.server === server ? scope.count : 0),
+    0
+  );
+  if (pending.overflowCalls > 0)
+    return count === 0 ? "Partial: unknown" : `At least ${count}`;
+  return String(count);
+}
+
+export function McpPendingCalls({
+  runtime,
+  server
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+  readonly server: string;
+}): React.JSX.Element {
+  return React.createElement(
+    "span",
+    { className: MUTED_META_CLASS, "data-mcp-pending-calls": server },
+    `Pending RPCs: ${mcpPendingCallsLabel(runtime, server)}`
+  );
+}
+
+export function McpObservationTimestamp({
+  runtime
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+}): React.JSX.Element {
+  return React.createElement(
+    "p",
+    { className: MUTED_META_CLASS },
+    `Gateway publication: ${runtime?.publishedAt ?? NOT_OBSERVED_LABEL}${
+      runtime?.publishedAt && !runtime.inFlight ? " (live activity unavailable)" : ""
+    }`
+  );
+}
 
 /**
 The Runtime's health verdict for a server, in the Console's status tone.

@@ -104,7 +104,7 @@ test("decodePngRgba and encodeAnimatedGif produce a valid looping GIF89a", () =>
 });
 
 test("selectHighlightClipWindows prioritizes anomalies, events, milestones, and summary", () => {
-  const locators: Extract<PlaytestEvidenceLocator, { kind: "frame" }>[] =
+  const locators: PlaytestEvidenceLocator[] =
     Array.from({ length: 10 }, (_, step) => ({
       kind: "frame",
       id: `frame-${step}`,
@@ -141,7 +141,7 @@ test("buildEpisodeHighlightClips persists verified GIF89a artifacts in PlaytestA
       mediaType: "image/png",
       bytes: makeSolidPng(24, 18, 40, 120, 240)
     });
-    const locators: Extract<PlaytestEvidenceLocator, { kind: "frame" }>[] = [
+    const locators: PlaytestEvidenceLocator[] = [
       { kind: "frame", id: frame1.reference.artifactId, step: 0, frameIndex: 0 },
       { kind: "frame", id: frame2.reference.artifactId, step: 1, frameIndex: 1 },
       { kind: "frame", id: frame3.reference.artifactId, step: 2, frameIndex: 2 }

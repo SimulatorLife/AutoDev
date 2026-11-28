@@ -9,13 +9,24 @@ of the gateway process and publishes it as a private file in its own
 directory. The Control API reads that file for `/control/mcp-runtime`; it never
 reaches into the gateway process.
 
-The ledger holds names and counts only: no arguments, results, workspace
-paths, sessions or error text. A role is recorded only when the call's
-admission verified it.
+The completed-call ledger holds names and counts only. The separate
+in-flight projection contains bounded, verified role/workspace/session
+labels when known, never arguments, results, raw paths, conversation IDs,
+JSON-RPC IDs or error text.
 */
 import path from "node:path";
 
-import type { ControlApiMcpRuntimeServer } from "@simulatorlife/autodev-core";
+import {
+  type ControlApiMcpRuntimeServer,
+  MAX_MCP_IN_FLIGHT_SCOPES,
+  mcpInFlightSchema,
+  mcpInFlightScopeSchema,
+  safeAutoDevSessionId
+} from "@simulatorlife/autodev-core";
+import {
+  safeAutoDevAgentRole,
+  safeAutoDevWorkspaceKey
+} from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { z } from "zod";
 
 import {
@@ -25,13 +36,14 @@ import {
 } from "../shared/private-service-files.ts";
 import { mcpGatewayDirectory } from "./gateway-admission.ts";
 
-const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v2";
+const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v3";
 
 /**
 Bounds that keep the ledger finite whatever the catalogue holds.
 */
 const MAX_SERVERS = 256;
 const MAX_ENTRIES_PER_SERVER = 256;
+
 
 /**
 How long the published file may lag the ledger after a call completes.
@@ -47,15 +59,23 @@ export type GatewayCallStatus = "ok" | "error";
 /**
 One completed `tools/call`, as the gateway saw it.
 */
-export interface GatewayToolCall {
+interface GatewayToolIdentity {
   readonly server: string;
   readonly tool: string;
   /**
   The role the call's admission verified, or null when it verified none.
   */
   readonly role: string | null;
+}
+
+export interface GatewayToolCall extends GatewayToolIdentity {
   readonly status: GatewayCallStatus;
   readonly durationMs: number;
+}
+
+interface GatewayInvocation extends GatewayToolIdentity {
+  readonly workspace: string | null;
+  readonly sessionId: string | null;
 }
 
 const statusSchema = z.enum(["ok", "error"]);
@@ -97,6 +117,7 @@ const observationsSchema = z
     startedAt: z.iso.datetime(),
     publishedAt: z.iso.datetime(),
     publisher: z.enum(["running", "stopped"]),
+    inFlight: mcpInFlightSchema.nullable(),
     servers: z.array(serverSchema)
   })
   .strict();
@@ -119,11 +140,16 @@ interface ServerLedger {
 const COLLATOR = new Intl.Collator();
 
 /**
-The gateway's ledger. `onRecord` runs after each recorded call, so the owner
-can publish without the pool knowing where the ledger goes.
+The gateway's ledger. `onRecord` runs when pending or completed call
+evidence changes, so the publisher owns persistence and the pool does not.
 */
 export class GatewayCallObservations {
   readonly #servers = new Map<string, ServerLedger>();
+  readonly #inFlight = new Map<
+    string,
+    z.infer<typeof mcpInFlightScopeSchema>
+  >();
+  #overflowCalls = 0;
   readonly #startedAt: string;
   readonly #now: () => Date;
   readonly #onRecord: () => void;
@@ -157,10 +183,65 @@ export class GatewayCallObservations {
     return created;
   }
 
+  /**
+  Account for one admitted tools/call RPC until its reply, timeout, lost
+  transport or cancellation settles. Each invocation owns its completion
+  closure; identical client request IDs and concurrent scopes cannot
+  remove one another. Native task creation is an RPC, not evidence that
+  the asynchronous task continues executing after its reply.
+  */
+  begin(invocation: GatewayInvocation): (status: GatewayCallStatus) => void {
+    const identity: GatewayInvocation = {
+      server: invocation.server,
+      tool: invocation.tool,
+      role: safeAutoDevAgentRole(invocation.role) ?? null,
+      workspace: safeAutoDevWorkspaceKey(invocation.workspace) ?? null,
+      sessionId: safeAutoDevSessionId(invocation.sessionId) ?? null
+    };
+    const key = JSON.stringify(identity);
+    const current = this.#inFlight.get(key);
+    const tracked =
+      current !== undefined || this.#inFlight.size < MAX_MCP_IN_FLIGHT_SCOPES;
+    if (tracked) {
+      this.#inFlight.set(key, {
+        ...identity,
+        count: (current?.count ?? 0) + 1
+      });
+    } else {
+      this.#overflowCalls += 1;
+    }
+    this.#onRecord();
+    const startedAt = performance.now();
+    let finished = false;
+    return (status) => {
+      if (finished) return;
+      finished = true;
+      if (tracked) {
+        const active = this.#inFlight.get(key);
+        if (active && active.count > 1) active.count -= 1;
+        else this.#inFlight.delete(key);
+      } else {
+        this.#overflowCalls -= 1;
+      }
+      this.record({
+        server: identity.server,
+        tool: identity.tool,
+        role: identity.role,
+        status,
+        durationMs: performance.now() - startedAt
+      });
+    };
+  }
+
   record(call: GatewayToolCall): void {
     const at = this.#now().toISOString();
     const server = this.#serverLedger(call.server, at, call.status);
-    if (!server) return;
+    if (!server) {
+      // Even when the historical server cap is reached, the in-flight
+      // projection changed and must be published.
+      this.#onRecord();
+      return;
+    }
     server.calls += 1;
     if (call.status === "error") server.failures += 1;
     if (Number.isFinite(call.durationMs) && call.durationMs > 0)
@@ -195,6 +276,15 @@ export class GatewayCallObservations {
       startedAt: this.#startedAt,
       publishedAt: this.#now().toISOString(),
       publisher,
+      inFlight:
+        publisher === "running"
+          ? {
+              scopes: [...this.#inFlight]
+                .sort(([left], [right]) => COLLATOR.compare(left, right))
+                .map(([, scope]) => ({ ...scope })),
+              overflowCalls: this.#overflowCalls
+            }
+          : null,
       servers: [...this.#servers]
         .sort(([left], [right]) => COLLATOR.compare(left, right))
         .map(([name, server]) => ({
@@ -277,7 +367,8 @@ export function publishedGatewayCallObservations(
 
 /**
 The observations the installed gateway last published, or null when it has
-published none (or none that is valid).
+published none (or none that is valid). Stale pending counts are suppressed;
+completed-call history remains available for stale projection.
 */
 export function readMcpGatewayObservations(
   codexHome: string
@@ -287,7 +378,10 @@ export function readMcpGatewayObservations(
     const text = privateRead(mcpGatewayObservationsFile(codexHome));
     if (!text) return null;
     const parsed = observationsSchema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) return null;
+    return mcpGatewayObservationsAreFresh(parsed.data)
+      ? parsed.data
+      : { ...parsed.data, inFlight: null };
   } catch {
     return null;
   }

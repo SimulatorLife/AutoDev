@@ -34,7 +34,7 @@
   },
   "include": [
     ".next-dev/types/**/*.ts",
-    ".next-staging-51068/types/**/*.ts",
+    ".next/types/**/*.ts",
     "app/**/*.ts",
     "app/**/*.tsx",
     "e2e/**/*.ts",
@@ -43,7 +43,7 @@
     "src/**/*.tsx",
     "tests/**/*.ts",
     "tests/**/*.tsx",
-    ".next-staging-51068/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

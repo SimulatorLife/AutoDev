@@ -10,7 +10,7 @@ import {
 export const CONTROL_API_MCPS_SCHEMA_ID = "autodev-control-mcps-v3" as const;
 export const CONTROL_API_MCPS_SOURCE = ".rulesync/mcp.jsonc" as const;
 export const CONTROL_API_MCP_RUNTIME_SCHEMA_ID =
-  "autodev-control-mcp-runtime-v1" as const;
+  "autodev-control-mcp-runtime-v2" as const;
 export const CONTROL_API_MCP_APPLIED_SCHEMA_ID =
   "autodev-control-mcp-applied-v3" as const;
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID =
@@ -167,10 +167,35 @@ export const controlApiMcpRuntimeHealthCountsSchema = z
   })
   .readonly();
 
+/** The same bounded invocation projection is persisted by the gateway. */
+export const MAX_MCP_IN_FLIGHT_SCOPES = 1024;
+export const mcpInFlightScopeSchema = z
+  .object({
+    server: z.string().min(1),
+    tool: z.string().min(1),
+    role: z.string().nullable(),
+    workspace: z.string().nullable(),
+    sessionId: z.string().nullable(),
+    count: z.number().int().positive()
+  })
+  .strict();
+
+export const mcpInFlightSchema = z
+  .object({
+    scopes: z.array(mcpInFlightScopeSchema).max(MAX_MCP_IN_FLIGHT_SCOPES).readonly(),
+    overflowCalls: z.number().int().nonnegative()
+  })
+  .strict()
+  .readonly();
+
+export type McpInFlight = z.infer<typeof mcpInFlightSchema>;
+
 export const controlApiMcpRuntimeResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_MCP_RUNTIME_SCHEMA_ID),
     source: z.string(),
+    publishedAt: z.iso.datetime().nullable(),
+    inFlight: mcpInFlightSchema.nullable(),
     observedServers: z.number().nullable(),
     health: controlApiMcpRuntimeHealthCountsSchema.nullable(),
     servers: z.array(controlApiMcpRuntimeServerSchema).readonly()

@@ -27,6 +27,7 @@ import {
   type ControlApiMcpAppliedServer,
   type ControlApiMcpDeclaredServer,
   type ControlApiMcpGateway,
+  CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
   type ControlApiMcpRuntimeHealth,
   type ControlApiMcpRuntimeHealthCounts,
   type ControlApiMcpServerPatchResponse,
@@ -127,7 +128,7 @@ import {
   type McpGatewayState,
   mcpGatewaySurfaceStatus,
   publishedCommandCatalogueApproval,
-  readMcpGatewayRuntimeServers,
+  readMcpGatewayRuntimeEvidence,
   readMcpGatewayState,
   tunnelMutationSchema
 } from "@simulatorlife/autodev-runtime/platform";
@@ -1285,7 +1286,8 @@ since it started. No published ledger means no gateway has reported, which
 is reported as unavailable rather than as an observation of nothing.
 */
 function mcpRuntimeView(codexHome: string): Record<string, unknown> {
-  const observed = readMcpGatewayRuntimeServers(codexHome);
+  const evidence = readMcpGatewayRuntimeEvidence(codexHome);
+  const observed = evidence?.servers ?? null;
   const servers = observed ?? [];
   // Accumulated in a mutable local and frozen into the published shape: the
   // contract's counts are readonly, so they are built rather than incremented
@@ -1311,8 +1313,10 @@ function mcpRuntimeView(codexHome: string): Record<string, unknown> {
           observed: counts.observed
         };
   return {
-    schema: "autodev-control-mcp-runtime-v1",
+    schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     source: MCP_RUNTIME_EVIDENCE_SOURCE,
+    publishedAt: evidence?.publishedAt ?? null,
+    inFlight: evidence?.inFlight ?? null,
     observedServers: observed === null ? null : servers.length,
     health,
     servers

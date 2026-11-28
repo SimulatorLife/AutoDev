@@ -545,6 +545,7 @@ test("canonical .rulesync/permissions.jsonc derives reviewed ChatGPT MCP permiss
   );
   assert.deepEqual([...summary.allowedServers].sort(), [
     "context7",
+    "exa",
     "filesystem",
     "googleDeveloperKnowledge",
     "lsp",

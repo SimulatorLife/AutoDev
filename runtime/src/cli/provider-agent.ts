@@ -7,8 +7,9 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
-  statSync
+  rmSync,
+  statSync,
+  symlinkSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -19,7 +20,6 @@ import {
   type TomlTable,
   type TomlValue
 } from "@simulatorlife/autodev-runtime/config";
-import { ensureModelRouter } from "@simulatorlife/autodev-runtime/platform";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
@@ -42,6 +42,7 @@ const repositoryRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
 );
 const CODEX_CONFIG_FILE = "config.toml";
+const CODEX_AUTH_FILE = "auth.json";
 const BROWSER_TESTER_ROLE = "browser-tester";
 const PLAYTESTER_ROLE = "playtester";
 const PLAYTEST_ANALYST_ROLE = "playtest-analyst";
@@ -71,7 +72,6 @@ export interface RoleExecutionSettings {
 }
 
 export interface ProviderAgentDeps {
-  readonly ensureRouter?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   readonly runCodex?: (
     binary: string,
     arguments_: string[],
@@ -83,16 +83,15 @@ export interface ProviderAgentDeps {
 function usage(): string {
   return `Usage: run-provider-agent.sh --role ROLE [options]
 
-The role is model-agnostic. The local model router chooses providers in its
-configured priority order and falls back when a provider is unavailable,
-quota-limited, or session-limited.
+The role runs as an isolated \`codex exec\` on Codex's own account and models,
+with only the MCP servers its role declares.
 
 Options:
   --role ROLE          Role label (default: default)
   --prompt TEXT        Prompt to send to the role
   --prompt-file FILE   Read the prompt from FILE; use - for stdin
   --cwd DIR            Run the role against DIR instead of AutoDev
-  --check              Validate the role and local router launcher only`;
+  --check              Validate the role and the Codex launcher only`;
 }
 
 function isRole(value: string): value is ProviderAgentRole {
@@ -194,37 +193,20 @@ function copyRegularFileIfPresent(
 }
 
 /**
-Copy a managed model catalog through a symlink only when it stays trusted.
+Link the operator's Codex login into the isolated analyst home. The analyst
+runs on Codex's own account; a link, not a copy, keeps a token refresh written
+by the analyst in the operator's single login file.
 */
-function copyAnalystModelCatalog(
-  sourceCodexHome: string,
-  destinationCodexHome: string,
-  trustedRepositoryRoot: string
-): void {
-  const source = path.join(sourceCodexHome, "codex-model-catalog.json");
-  if (!existsSync(source)) return;
-  const sourceStat = lstatSync(source);
-  let materializedSource = source;
-  if (sourceStat.isSymbolicLink()) {
-    materializedSource = realpathSync(source);
-    if (
-      !isPathWithin(sourceCodexHome, materializedSource) &&
-      !isPathWithin(trustedRepositoryRoot, materializedSource)
-    ) {
-      throw new Error(
-        "The source Codex model catalog link escapes trusted directories."
-      );
-    }
-  } else if (!sourceStat.isFile()) {
-    throw new Error("The source Codex model catalog is not a regular file.");
+function linkAnalystAuth(homes: AnalystCodexHomes): void {
+  const source = path.join(homes.sourceCodexHome, CODEX_AUTH_FILE);
+  if (!existsSync(source) || !lstatSync(source).isFile()) {
+    throw new Error(
+      `The source Codex login ${source} is missing; run \`codex login\` first.`
+    );
   }
-  if (!statSync(materializedSource).isFile()) {
-    throw new Error("The source Codex model catalog is not a regular file.");
-  }
-  copyFileSync(
-    materializedSource,
-    path.join(destinationCodexHome, "codex-model-catalog.json")
-  );
+  const destination = path.join(homes.codexHome, CODEX_AUTH_FILE);
+  rmSync(destination, { force: true });
+  symlinkSync(source, destination);
 }
 
 function copyAnalystRole(homes: AnalystCodexHomes): void {
@@ -274,9 +256,9 @@ function prepareAnalystCodexHome(
 ): NodeJS.ProcessEnv {
   // The runtime source root and AutoDev's managed configuration live in
   // different trees once the Runtime is materialized into CODEX_HOME: the
-  // Runtime runs from the installed copy, while the model catalog and the
-  // analysis skill are the checkout's. Both are trusted, and the launcher's
-  // configuration root names the second one.
+  // Runtime runs from the installed copy, while the analysis skill is the
+  // checkout's. Both are trusted, and the launcher's configuration root names
+  // the second one.
   const trustedRepositoryRoot = resolveRuntimeSourceRoot(
     import.meta.dirname,
     environment.AUTODEV_CONFIGURATION_ROOT?.trim() ||
@@ -296,11 +278,7 @@ function prepareAnalystCodexHome(
     "The source Codex configuration",
     true
   );
-  copyAnalystModelCatalog(
-    homes.sourceCodexHome,
-    homes.codexHome,
-    trustedRepositoryRoot
-  );
+  linkAnalystAuth(homes);
   copyAnalystSkill(environment, homes, trustedRepositoryRoot);
   return {
     ...environment,
@@ -605,7 +583,6 @@ const PLAYTEST_ANALYST_ENVIRONMENT_KEYS = [
   "TMPDIR",
   "TMP",
   "TEMP",
-  "CODEX_ROUTER_AUTH_TOKEN",
   "AUTODEV_REPO_ROOT",
   "CLICKHOUSE_URL",
   "OPENLIT_DB_USER",
@@ -648,8 +625,7 @@ function analystCodexEnvironment(
     environment.AUTODEV_PLAYTEST_ANALYST_HOME?.trim() ||
     path.dirname(options.codexHome);
   result.CODEX_HOME = options.codexHome;
-  // Code-mode follow-up requests still need an explicit Router project root.
-  // This role's working directory is the private empty workspace, not the game
+  // Workspace attribution needs an explicit project root. This role's working directory is the private empty workspace, not the game
   // checkout, so bind attribution to that same isolated directory.
   result.CODEX_PROJECT_ROOT = options.workspace;
   result.AUTODEV_REPO_ROOT = options.repositoryRoot;
@@ -816,7 +792,6 @@ const BROWSER_TESTER_PROCESS_ENVIRONMENT_VARIABLES = [
   "TEMP",
   "LANG",
   "LC_ALL",
-  "CODEX_ROUTER_AUTH_TOKEN",
   "OTEL_EXPORTER_OTLP_ENDPOINT",
   "OTEL_EXPORTER_OTLP_PROTOCOL",
   "OTEL_RESOURCE_ATTRIBUTES",
@@ -1111,8 +1086,6 @@ function providerCodexArguments(
   }
   arguments_.push(
     "exec",
-    "--model",
-    `autodev/${options.role}`,
     "--ephemeral",
     "--json",
     "--skip-git-repo-check",
@@ -1133,8 +1106,6 @@ async function checkProviderAgentRole(
       "-C",
       options.repositoryRoot,
       "exec",
-      "--model",
-      `autodev/${options.role}`,
       "--help"
     ],
     environment,
@@ -1144,15 +1115,9 @@ async function checkProviderAgentRole(
     throw new Error(`Codex role validation failed for ${options.role}`);
   }
   process.stdout.write(
-    `role=${options.role} model=autodev/${options.role} router=http://127.0.0.1:4100/v1 status=ready\n`
+    `role=${options.role} status=ready\n`
   );
   return 0;
-}
-
-async function ensureRouter(environment: NodeJS.ProcessEnv): Promise<void> {
-  const result = await ensureModelRouter(environment, process.pid);
-  if (result.exitCode !== 0)
-    throw new Error(result.message ?? "model router ensure failed");
 }
 
 export function buildProviderPrompt(
@@ -1239,7 +1204,6 @@ export function runCodex(
 interface ProviderAgentRuntimeEnvironment {
   readonly analystDispatch: boolean;
   readonly execution: NodeJS.ProcessEnv;
-  readonly router: NodeJS.ProcessEnv;
 }
 
 function requestedProviderAgentRole(argv: readonly string[]): string {
@@ -1262,23 +1226,16 @@ function providerAgentRuntimeEnvironment(
       environment
     );
     // Control credentials belong to Runtime-owned MCP processes, not this
-    // provider-agent process or the router readiness probe. Playtest's
-    // dedicated token is read from the protected secret file by the MCP.
+    // provider-agent process. Playtest's dedicated token is read from the
+    // protected secret file by the MCP.
     delete loaded.AUTODEV_CONTROL_API_TOKEN;
     delete loaded.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
     delete loaded.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN;
-    const router = { ...loaded };
-    const minimaxKey = resolveManagedSecret("MINIMAX_API_KEY", loaded);
-    if (minimaxKey) router.MINIMAX_API_KEY = minimaxKey;
-    else delete router.MINIMAX_API_KEY;
-    delete router.CONTEXT7_API_KEY;
-    delete router.AUTODEV_CHATGPT_TUNNEL_API_KEY;
     delete loaded.MINIMAX_API_KEY;
     delete loaded.AUTODEV_CHATGPT_TUNNEL_API_KEY;
     return {
       analystDispatch: false,
-      execution: loaded,
-      router
+      execution: loaded
     };
   }
   const sourceHome =
@@ -1293,15 +1250,9 @@ function providerAgentRuntimeEnvironment(
     environment.CODEX_ENV_FILE?.trim() || path.join(sourceCodexHome, ".env"),
     environment
   );
-  const execution = prepareAnalystCodexHome(setupEnvironment);
   return {
     analystDispatch: true,
-    execution,
-    router: {
-      ...execution,
-      HOME: sourceHome,
-      CODEX_HOME: sourceCodexHome
-    }
+    execution: prepareAnalystCodexHome(setupEnvironment)
   };
 }
 
@@ -1325,7 +1276,6 @@ export async function runProviderAgent(
     isAnalystDispatch ? { ...environment, AUTODEV_PLAYTEST_ANALYSIS_MODE: "1" } : environment
   );
   const options = parseProviderAgentArgs(argv, runtimeEnvironment.execution);
-  await (dependencies.ensureRouter ?? ensureRouter)(runtimeEnvironment.router);
   const execute = dependencies.runCodex ?? runCodex;
   if (options.checkOnly) {
     return checkProviderAgentRole(

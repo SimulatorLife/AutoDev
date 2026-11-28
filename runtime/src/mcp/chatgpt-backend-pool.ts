@@ -611,20 +611,20 @@ class PooledBackendController {
     correlation: McpToolCallCorrelation | undefined,
     call: () => Promise<ToolCallOutcome>
   ): Promise<void> {
-    const startedAt = performance.now();
+    const finish = this.observations?.begin({
+      server:
+        correlation?.server ??
+        ("server" in this.spec ? this.spec.server : this.name),
+      tool: toolName,
+      role: correlation?.role ?? null,
+      workspace: correlation?.workspace ?? null,
+      sessionId: correlation?.sessionId ?? null
+    });
     let status: ToolCallOutcome["status"] = "error";
     try {
       status = (await call()).status;
     } finally {
-      this.observations?.record({
-        server:
-          correlation?.server ??
-          ("server" in this.spec ? this.spec.server : this.name),
-        tool: toolName,
-        role: correlation?.role ?? null,
-        status,
-        durationMs: performance.now() - startedAt
-      });
+      finish?.(status);
     }
   }
 

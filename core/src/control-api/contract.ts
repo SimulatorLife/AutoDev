@@ -160,11 +160,13 @@ only, and its mutations are lifecycle and credential operations
 (enable, disable, rotate, forget): the `configure` mutation that rewrote
 the gateway's published roles and grants is removed, because those are
 repository-owned.
+v43: the MCP runtime read (v2) publishes the gateway snapshot timestamp and
+a nullable bounded in-flight RPC projection, independent of completed calls.
 */
 export const CONTROL_API_CONTRACT = {
   path: "/control/contracts",
   schema: "autodev-control-api-contract-v1",
-  version: 42
+  version: 43
 } as const;
 
 export const controlApiContractResponseSchema = z

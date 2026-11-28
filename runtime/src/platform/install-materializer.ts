@@ -308,6 +308,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/xacpx/discovery-probe.ts",
   "runtime/src/xacpx/http.ts",
   "runtime/src/xacpx/manager.ts",
+  "runtime/src/xacpx/mcp-launch-environment.ts",
   "runtime/src/xacpx/orchestration-ipc.ts",
   "runtime/src/xacpx/pin-ledger.ts",
   "runtime/src/platform/mcode-profile.ts"

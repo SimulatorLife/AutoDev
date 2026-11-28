@@ -25,7 +25,11 @@ import {
   type DataTableProps as DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
-import { McpConnectionBadge } from "./runtime-evidence.ts";
+import {
+  McpConnectionBadge,
+  McpObservationTimestamp,
+  McpPendingCalls
+} from "./runtime-evidence.ts";
 
 /**
 MCP servers resource view.
@@ -226,6 +230,7 @@ export function McpsView({
         return React.createElement(
           "span",
           {
+            className: "flex flex-col gap-1",
             "data-mcp-connection-observed": observation ? "true" : "false",
             ...(observation && {
               "data-mcp-runtime-health": observation.health
@@ -233,7 +238,8 @@ export function McpsView({
           },
           React.createElement(McpConnectionBadge, {
             evidence: observation ?? null
-          })
+          }),
+          React.createElement(McpPendingCalls, { runtime, server: server.name })
         );
       },
       meta: {
@@ -262,6 +268,7 @@ export function McpsView({
       }
     },
     React.createElement(LiveCountRefresh),
+    React.createElement(McpObservationTimestamp, { runtime }),
     React.createElement(SourceValidationIssues, {
       issues: validationIssues,
       testId: "mcp-validation-issues",

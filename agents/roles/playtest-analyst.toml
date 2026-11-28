@@ -3,8 +3,6 @@ name = "playtest-analyst"
 description = "Read-only reasoning analyst for recorded playtest evidence; no code/run/branch/issue-write authority."
 nickname_candidates = ["PlaytestCritic", "GameplayReviewer", "PlaytestEvidenceAnalyst"]
 
-model_provider = "local_model_router"
-model = "autodev/smart"
 model_reasoning_summary = "none"
 
 developer_instructions = """
@@ -15,8 +13,8 @@ developer_instructions = """
 {{AUTODEV_ROLE_PROMPT}}
 """
 
-# Reuses the autodev/smart reasoning model route, but this role does not
-# inherit smart's broad workspace-write/tool surface: sandbox is forced
+# Runs on Codex's own account and models, and does not inherit smart's
+# broad workspace-write/tool surface: sandbox is forced
 # read-only above and every source-write-capable or delegation-capable MCP
 # server below is explicitly disabled rather than assumed off.
 # A sealed role: it works only through its Playtest packet tools, so it has

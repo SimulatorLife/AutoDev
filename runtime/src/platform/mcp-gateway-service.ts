@@ -983,14 +983,20 @@ export function readMcpGatewayState(
 }
 
 /**
-The MCP servers the gateway has served calls for since it started, in the
-Control API's shape; null when no gateway has published its ledger.
+Read completed and pending evidence from the same gateway publication.
 */
-export function readMcpGatewayRuntimeServers(
-  codexHome: string
-): ReturnType<typeof mcpRuntimeServersFromGateway> | null {
+export function readMcpGatewayRuntimeEvidence(codexHome: string) {
   const ledger = readMcpGatewayObservations(codexHome);
-  return ledger === null ? null : mcpRuntimeServersFromGateway(ledger);
+  if (!ledger) return null;
+  const servers = mcpRuntimeServersFromGateway(ledger);
+  return {
+    publishedAt: ledger.publishedAt,
+    servers,
+    inFlight:
+      servers === null || servers.some((server) => server.health === "stale")
+        ? null
+        : ledger.inFlight
+  };
 }
 
 /**

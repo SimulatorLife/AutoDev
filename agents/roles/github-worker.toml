@@ -2,8 +2,6 @@ name = "github-worker"
 description = "Autonomous GitHub worker routed exclusively to opencli web agents with built-in GitHub integration."
 nickname_candidates = ["GitHubWorker", "PrWorker", "IssueWorker"]
 
-model_provider = "local_model_router"
-model = "autodev/github-worker"
 
 developer_instructions = """
 {{AUTODEV_BASE_PROMPT}}

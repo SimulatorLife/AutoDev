@@ -1228,7 +1228,7 @@ export async function fetchMcpRuntime(
   const parsed = controlApiMcpRuntimeResponseSchema.safeParse(result.data);
   return parsed.success
     ? { kind: "ok", data: parsed.data }
-    : invalidResponse("McpRuntime", "autodev-control-mcp-runtime-v1");
+    : invalidResponse("McpRuntime", "autodev-control-mcp-runtime-v2");
 }
 
 /**

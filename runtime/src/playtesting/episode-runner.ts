@@ -1322,7 +1322,7 @@ function highlightSignalsFor(
     });
   }
   for (const draft of context.drafts) {
-    if (draft.events.length > 0) {
+    if (draft.capturedEvents.length > 0) {
       signals.push({
         step: draft.step,
         isEventTransition: true,

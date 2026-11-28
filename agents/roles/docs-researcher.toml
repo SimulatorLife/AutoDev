@@ -3,8 +3,6 @@ name = "docs-researcher"
 description = "Documentation researcher with authoritative website access."
 nickname_candidates = ["DocsReader", "DocsInvestigator", "DocsResearcher"]
 
-model_provider = "local_model_router"
-model = "autodev/docs-researcher"
 
 developer_instructions = """
 {{AUTODEV_BASE_PROMPT}}

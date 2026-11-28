@@ -50,7 +50,9 @@ import { McpAppliedConfiguration as McpAppliedConfig } from "./applied-configura
 import { McpDeclarationEditor } from "./declaration-editor.ts";
 import {
   McpConnectionBadge,
+  McpObservationTimestamp,
   McpObservedTools,
+  McpPendingCalls,
   McpRuntimeEvidence
 } from "./runtime-evidence.ts";
 
@@ -664,6 +666,11 @@ export function McpDetailView({
         React.createElement(McpConnectionBadge, { evidence: observation }),
         React.createElement(
           "p",
+          { className: "mt-2" },
+          React.createElement(McpPendingCalls, { runtime, server: server.name })
+        ),
+        React.createElement(
+          "p",
           { className: `mt-2 ${MUTED_META_CLASS}` },
           observation
             ? "The Runtime has observed this server; its own verdict and timings are on the Connection / Health tab."
@@ -929,6 +936,8 @@ export function McpDetailView({
         { className: SECTION_HEADING_CLASS },
         "Activity & Telemetry"
       ),
+      React.createElement(McpPendingCalls, { runtime, server: server.name }),
+      React.createElement(McpObservationTimestamp, { runtime }),
       React.createElement(ObservedActivity, {
         observation,
         observationAvailable: isObservationAvailable

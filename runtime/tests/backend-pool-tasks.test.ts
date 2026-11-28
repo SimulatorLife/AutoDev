@@ -484,6 +484,71 @@ test(
 );
 
 test(
+  "the gateway publishes pending admitted RPCs and removes them on settlement",
+  { timeout: 15_000 },
+  async () => {
+    const pending = Promise.withResolvers<void>();
+    const observations = new GatewayCallObservations({
+      onRecord: () => {
+        if (observations.snapshot().inFlight?.scopes.length)
+          pending.resolve();
+      }
+    });
+    const f = await fixture(false, observations);
+    try {
+      const session = await f.open();
+      assert.deepEqual(observations.snapshot().inFlight, {
+        scopes: [],
+        overflowCalls: 0
+      });
+      // Refused tools never enter the admitted observation boundary.
+      await f.request(session, "tools/call", { name: "absent", arguments: {} });
+      assert.equal(observations.snapshot().inFlight?.scopes.length, 0);
+      const lost = f.request(session, "tools/call", {
+        name: "echo",
+        arguments: { loseReply: true }
+      });
+      await pending.promise;
+      assert.deepEqual(observations.snapshot().inFlight, {
+        scopes: [
+          {
+            server: "fixture",
+            tool: "echo",
+            role: null,
+            workspace: null,
+            sessionId: null,
+            count: 1
+          }
+        ],
+        overflowCalls: 0
+      });
+      assert.equal(observations.snapshot().servers.length, 0);
+      await lost;
+      assert.deepEqual(observations.snapshot().inFlight, {
+        scopes: [],
+        overflowCalls: 0
+      });
+      assert.equal(observations.snapshot().servers[0]?.failures, 1);
+      // Native task creation settles the RPC; the task pin remains owned
+      // by the existing task lifecycle, not by the in-flight call ledger.
+      const created = await f.request(session, "tools/call", {
+        name: "echo",
+        arguments: {},
+        task: { ttl: TTL_MS }
+      });
+      assert.equal(
+        CreateTaskResultSchema.parse(created.body.result).task.status,
+        "working"
+      );
+      assert.equal(observations.snapshot().inFlight?.scopes.length, 0);
+      assert.equal(observations.snapshot().servers[0]?.calls, 2);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+test(
   "the gateway's ledger records each tool call it served, including a lost reply",
   { timeout: 15_000 },
   async () => {
