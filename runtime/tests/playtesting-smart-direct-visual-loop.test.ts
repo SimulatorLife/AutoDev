@@ -92,30 +92,20 @@ test("a Smart-direct response drives one admitted action through the isolated vi
 
     const policyRequests: string[] = [];
     const policy = new SmartDirectVisualPolicy(target, {
-      endpoint: "http://127.0.0.1:4100/v1/responses",
-      // The Router resolves a turn's workspace from structured metadata and
-      // refuses to guess one, so the decision request is bound to a private
-      // directory.
+      model: "fixture-smart-model",
+      // The decision turn runs in a private, source-empty directory.
       workspacePath: policyWorkspace,
-      fetchImpl: async (_input, init) => {
-        policyRequests.push(String(init?.body ?? ""));
-        const request = JSON.parse(String(init?.body)) as {
-          readonly input: readonly {
-            readonly content: readonly { readonly text?: string }[];
-          }[];
-        };
-        const visibleState = JSON.parse(
-          request.input[0]?.content[0]?.text ?? "{}"
-        ) as {
+      runDecision: async (request) => {
+        policyRequests.push(request.prompt);
+        const visibleState = JSON.parse(request.prompt) as {
           readonly controls: readonly { readonly controlId: string }[];
         };
         const startControl = visibleState.controls.find(
           (control) => control.controlId
         );
-        return Response.json({
-          model: "fixture-smart-model",
-          usage: { input_tokens: 300, output_tokens: 40, total_tokens: 340 },
-          output_text: JSON.stringify({
+        return {
+          usage: { inputTokens: 300, outputTokens: 40 },
+          text: JSON.stringify({
             decision: "act",
             intention: "Start a race to inspect the game screen.",
             prediction:
@@ -128,7 +118,7 @@ test("a Smart-direct response drives one admitted action through the isolated vi
             stopReason: null,
             focusReport: null
           })
-        });
+        };
       }
     });
     const frameBytes = artifacts.readArtifact(first.observation.frame).bytes;

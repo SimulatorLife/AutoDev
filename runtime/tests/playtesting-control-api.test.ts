@@ -64,9 +64,7 @@ import {
   type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
 import {
-  isSmartDirectVisualPolicyAvailable,
-  isSmartDirectVisualPolicyConfigured,
-  resetSmartDirectVisualPolicyAvailabilityCache
+  isSmartDirectVisualPolicyAvailable
 } from "../src/playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -737,8 +735,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
     name: "Gated browser game",
     entryRequirements: "consent-or-age-screen"
   };
-  resetSmartDirectVisualPolicyAvailabilityCache();
-  const smartDirectAvailable = await isSmartDirectVisualPolicyAvailable();
+  const smartDirectAvailable = isSmartDirectVisualPolicyAvailable();
   const response = await callRunControl(
     "GET",
     `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
@@ -773,7 +770,6 @@ test("capabilities expose approved visual targets without claiming an uninstalle
   assert.equal(modes["adapter-accelerated"].status, "check-required");
   assert.equal(modes["autonomous-visual"].targetStore, "available");
   const visualDriverAvailable = isPlaytestVisualBrowserDriverAvailable();
-  const smartDirectConfigured = isSmartDirectVisualPolicyConfigured();
   resetOneJevLocalPolicyAvailabilityCache();
   const oneJevAvailable = await isOneJevLocalVisualPolicyAvailable();
   // The mode can run when at least one decision backend can be reached, so
@@ -807,7 +803,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
     smartDirectPolicy.reasons.some(
       (reason) => reason.code === "smart-direct-policy-unavailable"
     ),
-    !smartDirectConfigured || !smartDirectAvailable
+    !smartDirectAvailable
   );
   assert.equal(
     smartDirectPolicy.status,
@@ -1154,7 +1150,7 @@ test("Control API run, status, list, and cancel delegate to the shared Runtime r
   // not the Smart-directed route alone.
   resetOneJevLocalPolicyAvailabilityCache();
   const aBackendIsReachable =
-    (await isSmartDirectVisualPolicyAvailable()) ||
+    isSmartDirectVisualPolicyAvailable() ||
     (await isOneJevLocalVisualPolicyAvailable());
   assert.equal(
     readiness["autonomous-visual"].status,

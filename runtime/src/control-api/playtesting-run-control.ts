@@ -1289,9 +1289,9 @@ async function capabilitiesForLaunchRequest(input: {
                 isSmartDirectVisualPolicyAvailable())) === true,
             unavailableReason: {
               code: "smart-direct-policy-unavailable",
-              label: "Smart-direct route unavailable",
+              label: "Smart-direct unavailable",
               message:
-                "The authenticated local AutoDev model router Smart-direct requires is not reachable.",
+                "Smart-direct decides on the operator's Codex account: install the Codex CLI, run `codex login`, and configure a Codex smart model on the Providers page.",
               severity: UNAVAILABLE_STATUS
             }
           }),

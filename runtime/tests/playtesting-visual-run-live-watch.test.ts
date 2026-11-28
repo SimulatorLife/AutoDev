@@ -17,9 +17,16 @@ import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import { handlePlaytestingControlApiRequest } from "../src/control-api/playtesting.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import {
+  CodexDecisionError,
+  type CodexDecisionRequest,
+  type CodexDecisionRunner,
+  type CodexDecisionUsage
+} from "../src/playtesting/codex-decision.ts";
+import {
   createPlaytestRunControl,
   type PlaytestingRepositoryOps
 } from "../src/playtesting/run-control.ts";
+import { SmartDirectVisualPolicy } from "../src/playtesting/smart-direct-policy.ts";
 import {
   makeRequest,
   responseBody,
@@ -101,7 +108,7 @@ async function closeServer(
 }
 
 /**
-A gate the fixture router opens when the expected decision request arrives.
+A gate the fixture opens when the expected decision turn arrives.
 */
 interface FixtureRequestSignal {
   readonly requested: Promise<void>;
@@ -152,39 +159,41 @@ function createGameFixtureServer(): Server {
 }
 
 /**
-The fixture model router that answers the Smart-direct decision requests.
+A Smart-direct decision turn the fixture holds open until the test answers.
 */
-interface FixtureRouter {
-  readonly server: Server;
-  readonly responses: ServerResponse[];
-  readonly bodies: Record<string, unknown>[];
+interface HeldDecision {
+  readonly request: CodexDecisionRequest;
+  readonly answer: (decision: unknown, usage: CodexDecisionUsage) => void;
+  readonly fail: (failure: CodexDecisionError["failure"]) => void;
+  readonly isSettled: () => boolean;
 }
 
-function createFixtureRouter(
-  onRequest: (index: number) => void
-): FixtureRouter {
-  const responses: ServerResponse[] = [];
-  const bodies: Record<string, unknown>[] = [];
-  const server = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      assert.equal(request.url, "/v1/responses");
-      assert.equal(
-        request.headers.authorization,
-        "Bearer fixture-router-token"
-      );
-      bodies.push(
-        JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<
-          string,
-          unknown
-        >
-      );
-      responses.push(response);
-      onRequest(responses.length);
+/**
+The fixture Codex decision runner: each turn waits for the test to answer it.
+*/
+function createFixtureDecisions(onRequest: (index: number) => void): {
+  readonly runDecision: CodexDecisionRunner;
+  readonly held: HeldDecision[];
+} {
+  const held: HeldDecision[] = [];
+  const runDecision: CodexDecisionRunner = (request) =>
+    new Promise((resolve, reject) => {
+      let isSettled = false;
+      held.push({
+        request,
+        answer: (decision, usage) => {
+          isSettled = true;
+          resolve({ text: JSON.stringify(decision), usage });
+        },
+        fail: (failure) => {
+          isSettled = true;
+          reject(new CodexDecisionError(failure, failure));
+        },
+        isSettled: () => isSettled
+      });
+      onRequest(held.length);
     });
-  });
-  return { server, responses, bodies };
+  return { runDecision, held };
 }
 
 /**
@@ -210,60 +219,41 @@ async function waitForEpisode(
 The control id the decision request offered to the model.
 */
 function readFirstVisibleControlId(
-  request: Record<string, unknown>
+  request: CodexDecisionRequest
 ): string | undefined {
-  const input = request.input as readonly {
-    readonly content: readonly { readonly text?: string }[];
-  }[];
-  const visibleState = JSON.parse(String(input[0]?.content[0]?.text)) as {
+  const visibleState = JSON.parse(request.prompt) as {
     readonly controls: readonly { readonly controlId: string }[];
   };
   return visibleState.controls[0]?.controlId;
 }
 
 /**
-Answer every router response the fixture still holds open.
+Answer every decision turn the fixture still holds open.
 */
-function releaseHeldRouterResponses(
-  responses: readonly ServerResponse[]
-): void {
-  for (const heldRouterResponse of responses) {
-    if (heldRouterResponse.writableEnded) continue;
-    heldRouterResponse.writeHead(200, {
-      "content-type": "application/json"
-    });
-    heldRouterResponse.end(
-      JSON.stringify({
-        model: "fixture-smart-model",
-        output_text: JSON.stringify({
-          decision: "stop",
-          intention: "Stop because the fixture is cleaning up.",
-          prediction: "No further action is expected.",
-          reasonCode: "fixture-cleanup",
-          action: null,
-          stopReason: "cannot-proceed",
-          focusReport: {
-            objective: null,
-            inScope: [],
-            forbiddenScope: [],
-            stopCriteria: [],
-            outcome: "unknown",
-            summary: "The fixture ended without an objective assessment.",
-            evidenceSteps: []
-          }
-        }),
-        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
-      })
+function releaseHeldDecisions(held: readonly HeldDecision[]): void {
+  for (const decision of held) {
+    if (decision.isSettled()) continue;
+    decision.answer(
+      {
+        decision: "stop",
+        intention: "Stop because the fixture is cleaning up.",
+        prediction: "No further action is expected.",
+        reasonCode: "fixture-cleanup",
+        action: null,
+        stopReason: "cannot-proceed",
+        focusReport: {
+          objective: null,
+          inScope: [],
+          forbiddenScope: [],
+          stopCriteria: [],
+          outcome: "unknown",
+          summary: "The fixture ended without an objective assessment.",
+          evidenceSteps: []
+        }
+      },
+      { inputTokens: 1, outputTokens: 1 }
     );
   }
-}
-
-/**
-Put one environment variable back the way the test found it.
-*/
-function restoreEnvironment(name: string, value: string | undefined): void {
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
 }
 
 test(
@@ -276,20 +266,11 @@ test(
     const policySignal = createRequestSignal();
     const secondPolicySignal = createRequestSignal();
     const thirdPolicySignal = createRequestSignal();
-    const {
-      server: routerServer,
-      responses: routerResponses,
-      bodies: routerBodies
-    } = createFixtureRouter((index) => {
+    const { runDecision, held: heldDecisions } = createFixtureDecisions((index) => {
       if (index === 1) policySignal.release();
       if (index === 2) secondPolicySignal.release();
       if (index === 3) thirdPolicySignal.release();
     });
-    const routerPort = await listen(routerServer);
-    const previousPort = process.env.CODEX_MODEL_ROUTER_PORT;
-    const previousToken = process.env.CODEX_ROUTER_AUTH_TOKEN;
-    process.env.CODEX_MODEL_ROUTER_PORT = String(routerPort);
-    process.env.CODEX_ROUTER_AUTH_TOKEN = "fixture-router-token";
 
     const temporaryRoot = mkdtempSync(path.join(tmpdir(), "visual-run-live-watch-"));
     const artifactRoot = path.join(temporaryRoot, "artifacts");
@@ -339,7 +320,13 @@ test(
       } as unknown as NonNullable<
         Parameters<typeof createPlaytestRunControl>[0]["visualTargetRepository"]
       >,
-      readWorkspaceCatalog: workspaceCatalog
+      readWorkspaceCatalog: workspaceCatalog,
+      createVisualPolicy: ({ target: policyTarget, workspacePath }) =>
+        new SmartDirectVisualPolicy(policyTarget, {
+          model: "fixture-smart-model",
+          workspacePath,
+          runDecision
+        })
     });
     const session = {
       workspaceId: WORKSPACE,
@@ -430,52 +417,30 @@ test(
       assert.equal(response.headers["content-type"], "image/png");
       assert.equal(response.headers["content-length"], frameReference.bytes);
 
-      const firstRouterResponse = routerResponses[0];
+      const firstDecision = heldDecisions[0];
       assert.ok(
-        firstRouterResponse,
-        "the fake router should receive the first decision request"
+        firstDecision,
+        "the fixture should receive the first decision turn"
       );
-      const firstRequest = routerBodies[0];
-      assert.ok(firstRequest);
-      assert.equal(
-        firstRequest.max_output_tokens,
-        500,
-        "Smart-direct must use the request's reduced token budget, not the larger target ceiling."
-      );
-      const startControlId = readFirstVisibleControlId(firstRequest);
+      const startControlId = readFirstVisibleControlId(firstDecision.request);
       assert.ok(startControlId);
-      firstRouterResponse.writeHead(200, {
-        "content-type": "application/json"
-      });
-      firstRouterResponse.end(
-        JSON.stringify({
-          model: "fixture-smart-model",
-          output_text: JSON.stringify({
-            decision: "act",
-            intention: "Open the visible race setup control.",
-            prediction: "The race screen may replace the setup screen.",
-            reasonCode: "inspect-setup",
-            action: { kind: "activate-control", controlId: startControlId },
-            stopReason: null,
-            focusReport: null
-          }),
-          usage: {
-            input_tokens: 100,
-            output_tokens: 20,
-            total_tokens: 120
-          }
-        })
+      firstDecision.answer(
+        {
+        decision: "act",
+        intention: "Open the visible race setup control.",
+        prediction: "The race screen may replace the setup screen.",
+        reasonCode: "inspect-setup",
+        action: { kind: "activate-control", controlId: startControlId },
+        stopReason: null,
+        focusReport: null
+      },
+        { inputTokens: 100, outputTokens: 20 }
       );
 
       await withTimeout(
         secondPolicySignal.requested,
         "The second Smart-direct decision was not called.",
         20_000
-      );
-      assert.equal(
-        routerBodies[1]?.max_output_tokens,
-        380,
-        "Smart-direct must subtract the first response usage from the reduced per-episode token budget."
       );
       const checkpointEpisode = await waitForEpisode(
         episodeRows,
@@ -495,40 +460,30 @@ test(
         frameIndex: 0
       });
 
-      const secondRouterResponse = routerResponses[1];
+      const secondDecision = heldDecisions[1];
       assert.ok(
-        secondRouterResponse,
-        "the fake router should receive the stop decision"
+        secondDecision,
+        "the fixture should receive the stop decision turn"
       );
-      secondRouterResponse.writeHead(200, {
-        "content-type": "application/json"
-      });
-      secondRouterResponse.end(
-        JSON.stringify({
-          model: "fixture-smart-model",
-          output_text: JSON.stringify({
-            decision: "stop",
-            intention: "The setup remains visible, so stop safely.",
-            prediction: "The setup menu will remain visible.",
-            reasonCode: "objective-achieved",
-            action: null,
-            stopReason: "objective-achieved",
-            focusReport: {
-              objective: "Inspect the race setup screen.",
-              inScope: ["Visible setup menu"],
-              forbiddenScope: ["Starting the race"],
-              stopCriteria: ["Stop with setup menu visible."],
-              outcome: "achieved",
-              summary: "The setup menu is visible; I stopped before racing.",
-              evidenceSteps: [0, 1]
-            }
-          }),
-          usage: {
-            input_tokens: 100,
-            output_tokens: 20,
-            total_tokens: 120
-          }
-        })
+      secondDecision.answer(
+        {
+        decision: "stop",
+        intention: "The setup remains visible, so stop safely.",
+        prediction: "The setup menu will remain visible.",
+        reasonCode: "objective-achieved",
+        action: null,
+        stopReason: "objective-achieved",
+        focusReport: {
+          objective: "Inspect the race setup screen.",
+          inScope: ["Visible setup menu"],
+          forbiddenScope: ["Starting the race"],
+          stopCriteria: ["Stop with setup menu visible."],
+          outcome: "achieved",
+          summary: "The setup menu is visible; I stopped before racing.",
+          evidenceSteps: [0, 1]
+        }
+      },
+        { inputTokens: 100, outputTokens: 20 }
       );
       const finalStatus = await runControl.waitForRun(
         session,
@@ -538,7 +493,7 @@ test(
       );
       assert.equal(finalStatus.status, "completed");
       assert.equal(
-        routerResponses.length,
+        heldDecisions.length,
         2,
         "the report reuses the terminal decision instead of adding a model request"
       );
@@ -641,14 +596,9 @@ test(
         "The failure-injection Smart request was not called.",
         20_000
       );
-      const failedPolicyResponse = routerResponses[2];
-      assert.ok(failedPolicyResponse);
-      failedPolicyResponse.writeHead(503, {
-        "content-type": "application/json"
-      });
-      failedPolicyResponse.end(
-        JSON.stringify({ error: "fixture router unavailable" })
-      );
+      const failedDecision = heldDecisions[2];
+      assert.ok(failedDecision);
+      failedDecision.fail("failed");
 
       const failedRunStatus = await runControl.waitForRun(
         session,
@@ -840,13 +790,10 @@ test(
       });
       assert.equal(batchRows.get(interruptedRun.batchId)?.status, "failed");
     } finally {
-      releaseHeldRouterResponses(routerResponses);
-      restoreEnvironment("CODEX_MODEL_ROUTER_PORT", previousPort);
-      restoreEnvironment("CODEX_ROUTER_AUTH_TOKEN", previousToken);
+      releaseHeldDecisions(heldDecisions);
       await runControl.shutdown();
       await restartedRunControl?.shutdown();
       await closeServer(gameServer);
-      await closeServer(routerServer);
       rmSync(temporaryRoot, { recursive: true, force: true });
     }
   }

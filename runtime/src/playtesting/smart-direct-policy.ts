@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 
-import { context as otelContext, propagation } from "@opentelemetry/api";
 import {
   assertPlaytestVisualObservation,
   assertWorkspaceVisualPlaytestTargetApproval,
@@ -27,42 +26,36 @@ import {
 } from "@simulatorlife/autodev-core";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-const SMART_MODEL_ALIAS = "autodev/smart" as const;
+import { ROUTING_POLICY } from "../router/routing.ts";
+import {
+  CodexDecisionError,
+  type CodexDecisionRequest,
+  type CodexDecisionRunner,
+  isCodexDecisionAvailable,
+  runCodexDecision
+} from "./codex-decision.ts";
+
 export const SMART_DIRECT_POLICY_VERSION = "1" as const;
-const DEFAULT_ROUTER_PORT = 4100;
 /**
-Hard ceiling on a single decision. The Router ends its own turn on the same
-deadline, so a decision cannot usefully outlast it.
+Hard ceiling on a single decision.
 */
 const MAX_DECISION_TIMEOUT_MS = 120_000;
-const MAX_RESPONSE_BYTES = 64 * 1024;
+/**
+Bound on the Codex turn's event stream, which carries the answer plus any
+warnings Codex reports about the turn.
+*/
+const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_REQUEST_BYTES = 12 * 1024 * 1024;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 /**
-The decision's answer plus the reasoning the provider spends reaching it.
-
-The cap has to hold the reasoning a real decision costs, because a turn
-cut off mid-reasoning arrives with no answer at all and the episode ends
-on a provider that answered perfectly well.
-
-Measured on the RacingGame screen -- a betting screen whose visible names
-are whole sentences -- a completed decision spent 2,105 output tokens, of
-which 1,987 were reasoning, and a turn at the previous 2,048 cap was cut
-off with `incomplete_details.reason = "max_output_tokens"` and no answer
-at all. The cap below is twice that measured need, so a decision that can
-finish can finish, and the approved per-episode token budget stays the
-real ceiling: the request asks for the smaller of this cap and the tokens
-the episode has left.
-
-The bound does not save a turn that reasons without end: one measured turn
-spent 8,192 tokens and 177 seconds without answering, which the episode's
-own wall-time budget ends before the cap does.
+Reasoning effort for a decision. Measured on the RacingGame betting screen,
+a completed decision spent about two thousand reasoning tokens; the
+approved per-episode token budget, not this setting, is the ceiling.
 */
-const MAX_OUTPUT_TOKENS = 4096;
+const DECISION_REASONING_EFFORT = "medium" as const;
 const MAX_HISTORY_ITEMS = 8;
 const MAX_TEXT_LENGTH = 512;
 const MAX_FOCUS_LENGTH = 2000;
-const LOCAL_ROUTER_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const STOP_REASONS = new Set([
   "objective-achieved",
   "blocked",
@@ -71,9 +64,11 @@ const STOP_REASONS = new Set([
   "privacy-risk",
   "unexpected-state"
 ]);
+const ACTIVATE_CONTROL = "activate-control" as const;
+const POINTER_CLICK = "pointer-click" as const;
+const KEY_PRESS = "key-press" as const;
 const REASON_CODE_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/u;
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu;
-const PORT_PATTERN = /^\d{1,5}$/u;
 const CONTROL_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const RESPONSE_INVALID_CODE = "response-invalid" as const;
 const DECISION_DEADLINE_EXCEEDED = "decision-deadline-exceeded" as const;
@@ -99,11 +94,10 @@ export type SmartDirectPolicyErrorCode =
   | "decision-deadline-exceeded"
   | "frame-unavailable"
   | "frame-too-large"
-  | "router-unavailable"
-  | "router-rejected-request"
+  | "codex-unavailable"
+  | "codex-turn-failed"
   | "response-too-large"
   | "response-invalid"
-  | "response-truncated"
   | "response-usage-unavailable"
   | "response-usage-exceeds-budget"
   | "workspace-unavailable"
@@ -174,14 +168,14 @@ export interface SmartDirectDecisionCommon {
   readonly reasonCode: string;
   readonly modelId: string | null;
   /**
-  The Router reports no model revision for a decision.
+  Codex reports no model revision for a decision.
   */
   readonly modelRevision: string | null;
   readonly backendId: "smart-direct";
   readonly fallback: false;
   readonly fallbackReason: null;
   /**
-  The Router returns no calibrated confidence for the decision.
+  Codex returns no calibrated confidence for the decision.
   */
   readonly confidence: null;
   readonly capabilities: PlaytestVisualDecisionCapabilities;
@@ -234,29 +228,28 @@ export interface SmartDirectPolicyUsage {
 }
 
 export interface SmartDirectPolicyOptions {
-  readonly endpoint?: string;
-  readonly authToken?: string | undefined;
+  /**
+  The Codex model that decides. Defaults to the Codex smart-tier model the
+  operator configured on the Providers page.
+  */
+  readonly model?: string;
   /**
   Optional tighter bound on a single decision. The operative bound is the
-  caller's deadline — the approved per-episode wall-time budget — and this
-  only lowers it. A decision that outlasts the Router's own turn deadline
-  can never be served, so the default imposes no second, competing cap.
+  caller's deadline -- the approved per-episode wall-time budget -- and this
+  only lowers it.
   */
   readonly timeoutMs?: number;
   readonly maxResponseBytes?: number;
   readonly maxRequestBytes?: number;
   readonly maxFrameBytes?: number;
-  readonly maxOutputTokens?: number;
   /**
-  Absolute path of the private workspace this policy's Router requests are
-  bound to. The Router refuses to guess a workspace, and the providers behind
-  it need one to resolve the turn at all, so a decision request without this
-  binding is rejected before it is sent. The caller owns the directory: it is
-  a private, source-empty root -- never the game checkout, because the
-  Smart-direct policy plays a game and must not be able to edit it.
+  Absolute path of the private directory the decision turn runs in. The
+  caller owns it: a private, source-empty root -- never the game checkout,
+  because the Smart-direct policy plays a game and must not be able to edit
+  it.
   */
   readonly workspacePath?: string | null;
-  readonly fetchImpl?: typeof fetch;
+  readonly runDecision?: CodexDecisionRunner;
   readonly now?: () => number;
 }
 
@@ -274,7 +267,7 @@ interface ParsedDecision {
   readonly focusReport: SmartDirectFocusReport | null;
 }
 
-interface RoutedDecisionResponse {
+interface DecisionResponse {
   readonly parsed: ParsedDecision;
   readonly modelId: string;
   readonly usage: {
@@ -284,204 +277,15 @@ interface RoutedDecisionResponse {
   };
 }
 
-function routerEndpoint(
-  portValue = process.env.CODEX_MODEL_ROUTER_PORT
-): string {
-  const value = portValue?.trim() || String(DEFAULT_ROUTER_PORT);
-  if (!PORT_PATTERN.test(value)) {
-    throw new TypeError("The local model router port is invalid.");
-  }
-  const port = Number(value);
-  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-    throw new TypeError("The local model router port is invalid.");
-  }
-  return `http://127.0.0.1:${String(port)}/v1/responses`;
-}
-
 /**
-Cheap, non-network readiness probe: true when the Smart-direct router
-endpoint this policy would construct is well-formed and credential-free
-local AutoDev router endpoint. This never performs a network call; it
-mirrors exactly the configuration {@link SmartDirectVisualPolicy}'s
-constructor requires before it can dispatch a single decision.
+Whether Smart-direct can decide: the Codex CLI is installed, the operator is
+logged in to Codex, and a Codex smart-tier model is configured. Reads only
+local state; it never starts a turn.
 */
-export function isSmartDirectVisualPolicyConfigured(
-  portValue = process.env.CODEX_MODEL_ROUTER_PORT,
-  authToken = process.env.CODEX_ROUTER_AUTH_TOKEN
-): boolean {
-  try {
-    assertLocalRouterEndpoint(routerEndpoint(portValue));
-    // The local router enables bearer authentication whenever this token is
-    // configured. Smart-direct must have the same credential available.
-    return typeof authToken === "string" && authToken.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
-interface SmartDirectAvailabilityCache {
-  readonly endpoint: string;
-  readonly authFingerprint: string;
-  readonly expiresAt: number;
-  readonly available: boolean;
-}
-
-/**
-The cached reachability answer, per endpoint and credential.
-
-The cache is keyed so that a probe for one Router never reads another's
-answer, and so that a probe which overlaps another probe writes its own
-entry rather than reassigning a shared binding.
-*/
-const smartDirectAvailabilityCache = new Map<
-  string,
-  SmartDirectAvailabilityCache
->();
-
-/**
-The key one probe's answer is cached under.
-*/
-function smartDirectAvailabilityKey(
-  endpoint: string,
-  authFingerprint: string
-): string {
-  return `${endpoint}\0${authFingerprint}`;
-}
-
-/**
-The reachability probe has to tell an unreachable Router from a busy one.
-The Router answers this loopback read in milliseconds while it is idle, but
-it also serves every model turn, and a Router that is mid-turn answers the
-same read seconds later. A deadline shorter than that reports a busy Router
-as an unreachable one, which takes the autonomous visual mode offline while
-the route is in fact reachable and a decision would still be dispatched. The
-budget that actually bounds a decision is the policy's own timeout, not this
-probe's deadline.
-*/
-const SMART_DIRECT_AVAILABILITY_TIMEOUT_MS = 10_000;
-
-export interface SmartDirectAvailabilityProbeOptions {
-  readonly portValue?: string | undefined;
-  readonly authToken?: string | undefined;
-  readonly fetchImpl?: typeof fetch;
-  readonly now?: () => number;
-  readonly cacheMs?: number;
-  /**
-  Deadline for the reachability read itself, independent of the cache.
-  */
-  readonly timeoutMs?: number;
-}
-
-/**
-Check the actual local AutoDev router health contract, with a short cache so
-capability reads do not add a network request per render. This probes only
-loopback and authenticates using the same token the decision client uses.
-*/
-export async function isSmartDirectVisualPolicyAvailable(
-  options: SmartDirectAvailabilityProbeOptions = {}
-): Promise<boolean> {
-  const portValue = options.portValue ?? process.env.CODEX_MODEL_ROUTER_PORT;
-  const authToken = options.authToken ?? process.env.CODEX_ROUTER_AUTH_TOKEN;
-  if (!isSmartDirectVisualPolicyConfigured(portValue, authToken)) return false;
-
-  let endpoint: string;
-  try {
-    endpoint = routerEndpoint(portValue);
-    assertLocalRouterEndpoint(endpoint);
-  } catch {
-    return false;
-  }
-  const normalizedToken = authToken!.trim();
-  const authFingerprint = createHash("sha256")
-    .update(normalizedToken)
-    .digest("hex");
-  const now = options.now ?? Date.now;
-  const current = now();
-  const cached = smartDirectAvailabilityCache.get(
-    smartDirectAvailabilityKey(endpoint, authFingerprint)
+export function isSmartDirectVisualPolicyAvailable(): boolean {
+  return (
+    ROUTING_POLICY.smartModel.trim().length > 0 && isCodexDecisionAvailable()
   );
-  if (
-    cached &&
-    cached.endpoint === endpoint &&
-    cached.authFingerprint === authFingerprint &&
-    cached.expiresAt > current
-  ) {
-    return cached.available;
-  }
-
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    Math.max(100, options.timeoutMs ?? SMART_DIRECT_AVAILABILITY_TIMEOUT_MS)
-  );
-  timeout.unref?.();
-  let isAvailable = false;
-  try {
-    const headers: Record<string, string> = {
-      accept: "application/json",
-      authorization: "Bearer " + normalizedToken
-    };
-    const response = await fetchImpl(new URL("/health", endpoint).href, {
-      method: "GET",
-      headers,
-      signal: controller.signal
-    });
-    if (response.ok) {
-      const body = await response.text();
-      if (Buffer.byteLength(body, "utf8") <= 4096) {
-        try {
-          const parsed: unknown = JSON.parse(body);
-          isAvailable =
-            typeof parsed === "object" &&
-            parsed !== null &&
-            !Array.isArray(parsed) &&
-            (parsed as Record<string, unknown>).status === "ok" &&
-            (parsed as Record<string, unknown>).router === "codex-model-router";
-        } catch {
-          isAvailable = false;
-        }
-      }
-    }
-  } catch {
-    isAvailable = false;
-  } finally {
-    clearTimeout(timeout);
-  }
-  smartDirectAvailabilityCache.set(
-    smartDirectAvailabilityKey(endpoint, authFingerprint),
-    {
-      endpoint,
-      authFingerprint,
-      expiresAt: current + Math.max(0, options.cacheMs ?? 1500),
-      available: isAvailable
-    }
-  );
-  return isAvailable;
-}
-
-/**
-Test seam to isolate readiness probe cache lifetimes.
-*/
-export function resetSmartDirectVisualPolicyAvailabilityCache(): void {
-  smartDirectAvailabilityCache.clear();
-}
-
-function assertLocalRouterEndpoint(value: string): void {
-  const endpoint = new URL(value);
-  if (
-    endpoint.protocol !== "http:" ||
-    !LOCAL_ROUTER_HOSTS.has(endpoint.hostname) ||
-    endpoint.username !== "" ||
-    endpoint.password !== "" ||
-    endpoint.pathname !== "/v1/responses" ||
-    endpoint.search !== "" ||
-    endpoint.hash !== ""
-  ) {
-    throw new TypeError(
-      "Smart-direct decisions must use the credential-free local AutoDev model router."
-    );
-  }
 }
 
 function safeVisibleText(value: string): string {
@@ -652,7 +456,7 @@ function parseDecision(value: unknown): ParsedDecision {
   }
   const action = value.action;
   if (
-    action.kind === "activate-control" &&
+    action.kind === ACTIVATE_CONTROL &&
     Object.keys(action).length === 2 &&
     typeof action.controlId === "string" &&
     CONTROL_ID_PATTERN.test(action.controlId)
@@ -668,7 +472,7 @@ function parseDecision(value: unknown): ParsedDecision {
     };
   }
   if (
-    action.kind === "pointer-click" &&
+    action.kind === POINTER_CLICK &&
     Object.keys(action).length === 3 &&
     typeof action.x === "number" &&
     Number.isFinite(action.x) &&
@@ -686,7 +490,7 @@ function parseDecision(value: unknown): ParsedDecision {
     };
   }
   if (
-    action.kind === "key-press" &&
+    action.kind === KEY_PRESS &&
     Object.keys(action).length === 2 &&
     typeof action.key === "string" &&
     (PLAYTEST_VISUAL_SAFE_KEYS as readonly string[]).includes(action.key)
@@ -707,112 +511,100 @@ function parseDecision(value: unknown): ParsedDecision {
   );
 }
 
-function responseText(value: unknown): string | null {
-  if (!isRecord(value)) return null;
-  if (typeof value.output_text === "string") return value.output_text;
-  if (!Array.isArray(value.output)) return null;
-  const texts = value.output.flatMap((item) => {
-    if (!isRecord(item) || !Array.isArray(item.content)) return [];
-    return item.content.flatMap((part) =>
-      isRecord(part) &&
-      part.type === "output_text" &&
-      typeof part.text === "string"
-        ? [part.text]
-        : []
-    );
-  });
-  return texts.length > 0 ? texts.join("\n") : null;
-}
-
 /**
-Whether the provider's answer was cut off at the Runtime's output bound.
-
-A provider that runs out of output room says so in the response it
-returns: the turn is incomplete and the reason names the bound. That is a
-different fact from a provider that answered with something that is not a
-decision, and the two are reported under two different codes so an
-operator can tell them apart.
+The strict JSON Schema Codex holds the decision's final answer to. The
+parser below still validates every field: the schema shapes the answer, it
+does not vouch for it.
 */
-function isOutputTruncated(value: unknown): boolean {
-  if (!isRecord(value) || (value.status !== "incomplete") || !isRecord(value.incomplete_details)) return false;
-  return value.incomplete_details.reason === "max_output_tokens";
-}
-
-function tokenUsage(value: unknown): {
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly totalTokens: number;
-} {
-  if (!isRecord(value) || !isRecord(value.usage)) {
-    throw new SmartDirectPolicyError(
-      "response-usage-unavailable",
-      "Smart-direct usage was not reported; Runtime cannot claim the token budget was enforced."
-    );
-  }
-  const usage = value.usage;
-  const inputTokens = usage.input_tokens;
-  const outputTokens = usage.output_tokens;
-  const totalTokens = usage.total_tokens;
-  if (
-    !Number.isSafeInteger(inputTokens) ||
-    (inputTokens as number) < 0 ||
-    !Number.isSafeInteger(outputTokens) ||
-    (outputTokens as number) < 0 ||
-    !Number.isSafeInteger(totalTokens) ||
-    (totalTokens as number) < 0 ||
-    (totalTokens as number) !==
-      (inputTokens as number) + (outputTokens as number)
-  ) {
-    throw new SmartDirectPolicyError(
-      "response-usage-unavailable",
-      "Smart-direct usage fields are incomplete or inconsistent."
-    );
-  }
-  return {
-    inputTokens: inputTokens as number,
-    outputTokens: outputTokens as number,
-    totalTokens: totalTokens as number
-  };
-}
-
-async function boundedResponseBody(
-  response: Response,
-  maximumBytes: number
-): Promise<unknown> {
-  const stream = response.body;
-  if (!stream) {
-    throw new SmartDirectPolicyError(
-      RESPONSE_INVALID_CODE,
-      "Smart-direct returned no response body."
-    );
-  }
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  for await (const value of stream) {
-    totalBytes += value.byteLength;
-    if (totalBytes > maximumBytes) {
-      throw new SmartDirectPolicyError(
-        "response-too-large",
-        "Smart-direct response exceeded its Runtime size bound."
-      );
+const SHORT_TEXT_LIST = {
+  type: "array",
+  items: { type: "string" }
+} as const;
+const DECISION_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "decision",
+    "intention",
+    "prediction",
+    "reasonCode",
+    "action",
+    "stopReason",
+    "focusReport"
+  ],
+  properties: {
+    decision: { type: "string", enum: ["act", "stop"] },
+    intention: { type: "string" },
+    prediction: { type: "string" },
+    reasonCode: { type: "string" },
+    action: {
+      anyOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "controlId"],
+          properties: {
+            kind: { type: "string", enum: [ACTIVATE_CONTROL] },
+            controlId: { type: "string" }
+          }
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "x", "y"],
+          properties: {
+            kind: { type: "string", enum: [POINTER_CLICK] },
+            x: { type: "number" },
+            y: { type: "number" }
+          }
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "key"],
+          properties: {
+            kind: { type: "string", enum: [KEY_PRESS] },
+            key: { type: "string", enum: [...PLAYTEST_VISUAL_SAFE_KEYS] }
+          }
+        },
+        { type: "null" }
+      ]
+    },
+    stopReason: {
+      anyOf: [{ type: "string", enum: [...STOP_REASONS] }, { type: "null" }]
+    },
+    focusReport: {
+      anyOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "objective",
+            "inScope",
+            "forbiddenScope",
+            "stopCriteria",
+            "outcome",
+            "summary",
+            "evidenceSteps"
+          ],
+          properties: {
+            objective: { anyOf: [{ type: "string" }, { type: "null" }] },
+            inScope: SHORT_TEXT_LIST,
+            forbiddenScope: SHORT_TEXT_LIST,
+            stopCriteria: SHORT_TEXT_LIST,
+            outcome: {
+              type: "string",
+              enum: [...PLAYTEST_PLAYER_FOCUS_OUTCOMES]
+            },
+            summary: { type: "string" },
+            evidenceSteps: { type: "array", items: { type: "integer" } }
+          }
+        },
+        { type: "null" }
+      ]
     }
-    chunks.push(value);
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(
-        Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)))
-      )
-    );
-  } catch {
-    throw new SmartDirectPolicyError(
-      RESPONSE_INVALID_CODE,
-      "Smart-direct returned invalid JSON."
-    );
-  }
-  return parsed;
-}
+};
 
 function decisionInstructions(): string {
   return [
@@ -848,16 +640,37 @@ function decisionInstructions(): string {
   ].join(" ");
 }
 
-function buildDecisionRequest(input: {
+/**
+The turn's token usage, which the approved budget is enforced against.
+*/
+function decisionUsage(
+  usage: Awaited<ReturnType<CodexDecisionRunner>>["usage"]
+): DecisionResponse["usage"] {
+  if (usage === null) {
+    throw new SmartDirectPolicyError(
+      "response-usage-unavailable",
+      "Smart-direct usage was not reported; Runtime cannot claim the token budget was enforced."
+    );
+  }
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    totalTokens: usage.inputTokens + usage.outputTokens
+  };
+}
+
+/**
+The decision prompt: exactly the player-visible state, redacted. The frame
+travels beside it as the turn's image.
+*/
+function buildDecisionPrompt(input: {
   readonly observation: PlaytestVisualObservation;
-  readonly frameBytes: Uint8Array;
   readonly areasOfFocus: string | null;
   readonly currentStep: number;
   readonly history: readonly SmartDirectHistoryEntry[];
   readonly progress: PlaytestVisualDecisionProgress;
-  readonly maxOutputTokens: number;
-}): Record<string, unknown> {
-  const visibleState = JSON.stringify({
+}): string {
+  return JSON.stringify({
     observationId: input.observation.observationId,
     capturedAt: input.observation.capturedAt,
     origin: input.observation.origin,
@@ -900,30 +713,6 @@ function buildDecisionRequest(input: {
       outcome: safeVisibleText(entry.outcome)
     }))
   });
-  return {
-    model: SMART_MODEL_ALIAS,
-    stream: false,
-    max_output_tokens: input.maxOutputTokens,
-    tools: [],
-    instructions: decisionInstructions(),
-    input: [
-      {
-        type: "message",
-        role: "user",
-        content: [
-          { type: "input_text", text: visibleState },
-          {
-            type: "input_image",
-            image_url:
-              "data:" +
-              input.observation.frame.mediaType +
-              ";base64," +
-              Buffer.from(input.frameBytes).toString("base64")
-          }
-        ]
-      }
-    ]
-  };
 }
 
 function validPositiveInteger(value: number, maximum: number): boolean {
@@ -931,10 +720,8 @@ function validPositiveInteger(value: number, maximum: number): boolean {
 }
 
 /**
-Normalize the private workspace a decision request is bound to. The Router
-resolves the workspace from structured request metadata and refuses to guess
-one, so a request without an existing absolute directory is rejected before
-it reaches a provider.
+Normalize the private directory a decision turn runs in. A turn without an
+existing absolute directory is refused before it starts.
 */
 function normalizedWorkspacePath(
   value: string | null | undefined
@@ -956,26 +743,43 @@ function normalizedWorkspacePath(
 }
 
 /**
-Canonical Codex turn metadata for one workspace, keyed by its absolute path.
-The Router and every provider bridge behind it read the turn's workspace
-from exactly this structure.
+The policy error each way a Codex decision turn can fail.
 */
-function turnMetadataForWorkspace(workspacePath: string): string {
-  return JSON.stringify({ workspaces: { [workspacePath]: {} } });
-}
+const CODEX_FAILURES: Readonly<
+  Record<CodexDecisionError["failure"], () => SmartDirectPolicyError>
+> = {
+  aborted: () =>
+    new SmartDirectPolicyError(
+      DECISION_DEADLINE_EXCEEDED,
+      "The Smart-direct decision exceeded the remaining visual session deadline."
+    ),
+  "too-large": () =>
+    new SmartDirectPolicyError(
+      "response-too-large",
+      "Smart-direct response exceeded its Runtime size bound."
+    ),
+  unavailable: () =>
+    new SmartDirectPolicyError(
+      "codex-unavailable",
+      "Codex is not installed or the operator is not logged in."
+    ),
+  failed: () =>
+    new SmartDirectPolicyError(
+      "codex-turn-failed",
+      "The Codex decision turn failed."
+    )
+};
 
 export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
   readonly backendId = "smart-direct" as const;
   private readonly target: WorkspaceVisualPlaytestTargetApproval;
-  private readonly endpoint: string;
-  private readonly authToken: string | undefined;
+  private readonly model: string;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
   private readonly maxRequestBytes: number;
   private readonly maxFrameBytes: number;
-  private readonly maxOutputTokens: number;
   private readonly workspacePath: string | null;
-  private readonly fetchImpl: typeof fetch;
+  private readonly runDecision: CodexDecisionRunner;
   private readonly now: () => number;
   private requestsAttempted = 0;
   private providerAttempts = 0;
@@ -991,23 +795,20 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
   ) {
     assertWorkspaceVisualPlaytestTargetApproval(target);
     this.target = target;
-    this.endpoint = options.endpoint ?? routerEndpoint();
-    assertLocalRouterEndpoint(this.endpoint);
-    this.authToken = options.authToken ?? process.env.CODEX_ROUTER_AUTH_TOKEN;
+    this.model = (options.model ?? ROUTING_POLICY.smartModel).trim();
     this.timeoutMs = options.timeoutMs ?? MAX_DECISION_TIMEOUT_MS;
     this.maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
     this.maxRequestBytes = options.maxRequestBytes ?? MAX_REQUEST_BYTES;
     this.maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
-    this.maxOutputTokens = options.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
     this.workspacePath = normalizedWorkspacePath(options.workspacePath);
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.runDecision = options.runDecision ?? runCodexDecision;
     this.now = options.now ?? (() => performance.now());
     if (
+      this.model.length === 0 ||
       !validPositiveInteger(this.timeoutMs, MAX_DECISION_TIMEOUT_MS) ||
       !validPositiveInteger(this.maxResponseBytes, MAX_RESPONSE_BYTES) ||
       !validPositiveInteger(this.maxRequestBytes, MAX_REQUEST_BYTES) ||
-      !validPositiveInteger(this.maxFrameBytes, MAX_FRAME_BYTES) ||
-      !validPositiveInteger(this.maxOutputTokens, MAX_OUTPUT_TOKENS)
+      !validPositiveInteger(this.maxFrameBytes, MAX_FRAME_BYTES)
     ) {
       throw new TypeError("Smart-direct policy bounds are invalid.");
     }
@@ -1031,11 +832,11 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
     this.requestsAttempted += 1;
     const startedAt = this.now();
     try {
-      const routed = await this.requestDecision(input, request);
+      const answered = await this.requestDecision(input, request);
       this.decisionsReturned += 1;
       return this.toDecision(
         input,
-        routed,
+        answered,
         Math.max(0, this.now() - startedAt)
       );
     } finally {
@@ -1044,7 +845,7 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
   }
 
   private prepareRequest(input: SmartDirectDecisionInput): {
-    readonly body: string;
+    readonly request: Omit<CodexDecisionRequest, "signal">;
     readonly timeoutMs: number;
   } {
     assertWorkspaceVisualPlaytestTargetApproval(this.target);
@@ -1071,13 +872,11 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
       );
     }
     if (this.workspacePath === null) {
-      // The Router refuses to guess which workspace a turn belongs to, and the
-      // providers behind it cannot resolve a turn without one. Sending the
-      // request anyway would fail at the Router with a transport-level error
-      // that hides the missing binding.
+      // The decision turn runs in a private, source-empty directory; without
+      // one it would run wherever the Runtime happens to be.
       throw new SmartDirectPolicyError(
         "workspace-unavailable",
-        "The Smart-direct policy has no private workspace to bind its Router request to."
+        "The Smart-direct policy has no private workspace to run its decision in."
       );
     }
     const remainingTokens =
@@ -1122,63 +921,53 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
         "The visual session deadline elapsed before Smart-direct could decide."
       );
     }
-    const request = buildDecisionRequest({
+    const prompt = buildDecisionPrompt({
       observation: input.observation,
-      frameBytes: input.frameBytes,
       areasOfFocus: input.areasOfFocus,
       currentStep: input.history.length,
       history: input.history,
-      progress: input.progress,
-      maxOutputTokens: Math.min(this.maxOutputTokens, remainingTokens)
+      progress: input.progress
     });
-    const body = JSON.stringify(request);
-    if (new TextEncoder().encode(body).byteLength > this.maxRequestBytes) {
+    if (
+      Buffer.byteLength(prompt, "utf8") + input.frameBytes.byteLength >
+      this.maxRequestBytes
+    ) {
       throw new SmartDirectPolicyError(
         "frame-too-large",
         "The bounded Smart-direct request exceeded its Runtime input size limit."
       );
     }
-    return { body, timeoutMs: Math.min(this.timeoutMs, remainingTimeMs) };
+    return {
+      request: {
+        model: this.model,
+        reasoningEffort: DECISION_REASONING_EFFORT,
+        instructions: decisionInstructions(),
+        prompt,
+        image: input.frameBytes,
+        outputSchema: DECISION_OUTPUT_SCHEMA,
+        workspacePath: this.workspacePath,
+        maxOutputBytes: this.maxResponseBytes
+      },
+      timeoutMs: Math.min(this.timeoutMs, remainingTimeMs)
+    };
   }
 
   private async requestDecision(
     input: SmartDirectDecisionInput,
-    request: { readonly body: string; readonly timeoutMs: number }
-  ): Promise<RoutedDecisionResponse> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), request.timeoutMs);
+    prepared: {
+      readonly request: Omit<CodexDecisionRequest, "signal">;
+      readonly timeoutMs: number;
+    }
+  ): Promise<DecisionResponse> {
     let isUsageRecorded = false;
     try {
-      // One logical decision costs one call to the Router: the policy does not
-      // retry, so a provider attempt and a logical request are the same count.
+      // One logical decision is one Codex turn: the policy does not retry, so
+      // a provider attempt and a logical request are the same count.
       this.providerAttempts += 1;
-      const response = await this.postRequest(request.body, controller.signal);
-      if (!response.ok) {
-        throw new SmartDirectPolicyError(
-          "router-rejected-request",
-          "The local AutoDev model router rejected the Smart-direct decision."
-        );
-      }
-      const responseBody = await boundedResponseBody(
-        response,
-        this.maxResponseBytes
-      );
-      const usage = tokenUsage(responseBody);
+      const answered = await this.answer(prepared);
+      const usage = decisionUsage(answered.usage);
       isUsageRecorded = true;
       this.tokensUsed += usage.totalTokens;
-      if (!isRecord(responseBody) || typeof responseBody.model !== "string") {
-        throw new SmartDirectPolicyError(
-          RESPONSE_INVALID_CODE,
-          "The Smart-direct response did not identify its resolved model."
-        );
-      }
-      const modelId = responseBody.model.trim();
-      if (modelId.length === 0) {
-        throw new SmartDirectPolicyError(
-          RESPONSE_INVALID_CODE,
-          "The Smart-direct response did not identify its resolved model."
-        );
-      }
       if (this.now() > input.deadlineMonotonicMs) {
         throw new SmartDirectPolicyError(
           DECISION_DEADLINE_EXCEEDED,
@@ -1191,18 +980,8 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
           "Smart-direct response usage exceeded the approved token budget; the action was not dispatched."
         );
       }
-      const text = responseText(responseBody);
+      const text = answered.text;
       if (text === null || text.length > 4096) {
-        // A turn the provider cut off at the Runtime's own output bound is not
-        // a turn that failed to decide. The provider answered and ran out of
-        // room, and saying so is what lets the operator tell a bound that was
-        // too small from a model that would not decide.
-        if (isOutputTruncated(responseBody)) {
-          throw new SmartDirectPolicyError(
-            "response-truncated",
-            "The Smart-direct response was cut off at the Runtime's output bound before it answered."
-          );
-        }
         throw new SmartDirectPolicyError(
           RESPONSE_INVALID_CODE,
           "Smart-direct returned no bounded decision text."
@@ -1218,74 +997,37 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
           "Smart-direct returned malformed decision JSON."
         );
       }
-      return { parsed, modelId, usage };
+      return { parsed, modelId: this.model, usage };
     } catch (error) {
       if (!isUsageRecorded) this.tokenUsageComplete = false;
-      if (error instanceof SmartDirectPolicyError) throw error;
-      if (controller.signal.aborted) {
-        throw new SmartDirectPolicyError(
-          DECISION_DEADLINE_EXCEEDED,
-          "The Smart-direct decision exceeded the remaining visual session deadline."
-        );
-      }
-      throw new SmartDirectPolicyError(
-        "router-unavailable",
-        "The local AutoDev model router could not complete the Smart-direct decision."
-      );
-    } finally {
-      clearTimeout(timer);
+      throw error;
     }
   }
 
-  private async postRequest(
-    body: string,
-    signal: AbortSignal
-  ): Promise<Response> {
-    const headers: Record<string, string> = {
-      accept: "application/json",
-      "content-type": "application/json"
-    };
-    if (this.authToken?.trim()) {
-      headers.authorization = `Bearer ${this.authToken.trim()}`;
-    }
-    if (this.workspacePath !== null) {
-      // The Router resolves the turn's workspace from this structured metadata
-      // and refuses to guess one, so the decision is bound to the private
-      // workspace the caller prepared for it.
-      headers["x-codex-turn-metadata"] = turnMetadataForWorkspace(
-        this.workspacePath
-      );
-    }
-    const traceCarrier: Record<string, string> = {};
-    propagation.inject(otelContext.active(), traceCarrier);
-    Object.assign(headers, traceCarrier);
+  /**
+  Run the Codex turn, translating its failures into the policy's codes.
+  */
+  private async answer(prepared: {
+    readonly request: Omit<CodexDecisionRequest, "signal">;
+    readonly timeoutMs: number;
+  }): Promise<Awaited<ReturnType<CodexDecisionRunner>>> {
+    const signal = AbortSignal.timeout(Math.max(1, Math.ceil(prepared.timeoutMs)));
     try {
-      return await this.fetchImpl(this.endpoint, {
-        method: "POST",
-        headers,
-        body,
-        signal
-      });
-    } catch {
-      if (signal.aborted) {
-        throw new SmartDirectPolicyError(
-          DECISION_DEADLINE_EXCEEDED,
-          "The Smart-direct decision exceeded the remaining visual session deadline."
-        );
+      return await this.runDecision({ ...prepared.request, signal });
+    } catch (error) {
+      if (!(error instanceof CodexDecisionError)) {
+        throw CODEX_FAILURES.failed();
       }
-      throw new SmartDirectPolicyError(
-        "router-unavailable",
-        "The local AutoDev model router could not complete the Smart-direct decision."
-      );
+      throw CODEX_FAILURES[error.failure]();
     }
   }
 
   private toDecision(
     input: SmartDirectDecisionInput,
-    routed: RoutedDecisionResponse,
+    answered: DecisionResponse,
     latencyMs: number
   ): SmartDirectDecision {
-    const { parsed, modelId, usage } = routed;
+    const { parsed, modelId, usage } = answered;
     const common: SmartDirectDecisionCommon = {
       intention: parsed.intention,
       predictedVisibleEffect: parsed.prediction,

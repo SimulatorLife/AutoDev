@@ -35,19 +35,19 @@ test("an episode recovers from a control the page moved", async () => {
   // The episode looked again after the refusal instead of ending on it.
   assert.equal(run.driver.attempts.length, 2);
   assert.equal(run.driver.observations, 3);
-  assert.equal(run.routerRequests.length, 3);
+  assert.equal(run.decisionRequests.length, 3);
   assert.equal(run.episode.status, "completed");
   assert.deepEqual(run.episode.termination, { reason: "unknown", step: 2 });
 
   // The refusal is in the history the next decision read, with what it did.
-  const secondRequest = visibleStateOf(run.routerRequests[1]!);
+  const secondRequest = visibleStateOf(run.decisionRequests[1]!);
   assert.equal(secondRequest.recentHistory.length, 1);
   assert.equal(
     secondRequest.recentHistory[0]?.outcome,
     "refused: control-changed",
     "the decision backend must see that the refused action never reached the game"
   );
-  const thirdRequest = visibleStateOf(run.routerRequests[2]!);
+  const thirdRequest = visibleStateOf(run.decisionRequests[2]!);
   assert.deepEqual(
     thirdRequest.recentHistory.map((entry) => entry.outcome),
     ["refused: control-changed", "dispatched"]
@@ -86,7 +86,7 @@ test("a refusal that is final ends the episode with the truthful reason", async 
 
   assert.equal(run.driver.attempts.length, 1);
   assert.equal(run.driver.observations, 1);
-  assert.equal(run.routerRequests.length, 1);
+  assert.equal(run.decisionRequests.length, 1);
   assert.equal(run.episode.status, "crashed");
   assert.deepEqual(
     run.episode.termination,

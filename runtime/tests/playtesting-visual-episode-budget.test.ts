@@ -10,9 +10,7 @@ healthy episode as a runtime failure.
 */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -29,10 +27,15 @@ import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import {
+  CodexDecisionError,
+  type CodexDecisionRunner
+} from "../src/playtesting/codex-decision.ts";
+import {
   createPlaytestRunControl,
   type PlaytestingRepositoryOps,
   type PlaytestMcpSession
 } from "../src/playtesting/run-control.ts";
+import { SmartDirectVisualPolicy } from "../src/playtesting/smart-direct-policy.ts";
 import type {
   PlaytestVisualDriverOpener,
   PlaytestVisualEpisodeDriver
@@ -196,41 +199,32 @@ class FakeVisualDriver implements PlaytestVisualEpisodeDriver {
 }
 
 /**
-A local stand-in for the model Router, so no provider is ever contacted.
+A stand-in for the Codex decision turn, so no provider is ever contacted. It
+honours the turn's abort signal the way the real turn does.
 */
-async function startFakeRouter(
+function fakeDecisions(
   decision: unknown,
   delayMs: number
-): Promise<{
-  readonly port: number;
-  readonly close: () => Promise<void>;
-  readonly requests: number[];
-}> {
+): { readonly runDecision: CodexDecisionRunner; readonly requests: number[] } {
   const requests: number[] = [];
-  const server = createServer((request, response) => {
+  const runDecision: CodexDecisionRunner = (request) => {
     requests.push(Date.now());
-    setTimeout(() => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          model: "fixture-smart-model",
-          usage: { input_tokens: 300, output_tokens: 40, total_tokens: 340 },
-          output_text: JSON.stringify(decision)
-        })
-      );
-    }, delayMs);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  return {
-    port: address.port,
-    requests,
-    close: async () => {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        request.signal.removeEventListener("abort", abort);
+        resolve({
+          text: JSON.stringify(decision),
+          usage: { inputTokens: 300, outputTokens: 40 }
+        });
+      }, delayMs);
+      const abort = (): void => {
+        clearTimeout(timer);
+        reject(new CodexDecisionError("aborted", "aborted"));
+      };
+      request.signal.addEventListener("abort", abort, { once: true });
+    });
   };
+  return { runDecision, requests };
 }
 
 const STOP_DECISION = {
@@ -255,7 +249,7 @@ const STOP_DECISION = {
 interface EpisodeRun {
   readonly episode: PlaytestEpisode;
   readonly driver: FakeVisualDriver;
-  readonly routerRequests: number;
+  readonly decisionRequests: number;
 }
 
 /**
@@ -278,9 +272,7 @@ async function runVisualEpisode(options: {
   const artifactRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "visual-budget-artifacts-"))
   );
-  const router = await startFakeRouter(options.decision, options.routerDelayMs);
-  const previousPort = process.env.CODEX_MODEL_ROUTER_PORT;
-  process.env.CODEX_MODEL_ROUTER_PORT = String(router.port);
+  const decisions = fakeDecisions(options.decision, options.routerDelayMs);
   const episodes: PlaytestEpisode[] = [];
   let driver: FakeVisualDriver | null = null;
   try {
@@ -342,7 +334,13 @@ async function runVisualEpisode(options: {
       launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
       visualTargetRepository,
       readWorkspaceCatalog: enabledWorkspaceCatalog(),
-      openVisualDriver
+      openVisualDriver,
+      createVisualPolicy: ({ target, workspacePath }) =>
+        new SmartDirectVisualPolicy(target, {
+          model: "fixture-smart-model",
+          workspacePath,
+          runDecision: decisions.runDecision
+        })
     });
     const request: PlaytestLaunchRequest = {
       schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -365,12 +363,9 @@ async function runVisualEpisode(options: {
       // Every revision of the one episode is persisted; the last one is final.
       episode,
       driver,
-      routerRequests: router.requests.length
+      decisionRequests: decisions.requests.length
     };
   } finally {
-    if (previousPort === undefined) delete process.env.CODEX_MODEL_ROUTER_PORT;
-    else process.env.CODEX_MODEL_ROUTER_PORT = previousPort;
-    await router.close();
     rmSync(visualRoot, { recursive: true, force: true });
     rmSync(artifactRoot, { recursive: true, force: true });
   }
@@ -384,7 +379,7 @@ test("a visual episode stops at the approved wall-time budget instead of failing
     routerDelayMs: 0
   });
   assert.equal(
-    run.routerRequests,
+    run.decisionRequests,
     0,
     "a decision must not be sent once the approved wall-time budget is spent"
   );
@@ -410,7 +405,7 @@ test("a decision is bounded by the approved wall-time budget, not by a shorter c
     // The model answers long after the approved budget is gone.
     routerDelayMs: 5000
   });
-  assert.equal(run.routerRequests, 1);
+  assert.equal(run.decisionRequests, 1);
   assert.equal(run.episode.status, "budget-truncated");
   assert.deepEqual(run.episode.completionCounts.budgetTruncated, 1);
   assert.deepEqual(run.episode.completionCounts.infrastructureFailed, 0);
@@ -426,7 +421,7 @@ test("a visual episode completes when the model answers inside the budget", asyn
     decision: STOP_DECISION,
     routerDelayMs: 0
   });
-  assert.equal(run.routerRequests, 1);
+  assert.equal(run.decisionRequests, 1);
   assert.equal(run.episode.status, "completed");
   assert.deepEqual(run.episode.completionCounts.completed, 1);
   assert.deepEqual(run.episode.completionCounts.infrastructureFailed, 0);
@@ -441,7 +436,7 @@ test("a visual episode records the usage budget, not the step cap, when the poli
     // budget is smaller, so the decision is refused once the response is read.
     limits: targetLimits({ smartTokensPerEpisode: 300 })
   });
-  assert.equal(run.routerRequests, 1);
+  assert.equal(run.decisionRequests, 1);
   assert.equal(run.episode.status, "budget-truncated");
   assert.deepEqual(
     run.episode.termination,

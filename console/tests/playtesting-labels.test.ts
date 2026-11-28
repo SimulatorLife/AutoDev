@@ -172,11 +172,11 @@ test("a run the runtime ended says which failure it recorded", () => {
     runtimeFailureExplanation("smart-direct:response-invalid"),
     "The decision backend's answer could not be read as a decision, so no action was taken. No terminal game outcome was observed; no win or loss is inferred."
   );
-  // A turn cut off at the Runtime's own output bound is not a turn that
-  // failed to decide: the provider answered and ran out of room.
+  // A Codex that cannot start is a setup fault the operator can fix, not a
+  // decision the model refused.
   assert.equal(
-    runtimeFailureExplanation("smart-direct:response-truncated"),
-    "The decision backend's answer was cut off at the Runtime's output bound before it answered, so no action was taken. No terminal game outcome was observed; no win or loss is inferred."
+    runtimeFailureExplanation("smart-direct:codex-unavailable"),
+    "Codex is not installed or not logged in, so no decision could be asked for. No terminal game outcome was observed; no win or loss is inferred."
   );
   // A cause the Console does not recognise is shown as it was recorded rather
   // than described in a guess.

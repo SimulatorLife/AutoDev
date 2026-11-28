@@ -2,15 +2,13 @@
 The harness for a visual episode that runs against a scripted browser.
 
 The Runtime's episode loop is exercised through the same MCP run control the
-product uses, with the browser and the model Router replaced by fixtures.
+product uses, with the browser and the Codex decision turn replaced by fixtures.
 What is left is the product's own machinery: the launch request, the
 approval, the budgets, the loop, the trace and the persisted episode.
 */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -27,11 +25,16 @@ import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../../src/playtesting/artifact-store.ts";
+import type {
+  CodexDecisionRequest,
+  CodexDecisionRunner
+} from "../../src/playtesting/codex-decision.ts";
 import {
   createPlaytestRunControl,
   type PlaytestingRepositoryOps,
   type PlaytestMcpSession
 } from "../../src/playtesting/run-control.ts";
+import { SmartDirectVisualPolicy } from "../../src/playtesting/smart-direct-policy.ts";
 import type {
   PlaytestVisualActionReceipt,
   PlaytestVisualDriverOpener,
@@ -248,50 +251,24 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
   }
 }
 
-export interface DecisionRequest {
-  readonly input: readonly {
-    readonly content: readonly { readonly text?: string }[];
-  }[];
-}
-
 /**
-A local stand-in for the model Router, so no provider is ever contacted.
+A stand-in for the Codex decision turn, so no provider is ever contacted. It
+answers the scripted decisions in order and repeats the last one.
 */
-async function startFakeRouter(decisions: readonly unknown[]): Promise<{
-  readonly port: number;
-  readonly close: () => Promise<void>;
-  readonly requests: DecisionRequest[];
-}> {
-  const requests: DecisionRequest[] = [];
-  const server = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      requests.push(
-        JSON.parse(Buffer.concat(chunks).toString("utf8")) as DecisionRequest
-      );
-      const decision = decisions[requests.length - 1] ?? decisions.at(-1);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          model: "fixture-smart-model",
-          usage: { input_tokens: 300, output_tokens: 40, total_tokens: 340 },
-          output_text: JSON.stringify(decision)
-        })
-      );
-    });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  return {
-    port: address.port,
-    requests,
-    close: async () => {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+function scriptedDecisions(decisions: readonly unknown[]): {
+  readonly runDecision: CodexDecisionRunner;
+  readonly requests: CodexDecisionRequest[];
+} {
+  const requests: CodexDecisionRequest[] = [];
+  const runDecision: CodexDecisionRunner = async (request) => {
+    requests.push(request);
+    const decision = decisions[requests.length - 1] ?? decisions.at(-1);
+    return {
+      text: JSON.stringify(decision),
+      usage: { inputTokens: 300, outputTokens: 40 }
+    };
   };
+  return { runDecision, requests };
 }
 
 /**
@@ -332,13 +309,13 @@ export const STOP_DECISION = {
 export interface EpisodeRun {
   readonly episode: PlaytestEpisode;
   readonly driver: ScriptedVisualDriver;
-  readonly routerRequests: DecisionRequest[];
+  readonly decisionRequests: CodexDecisionRequest[];
   readonly traceSteps: readonly Record<string, unknown>[];
 }
 
 /**
 Runs one autonomous-visual episode against the scripted browser and the
-fake Router, and returns the persisted episode with the trace it recorded.
+scripted decision turn, and returns the persisted episode with the trace it recorded.
 */
 export async function runVisualEpisode(options: {
   readonly script: readonly (PlaytestVisualActionRefusalReason | null)[];
@@ -358,9 +335,7 @@ export async function runVisualEpisode(options: {
   const artifactRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "visual-episode-artifacts-"))
   );
-  const router = await startFakeRouter(options.decisions);
-  const previousPort = process.env.CODEX_MODEL_ROUTER_PORT;
-  process.env.CODEX_MODEL_ROUTER_PORT = String(router.port);
+  const decisions = scriptedDecisions(options.decisions);
   const episodes: PlaytestEpisode[] = [];
   let driver: ScriptedVisualDriver | null = null;
   try {
@@ -428,7 +403,13 @@ export async function runVisualEpisode(options: {
       launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
       visualTargetRepository,
       readWorkspaceCatalog: enabledWorkspaceCatalog(),
-      openVisualDriver
+      openVisualDriver,
+      createVisualPolicy: ({ target, workspacePath }) =>
+        new SmartDirectVisualPolicy(target, {
+          model: "fixture-smart-model",
+          workspacePath,
+          runDecision: decisions.runDecision
+        })
     });
     const request: PlaytestLaunchRequest = {
       schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -451,13 +432,10 @@ export async function runVisualEpisode(options: {
       // Every revision of the one episode is persisted; the last one is final.
       episode,
       driver,
-      routerRequests: router.requests,
+      decisionRequests: decisions.requests,
       traceSteps: readTraceSteps(artifactRoot, episode)
     };
   } finally {
-    if (previousPort === undefined) delete process.env.CODEX_MODEL_ROUTER_PORT;
-    else process.env.CODEX_MODEL_ROUTER_PORT = previousPort;
-    await router.close();
     rmSync(visualRoot, { recursive: true, force: true });
     rmSync(artifactRoot, { recursive: true, force: true });
   }
@@ -486,7 +464,7 @@ function readTraceSteps(
 /**
 The visible state the decision backend was asked to read.
 */
-export function visibleStateOf(request: DecisionRequest): {
+export function visibleStateOf(request: CodexDecisionRequest): {
   readonly recentHistory: readonly {
     readonly step: number;
     readonly action: string;
@@ -503,8 +481,7 @@ export function visibleStateOf(request: DecisionRequest): {
     readonly maxUnchangedMs: number | null;
   };
 } {
-  const text = request.input[0]?.content[0]?.text ?? "{}";
-  return JSON.parse(text) as {
+  return JSON.parse(request.prompt) as {
     readonly recentHistory: readonly {
       readonly step: number;
       readonly action: string;

@@ -7,9 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync
+  statSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -20,6 +18,7 @@ import {
   type TomlTable,
   type TomlValue
 } from "@simulatorlife/autodev-runtime/config";
+import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
@@ -42,7 +41,6 @@ const repositoryRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
 );
 const CODEX_CONFIG_FILE = "config.toml";
-const CODEX_AUTH_FILE = "auth.json";
 const BROWSER_TESTER_ROLE = "browser-tester";
 const PLAYTESTER_ROLE = "playtester";
 const PLAYTEST_ANALYST_ROLE = "playtest-analyst";
@@ -192,23 +190,6 @@ function copyRegularFileIfPresent(
   copyFileSync(source, destination);
 }
 
-/**
-Link the operator's Codex login into the isolated analyst home. The analyst
-runs on Codex's own account; a link, not a copy, keeps a token refresh written
-by the analyst in the operator's single login file.
-*/
-function linkAnalystAuth(homes: AnalystCodexHomes): void {
-  const source = path.join(homes.sourceCodexHome, CODEX_AUTH_FILE);
-  if (!existsSync(source) || !lstatSync(source).isFile()) {
-    throw new Error(
-      `The source Codex login ${source} is missing; run \`codex login\` first.`
-    );
-  }
-  const destination = path.join(homes.codexHome, CODEX_AUTH_FILE);
-  rmSync(destination, { force: true });
-  symlinkSync(source, destination);
-}
-
 function copyAnalystRole(homes: AnalystCodexHomes): void {
   const sourceAgents = path.join(homes.sourceCodexHome, "agents");
   const requiredRole = path.join(sourceAgents, "playtest-analyst.toml");
@@ -278,7 +259,7 @@ function prepareAnalystCodexHome(
     "The source Codex configuration",
     true
   );
-  linkAnalystAuth(homes);
+  linkCodexLogin(homes.sourceCodexHome, homes.codexHome);
   copyAnalystSkill(environment, homes, trustedRepositoryRoot);
   return {
     ...environment,

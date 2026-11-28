@@ -86,6 +86,7 @@
     "./router/usage": "./src/router/usage.ts",
     "./shared/autodev-home": "./src/shared/autodev-home.ts",
     "./shared/bundled-plugins": "./src/shared/bundled-plugins.ts",
+    "./shared/codex-login": "./src/shared/codex-login.ts",
     "./shared/entry-point": "./src/shared/entry-point.ts",
     "./shared/env": "./src/shared/env.ts",
     "./shared/error-message": "./src/shared/error-message.ts",

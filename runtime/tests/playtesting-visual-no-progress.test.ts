@@ -54,7 +54,7 @@ test("an episode ends and says so when the game stops advancing", async () => {
 
   // The bound is the operator's threshold, not the step cap: the episode
   // stopped after three decisions that showed no advance, not after twenty.
-  assert.equal(run.routerRequests.length, 3);
+  assert.equal(run.decisionRequests.length, 3);
   assert.equal(run.driver.attempts.length, 3);
 
   // The step that showed the game where it was is in the trace, so the
@@ -82,11 +82,11 @@ test("an approval without thresholds is never cut short for not advancing", asyn
   });
 
   assert.equal(run.episode.termination.reason, "step-limit");
-  assert.equal(run.routerRequests.length, 4);
+  assert.equal(run.decisionRequests.length, 4);
 
   // The backend is told what the Runtime measured, and that no threshold is
   // in force.
-  const second = visibleStateOf(run.routerRequests[1]!);
+  const second = visibleStateOf(run.decisionRequests[1]!);
   assert.equal(second.progress.advanced, false);
   assert.equal(second.progress.maxUnchangedDecisions, null);
   assert.equal(second.progress.maxUnchangedMs, null);
@@ -110,17 +110,17 @@ test("the decision backend is told that the game is not advancing", async () => 
   });
 
   // The first decision sees a game that advanced: the episode has started.
-  const first = visibleStateOf(run.routerRequests[0]!);
+  const first = visibleStateOf(run.decisionRequests[0]!);
   assert.equal(first.progress.advanced, true);
   assert.equal(first.progress.unchangedSteps, 0);
   assert.equal(first.progress.maxUnchangedDecisions, 3);
   assert.equal(first.progress.maxUnchangedMs, 60_000);
 
   // The second one sees that nothing changed, and so does the third.
-  const second = visibleStateOf(run.routerRequests[1]!);
+  const second = visibleStateOf(run.decisionRequests[1]!);
   assert.equal(second.progress.advanced, false);
   assert.equal(second.progress.unchangedSteps, 1);
-  const third = visibleStateOf(run.routerRequests[2]!);
+  const third = visibleStateOf(run.decisionRequests[2]!);
   assert.equal(third.progress.advanced, false);
   assert.equal(third.progress.unchangedSteps, 2);
 });
@@ -149,15 +149,15 @@ test("a page that is still loading does not spend the no-progress budget", async
   // game that is still loading has not had the chance to advance, and the
   // budget is not spent on it.
   assert.equal(run.episode.termination.reason, "step-limit");
-  assert.equal(run.routerRequests.length, 6);
+  assert.equal(run.decisionRequests.length, 6);
 
   // The backend is told the page is loading, so it does not read an unchanged
   // screen behind a load as a game that is refusing to respond.
-  const second = visibleStateOf(run.routerRequests[1]!);
+  const second = visibleStateOf(run.decisionRequests[1]!);
   assert.equal(second.progress.loading, true);
   assert.equal(second.progress.advanced, false);
   assert.equal(second.progress.unchangedSteps, 0);
-  const third = visibleStateOf(run.routerRequests[2]!);
+  const third = visibleStateOf(run.decisionRequests[2]!);
   assert.equal(third.progress.loading, true);
   assert.equal(third.progress.unchangedSteps, 0);
 });
@@ -183,5 +183,5 @@ test("a game that advances is never called stuck", async () => {
   // The episode ran to the step cap instead of being cut short: the guard
   // only fires when the game really is where it was.
   assert.equal(run.episode.termination.reason, "step-limit");
-  assert.equal(run.routerRequests.length, 20);
+  assert.equal(run.decisionRequests.length, 20);
 });

@@ -139,13 +139,12 @@ const RUNTIME_FAILURE_CAUSES = {
     "The game's screen could not be captured, so no decision could be asked for.",
   "frame-too-large":
     "The captured screen was too large to send to the decision backend.",
-  "router-unavailable": "The model router could not be reached.",
-  "router-rejected-request": "The model router refused the decision request.",
+  "codex-unavailable":
+    "Codex is not installed or not logged in, so no decision could be asked for.",
+  "codex-turn-failed": "The Codex decision turn failed.",
   "response-too-large": "The decision backend's answer was too large to read.",
   "response-invalid":
     "The decision backend's answer could not be read as a decision, so no action was taken.",
-  "response-truncated":
-    "The decision backend's answer was cut off at the Runtime's output bound before it answered, so no action was taken.",
   "response-usage-unavailable":
     "The decision backend's answer did not report token usage, so the approved budget could not be enforced.",
   "response-usage-exceeds-budget":

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -16,9 +16,13 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import {
+  CodexDecisionError,
+  type CodexDecisionRequest,
+  type CodexDecisionResult,
+  type CodexDecisionRunner
+} from "../src/playtesting/codex-decision.ts";
+import {
   isSmartDirectVisualPolicyAvailable,
-  isSmartDirectVisualPolicyConfigured,
-  resetSmartDirectVisualPolicyAvailabilityCache,
   SmartDirectPolicyError,
   SmartDirectVisualPolicy
 } from "../src/playtesting/smart-direct-policy.ts";
@@ -27,9 +31,8 @@ const WORKSPACE_ID = "fixture/racing-game";
 const ORIGIN = "http://127.0.0.1:5173";
 const FRAME_BYTES = new TextEncoder().encode("bounded fixture frame bytes");
 
-// The Router resolves a turn's workspace from structured request metadata and
-// refuses to guess one, so every decision request is bound to a private
-// directory. The fixture uses a real empty directory for the same reason.
+// Every decision turn runs in a private, source-empty directory. The fixture
+// uses a real empty directory for the same reason.
 const POLICY_WORKSPACE_ROOT = mkdtempSync(
   path.join(tmpdir(), "autodev-smart-direct-policy-test-")
 );
@@ -134,21 +137,12 @@ function observation(
 
 function response(
   decision: unknown,
-  usage?: {
-    readonly input_tokens: number;
-    readonly output_tokens: number;
-    readonly total_tokens: number;
-  } | null
-): Response {
-  const actualUsage =
-    usage === undefined
-      ? { input_tokens: 300, output_tokens: 40, total_tokens: 340 }
-      : usage;
-  return Response.json({
-    model: "fixture-smart-model",
-    output_text: JSON.stringify(decision),
-    ...(actualUsage !== null && { usage: actualUsage })
-  });
+  usage?: CodexDecisionResult["usage"]
+): CodexDecisionResult {
+  return {
+    text: JSON.stringify(decision),
+    usage: usage === undefined ? { inputTokens: 300, outputTokens: 40 } : usage
+  };
 }
 
 function actDecision(action?: unknown) {
@@ -180,9 +174,8 @@ function stopDecision(focusReport: Record<string, unknown>) {
 }
 
 function createPolicy(options: {
-  readonly fetchImpl: typeof fetch;
+  readonly runDecision: CodexDecisionRunner;
   readonly limits?: Partial<WorkspaceVisualPlaytestTargetApproval["limits"]>;
-  readonly authToken?: string;
   readonly now?: () => number;
   readonly workspacePath?: string | null;
 }): SmartDirectVisualPolicy {
@@ -194,24 +187,22 @@ function createPolicy(options: {
       }
     }),
     {
-      endpoint: "http://127.0.0.1:4100/v1/responses",
-      fetchImpl: options.fetchImpl,
+      model: "fixture-smart-model",
+      runDecision: options.runDecision,
       workspacePath:
         options.workspacePath === undefined
           ? POLICY_WORKSPACE
           : options.workspacePath,
-      ...(options.authToken !== undefined && { authToken: options.authToken }),
       ...(options.now !== undefined && { now: options.now })
     }
   );
 }
 
-test("Smart-direct sends only the redacted observation to the local Smart route and binds a grounded action", async () => {
-  const requests: Array<{ url: string; init: RequestInit }> = [];
+test("Smart-direct sends only the redacted observation to its Codex turn and binds a grounded action", async () => {
+  const requests: CodexDecisionRequest[] = [];
   const policy = createPolicy({
-    authToken: "router-test-token",
-    fetchImpl: async (input, init) => {
-      requests.push({ url: String(input), init: init ?? {} });
+    runDecision: async (request) => {
+      requests.push(request);
       return response(actDecision());
     }
   });
@@ -255,27 +246,26 @@ test("Smart-direct sends only the redacted observation to the local Smart route 
   assert.equal(decision.modelId, "fixture-smart-model");
   assert.equal(decision.totalTokens, 340);
   assert.equal(requests.length, 1);
-  assert.equal(requests[0]?.url, "http://127.0.0.1:4100/v1/responses");
-  assert.equal(
-    new Headers(requests[0]?.init.headers).get("authorization"),
-    "Bearer router-test-token"
+  const request = requests[0]!;
+  assert.equal(request.model, "fixture-smart-model");
+  assert.equal(request.workspacePath, POLICY_WORKSPACE);
+  assert.match(request.prompt, /\[redacted\]/u);
+  assert.doesNotMatch(request.prompt, /race@example\.test/u);
+  // The verified frame travels as the turn's image, byte for byte.
+  assert.deepEqual(request.image, FRAME_BYTES);
+  // The answer is held to the decision's own shape.
+  assert.deepEqual(
+    (request.outputSchema as { readonly required: readonly string[] }).required,
+    [
+      "decision",
+      "intention",
+      "prediction",
+      "reasonCode",
+      "action",
+      "stopReason",
+      "focusReport"
+    ]
   );
-  const body = JSON.parse(String(requests[0]?.init.body)) as {
-    readonly model: string;
-    readonly tools: readonly unknown[];
-    readonly input: readonly {
-      readonly content: readonly Record<string, unknown>[];
-    }[];
-  };
-  assert.equal(body.model, "autodev/smart");
-  assert.deepEqual(body.tools, []);
-  const text = body.input[0]?.content[0]?.text;
-  assert.equal(typeof text, "string");
-  assert.match(String(text), /[redacted]/u);
-  assert.doesNotMatch(String(text), /race@example\.test/u);
-  const imageUrl = body.input[0]?.content[1]?.image_url;
-  assert.equal(typeof imageUrl, "string");
-  assert.ok(String(imageUrl).startsWith("data:image/png;base64,"));
   assert.equal(policy.usage().requestsAttempted, 1);
   assert.equal(policy.usage().decisionsReturned, 1);
   assert.equal(policy.usage().tokensUsed, 340);
@@ -283,42 +273,11 @@ test("Smart-direct sends only the redacted observation to the local Smart route 
   assert.ok((policy.usage().lastLatencyMs ?? -1) >= 0);
 });
 
-test("Smart-direct binds its Router request to the private workspace it was given", async () => {
-  const requests: Array<{ url: string; init: RequestInit }> = [];
-  const policy = createPolicy({
-    authToken: "router-test-token",
-    fetchImpl: async (input, init) => {
-      requests.push({ url: String(input), init: init ?? {} });
-      return response(actDecision());
-    }
-  });
-
-  await policy.decide({
-    target: target(),
-    observation: observation(),
-    frameBytes: FRAME_BYTES,
-    areasOfFocus: "Explore the first race screen.",
-    history: [],
-    candidates: [],
-    deadlineMonotonicMs: performance.now() + 5000,
-    progress: progressReading()
-  });
-
-  assert.equal(requests.length, 1);
-  const turnMetadata = new Headers(requests[0]?.init.headers).get(
-    "x-codex-turn-metadata"
-  );
-  assert.equal(typeof turnMetadata, "string");
-  assert.deepEqual(JSON.parse(String(turnMetadata)), {
-    workspaces: { [POLICY_WORKSPACE]: {} }
-  });
-});
-
-test("Smart-direct refuses to decide without a private workspace instead of sending an unbound request", async () => {
+test("Smart-direct refuses to decide without a private workspace instead of running a turn anywhere", async () => {
   let requestCount = 0;
   const policy = createPolicy({
     workspacePath: null,
-    fetchImpl: async () => {
+    runDecision: async () => {
       requestCount += 1;
       return response(actDecision());
     }
@@ -345,10 +304,10 @@ test("Smart-direct refuses to decide without a private workspace instead of send
 });
 
 test("Smart-direct states the action vocabulary the Runtime parses", async () => {
-  const requests: Array<{ init: RequestInit }> = [];
+  const requests: CodexDecisionRequest[] = [];
   const policy = createPolicy({
-    fetchImpl: async (_input, init) => {
-      requests.push({ init: init ?? {} });
+    runDecision: async (request) => {
+      requests.push(request);
       return response(actDecision());
     }
   });
@@ -364,9 +323,7 @@ test("Smart-direct states the action vocabulary the Runtime parses", async () =>
     progress: progressReading()
   });
 
-  const body = JSON.parse(String(requests[0]?.init.body)) as {
-    readonly instructions: string;
-  };
+  const body = requests[0]!;
   // A model that invents its own action name produces a decision the Runtime
   // cannot execute, so the prompt must carry the accepted values.
   assert.match(body.instructions, /activate-control/u);
@@ -386,23 +343,11 @@ test("Smart-direct stop returns a bounded self-report in the existing request an
   };
   let requestCount = 0;
   const policy = createPolicy({
-    fetchImpl: async (_input, init) => {
+    runDecision: async (body) => {
       requestCount += 1;
-      const body = JSON.parse(String(init?.body)) as {
-        readonly max_output_tokens: number;
-        readonly instructions: string;
-        readonly input: readonly {
-          readonly content: readonly { readonly text?: string }[];
-        }[];
+      const visibleState = JSON.parse(body.prompt) as {
+        readonly currentStep: number;
       };
-      const visibleState = JSON.parse(
-        String(body.input[0]?.content[0]?.text)
-      ) as { readonly currentStep: number };
-      // The cap has to hold the reasoning a real decision costs, and the
-      // approved per-episode budget is the real ceiling. This fixture
-      // approves 4,000 tokens, which is below the Runtime's own 4,096 cap, so
-      // the budget is what the request asks for.
-      assert.equal(body.max_output_tokens, 4000);
       assert.equal(visibleState.currentStep, 0);
       assert.match(
         body.instructions,
@@ -432,7 +377,7 @@ test("Smart-direct stop returns a bounded self-report in the existing request an
 
 test("Smart-direct no-focus stop remains unattempted and cites only the current observation", async () => {
   const policy = createPolicy({
-    fetchImpl: async () =>
+    runDecision: async () =>
       response(
         stopDecision({
           objective: null,
@@ -463,7 +408,7 @@ test("Smart-direct no-focus stop remains unattempted and cites only the current 
 
 test("Smart-direct rejects a focus report that cites a step outside the visible history", async () => {
   const policy = createPolicy({
-    fetchImpl: async () =>
+    runDecision: async () =>
       response(
         stopDecision({
           objective: "Inspect the setup menu.",
@@ -522,7 +467,7 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
   ];
   for (const candidate of rejectedCandidates) {
     const policy = createPolicy({
-      fetchImpl: async () =>
+      runDecision: async () =>
         response(
           actDecision({
             kind: "activate-control",
@@ -550,7 +495,7 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
     assert.equal(policy.usage().groundingRejections, 1);
   }
   const coordinatePolicy = createPolicy({
-    fetchImpl: async () =>
+    runDecision: async () =>
       response(actDecision({ kind: "pointer-click", x: 640, y: 200 }))
   });
   const currentObservation = observation();
@@ -585,7 +530,7 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
 test("Smart-direct enforces request/token/deadline budgets without silent fallback", async () => {
   const policy = createPolicy({
     limits: { smartRequestsPerEpisode: 1, smartTokensPerEpisode: 300 },
-    fetchImpl: async () => response(actDecision())
+    runDecision: async () => response(actDecision())
   });
   await assert.rejects(
     policy.decide({
@@ -614,7 +559,7 @@ test("Smart-direct enforces request/token/deadline budgets without silent fallba
 
   const noCall = createPolicy({
     limits: { smartRequestsPerEpisode: 0 },
-    fetchImpl: async () => {
+    runDecision: async () => {
       throw new Error("must not call provider");
     }
   });
@@ -640,7 +585,7 @@ test("Smart-direct enforces request/token/deadline budgets without silent fallba
 
 test("Smart-direct fails closed when usage is absent or target/frame identity changed", async () => {
   const missingUsage = createPolicy({
-    fetchImpl: async () => response(actDecision(), null)
+    runDecision: async () => response(actDecision(), null)
   });
   await assert.rejects(
     missingUsage.decide({
@@ -660,7 +605,7 @@ test("Smart-direct fails closed when usage is absent or target/frame identity ch
   assert.equal(missingUsage.usage().tokenUsageComplete, false);
 
   const policy = createPolicy({
-    fetchImpl: async () => response(actDecision())
+    runDecision: async () => response(actDecision())
   });
   await assert.rejects(
     policy.decide({
@@ -694,133 +639,9 @@ test("Smart-direct fails closed when usage is absent or target/frame identity ch
   );
 });
 
-test("Smart-direct readiness checks auth without exposing its token", () => {
-  // An omitted token means "the one this process was given", so the absence of
-  // a token is a property of the environment the check runs in. The launcher
-  // publishes the Router's token into the maintainer's shell, so an unset
-  // ambient token is asserted here rather than assumed.
-  const ambientToken = process.env.CODEX_ROUTER_AUTH_TOKEN;
-  delete process.env.CODEX_ROUTER_AUTH_TOKEN;
-  try {
-    assert.equal(isSmartDirectVisualPolicyConfigured("4100", undefined), false);
-  } finally {
-    if (ambientToken === undefined) delete process.env.CODEX_ROUTER_AUTH_TOKEN;
-    else process.env.CODEX_ROUTER_AUTH_TOKEN = ambientToken;
-  }
-  assert.equal(isSmartDirectVisualPolicyConfigured("4100", ' '.repeat(3)), false);
-  assert.equal(isSmartDirectVisualPolicyConfigured("4100", "configured"), true);
-  assert.equal(isSmartDirectVisualPolicyConfigured("", "configured"), true);
-  assert.equal(
-    isSmartDirectVisualPolicyConfigured("not-a-port", "configured"),
-    false
-  );
-  assert.equal(
-    isSmartDirectVisualPolicyConfigured("999999", "configured"),
-    false
-  );
-});
-
-test("Smart-direct availability probes the authenticated local health endpoint and caches", async () => {
-  resetSmartDirectVisualPolicyAvailabilityCache();
-  let fetchCount = 0;
-  const fetchImpl: typeof fetch = async (input, init) => {
-    fetchCount += 1;
-    assert.equal(String(input), "http://127.0.0.1:4321/health");
-    assert.equal(
-      new Headers(init?.headers).get("authorization"),
-      "Bearer test-router-token"
-    );
-    return Response.json({ status: "ok", router: "codex-model-router" });
-  };
-  assert.equal(
-    await isSmartDirectVisualPolicyAvailable({
-      portValue: "4321",
-      authToken: "test-router-token",
-      fetchImpl,
-      now: () => 1000,
-      cacheMs: 500
-    }),
-    true
-  );
-  assert.equal(
-    await isSmartDirectVisualPolicyAvailable({
-      portValue: "4321",
-      authToken: "test-router-token",
-      fetchImpl,
-      now: () => 1100,
-      cacheMs: 500
-    }),
-    true
-  );
-  assert.equal(fetchCount, 1);
-  resetSmartDirectVisualPolicyAvailabilityCache();
-  assert.equal(
-    await isSmartDirectVisualPolicyAvailable({
-      portValue: "4321",
-      authToken: "test-router-token",
-      fetchImpl: async () =>
-        Response.json({ status: "ok", router: "different-service" }),
-      now: () => 2000
-    }),
-    false
-  );
-  assert.equal(
-    await isSmartDirectVisualPolicyAvailable({
-      portValue: "4321",
-      authToken: "",
-      fetchImpl
-    }),
-    false
-  );
-  resetSmartDirectVisualPolicyAvailabilityCache();
-});
-
-test("a busy Router is available: the probe waits for a slow health answer", async () => {
-  resetSmartDirectVisualPolicyAvailabilityCache();
-  // A Router that is mid-turn answers the same loopback health read seconds
-  // later. It is reachable, so the probe must not report it as unavailable.
-  const fetchImpl: typeof fetch = async (_input, init) =>
-    new Promise<Response>((resolve, reject) => {
-      const signal = init?.signal;
-      const timer = setTimeout(() => {
-        signal?.removeEventListener("abort", abort);
-        resolve(Response.json({ status: "ok", router: "codex-model-router" }));
-      }, 2000);
-      const abort = () => {
-        clearTimeout(timer);
-        reject(new DOMException("Request aborted", "AbortError"));
-      };
-      signal?.addEventListener("abort", abort, { once: true });
-    });
-  assert.equal(
-    await isSmartDirectVisualPolicyAvailable({
-      portValue: "4321",
-      authToken: "test-router-token",
-      fetchImpl,
-      now: () => 1000,
-      cacheMs: 500
-    }),
-    true
-  );
-  resetSmartDirectVisualPolicyAvailabilityCache();
-});
-
-test("Smart-direct refuses non-local model endpoints before sending game evidence", () => {
-  assert.throws(
-    () =>
-      new SmartDirectVisualPolicy(target(), {
-        endpoint: "https://models.example.test/v1/responses",
-        fetchImpl: async () => {
-          throw new Error("must not contact a remote endpoint");
-        }
-      }),
-    /credential-free local AutoDev model router/u
-  );
-});
-
 test("Smart-direct reports the decision contract: its backend, no fallback, no confidence, honest counters", async () => {
   const policy = createPolicy({
-    fetchImpl: async () => response(actDecision())
+    runDecision: async () => response(actDecision())
   });
 
   const decision = await policy.decide({
@@ -837,7 +658,7 @@ test("Smart-direct reports the decision contract: its backend, no fallback, no c
   assert.equal(decision.backendId, "smart-direct");
   assert.equal(decision.fallback, false);
   assert.equal(decision.fallbackReason, null);
-  // The Router reports no calibrated confidence, so the decision reports none.
+  // Codex reports no calibrated confidence, so the decision reports none.
   assert.equal(decision.confidence, null);
   assert.deepEqual(decision.capabilities, {
     emitsIntent: true,
@@ -863,98 +684,11 @@ test("Smart-direct reports the decision contract: its backend, no fallback, no c
   assert.equal(usage.groundingRejections, 0);
 });
 
-test("Smart-direct reports a turn cut off at the output bound as truncated, not as an undecidable answer", async () => {
-  // A provider that runs out of output room says so in the response it
-  // returns: the turn is incomplete and the reason names the bound. That is a
-  // different fact from a provider that answered with something that is not a
-  // decision, and an operator has to be able to tell them apart.
-  const policy = createPolicy({
-    fetchImpl: async () =>
-      Response.json({
-        model: "fixture-smart-model",
-        status: "incomplete",
-        incomplete_details: { reason: "max_output_tokens" },
-        output: [
-          {
-            id: "reasoning-only",
-            type: "reasoning",
-            status: "completed",
-            summary: [],
-            content: [
-              {
-                type: "reasoning_text",
-                text: "The screen shows a race, and the model is still thinking about it."
-              }
-            ]
-          }
-        ],
-        usage: { input_tokens: 300, output_tokens: 2048, total_tokens: 2348 }
-      })
-  });
-
-  await assert.rejects(
-    policy.decide({
-      target: target(),
-      observation: observation(),
-      frameBytes: FRAME_BYTES,
-      areasOfFocus: null,
-      history: [],
-      candidates: [],
-      deadlineMonotonicMs: performance.now() + 5000,
-      progress: progressReading()
-    }),
-    (error: unknown) =>
-      error instanceof SmartDirectPolicyError &&
-      error.code === "response-truncated"
-  );
-  // The provider's tokens are still counted: the turn was paid for.
-  assert.equal(policy.usage().tokensUsed, 2348);
-  assert.equal(policy.usage().decisionsReturned, 0);
-});
-
-test("Smart-direct asks for enough output room that a measured decision can finish", async () => {
-  const requested: Record<string, unknown>[] = [];
-  const policy = createPolicy({
-    // An approval large enough that the Runtime's own cap is what binds.
-    limits: { smartTokensPerEpisode: 100_000 },
-    fetchImpl: async (_input: unknown, init?: RequestInit) => {
-      requested.push(
-        JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
-      );
-      return response(actDecision());
-    }
-  });
-
-  await policy.decide({
-    target: target({
-      limits: { ...target().limits, smartTokensPerEpisode: 100_000 }
-    }),
-    observation: observation(),
-    frameBytes: FRAME_BYTES,
-    areasOfFocus: null,
-    history: [],
-    candidates: [],
-    deadlineMonotonicMs: performance.now() + 5000,
-    progress: progressReading()
-  });
-
-  // A completed decision on the RacingGame screen spent 2,105 output tokens,
-  // of which 1,987 were reasoning; a turn at the previous 2,048 cap arrived
-  // with no answer at all. The cap has to be above the measured need, and the
-  // approved per-episode budget stays the real ceiling.
-  const cap = requested[0]?.max_output_tokens;
-  assert.equal(typeof cap, "number");
-  assert.ok(
-    (cap as number) >= 4096,
-    `the decision's output cap must hold the measured 2,105-token decision, got ${String(cap)}`
-  );
-});
-
 test("Smart-direct tells the backend which refusals continue the episode and which end it", async () => {
-  const requests: { readonly init: { readonly body: string } }[] = [];
+  const requests: CodexDecisionRequest[] = [];
   const policy = createPolicy({
-    fetchImpl: async (_input: unknown, init?: RequestInit) => {
-      requests.push({ init: { body: String(init?.body ?? "{}") } });
+    runDecision: async (request) => {
+      requests.push(request);
       return response(actDecision());
     }
   });
@@ -970,9 +704,7 @@ test("Smart-direct tells the backend which refusals continue the episode and whi
     progress: progressReading()
   });
 
-  const body = JSON.parse(String(requests[0]?.init.body)) as {
-    readonly instructions: string;
-  };
+  const body = requests[0]!;
   // The Runtime continues the episode after a refusal that says the page
   // moved, and ends it on every other refusal. The prompt must say which is
   // which: promising a retry the Runtime does not grant spends the backend's
@@ -984,4 +716,65 @@ test("Smart-direct tells the backend which refusals continue the episode and whi
     body.instructions,
     /an entry whose outcome starts with refused never reached the game: the page changed under it/u
   );
+});
+
+test("Smart-direct reports each way its Codex turn can fail under its own code", async () => {
+  const cases: ReadonlyArray<
+    readonly [CodexDecisionError["failure"], string]
+  > = [
+    ["unavailable", "codex-unavailable"],
+    ["failed", "codex-turn-failed"],
+    ["too-large", "response-too-large"],
+    ["aborted", "decision-deadline-exceeded"]
+  ];
+  for (const [failure, code] of cases) {
+    const policy = createPolicy({
+      runDecision: async () => {
+        throw new CodexDecisionError(failure, failure);
+      }
+    });
+    await assert.rejects(
+      policy.decide({
+        target: target(),
+        observation: observation(),
+        frameBytes: FRAME_BYTES,
+        areasOfFocus: null,
+        history: [],
+        candidates: [],
+        deadlineMonotonicMs: performance.now() + 5000,
+        progress: progressReading()
+      }),
+      (error: unknown) =>
+        error instanceof SmartDirectPolicyError && error.code === code,
+      failure
+    );
+    // No usage came back, so the token count cannot claim to be complete.
+    assert.equal(policy.usage().tokenUsageComplete, false, failure);
+    assert.equal(policy.usage().providerAttempts, 1, failure);
+  }
+});
+
+test("Smart-direct is available only with the Codex CLI and the operator's Codex login", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "autodev-smart-direct-ready-"));
+  const ambient = {
+    CODEX_HOME: process.env.CODEX_HOME,
+    CODEX_BIN: process.env.CODEX_BIN
+  };
+  try {
+    const codexHome = path.join(root, ".codex");
+    mkdirSync(codexHome);
+    const codex = path.join(root, "codex");
+    writeFileSync(codex, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    process.env.CODEX_HOME = codexHome;
+    process.env.CODEX_BIN = codex;
+    assert.equal(isSmartDirectVisualPolicyAvailable(), false);
+    writeFileSync(path.join(codexHome, "auth.json"), "{}\n", { mode: 0o600 });
+    assert.equal(isSmartDirectVisualPolicyAvailable(), true);
+  } finally {
+    for (const [name, value] of Object.entries(ambient)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
 });
