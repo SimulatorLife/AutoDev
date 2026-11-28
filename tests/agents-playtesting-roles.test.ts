@@ -91,8 +91,9 @@ test("playtester.toml is read-only, leaf-only, and run/read-scoped", () => {
   assert.equal(role.name, "playtester");
   assert.equal(role.sandbox_mode, undefined);
   assert.match(raw, /^# role-access: read-only$/mu);
-  assert.equal(typeof role.model, "string");
-  assert.match(role.model as string, /^autodev\//);
+  // Runs on Codex's own account and models; no Router provider or alias.
+  assert.equal(role.model, undefined);
+  assert.equal(role.model_provider, undefined);
 
   const servers = mcpServers(role);
   for (const name of FORBIDDEN_SERVERS) {
@@ -142,9 +143,9 @@ test("playtest-analyst.toml reuses autodev/smart but overrides to read-only, evi
   assert.equal(role.name, "playtest-analyst");
   assert.equal(role.sandbox_mode, undefined);
   assert.match(raw, /^# role-access: read-only$/mu);
-  // Reuses the existing reasoning-capable smart model route verbatim; this
-  // role never gets its own fixed model tier.
-  assert.equal(role.model, "autodev/smart");
+  // Runs on Codex's own account and models; no Router provider or alias.
+  assert.equal(role.model, undefined);
+  assert.equal(role.model_provider, undefined);
 
   const servers = mcpServers(role);
   for (const name of FORBIDDEN_SERVERS) {

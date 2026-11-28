@@ -368,6 +368,11 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
     assert.equal(calls[0]?.checkOnly, false);
     assert.equal(calls[0]?.env.AUTODEV_CONTROL_API_TOKEN, undefined);
     assert.equal(
+      calls[0]?.env.CODEX_ROUTER_AUTH_TOKEN,
+      undefined,
+      "roles run on Codex's own account and never receive the Router credential"
+    );
+    assert.equal(
       calls[0]?.env.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN,
       undefined
     );

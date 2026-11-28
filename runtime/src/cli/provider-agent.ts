@@ -725,10 +725,12 @@ function providerCodexEnvironment(
           executionEnvironment
         )
       };
-  // Control credentials and unrelated provider/tunnel keys are never sent to
-  // the model process. Playtest MCP reads its dedicated runner token directly
-  // from the protected secret file.
+  // Control credentials, the Router credential and unrelated provider/tunnel
+  // keys are never sent to the model process: roles run on Codex's own
+  // account. Playtest MCP reads its dedicated runner token directly from the
+  // protected secret file.
   delete providerEnvironment.AUTODEV_CONTROL_API_TOKEN;
+  delete providerEnvironment.CODEX_ROUTER_AUTH_TOKEN;
   delete providerEnvironment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
   delete providerEnvironment.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN;
   delete providerEnvironment.MINIMAX_API_KEY;

@@ -209,13 +209,15 @@ test("Playtester instructions use the role-scoped provider MCP surface instead o
   }
 });
 
-test("playtest-analyst reuses autodev/smart model tier without inheriting smart permissions", () => {
+test("playtest-analyst runs on Codex's own models without inheriting smart permissions", () => {
   const analystRole = readToml("agents/roles/playtest-analyst.toml");
   const smartRole = readToml("agents/roles/smart.toml");
 
-  // Both use the smart model route:
-  assert.equal(analystRole.model, "autodev/smart");
-  assert.equal(smartRole.model, "autodev/smart");
+  // Neither pins a provider or model: both run on Codex's own account.
+  for (const role of [analystRole, smartRole]) {
+    assert.equal(role.model, undefined);
+    assert.equal(role.model_provider, undefined);
+  }
 
   // smart role has write/shell access; analyst MUST be read-only without sandbox_mode:
   const smartRaw = readText("agents/roles/smart.toml");
