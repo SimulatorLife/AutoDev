@@ -1834,6 +1834,27 @@ test("models v2 lists each routed model once with its provider, tiers, and enabl
       (model: { id: string }) => model.id === "sonnet"
     );
     assert.equal(sonnet?.displayName, "Claude Sonnet subscription");
+    // Codex's own models are named by the Codex provider catalog.
+    const codexCatalog = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../config/catalogs/codex-model-catalog.json",
+          import.meta.url
+        ),
+        "utf8"
+      )
+    ) as { models: Array<{ slug: string; display_name: string }> };
+    const orchestrator = result.body.models.find(
+      (model: { id: string }) => model.id === ROUTING_POLICY.orchestratorModel
+    );
+    assert.equal(orchestrator?.provider, "codex");
+    assert.ok(orchestrator?.displayName);
+    assert.equal(
+      orchestrator?.displayName,
+      codexCatalog.models.find(
+        (model) => model.slug === ROUTING_POLICY.orchestratorModel
+      )?.display_name
+    );
   } finally {
     restoreEnvironment(saved);
   }
