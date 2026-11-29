@@ -860,7 +860,13 @@ export class ProviderModelDiscoveryService {
     this.retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
     this.onSnapshotChanged = options.onSnapshotChanged;
     this.onSignIn = options.onSignIn;
-    for (const provider of this.providerIds()) {
+    // A provider that is no longer configured has no listing to refresh, so
+    // its last snapshot would otherwise be persisted again on every write.
+    const configured = new Set(this.providerIds());
+    for (const provider of persistedProviderModels.keys()) {
+      if (!configured.has(provider)) persistedProviderModels.delete(provider);
+    }
+    for (const provider of configured) {
       const adapter = this.adapters[provider];
       if (!adapter) {
         persistedProviderModels.delete(provider);

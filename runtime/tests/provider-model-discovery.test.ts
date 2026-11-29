@@ -543,6 +543,43 @@ test("a failed refresh retains the last observed list as stale, not as current",
   restoreProviderModelDiscoveryPersistence(null);
 });
 
+test("a provider that is no longer configured drops its persisted listing", () => {
+  const snapshot = (provider: string) => ({
+    provider,
+    source: "fixture provider list",
+    observedAt: "2026-10-14T12:00:00.000Z",
+    lastAttemptAt: "2026-10-14T12:00:00.000Z",
+    reason: null,
+    models: [{ id: "gemini-3.8-flash-high", displayName: null }]
+  });
+  assert.equal(
+    restoreProviderModelDiscoveryPersistence({
+      schema: "autodev-provider-model-discovery-state-v1",
+      providers: [snapshot("antigravity-gemini"), snapshot("retired-provider")]
+    }),
+    true
+  );
+  const service = new ProviderModelDiscoveryService({
+    providerIds: () => ["antigravity-gemini"],
+    adapters: {
+      "antigravity-gemini": {
+        source: "fixture provider list",
+        discover: async () => []
+      }
+    }
+  });
+  const persisted = providerModelDiscoveryPersistenceSnapshot() as {
+    readonly providers: readonly { readonly provider: string }[];
+  };
+  assert.deepEqual(
+    persisted.providers.map(({ provider }) => provider),
+    ["antigravity-gemini"]
+  );
+  assert.equal(service.snapshot().providers[0]?.discovery.status, "stale");
+  service.stop();
+  restoreProviderModelDiscoveryPersistence(null);
+});
+
 test("an empty listing keeps the provider's last non-empty models", async () => {
   restoreProviderModelDiscoveryPersistence(null);
   let isEmpty = false;
