@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -51,6 +51,22 @@ async function persistedQuotaPoll(
     await delay(100);
   }
   return null;
+}
+
+/**
+Stops the router, escalating to SIGKILL after a grace period. Both signals
+settle the same exit promise: a router killed by SIGTERM before it installed
+its handler exits with a signal and no exit code, and its one exit event has
+already fired by the time a second listener would be added.
+*/
+async function stopRouter(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const outcome = await Promise.race([exited, delay(5000, "timeout")]);
+  if (outcome !== "timeout") return;
+  child.kill("SIGKILL");
+  await exited;
 }
 
 test("the router publishes quota-axi CLI output unchanged on the providers API", async () => {
@@ -238,15 +254,7 @@ test("the router publishes quota-axi CLI output unchanged on the providers API",
     assert.deepEqual(persisted.report?.providers, report.quotaAxi!.providers);
     assert.ok(Number.isFinite(persisted.readAt?.claude));
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      child.kill("SIGTERM");
-      await Promise.race([exited, delay(5000)]);
-      if (child.exitCode === null) {
-        child.kill("SIGKILL");
-        await once(child, "exit");
-      }
-    }
+    await stopRouter(child);
     rmSync(temporaryHome, { recursive: true, force: true });
   }
 });
@@ -404,15 +412,7 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
       ]
     );
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      child.kill("SIGTERM");
-      await Promise.race([exited, delay(5000)]);
-      if (child.exitCode === null) {
-        child.kill("SIGKILL");
-        await once(child, "exit");
-      }
-    }
+    await stopRouter(child);
     rmSync(temporaryHome, { recursive: true, force: true });
   }
 });
