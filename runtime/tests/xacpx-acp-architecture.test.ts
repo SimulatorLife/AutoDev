@@ -631,6 +631,31 @@ test("a turn on a provider whose ACP executor is not installed fails the turn in
   }
 });
 
+test("a new session falls through cooling providers to the tier's last healthy one", () => {
+  const manager = new XacpxSessionManager();
+  const eligible = ROUTING_POLICY.roleCandidates("smart").filter((candidate) =>
+    ROUTING_POLICY.providerReachesRoleMcp(candidate.provider, "smart")
+  );
+  assert.ok(eligible.length > 1, "the smart tier ranks a fallback provider");
+  const cooled = eligible.slice(0, -1);
+  const last = eligible.at(-1)!;
+  for (const candidate of cooled) {
+    COOLDOWNS.cooldownProvider(candidate.provider, {
+      failureClass: "quota_exhausted",
+      model: candidate.model
+    });
+  }
+  try {
+    const chosen = manager.selectCandidateForSession("smart-fallback", "smart");
+    assert.equal(chosen.provider, last.provider);
+    assert.equal(chosen.model, last.model);
+  } finally {
+    for (const candidate of cooled) {
+      COOLDOWNS.clearAfterSuccess(candidate.provider, candidate.model);
+    }
+  }
+});
+
 test("XacpxSessionManager resolves binaries, dispatches every transport, and pins sessions", () => {
   const binaries = resolveXacpxBinaries(process.env);
   assert.equal(existsSync(binaries.xacpxBin), true);
