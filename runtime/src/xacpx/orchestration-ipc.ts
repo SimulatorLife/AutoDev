@@ -172,7 +172,9 @@ export function resolveXacpxOrchestrationSocketPath(
   if (explicit) return explicit;
   const home = environment.HOME?.trim() || homedir();
   const base =
-    codexHome?.trim() || environment.CODEX_HOME?.trim() || path.join(home, ".codex");
+    codexHome?.trim() ||
+    environment.CODEX_HOME?.trim() ||
+    path.join(home, ".codex");
   const preferred = path.join(base, "run", "xacpx-orchestration.sock");
   if (Buffer.byteLength(preferred, "utf8") <= UNIX_SOCKET_MAX_BYTES) {
     return preferred;
@@ -274,7 +276,9 @@ export async function startXacpxOrchestrationIpcServer(
   ): Promise<unknown> => {
     switch (method) {
       case "coordinator.register_external": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
@@ -316,8 +320,28 @@ export async function startXacpxOrchestrationIpcServer(
         };
       }
 
+      case "coordinator.close":
+      case "coordinator.unregister_external": {
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession ?? parameters.sourceHandle
+        );
+        if (!coordinatorSession) {
+          throw new OrchestrationRpcError(
+            "ORCHESTRATION_INVALID_REQUEST",
+            "coordinatorSession is required"
+          );
+        }
+        const existed = coordinators.delete(coordinatorSession);
+        return {
+          coordinatorSession,
+          closed: existed
+        };
+      }
+
       case "group.new": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         const title = nonEmptyString(parameters.title) ?? "Delegated batch";
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
@@ -466,7 +490,9 @@ export async function startXacpxOrchestrationIpcServer(
               systemPrompt,
               promptOrTask: taskPrompt,
               parentSessionId: coordinatorSession,
-              ...(boundWorkspaceRoot && { authorizedWorkspaceRoot: boundWorkspaceRoot })
+              ...(boundWorkspaceRoot && {
+                authorizedWorkspaceRoot: boundWorkspaceRoot
+              })
             },
             environment,
             controller.signal
@@ -522,7 +548,9 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.get": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -538,7 +566,9 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.list": {
-        const filter = isRecord(parameters.filter) ? parameters.filter : parameters;
+        const filter = isRecord(parameters.filter)
+          ? parameters.filter
+          : parameters;
         const coordinatorSession = nonEmptyString(filter.coordinatorSession);
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
@@ -559,7 +589,9 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.watch": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -658,7 +690,9 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.approve": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -717,7 +751,9 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "agent.list": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
@@ -752,9 +788,12 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "agent.send": {
-        const coordinatorSession = nonEmptyString(parameters.coordinatorSession);
+        const coordinatorSession = nonEmptyString(
+          parameters.coordinatorSession
+        );
         const content =
-          nonEmptyString(parameters.message) ?? nonEmptyString(parameters.content);
+          nonEmptyString(parameters.message) ??
+          nonEmptyString(parameters.content);
         if (!coordinatorSession || !content) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
@@ -762,7 +801,9 @@ export async function startXacpxOrchestrationIpcServer(
           );
         }
         const targetHandle = nonEmptyString(parameters.to);
-        const selector = isRecord(parameters.selector) ? parameters.selector : null;
+        const selector = isRecord(parameters.selector)
+          ? parameters.selector
+          : null;
         const owned = manager
           .listPinnedSessions()
           .filter((session) => session.parentSessionId === coordinatorSession);

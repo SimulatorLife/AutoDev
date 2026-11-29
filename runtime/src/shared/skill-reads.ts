@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { tokenize } from "../agents/read-only-policy.ts";
 import { resolveRuntimeSourceRoot } from "./runtime-source-root.ts";
+import { tokenize } from "./shell-tokenize.ts";
 
 export function resolveSkillRoots(configuredRepositoryRoot?: string): string[] {
   const home = homedir();
@@ -263,10 +263,15 @@ export function extractSkillReadPath(
     .replace(FILESYSTEM_TOOL_PREFIX, "");
 
   const isObject =
-    argumentsObject && typeof argumentsObject === "object" && !Array.isArray(argumentsObject);
-  const arguments_ = isObject ? (argumentsObject as Record<string, unknown>) : {};
+    argumentsObject &&
+    typeof argumentsObject === "object" &&
+    !Array.isArray(argumentsObject);
+  const arguments_ = isObject
+    ? (argumentsObject as Record<string, unknown>)
+    : {};
 
   if (SKILL_READ_TOOL_NAMES.has(name)) return directReadPath(arguments_);
-  if (SKILL_EXEC_TOOL_NAMES.has(name)) return execReadPath(argumentsObject, arguments_);
+  if (SKILL_EXEC_TOOL_NAMES.has(name))
+    return execReadPath(argumentsObject, arguments_);
   return null;
 }

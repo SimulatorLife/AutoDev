@@ -57,8 +57,15 @@ const OPERATOR_HOOK = {
   matcher: "bash",
   hooks: [{ type: "command", command: "/usr/local/bin/operator-audit" }]
 };
+const OPERATOR_CUSTOM_MCP = {
+  type: "stdio",
+  enabled: true,
+  command: "/usr/local/bin/operator-custom-mcp",
+  args: ["--stdio"]
+};
 const OPERATOR_MCP = `${JSON.stringify({
   mcpServers: {
+    "operator-custom": OPERATOR_CUSTOM_MCP,
     "cocoindex-code": {
       command: "bash",
       args: [
@@ -194,12 +201,28 @@ test("enrollment adds the canonical projection and preserves operator state", ()
       "the canonical source denies something"
     );
 
-    // Model configuration, credentials and MCP registrations are the
-    // operator's and are not reconciled here.
-    assert.equal(
-      readFileSync(path.join(profile, "mcp.json"), "utf8"),
-      OPERATOR_MCP
+    // Gateway-backed canonical MCPs are merged into mcp.json, upgrading prior
+    // AutoDev wrappers and preserving unrelated operator servers verbatim.
+    const mcp = readJson(path.join(profile, "mcp.json"));
+    const mcpServers = mcp.mcpServers as Record<string, unknown>;
+    assert.deepEqual(mcpServers["operator-custom"], OPERATOR_CUSTOM_MCP);
+    for (const [name, expected] of Object.entries(artifacts.mcpServers)) {
+      assert.deepEqual(
+        mcpServers[name],
+        expected,
+        `canonical gateway MCP ${name} enrolled`
+      );
+    }
+    assert.ok(
+      Object.keys(artifacts.mcpServers).includes("xacpx"),
+      "canonical orchestrator gateway MCPs include xacpx"
     );
+    assert.ok(
+      !Object.hasOwn(artifacts.mcpServers, "playtest"),
+      "run-scoped playtest MCP is never enrolled in standalone mcp.json"
+    );
+
+    // Model configuration and credentials remain untouched.
     assert.equal(
       readFileSync(path.join(profile, "config.yaml"), "utf8"),
       "defaultModel: minimax/MiniMax-M3\n"
@@ -222,10 +245,9 @@ test("an operator profile with no AutoDev files gains the canonical ones", () =>
       readJson(path.join(fixture.operatorProfile, "permission.json")),
       { version: 2, allow: [], ask: [], deny: artifacts.deny }
     );
-    assert.equal(
-      existsSync(path.join(fixture.operatorProfile, "mcp.json")),
-      false
-    );
+    assert.deepEqual(readJson(path.join(fixture.operatorProfile, "mcp.json")), {
+      mcpServers: artifacts.mcpServers
+    });
   });
 });
 
@@ -297,6 +319,17 @@ test("reconciliation retires only AutoDev's former contributions", () => {
       matcher: { kind: "command", pattern: "retired *" },
       tool_name: "bash"
     };
+    const staleMcp = {
+      args: [
+        "-lc",
+        'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" retired-mcp'
+      ],
+      builtin: false,
+      command: "bash",
+      configured: true,
+      enabled: true,
+      type: "stdio"
+    };
     writeFileSync(
       path.join(fixture.operatorProfile, "hooks.json"),
       `${JSON.stringify({ enabled: true, hooks: { PreToolUse: [OPERATOR_HOOK, staleHook] } })}\n`
@@ -305,13 +338,23 @@ test("reconciliation retires only AutoDev's former contributions", () => {
       path.join(fixture.operatorProfile, "permission.json"),
       `${JSON.stringify({ version: 2, allow: [], deny: [OPERATOR_DENY, staleDeny], ask: [] })}\n`
     );
+    writeFileSync(
+      path.join(fixture.operatorProfile, "mcp.json"),
+      `${JSON.stringify({
+        mcpServers: {
+          "operator-custom": OPERATOR_CUSTOM_MCP,
+          "retired-mcp": staleMcp
+        }
+      })}\n`
+    );
     mkdirSync(path.dirname(fixture.record), { recursive: true });
     writeFileSync(
       fixture.record,
       `${JSON.stringify({
         version: 1,
         hooks: { PreToolUse: [JSON.stringify(staleHook)] },
-        deny: [JSON.stringify(staleDeny)]
+        deny: [JSON.stringify(staleDeny)],
+        mcpServers: { "retired-mcp": JSON.stringify(staleMcp) }
       })}\n`
     );
 
@@ -323,6 +366,43 @@ test("reconciliation retires only AutoDev's former contributions", () => {
       .deny as unknown[];
     assert.deepEqual(deny[0], OPERATOR_DENY);
     assert.ok(!JSON.stringify(deny).includes("retired *"));
+    const mcpServers = readJson(path.join(fixture.operatorProfile, "mcp.json"))
+      .mcpServers as Record<string, unknown>;
+    assert.deepEqual(mcpServers["operator-custom"], OPERATOR_CUSTOM_MCP);
+    assert.equal(Object.hasOwn(mcpServers, "retired-mcp"), false);
+  });
+});
+
+test("conflicting non-gateway operator MCP entries are reported and left untouched", () => {
+  withFixture((fixture) => {
+    seedOperatorProfile(fixture);
+    const directCgc = {
+      type: "stdio",
+      enabled: true,
+      command: "codegraphcontext",
+      args: ["mcp", "start"]
+    };
+    writeFileSync(
+      path.join(fixture.operatorProfile, "mcp.json"),
+      `${JSON.stringify({
+        mcpServers: {
+          "operator-custom": OPERATOR_CUSTOM_MCP,
+          codegraphcontext: directCgc
+        }
+      })}\n`
+    );
+
+    const result = enroll(fixture);
+    assert.equal(result.conflicts.length, 1);
+    assert.match(result.conflicts[0] ?? "", /codegraphcontext/u);
+    const mcpServers = readJson(path.join(fixture.operatorProfile, "mcp.json"))
+      .mcpServers as Record<string, unknown>;
+    assert.deepEqual(mcpServers.codegraphcontext, directCgc);
+    assert.deepEqual(mcpServers["operator-custom"], OPERATOR_CUSTOM_MCP);
+    assert.ok(
+      Object.hasOwn(mcpServers, "xacpx"),
+      "non-conflicting canonical gateway servers are still enrolled"
+    );
   });
 });
 
@@ -452,14 +532,15 @@ test("both profiles reconcile from one rendering and then verify clean", () => {
     });
     assert.deepEqual(check.managed.drifted, []);
     assert.deepEqual(check.operator.drifted, []);
-    // The managed profile still holds no MCP list, and the operator's is untouched.
+    // The managed profile still holds no MCP list, while the operator's
+    // mcp.json carries the enrolled gateway entries plus operator servers.
     assert.equal(
       existsSync(path.join(fixture.managedProfile, "mcp.json")),
       false
     );
-    assert.equal(
-      readFileSync(path.join(fixture.operatorProfile, "mcp.json"), "utf8"),
-      OPERATOR_MCP
-    );
+    const mcpServers = readJson(path.join(fixture.operatorProfile, "mcp.json"))
+      .mcpServers as Record<string, unknown>;
+    assert.deepEqual(mcpServers["operator-custom"], OPERATOR_CUSTOM_MCP);
+    assert.ok(Object.hasOwn(mcpServers, "xacpx"));
   });
 });

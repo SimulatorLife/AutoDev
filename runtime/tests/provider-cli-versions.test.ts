@@ -39,7 +39,10 @@ test("a provider's CLI is named by the command an operator would type", () => {
     AGY_CLI_PATH: process.execPath
   } as NodeJS.ProcessEnv;
   assert.equal(providerCliCommand("claude", environment)?.command, "claude");
-  assert.equal(providerCliCommand("claude", environment)?.program, process.execPath);
+  assert.equal(
+    providerCliCommand("claude", environment)?.program,
+    process.execPath
+  );
   // Every Antigravity provider is served by the one agy CLI.
   for (const provider of [
     "antigravity-gemini",
@@ -47,7 +50,10 @@ test("a provider's CLI is named by the command an operator would type", () => {
     "antigravity-claude-gpt"
   ]) {
     assert.equal(providerCliCommand(provider, environment)?.command, "agy");
-    assert.equal(providerCliCommand(provider, environment)?.program, process.execPath);
+    assert.equal(
+      providerCliCommand(provider, environment)?.program,
+      process.execPath
+    );
   }
   // The name of each provider's CLI is known whether or not the CLI is
   // installed, so a provider whose CLI is missing is still named.
@@ -63,7 +69,10 @@ test("a provider's CLI is named by the command an operator would type", () => {
 
 test("a CLI that is not installed has no command to run", () => {
   // An empty PATH and a home with no install: the CLI is not on this machine.
-  const environment = { PATH: "", HOME: "/nonexistent-home" } as NodeJS.ProcessEnv;
+  const environment = {
+    PATH: "",
+    HOME: "/nonexistent-home"
+  } as NodeJS.ProcessEnv;
   assert.equal(providerCliCommand("claude", environment), null);
   assert.equal(providerCliCommand("antigravity-gemini", environment), null);
   assert.equal(providerCliCommand("minimax", environment), null);
@@ -151,10 +160,14 @@ test("the service reports the version it read and the reason for the one it coul
       args: []
     }),
     capture: (command) =>
-      Promise.resolve(command.command === "codex" ? { ok: true, version: "0.154.0" } : {
-            ok: false,
-            reason: "The claude CLI did not report a version."
-          })
+      Promise.resolve(
+        command.command === "codex"
+          ? { ok: true, version: "0.154.0" }
+          : {
+              ok: false,
+              reason: "The claude CLI did not report a version."
+            }
+      )
   });
   await service.refresh();
   const snapshot = service.snapshot();
@@ -295,4 +308,40 @@ test("every provider gets an entry, including the ones with no CLI", async () =>
     unknown?.cli.status === "unavailable" ? unknown.cli.reason : "",
     "This provider is not served by a local CLI."
   );
+});
+
+test("version capture forwards the service environment without leaking parent env", async () => {
+  const customEnv = {
+    AUTODEV_VERSION_PROBE_TOKEN: "9.8.7",
+    PATH: process.env.PATH ?? ""
+  } as NodeJS.ProcessEnv;
+  const service = new ProviderCliVersionService({
+    providerIds: () => ["claude"],
+    env: customEnv,
+    locate: () =>
+      nodeCommand(
+        "claude",
+        "process.stdout.write((process.env.AUTODEV_VERSION_PROBE_TOKEN || 'missing') + ' ' + (process.env.USER || 'none'))"
+      )
+  });
+  await service.refresh();
+  const entry = service
+    .snapshot()
+    .providers.find((candidate) => candidate.provider === "claude");
+  assert.equal(entry?.cli.status, "observed");
+  assert.equal(
+    entry?.cli.status === "observed" ? entry.cli.version : "",
+    "9.8.7"
+  );
+
+  // Confirm parent variables not present in customEnv were not inherited.
+  const isolatedCapture = await captureCliVersion(
+    nodeCommand(
+      "claude",
+      "process.stdout.write(process.env.USER ? '1.0.0' : '2.3.4')"
+    ),
+    2000,
+    { PATH: process.env.PATH ?? "" } as NodeJS.ProcessEnv
+  );
+  assert.deepEqual(isolatedCapture, { ok: true, version: "2.3.4" });
 });

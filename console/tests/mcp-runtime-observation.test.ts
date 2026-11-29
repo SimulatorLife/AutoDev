@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
 
 import { fetchMcpRuntime } from "../src/lib/server/control-api.ts";
+import {
+  McpNativeTaskEvidence,
+  McpPendingActivity,
+  mcpPendingCallsLabel
+} from "../src/features/mcps/runtime-evidence.ts";
 
 /**
 The MCP runtime observation, exactly as the Runtime publishes it.
@@ -21,10 +28,11 @@ and every MCP server on the page read "Not observed" while the Runtime held
 an observation of six of them.
 */
 const RUNTIME_PUBLISHED: ControlApiMcpRuntimeResponse = {
-  schema: "autodev-control-mcp-runtime-v2",
+  schema: "autodev-control-mcp-runtime-v3",
   source: "runtime.telemetry",
   publishedAt: null,
   inFlight: null,
+  nativeTasks: null,
   observedServers: 1,
   health: { ready: 0, error: 0, stale: 1, configured: 0, observed: 0 },
   servers: [
@@ -51,6 +59,16 @@ const RUNTIME_PUBLISHED: ControlApiMcpRuntimeResponse = {
   ]
 };
 
+const NO_NATIVE_TASKS = {
+  working: 0,
+  input_required: 0,
+  completed: 0,
+  failed: 0,
+  cancelled: 0,
+  terminal_unknown: 0,
+  uncertainBackends: 0
+};
+
 test("the Console reads the MCP runtime observation the Runtime actually publishes", async () => {
   const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
   const result = await fetchMcpRuntime(config, {
@@ -71,6 +89,34 @@ test("the Console still refuses an MCP runtime observation it cannot read", asyn
   const server = RUNTIME_PUBLISHED.servers[0]!;
   for (const broken of [
     { ...RUNTIME_PUBLISHED, schema: "autodev-control-mcp-runtime-v0" },
+    { ...RUNTIME_PUBLISHED, schema: "autodev-control-mcp-runtime-v1" },
+    { ...RUNTIME_PUBLISHED, schema: "autodev-control-mcp-runtime-v2" },
+    { ...RUNTIME_PUBLISHED, nativeTasks: undefined },
+    { ...RUNTIME_PUBLISHED, nativeTasks: NO_NATIVE_TASKS },
+    {
+      ...RUNTIME_PUBLISHED,
+      publishedAt: "2026-11-28T12:00:00.000Z",
+      nativeTasks: { ...NO_NATIVE_TASKS, uncertainBackends: -1 }
+    },
+    {
+      ...RUNTIME_PUBLISHED,
+      publishedAt: "2026-11-28T12:00:00.000Z",
+      nativeTasks: { ...NO_NATIVE_TASKS, working: 1.5 }
+    },
+    {
+      ...RUNTIME_PUBLISHED,
+      publishedAt: "2026-11-28T12:00:00.000Z",
+      nativeTasks: { ...NO_NATIVE_TASKS, taskId: "private-handle" }
+    },
+    { ...RUNTIME_PUBLISHED, inFlight: undefined },
+    { ...RUNTIME_PUBLISHED, publishedAt: undefined },
+    { ...RUNTIME_PUBLISHED, publishedAt: "invalid" },
+    { ...RUNTIME_PUBLISHED, inFlight: { scopes: [], overflowCalls: 0 } },
+    { ...RUNTIME_PUBLISHED, inFlight: { scopes: [], overflowCalls: -1 } },
+    {
+      ...RUNTIME_PUBLISHED,
+      inFlight: { scopes: [{ server: "lsp", count: 1 }], overflowCalls: 0 }
+    },
     { ...RUNTIME_PUBLISHED, observedServers: "1" },
     {
       ...RUNTIME_PUBLISHED,
@@ -98,6 +144,93 @@ test("the Console still refuses an MCP runtime observation it cannot read", asyn
       JSON.stringify(broken)
     );
   }
+});
+
+test("pending RPC display distinguishes first activity, zero, partial and unavailable", async () => {
+  const publishedAt = "2026-11-28T12:00:00.000Z";
+  const runtime: ControlApiMcpRuntimeResponse = {
+    ...RUNTIME_PUBLISHED,
+    publishedAt,
+    observedServers: 0,
+    servers: [],
+    inFlight: {
+      scopes: [{
+        server: "lsp",
+        tool: "lsp_hover",
+        role: "explorer",
+        workspace: "owner/repository",
+        sessionId: null,
+        count: 2
+      }],
+      overflowCalls: 0
+    }
+  };
+  const result = await fetchMcpRuntime(
+    { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" },
+    { fetchImpl: async () => Response.json(runtime) }
+  );
+  assert.equal(result.kind, "ok");
+  assert.equal(mcpPendingCallsLabel(runtime, "lsp"), "2");
+  assert.equal(mcpPendingCallsLabel(runtime, "filesystem"), "0");
+  assert.equal(mcpPendingCallsLabel(null, "lsp"), "Not observed");
+  assert.equal(mcpPendingCallsLabel(RUNTIME_PUBLISHED, "lsp"), "Not observed");
+  const partial: ControlApiMcpRuntimeResponse = {
+    ...runtime,
+    inFlight: { scopes: runtime.inFlight!.scopes, overflowCalls: 3 }
+  };
+  assert.equal(mcpPendingCallsLabel(partial, "lsp"), "At least 2");
+  assert.equal(mcpPendingCallsLabel(partial, "filesystem"), "Partial: unknown");
+  const html = renderToStaticMarkup(
+    React.createElement(McpPendingActivity, { runtime: partial, server: "lsp" })
+  );
+  assert.match(html, /Pending RPCs: At least 2/u);
+  assert.match(html, /Partial coverage: 3 gateway calls/u);
+  assert.match(html, /lsp_hover/u);
+  assert.match(html, /role: explorer; workspace: owner\/repository; session: Not observed/u);
+  assert.match(html, /datetime="2026-11-28T12:00:00.000Z"/iu);
+});
+
+test("native Task evidence distinguishes unavailable, observed zero and uncertain creation", async () => {
+  const runtime: ControlApiMcpRuntimeResponse = {
+    ...RUNTIME_PUBLISHED,
+    publishedAt: "2026-11-28T12:00:00.000Z",
+    nativeTasks: {
+      ...NO_NATIVE_TASKS,
+      working: 2,
+      completed: 3,
+      terminal_unknown: 1,
+      uncertainBackends: 1
+    }
+  };
+  const result = await fetchMcpRuntime(
+    { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" },
+    { fetchImpl: async () => Response.json(runtime) }
+  );
+  assert.equal(result.kind, "ok");
+  const render = (value: ControlApiMcpRuntimeResponse | null) =>
+    renderToStaticMarkup(
+      React.createElement(McpNativeTaskEvidence, { runtime: value })
+    );
+  const partial = render(runtime);
+  assert.match(partial, /Gateway-wide retained Task status, not confirmed execution/u);
+  assert.match(partial, /Working \(last reported\)<\/dt><dd[^>]*>2<\/dd>/u);
+  assert.match(partial, /Completed \(retained\)<\/dt><dd[^>]*>3<\/dd>/u);
+  assert.match(partial, /Terminal, outcome unknown \(retained\)<\/dt><dd[^>]*>1<\/dd>/u);
+  assert.match(partial, /Backends with uncertain creation<\/dt><dd[^>]*>1<\/dd>/u);
+  assert.match(partial, /Partial coverage/u);
+  const empty = render({ ...runtime, nativeTasks: NO_NATIVE_TASKS });
+  assert.match(empty, /Working \(last reported\)<\/dt><dd[^>]*>0<\/dd>/u);
+  assert.doesNotMatch(empty, /Partial coverage|Not observed/u);
+  for (const unavailable of [null, RUNTIME_PUBLISHED]) {
+    const html = render(unavailable);
+    assert.match(html, /Not observed/u);
+    assert.doesNotMatch(html, /Working \(last reported\)<\/dt>/u);
+  }
+  const view = readFileSync(
+    new URL("../src/features/mcps/McpsView.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(view, /React\.createElement\(McpNativeTaskEvidence, \{ runtime \}\)/u);
 });
 
 test("MCP list and detail views mount LiveCountRefresh for five-second visible polling", () => {

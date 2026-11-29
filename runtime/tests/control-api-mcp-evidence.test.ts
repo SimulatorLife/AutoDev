@@ -12,6 +12,8 @@ import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
 import {
   GatewayCallObservations,
   mcpRuntimeServersFromGateway,
+  mergeNativeTaskCounts,
+  nativeTaskCounts,
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../src/mcp/gateway-observations.ts";
@@ -137,8 +139,11 @@ test("the MCP runtime read reports unavailable observations when no gateway has 
   try {
     const read = await h.call("GET", "/control/mcp-runtime");
     assert.equal(read.status, 200);
-    assert.equal(read.body?.schema, "autodev-control-mcp-runtime-v1");
+    assert.equal(read.body?.schema, "autodev-control-mcp-runtime-v3");
     assert.equal(read.body?.source, "mcp-gateway");
+    assert.equal(read.body?.publishedAt, null);
+    assert.equal(read.body?.inFlight, null);
+    assert.equal(read.body?.nativeTasks, null);
     // No gateway has reported. Reporting an empty observation here would say
     // "agents reached no MCP server", which is a different claim from
     // "nothing could be asked".
@@ -158,6 +163,8 @@ test("a running gateway that has served nothing is an observation of nothing", a
   try {
     const read = await h.call("GET", "/control/mcp-runtime");
     assert.equal(read.body?.observedServers, 0);
+    assert.deepEqual(read.body?.inFlight, { scopes: [], overflowCalls: 0 });
+    assert.equal(typeof read.body?.publishedAt, "string");
     assert.deepEqual(read.body?.health, {
       ready: 0,
       error: 0,
@@ -165,6 +172,49 @@ test("a running gateway that has served nothing is an observation of nothing", a
       configured: 0,
       observed: 0
     });
+  } finally {
+    ledger.close();
+    h.restore();
+    home.remove();
+  }
+});
+
+test("the MCP runtime read exposes pending first calls independently of completed history", async () => {
+  const home = gatewayHome();
+  const ledger = publishedGatewayCallObservations(home.codexHome, { delayMs: 0 });
+  const h = harness(home.codexHome);
+  try {
+    const identity = {
+      server: "lsp",
+      tool: "lsp_hover",
+      role: "explorer",
+      workspace: "owner/repository",
+      sessionId: "session-1"
+    };
+    const first = ledger.observations.begin(identity);
+    const second = ledger.observations.begin(identity);
+    await delay(0);
+    const active = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(active.status, 200);
+    assert.equal(active.body?.observedServers, 0);
+    assert.deepEqual(active.body?.servers, []);
+    assert.deepEqual(active.body?.inFlight, {
+      scopes: [{ ...identity, count: 2 }],
+      overflowCalls: 0
+    });
+    first("ok");
+    await delay(0);
+    const partial = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(partial.body?.observedServers, 1);
+    assert.deepEqual(partial.body?.inFlight, {
+      scopes: [{ ...identity, count: 1 }],
+      overflowCalls: 0
+    });
+    ledger.close();
+    const stopped = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(stopped.body?.inFlight, null);
+    assert.equal(stopped.body?.observedServers, 1);
+    second("error");
   } finally {
     ledger.close();
     h.restore();
@@ -418,6 +468,70 @@ test("the private reader does not expose stale pending invocation counts", async
     assert.equal(stopped?.servers[0]?.calls, 1);
   } finally {
     ledger.close();
+    home.remove();
+  }
+});
+
+test("native Task pin evidence is independent of RPCs and becomes unavailable on stale or stopped publication", async () => {
+  const home = gatewayHome();
+  const h = harness(home.codexHome);
+  let now = new Date();
+  let counts: ReturnType<typeof nativeTaskCounts> | null = null;
+  const ledger = publishedGatewayCallObservations(home.codexHome, {
+    now: () => now,
+    heartbeatMs: 10,
+    nativeTasks: () => counts
+  });
+  try {
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
+    const initial = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body?.nativeTasks, null);
+    counts = mergeNativeTaskCounts([
+      { ...nativeTaskCounts(), working: 2, uncertainBackends: 1 },
+      { ...nativeTaskCounts(), completed: 1, terminal_unknown: 1 }
+    ]);
+    await delay(30);
+    const active = readMcpGatewayObservations(home.codexHome);
+    assert.deepEqual(active?.nativeTasks, {
+      ...nativeTaskCounts(),
+      working: 2,
+      completed: 1,
+      terminal_unknown: 1,
+      uncertainBackends: 1
+    });
+    assert.deepEqual(active?.inFlight, { scopes: [], overflowCalls: 0 });
+    const published = await h.call("GET", "/control/mcp-runtime");
+    assert.deepEqual(published.body?.nativeTasks, counts);
+    assert.equal(published.body?.observedServers, 0);
+    assert.deepEqual(published.body?.inFlight, { scopes: [], overflowCalls: 0 });
+    assert.equal(published.body?.publishedAt, active?.publishedAt);
+    counts = nativeTaskCounts();
+    await delay(30);
+    assert.deepEqual(
+      readMcpGatewayObservations(home.codexHome)?.nativeTasks,
+      counts
+    );
+    const empty = await h.call("GET", "/control/mcp-runtime");
+    assert.deepEqual(empty.body?.nativeTasks, counts);
+    now = new Date(0);
+    await delay(30);
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
+    const expired = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(expired.body?.nativeTasks, null);
+    now = new Date();
+    await delay(30);
+    assert.deepEqual(
+      readMcpGatewayObservations(home.codexHome)?.nativeTasks,
+      counts
+    );
+    ledger.close();
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
+    const stopped = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(stopped.body?.nativeTasks, null);
+  } finally {
+    ledger.close();
+    h.restore();
     home.remove();
   }
 });

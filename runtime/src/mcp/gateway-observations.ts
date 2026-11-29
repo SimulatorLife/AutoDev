@@ -21,6 +21,8 @@ import {
   MAX_MCP_IN_FLIGHT_SCOPES,
   mcpInFlightSchema,
   mcpInFlightScopeSchema,
+  type NativeTaskCounts,
+  nativeTaskCountsSchema,
   safeAutoDevSessionId
 } from "@simulatorlife/autodev-core";
 import {
@@ -36,7 +38,7 @@ import {
 } from "../shared/private-service-files.ts";
 import { mcpGatewayDirectory } from "./gateway-admission.ts";
 
-const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v3";
+const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v4";
 
 /**
 Bounds that keep the ledger finite whatever the catalogue holds.
@@ -110,6 +112,29 @@ const serverSchema = z
   })
   .strict();
 
+export function nativeTaskCounts(): NativeTaskCounts {
+  return {
+    working: 0,
+    input_required: 0,
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    terminal_unknown: 0,
+    uncertainBackends: 0
+  };
+}
+
+export function mergeNativeTaskCounts(
+  counts: Iterable<NativeTaskCounts>
+): NativeTaskCounts {
+  const total = nativeTaskCounts();
+  const keys = Object.keys(total) as (keyof NativeTaskCounts)[];
+  for (const entry of counts) {
+    for (const key of keys) total[key] += entry[key];
+  }
+  return total;
+}
+
 const observationsSchema = z
   .object({
     schema: z.literal(MCP_GATEWAY_OBSERVATIONS_SCHEMA),
@@ -118,6 +143,7 @@ const observationsSchema = z
     publishedAt: z.iso.datetime(),
     publisher: z.enum(["running", "stopped"]),
     inFlight: mcpInFlightSchema.nullable(),
+    nativeTasks: nativeTaskCountsSchema.nullable(),
     servers: z.array(serverSchema)
   })
   .strict();
@@ -268,7 +294,8 @@ export class GatewayCallObservations {
   }
 
   snapshot(
-    publisher: GatewayObservations["publisher"] = "running"
+    publisher: GatewayObservations["publisher"] = "running",
+    nativeTasks: NativeTaskCounts | null = null
   ): GatewayObservations {
     return {
       schema: MCP_GATEWAY_OBSERVATIONS_SCHEMA,
@@ -276,6 +303,7 @@ export class GatewayCallObservations {
       startedAt: this.#startedAt,
       publishedAt: this.#now().toISOString(),
       publisher,
+      nativeTasks: publisher === "running" ? nativeTasks : null,
       inFlight:
         publisher === "running"
           ? {
@@ -321,6 +349,7 @@ export function publishedGatewayCallObservations(
     readonly delayMs?: number;
     readonly heartbeatMs?: number;
     readonly now?: () => Date;
+    readonly nativeTasks?: () => NativeTaskCounts | null;
   } = {}
 ): { readonly observations: GatewayCallObservations; close(): void } {
   const file = mcpGatewayObservationsFile(codexHome);
@@ -332,8 +361,12 @@ export function publishedGatewayCallObservations(
     try {
       privateWrite(
         file,
-        JSON.stringify(observations.snapshot(closed ? "stopped" : "running")) +
-          "\n"
+        JSON.stringify(
+          observations.snapshot(
+            closed ? "stopped" : "running",
+            closed ? null : (options.nativeTasks?.() ?? null)
+          )
+        ) + "\n"
       );
     } catch {
       // Publishing is evidence, never a reason to fail the call it observes.
@@ -381,7 +414,7 @@ export function readMcpGatewayObservations(
     if (!parsed.success) return null;
     return mcpGatewayObservationsAreFresh(parsed.data)
       ? parsed.data
-      : { ...parsed.data, inFlight: null };
+      : { ...parsed.data, inFlight: null, nativeTasks: null };
   } catch {
     return null;
   }

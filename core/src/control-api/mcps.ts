@@ -10,7 +10,7 @@ import {
 export const CONTROL_API_MCPS_SCHEMA_ID = "autodev-control-mcps-v3" as const;
 export const CONTROL_API_MCPS_SOURCE = ".rulesync/mcp.jsonc" as const;
 export const CONTROL_API_MCP_RUNTIME_SCHEMA_ID =
-  "autodev-control-mcp-runtime-v2" as const;
+  "autodev-control-mcp-runtime-v3" as const;
 export const CONTROL_API_MCP_APPLIED_SCHEMA_ID =
   "autodev-control-mcp-applied-v3" as const;
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID =
@@ -182,7 +182,10 @@ export const mcpInFlightScopeSchema = z
 
 export const mcpInFlightSchema = z
   .object({
-    scopes: z.array(mcpInFlightScopeSchema).max(MAX_MCP_IN_FLIGHT_SCOPES).readonly(),
+    scopes: z
+      .array(mcpInFlightScopeSchema)
+      .max(MAX_MCP_IN_FLIGHT_SCOPES)
+      .readonly(),
     overflowCalls: z.number().int().nonnegative()
   })
   .strict()
@@ -190,16 +193,41 @@ export const mcpInFlightSchema = z
 
 export type McpInFlight = z.infer<typeof mcpInFlightSchema>;
 
+/** Last-reported retained Task pins, not a probe of actual execution. */
+export const nativeTaskCountsSchema = z
+  .object({
+    working: z.number().int().nonnegative(),
+    input_required: z.number().int().nonnegative(),
+    completed: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    cancelled: z.number().int().nonnegative(),
+    terminal_unknown: z.number().int().nonnegative(),
+    uncertainBackends: z.number().int().nonnegative()
+  })
+  .strict();
+
+export type NativeTaskCounts = z.infer<typeof nativeTaskCountsSchema>;
+
 export const controlApiMcpRuntimeResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_MCP_RUNTIME_SCHEMA_ID),
     source: z.string(),
     publishedAt: z.iso.datetime().nullable(),
     inFlight: mcpInFlightSchema.nullable(),
+    nativeTasks: nativeTaskCountsSchema.readonly().nullable(),
     observedServers: z.number().nullable(),
     health: controlApiMcpRuntimeHealthCountsSchema.nullable(),
     servers: z.array(controlApiMcpRuntimeServerSchema).readonly()
   })
+  .refine(
+    (value) =>
+      (value.inFlight === null && value.nativeTasks === null) ||
+      value.publishedAt !== null,
+    {
+      message: "Live gateway evidence requires a publication timestamp",
+      path: ["publishedAt"]
+    }
+  )
   .readonly();
 
 const controlApiMcpLaunchShape = {

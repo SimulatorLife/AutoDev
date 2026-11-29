@@ -30,8 +30,6 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { execa } from "execa";
 
-import { ROUTING_POLICY } from "../router/routing.ts";
-
 /**
 How long a CLI gets to answer `--version`.
 
@@ -104,7 +102,9 @@ interface ProviderCliDefinition {
   /**
   Where the CLI is, or null when it is not installed.
   */
-  readonly locate: (environment: NodeJS.ProcessEnv) => ProviderCliCommand | null;
+  readonly locate: (
+    environment: NodeJS.ProcessEnv
+  ) => ProviderCliCommand | null;
 }
 
 function located(
@@ -121,7 +121,9 @@ A CLI that is not installed, and a `CODEX_BIN` that names something
 unusable, are both facts to report rather than errors to throw while the
 page is being built.
 */
-function locateCodex(environment: NodeJS.ProcessEnv): ProviderCliCommand | null {
+function locateCodex(
+  environment: NodeJS.ProcessEnv
+): ProviderCliCommand | null {
   try {
     const binary = findCodexBinary(environment);
     return binary ? located("codex", binary) : null;
@@ -194,7 +196,9 @@ as the current Node with the package's entry point. The version it prints
 is the version the lockfile pins, which is the version the bridge talks to
 its daemon with.
 */
-function locateOpencli(environment: NodeJS.ProcessEnv): ProviderCliCommand | null {
+function locateOpencli(
+  environment: NodeJS.ProcessEnv
+): ProviderCliCommand | null {
   const command = findOpencliCommand(environment);
   if (!command) return null;
   return located("opencli", command.command, command.args);
@@ -262,7 +266,8 @@ this function only translates its result into the provider-version contract.
 */
 export async function captureCliVersion(
   command: ProviderCliCommand,
-  timeoutMs: number = CLI_VERSION_TIMEOUT_MS
+  timeoutMs: number = CLI_VERSION_TIMEOUT_MS,
+  environment?: NodeJS.ProcessEnv
 ): Promise<CliVersionCapture> {
   let outputBytes = 0;
   let isExceededOutputBound = false;
@@ -275,7 +280,11 @@ export async function captureCliVersion(
       maxBuffer: { all: MAX_VERSION_OUTPUT_BYTES },
       timeout: timeoutMs,
       forceKillAfterDelay: 250,
-      reject: false
+      reject: false,
+      ...(environment !== undefined && {
+        env: environment,
+        extendEnv: false
+      })
     });
     // Execa applies maxBuffer to stdout and stderr separately. Preserve the
     // existing combined bound when a CLI splits its output across both.
@@ -333,7 +342,11 @@ export interface ProviderCliVersionOptions {
   readonly now?: (() => Date) | undefined;
   readonly refreshIntervalMs?: number | undefined;
   readonly capture?:
-    ((command: ProviderCliCommand) => Promise<CliVersionCapture>) | undefined;
+    | ((
+        command: ProviderCliCommand,
+        environment?: NodeJS.ProcessEnv
+      ) => Promise<CliVersionCapture>)
+    | undefined;
   /**
   Where each provider's CLI is.
   
@@ -344,7 +357,10 @@ export interface ProviderCliVersionOptions {
   to do with the code under test.
   */
   readonly locate?:
-    | ((provider: string, environment: NodeJS.ProcessEnv) => ProviderCliCommand | null)
+    | ((
+        provider: string,
+        environment: NodeJS.ProcessEnv
+      ) => ProviderCliCommand | null)
     | undefined;
 }
 
@@ -363,7 +379,8 @@ export class ProviderCliVersionService {
   private readonly now: () => Date;
   private readonly refreshIntervalMs: number;
   private readonly capture: (
-    command: ProviderCliCommand
+    command: ProviderCliCommand,
+    environment?: NodeJS.ProcessEnv
   ) => Promise<CliVersionCapture>;
   private readonly locate: (
     provider: string,
@@ -376,14 +393,18 @@ export class ProviderCliVersionService {
 
   constructor(options: ProviderCliVersionOptions = {}) {
     this.providerIds =
-      options.providerIds ?? (() => ROUTING_POLICY.providerIds());
+      options.providerIds ?? (() => Object.keys(PROVIDER_CLIS));
     this.env = options.env ?? process.env;
     this.now = options.now ?? (() => new Date());
     this.refreshIntervalMs =
       options.refreshIntervalMs ?? CLI_VERSION_REFRESH_INTERVAL_MS;
-    this.capture = options.capture ?? captureCliVersion;
+    this.capture =
+      options.capture ??
+      ((command, environment) =>
+        captureCliVersion(command, CLI_VERSION_TIMEOUT_MS, environment));
     this.locate =
-      options.locate ?? ((provider, environment) => providerCliCommand(provider, environment));
+      options.locate ??
+      ((provider, environment) => providerCliCommand(provider, environment));
     for (const provider of this.providerIds()) {
       this.states.set(provider, {
         status: "unavailable",
@@ -461,7 +482,7 @@ export class ProviderCliVersionService {
       const key = JSON.stringify([command.program, ...command.args]);
       let capture = captures.get(key);
       if (!capture) {
-        capture = this.capture(command);
+        capture = this.capture(command, this.env);
         captures.set(key, capture);
       }
       return capture;

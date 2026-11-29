@@ -48,21 +48,23 @@ import { createInterface, type Interface } from "node:readline";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import {
+  CallToolResultSchema,
   CancelledNotificationSchema,
   CreateTaskResultSchema,
-  GetTaskPayloadResultSchema,
+  JSONRPCErrorResponseSchema,
   type JSONRPCMessage,
   LATEST_PROTOCOL_VERSION,
   ListTasksResultSchema,
   ProgressNotificationSchema,
   type ProgressToken,
   ProgressTokenSchema,
+  RELATED_TASK_META_KEY,
   SUPPORTED_PROTOCOL_VERSIONS,
   type Task,
   TaskSchema,
   TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord } from "@simulatorlife/autodev-core";
+import { isRecord, type NativeTaskCounts } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import {
@@ -83,7 +85,11 @@ import {
   publicRemoteMcpMessage,
   remoteTransportErrorMessage
 } from "./remote-transport.ts";
-import type { GatewayCallObservations } from "./gateway-observations.ts";
+import {
+  type GatewayCallObservations,
+  nativeTaskCounts,
+  mergeNativeTaskCounts
+} from "./gateway-observations.ts";
 import { SESSION_GRANT_META_KEY, verifySessionGrant } from "./session-grant.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -296,6 +302,7 @@ export interface ChatgptBackendPoolHandle {
       activeCalls: number;
       retainedTasks: number;
       uncertainTaskCreation: boolean;
+      taskCounts: NativeTaskCounts;
       sessions: number;
       cachedTools: boolean;
       /**
@@ -316,6 +323,7 @@ interface PendingRpc {
   readonly progressToken?: ProgressToken;
   readonly createsTask: boolean;
   readonly taskId?: string;
+  readonly taskPin?: TaskPin;
   // Who may see the task this request creates or names.
   readonly taskOwner: string | null;
   readonly timer: NodeJS.Timeout;
@@ -339,6 +347,9 @@ interface TaskPin {
   // cancel or list it.
   readonly owner: string;
   readonly ttl: number | null;
+  readonly createdAt: number;
+  status: Task["status"] | "terminal_unknown";
+  statusUpdatedAt: number;
   // Null means execution or retention is not yet known to have ended.
   expiresAt: number | null;
 }
@@ -671,11 +682,27 @@ class PooledBackendController {
 
   private observeTask(backend: LiveBackend, task: Task): void {
     const pin = this.taskPins.get(task.taskId);
-    if (!pin || pin.backend !== backend || !isTerminal(task.status)) return;
-    this.markTaskTerminal(pin);
+    if (!pin || pin.backend !== backend) return;
+    const updatedAt = Date.parse(task.lastUpdatedAt);
+    if (
+      Date.parse(task.createdAt) !== pin.createdAt ||
+      !Number.isFinite(updatedAt) ||
+      updatedAt < pin.statusUpdatedAt
+    )
+      return;
+    // Terminal evidence cannot be undone by a delayed notification or
+    // concurrent status reply. A result-only terminal can be refined by
+    // an explicit terminal status, but never by a nonterminal report.
+    if (pin.status !== "terminal_unknown" && isTerminal(pin.status)) return;
+    if (pin.status === "terminal_unknown" && !isTerminal(task.status)) return;
+    pin.status = task.status;
+    pin.statusUpdatedAt = updatedAt;
+    if (isTerminal(task.status)) this.markTaskTerminal(pin);
   }
 
   private markTaskTerminal(pin: TaskPin): void {
+    if (pin.status !== "terminal_unknown" && !isTerminal(pin.status))
+      pin.status = "terminal_unknown";
     // The SDK resets its result TTL when a task becomes terminal. Measure
     // from the first observed terminal state, not creation or repeated polls.
     if (pin.expiresAt === null && pin.ttl !== null) {
@@ -683,88 +710,139 @@ class PooledBackendController {
     }
   }
 
-  private observeTaskReply(pending: PendingRpc, message: JsonRecord): void {
-    if (message.error) return;
+  /**
+  Validate task replies at the same boundary that owns their pins. A
+  backend response is not permission to disclose a different task, and a
+  rejected creation may still have started work. Never forward unverified
+  task receipts, list metadata or upstream task errors.
+  */
+  private taskReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+    const id = pending.clientId;
+    if (!pending.createsTask && !pending.method.startsWith("tasks/"))
+      return { ...message, id };
+
+    const failure = (): JsonRecord =>
+      errorResponse(
+        id,
+        pending.createsTask
+          ? "Backend task creation unavailable"
+          : pending.method === "tasks/list"
+            ? "Backend task list unavailable"
+            : "Backend task reply unavailable",
+        -32_603
+      );
+    const result = (value: unknown): JsonRecord => ({
+      jsonrpc: "2.0",
+      id,
+      result: value
+    });
+    if (JSONRPCErrorResponseSchema.safeParse(message).success)
+      return failure();
     if (pending.createsTask) {
       const parsed = CreateTaskResultSchema.safeParse(message.result);
-      if (!parsed.success || this.taskPins.has(parsed.data.task.taskId)) {
+      const task = parsed.success ? parsed.data.task : null;
+      const createdAt = task ? Date.parse(task.createdAt) : NaN;
+      const updatedAt = task ? Date.parse(task.lastUpdatedAt) : NaN;
+      if (
+        message.jsonrpc !== "2.0" ||
+        "error" in message ||
+        !task?.taskId ||
+        pending.taskOwner === null ||
+        !Number.isFinite(createdAt) ||
+        !Number.isFinite(updatedAt) ||
+        updatedAt < createdAt ||
+        this.taskPins.has(task.taskId)
+      ) {
         this.uncertainTaskBackend = pending.backend;
-        return;
+        return failure();
       }
-      const task = parsed.data.task;
       const ttl =
         // The installed SDK store treats zero as unlimited too.
         task.ttl !== null && Number.isFinite(task.ttl) && task.ttl > 0
           ? task.ttl
           : null;
-      if (pending.taskOwner === null) return;
-      this.taskPins.set(task.taskId, {
+      const pin: TaskPin = {
         backend: pending.backend,
         owner: pending.taskOwner,
         ttl,
+        createdAt,
+        status: task.status,
+        statusUpdatedAt: updatedAt,
         expiresAt: null
-      });
-      this.observeTask(pending.backend, task);
-    } else if (pending.method === "tasks/list") {
-      const parsed = ListTasksResultSchema.safeParse(message.result);
-      if (parsed.success) {
-        for (const task of parsed.data.tasks) {
-          this.observeTask(pending.backend, task);
-        }
-      }
-    } else if (pending.taskId !== undefined) {
-      const pin = this.taskPins.get(pending.taskId);
-      if (!pin || pin.backend !== pending.backend) return;
-      if (pending.method === "tasks/result") {
-        if (GetTaskPayloadResultSchema.safeParse(message.result).success) {
-          this.markTaskTerminal(pin);
-        }
-      } else if (
-        pending.method === "tasks/get" ||
-        pending.method === "tasks/cancel"
-      ) {
-        const parsed = TaskSchema.safeParse(message.result);
-        if (parsed.success && parsed.data.taskId === pending.taskId) {
-          this.observeTask(pending.backend, parsed.data);
-        }
-      }
+      };
+      this.taskPins.set(task.taskId, pin);
+      if (isTerminal(task.status)) this.markTaskTerminal(pin);
+      // The SDK's ResultSchema permits extra fields. Publish only the
+      // validated task receipt, not arbitrary outer metadata.
+      return result({ task });
     }
-  }
+    if (message.jsonrpc !== "2.0" || "error" in message) return failure();
 
-  // A backend lists every task it holds; a caller sees only its own.
-  private ownedTaskList(
-    response: JsonRecord,
-    owner: string,
-    id: JsonRpcId
-  ): JsonRecord {
-    const parsed = ListTasksResultSchema.safeParse(response.result);
-    if (response.error || !parsed.success) {
-      // A malformed list or upstream error may contain another owner's
-      // private task data. Never bypass the ownership projection.
-      return errorResponse(id, "Backend task list unavailable", -32_603);
-    }
     this.pruneTaskPins();
-    const { tasks, nextCursor } = parsed.data;
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: {
-        tasks: tasks.filter(
-          (task) => this.taskPins.get(task.taskId)?.owner === owner
-        ),
-        ...(nextCursor !== undefined && { nextCursor })
-      }
+    const owned = (taskId: string): TaskPin | undefined => {
+      const pin = this.taskPins.get(taskId);
+      return pin &&
+        pin.backend === pending.backend &&
+        pin.owner === pending.taskOwner
+        ? pin
+        : undefined;
     };
+
+    if (pending.method === "tasks/list") {
+      const parsed = ListTasksResultSchema.safeParse(message.result);
+      if (!parsed.success) return failure();
+      const { tasks, nextCursor } = parsed.data;
+      if (new Set(tasks.map((task) => task.taskId)).size !== tasks.length)
+        return failure();
+      for (const task of tasks) this.observeTask(pending.backend, task);
+      return result({
+        tasks: tasks.filter((task) => owned(task.taskId)),
+        ...(nextCursor !== undefined && { nextCursor })
+      });
+    }
+
+    const taskId = pending.taskId;
+    const pin = taskId === undefined ? undefined : owned(taskId);
+    if (!pin || pin !== pending.taskPin)
+      return errorResponse(id, "Task not found");
+    if (pending.method === "tasks/result") {
+      // This gateway creates Tasks only for tools/call. The SDK's generic
+      // task payload schema accepts any object; require actual tool output.
+      const parsed = CallToolResultSchema.safeParse(message.result);
+      if (
+        !isRecord(message.result) ||
+        (!Array.isArray(message.result.content) &&
+          !isRecord(message.result.structuredContent)) ||
+        !parsed.success
+      )
+        return failure();
+      const related = parsed.data._meta?.[RELATED_TASK_META_KEY];
+      if (related !== undefined && related.taskId !== taskId)
+        return failure();
+      this.markTaskTerminal(pin);
+      return result(parsed.data);
+    }
+    if (pending.method === "tasks/get" || pending.method === "tasks/cancel") {
+      const parsed = TaskSchema.safeParse(message.result);
+      if (!parsed.success || parsed.data.taskId !== taskId) return failure();
+      this.observeTask(pending.backend, parsed.data);
+      return result(parsed.data);
+    }
+    return failure();
   }
 
   stats() {
     this.pruneTaskPins();
+    const taskCounts = nativeTaskCounts();
+    for (const pin of this.taskPins.values()) taskCounts[pin.status] += 1;
+    taskCounts.uncertainBackends = this.uncertainTaskBackend === null ? 0 : 1;
     return {
       running: this.live !== null,
       spawns: this.spawns,
       activeCalls: this.activeCalls,
       retainedTasks: this.taskPins.size,
       uncertainTaskCreation: this.uncertainTaskBackend !== null,
+      taskCounts,
       sessions: this.sessions.size,
       cachedTools: this.cachedTools !== null
     };
@@ -999,8 +1077,7 @@ class PooledBackendController {
       this.armIdleTimer();
       return;
     }
-    this.observeTaskReply(pending, message);
-    pending.resolve({ ...message, id: pending.clientId });
+    pending.resolve(this.taskReply(pending, message));
     this.armIdleTimer();
   }
 
@@ -1213,7 +1290,8 @@ class PooledBackendController {
     sessionId: string | null,
     timeoutMs: number,
     taskOwner: string | null = null,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedTaskPin?: TaskPin
   ): Promise<JsonRecord> {
     if (signal?.aborted)
       return Promise.resolve(
@@ -1232,6 +1310,21 @@ class PooledBackendController {
       isRecord(parameters) && typeof parameters.taskId === "string"
         ? parameters.taskId
         : undefined;
+    // Recheck ownership after the asynchronous backend startup. An
+    // admitted handle must never be sent to a replacement backend, and
+    // an expired/reused ID cannot authorize a different task's reply.
+    let taskPin: TaskPin | undefined;
+    if (method.startsWith("tasks/") && method !== "tasks/list") {
+      this.pruneTaskPins();
+      taskPin = taskId === undefined ? undefined : this.taskPins.get(taskId);
+      if (
+        !taskPin ||
+        taskPin !== expectedTaskPin ||
+        taskPin.backend !== backend ||
+        taskPin.owner !== taskOwner
+      )
+        return Promise.resolve(errorResponse(clientId, "Task not found"));
+    }
     const internalId = `pool:${++this.nextInternalId}`;
     const meta =
       isRecord(parameters) && isRecord(parameters._meta)
@@ -1286,6 +1379,7 @@ class PooledBackendController {
         method,
         createsTask,
         ...(taskId !== undefined && { taskId }),
+        ...(taskPin !== undefined && { taskPin }),
         taskOwner,
         ...(progressToken.success && { progressToken: progressToken.data }),
         timer,
@@ -1695,17 +1789,19 @@ class PooledBackendController {
       isRecord(message.params) && typeof message.params.taskId === "string"
         ? message.params.taskId
         : undefined;
+    let requestedPin: TaskPin | undefined;
     if (method !== "tasks/list") {
       this.pruneTaskPins();
       // Not found, whether it never existed or belongs to someone else.
-      if (named === undefined || this.taskPins.get(named)?.owner !== owner)
+      requestedPin = named === undefined ? undefined : this.taskPins.get(named);
+      if (!requestedPin || requestedPin.owner !== owner)
         return errorResponse(id, "Task not found");
     }
     this.activeCalls += 1;
     this.clearIdleTimer();
     try {
       const backend = await this.ensureStarted();
-      const response = await this.sendRawRequest(
+      return await this.sendRawRequest(
         backend,
         method,
         message.params,
@@ -1713,11 +1809,9 @@ class PooledBackendController {
         sessionId,
         this.requestTimeoutMs,
         owner,
-        signal
+        signal,
+        requestedPin
       );
-      return method === "tasks/list"
-        ? this.ownedTaskList(response, owner, id)
-        : response;
     } catch (error) {
       return errorResponse(
         id,
@@ -1980,6 +2074,10 @@ class ScopedController {
       uncertainTaskCreation:
         catalogue.uncertainTaskCreation ||
         scopes.some((scope) => scope.uncertainTaskCreation),
+      taskCounts: mergeNativeTaskCounts([
+        catalogue.taskCounts,
+        ...scopes.map((scope) => scope.taskCounts)
+      ]),
       conversations: scopes.length
     };
   }

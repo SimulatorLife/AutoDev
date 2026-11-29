@@ -129,17 +129,16 @@ const architectureFiles = [
   {
     category: "runtime-router-live-feed",
     pattern: "runtime/src/router/live-feed.ts"
-  },
-  {
-    category: "runtime-router-codex-state-collector",
-    pattern: "runtime/src/router/codex-state-collector.ts"
   }
 ];
 const architectureElements = [
   element("core", "core/src/**"),
   element("data", "data/src/**"),
+  element("runtime-acp", "runtime/src/acp/**"),
+  element("runtime-xacpx", "runtime/src/xacpx/**"),
+  element("runtime-playtesting", "runtime/src/playtesting/**"),
+  element("runtime-vendor", "runtime/vendor/**"),
   element("runtime-control-api", "runtime/src/control-api/**"),
-  element("runtime-memory", "runtime/src/memory/**"),
   element("runtime-mcp", "runtime/src/mcp/**"),
   element("runtime-agents", "runtime/src/agents/**"),
   element("runtime-providers", "runtime/src/providers/**"),
@@ -148,10 +147,6 @@ const architectureElements = [
   element("runtime-router-cooldown", "runtime/src/router/cooldown/**"),
   element("runtime-router-lifecycle", "runtime/src/router/lifecycle/**"),
   element("runtime-router-persistence", "runtime/src/router/persistence/**"),
-  element(
-    "runtime-router-tool-ownership",
-    "runtime/src/router/tool-call-ownership/**"
-  ),
   element("runtime-shared", "runtime/src/shared/**"),
   element(
     "runtime-telemetry-context",
@@ -180,7 +175,10 @@ const allSourceElements = [
   "runtime-cli",
   "core",
   "data",
-  "runtime-memory",
+  "runtime-acp",
+  "runtime-xacpx",
+  "runtime-playtesting",
+  "runtime-vendor",
   "runtime-mcp",
   "runtime-agents",
   "runtime-providers",
@@ -189,7 +187,6 @@ const allSourceElements = [
   "runtime-router-cooldown",
   "runtime-router-lifecycle",
   "runtime-router-persistence",
-  "runtime-router-tool-ownership",
   "runtime-shared",
   "runtime-hooks",
   "runtime-telemetry-context",
@@ -217,6 +214,7 @@ const allowFileOnly = (category, to) => ({
 
 const architecturePolicies = [
   allowOnly("runtime-telemetry", [
+    "core",
     "runtime-shared",
     "runtime-telemetry-context"
   ]),
@@ -224,13 +222,14 @@ const architecturePolicies = [
     "core",
     "data",
     "runtime-agents",
+    "runtime-mcp",
     "runtime-platform",
     "runtime-shared",
     "runtime-telemetry"
   ]),
   allowOnly("runtime-platform", ["data", "runtime-config", "runtime-shared"]),
   allowOnly("runtime-mcp", ["runtime-shared"]),
-  allowOnly("runtime-agents", ["runtime-shared"]),
+  allowOnly("runtime-agents", ["core", "runtime-shared"]),
   allowOnly("runtime-providers", [
     "data",
     "runtime-agents",
@@ -242,18 +241,31 @@ const architecturePolicies = [
   // permission policy, so it consumes Core's sandbox vocabulary and the Data
   // layer's policy reader rather than reimplementing either of them.
   allowOnly("runtime-config", ["core", "data", "runtime-shared"]),
+  allowOnly("runtime-acp", ["runtime-mcp", "runtime-shared"]),
+  allowOnly("runtime-xacpx", [
+    "core",
+    "data",
+    "runtime-acp",
+    "runtime-agents",
+    "runtime-hooks",
+    "runtime-mcp",
+    "runtime-router",
+    "runtime-router-concurrency",
+    "runtime-router-cooldown",
+    "runtime-shared",
+    "runtime-telemetry",
+    "runtime-telemetry-context"
+  ]),
   allowOnly("runtime-router", [
     "runtime-agents",
     "runtime-control-api",
     "runtime-telemetry",
+    "runtime-xacpx",
     "core",
     "data",
-    "runtime-memory",
     "runtime-router-cooldown",
     "runtime-router-lifecycle",
-    "runtime-router-codex-state-collector",
     "runtime-router-persistence",
-    "runtime-router-tool-ownership",
     "runtime-mcp",
     "runtime-router-concurrency",
     "runtime-shared",
@@ -261,11 +273,19 @@ const architecturePolicies = [
   ]),
   // The Control API applies named RuleSync mutations through the existing
   // platform materializer; it does not shell out to caller-selected commands.
+  allowOnly("runtime-playtesting", [
+    "core",
+    "data",
+    "runtime-control-api",
+    "runtime-router",
+    "runtime-shared",
+    "runtime-vendor"
+  ]),
   allowOnly("runtime-control-api", [
     "core",
     "data",
-    "runtime-memory",
     "runtime-platform",
+    "runtime-playtesting",
     "runtime-router",
     "runtime-router-concurrency",
     "runtime-router-cooldown",
@@ -281,18 +301,17 @@ const architecturePolicies = [
     "data",
     "runtime-config",
     "runtime-platform",
+    "runtime-playtesting",
     "runtime-router",
     "runtime-shared"
   ]),
   allowOnlyElementPaths("core", "core/src"),
   allowOnlyElementPaths("data", ["data/src", "core/src"]),
-  allowOnly("runtime-memory", ["core", "data"]),
   allowOnly("runtime-router-concurrency", ["runtime-agents", "runtime-shared"]),
   allowOnly("runtime-router-cooldown", ["core", "runtime-shared"]),
   allowOnly("runtime-router-lifecycle", ["runtime-shared"]),
   allowOnly("runtime-router-persistence", ["data", "runtime-shared"]),
-  allowOnly("runtime-router-tool-ownership", ["runtime-shared"]),
-  allowOnly("runtime-shared", []),
+  allowOnly("runtime-shared", ["core", "data"]),
   allowOnly("runtime-telemetry-context", []),
   allowOnly("console-app", [
     "core",
@@ -303,7 +322,6 @@ const architecturePolicies = [
   allowOnly("console-components", ["core", "console-lib"]),
   allowOnly("console-features", ["core", "console-components"]),
   allowOnly("console-lib", ["core", "data"]),
-  allowFileOnly("runtime-router-codex-state-collector", []),
   allowFileOnly("runtime-router-status", []),
   allowFileOnly("runtime-router-events", ["runtime-shared"]),
   allowFileOnly("runtime-router-live-feed", []),
@@ -317,8 +335,6 @@ const architecturePolicies = [
   allowFileOnly("test", ["runtime-router-auth"]),
   allowFileOnly("runtime-cli", ["runtime-router-status"]),
   allowFileOnly("test", ["runtime-router-status"]),
-  allowFileOnly("runtime-router", ["runtime-router-codex-state-collector"]),
-  allowFileOnly("test", ["runtime-router-codex-state-collector"]),
   // next.config.ts applies Console build policy owned by console/src/lib.
   allowFileOnly("package-config", ["console-lib"]),
   allowFileOnly("console-entrypoint", [
@@ -584,12 +600,18 @@ export default defineConfig([
       ".rulesync/skills/**/*.ts",
       "core/**/*.ts",
       "data/**/*.ts",
-      "runtime/src/memory/**/*.ts",
+      "runtime/src/acp/**/*.ts",
+      "runtime/src/agents/**/*.ts",
+      "runtime/src/hooks/**/*.ts",
+      "runtime/src/xacpx/**/*.ts",
+      "runtime/src/playtesting/**/*.ts",
       "runtime/src/router/**/*.ts",
       "runtime/src/control-api/**/*.ts",
       "runtime/src/config/**/*.ts",
       "runtime/src/cli/**/*.ts",
       "runtime/src/platform/**/*.ts",
+      "runtime/src/shared/**/*.ts",
+      "runtime/src/telemetry/**/*.ts",
       "console/app/**/*.{ts,tsx}",
       "console/next.config.ts",
       "console/src/index.ts",
@@ -609,12 +631,18 @@ export default defineConfig([
         ".rulesync/skills/**/*",
         "core/**/*",
         "data/**/*",
-        "runtime/src/memory/**/*",
+        "runtime/src/acp/**/*",
+        "runtime/src/agents/**/*",
+        "runtime/src/hooks/**/*",
+        "runtime/src/xacpx/**/*",
+        "runtime/src/playtesting/**/*",
         "runtime/src/router/**/*",
         "runtime/src/control-api/**/*",
         "runtime/src/config/**/*",
         "runtime/src/cli/**/*",
         "runtime/src/platform/**/*",
+        "runtime/src/shared/**/*",
+        "runtime/src/telemetry/**/*",
         "console/app/**/*",
         "console/next.config.ts",
         "console/src/index.ts",

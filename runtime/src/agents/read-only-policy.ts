@@ -26,6 +26,8 @@ issue). The network dimension stays where the session's own sandbox puts
 it, and the MCP servers a role may reach are the role's own contract.
 */
 
+import { tokenize } from "../shared/shell-tokenize.ts";
+
 /**
 What the policy decided about one tool call.
 */
@@ -770,60 +772,6 @@ export function splitSegments(command: string): string[] {
     .filter((segment) => segment.length > 0);
 }
 
-const DOUBLE_QUOTED_ESCAPE_CHARS = new Set(['"', "\\", "$", "`"]);
-
-function consumeEscapedTokenChar(
-  segment: string,
-  index: number,
-  quote: '"' | "'" | null
-): { char: string; nextIndex: number } | null {
-  if (segment[index] !== "\\" || index + 1 >= segment.length || (quote === "'")) return null;
-  const next = segment[index + 1]!;
-  if (quote === '"' && !DOUBLE_QUOTED_ESCAPE_CHARS.has(next)) return null;
-  return { char: next, nextIndex: index + 1 };
-}
-
-/**
-Split one segment into its command and arguments.
-
-Quoting is honoured so that a quoted argument is one argument: a command
-whose name is quoted is still the command it names. Backslash escapes
-inside double quotes (`\"`, `\\`) or outside quotes preserve quoting.
-*/
-export function tokenize(segment: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  for (let index = 0; index < segment.length; index += 1) {
-    const escaped = consumeEscapedTokenChar(segment, index, quote);
-    if (escaped) {
-      current += escaped.char;
-      index = escaped.nextIndex;
-      continue;
-    }
-    const character = segment[index]!;
-    if (quote) {
-      if (character === quote) quote = null;
-      else current += character;
-      continue;
-    }
-    if (character === '"' || character === "'") {
-      quote = character;
-      continue;
-    }
-    if (WHITESPACE.test(character)) {
-      if (current.length > 0) {
-        tokens.push(current);
-        current = "";
-      }
-      continue;
-    }
-    current += character;
-  }
-  if (current.length > 0) tokens.push(current);
-  return tokens;
-}
-
 /**
 The tool name, normalized so that the spellings of one tool are one tool.
 */
@@ -933,7 +881,8 @@ function hasFlag(
   const names = Array.isArray(flags) ? flags : [...flags];
   return arguments_.some(
     (argument) =>
-      names.includes(argument) || names.some((flag) => argument.startsWith(`${flag}=`))
+      names.includes(argument) ||
+      names.some((flag) => argument.startsWith(`${flag}=`))
   );
 }
 
@@ -1093,7 +1042,9 @@ the invocation is that form.
 The subcommand a `git` invocation runs: the first argument after the global
 options that is not a flag. Undefined for a bare `git`.
 */
-export function gitSubcommand(arguments_: readonly string[]): string | undefined {
+export function gitSubcommand(
+  arguments_: readonly string[]
+): string | undefined {
   return positionalArguments(splitGitGlobalOptions(arguments_).rest)[0];
 }
 
@@ -1108,7 +1059,11 @@ export function gitCommandIsReadOnly(arguments_: readonly string[]): boolean {
     // `-cname=value` sets configuration with the value attached.
     if (name.startsWith("-c") && name.length > 2) return false;
   }
-  if (hasFlag(arguments_, GIT_EXECUTING_OPTIONS) || hasFlag(arguments_, GIT_OUTPUT_OPTIONS)) return false;
+  if (
+    hasFlag(arguments_, GIT_EXECUTING_OPTIONS) ||
+    hasFlag(arguments_, GIT_OUTPUT_OPTIONS)
+  )
+    return false;
   const positionals = positionalArguments(rest);
   const subcommand = positionals[0];
   if (subcommand === undefined) return false;
@@ -1143,12 +1098,20 @@ The request method decides whether it writes: a GET or a HEAD reads, and
 anything else writes to the remote. A body flag implies a POST.
 */
 export function curlCommandIsReadOnly(arguments_: readonly string[]): boolean {
-  if (hasFlag(arguments_, CURL_OUTPUT_FLAGS) || hasFlag(arguments_, CURL_WRITE_FLAGS)) return false;
+  if (
+    hasFlag(arguments_, CURL_OUTPUT_FLAGS) ||
+    hasFlag(arguments_, CURL_WRITE_FLAGS)
+  )
+    return false;
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index];
     if (argument === "-X" || argument === "--method") {
       const method = arguments_[index + 1];
-      if ((method === undefined) || !READ_ONLY_HTTP_METHODS.has(method.toUpperCase())) return false;
+      if (
+        method === undefined ||
+        !READ_ONLY_HTTP_METHODS.has(method.toUpperCase())
+      )
+        return false;
       index += 1;
     }
   }
@@ -1239,7 +1202,9 @@ function consumeSedExpressionFlag(
   const argument = arguments_[index]!;
   if (argument === "-e" || argument === "--expression") {
     const expression = arguments_[index + 1];
-    return expression === undefined ? null : { expr: expression, nextIndex: index + 1 };
+    return expression === undefined
+      ? null
+      : { expr: expression, nextIndex: index + 1 };
   }
   if (argument.startsWith("--expression=")) {
     return { expr: argument.slice("--expression=".length), nextIndex: index };
@@ -1263,10 +1228,14 @@ export function sedCommandIsReadOnly(arguments_: readonly string[]): boolean {
       continue;
     }
     if (!isEndOfFlags && argument.startsWith("-") && argument.length > 1) {
-      if (SAFE_SED_SIMPLE_FLAGS.has(argument) || SAFE_SED_SHORT_FLAGS.test(argument))
+      if (
+        SAFE_SED_SIMPLE_FLAGS.has(argument) ||
+        SAFE_SED_SHORT_FLAGS.test(argument)
+      )
         continue;
       const expressionFlag = consumeSedExpressionFlag(arguments_, index);
-      if (!expressionFlag || !isSafeSedScript(expressionFlag.expr)) return false;
+      if (!expressionFlag || !isSafeSedScript(expressionFlag.expr))
+        return false;
       script = expressionFlag.expr;
       index = expressionFlag.nextIndex;
       continue;
@@ -1356,7 +1325,8 @@ function consumeXargsFlag(
   index: number
 ): { nextIndex: number; error: string | null; done: boolean } {
   const argument = arguments_[index]!;
-  if (argument === "--") return { nextIndex: index + 1, error: null, done: true };
+  if (argument === "--")
+    return { nextIndex: index + 1, error: null, done: true };
   if (!argument.startsWith("-") || argument.length === 1) {
     return { nextIndex: index, error: null, done: true };
   }
@@ -1427,9 +1397,18 @@ function xargsCommandIsReadOnly(arguments_: readonly string[]): {
 const SPECIALIZED_COMMAND_EVALUATORS: Readonly<
   Record<string, CommandEvaluator>
 > = {
-  git: (arguments_) => ({ ok: gitCommandIsReadOnly(arguments_), why: "git writes" }),
-  gh: (arguments_) => ({ ok: ghCommandIsReadOnly(arguments_), why: "gh writes" }),
-  curl: (arguments_) => ({ ok: curlCommandIsReadOnly(arguments_), why: "curl writes" }),
+  git: (arguments_) => ({
+    ok: gitCommandIsReadOnly(arguments_),
+    why: "git writes"
+  }),
+  gh: (arguments_) => ({
+    ok: ghCommandIsReadOnly(arguments_),
+    why: "gh writes"
+  }),
+  curl: (arguments_) => ({
+    ok: curlCommandIsReadOnly(arguments_),
+    why: "curl writes"
+  }),
   sed: (arguments_) => ({
     ok: sedCommandIsReadOnly(arguments_),
     why: "sed can write or execute commands unless restricted to line-range printing"
@@ -1494,14 +1473,18 @@ function segmentIsReadOnly(
 
   const flagged = FLAGGED_COMMANDS[name];
   if (flagged) {
-    if (hasFlag(arguments_, flagged.flags)) return { ok: false, why: flagged.why };
+    if (hasFlag(arguments_, flagged.flags))
+      return { ok: false, why: flagged.why };
     return { ok: true, why: "" };
   }
 
   if (READ_ONLY_COMMANDS.has(name)) {
     // `less` runs a command when it is given one: `less +'!rm file'` is a
     // shell escape, and the escape is an argument.
-    if (name === "less" && arguments_.some((argument) => argument.startsWith("+")))
+    if (
+      name === "less" &&
+      arguments_.some((argument) => argument.startsWith("+"))
+    )
       return { ok: false, why: "it runs a command the pager is given" };
     return { ok: true, why: "" };
   }
@@ -1531,7 +1514,9 @@ function consumeSafeRedirect(
   const beforePrevious = cleaned.at(-2) ?? "";
   const redirectsToNull = match[0].trimEnd().endsWith("/dev/null");
   const hasFdPrefix =
-    previous === "1" || previous === "2" || (previous === "&" && redirectsToNull);
+    previous === "1" ||
+    previous === "2" ||
+    (previous === "&" && redirectsToNull);
   const isAtBoundary =
     cleaned.length === 1 || SAFE_REDIRECT_BOUNDARY.test(beforePrevious);
   const nextCleaned =

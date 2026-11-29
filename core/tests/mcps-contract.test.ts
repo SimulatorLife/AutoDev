@@ -69,6 +69,8 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
     controlApiMcpRuntimeResponseSchema.safeParse({
       schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
       source: "otel",
+      publishedAt: "2026-11-28T12:00:00Z",
+      inFlight: null,
       observedServers: 1,
       health: { ready: 1, error: 0, stale: 0, configured: 0, observed: 0 },
       servers: [

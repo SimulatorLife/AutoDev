@@ -83,6 +83,7 @@ import {
 } from "../mcp/gateway-admission.ts";
 import {
   mcpRuntimeServersFromGateway,
+  mergeNativeTaskCounts,
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
@@ -989,13 +990,13 @@ export function readMcpGatewayRuntimeEvidence(codexHome: string) {
   const ledger = readMcpGatewayObservations(codexHome);
   if (!ledger) return null;
   const servers = mcpRuntimeServersFromGateway(ledger);
+  const fresh =
+    servers !== null && !servers.some((server) => server.health === "stale");
   return {
     publishedAt: ledger.publishedAt,
     servers,
-    inFlight:
-      servers === null || servers.some((server) => server.health === "stale")
-        ? null
-        : ledger.inFlight
+    inFlight: fresh ? ledger.inFlight : null,
+    nativeTasks: fresh ? ledger.nativeTasks : null
   };
 }
 
@@ -1746,8 +1747,15 @@ export async function runMcpGatewayDaemon(
     state.servicePath,
     { role: state.role }
   );
-  const ledger = publishedGatewayCallObservations(paths.codexHome);
   let backendPool: ChatgptBackendPoolHandle | undefined;
+  const ledger = publishedGatewayCallObservations(paths.codexHome, {
+    nativeTasks: () =>
+      backendPool
+        ? mergeNativeTaskCounts(
+            Object.values(backendPool.stats()).map((stats) => stats.taskCounts)
+          )
+        : null
+  });
   try {
     backendPool = await startChatgptBackendPool(
       chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw)),

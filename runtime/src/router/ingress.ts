@@ -118,7 +118,10 @@ interface SessionAffinity {
   endsSession: boolean;
 }
 
-function headerValue(headers: IncomingHttpHeaders, name: string): string | null {
+function headerValue(
+  headers: IncomingHttpHeaders,
+  name: string
+): string | null {
   const raw = headers[name];
   if (typeof raw === "string" && raw.trim().length > 0) return raw.trim();
   if (Array.isArray(raw) && typeof raw[0] === "string" && raw[0].trim()) {
@@ -135,7 +138,9 @@ function requestPathname(rawUrl: string | undefined): string {
   }
 }
 
-function extractSessionAffinity(request: IncomingMessage): SessionAffinity | null {
+function extractSessionAffinity(
+  request: IncomingMessage
+): SessionAffinity | null {
   const pathname = requestPathname(request.url);
   const acpMatch = ACP_SESSION_PATH_PATTERN.exec(pathname);
   if (acpMatch) {
@@ -463,17 +468,37 @@ export class RouterIngress {
 
   /**
   Resolve XACPX coordinator affinity through the same generation lifecycle
-  as HTTP sessions. XACPX has no coordinator-close RPC; its pins therefore
-  remain until generation failure or the bounded retirement deadline.
+  as HTTP sessions. Pins remain until explicit coordinator close, generation
+  failure, or the bounded retirement deadline.
   */
-  resolveXacpxGeneration(coordinatorSession: string | null): string | null {
+  resolveXacpxGeneration(
+    coordinatorSession: string | null,
+    endsSession = false
+  ): string | null {
     return (
       this.resolveTargetGeneration(
         coordinatorSession
-          ? { key: `xacpx:${coordinatorSession}`, endsSession: false }
+          ? { key: `xacpx:${coordinatorSession}`, endsSession }
           : null
       )?.endpoint.id ?? null
     );
+  }
+
+  /**
+  Unpin a closed XACPX coordinator so a retiring generation can finish
+  retirement immediately once no other requests or sessions remain.
+  */
+  releaseXacpxCoordinator(coordinatorSession: string): void {
+    const key = `xacpx:${coordinatorSession}`;
+    const generationId = this.sessionGenerations.get(key);
+    if (!generationId) return;
+    const generation = this.generations.get(generationId);
+    if (!generation) {
+      this.sessionGenerations.delete(key);
+      return;
+    }
+    this.unpinSession(generation, key);
+    this.finishRetirement(generation);
   }
 
   private resolveTargetGeneration(

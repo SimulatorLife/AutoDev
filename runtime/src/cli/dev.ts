@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -19,7 +19,11 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { verifyControlApiCompatibility } from "./control-api-preflight.ts";
+import {
+  parseEnvironmentFileToken,
+  readControlApiConfig,
+  verifyControlApiCompatibility
+} from "./control-api-preflight.ts";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -27,33 +31,10 @@ export const repoRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
 );
 
-const NEWLINE_SPLIT_REGEX = /\r?\n/u;
-
 /**
 A Playtesting runner token is a 64-character lowercase hex digest.
 */
 const PLAYTEST_RUNNER_TOKEN_PATTERN = /^[0-9a-f]{64}$/u;
-
-function parseToken(filePath: string, key: string): string | null {
-  try {
-    const content = readFileSync(filePath, "utf8");
-    for (const line of content.split(NEWLINE_SPLIT_REGEX)) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith(`${key}=`)) {
-        const value = trimmed.slice(key.length + 1).trim();
-        const quote = value[0];
-        return value.length >= 2 &&
-          (quote === '"' || quote === "'") &&
-          value.at(-1) === quote
-          ? value.slice(1, -1)
-          : value;
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
 
 export function ensureConsoleSecrets(root = repoRoot): void {
   const consoleEnvironment = path.join(root, "console", ".env.local");
@@ -83,27 +64,27 @@ export function ensureConsoleSecrets(root = repoRoot): void {
 
   // Canonical secrets and console/.env.local both exist; verify they stay synchronized.
 
-  const canonicalControlToken = parseToken(
+  const canonicalControlToken = parseEnvironmentFileToken(
     canonicalSecrets,
     "AUTODEV_CONTROL_API_TOKEN"
   );
-  const canonicalUsageToken = parseToken(
+  const canonicalUsageToken = parseEnvironmentFileToken(
     canonicalSecrets,
     "AUTODEV_OPENLIT_USAGE_TOKEN"
   );
-  const canonicalPlaytestRunnerToken = parseToken(
+  const canonicalPlaytestRunnerToken = parseEnvironmentFileToken(
     canonicalSecrets,
     "AUTODEV_PLAYTEST_CONTROL_API_TOKEN"
   );
-  const consoleControlToken = parseToken(
+  const consoleControlToken = parseEnvironmentFileToken(
     consoleEnvironment,
     "AUTODEV_CONTROL_API_TOKEN"
   );
-  const consoleUsageToken = parseToken(
+  const consoleUsageToken = parseEnvironmentFileToken(
     consoleEnvironment,
     "AUTODEV_OPENLIT_USAGE_TOKEN"
   );
-  const consolePlaytestRunnerToken = parseToken(
+  const consolePlaytestRunnerToken = parseEnvironmentFileToken(
     consoleEnvironment,
     "AUTODEV_PLAYTEST_CONTROL_API_TOKEN"
   );
@@ -132,51 +113,14 @@ export function ensureConsoleSecrets(root = repoRoot): void {
   }
 }
 
-const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-const CONTROL_API_BASE_URL_DEFAULT_PATTERN =
-  /^\$\{AUTODEV_CONTROL_API_BASE_URL:-([^{}]+)\}$/u;
 const OPENLIT_USAGE_BASE_URL_DEFAULT_PATTERN =
   /^\$\{AUTODEV_OPENLIT_USAGE_URL:-([^{}]+)\}$/u;
 const TRAILING_SLASHES = /\/+$/u;
 const DEFAULT_OPENLIT_USAGE_BASE_URL = "http://127.0.0.1:3000";
 
-export interface DevControlApiConfig {
-  readonly baseUrl: string;
-  readonly serviceToken: string;
-}
-
 export interface DevOpenLITUsageConfig {
   readonly baseUrl: string;
   readonly serviceToken: string;
-}
-
-function controlApiBaseUrlFromEnvironmentFile(value: string | null): string | null {
-  if (!value) return null;
-  const defaultExpression = CONTROL_API_BASE_URL_DEFAULT_PATTERN.exec(value);
-  return (defaultExpression?.[1] ?? value).trim();
-}
-
-export function readDevControlApiConfig(
-  root = repoRoot,
-  environment: NodeJS.ProcessEnv = process.env
-): DevControlApiConfig {
-  const consoleEnvironment = path.join(root, "console", ".env.local");
-  const serviceToken =
-    environment.AUTODEV_CONTROL_API_TOKEN?.trim() ||
-    parseToken(consoleEnvironment, "AUTODEV_CONTROL_API_TOKEN");
-  if (!serviceToken) {
-    throw new Error(
-      "Console Control API credentials are missing. Run the Console secret bootstrap before starting the dev server."
-    );
-  }
-
-  const baseUrl =
-    environment.AUTODEV_CONTROL_API_BASE_URL?.trim() ||
-    controlApiBaseUrlFromEnvironmentFile(
-      parseToken(consoleEnvironment, "AUTODEV_CONTROL_API_BASE_URL")
-    ) ||
-    DEFAULT_CONTROL_API_BASE_URL;
-  return { baseUrl: baseUrl.replace(TRAILING_SLASHES, ""), serviceToken };
 }
 
 /**
@@ -189,7 +133,7 @@ export function readDevOpenLITUsageConfig(
   const consoleEnvironment = path.join(root, "console", ".env.local");
   const serviceToken =
     environment.AUTODEV_OPENLIT_USAGE_TOKEN?.trim() ||
-    parseToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
+    parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
   if (!serviceToken) {
     throw new Error(
       "OpenLIT Usage credentials are missing. Run the Console secret bootstrap before starting the dev server."
@@ -198,7 +142,7 @@ export function readDevOpenLITUsageConfig(
 
   const configuredBaseUrl =
     environment.AUTODEV_OPENLIT_USAGE_URL?.trim() ||
-    parseToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_URL");
+    parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_URL");
   const defaultExpression = configuredBaseUrl
     ? OPENLIT_USAGE_BASE_URL_DEFAULT_PATTERN.exec(configuredBaseUrl)
     : null;
@@ -521,7 +465,7 @@ export async function startDev(): Promise<void> {
     await ensureModelRouter();
     try {
       await verifyControlApiCompatibility(
-        readDevControlApiConfig(),
+        readControlApiConfig(repoRoot),
         undefined,
         {
           timeoutMs: 15_000,
@@ -540,7 +484,7 @@ export async function startDev(): Promise<void> {
         );
         await ensureModelRouter({ forceRestart: true });
         await verifyControlApiCompatibility(
-          readDevControlApiConfig(),
+          readControlApiConfig(repoRoot),
           undefined,
           {
             timeoutMs: 15_000,

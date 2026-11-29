@@ -420,7 +420,11 @@ test("usagePersistenceSnapshot and restoreUsagePersistenceSnapshot preserve full
       typeof persistedWorkspace === "object" &&
       "skillUses" in persistedWorkspace
   );
-  for (const transientMapField of ["skills", "bridgeObservations"])
+  for (const transientMapField of [
+    "skills",
+    "bridgeObservations",
+    "skillsExposed"
+  ])
     assert.equal(Object.hasOwn(persistedWorkspace, transientMapField), false);
   assert.equal(persistedWorkspace.skillUses, 5);
 

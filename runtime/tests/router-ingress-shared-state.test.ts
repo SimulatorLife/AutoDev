@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile
+} from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect as connectUnixSocket } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,6 +14,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
+import { SharedRouterStateClient } from "../src/router/shared-state-ipc.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -56,7 +64,11 @@ async function xacpxRpc(
   socketPath: string,
   method: string,
   parameters: Record<string, unknown>
-): Promise<{ ok: boolean; result?: unknown; error?: { code: string; message: string } }> {
+): Promise<{
+  ok: boolean;
+  result?: unknown;
+  error?: { code: string; message: string };
+}> {
   return await new Promise((resolve, reject) => {
     const socket = connectUnixSocket(socketPath);
     let buffer = "";
@@ -241,23 +253,39 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     const controlBase = `http://127.0.0.1:${controlAddr.port}`;
 
     // 1. Activate Generation A.
-    const actA = await controlCall(controlSocket, token, "POST", "/v1/generations", {
-      id: "gen-a",
-      entry: entryA
-    });
+    const actA = await controlCall(
+      controlSocket,
+      token,
+      "POST",
+      "/v1/generations",
+      {
+        id: "gen-a",
+        entry: entryA
+      }
+    );
     assert.equal(actA.status, 200);
 
     // Register coordinator session on A via single public XACPX socket + open SSE stream + acquire 1 slot on A.
-    const xacpxRegA = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
-      coordinatorSession: "coord-a"
-    });
+    const xacpxRegA = await xacpxRpc(
+      xacpxSocket,
+      "coordinator.register_external",
+      {
+        coordinatorSession: "coord-a"
+      }
+    );
     assert.equal(xacpxRegA.ok, true);
-    assert.equal((xacpxRegA.result as { generationId: string }).generationId, "gen-a");
+    assert.equal(
+      (xacpxRegA.result as { generationId: string }).generationId,
+      "gen-a"
+    );
 
     const streamA = await fetch(`${routerBase}/stream`);
     assert.equal(streamA.status, 200);
     const readerA = streamA.body!.getReader();
-    assert.match(new TextDecoder().decode((await readerA.read()).value), /gen-a-open/u);
+    assert.match(
+      new TextDecoder().decode((await readerA.read()).value),
+      /gen-a-open/u
+    );
 
     // Patch concurrency cap = 2 through persistent Control API port (:4101).
     const patchRes = await fetch(`${controlBase}/control/runtime/concurrency`, {
@@ -266,12 +294,17 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
       body: JSON.stringify({ maxConcurrentThreadsPerSession: 2, revision: 1 })
     });
     assert.equal(patchRes.status, 200);
-    const patchJson = (await patchRes.json()) as { revision: number; worker: string };
+    const patchJson = (await patchRes.json()) as {
+      revision: number;
+      worker: string;
+    };
     assert.equal(patchJson.worker, "gen-a");
     assert.equal(patchJson.revision, 2);
 
     // Acquire 1 slot via Generation A.
-    const slot1 = await (await fetch(`${routerBase}/acquire-slot`)).json() as {
+    const slot1 = (await (
+      await fetch(`${routerBase}/acquire-slot`)
+    ).json()) as {
       worker: string;
       denied: string | null;
       status: { activeSubagentThreads: number };
@@ -285,10 +318,16 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     await fetch(`${routerBase}/cool-provider`);
 
     // 2. Cut over to Generation B while A stays alive retiring.
-    const actB = await controlCall(controlSocket, token, "POST", "/v1/generations", {
-      id: "gen-b",
-      entry: entryB
-    });
+    const actB = await controlCall(
+      controlSocket,
+      token,
+      "POST",
+      "/v1/generations",
+      {
+        id: "gen-b",
+        entry: entryB
+      }
+    );
     assert.equal(actB.status, 200);
 
     // Generation B immediately sees A's cooldown, A's concurrency cap (2, rev 2), and A's active slot (1).
@@ -308,7 +347,9 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     assert.equal(statusOnB.concurrency.activeSubagentThreads, 1);
 
     // Acquiring 2nd slot on B hits global total 2; 3rd slot MUST be denied globally (limit not doubled to 4!).
-    const slot2 = await (await fetch(`${routerBase}/acquire-slot`)).json() as {
+    const slot2 = (await (
+      await fetch(`${routerBase}/acquire-slot`)
+    ).json()) as {
       worker: string;
       denied: string | null;
       status: { activeSubagentThreads: number };
@@ -321,11 +362,14 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     assert.equal(slot3.status, 429);
 
     // Persistent Control API :4101 now routes to B and rejects stale revision 1.
-    const conflictRes = await fetch(`${controlBase}/control/runtime/concurrency`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ maxConcurrentThreadsPerSession: 5, revision: 1 })
-    });
+    const conflictRes = await fetch(
+      `${controlBase}/control/runtime/concurrency`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ maxConcurrentThreadsPerSession: 5, revision: 1 })
+      }
+    );
     assert.equal(conflictRes.status, 409);
 
     // XACPX IPC routes existing `coord-a` to gen-a (not split) while new `coord-b` hits gen-b.
@@ -333,19 +377,40 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
       coordinatorSession: "coord-a",
       taskId: "t-1"
     });
-    assert.equal((xacpxWatchA.result as { generationId: string; known: boolean }).generationId, "gen-a");
-    assert.equal((xacpxWatchA.result as { generationId: string; known: boolean }).known, true);
+    assert.equal(
+      (xacpxWatchA.result as { generationId: string; known: boolean })
+        .generationId,
+      "gen-a"
+    );
+    assert.equal(
+      (xacpxWatchA.result as { generationId: string; known: boolean }).known,
+      true
+    );
 
-    const xacpxRegB = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
-      coordinatorSession: "coord-b"
-    });
-    assert.equal((xacpxRegB.result as { generationId: string }).generationId, "gen-b");
+    const xacpxRegB = await xacpxRpc(
+      xacpxSocket,
+      "coordinator.register_external",
+      {
+        coordinatorSession: "coord-b"
+      }
+    );
+    assert.equal(
+      (xacpxRegB.result as { generationId: string }).generationId,
+      "gen-b"
+    );
 
     // 3. A's HTTP request is done, but its live XACPX coordinator must
     // retain the predecessor until the generation drain deadline.
     await readerA.cancel();
     assert.equal(
-      (await controlCall(controlSocket, token, "GET", "/v1/generations/gen-a/retirement")).status,
+      (
+        await controlCall(
+          controlSocket,
+          token,
+          "GET",
+          "/v1/generations/gen-a/retirement"
+        )
+      ).status,
       202
     );
     const afterStream = await xacpxRpc(xacpxSocket, "task.get", {
@@ -353,7 +418,9 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
       taskId: "t-1"
     });
     assert.deepEqual(afterStream.result, {
-      generationId: "gen-a", coordinatorSession: "coord-a", known: true
+      generationId: "gen-a",
+      coordinatorSession: "coord-a",
+      known: true
     });
     // The IPC protocol has no coordinator-close RPC, so the bounded drain
     // deadline is the explicit termination boundary.
@@ -373,8 +440,14 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
       assert.equal(retire.status, 202);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    assert.equal(retired, true, "predecessor must retire at its bounded deadline");
-    const postRetireStatus = (await (await fetch(`${controlBase}/status`)).json()) as {
+    assert.equal(
+      retired,
+      true,
+      "predecessor must retire at its bounded deadline"
+    );
+    const postRetireStatus = (await (
+      await fetch(`${controlBase}/status`)
+    ).json()) as {
       concurrency: { activeSubagentThreads: number };
     };
     assert.equal(
@@ -390,9 +463,212 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     };
     assert.equal(persisted.concurrency?.storedLimit, 2);
     assert.equal(persisted.concurrency?.revision, 2);
-    assert.ok(persisted.providerCooldowns?.some((entry) => entry.provider === "claude"));
+    assert.ok(
+      persisted.providerCooldowns?.some((entry) => entry.provider === "claude")
+    );
     void REPO_ROOT;
   } finally {
+    if (prevStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+    else process.env.CODEX_ROUTER_STATE_FILE = prevStateFile;
+    await handle.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(socketDir, { recursive: true, force: true });
+  }
+});
+
+test("atomic cross-generation slot admission, explicit XACPX coordinator close, and control-secret rotation", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "autodev-ingress-atomic-"));
+  const socketDir = await mkdtemp(path.join("/tmp", "ad-ing-at-"));
+  await chmod(socketDir, 0o700);
+  const codexHome = path.join(root, "codex");
+  const releasesDirectory = path.join(root, "releases");
+  await mkdir(codexHome, { recursive: true });
+  await mkdir(releasesDirectory, { recursive: true });
+  const workerEntry = path.join(releasesDirectory, "worker.mts");
+  await writeFile(workerEntry, workerHarnessSource(), "utf8");
+
+  const controlSocket = path.join(socketDir, "control.sock");
+  const sharedStateSocket = path.join(socketDir, "shared-state.sock");
+  const xacpxSocket = path.join(socketDir, "xacpx.sock");
+  const stateFile = path.join(codexHome, "codex-router-state.json");
+  const token1 = "a".repeat(48);
+  const token2 = "b".repeat(48);
+
+  const prevStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+  process.env.CODEX_ROUTER_STATE_FILE = stateFile;
+
+  // Long drain timeout proves coordinator.close triggers immediate retirement
+  // rather than waiting for the deadline.
+  const handle = await startRouterIngressProcess({
+    AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+    AUTODEV_ROUTER_INGRESS_CONTROL_TOKEN: token1,
+    AUTODEV_ROUTER_RELEASES_DIRECTORY: releasesDirectory,
+    CODEX_HOME: codexHome,
+    CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+    CODEX_MODEL_ROUTER_PORT: "0",
+    AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
+    AUTODEV_CONTROL_API_LISTEN_PORT: "0",
+    AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
+    AUTODEV_ROUTER_INGRESS_DRAIN_MS: "30000"
+  });
+
+  const clientA = new SharedRouterStateClient({
+    socketPath: sharedStateSocket,
+    generationId: "gen-a",
+    onSync: () => {}
+  });
+  const clientB = new SharedRouterStateClient({
+    socketPath: sharedStateSocket,
+    generationId: "gen-b",
+    onSync: () => {}
+  });
+
+  try {
+    const activatedA = await controlCall(
+      controlSocket,
+      token1,
+      "POST",
+      "/v1/generations",
+      { id: "gen-a", entry: workerEntry }
+    );
+    assert.equal(activatedA.status, 200);
+    await Promise.all([clientA.connectAndSync(), clientB.connectAndSync()]);
+
+    // 1. Atomic cross-generation concurrency admission: 4 simultaneous slot
+    // attempts across two generations with limit 1 must admit strictly 1.
+    const attempts = (await Promise.all([
+      clientA.call("try_acquire_subagent_slot", {
+        generationId: "gen-a",
+        sessionKey: "atomic-session",
+        perSessionLimit: 1
+      }),
+      clientB.call("try_acquire_subagent_slot", {
+        generationId: "gen-b",
+        sessionKey: "atomic-session",
+        perSessionLimit: 1
+      }),
+      clientA.call("try_acquire_subagent_slot", {
+        generationId: "gen-a",
+        sessionKey: "atomic-session",
+        perSessionLimit: 1
+      }),
+      clientB.call("try_acquire_subagent_slot", {
+        generationId: "gen-b",
+        sessionKey: "atomic-session",
+        perSessionLimit: 1
+      })
+    ])) as Array<{ ok: boolean; reason?: string }>;
+    const admitted = attempts.filter((entry) => entry.ok === true);
+    const denied = attempts.filter((entry) => entry.ok === false);
+    assert.equal(
+      admitted.length,
+      1,
+      "strictly one cross-generation attempt is admitted"
+    );
+    assert.equal(denied.length, 3);
+    for (const refusal of denied) {
+      assert.equal(refusal.reason, "max_concurrent_threads_per_session");
+    }
+
+    // 2. Control-secret rotation: reject short secrets, then switch atomically.
+    const badRotate = await controlCall(
+      controlSocket,
+      token1,
+      "POST",
+      "/v1/control-secret/rotate",
+      { token: "too-short" }
+    );
+    assert.equal(badRotate.status, 400);
+
+    const rotated = await controlCall(
+      controlSocket,
+      token1,
+      "POST",
+      "/v1/control-secret/rotate",
+      { token: token2 }
+    );
+    assert.equal(rotated.status, 200);
+    assert.equal(rotated.body.rotated, true);
+
+    const oldAuth = await controlCall(
+      controlSocket,
+      token1,
+      "GET",
+      "/v1/status"
+    );
+    assert.equal(oldAuth.status, 401);
+    const newAuth = await controlCall(
+      controlSocket,
+      token2,
+      "GET",
+      "/v1/status"
+    );
+    assert.equal(newAuth.status, 200);
+
+    // 3. Explicit XACPX coordinator.close retires pinned predecessor immediately
+    // without waiting for the 30-second drain deadline.
+    const reg = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
+      coordinatorSession: "coord-close-test"
+    });
+    assert.equal(
+      (reg.result as { generationId: string }).generationId,
+      "gen-a"
+    );
+
+    const activatedB = await controlCall(
+      controlSocket,
+      token2,
+      "POST",
+      "/v1/generations",
+      { id: "gen-b", entry: workerEntry }
+    );
+    assert.equal(activatedB.status, 200);
+
+    // Predecessor stays retiring while coordinator is pinned.
+    const beforeClose = await controlCall(
+      controlSocket,
+      token2,
+      "GET",
+      "/v1/generations/gen-a/retirement"
+    );
+    assert.equal(beforeClose.status, 202);
+
+    const startedClose = performance.now();
+    const closed = await xacpxRpc(xacpxSocket, "coordinator.close", {
+      coordinatorSession: "coord-close-test"
+    });
+    assert.equal(closed.ok, true);
+    assert.equal(
+      (closed.result as { generationId: string }).generationId,
+      "gen-a"
+    );
+
+    let retired = false;
+    while (performance.now() - startedClose < 5_000) {
+      const retire = await controlCall(
+        controlSocket,
+        token2,
+        "GET",
+        "/v1/generations/gen-a/retirement"
+      );
+      if (retire.status === 200) {
+        retired = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(
+      retired,
+      true,
+      "predecessor must retire promptly on coordinator.close rather than waiting 30s"
+    );
+    assert.ok(
+      performance.now() - startedClose < 5_000,
+      "retirement finished well before the 30s drain deadline"
+    );
+  } finally {
+    clientA.close();
+    clientB.close();
     if (prevStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
     else process.env.CODEX_ROUTER_STATE_FILE = prevStateFile;
     await handle.close();

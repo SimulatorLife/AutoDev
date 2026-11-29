@@ -84,6 +84,7 @@ import {
 } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import { SKILL_READ_SOURCE } from "../shared/skill-read-observation.ts";
+import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
 import { createRouterWorkspaceGitCommitObserver } from "./git-commit-observation.ts";
 import type { RouterIngressEvent } from "./ingress.ts";
 import { safeMetricLabel } from "./metric-label.ts";
@@ -672,27 +673,7 @@ export function sanitizeCategoricalLabel(value: unknown): string | null {
   return trimmed;
 }
 
-export interface RecordGitCommitOptions {
-  readonly commit: string;
-  readonly filesChanged: number;
-  readonly filesAdded: number;
-  readonly filesDeleted: number;
-  readonly linesAdded: number;
-  readonly linesRemoved: number;
-  readonly partial?: boolean | undefined;
-  readonly workspace?: { key?: string | null | undefined } | null | undefined;
-  readonly role?: string | null | undefined;
-  readonly provider?: string | null | undefined;
-  readonly model?: string | null | undefined;
-  /**
-  Whether `role`/`provider` came from the commit's own committer identity.
-  
-  When false they are dropped rather than emitted: an actor supplied by the
-  observing Runtime is a guess whenever more than one actor could have made
-  the commit, and a blended number is worse than an unattributed one.
-  */
-  readonly actorFromCommitIdentity?: boolean | undefined;
-}
+export type { RecordGitCommitOptions };
 
 /**
 The stages of one agent launch attempt, in order: received; the

@@ -2,6 +2,7 @@
 
 import {
   ControlApiUnavailableError,
+  readControlApiConfig,
   verifyControlApiCompatibility
 } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
@@ -10,8 +11,6 @@ import {
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
-
-import { readDevControlApiConfig as readDevelopmentControlApiConfig } from "./dev.ts";
 
 // When launchd starts or restarts `com.codex.model-router` and
 // `com.codex.autodev-console` together, the Console preflight can run before
@@ -25,11 +24,9 @@ const startupWaitMs = parseNonNegativeInteger(
 );
 
 try {
-  await verifyControlApiCompatibility(
-    readDevelopmentControlApiConfig(),
-    fetch,
-    { timeoutMs: startupWaitMs }
-  );
+  await verifyControlApiCompatibility(readControlApiConfig(), fetch, {
+    timeoutMs: startupWaitMs
+  });
   writeLine("[console] AutoDev Control API compatibility verified.");
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

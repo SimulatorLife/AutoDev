@@ -52,12 +52,38 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (request.method === "tools/call") {
     if (request.params.arguments?.loseReply) return;
     if (request.params.task) {
+      const mode = request.params.arguments?.fixtureReceipt;
+      const privateData = "foreign-task-fixture-private";
+      if (mode === "error") {
+        send({ id: request.id, error: { code: -32603, message: privateData, data: { tasks: [...tasks.values()] } } });
+        return;
+      }
+      if (mode === "malformed") {
+        reply({ task: { taskId: "invalid", status: privateData }, _meta: { privateData } });
+        return;
+      }
+      if (mode === "duplicate") {
+        reply({ task: { ...tasks.values().next().value, statusMessage: privateData }, _meta: { privateData } });
+        return;
+      }
       const taskId = String(++next);
       const now = new Date().toISOString();
       const task = { taskId, status: "working", createdAt: now, lastUpdatedAt: now, ttl: ${TTL_MS} };
       tasks.set(taskId, task);
-      reply({ task });
+      reply(mode === "metadata" ? { task: { ...task, privateData }, _meta: { privateData } } : { task });
     } else {
+      if (request.params.arguments?.staleAll) {
+        for (const task of tasks.values()) {
+          for (const status of ["working", "completed"]) {
+            send({ method: "notifications/tasks/status", params: {
+              ...task, status, lastUpdatedAt: "2020-01-01T00:00:00.000Z"
+            } });
+          }
+          send({ method: "notifications/tasks/status", params: {
+            ...task, status: "failed", createdAt: "2020-01-01T00:00:00.000Z"
+          } });
+        }
+      }
       if (request.params.arguments?.finishAll) {
         for (const task of tasks.values()) {
           task.status = "completed";
@@ -73,13 +99,53 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id: request.id, error: { code: -32602, message: "Unknown task" } });
       return;
     }
+    const mode = request.params._meta?.fixtureStatus;
+    if (mode === "foreign") {
+      const foreign = [...tasks.values()].find((entry) => entry.taskId !== task.taskId);
+      reply({ ...foreign, status: "completed", statusMessage: "foreign-task-fixture-private" });
+      return;
+    }
+    if (mode === "malformed") {
+      reply({ taskId: task.taskId, status: "foreign-task-fixture-private" });
+      return;
+    }
+    if (mode === "error") {
+      send({ id: request.id, error: { code: -32603, message: "foreign-task-fixture-private", data: { tasks: [...tasks.values()] } } });
+      return;
+    }
+    if (mode === "metadata") {
+      reply({ ...task, _meta: { privateData: "foreign-task-fixture-private" } });
+      return;
+    }
+    if (mode === "input-required") {
+      task.status = "input_required";
+      task.lastUpdatedAt = new Date().toISOString();
+    }
     if (request.params._meta?.finishFixture) {
       task.status = "completed";
       task.lastUpdatedAt = new Date().toISOString();
     }
     reply(task);
   } else if (request.method === "tasks/result") {
-    reply({ content: [{ type: "text", text: "retained result" }] });
+    const mode = request.params._meta?.fixtureStatus;
+    if (mode === "error") {
+      send({ id: request.id, error: { code: -32603, message: "foreign-task-fixture-private", data: { tasks: [...tasks.values()] } } });
+      return;
+    }
+    if (mode === "malformed") {
+      reply({ task: tasks.values().next().value, privateData: "foreign-task-fixture-private" });
+      return;
+    }
+    if (mode === "foreign") {
+      const foreign = [...tasks.values()].find((entry) => entry.taskId !== request.params.taskId);
+      reply({ content: [{ type: "text", text: "foreign-task-fixture-private" }], _meta: {
+        "io.modelcontextprotocol/related-task": { taskId: foreign.taskId }
+      } });
+      return;
+    }
+    reply({ content: [{ type: "text", text: "retained result" }], _meta: {
+      "io.modelcontextprotocol/related-task": { taskId: request.params.taskId }
+    } });
   } else if (request.method === "tasks/list") {
     if (${JSON.stringify(options.taskListing === "missing")}) {
       send({ id: request.id, error: { code: -32601, message: "Method not found" } });
@@ -89,6 +155,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const privateData = "foreign-task-fixture-private";
     if (mode === "malformed") {
       reply({ tasks: [...tasks.values(), { taskId: "bad", status: privateData }] });
+    } else if (mode === "duplicate") {
+      reply({ tasks: [...tasks.values(), tasks.values().next().value] });
     } else if (mode === "error") {
       send({ id: request.id, error: { code: -32603, message: privateData,
         data: { tasks: [...tasks.values()] } } });
@@ -97,6 +165,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
   } else if (request.method === "tasks/cancel") {
     const task = tasks.get(request.params.taskId);
+    if (request.params._meta?.fixtureStatus === "foreign") {
+      const foreign = [...tasks.values()].find((entry) => entry.taskId !== task.taskId);
+      reply({ ...foreign, status: "cancelled", statusMessage: "foreign-task-fixture-private" });
+      return;
+    }
     task.status = "cancelled";
     reply(task);
   }
@@ -310,6 +383,65 @@ test(
 );
 
 test(
+  "native Task evidence comes from owned pins, not pending RPCs or result retention",
+  { timeout: 15_000 },
+  async (t) => {
+    const f = await fixture(true);
+    try {
+      const session = await f.open();
+      const meta = { "openai/session": "task-observation" };
+      const request = (
+        method: string,
+        params: Record<string, unknown>,
+        extraMeta: Record<string, unknown> = {}
+      ) =>
+        f.request(session, method, {
+          ...params,
+          _meta: { ...meta, ...extraMeta }
+        });
+      const call = (args: Record<string, unknown>, task = false) =>
+        request("tools/call", {
+          name: "echo",
+          arguments: args,
+          ...(task && { task: { ttl: TTL_MS } })
+        });
+      const created = CreateTaskResultSchema.parse(
+        (await call({}, true)).body.result
+      ).task;
+      const counts = () => f.pool.stats().fixture?.taskCounts;
+      assert.equal(counts()?.working, 1);
+      assert.equal(f.pool.stats().fixture?.activeCalls, 0);
+      await request(
+        "tasks/get",
+        { taskId: created.taskId },
+        { fixtureStatus: "input-required" }
+      );
+      assert.equal(counts()?.working, 0);
+      assert.equal(counts()?.input_required, 1);
+      await call({ staleAll: true });
+      assert.equal(counts()?.input_required, 1);
+      await request("tasks/result", { taskId: created.taskId });
+      assert.equal(counts()?.input_required, 0);
+      assert.equal(counts()?.terminal_unknown, 1);
+      await call({ staleAll: true });
+      assert.equal(counts()?.terminal_unknown, 1);
+      await call({ finishAll: true });
+      assert.equal(counts()?.terminal_unknown, 0);
+      assert.equal(counts()?.completed, 1);
+      await call({ staleAll: true });
+      assert.equal(counts()?.completed, 1);
+      assert.equal(counts()?.working, 0);
+      assert.equal(f.pool.stats().fixture?.retainedTasks, 1);
+      await waitForReap(f.pool, t.signal);
+      assert.equal(counts()?.completed, 0);
+      assert.equal(f.pool.stats().fixture?.retainedTasks, 0);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+test(
   "a retained task prevents conversation eviction until its retention expires",
   {
     timeout: 15_000
@@ -391,6 +523,8 @@ test(
       await delay(IDLE_MS * 3, undefined, { signal: t.signal });
       assert.equal(f.pool.stats().fixture?.running, true);
       assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, true);
+      assert.equal(f.pool.stats().fixture?.taskCounts.uncertainBackends, 1);
+      assert.equal(f.pool.stats().fixture?.taskCounts.working, 0);
       assert.match(
         (await call(false)).body.error.message,
         /retention capacity/u
@@ -424,7 +558,7 @@ test(
       }
       const foreignList = await f.request(other, "tasks/list", {});
       assert.deepEqual(foreignList.body.result, { tasks: [] });
-      for (const fixtureList of ["malformed", "error"]) {
+      for (const fixtureList of ["malformed", "duplicate", "error"]) {
         const invalid = await f.request(other, "tasks/list", {
           _meta: { fixtureList }
         });
@@ -477,6 +611,130 @@ test(
         ...meta("conversation-b")
       });
       assert.equal(otherConversation.body.error?.message, "Task not found");
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+test(
+  "native task receipts cannot disclose a foreign or malformed task",
+  { timeout: 15_000 },
+  async () => {
+    const observations = new GatewayCallObservations();
+    const f = await fixture(false, observations);
+    try {
+      const owner = await f.open();
+      const other = await f.open();
+      const create = (session: string, fixtureReceipt?: string) =>
+        f.request(session, "tools/call", {
+          name: "echo",
+          arguments: { fixtureReceipt },
+          task: { ttl: TTL_MS }
+        });
+      const created = await create(owner, "metadata");
+      const { task } = CreateTaskResultSchema.parse(created.body.result);
+      assert.doesNotMatch(
+        JSON.stringify(created.body),
+        /foreign-task-fixture-private/u
+      );
+      const rejected = await create(other, "error");
+      assert.equal(rejected.body.error?.message, "Backend task creation unavailable");
+      assert.doesNotMatch(JSON.stringify(rejected.body), /foreign-task-fixture-private/u);
+      assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, false);
+
+      const duplicate = await create(other, "duplicate");
+      assert.equal(duplicate.body.error?.message, "Backend task creation unavailable");
+      assert.equal(duplicate.body.result, undefined);
+      assert.doesNotMatch(JSON.stringify(duplicate.body), /foreign-task-fixture-private/u);
+      assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, true);
+      assert.equal(f.pool.stats().fixture?.retainedTasks, 1);
+      const denied = await f.request(other, "tasks/get", { taskId: task.taskId });
+      assert.equal(denied.body.error?.message, "Task not found");
+      const original = await f.request(owner, "tasks/get", { taskId: task.taskId });
+      assert.equal(TaskSchema.parse(original.body.result).status, "working");
+      assert.equal(observations.snapshot().servers[0]?.failures, 2);
+    } finally {
+      await f.close();
+    }
+
+    const malformed = await fixture();
+    try {
+      const session = await malformed.open();
+      const reply = await malformed.request(session, "tools/call", {
+        name: "echo",
+        arguments: { fixtureReceipt: "malformed" },
+        task: { ttl: TTL_MS }
+      });
+      assert.equal(reply.body.error?.message, "Backend task creation unavailable");
+      assert.equal(reply.body.result, undefined);
+      assert.doesNotMatch(JSON.stringify(reply.body), /foreign-task-fixture-private/u);
+      assert.equal(malformed.pool.stats().fixture?.uncertainTaskCreation, true);
+      assert.equal(malformed.pool.stats().fixture?.retainedTasks, 0);
+    } finally {
+      await malformed.close();
+    }
+  }
+);
+
+test(
+  "native task status replies are bound to the requested owned handle",
+  { timeout: 15_000 },
+  async (t) => {
+    const f = await fixture();
+    try {
+      const owner = await f.open();
+      const other = await f.open();
+      const create = async (session: string) =>
+        CreateTaskResultSchema.parse(
+          (await f.request(session, "tools/call", {
+            name: "echo",
+            arguments: {},
+            task: { ttl: TTL_MS }
+          })).body.result
+        ).task;
+      const own = await create(owner);
+      const foreign = await create(other);
+      for (const [method, fixtureStatus] of [
+        ["tasks/get", "foreign"],
+        ["tasks/get", "malformed"],
+        ["tasks/get", "error"],
+        ["tasks/cancel", "foreign"],
+        ["tasks/result", "error"],
+        ["tasks/result", "malformed"],
+        ["tasks/result", "foreign"]
+      ] as const) {
+        const invalid = await f.request(owner, method, {
+          taskId: own.taskId,
+          _meta: { fixtureStatus }
+        });
+        assert.equal(invalid.body.error?.message, "Backend task reply unavailable");
+        assert.equal(invalid.body.result, undefined);
+        assert.doesNotMatch(JSON.stringify(invalid.body), /foreign-task-fixture-private/u);
+      }
+      const valid = await f.request(owner, "tasks/get", {
+        taskId: own.taskId,
+        _meta: { fixtureStatus: "metadata" }
+      });
+      assert.equal(TaskSchema.parse(valid.body.result).status, "working");
+      assert.doesNotMatch(JSON.stringify(valid.body), /foreign-task-fixture-private/u);
+      // Foreign terminal receipts must not start the other owner's TTL.
+      await delay(TTL_MS + IDLE_MS, undefined, { signal: t.signal });
+      for (const [session, task] of [[owner, own], [other, foreign]] as const) {
+        const unchanged = await f.request(session, "tasks/get", {
+          taskId: task.taskId
+        });
+        assert.equal(TaskSchema.parse(unchanged.body.result).status, "working");
+      }
+      assert.equal(f.pool.stats().fixture?.retainedTasks, 2);
+      const cancelled = await f.request(owner, "tasks/cancel", {
+        taskId: own.taskId
+      });
+      assert.equal(TaskSchema.parse(cancelled.body.result).status, "cancelled");
+      const result = await f.request(other, "tasks/result", {
+        taskId: foreign.taskId
+      });
+      assert.match(JSON.stringify(result.body.result), /retained result/u);
     } finally {
       await f.close();
     }

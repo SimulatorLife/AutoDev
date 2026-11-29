@@ -175,6 +175,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/shared/request-content.ts",
   "runtime/src/shared/resolve-workspace.ts",
   "runtime/src/shared/tool-names.ts",
+  "runtime/src/shared/shell-tokenize.ts",
   "runtime/src/shared/skill-reads.ts",
   "runtime/src/shared/service-lifecycle.ts",
   "runtime/vendor/jev-playtest-lab/src/core.js",

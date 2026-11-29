@@ -61,7 +61,9 @@ function extractCoordinatorSession(envelope: RpcEnvelope): string | null {
   if (direct) return direct;
   const filter = parameters.filter;
   if (filter && typeof filter === "object") {
-    return nonEmptyString((filter as Record<string, unknown>).coordinatorSession);
+    return nonEmptyString(
+      (filter as Record<string, unknown>).coordinatorSession
+    );
   }
   return null;
 }
@@ -89,15 +91,24 @@ export class XacpxOrchestrationSocketRouter {
   private server: Server | null = null;
   private readonly workerSockets = new Map<string, string>();
   private readonly resolveGeneration: (
-    coordinatorSession: string | null
+    coordinatorSession: string | null,
+    endsSession?: boolean
   ) => string | null;
+  private readonly onCoordinatorClosed:
+    | ((coordinatorSession: string) => void)
+    | undefined;
 
   constructor(
     socketPath: string,
-    resolveGeneration: (coordinatorSession: string | null) => string | null
+    resolveGeneration: (
+      coordinatorSession: string | null,
+      endsSession?: boolean
+    ) => string | null,
+    onCoordinatorClosed?: (coordinatorSession: string) => void
   ) {
     this.socketPath = socketPath;
     this.resolveGeneration = resolveGeneration;
+    this.onCoordinatorClosed = onCoordinatorClosed;
   }
 
   registerGeneration(generationId: string, workerSocketPath: string): void {
@@ -108,17 +119,18 @@ export class XacpxOrchestrationSocketRouter {
     this.workerSockets.delete(generationId);
   }
 
-  private resolveWorkerSocket(coordinatorSession: string | null): string | null {
-    const generationId = this.resolveGeneration(coordinatorSession);
-    return generationId
-      ? this.workerSockets.get(generationId) ?? null
-      : null;
+  private resolveWorkerSocket(
+    coordinatorSession: string | null,
+    endsSession: boolean
+  ): string | null {
+    const generationId = this.resolveGeneration(
+      coordinatorSession,
+      endsSession
+    );
+    return generationId ? (this.workerSockets.get(generationId) ?? null) : null;
   }
 
-  private forwardLine(
-    line: string,
-    clientSocket: Socket
-  ): void {
+  private forwardLine(line: string, clientSocket: Socket): void {
     let parsed: RpcEnvelope;
     try {
       const candidate: unknown = JSON.parse(line);
@@ -135,7 +147,13 @@ export class XacpxOrchestrationSocketRouter {
     }
 
     const coordinatorSession = extractCoordinatorSession(parsed);
-    const workerSocket = this.resolveWorkerSocket(coordinatorSession);
+    const isCloseMethod =
+      parsed.method === "coordinator.close" ||
+      parsed.method === "coordinator.unregister_external";
+    const workerSocket = this.resolveWorkerSocket(
+      coordinatorSession,
+      isCloseMethod
+    );
     if (!workerSocket) {
       writeRpcError(
         clientSocket,
@@ -154,7 +172,12 @@ export class XacpxOrchestrationSocketRouter {
       if (settled) return;
       settled = true;
       upstream.destroy();
-      writeRpcError(clientSocket, parsed.id, "ORCHESTRATION_UNAVAILABLE", message);
+      writeRpcError(
+        clientSocket,
+        parsed.id,
+        "ORCHESTRATION_UNAVAILABLE",
+        message
+      );
     };
 
     upstream.once("connect", () => {
@@ -169,6 +192,16 @@ export class XacpxOrchestrationSocketRouter {
         settled = true;
         if (responseLine && !clientSocket.destroyed) {
           clientSocket.write(`${responseLine}\n`);
+        }
+        if (isCloseMethod && coordinatorSession && responseLine) {
+          try {
+            const reply = JSON.parse(responseLine) as { ok?: unknown };
+            if (reply.ok === true) {
+              this.onCoordinatorClosed?.(coordinatorSession);
+            }
+          } catch {
+            // Leave pin intact if response was malformed.
+          }
         }
         upstream.end();
       }

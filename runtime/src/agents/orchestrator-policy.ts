@@ -20,14 +20,14 @@ opencli roots, whose tools Codex executes) and the Copilot bridge's
 `--deny-tool` arguments (Copilot runs its own shell tool).
 */
 
+import { tokenize } from "../shared/shell-tokenize.ts";
 import {
   gitSubcommand,
   isShellToolName,
   normalizeToolName,
   shellCommandFromToolInput,
   shellInterpreterScript,
-  splitSegments,
-  tokenize
+  splitSegments
 } from "./read-only-policy.ts";
 
 /**

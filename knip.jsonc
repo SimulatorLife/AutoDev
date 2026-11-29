@@ -19,13 +19,13 @@
         // Skill scripts are run directly by agents following the skill.
         ".rulesync/skills/*/scripts/*.ts",
         // Manually run benchmarks.
-        "scripts/*.mjs"
+        "scripts/*.ts"
       ],
       // Repository tooling and tests only; nothing here ships.
       "project": [
         "*.{js,ts}",
         ".rulesync/**/*.ts",
-        "scripts/*.mjs",
+        "scripts/*.ts",
         "tests/**/*.ts"
       ],
       // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it

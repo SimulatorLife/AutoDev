@@ -20,7 +20,7 @@ const contract = await import(
   "./fixtures/contracts/workspace-attribution-contract.json",
   { with: { type: "json" } }
 ).then((m) => (m.default ?? m) as Contract);
-assert.equal(contract.schema, "autodev-workspace-attribution-v4");
+assert.equal(contract.schema, "autodev-workspace-attribution-v5");
 
 const stringValue = (op: Operation, key: string): string => String(op[key]);
 

@@ -32,6 +32,28 @@ const MAX_CONCURRENT_COMMIT_MEASUREMENTS = 4;
 
 export type GitChangeStatus = "added" | "deleted" | "modified" | "renamed";
 
+export interface RecordGitCommitOptions {
+  readonly commit: string;
+  readonly filesChanged: number;
+  readonly filesAdded: number;
+  readonly filesDeleted: number;
+  readonly linesAdded: number;
+  readonly linesRemoved: number;
+  readonly partial?: boolean | undefined;
+  readonly workspace?: { key?: string | null | undefined } | null | undefined;
+  readonly role?: string | null | undefined;
+  readonly provider?: string | null | undefined;
+  readonly model?: string | null | undefined;
+  /**
+  Whether `role`/`provider` came from the commit's own committer identity.
+
+  When false they are dropped rather than emitted: an actor supplied by the
+  observing Runtime is a guess whenever more than one actor could have made
+  the commit, and a blended number is worse than an unattributed one.
+  */
+  readonly actorFromCommitIdentity?: boolean | undefined;
+}
+
 export interface GitCommitChange {
   /**
   The commit object that was actually created. Never a metric dimension.
@@ -84,10 +106,14 @@ async function defaultRunGit(
   arguments_: readonly string[]
 ): Promise<{ readonly exitCode: number; readonly stdout: string }> {
   try {
-    const result = await execFileAsync("git", ["-C", repositoryRoot, ...arguments_], {
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: GIT_MAX_BUFFER_BYTES
-    });
+    const result = await execFileAsync(
+      "git",
+      ["-C", repositoryRoot, ...arguments_],
+      {
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER_BYTES
+      }
+    );
     return { exitCode: 0, stdout: result.stdout };
   } catch (error) {
     const code =

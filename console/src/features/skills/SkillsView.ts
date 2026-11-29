@@ -281,12 +281,17 @@ function sumObserved(
   skills: SkillsViewProps["skills"],
   telemetry: SkillsViewProps["telemetry"],
   field: "observedExposure" | "observedUse" | "observedError"
-): number {
+): number | null {
   let total = 0;
+  let observedAny = false;
   for (const skill of skills) {
-    total += telemetry.bySkill.get(skill.name)?.[field] ?? 0;
+    const value = telemetry.bySkill.get(skill.name)?.[field] ?? null;
+    if (value !== null) {
+      total += value;
+      observedAny = true;
+    }
   }
-  return total;
+  return observedAny ? total : null;
 }
 
 export function SkillsView({
@@ -509,7 +514,9 @@ export function SkillsView({
       React.createElement(StatCard, {
         title: "Configured",
         value: configuredCount,
-        ...((sourceValidity === true) && { subtitle: `of ${skills.length} in the catalog` })
+        ...(sourceValidity === true && {
+          subtitle: `of ${skills.length} in the catalog`
+        })
       }),
       React.createElement(StatCard, {
         title: "Role-assigned",
@@ -518,28 +525,42 @@ export function SkillsView({
         // counts what the execution contract assigns, and a skill it assigns
         // that is installed nowhere is still assigned -- it is simply
         // unreachable, and the row says so.
-        ...((sourceValidity === true) && { subtitle: `of ${skills.length} in the catalog` })
+        ...(sourceValidity === true && {
+          subtitle: `of ${skills.length} in the catalog`
+        })
       }),
       React.createElement(StatCard, {
         title: "Observed Exposure",
-        value: telemetry.observed ? observedExposureTotal : NOT_OBSERVED_LABEL,
-        subtitle: telemetry.observed
-          ? "times a skill was exposed to an agent"
-          : "Awaiting OTel evidence"
+        value:
+          telemetry.observed && observedExposureTotal !== null
+            ? observedExposureTotal
+            : NOT_OBSERVED_LABEL,
+        subtitle:
+          telemetry.observed && observedExposureTotal !== null
+            ? "times a skill was exposed to an agent"
+            : "Awaiting OTel evidence"
       }),
       React.createElement(StatCard, {
         title: "Usage Evidence",
-        value: telemetry.observed ? observedUseTotal : NOT_OBSERVED_LABEL,
-        subtitle: telemetry.observed
-          ? "times a skill was used"
-          : "Awaiting OTel evidence"
+        value:
+          telemetry.observed && observedUseTotal !== null
+            ? observedUseTotal
+            : NOT_OBSERVED_LABEL,
+        subtitle:
+          telemetry.observed && observedUseTotal !== null
+            ? "times a skill was used"
+            : "Awaiting OTel evidence"
       }),
       React.createElement(StatCard, {
         title: "Observed Failures",
-        value: telemetry.observed ? observedErrorTotal : NOT_OBSERVED_LABEL,
-        subtitle: telemetry.observed
-          ? "times a skill operation failed"
-          : "Awaiting OTel evidence"
+        value:
+          telemetry.observed && observedErrorTotal !== null
+            ? observedErrorTotal
+            : NOT_OBSERVED_LABEL,
+        subtitle:
+          telemetry.observed && observedErrorTotal !== null
+            ? "times a skill operation failed"
+            : "Awaiting OTel evidence"
       })
     ),
     unresolvedAssignmentsSection(unresolvedAssignments),
@@ -585,12 +606,15 @@ export function SkillsView({
         },
         "Agent Skills"
       ),
-      React.createElement<DataTableProperties<ScopedSkillDefinition>>(DataTable, {
-        data: narrowed,
-        columns,
-        keyExtractor: (s: ScopedSkillDefinition) => s.name,
-        emptyMessage
-      })
+      React.createElement<DataTableProperties<ScopedSkillDefinition>>(
+        DataTable,
+        {
+          data: narrowed,
+          columns,
+          keyExtractor: (s: ScopedSkillDefinition) => s.name,
+          emptyMessage
+        }
+      )
     ),
     React.createElement(SourceValidationIssues, {
       issues: validationIssues,

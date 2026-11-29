@@ -38,6 +38,7 @@ import {
   resolveAcpProviderId
 } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
+import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
 import {
   evaluateReadOnlyToolCall,
   isShellToolName,
@@ -64,6 +65,7 @@ import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/open
 import { composeRoleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-prompts";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import {
+  isDisabledNativeDelegationTool,
   isDisabledNativeWebTool,
   mcpToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
@@ -344,7 +346,8 @@ export function resolveAcpPermissionResponse(
   if (
     !toolName ||
     isDisabledNativeFileTool(toolName) ||
-    isDisabledNativeWebTool(toolName)
+    isDisabledNativeWebTool(toolName) ||
+    isDisabledNativeDelegationTool(toolName)
   ) {
     return rejectPermissionResponse(request);
   }
@@ -375,6 +378,15 @@ export function resolveAcpPermissionResponse(
       Array.isArray(serverAllowlist) &&
       !serverAllowlist.includes(mcpTool.tool)
     ) {
+      return rejectPermissionResponse(request);
+    }
+  }
+  if (contract.kind === "orchestrator") {
+    const orchestratorDecision = evaluateOrchestratorToolCall({
+      toolName: policyToolName,
+      toolInput: request.toolCall.rawInput
+    });
+    if (!orchestratorDecision.allowed) {
       return rejectPermissionResponse(request);
     }
   }

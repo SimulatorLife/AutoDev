@@ -27,6 +27,7 @@ import {
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import {
   McpConnectionBadge,
+  McpNativeTaskEvidence,
   McpObservationTimestamp,
   McpPendingCalls
 } from "./runtime-evidence.ts";
@@ -309,6 +310,7 @@ export function McpsView({
             : "Runtime's own verdict"
       })
     ),
+    React.createElement(McpNativeTaskEvidence, { runtime }),
     React.createElement(
       "div",
       null,

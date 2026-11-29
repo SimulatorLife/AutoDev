@@ -1,6 +1,6 @@
 {
-  "schema": "autodev-workspace-attribution-v4",
-  "description": "Deterministic contract for workspace-scoped skill attribution on the router's live bridge-observation path. It freezes fail-closed unavailable-versus-empty behavior, exposure-versus-use separation, bridge evidence deduplication, and privacy normalization. MCP and tool evidence is the shared MCP gateway's, not the router's. Refreshing this fixture is the intentional signal that attribution ownership or wire shape changed.",
+  "schema": "autodev-workspace-attribution-v5",
+  "description": "Deterministic contract for workspace-scoped skill attribution on the router's hook-observed skill-read path. It freezes fail-closed unavailable-versus-empty behavior, read deduplication, absence of retired bridge-exposure fields, and privacy normalization. MCP and tool evidence is the shared MCP gateway's, not the router's. Refreshing this fixture is the intentional signal that attribution ownership or wire shape changed.",
   "scenarios": {
     "empty_workspace_is_unavailable": {
       "operations": [
@@ -17,10 +17,9 @@
           "expected": null
         },
         {
-          "op": "assert",
+          "op": "assertFieldAbsent",
           "workspace": "SimulatorLife/Empty",
-          "field": "skillsExposed",
-          "expected": 0
+          "field": "skillsExposed"
         },
         {
           "op": "assertFieldAbsent",
@@ -68,10 +67,9 @@
           ]
         },
         {
-          "op": "assert",
+          "op": "assertFieldAbsent",
           "workspace": "SimulatorLife/Skills",
-          "field": "skillsExposed",
-          "expected": 0
+          "field": "skillsExposed"
         },
         {
           "op": "assertFieldAbsent",

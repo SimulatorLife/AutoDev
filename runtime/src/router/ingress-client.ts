@@ -102,7 +102,7 @@ export async function activateIngressGeneration(
   controlToken: string,
   id: string,
   entry: string,
-  timeoutMs = 20_000
+  timeoutMs = 30_000
 ): Promise<IngressActivationResponse> {
   const result = await controlRequest<
     IngressActivationResponse & { error?: string; message?: string }
@@ -128,7 +128,7 @@ export async function rollbackIngressGeneration(
   controlSocket: string,
   controlToken: string,
   id: string,
-  timeoutMs = 20_000
+  timeoutMs = 30_000
 ): Promise<IngressActivationResponse> {
   const result = await controlRequest<
     IngressActivationResponse & { error?: string; message?: string }

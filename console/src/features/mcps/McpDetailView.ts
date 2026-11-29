@@ -50,8 +50,8 @@ import { McpAppliedConfiguration as McpAppliedConfig } from "./applied-configura
 import { McpDeclarationEditor } from "./declaration-editor.ts";
 import {
   McpConnectionBadge,
-  McpObservationTimestamp,
   McpObservedTools,
+  McpPendingActivity,
   McpPendingCalls,
   McpRuntimeEvidence
 } from "./runtime-evidence.ts";
@@ -594,7 +594,7 @@ export function McpDetailView({
   // empty verdict.
   const observation =
     runtime?.servers.find((entry) => entry.name === server.name) ?? null;
-  const isObservationAvailable = runtime !== null;
+  const isObservationAvailable = runtime?.observedServers != null;
 
   const targetOverrides =
     server.targetOverrides.length === 0
@@ -936,8 +936,7 @@ export function McpDetailView({
         { className: SECTION_HEADING_CLASS },
         "Activity & Telemetry"
       ),
-      React.createElement(McpPendingCalls, { runtime, server: server.name }),
-      React.createElement(McpObservationTimestamp, { runtime }),
+      React.createElement(McpPendingActivity, { runtime, server: server.name }),
       React.createElement(ObservedActivity, {
         observation,
         observationAvailable: isObservationAvailable

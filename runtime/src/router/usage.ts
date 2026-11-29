@@ -120,11 +120,7 @@ export interface WorkspaceUsageBucket extends UsageBucket {
   byModel: Record<string, UsageBucket>;
   byProvider: Record<string, UsageBucket>;
   skills: Map<string, WorkspaceSkill>;
-  skillsExposed: number;
   skillsCapable: boolean;
-  bridgeObservations: {
-    skills: Map<string, number>;
-  };
 }
 
 /**
@@ -610,9 +606,7 @@ function createWorkspaceBucket(cwd: string | null): WorkspaceUsageBucket {
     byModel: {},
     byProvider: {},
     skills: new Map(),
-    skillsExposed: 0,
-    skillsCapable: false,
-    bridgeObservations: { skills: new Map() }
+    skillsCapable: false
   };
 }
 
@@ -623,12 +617,7 @@ function normalizeWorkspaceBucket(
   if (cwd && !bucket.cwd) bucket.cwd = cwd;
   if (!bucket.skills) bucket.skills = new Map();
   if (typeof bucket.skillUses !== "number") bucket.skillUses = 0;
-  if (typeof bucket.skillsExposed !== "number") bucket.skillsExposed = 0;
   if (typeof bucket.skillsCapable !== "boolean") bucket.skillsCapable = false;
-  if (!bucket.bridgeObservations)
-    bucket.bridgeObservations = { skills: new Map() };
-  if (!bucket.bridgeObservations.skills)
-    bucket.bridgeObservations.skills = new Map();
   return bucket;
 }
 
@@ -823,16 +812,8 @@ function withoutActive(bucket: UsageBucket): Omit<UsageBucket, "active"> {
 
 function withoutWorkspaceTransientFields(
   bucket: WorkspaceUsageBucket
-): Omit<
-  WorkspaceUsageBucket,
-  "active" | "skills" | "bridgeObservations"
-> {
-  const {
-    active: _active,
-    skills: _skills,
-    bridgeObservations: _bridgeObservations,
-    ...copy
-  } = bucket;
+): Omit<WorkspaceUsageBucket, "active" | "skills"> {
+  const { active: _active, skills: _skills, ...copy } = bucket;
   return copy;
 }
 
@@ -898,7 +879,12 @@ export class UsageTracker {
     clientSurface: ClientSurface | null | undefined
   ): void {
     const validSessionId = safeAutoDevSessionId(sessionId);
-    if (!validSessionId || !isClientSurface(clientSurface) || this.sessionClientSurfaces.has(validSessionId)) return;
+    if (
+      !validSessionId ||
+      !isClientSurface(clientSurface) ||
+      this.sessionClientSurfaces.has(validSessionId)
+    )
+      return;
     this.sessionClientSurfaces.set(validSessionId, clientSurface);
     while (this.sessionClientSurfaces.size > 4096) {
       const oldest = this.sessionClientSurfaces.keys().next().value;
@@ -1678,25 +1664,14 @@ export class UsageTracker {
           byModel: {},
           byProvider: {},
           skills: new Map(),
-          skillsExposed: 0,
-          skillsCapable: false,
-          bridgeObservations: { skills: new Map() }
+          skillsCapable: false
         };
         const {
           skills,
-          bridgeObservations,
           skillsCapable: _skillsCapable,
           ...publicBucket
         } = bucket;
-        const isSkillsCapable =
-          bucket.skillsCapable === true || (bucket.skillsExposed ?? 0) > 0;
-        const formatBridgeSkills = (map: Map<string, number> | undefined) =>
-          map
-            ? Array.from(map.entries(), ([skill, value]) => ({
-                skill,
-                count: value
-              })).sort((a, b) => STRING_COLLATOR.compare(a.skill, b.skill))
-            : [];
+        const isSkillsCapable = bucket.skillsCapable === true;
         return [
           key,
           {
@@ -1718,11 +1693,7 @@ export class UsageTracker {
             byProvider: usageSnapshot(bucket.byProvider, "provider", proj, {
               workspace: key
             }),
-            skillsExposed: bucket.skillsExposed ?? 0,
-            bySkill: isSkillsCapable ? formatWorkspaceSkills(skills) : null,
-            ...(bridgeObservations?.skills?.size > 0 && {
-              bridgeSkills: formatBridgeSkills(bridgeObservations.skills)
-            })
+            bySkill: isSkillsCapable ? formatWorkspaceSkills(skills) : null
           }
         ];
       })
@@ -1779,7 +1750,6 @@ export class UsageTracker {
           {
             ...withoutWorkspaceTransientFields(bucket),
             skillUses: bucket.skillUses ?? 0,
-            skillsExposed: bucket.skillsExposed ?? 0,
             byRole: Object.fromEntries(
               Object.entries(bucket.byRole).map(([name, value]) => [
                 name,
@@ -1805,11 +1775,7 @@ export class UsageTracker {
               byAgentKind: { ...s.byAgentKind },
               byModel: { ...s.byModel },
               byPlugin: { ...s.byPlugin }
-            })),
-            bridgeSkills: Array.from(
-              bucket.bridgeObservations?.skills?.entries() ?? [],
-              ([skill, count]) => ({ skill, count })
-            )
+            }))
           }
         ])
       ),
@@ -1877,7 +1843,6 @@ function restoreWorkspaceSnapshots(
     );
     restoreUsageBucket(workspace, value);
     restoreWorkspaceCounters(workspace, value);
-    restoreWorkspaceBridgeSkills(workspace, value);
     restoreWorkspaceUsageDimensions(workspace, value);
   }
 }
@@ -1894,36 +1859,7 @@ function restoreWorkspaceCounters(
   ) {
     current.skillUses = skillUses;
   }
-  const skillsExposed = saved.skillsExposed;
-  if (
-    typeof skillsExposed === "number" &&
-    Number.isInteger(skillsExposed) &&
-    skillsExposed >= 0
-  ) {
-    current.skillsExposed = skillsExposed;
-  }
   if (saved.skillsCapable === true) current.skillsCapable = true;
-}
-
-
-function restoreWorkspaceBridgeSkills(
-  current: WorkspaceUsageBucket,
-  saved: Record<string, unknown>
-): void {
-  const bridgeSkills = saved.bridgeSkills;
-  if (!isUnknownArray(bridgeSkills)) return;
-  for (const skill of bridgeSkills) {
-    if (!isPlainRecord(skill)) continue;
-    if (
-      typeof skill.skill === "string" &&
-      typeof skill.count === "number" &&
-      skill.count >= 0
-    )
-      current.bridgeObservations.skills.set(
-        safeMetricLabel(skill.skill),
-        skill.count
-      );
-  }
 }
 
 function restoreWorkspaceUsageDimensions(

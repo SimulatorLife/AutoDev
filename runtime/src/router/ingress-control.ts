@@ -10,7 +10,10 @@ import {
 } from "node:http";
 import path from "node:path";
 
-import { atomicWriteSync, isPathWithin } from "@simulatorlife/autodev-data/files";
+import {
+  atomicWriteSync,
+  isPathWithin
+} from "@simulatorlife/autodev-data/files";
 import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
 import {
@@ -35,6 +38,7 @@ const GENERATION_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
 const STATUS_PATH = "/v1/status";
 const GENERATIONS_PATH = "/v1/generations";
 const ROLLBACK_PATH = "/v1/rollback";
+const ROTATE_SECRET_PATH = "/v1/control-secret/rotate";
 const GENERATION_RETIREMENT_PATH_PATTERN =
   /^\/v1\/generations\/([a-zA-Z0-9._-]+)\/retirement$/u;
 
@@ -71,7 +75,7 @@ export class RouterIngressSupervisor {
   readonly xacpxSocketRouter: XacpxOrchestrationSocketRouter | null;
   private readonly ingress: RouterIngress;
   private readonly controlSocket: string;
-  private readonly controlToken: Buffer;
+  private controlToken: Buffer;
   private readonly releasesDirectory: string;
   private readonly startupTimeoutMs: number;
   private readonly shutdownTimeoutMs: number;
@@ -106,7 +110,12 @@ export class RouterIngressSupervisor {
     this.controlSocket = options.controlSocket;
     this.controlToken = Buffer.from(options.controlToken);
     this.releasesDirectory = options.releasesDirectory;
-    this.startupTimeoutMs = options.workerStartupTimeoutMs ?? 10_000;
+    // Cold-loading a fresh `.src-<hash>` TypeScript worker graph during an
+    // install that is concurrently reconciling OpenLIT/Docker and Next.js can
+    // exceed 10 seconds under CPU contention; 20 seconds avoids false startup
+    // timeouts while still failing fast on real hangs (crash/syntax errors exit
+    // immediately via the child `exit` listener).
+    this.startupTimeoutMs = options.workerStartupTimeoutMs ?? 20_000;
     this.shutdownTimeoutMs =
       options.workerShutdownTimeoutMs ?? DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS;
     if (
@@ -122,13 +131,21 @@ export class RouterIngressSupervisor {
         : new SharedRouterStateServer({
             socketPath:
               options.sharedStateSocket ??
-              path.join(path.dirname(options.controlSocket), "shared-state.sock")
+              path.join(
+                path.dirname(options.controlSocket),
+                "shared-state.sock"
+              )
           });
     this.xacpxSocketRouter = options.xacpxSocketPath
       ? new XacpxOrchestrationSocketRouter(
           options.xacpxSocketPath,
+          (coordinatorSession, endsSession) =>
+            this.ingress.resolveXacpxGeneration(
+              coordinatorSession,
+              endsSession
+            ),
           (coordinatorSession) =>
-            this.ingress.resolveXacpxGeneration(coordinatorSession)
+            this.ingress.releaseXacpxCoordinator(coordinatorSession)
         )
       : null;
     this.controlServer = createServer((request, response) => {
@@ -653,7 +670,36 @@ export class RouterIngressSupervisor {
       );
       return;
     }
+    if (request.method === "POST" && pathname === ROTATE_SECRET_PATH) {
+      await this.handleRotateSecret(request, response);
+      return;
+    }
     this.json(response, 404, { error: "not_found" });
+  }
+
+  private async handleRotateSecret(
+    request: IncomingMessage,
+    response: ServerResponse
+  ): Promise<void> {
+    let input: unknown;
+    try {
+      input = await this.readBody(request);
+    } catch {
+      input = null;
+    }
+    const token =
+      input &&
+      typeof input === "object" &&
+      !Array.isArray(input) &&
+      typeof (input as Record<string, unknown>).token === "string"
+        ? ((input as Record<string, unknown>).token as string).trim()
+        : "";
+    if (token.length < 32) {
+      this.json(response, 400, { error: "invalid_control_secret" });
+      return;
+    }
+    this.controlToken = Buffer.from(token);
+    this.json(response, 200, { rotated: true });
   }
 
   private async handleActivation(

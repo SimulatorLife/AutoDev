@@ -36,7 +36,11 @@ import {
   prepareCommand,
   runApprovedCommand
 } from "./commands-execution.ts";
-import { recordCommandExecutionSpan } from "./mcp-telemetry.ts";
+import {
+  recordCommandCleanupOutcome,
+  recordCommandDenial,
+  recordCommandExecutionSpan
+} from "./mcp-telemetry.ts";
 
 /**
 How long a finished task's result is kept before the store drops it.
@@ -259,17 +263,42 @@ export function createCommandsMcpServer(
       },
       {
         createTask: async (arguments_, extra) => {
-          authorize();
-          const argv = resolveCommandArguments(
-            definition,
-            arguments_ as Record<string, unknown>
-          );
+          try {
+            authorize();
+          } catch (error) {
+            recordCommandDenial(
+              commandId,
+              definition.executionClass,
+              "authorization_revoked"
+            );
+            throw error;
+          }
+          let argv: string[];
+          try {
+            argv = resolveCommandArguments(
+              definition,
+              arguments_ as Record<string, unknown>
+            );
+          } catch (error) {
+            recordCommandDenial(
+              commandId,
+              definition.executionClass,
+              "invalid_arguments"
+            );
+            throw error;
+          }
           const lease = grant.tryAcquireWorkspace();
-          if (!lease)
+          if (!lease) {
+            recordCommandDenial(
+              commandId,
+              definition.executionClass,
+              "workspace_busy"
+            );
             throw new Error(
               grant.describeWorkspaceBlock?.() ??
                 "Workspace command lease is unavailable."
             );
+          }
           let createdTaskId: string | undefined;
           try {
             authorize();
@@ -378,6 +407,11 @@ export function createCommandsMcpServer(
                 clearInterval(revocationCheck);
                 extra.signal.removeEventListener("abort", abortRequest);
                 active.delete(task.taskId);
+                recordCommandCleanupOutcome(
+                  commandId,
+                  definition.executionClass,
+                  execution.cleanupVerified ? "verified" : "uncertain"
+                );
                 lease.release(execution.cleanupVerified);
               }
             })();

@@ -13,6 +13,7 @@ import {
   StatusBadge,
   type StatusBadgeVariant
 } from "../../components/status/StatusBadge.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
@@ -58,9 +59,118 @@ export function McpObservationTimestamp({
   return React.createElement(
     "p",
     { className: MUTED_META_CLASS },
-    `Gateway publication: ${runtime?.publishedAt ?? NOT_OBSERVED_LABEL}${
-      runtime?.publishedAt && !runtime.inFlight ? " (live activity unavailable)" : ""
-    }`
+    "Gateway publication: ",
+    React.createElement(InstantDisplay, {
+      value: runtime?.publishedAt,
+      label: "Gateway publication"
+    }),
+    runtime?.publishedAt && !runtime.inFlight
+      ? " (live activity unavailable)"
+      : null
+  );
+}
+
+/**
+Gateway-wide retained Task evidence. These are last-reported statuses,
+not live execution probes or historical outcome totals.
+*/
+export function McpNativeTaskEvidence({
+  runtime
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+}): React.JSX.Element {
+  const counts = runtime?.nativeTasks;
+  const fields = counts
+    ? [
+        ["Working (last reported)", counts.working],
+        ["Input required (last reported)", counts.input_required],
+        ["Completed (retained)", counts.completed],
+        ["Failed (retained)", counts.failed],
+        ["Cancelled (retained)", counts.cancelled],
+        ["Terminal, outcome unknown (retained)", counts.terminal_unknown],
+        ["Backends with uncertain creation", counts.uncertainBackends]
+      ] as const
+    : [];
+  return React.createElement(
+    "section",
+    {
+      className: FLEX_COLUMN_DETAILS_CLASS,
+      "aria-label": "Gateway native Task evidence"
+    },
+    React.createElement(
+      "h2",
+      { className: SECTION_HEADING_CLASS },
+      "Native MCP Tasks"
+    ),
+    React.createElement(
+      "p",
+      { className: MUTED_META_CLASS },
+      "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Per-server, role, workspace and session counts are not observed."
+    ),
+    counts
+      ? React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(
+            "dl",
+            { className: "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" },
+            ...fields.map(([label, value]) =>
+              React.createElement(FieldBox, { key: label, label }, String(value))
+            )
+          ),
+          counts.uncertainBackends > 0
+            ? React.createElement(
+                "p",
+                { className: MUTED_META_CLASS, role: "status" },
+                "Partial coverage: uncertain creation means the number of unacknowledged Tasks is unknown."
+              )
+            : null
+        )
+      : React.createElement(
+          StatusBadge,
+          { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
+        )
+  );
+}
+
+/** Pending scopes retain only the attribution the gateway verified. */
+export function McpPendingActivity({
+  runtime,
+  server
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+  readonly server: string;
+}): React.JSX.Element {
+  const pending = runtime?.inFlight;
+  const scopes = pending?.scopes.filter((scope) => scope.server === server) ?? [];
+  return React.createElement(
+    "div",
+    { className: FLEX_COLUMN_DETAILS_CLASS },
+    React.createElement(McpPendingCalls, { runtime, server }),
+    React.createElement(McpObservationTimestamp, { runtime }),
+    pending && pending.overflowCalls > 0
+      ? React.createElement(
+          "p",
+          { className: MUTED_META_CLASS },
+          `Partial coverage: ${pending.overflowCalls} gateway calls lack a retained scope.`
+        )
+      : null,
+    scopes.length > 0
+      ? React.createElement(
+          "ul",
+          { className: FLEX_COLUMN_DETAILS_CLASS, "aria-label": "Pending invocation scopes" },
+          ...scopes.map((scope) =>
+            React.createElement(
+              "li",
+              {
+                key: JSON.stringify([scope.tool, scope.role, scope.workspace, scope.sessionId]),
+                className: MUTED_META_CLASS
+              },
+              `${scope.tool} — ${scope.count} pending; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${scope.sessionId ?? NOT_OBSERVED_LABEL}`
+            )
+          )
+        )
+      : null
   );
 }
 

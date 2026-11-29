@@ -162,11 +162,13 @@ the gateway's published roles and grants is removed, because those are
 repository-owned.
 v43: the MCP runtime read (v2) publishes the gateway snapshot timestamp and
 a nullable bounded in-flight RPC projection, independent of completed calls.
+v44: the MCP runtime read (v3) adds nullable gateway-wide native Task pin
+counts, separate from RPCs and historical call evidence.
 */
 export const CONTROL_API_CONTRACT = {
   path: "/control/contracts",
   schema: "autodev-control-api-contract-v1",
-  version: 43
+  version: 44
 } as const;
 
 export const controlApiContractResponseSchema = z

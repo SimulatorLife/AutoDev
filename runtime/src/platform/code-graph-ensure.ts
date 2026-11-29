@@ -38,6 +38,14 @@ import {
 const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY = "MATCH (r:Repository) RETURN r.path AS path";
 const JSON_RESULT_START = /^\[/m;
+// Python's `rich` console wraps output at 80 columns by default when stdout is
+// piped, or whenever `is_dumb_terminal` is true (`is_terminal && TERM=dumb`),
+// inserting raw newlines inside long JSON string values (such as long indexed
+// repository paths). Disabling terminal mode (`TTY_COMPATIBLE=0`,
+// `FORCE_COLOR=""`, `NO_COLOR=1`), clearing `TERM`, and setting a wide `COLUMNS`
+// keeps the emitted JSON unwrapped and color-free even when the caller sets
+// `FORCE_COLOR=1` or `TERM=dumb`.
+const CGC_QUERY_COLUMNS = "10000";
 
 export interface CodeGraphState {
   stamp: string;
@@ -71,7 +79,8 @@ export function codeGraphStateDir(
   environment: NodeJS.ProcessEnv = process.env
 ): string {
   const codexHome =
-    environment.CODEX_HOME ?? path.join(environment.HOME ?? homedir(), ".codex");
+    environment.CODEX_HOME ??
+    path.join(environment.HOME ?? homedir(), ".codex");
   const key = createHash("sha256").update(root).digest("hex").slice(0, 16);
   return path.join(codexHome, "provider-runtime", "code-graph", key);
 }
@@ -173,16 +182,27 @@ function acquireLock(lock: string): boolean {
 /**
 The repository paths the graph has indexed, parsed from `query`'s JSON.
 */
-function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): string[] {
+function indexedRepositories(
+  binary: string,
+  environment: NodeJS.ProcessEnv
+): string[] {
   let output: string;
   try {
+    const queryEnvironment: NodeJS.ProcessEnv = {
+      ...environment,
+      COLUMNS: CGC_QUERY_COLUMNS,
+      FORCE_COLOR: "",
+      NO_COLOR: "1",
+      TTY_COMPATIBLE: "0"
+    };
+    delete queryEnvironment.TERM;
     output = execFileSync(binary, ["query", REPOSITORIES_QUERY], {
       encoding: "utf8",
-      env: environment,
+      env: queryEnvironment,
       stdio: ["ignore", "pipe", "pipe"]
     });
   } catch (error) {
-    throw new Error(failureReason(error));
+    throw new Error(failureReason(error), { cause: error });
   }
   const start = output.search(JSON_RESULT_START);
   if (start < 0)
@@ -283,7 +303,9 @@ export function runCodeGraphWorker(
     const action = isIndexed ? "update" : "index";
     execFileSync(
       binary,
-      isIndexed ? ["update", "--quiet", root] : ["index", "--no-progress", root],
+      isIndexed
+        ? ["update", "--quiet", root]
+        : ["index", "--no-progress", root],
       { cwd: root, env: environment, stdio: ["ignore", "inherit", "inherit"] }
     );
     const state: CodeGraphState = {

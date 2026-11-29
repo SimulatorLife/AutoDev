@@ -40,11 +40,11 @@ import { promisify } from "node:util";
 
 import PQueue from "p-queue";
 
-import { type RecordGitCommitOptions } from "../router/telemetry.ts";
 import {
   type GitCommitChange,
   listCommitsInRange,
-  measureGitCommitChanges
+  measureGitCommitChanges,
+  type RecordGitCommitOptions
 } from "./git-change-metrics.ts";
 import { safeAutoDevWorkspaceKey as safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
@@ -234,10 +234,14 @@ async function defaultRunGit(
   readonly stderr: string;
 }> {
   try {
-    const result = await execFileAsync("git", ["-C", repositoryRoot, ...arguments_], {
-      timeout: OBSERVE_GIT_TIMEOUT_MS,
-      maxBuffer: OBSERVE_GIT_MAX_BUFFER_BYTES
-    });
+    const result = await execFileAsync(
+      "git",
+      ["-C", repositoryRoot, ...arguments_],
+      {
+        timeout: OBSERVE_GIT_TIMEOUT_MS,
+        maxBuffer: OBSERVE_GIT_MAX_BUFFER_BYTES
+      }
+    );
     return { exitCode: 0, stdout: result.stdout, stderr: result.stderr };
   } catch (error) {
     const code =
@@ -309,10 +313,15 @@ async function readHead(
   // non-repo directory ("fatal: not a git repository") and a missing
   // git binary (no stderr) both fail here, and both must surface as
   // head-unreadable rather than be mistaken for an empty repo.
-  const repositoryCheck = await runGit(repositoryRoot, ["rev-parse", "--git-dir"]);
+  const repositoryCheck = await runGit(repositoryRoot, [
+    "rev-parse",
+    "--git-dir"
+  ]);
   if (repositoryCheck.exitCode !== 0) {
     const stderr =
-      typeof repositoryCheck.stderr === "string" ? repositoryCheck.stderr.trim() : "";
+      typeof repositoryCheck.stderr === "string"
+        ? repositoryCheck.stderr.trim()
+        : "";
     return {
       head: null,
       error:

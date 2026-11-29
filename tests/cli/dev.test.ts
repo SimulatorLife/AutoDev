@@ -18,7 +18,10 @@ import {
   CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
   LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
-import { verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
+import {
+  readControlApiConfig,
+  verifyControlApiCompatibility
+} from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import {
   type DevBackendDependencies,
   type DevCommandOptions,
@@ -27,7 +30,6 @@ import {
   ensureConsolePortAvailable,
   ensureConsoleSecrets,
   ensureModelRouter,
-  readDevControlApiConfig,
   readDevOpenLITUsageConfig,
   repoRoot
 } from "@simulatorlife/autodev-runtime/cli/dev";
@@ -141,7 +143,7 @@ test("dev Control API config resolves the generated local default and explicit o
     ].join("\n")
   );
   try {
-    assert.deepEqual(readDevControlApiConfig(tempDir, {}), {
+    assert.deepEqual(readControlApiConfig(tempDir, {}), {
       baseUrl: "http://127.0.0.1:4101",
       serviceToken: "console-token"
     });
@@ -152,12 +154,12 @@ test("dev Control API config resolves the generated local default and explicit o
         'AUTODEV_CONTROL_API_BASE_URL="https://control.example.test/"'
       ].join("\n")
     );
-    assert.deepEqual(readDevControlApiConfig(tempDir, {}), {
+    assert.deepEqual(readControlApiConfig(tempDir, {}), {
       baseUrl: "https://control.example.test",
       serviceToken: "console-token"
     });
     assert.deepEqual(
-      readDevControlApiConfig(tempDir, {
+      readControlApiConfig(tempDir, {
         AUTODEV_CONTROL_API_TOKEN: "process-token",
         AUTODEV_CONTROL_API_BASE_URL: "https://control.example.test/"
       }),

@@ -43,6 +43,7 @@ import {
   type ControlApiHooksResponse,
   type ControlApiMcpAppliedResponse,
   controlApiMcpAppliedResponseSchema,
+  CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
   type ControlApiMcpRuntimeResponse,
   controlApiMcpRuntimeResponseSchema,
   type ControlApiMcpServerPatchRequest,
@@ -1228,7 +1229,7 @@ export async function fetchMcpRuntime(
   const parsed = controlApiMcpRuntimeResponseSchema.safeParse(result.data);
   return parsed.success
     ? { kind: "ok", data: parsed.data }
-    : invalidResponse("McpRuntime", "autodev-control-mcp-runtime-v2");
+    : invalidResponse("McpRuntime", CONTROL_API_MCP_RUNTIME_SCHEMA_ID);
 }
 
 /**

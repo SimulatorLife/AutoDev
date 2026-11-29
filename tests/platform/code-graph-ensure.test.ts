@@ -243,6 +243,53 @@ test("the graph database is checked by asking it a question", (t) => {
   assert.equal(output.stderr, "");
 });
 
+test("query passes a wide COLUMNS width so Rich-wrapped long paths stay valid JSON", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  const longPath =
+    "/private/tmp/claude-501/-Users-example--claude-spares-spare-ZpHXKa/ba1582a2-5665-495a-88ed-cfcb2ab2228d/scratchpad/cmd-accept";
+  f.setIndexed([f.root, longPath]);
+  const wrappingBinary = join(f.root, "..", "codegraphcontext-wrapping");
+  writeFileSync(
+    wrappingBinary,
+    `#!/bin/sh
+if [ "$1" = "query" ]; then
+  # Mirror Rich Console.size: dumb-terminal mode (terminal + TERM=dumb) ignores COLUMNS and clamps to 80.
+  is_terminal=0
+  if [ "\${TTY_COMPATIBLE:-}" = "1" ]; then
+    is_terminal=1
+  elif [ "\${TTY_COMPATIBLE:-}" != "0" ] && [ -n "\${FORCE_COLOR:-}" ]; then
+    is_terminal=1
+  fi
+  if [ "$is_terminal" = "1" ] && [ "\${TERM:-}" = "dumb" ]; then
+    width=80
+  else
+    width="\${COLUMNS:-80}"
+  fi
+  echo "Services initialized."
+  fold -w "$width" "${join(f.root, "..", "indexed.json")}"
+  exit 0
+fi
+exit 0
+`,
+    { mode: 0o755 }
+  );
+  const wrappedEnvironment = {
+    ...f.env,
+    COLUMNS: "80",
+    FORCE_COLOR: "1",
+    TERM: "dumb",
+    TTY_COMPATIBLE: "1",
+    AUTODEV_CODEGRAPHCONTEXT_BIN: wrappingBinary
+  };
+  const output = captureOutput(() => {
+    assert.equal(checkCodeGraphDatabase(wrappedEnvironment), 0);
+  });
+  assert.match(output.stdout, /ok CodeGraphContext graph database/u);
+  assert.equal(output.stderr, "");
+  assert.equal(runCodeGraphWorker(f.root, wrappedEnvironment), "updated");
+});
+
 test("a graph database that does not answer is named, with the reason it gave", (t) => {
   const f = fixture();
   t.after(f.cleanup);

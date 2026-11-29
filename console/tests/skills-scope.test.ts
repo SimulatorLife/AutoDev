@@ -262,6 +262,22 @@ test("the runtime telemetry is reported as observed only when it was", () => {
   assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>Not observed</u);
 });
 
+test("hook-observed skill use renders its count while unobserved exposure and failure cards stay Not observed", () => {
+  const markup = renderSkills([REPO_SKILL], {
+    observed: true,
+    bySkill: new Map([
+      [
+        "opentelemetry",
+        { observedExposure: null, observedUse: 3, observedError: null }
+      ]
+    ])
+  });
+  assert.match(markup, /data-skill-runtime-observed="true"/);
+  assert.match(markup, /Observed Exposure<\/dt>[\s\S]*?>Not observed</u);
+  assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>3</u);
+  assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>Not observed</u);
+});
+
 test("the telemetry mapping keeps a null apart from a zero", () => {
   const telemetry = skillTelemetryFromControlApi({
     schema: "autodev-control-skills-v2",

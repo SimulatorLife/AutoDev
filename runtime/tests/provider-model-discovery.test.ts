@@ -543,7 +543,7 @@ test("a failed refresh retains the last observed list as stale, not as current",
   restoreProviderModelDiscoveryPersistence(null);
 });
 
-test("a provider that is no longer configured drops its persisted listing", () => {
+test("restoring persisted listings drops providers that are no longer configured", () => {
   const snapshot = (provider: string) => ({
     provider,
     source: "fixture provider list",
@@ -559,15 +559,6 @@ test("a provider that is no longer configured drops its persisted listing", () =
     }),
     true
   );
-  const service = new ProviderModelDiscoveryService({
-    providerIds: () => ["antigravity-gemini"],
-    adapters: {
-      "antigravity-gemini": {
-        source: "fixture provider list",
-        discover: async () => []
-      }
-    }
-  });
   const persisted = providerModelDiscoveryPersistenceSnapshot() as {
     readonly providers: readonly { readonly provider: string }[];
   };
@@ -575,8 +566,6 @@ test("a provider that is no longer configured drops its persisted listing", () =
     persisted.providers.map(({ provider }) => provider),
     ["antigravity-gemini"]
   );
-  assert.equal(service.snapshot().providers[0]?.discovery.status, "stale");
-  service.stop();
   restoreProviderModelDiscoveryPersistence(null);
 });
 

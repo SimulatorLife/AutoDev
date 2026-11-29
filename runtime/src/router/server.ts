@@ -65,6 +65,7 @@ import {
   transportErrorInfo
 } from "./proxy.ts";
 import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
+import { ROUTING_POLICY } from "./routing.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
@@ -177,10 +178,13 @@ export function startRouterServer(port = PORT, host = HOST): Server {
   // The CLI versions are read in the background for the same reason the model
   // listings are: reading a version starts a process, and a Control API
   // request must not wait on six CLIs to answer a question about six numbers.
-  const cliVersions = IS_MAIN ? createProviderCliVersionService() : null;
+  const cliVersions = IS_MAIN
+    ? createProviderCliVersionService({
+        providerIds: () => ROUTING_POLICY.providerIds()
+      })
+    : null;
   if (cliVersions) {
     setControlApiProviderCliVersionSource(() => cliVersions.snapshot());
-    cliVersions.start();
   }
   const runtimePackageRoot = path.dirname(
     resolveRuntimePackageManifest(path.dirname(fileURLToPath(import.meta.url)))
@@ -464,6 +468,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
           backgroundWarmupTimer = setTimeout(() => {
             backgroundWarmupTimer = null;
             if (isCleanedUp) return;
+            cliVersions?.start();
             modelDiscovery?.start();
             if (!IS_MAIN) {
               return;

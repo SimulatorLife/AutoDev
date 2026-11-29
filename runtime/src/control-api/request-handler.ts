@@ -1317,6 +1317,7 @@ function mcpRuntimeView(codexHome: string): Record<string, unknown> {
     source: MCP_RUNTIME_EVIDENCE_SOURCE,
     publishedAt: evidence?.publishedAt ?? null,
     inFlight: evidence?.inFlight ?? null,
+    nativeTasks: evidence?.nativeTasks ?? null,
     observedServers: observed === null ? null : servers.length,
     health,
     servers
@@ -2112,46 +2113,26 @@ function observedSkillUsage(): {
   readonly observed: boolean;
   readonly bySkill: ReadonlyMap<
     string,
-    { exposure: number; use: number; error: number }
+    { exposure: number | null; use: number; error: number | null }
   >;
 } {
   const bySkill = new Map<
     string,
-    { exposure: number; use: number; error: number }
+    { exposure: number | null; use: number; error: number | null }
   >();
   const telemetry = getDefaultUsageTracker().usageTelemetry;
   for (const bucket of Object.values(telemetry.byWorkspace)) {
-    // The exposures the bridges reported, per skill.
-    //
-    // This is a different counter from the usage tracker's per-skill entry,
-    // and reading the exposure from that entry reported zero for every skill
-    // that had never been used: the entry is written only by a confirmed use,
-    // so a skill that was exposed and never used was absent from it
-    // altogether. The map was then empty, which told the Console it had
-    // observed no skill telemetry at all while the Runtime held eighteen
-    // exposures across three skills.
-    const exposures = bucket.bridgeObservations?.skills;
-    if (exposures) {
-      for (const [skill, count] of exposures) {
-        const entry = bySkill.get(skill) ?? { exposure: 0, use: 0, error: 0 };
-        entry.exposure += count;
-        bySkill.set(skill, entry);
-      }
-    }
-    // The confirmed uses. A skill the Runtime has seen but never used is
-    // reported with a use of zero: it was observed, and this is how often.
-    // The failures are counted beside them for the same reason: a skill whose
-    // reads all failed was observed, and saying it was "never used" would be
-    // a claim about a use that did not happen rather than about the failure
-    // that did.
+    // Hook-observed skill reads (`recordSkillRead`) are the sole Runtime
+    // producer after the bridge-era exposure pipeline was removed. Exposure
+    // and read-error counts have no producer, so they stay `null` (Not
+    // observed) rather than being fabricated as zero alongside a use count.
     for (const skill of bucket.skills.values()) {
       const entry = bySkill.get(skill.skill) ?? {
-        exposure: 0,
+        exposure: null,
         use: 0,
-        error: 0
+        error: null
       };
       entry.use += skill.uses;
-      entry.error += skill.errors ?? 0;
       bySkill.set(skill.skill, entry);
     }
   }

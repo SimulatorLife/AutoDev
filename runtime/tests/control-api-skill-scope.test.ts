@@ -186,7 +186,10 @@ function harness(options: HarnessOptions = {}): Harness {
   reloadExecutionContract();
   getDefaultUsageTracker().resetUsageTelemetry();
 
-  const restoreEnvironment = (name: string, value: string | undefined): void => {
+  const restoreEnvironment = (
+    name: string,
+    value: string | undefined
+  ): void => {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   };
@@ -266,48 +269,38 @@ test("the read says where a skill is installed and which workspace it belongs to
   }
 });
 
-test("the exposure and use the Runtime observed are reported per skill", async () => {
+test("hook-observed skill reads report use counts without fabricating exposure or error zeros", async () => {
   const h = harness();
   try {
     const tracker = getDefaultUsageTracker();
-    const bucket = tracker.workspaceBucket("ws-skill-scope");
-    // The exposure is written the way the bridges write it: the per-skill
-    // map of the exposures they reported. The usage tracker's own per-skill
-    // entry is written only by a confirmed use, so it carries no exposure,
-    // and reading the exposure from it reported zero for every skill that
-    // had never been used.
-    bucket.bridgeObservations.skills.set("release-checklist", 3);
-    const skill = tracker.workspaceSkillBucket(bucket, "release-checklist");
-    skill.uses += 1;
+    tracker.recordSkillRead({
+      eventId:
+        "read:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      skill: "release-checklist",
+      workspace: "ws-skill-scope"
+    });
+    tracker.recordSkillRead({
+      eventId:
+        "read:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      skill: "release-checklist",
+      workspace: "ws-skill-scope"
+    });
 
     const response = await h.call("GET", "/control/skills");
     assert.equal(response.body?.telemetryObserved, true);
+    const observedRow = skillRow(response.body, "release-checklist");
+    assert.equal(observedRow?.observedUse, 2);
+    // Exposure and read-error counts have no producer after bridge removal,
+    // so they remain null (Not observed) instead of a fabricated zero.
+    assert.equal(observedRow?.observedExposure, null);
     assert.equal(
-      skillRow(response.body, "release-checklist")?.observedExposure,
-      3
+      (observedRow as { observedError?: number | null } | undefined)
+        ?.observedError,
+      null
     );
-    assert.equal(skillRow(response.body, "release-checklist")?.observedUse, 1);
-    // A skill the Runtime has never seen is not observed, which is not the
-    // same as being observed and never happening.
+    // A skill the Runtime has never seen is not observed.
     assert.equal(skillRow(response.body, "repo-only")?.observedExposure, null);
     assert.equal(skillRow(response.body, "repo-only")?.observedUse, null);
-  } finally {
-    h.restore();
-  }
-});
-
-test("a skill the Runtime exposed and never used reports a use of zero", async () => {
-  const h = harness();
-  try {
-    const tracker = getDefaultUsageTracker();
-    const bucket = tracker.workspaceBucket("ws-skill-scope");
-    bucket.bridgeObservations.skills.set("release-checklist", 2);
-
-    const response = await h.call("GET", "/control/skills");
-    const row = skillRow(response.body, "release-checklist");
-    assert.equal(row?.observedExposure, 2);
-    // The skill was observed, and this is how often it was used.
-    assert.equal(row?.observedUse, 0);
   } finally {
     h.restore();
   }

@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import {
+  configureCommandExecutionTelemetry,
   getFinishedSpans,
+  recordCommandCleanupOutcome,
+  recordCommandDenial,
+  recordCommandExecutionSpan,
   recordToolCallSpan,
   resetTelemetryForTest,
   setTestExporter,
+  setTestMetricReader,
   shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
+
+class CollectingMetricReader extends MetricReader {
+  protected async onForceFlush(): Promise<void> {}
+  protected async onShutdown(): Promise<void> {}
+}
 
 const exporter = new InMemorySpanExporter();
 
@@ -88,4 +99,114 @@ test("correlation never changes the call's outcome or adds its content", async (
   assert.ok(span);
   assert.equal(span.attributes["error.type"], "tool_error");
   assert.ok(!JSON.stringify(span.attributes).includes("private-arguments"));
+});
+
+test("MCP and Commands metrics record bounded counts, duration, active work, denials and cleanup without high-cardinality labels", async () => {
+  await shutdownTelemetryForTest();
+  const metricReader = new CollectingMetricReader();
+  setTestExporter(exporter);
+  setTestMetricReader(metricReader);
+  try {
+    await recordToolCallSpan(
+      "read_text_file",
+      async () => ({ status: "ok" }),
+      undefined,
+      {
+        server: "filesystem",
+        role: "explorer",
+        workspace: "owner/repository",
+        sessionId: "019a-session_1"
+      }
+    );
+    await recordToolCallSpan(
+      "write_file",
+      async () => ({ status: "error", errorType: "permission_denied" }),
+      undefined,
+      {
+        server: "filesystem",
+        role: "worker",
+        workspace: "/Users/someone/private-project",
+        sessionId: "019a-session_2"
+      }
+    );
+    const mcpCollected = await metricReader.collect();
+    const mcpMetrics = mcpCollected.resourceMetrics.scopeMetrics.flatMap(
+      (s) => s.metrics
+    );
+    const toolCalls = mcpMetrics.find(
+      (m) => m.descriptor.name === "autodev.mcp.tool_calls"
+    );
+    const toolDuration = mcpMetrics.find(
+      (m) => m.descriptor.name === "autodev.mcp.tool_call.duration"
+    );
+    assert.ok(toolCalls, "autodev.mcp.tool_calls recorded");
+    assert.ok(toolDuration, "autodev.mcp.tool_call.duration recorded");
+    assert.equal(toolCalls.dataPoints.length, 2);
+    for (const point of toolCalls.dataPoints) {
+      assert.equal(Object.hasOwn(point.attributes, "gen_ai.tool.name"), false);
+      assert.equal(
+        Object.hasOwn(point.attributes, "autodev.session.id"),
+        false
+      );
+      assert.doesNotMatch(JSON.stringify(point.attributes), /private-project/u);
+    }
+  } finally {
+    await shutdownTelemetryForTest();
+  }
+
+  const commandReader = new CollectingMetricReader();
+  configureCommandExecutionTelemetry("worker", "owner/repository");
+  setTestExporter(exporter);
+  setTestMetricReader(commandReader);
+  try {
+    await recordCommandExecutionSpan("test", "validation", async () => ({
+      commandId: "test",
+      status: "succeeded",
+      exitCode: 0,
+      durationMs: 25,
+      stdout: "private-stdout",
+      stderr: "",
+      outputTruncated: false
+    }));
+    recordCommandDenial("test", "validation", "workspace_busy");
+    recordCommandCleanupOutcome("test", "validation", "uncertain");
+
+    const collected = await commandReader.collect();
+    const commandMetrics = collected.resourceMetrics.scopeMetrics.flatMap(
+      (s) => s.metrics
+    );
+    const byName = new Map(commandMetrics.map((m) => [m.descriptor.name, m]));
+
+    const executions = byName.get("autodev.command.executions");
+    assert.ok(executions);
+    assert.equal(executions.dataPoints[0]?.value, 1);
+    assert.equal(
+      executions.dataPoints[0]?.attributes["autodev.command.outcome"],
+      "succeeded"
+    );
+
+    const active = byName.get("autodev.command.active");
+    assert.ok(active);
+    assert.equal(active.dataPoints[0]?.value, 0);
+
+    const denials = byName.get("autodev.command.denials");
+    assert.ok(denials);
+    assert.equal(denials.dataPoints[0]?.value, 1);
+    assert.equal(
+      denials.dataPoints[0]?.attributes["autodev.command.denial_reason"],
+      "workspace_busy"
+    );
+
+    const cleanups = byName.get("autodev.command.cleanups");
+    assert.ok(cleanups);
+    assert.equal(cleanups.dataPoints[0]?.value, 1);
+    assert.equal(
+      cleanups.dataPoints[0]?.attributes["autodev.command.cleanup_outcome"],
+      "uncertain"
+    );
+    assert.doesNotMatch(JSON.stringify(commandMetrics), /private-stdout/u);
+  } finally {
+    await shutdownTelemetryForTest();
+    setTestExporter(exporter);
+  }
 });

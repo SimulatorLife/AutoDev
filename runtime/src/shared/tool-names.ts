@@ -172,6 +172,37 @@ export function isDisabledNativeWebTool(toolName: string): boolean {
   return DISABLED_NATIVE_WEB_TOOLS.has(normalized);
 }
 
+const DISABLED_NATIVE_DELEGATION_TOOLS: ReadonlySet<string> = new Set([
+  "task",
+  "agent",
+  "subagent",
+  "invoke_subagent",
+  "define_subagent",
+  "manage_subagents",
+  "spawn_agent",
+  "send_input",
+  "wait_agent",
+  "close_agent",
+  "dispatch_agent",
+  "run_subagent",
+  "multi_agent_v1__spawn_agent",
+  "multi_agent_v1__send_input",
+  "multi_agent_v1__wait_agent",
+  "multi_agent_v1__close_agent"
+]);
+
+/**
+Whether `toolName` is a provider-native subagent or task delegation tool
+disabled in favor of exclusive XACPX MCP delegation (`mcp__xacpx__*`).
+*/
+export function isDisabledNativeDelegationTool(toolName: string): boolean {
+  const normalized = toolName
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[\s-]+/gu, "_");
+  return DISABLED_NATIVE_DELEGATION_TOOLS.has(normalized);
+}
+
 // ---------------------------------------------------------------------------
 // Naming convention enforcement.
 // ---------------------------------------------------------------------------

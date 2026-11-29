@@ -4774,10 +4774,11 @@ function handleCatalogResourceRead(
     // been seen, and the page has to say so rather than borrow this verdict.
     const isStale = mcpRuntimeState === "stale";
     sendJson(response, {
-      schema: "autodev-control-mcp-runtime-v2",
+      schema: "autodev-control-mcp-runtime-v3",
       source: "mcp-gateway",
       publishedAt: null,
       inFlight: null,
+      nativeTasks: null,
       observedServers: 1,
       health: {
         ready: isStale ? 0 : 1,

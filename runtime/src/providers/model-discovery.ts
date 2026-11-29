@@ -167,6 +167,7 @@ export function restoreProviderModelDiscoveryPersistence(
     return false;
   }
 
+  const configured = new Set(ROUTING_POLICY.providerIds());
   const providers = new Set<string>();
   for (const candidate of value.providers) {
     if (
@@ -215,6 +216,9 @@ export function restoreProviderModelDiscoveryPersistence(
       });
     }
     providers.add(candidate.provider);
+    // A provider that is no longer configured has no listing to refresh, so
+    // restoring its snapshot would persist it again on every write.
+    if (!configured.has(candidate.provider)) continue;
     persistedProviderModels.set(candidate.provider, {
       source: candidate.source,
       observedAt: candidate.observedAt,
@@ -860,13 +864,7 @@ export class ProviderModelDiscoveryService {
     this.retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
     this.onSnapshotChanged = options.onSnapshotChanged;
     this.onSignIn = options.onSignIn;
-    // A provider that is no longer configured has no listing to refresh, so
-    // its last snapshot would otherwise be persisted again on every write.
-    const configured = new Set(this.providerIds());
-    for (const provider of persistedProviderModels.keys()) {
-      if (!configured.has(provider)) persistedProviderModels.delete(provider);
-    }
-    for (const provider of configured) {
+    for (const provider of this.providerIds()) {
       const adapter = this.adapters[provider];
       if (!adapter) {
         persistedProviderModels.delete(provider);

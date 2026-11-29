@@ -33,8 +33,9 @@ The same canonical projection also enrolls the operator's standalone
 profile (`~/.minimax`, read by the MiniMax Code desktop app and the
 standalone `mcode` CLI) -- see {@link enrollMcodeOperatorProfile}. That
 profile belongs to the operator, so enrollment merges AutoDev's
-contribution into it instead of replacing it, and the two profiles must
-never overlap. Its MCP registrations (`mcp.json`) are not reconciled here.
+contribution (instructions, hooks, deny rules, and gateway-backed MCP
+servers for the root orchestrator role) into it instead of replacing it,
+and the two profiles must never overlap.
 */
 
 import {
@@ -64,7 +65,14 @@ import { runRulesyncGenerate } from "./runtime-files.ts";
 const PROFILE_INSTRUCTIONS_FILE = "AGENTS.md";
 const PROFILE_HOOKS_FILE = "hooks.json";
 const PROFILE_PERMISSION_FILE = "permission.json";
+const PROFILE_MCP_FILE = "mcp.json";
 const OBSOLETE_PROFILE_FILES = ["permissions.json", "mcp.json"] as const;
+const EXECUTION_CONTRACT_RELATIVE = path.join(
+  "config",
+  "execution-contract.json"
+);
+const RUN_SCOPED_MCP_SERVERS = new Set(["playtest"]);
+const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/u;
 
 const CLAUDE_SETTINGS_RELATIVE = path.join(".claude", "settings.json");
 
@@ -105,6 +113,15 @@ const MCODE_PATH_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   grep: ["read"]
 };
 
+export interface McodeGatewayMcpEntry {
+  readonly type: "stdio";
+  readonly enabled: true;
+  readonly configured: true;
+  readonly builtin: false;
+  readonly command: "bash";
+  readonly args: readonly ["-lc", string];
+}
+
 export interface McodeProfileArtifacts {
   readonly agentsMd: string;
   /**
@@ -115,6 +132,12 @@ export interface McodeProfileArtifacts {
   The canonical deny rules in MiniMax Code's native v2 shape.
   */
   readonly deny: readonly McodePermissionEntry[];
+  /**
+  Gateway-backed MCP entries for the standalone operator profile, derived from
+  the canonical orchestrator execution contract. Never written to the managed
+  ACP profile.
+  */
+  readonly mcpServers: Readonly<Record<string, McodeGatewayMcpEntry>>;
   readonly hooksJson: string;
   readonly permissionJson: string;
 }
@@ -327,6 +350,52 @@ function generateInto(
   });
 }
 
+function renderOperatorGatewayMcpServers(
+  repositoryRoot: string
+): Readonly<Record<string, McodeGatewayMcpEntry>> {
+  const contractPath = path.join(repositoryRoot, EXECUTION_CONTRACT_RELATIVE);
+  if (!existsSync(contractPath)) {
+    throw new Error(
+      `Missing canonical execution contract for MiniMax Code MCP enrollment: ${contractPath}`
+    );
+  }
+  const parsed = JSON.parse(readFileSync(contractPath, "utf8")) as unknown;
+  const roles = isRecord(parsed) ? parsed.roles : undefined;
+  const orchestrator = isRecord(roles) ? roles.orchestrator : undefined;
+  const declared =
+    isRecord(orchestrator) && Array.isArray(orchestrator.mcp)
+      ? orchestrator.mcp
+      : null;
+  if (declared === null) {
+    throw new Error(
+      `Canonical execution contract has no orchestrator MCP list: ${contractPath}`
+    );
+  }
+  const names = declared
+    .filter(
+      (entry): entry is string =>
+        typeof entry === "string" &&
+        MCP_SERVER_NAME_PATTERN.test(entry) &&
+        !RUN_SCOPED_MCP_SERVERS.has(entry)
+    )
+    .sort((left, right) => FILE_NAME_COLLATOR.compare(left, right));
+  const entries: Record<string, McodeGatewayMcpEntry> = {};
+  for (const name of names) {
+    entries[name] = {
+      type: "stdio",
+      enabled: true,
+      configured: true,
+      builtin: false,
+      command: "bash",
+      args: [
+        "-lc",
+        `exec "\${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" ${name}`
+      ]
+    };
+  }
+  return entries;
+}
+
 /**
 Render the MiniMax Code profile artifacts from the canonical `.rulesync/`
 sources through stock RuleSync targets.
@@ -372,10 +441,12 @@ export function renderMcodeProfileArtifacts(options: {
     const permissions = isRecord(settings) ? settings.permissions : undefined;
     const mcodeHooks = renderMcodeHooks(hooks);
     const deny = renderMcodeDenyEntries(permissions, home);
+    const mcpServers = renderOperatorGatewayMcpServers(repositoryRoot);
     return {
       agentsMd: readFileSync(agentsMdPath, "utf8"),
       hooks: mcodeHooks,
       deny,
+      mcpServers,
       hooksJson: `${JSON.stringify(
         { enabled: true, hooks: mcodeHooks },
         null,
@@ -632,6 +703,7 @@ interface OperatorEnrollmentRecord {
   readonly version: 1;
   readonly hooks: Readonly<Record<string, readonly string[]>>;
   readonly deny: readonly string[];
+  readonly mcpServers: Readonly<Record<string, string>>;
 }
 
 export interface McodeOperatorEnrollmentResult {
@@ -668,7 +740,12 @@ function readOptionalText(filePath: string): string | null {
 }
 
 function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
-  const empty: OperatorEnrollmentRecord = { version: 1, hooks: {}, deny: [] };
+  const empty: OperatorEnrollmentRecord = {
+    version: 1,
+    hooks: {},
+    deny: [],
+    mcpServers: {}
+  };
   const text = readOptionalText(recordPath);
   if (text === null) return empty;
   const parsed = JSON.parse(text) as unknown;
@@ -676,7 +753,8 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
     !isRecord(parsed) ||
     parsed.version !== 1 ||
     !isRecord(parsed.hooks) ||
-    !Array.isArray(parsed.deny)
+    !Array.isArray(parsed.deny) ||
+    (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))
   ) {
     throw new Error(
       `The MiniMax Code operator enrollment record is not in the expected shape: ${recordPath}`
@@ -688,10 +766,17 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
       hooks[event] = groups.filter((group) => typeof group === "string");
     }
   }
+  const mcpServers: Record<string, string> = {};
+  if (isRecord(parsed.mcpServers)) {
+    for (const [server, entry] of Object.entries(parsed.mcpServers)) {
+      if (typeof entry === "string") mcpServers[server] = entry;
+    }
+  }
   return {
     version: 1,
     hooks,
-    deny: parsed.deny.filter((entry) => typeof entry === "string")
+    deny: parsed.deny.filter((entry) => typeof entry === "string"),
+    mcpServers
   };
 }
 
@@ -782,6 +867,93 @@ function mergeOperatorPermissions(
   return { ...current, ...merged };
 }
 
+function isAutoDevGatewayMcpEntry(serverName: string, entry: unknown): boolean {
+  if (
+    !isRecord(entry) ||
+    entry.command !== "bash" ||
+    !Array.isArray(entry.args)
+  ) {
+    return false;
+  }
+  if (entry.args.length !== 2 || entry.args[0] !== "-lc") return false;
+  const script = entry.args[1];
+  if (typeof script !== "string") return false;
+  return (
+    script.includes("run-autodev-mcp.sh") &&
+    script.trim().endsWith(` ${serverName}`)
+  );
+}
+
+/**
+Merge AutoDev's canonical gateway MCP entries into the operator's `mcp.json`.
+
+Unrelated operator servers are preserved verbatim. Previously recorded AutoDev
+entries that are no longer canonical are retired only when they still match
+AutoDev's recorded entry. A canonical server name that the operator configured
+outside AutoDev's gateway wrapper is reported as a conflict and left untouched.
+*/
+function mergeOperatorMcpServers(
+  mcpPath: string,
+  current: Record<string, unknown>,
+  canonical: Readonly<Record<string, McodeGatewayMcpEntry>>,
+  record: OperatorEnrollmentRecord,
+  conflicts: string[]
+): {
+  readonly document: Record<string, unknown>;
+  readonly recorded: Readonly<Record<string, string>>;
+} | null {
+  if (current.mcpServers !== undefined && !isRecord(current.mcpServers)) {
+    conflicts.push(
+      `${mcpPath} has a non-object "mcpServers" field; canonical gateway MCPs were not enrolled`
+    );
+    return null;
+  }
+  const existing = isRecord(current.mcpServers) ? current.mcpServers : {};
+  const merged: Record<string, unknown> = {};
+  const recorded: Record<string, string> = {};
+
+  for (const [name, entry] of Object.entries(existing)) {
+    if (Object.hasOwn(canonical, name)) continue;
+    const previous = record.mcpServers[name];
+    if (previous !== undefined && stableJson(entry) === previous) {
+      // Retired AutoDev-managed server whose entry still matches our record.
+      continue;
+    }
+    merged[name] = entry;
+  }
+
+  for (const [name, canonicalEntry] of Object.entries(canonical)) {
+    const canonicalKey = stableJson(canonicalEntry);
+    if (!Object.hasOwn(existing, name)) {
+      merged[name] = canonicalEntry;
+      recorded[name] = canonicalKey;
+      continue;
+    }
+    const existingEntry = existing[name];
+    const existingKey = stableJson(existingEntry);
+    const previous = record.mcpServers[name];
+    if (
+      existingKey === canonicalKey ||
+      (previous !== undefined && existingKey === previous) ||
+      isAutoDevGatewayMcpEntry(name, existingEntry)
+    ) {
+      merged[name] = canonicalEntry;
+      recorded[name] = canonicalKey;
+      continue;
+    }
+    conflicts.push(
+      `${mcpPath} defines MCP server "${name}" outside AutoDev's shared gateway; remove or migrate it to enroll AutoDev's gateway entry`
+    );
+    merged[name] = existingEntry;
+    if (previous !== undefined) recorded[name] = previous;
+  }
+
+  return {
+    document: { ...current, mcpServers: merged },
+    recorded
+  };
+}
+
 function parseOperatorJson(
   filePath: string,
   conflicts: string[]
@@ -806,16 +978,18 @@ function formatJson(value: unknown): string {
 Enroll (or verify, with `check: true`) the operator's standalone MiniMax
 Code profile with the canonical RuleSync projection: the canonical rules
 in its global `AGENTS.md`, the canonical hooks (session bootstrap, command
-policy, skill-read telemetry, role sandbox) in its `hooks.json`, and the
-canonical deny rules in its `permission.json`. Skills need no write here:
-MiniMax Code reads the user-level `~/.agents/skills` AutoDev already
-materializes.
+policy, skill-read telemetry, role sandbox) in its `hooks.json`, the
+canonical deny rules in its `permission.json`, and gateway-backed MCP
+references for the root orchestrator role in its `mcp.json`. Skills need no
+write here: MiniMax Code reads the user-level `~/.agents/skills` AutoDev
+already materializes.
 
 Enrollment merges and never replaces. The operator's own instructions,
-hooks, allow/ask rules, model configuration, credentials, history and
-`mcp.json` are left as they are; an operator choice enrollment would have
-to override (user hooks explicitly disabled, a file that is not JSON, an
-unsupported permission schema) is reported as a conflict instead.
+hooks, allow/ask rules, unrelated MCP servers, model configuration,
+credentials and history are left as they are; an operator choice enrollment
+would have to override (user hooks explicitly disabled, a file that is not
+JSON, an unsupported permission schema, a conflicting non-gateway MCP server
+with a canonical AutoDev name) is reported as a conflict instead.
 
 An absent operator profile means MiniMax Code has never run as this user,
 so nothing is created.
@@ -871,6 +1045,7 @@ export function enrollMcodeOperatorProfile(options: {
   // former contribution can still be retired once the conflict is resolved.
   let recordedHooks = record.hooks;
   let recordedDeny = record.deny;
+  let recordedMcpServers = record.mcpServers;
 
   const instructionsPath = path.join(
     profileDirectory,
@@ -939,12 +1114,29 @@ export function enrollMcodeOperatorProfile(options: {
     }
   }
 
+  const mcpPath = path.join(profileDirectory, PROFILE_MCP_FILE);
+  const mcpDocument = parseOperatorJson(mcpPath, conflicts);
+  if (mcpDocument !== null) {
+    const mergedMcp = mergeOperatorMcpServers(
+      mcpPath,
+      mcpDocument,
+      artifacts.mcpServers,
+      record,
+      conflicts
+    );
+    if (mergedMcp !== null) {
+      files.push([mcpPath, formatJson(mergedMcp.document)]);
+      recordedMcpServers = mergedMcp.recorded;
+    }
+  }
+
   const isCheck = options.check === true;
   const written = writeProfileFiles(files, { check: isCheck });
   const nextRecord: OperatorEnrollmentRecord = {
     version: 1,
     hooks: recordedHooks,
-    deny: recordedDeny
+    deny: recordedDeny,
+    mcpServers: recordedMcpServers
   };
   const recordFiles = writeProfileFiles(
     [[options.enrollmentRecord, formatJson(nextRecord)]],

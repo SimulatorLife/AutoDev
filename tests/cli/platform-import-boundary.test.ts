@@ -90,6 +90,16 @@ test("the CLI and the Control API reach the platform through its entry", () => {
   );
 });
 
+test("Console Control API preflight stays decoupled from dev CLI and the platform barrel", () => {
+  // Launchd runs `verify-control-api.ts` before starting `next start`. Pulling
+  // `dev.ts` or the platform barrel into that preflight couples Console
+  // availability to every unrelated MCP, telemetry, and installer module.
+  const preflightEntry = source("runtime/src/cli/verify-control-api.ts");
+  assert.doesNotMatch(preflightEntry, /from\s+["']\.\/dev\.ts["']/u);
+  assert.doesNotMatch(preflightEntry, platformEntry);
+  assert.doesNotMatch(preflightEntry, deepPlatformImport);
+});
+
 // Core is transpiled into the Console's browser bundle, so a Node built-in
 // reached from Core fails `next build` with an unhandled `node:` scheme that
 // names the scheme but not the module that asked for it. That is how the

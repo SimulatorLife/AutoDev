@@ -443,10 +443,11 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
       }
       if (url === "http://control.test/control/mcp-runtime") {
         return Response.json({
-          schema: "autodev-control-mcp-runtime-v2",
+          schema: "autodev-control-mcp-runtime-v3",
           source: "runtime.telemetry",
           publishedAt: null,
           inFlight: null,
+          nativeTasks: null,
           observedServers: 1,
           health: { ready: 1, error: 0, stale: 0, configured: 0, observed: 0 },
           servers: [

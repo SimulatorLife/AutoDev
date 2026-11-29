@@ -13,24 +13,16 @@ module="${AUTODEV_CONSOLE_ENSURE_MODULE:-$codex_home/src/platform/console-ensure
 [[ -f "$module" ]] || module="$source_root/runtime/src/platform/console-ensure.ts"
 
 resolve_node() {
+  # LaunchAgents carry the installer's selected binary; direct starts use pnpm's Node shim.
   if [[ -n "${AUTODEV_NODE_BIN:-}" && -x "$AUTODEV_NODE_BIN" ]]; then
     printf '%s\n' "$AUTODEV_NODE_BIN"
     return 0
   fi
-  if command -v node >/dev/null 2>&1; then
-    command -v node
+  local pnpm_home="${PNPM_HOME:-$HOME/Library/pnpm}"
+  if [[ -x "$pnpm_home/bin/node" ]]; then
+    printf '%s\n' "$pnpm_home/bin/node"
     return 0
   fi
-  local candidate
-  for candidate in \
-    "$(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -1)" \
-    /opt/homebrew/bin/node \
-    /usr/local/bin/node; do
-    if [[ -n "$candidate" && -x "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
   return 1
 }
 

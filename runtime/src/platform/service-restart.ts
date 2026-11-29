@@ -459,24 +459,45 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
         );
         return "activated";
       }
-      const nextGenerationId = generationIdForRelease(workerEntry, status);
-      try {
-        const result = await activateIngressGeneration(
-          controlSocket,
-          token,
-          nextGenerationId,
-          workerEntry
+      let currentStatus = status;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const nextGenerationId = generationIdForRelease(
+          workerEntry,
+          currentStatus
         );
-        writeErrorLine(
-          `Activated Router generation ${result.activeGenerationId} via zero-downtime ingress (retiring: ${result.retiringGenerationId ?? "none"}).`
-        );
-        return "activated";
-      } catch (error) {
-        writeErrorLine(
-          `Router zero-downtime generation activation failed; keeping active generation ${status.activeGenerationId ?? "none"}: ${errorText(error)}`
-        );
-        return "failed";
+        try {
+          const result = await activateIngressGeneration(
+            controlSocket,
+            token,
+            nextGenerationId,
+            workerEntry
+          );
+          writeErrorLine(
+            `Activated Router generation ${result.activeGenerationId} via zero-downtime ingress (retiring: ${result.retiringGenerationId ?? "none"}).`
+          );
+          return "activated";
+        } catch (error) {
+          const reason = errorText(error);
+          if (
+            attempt === 0 &&
+            reason.includes("Worker listener announcement timed out")
+          ) {
+            writeErrorLine(
+              `Router generation ${nextGenerationId} announcement timed out during cold start; retrying once...`
+            );
+            const refreshed = await queryIngressStatus(controlSocket, token);
+            if (refreshed) {
+              currentStatus = refreshed;
+              continue;
+            }
+          }
+          writeErrorLine(
+            `Router zero-downtime generation activation failed; keeping active generation ${currentStatus.activeGenerationId ?? "none"}: ${reason}`
+          );
+          return "failed";
+        }
       }
+      return "failed";
     }
   };
 }
