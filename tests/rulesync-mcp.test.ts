@@ -154,7 +154,14 @@ test("source declares each launch definition consistently", () => {
   const shared = serverMap(document.mcpServers);
   assert.deepEqual(
     Object.keys(document).sort(),
-    ["$schema", "codexcli", "mcpServers"].sort()
+    [
+      "$schema",
+      "antigravity-cli",
+      "claudecode",
+      "codexcli",
+      "copilotcli",
+      "mcpServers"
+    ].sort()
   );
   assert.deepEqual(Object.keys(shared).sort(), [
     "cocoindex-code",
@@ -299,6 +306,21 @@ test("user-level files list exactly each target declaration and preserve non-MCP
   const claude = readJson(join(home, ".claude.json"));
   assert.equal(claude.numStartups, 3);
   assert.equal(Object.hasOwn(serverMap(claude.mcpServers), "stale"), false);
+});
+
+test("the run-scoped playtest server reaches no client's global registration", () => {
+  // It serves one Playtesting run from the context the Runtime hands its
+  // launcher, so a global registration could only fail to start. Codex
+  // declares it disabled and enables it for the run's own role.
+  assert.ok(serverMap(source().mcpServers).playtest);
+  for (const relativePath of Object.values(userLevelFiles)) {
+    assert.equal(
+      Object.hasOwn(readMcpFile(join(home, relativePath)), "playtest"),
+      false,
+      relativePath
+    );
+  }
+  assert.equal(declared("codexcli").playtest?.disabled, true);
 });
 
 test("Rulesync check catches edited and extra user-level servers", () => {

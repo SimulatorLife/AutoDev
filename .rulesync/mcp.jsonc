@@ -186,10 +186,23 @@
         ],
         "default_tools_approval_mode": "approve",
         "disabled": true,
-        "enabled_tools": [
-          "request_user_input"
-        ]
+        "enabled_tools": ["request_user_input"]
       }
+    }
+  },
+  "claudecode": {
+    "mcpServers": {
+      "playtest": null
+    }
+  },
+  "copilotcli": {
+    "mcpServers": {
+      "playtest": null
+    }
+  },
+  "antigravity-cli": {
+    "mcpServers": {
+      "playtest": null
     }
   }
 }
