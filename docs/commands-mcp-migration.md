@@ -1241,11 +1241,21 @@ still needs the deployed services.
   concurrent edits may make real workloads ineligible. Qualification must
   measure actual joins, not merely mock equivalent requests.
   Separate scheduling events and wait metrics are emitted through the
-  existing OTel owner; the live Console scheduling read and cross-provider
-  acceptance remain open. Regression sources cover coalescing, cancellation,
-  queueing, freshness and independent SDK clients; language-server checks
-  report zero errors in the changed files, but the deployed Commands
-  backend still refuses typecheck, test and lint with its existing lease.
+  existing OTel owner. Native task records and requested MCP progress
+  notifications distinguish waiting for admission, executing, and following
+  an equivalent in-flight execution without disclosing another subscriber's
+  identity or output. Staged gateway preflight constructs the same shared
+  scheduler as the serving gateway. The live Console scheduling read and
+  cross-provider acceptance remain open. Regression sources cover coalescing,
+  cancellation, queueing, freshness, independent SDK clients, and durable
+  task phase/terminal status. Language-server checks report zero errors in
+  the changed files. After the operator approved the proposed catalogue and
+  reinstalled, read-only Git status succeeded while an unrecorded recovery
+  guard still named a running command whose broker was gone; typecheck was
+  refused with infrastructure_error. No guard was released. Actual
+  XACPX tools were listed, but scoped delegation exited with code 2.
+  Supergateway 4.3.0's upstream documentation still excludes combined-server
+  Tasks; an upgrade alone is not a lifecycle fix.
   The lease CLI inspects both state roots. Reconcile live recovery state
   before reinstalling; never infer settlement from an empty listing or
   delete an uncertain guard. Retain the old deployment until the new

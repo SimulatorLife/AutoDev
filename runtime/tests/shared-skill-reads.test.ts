@@ -7,64 +7,16 @@ import { fileURLToPath } from "node:url";
 import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import { skillReadEventId } from "../src/hooks/skill-read-telemetry.ts";
 import {
-  extractSkillReadPath,
-  flattenCommandValue,
-  isPathLikeToken,
-  matchExecReadPaths,
-  matchSkillReadPath,
-  matchSkillReadTarget,
-  normaliseSkillReadPath,
-  resolveSkillRoots,
-  tokenizeShellWords
+  identifySkillRead,
+  resolveSkillRoots
 } from "../src/shared/skill-reads.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const CANONICAL_SKILL = path.join(
-  REPO_ROOT,
-  ".rulesync",
-  "skills",
-  "orchestration",
-  "SKILL.md"
-);
+const SKILL_ROOT = path.join(REPO_ROOT, ".rulesync", "skills");
+const CANONICAL_SKILL = path.join(SKILL_ROOT, "orchestration", "SKILL.md");
 const NON_SKILL = path.join(REPO_ROOT, "AGENTS.md");
-
-test("tokenizeShellWords parses shell arguments honouring quotes", () => {
-  assert.deepEqual(tokenizeShellWords('cat "/path with spaces/file.txt" -n'), [
-    "cat",
-    "/path with spaces/file.txt",
-    "-n"
-  ]);
-  assert.deepEqual(tokenizeShellWords("head -n 20 'single quoted' plain"), [
-    "head",
-    "-n",
-    "20",
-    "single quoted",
-    "plain"
-  ]);
-});
-
-test("normaliseSkillReadPath expands home directory and resolves paths", () => {
-  const home = homedir();
-  assert.equal(
-    normaliseSkillReadPath("~/skills/test/SKILL.md"),
-    path.join(home, "skills/test/SKILL.md")
-  );
-  assert.equal(
-    normaliseSkillReadPath('"~/skills/test/SKILL.md"'),
-    path.join(home, "skills/test/SKILL.md")
-  );
-  assert.equal(normaliseSkillReadPath(null), null);
-  assert.equal(normaliseSkillReadPath(""), null);
-  assert.equal(normaliseSkillReadPath("~another/skills/SKILL.md"), null);
-  assert.equal(
-    normaliseSkillReadPath(".rulesync/skills/example/SKILL.md", REPO_ROOT),
-    path.join(REPO_ROOT, ".rulesync", "skills", "example", "SKILL.md")
-  );
-  assert.equal(
-    normaliseSkillReadPath("/a/b/../c/SKILL.md"),
-    path.resolve("/a/c/SKILL.md")
-  );
-});
+const EXPECTED_SKILL = { skill: "orchestration", root: SKILL_ROOT };
+const roots = [SKILL_ROOT];
 
 test("native hook aliases preserve the observed tool name and only translate known tools", () => {
   const environment = { AUTODEV_PROVIDER: "mcode" };
@@ -116,177 +68,162 @@ test("skill read identities are bounded, retry-stable, and scoped to observed tu
   );
 });
 
-test("isPathLikeToken recognizes absolute and home-relative paths only", () => {
-  assert.equal(isPathLikeToken("/etc/hosts"), "/etc/hosts");
-  assert.equal(isPathLikeToken("~/test"), "~/test");
-  assert.equal(isPathLikeToken("-v"), null);
-  assert.equal(isPathLikeToken("relative/path"), null);
-  assert.equal(isPathLikeToken(123), null);
+test("resolveSkillRoots includes the repository's installed skill sources", () => {
+  assert.ok(resolveSkillRoots(REPO_ROOT).includes(SKILL_ROOT));
 });
 
-test("flattenCommandValue handles strings, arrays, and nested objects", () => {
-  assert.equal(flattenCommandValue("cat a.txt"), "cat a.txt");
-  assert.equal(
-    flattenCommandValue(["bash", "-lc", "cat a.txt"]),
-    "bash -lc cat a.txt"
-  );
-  assert.equal(flattenCommandValue({ command: "cat b.txt" }), "cat b.txt");
-  assert.equal(flattenCommandValue({ cmd: "cat c.txt" }), "cat c.txt");
-  assert.equal(
-    flattenCommandValue({ command: { cmd: "cat d.txt" } }),
-    "cat d.txt"
-  );
-});
-
-test("matchExecReadPaths finds paths for supported read commands", () => {
-  assert.deepEqual(matchExecReadPaths('cat "/var/log/syslog" && echo done'), [
-    "/var/log/syslog"
-  ]);
+test("identifySkillRead resolves quoted and relative file paths", () => {
+  const relative = path.relative(REPO_ROOT, CANONICAL_SKILL);
   assert.deepEqual(
-    matchExecReadPaths('sed -n "1,20p" ~/sample.txt | grep foo'),
-    ["~/sample.txt"]
-  );
-  // Plain sed without -n is not a read command
-  assert.deepEqual(matchExecReadPaths('sed "s/a/b/" ~/sample.txt'), []);
-});
-
-test("resolveSkillRoots returns verified existing skill roots", () => {
-  const roots = resolveSkillRoots(REPO_ROOT);
-  assert.ok(Array.isArray(roots));
-  assert.ok(roots.length > 0);
-  assert.ok(
-    roots.some((r) => r.includes(".rulesync") || r.includes(".agents"))
-  );
-});
-
-test("matchSkillReadTarget and matchSkillReadPath validate canonical SKILL.md", () => {
-  const target = matchSkillReadTarget(CANONICAL_SKILL);
-  assert.ok(target !== null);
-  assert.equal(target?.skill, "orchestration");
-  assert.ok(
-    target?.root.endsWith(".rulesync/skills") ||
-      target?.root.endsWith(String.raw`.rulesync\skills`)
-  );
-
-  assert.equal(matchSkillReadPath(CANONICAL_SKILL), "orchestration");
-  assert.equal(matchSkillReadPath(NON_SKILL), null);
-  assert.equal(matchSkillReadPath(null), null);
-
-  // Deeply nested SKILL.md is not a canonical root skill
-  const nested = path.join(
-    REPO_ROOT,
-    ".rulesync",
-    "skills",
-    "orchestration",
-    "references",
-    "SKILL.md"
-  );
-  assert.equal(matchSkillReadPath(nested), null);
-
-  // Curated skills live one level deeper under .rulesync/skills/.curated/<skill>/SKILL.md
-  const curatedSkill = path.join(
-    REPO_ROOT,
-    ".rulesync",
-    "skills",
-    ".curated",
-    "react-best-practices",
-    "SKILL.md"
-  );
-  assert.equal(matchSkillReadPath(curatedSkill), "react-best-practices");
-  assert.equal(
-    matchSkillReadPath(
-      path.join(REPO_ROOT, ".rulesync", "skills", ".curated", "SKILL.md")
+    identifySkillRead(
+      "read_file",
+      { path: `"${relative}"` },
+      {
+        cwd: REPO_ROOT,
+        roots
+      }
     ),
-    null
+    EXPECTED_SKILL
+  );
+  assert.deepEqual(
+    identifySkillRead(
+      "read_file",
+      { path: path.join(SKILL_ROOT, "staging") + "/../orchestration/SKILL.md" },
+      { roots }
+    ),
+    EXPECTED_SKILL
+  );
+
+  const homeRoot = path.join(homedir(), "skills");
+  assert.deepEqual(
+    identifySkillRead(
+      "read_file",
+      { path: "~/skills/example/SKILL.md" },
+      {
+        roots: [homeRoot]
+      }
+    ),
+    { skill: "example", root: homeRoot }
   );
   assert.equal(
-    matchSkillReadPath(
-      path.join(
-        REPO_ROOT,
-        ".rulesync",
-        "skills",
-        ".curated",
-        "react-best-practices",
-        "rules",
-        "SKILL.md"
-      )
+    identifySkillRead(
+      "read_file",
+      { path: "~another/skills/SKILL.md" },
+      {
+        roots: [homeRoot]
+      }
     ),
     null
   );
 });
 
-test("extractSkillReadPath extracts paths across read and exec tool variants", () => {
-  // Direct file read tools
-  assert.equal(
-    extractSkillReadPath("read_file", { file_path: CANONICAL_SKILL }),
-    CANONICAL_SKILL
+test("identifySkillRead recognizes only canonical and curated skill documents", () => {
+  assert.deepEqual(
+    identifySkillRead("read_file", { path: CANONICAL_SKILL }, { roots }),
+    EXPECTED_SKILL
   );
-  assert.equal(
-    extractSkillReadPath("view_file", { AbsolutePath: CANONICAL_SKILL }),
-    CANONICAL_SKILL
+  const curated = path.join(SKILL_ROOT, ".curated", "react-best-practices");
+  assert.deepEqual(
+    identifySkillRead(
+      "read_file",
+      { path: path.join(curated, "SKILL.md") },
+      {
+        roots
+      }
+    ),
+    { skill: "react-best-practices", root: SKILL_ROOT }
   );
-  assert.equal(
-    extractSkillReadPath("view", { file: CANONICAL_SKILL }),
-    CANONICAL_SKILL
-  );
-  assert.equal(
-    extractSkillReadPath("cat_file", { targetFile: CANONICAL_SKILL }),
-    CANONICAL_SKILL
-  );
-  assert.equal(
-    extractSkillReadPath("read", { files: [CANONICAL_SKILL] }),
-    CANONICAL_SKILL
-  );
-
-  // Exec tools with matching skill path
-  assert.equal(
-    extractSkillReadPath("bash", { command: "cat " + CANONICAL_SKILL }),
-    CANONICAL_SKILL
-  );
-  assert.equal(
-    extractSkillReadPath("exec_command", "head -n 50 " + CANONICAL_SKILL),
-    CANONICAL_SKILL
-  );
-  assert.equal(
-    extractSkillReadPath("run_command", {
-      command: { cmd: "cat " + CANONICAL_SKILL }
-    }),
-    CANONICAL_SKILL
-  );
-
-  // Non-read tool
-  assert.equal(
-    extractSkillReadPath("write_file", { file_path: CANONICAL_SKILL }),
-    null
-  );
-  assert.equal(
-    extractSkillReadPath("edit_file", { path: CANONICAL_SKILL }),
-    null
-  );
-});
-
-test("extractSkillReadPath reads a skill read through the filesystem MCP server under any of its names", () => {
-  for (const name of [
-    "mcp__filesystem__read_text_file",
-    "filesystem__read_text_file",
-    "filesystem-read_text_file",
-    "read_text_file"
-  ])
+  for (const candidate of [
+    null,
+    "",
+    NON_SKILL,
+    path.join(SKILL_ROOT, "orchestration", "references", "SKILL.md"),
+    path.join(SKILL_ROOT, ".curated", "SKILL.md"),
+    path.join(curated, "rules", "SKILL.md"),
+    path.join(`${SKILL_ROOT}-elsewhere`, "orchestration", "SKILL.md")
+  ]) {
     assert.equal(
-      extractSkillReadPath(name, { path: CANONICAL_SKILL }),
-      CANONICAL_SKILL,
-      name
+      identifySkillRead("read_file", { path: candidate }, { roots }),
+      null,
+      String(candidate)
     );
+  }
+});
+
+test("identifySkillRead recognizes native and MCP file reads", () => {
+  for (const [tool, input] of [
+    ["read_file", { file_path: CANONICAL_SKILL }],
+    ["view_file", { AbsolutePath: CANONICAL_SKILL }],
+    ["view", { file: CANONICAL_SKILL }],
+    ["cat_file", { targetFile: CANONICAL_SKILL }],
+    ["read", { files: [CANONICAL_SKILL] }],
+    ["mcp__filesystem__read_text_file", { path: CANONICAL_SKILL }],
+    ["filesystem__read_text_file", { path: CANONICAL_SKILL }],
+    ["filesystem-read_text_file", { path: CANONICAL_SKILL }],
+    ["read_text_file", { path: CANONICAL_SKILL }],
+    ["mcp__filesystem__read_multiple_files", { paths: ["", CANONICAL_SKILL] }]
+  ] as const) {
+    assert.deepEqual(
+      identifySkillRead(tool, input, { roots }),
+      EXPECTED_SKILL,
+      tool
+    );
+  }
+  for (const tool of [
+    "write_file",
+    "edit_file",
+    "mcp__filesystem__write_file"
+  ]) {
+    assert.equal(
+      identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }),
+      null
+    );
+  }
   assert.equal(
-    extractSkillReadPath("mcp__filesystem__read_multiple_files", {
-      paths: [CANONICAL_SKILL]
-    }),
-    CANONICAL_SKILL
-  );
-  assert.equal(
-    extractSkillReadPath("mcp__filesystem__write_file", {
-      path: CANONICAL_SKILL
-    }),
+    identifySkillRead(
+      "mcp__filesystem__read_multiple_files",
+      {
+        paths: [NON_SKILL, CANONICAL_SKILL]
+      },
+      { roots }
+    ),
     null
   );
+});
+
+test("identifySkillRead handles shell request shapes and picks the first matching skill", () => {
+  const secondSkill = path.join(SKILL_ROOT, "ccc", "SKILL.md");
+  for (const input of [
+    `cat "${NON_SKILL}" && head -n 50 "${CANONICAL_SKILL}" "${secondSkill}"`,
+    { command: { cmd: `cat '${CANONICAL_SKILL}'` } },
+    { cmd: ["head", "-n", "50", `"${CANONICAL_SKILL}"`] },
+    `sed -n "1,20p" "${CANONICAL_SKILL}" | grep foo`
+  ]) {
+    assert.deepEqual(
+      identifySkillRead("exec_command", input, { roots }),
+      EXPECTED_SKILL
+    );
+  }
+
+  const homeRoot = path.join(homedir(), "skills with spaces");
+  assert.deepEqual(
+    identifySkillRead(
+      "bash",
+      'sed -n "1,20p" "~/skills with spaces/example/SKILL.md"',
+      { roots: [homeRoot] }
+    ),
+    { skill: "example", root: homeRoot }
+  );
+
+  for (const command of [
+    `sed "s/a/b/" "${CANONICAL_SKILL}"`,
+    `cat "${NON_SKILL}" && echo "${CANONICAL_SKILL}"`,
+    `cat "${path.relative(REPO_ROOT, CANONICAL_SKILL)}"`
+  ]) {
+    assert.equal(
+      identifySkillRead("bash", command, { cwd: REPO_ROOT, roots }),
+      null,
+      command
+    );
+  }
 });

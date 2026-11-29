@@ -22,6 +22,7 @@ import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home"
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
   writeLine
@@ -88,7 +89,6 @@ import {
 } from "./macos/launchagent.ts";
 import { reconcileMcodeProfiles } from "./mcode-profile.ts";
 import {
-  resolveCommandOnPath,
   runRulesyncGenerate,
   runtimeFileMatches,
   runtimeLinkMatches,

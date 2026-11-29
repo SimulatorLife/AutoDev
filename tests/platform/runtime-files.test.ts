@@ -19,7 +19,6 @@ import {
   linkSkillSource,
   materializeRuntimeFile,
   readRepoInstallCache,
-  resolveCommandOnPath,
   runtimeFileMatches,
   runtimeLinkMatches,
   runtimeTarget,
@@ -224,29 +223,6 @@ test("materialization is a no-op when target file content and mode already match
     // Changing the mode must trigger a replacement
     materializeRuntimeFile(source, target, 0o755);
     assert.equal(lstatSync(target).mode & 0o777, 0o755);
-  }));
-
-test("resolveCommandOnPath locates executable binaries without spawning a shell", () =>
-  withTempDir((directory) => {
-    const binA = join(directory, "bin-a");
-    const binB = join(directory, "bin-b");
-    mkdirSync(binA);
-    mkdirSync(binB);
-
-    const nonExec = join(binA, "my-tool");
-    const realExec = join(binB, "my-tool");
-    writeFileSync(nonExec, "#!/bin/sh\n", { mode: 0o644 });
-    writeFileSync(realExec, "#!/bin/sh\n", { mode: 0o755 });
-
-    const environment = { PATH: `${binA}:${binB}` };
-    assert.equal(
-      resolveCommandOnPath("my-tool", environment),
-      realExec,
-      "non-executable shadows in earlier PATH entries must be skipped"
-    );
-    assert.equal(resolveCommandOnPath("missing-tool", environment), null);
-    assert.equal(resolveCommandOnPath(realExec, environment), realExec);
-    assert.equal(resolveCommandOnPath(nonExec, environment), null);
   }));
 
 test("repo install cache persists across reads and fingerprints detect file modifications", () =>

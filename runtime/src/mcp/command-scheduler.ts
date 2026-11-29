@@ -5,7 +5,10 @@ verified settlement. Never use caller-supplied equivalence keys.
 */
 import { pathsOverlap } from "@simulatorlife/autodev-data/files";
 
-import type { CommandResult } from "./commands-catalogue.ts";
+import type {
+  CommandInputObservationFailure,
+  CommandResult
+} from "./commands-catalogue.ts";
 import type { CommandWorkspaceLease } from "./commands-server.ts";
 
 export interface CommandEquivalence {
@@ -13,6 +16,8 @@ export interface CommandEquivalence {
   readonly key: string;
   /** Null means the complete relevant inputs could not be observed. */
   revision(signal: AbortSignal): Promise<string | null>;
+  /** Bounded reason from this submission's most recent observation. */
+  failure?(): CommandInputObservationFailure | undefined;
 }
 
 export type CommandSchedulingEvent =
@@ -335,6 +340,9 @@ export class CommandScheduler {
             controller.abort();
           }, remaining);
           execution.revision = await readRevision(request, controller.signal);
+          const initialFailure = execution.revision === null
+            ? request.equivalence?.failure?.()
+            : undefined;
           // Recheck the actual launching subscriber after asynchronous observation.
           request.authorize();
           if (controller.signal.aborted) {
@@ -350,12 +358,24 @@ export class CommandScheduler {
             });
             execution.accepting = false;
             if (request.equivalence) {
-              const after = controller.signal.aborted ? null :
-                await readRevision(request, controller.signal);
+              // A failed initial observation cannot be repaired by an end
+              // observation. Avoid a second expensive scan in that case.
+              const after = execution.revision === null || controller.signal.aborted
+                ? null
+                : await readRevision(request, controller.signal);
               const inputFreshness = execution.revision === null || after === null
                 ? "unverified"
                 : execution.revision === after ? "unchanged" : "changed";
-              result = { ...result, inputFreshness };
+              const inputObservationFailure = inputFreshness === "unverified"
+                ? initialFailure ?? (controller.signal.aborted
+                  ? "observation_cancelled"
+                  : request.equivalence.failure?.() ?? "observation_failed")
+                : undefined;
+              result = {
+                ...result,
+                inputFreshness,
+                ...(inputObservationFailure && { inputObservationFailure })
+              };
             }
             outcome = {
               cleanupVerified,

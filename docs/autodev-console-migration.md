@@ -64,6 +64,26 @@ Native combined Tasks routing, cross-provider live coalescing,
 input-coverage qualification, generation recovery and Console telemetry
 remain acceptance gates; do not claim completion from source or LSP alone.
 
+**Live retest after catalogue approval and reinstall (2026-11-28):**
+ChatGPT concurrently executed `git_status` and `git_diff_stat` with
+exit 0 (275 ms and 179 ms), and repeated Git inspection while a
+typecheck was refused by the mutation guard. Git status reports a
+nonfatal sandbox denial reading the workspace's `.codex/` directory;
+confinement was not weakened. The installed typecheck result now
+contains a structured infrastructure failure, with the recovery guard
+still held by a live holder or recorded command; the actual private
+record has not been observed. All 20 XACPX tools are discoverable, but
+both delegation and scoped task listing fail at backend startup with
+exit 2. Source now differentiates recovery-guard states and recognizes
+fixed, sanitized XACPX startup failure categories without exposing
+stderr. The new `gateway check-xacpx` CLI probes the real local
+scoped backend through normal operator admission, without launching a
+child or manufacturing a ChatGPT conversation identity. The new
+diagnostics and regression tests are source changes, not evidence of
+successful deployment. Reconcile the actual guard with `lease list`,
+qualify scoped local and external XACPX, and execute the test suite
+before claiming live command/coalescing acceptance.
+
 ## Console simplification: read-only RuleSync configuration — pending
 
 **Target change (2026-11-25):** [Read-only RuleSync configuration views](autodev-console-target-state.md#read-only-rulesync-configuration-views) supersede earlier Console authoring and apply requirements for Skills, Hooks, Prompts/Commands and Permissions. Keep those four resources, their list/detail routes, source/target provenance, role assignments, validation, observed state and useful read-only history/diff. The repository is the only change authority; the UI and Control API are inspection surfaces. Prior implementation evidence below describes the pre-cutover editors and mutation routes, not functionality to preserve. No UI/API implementation or deployment is claimed by this documentation change.

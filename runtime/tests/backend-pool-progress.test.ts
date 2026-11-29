@@ -6,7 +6,17 @@ import test from "node:test";
 
 import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 
-import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import {
+  commandRequestTimeout,
+  startChatgptBackendPool
+} from "../src/mcp/chatgpt-backend-pool.ts";
+
+test("command result calls allow the approved execution and cleanup deadline, without changing other MCP timeouts", () => {
+  assert.equal(commandRequestTimeout(60_000, undefined), 60_000);
+  assert.equal(commandRequestTimeout(60_000, 1_000), 60_000);
+  assert.equal(commandRequestTimeout(60_000, 900_000), 930_000);
+  assert.equal(commandRequestTimeout(15_000, 300_000), 330_000);
+});
 
 test(
   "pooled MCP progress is scoped to pending requests, not broadcast across sessions",

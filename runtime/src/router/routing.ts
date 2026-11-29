@@ -367,34 +367,34 @@ function validateRoutesBlock(
 }
 
 /**
-Every configured model must route to the provider it is listed under. A
-mistyped id otherwise loads fine and only fails at the provider, turn by
-turn, looking like an outage.
+Validate each configured model against its provider's route. Providers can
+serve the same model ID, so another provider's matcher cannot decide which
+configuration entries are valid.
 */
 function validateProviderModelRoutes(
   routesInput: unknown,
   providers: Record<string, ProviderModelsEntry>
 ): void {
-  const routes: [string, RegExp][] = isRecord(routesInput)
-    ? Object.entries(routesInput).map(([provider, route]) => [
-        provider,
-        new RegExp(String((route as Record<string, unknown>).pattern))
-      ])
-    : DEFAULT_ROUTES.map((route) => [route.provider, route.pattern]);
+  const routes = new Map<string, RegExp>(
+    isRecord(routesInput)
+      ? Object.entries(routesInput).map(([provider, route]) => [
+          provider,
+          new RegExp(String((route as Record<string, unknown>).pattern))
+        ])
+      : DEFAULT_ROUTES.map((route) => [route.provider, route.pattern])
+  );
   for (const [provider, { models }] of Object.entries(providers)) {
-    // A provider without any route is never selected; route checks own that.
-    if (routes.every(([routeProvider]) => routeProvider !== provider)) continue;
+    // A provider without a route cannot be selected.
+    const pattern = routes.get(provider);
+    if (!pattern) continue;
     for (const [tier, model] of Object.entries(models)) {
       if (!nonEmptyString(model))
         throw new Error(
           `Routing config provider ${provider} ${tier} model must be a non-empty string.`
         );
-      const owner = routes.find(([, pattern]) =>
-        pattern.test(model.trim())
-      )?.[0];
-      if (owner !== provider)
+      if (!pattern.test(model.trim()))
         throw new Error(
-          `Routing config provider ${provider} ${tier} model "${model}" ${owner ? `routes to ${owner}` : "matches no provider route"}; use a ${provider} model id.`
+          `Routing config provider ${provider} ${tier} model "${model}" does not match its provider route.`
         );
     }
   }

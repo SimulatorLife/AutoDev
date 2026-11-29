@@ -45,6 +45,7 @@ import {
 import {
   CHATGPT_MCP_POOL_PORT_ENV,
   CHATGPT_MCP_POOL_TOKEN_ENV,
+  classifyXacpxStartupFailure,
   startChatgptBackendPool
 } from "../src/mcp/chatgpt-backend-pool.ts";
 import {
@@ -80,10 +81,13 @@ import {
   resolveSupergateway,
   runMcpGatewayDaemon,
   serviceReady,
+  superviseChild,
   verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
-import { resolveCommandOnPath } from "../src/platform/runtime-files.ts";
-import { resolveCocoIndexBinary } from "../src/shared/executables.ts";
+import {
+  resolveCocoIndexBinary,
+  resolveCommandOnPath
+} from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
@@ -4320,3 +4324,46 @@ lines.on("line", (line) => {
     }
   }
 );
+
+test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
+  const secret = "fixture-private-material";
+  for (const [stderr, expected] of [
+    ["No live router worker generation is available for XACPX orchestration.", "Router has no live XACPX worker generation"],
+    ["xacpx daemon orchestration IPC is unavailable; run xacpx start", "Router XACPX orchestration IPC is unavailable"],
+    ["connect EPERM /private/socket", "Router XACPX IPC connection was denied"],
+    ['workspace "/private/workspace" is not configured', "XACPX coordinator workspace configuration was rejected"],
+    ["unrecognized startup error", "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"]
+  ] as const) {
+    assert.equal(classifyXacpxStartupFailure(stderr + "\n" + secret), expected);
+  }
+});
+
+test("gateway supervisor retains signal handlers through asynchronous cleanup", async () => {
+  const existing = new Set(process.listeners("SIGTERM"));
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore"
+  });
+  const supervised = superviseChild(child, "fixture", async () => {
+    entered.resolve();
+    await finish.promise;
+  });
+  try {
+    const added = process.listeners("SIGTERM").filter((listener) => !existing.has(listener));
+    assert.equal(added.length, 1);
+    const stop = added[0]!;
+    stop("SIGTERM");
+    await entered.promise;
+    assert.ok(process.listeners("SIGTERM").includes(stop));
+    stop("SIGTERM");
+    assert.ok(process.listeners("SIGTERM").includes(stop));
+    finish.resolve();
+    assert.equal(await supervised, 0);
+    assert.deepEqual(new Set(process.listeners("SIGTERM")), existing);
+  } finally {
+    finish.resolve();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await supervised;
+  }
+});

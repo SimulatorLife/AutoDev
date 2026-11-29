@@ -30,13 +30,21 @@ const policy = new RoutingPolicy(
   "config/model-routing.json"
 );
 
+// Runtime routing now selects the provider explicitly. Test the configured
+// pattern ownership, rather than reviving model-only first-match routing.
+function matchingRoute(model: string) {
+  const matches = policy.routes.filter((route) => route.pattern.test(model));
+  assert.ok(matches.length <= 1, `${model} must not match multiple routes`);
+  return matches[0] ?? null;
+}
+
 // Two providers serve Claude, so the model id alone has to name which one.
 // Without that, first-match routing sends `claude-opus-5-5-high` to the
 // Anthropic bridge on :4000, which has no such model, and the turn fails
 // against a provider that was never asked for.
 test("an effort-suffixed Claude id routes to antigravity-claude-gpt, not the Claude bridge", () => {
   for (const model of AGY_CLAUDE_IDS) {
-    const route = policy.routeForModel(model);
+    const route = matchingRoute(model);
     assert.equal(
       route?.provider,
       "antigravity-claude-gpt",
@@ -59,18 +67,18 @@ test("each agy model id routes to the Antigravity provider that meters it", () =
     ["claude-opus-5-5-high", "antigravity-claude-gpt"],
     ["gpt-oss-120b-medium", "antigravity-claude-gpt"]
   ] as const) {
-    assert.equal(policy.routeForModel(model)?.provider, provider, model);
+    assert.equal(matchingRoute(model)?.provider, provider, model);
     assert.equal(antigravityProvider(model), provider, model);
   }
   for (const model of ["gpt-6-luna", "gpt-5.6-terra", "claude-opus-5-5"])
     assert.equal(antigravityProvider(model), null, model);
-  assert.equal(policy.routeForModel("gpt-6-luna")?.provider, "codex");
+  assert.equal(matchingRoute("gpt-6-luna")?.provider, "codex");
 });
 
 test("Anthropic's own Claude ids keep routing to the Claude bridge", () => {
   for (const model of ["claude-opus-5-5", "sonnet", "opus", "haiku"]) {
     assert.equal(
-      policy.routeForModel(model)?.provider,
+      matchingRoute(model)?.provider,
       "claude",
       `${model} must keep routing to claude`
     );
@@ -80,7 +88,7 @@ test("Anthropic's own Claude ids keep routing to the Claude bridge", () => {
 // A model id the router would route nowhere must match no provider's lifecycle
 // gate either, or a stale request would still boot an unrelated bridge.
 test("a mistyped Claude id belongs to no provider at all", () => {
-  assert.equal(policy.routeForModel("claude-opus-5.5"), null);
+  assert.equal(matchingRoute("claude-opus-5.5"), null);
   assert.equal(
     isProviderRequestModel('{"model":"claude-opus-5.5"}', "antigravity"),
     false
@@ -151,7 +159,7 @@ test("the antigravity and claude lifecycle gates never both claim a model", () =
       agy === false || claude === false,
       `${model} must start at most one bridge`
     );
-    const routed = policy.routeForModel(model)?.provider ?? null;
+    const routed = matchingRoute(model)?.provider ?? null;
     if (agy)
       assert.equal(
         routed,

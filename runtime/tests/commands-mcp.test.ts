@@ -268,7 +268,10 @@ test("the catalogue is strict, and a parameter is only ever a whole argument", (
     { ...fixture, cwd: "/tmp" },
     { ...fixture, env: { SECRET: "value" } },
     { ...fixture, timeoutMs: 0 },
-    { ...fixture, concurrency: "unbounded" }
+    { ...fixture, concurrency: "unbounded" },
+    { ...fixture, executionClass: "workspace_mutation", coalescing: "verified_inputs" },
+    { ...fixture, executionClass: "dependency_install", coalescing: "verified_inputs" },
+    { ...fixture, executable: "git", coalescing: "verified_inputs" }
   ]) {
     assert.throws(() =>
       parseCommandCatalogue({ version: 1, commands: { fixture: definition } })

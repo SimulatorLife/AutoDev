@@ -641,9 +641,16 @@ export function createWorkspaceLease(
         return "Workspace lease recovery is already in progress or was interrupted; inspect it with autodev lease list.";
       if (assessment.settlement === "uncertain")
         return "Workspace command cleanup is uncertain; inspect the retained lease with autodev lease list.";
-      if (assessment.isHolderAlive || assessment.isCommandAlive)
-        return "Workspace already has an active command or a live lease holder.";
-      return "Workspace lease could not be acquired safely; inspect it with autodev lease list.";
+      const recoveryHint = "Inspect the guard with autodev lease list.";
+      if (assessment.isCommandAlive)
+        return assessment.isHolderAlive
+          ? `Workspace already has an active command (recorded command PID is live). ${recoveryHint}`
+          : `Workspace recovery guard names a running command whose broker is gone. ${recoveryHint} Do not release until cleanup is verified.`;
+      if (assessment.isHolderAlive)
+        return assessment.settlement === "settled"
+          ? `Workspace recovery guard records verified settlement but its holder is still live. ${recoveryHint}`
+          : `Workspace lease holder is live but no recorded command PID is live; settlement is ${assessment.settlement}. ${recoveryHint}`;
+      return `Workspace lease could not be acquired safely (settlement: ${assessment.settlement}). ${recoveryHint}`;
     },
     tryAcquire(): CommandWorkspaceLease | null {
       if (!sameDirectory(physicalRun, runIdentity)) return null;

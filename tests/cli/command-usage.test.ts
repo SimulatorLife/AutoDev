@@ -81,7 +81,8 @@ const STUBS = {
   install: { install: () => 0 },
   gateway: {
     checkTasks: () => Promise.resolve([]),
-    checkTools: () => Promise.resolve([])
+    checkTools: () => Promise.resolve([]),
+    checkXacpx: () => Promise.resolve([])
   },
   lease: {
     location: "/tmp/run",
@@ -105,7 +106,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["repo", "repo subcommand", "bootstrap"],
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
-    ["gateway", "gateway command", "check-tasks, or check-tools"]
+    ["gateway", "gateway command", "check-tasks, check-tools, or check-xacpx"]
   ] as const) {
     assert.throws(
       () => runMain([command], STUBS),
@@ -179,7 +180,7 @@ function acceptedList(command: string): string {
       return "list, or release";
     }
     case "gateway": {
-      return "check-tasks, or check-tools";
+      return "check-tasks, check-tools, or check-xacpx";
     }
     default: {
       throw new Error(`no accepted list for ${command}`);
@@ -345,6 +346,29 @@ test("gateway tool check reports incomplete and complete live inventories", asyn
       assert.equal(
         await runMain(["gateway", "check-tools"], {
           gateway: { ...STUBS.gateway, checkTools: () => Promise.resolve(roles) }
+        }),
+        status === "ok" ? 0 : 1
+      );
+      assert.deepEqual(JSON.parse(output.join("")), { ok: status === "ok", roles });
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+  }
+});
+
+test("gateway scoped XACPX check reports actual qualification rather than discovery", async () => {
+  for (const status of ["scoped-call-failed", "unexpected-task-list", "ok"] as const) {
+    const roles = [{ role: "orchestrator", status }];
+    const output: string[] = [];
+    const originalWrite = process.stdout.write;
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      output.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      assert.equal(
+        await runMain(["gateway", "check-xacpx"], {
+          gateway: { ...STUBS.gateway, checkXacpx: () => Promise.resolve(roles) }
         }),
         status === "ok" ? 0 : 1
       );

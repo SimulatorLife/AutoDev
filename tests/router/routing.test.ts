@@ -39,23 +39,66 @@ test("typed routing policy resolves aliases, concrete models, credentials, and c
     null
   );
   for (const model of minimaxModels) {
-    assert.equal(ROUTING_POLICY.routeForModel(model)?.provider, "minimax");
+    assert.equal(
+      ROUTING_POLICY.isModelAvailableForProvider("minimax", model),
+      true
+    );
   }
-  assert.equal(ROUTING_POLICY.routeForModel("unknown-model"), null);
-  const minimaxModel = minimaxModels.values().next().value as string;
+  assert.ok(
+    ROUTING_POLICY.providerIds().every(
+      (provider) =>
+        !ROUTING_POLICY.isModelAvailableForProvider(provider, "unknown-model")
+    )
+  );
+  assert.equal(ROUTING_POLICY.providerRoute("unknown-provider"), null);
+  const minimaxRoute = ROUTING_POLICY.providerRoute("minimax");
   assert.equal(
-    ROUTING_POLICY.routeCredentialAvailable(
-      ROUTING_POLICY.routeForModel(minimaxModel),
-      { MINIMAX_API_KEY: "key" }
-    ),
+    ROUTING_POLICY.routeCredentialAvailable(minimaxRoute, {
+      MINIMAX_API_KEY: "key"
+    }),
     true
   );
   assert.equal(
-    ROUTING_POLICY.routeCredentialAvailable(
-      ROUTING_POLICY.routeForModel(minimaxModel),
-      {}
-    ),
+    ROUTING_POLICY.routeCredentialAvailable(minimaxRoute, {}),
     false
+  );
+});
+
+test("providers can configure the same model ID and retain independent routes and enablement", () => {
+  const config = structuredClone(ROUTING_POLICY.config);
+  const sharedModel = "shared-fixture-model";
+  const providers = ["codex", "claude"] as const;
+  for (const provider of providers) {
+    const route = config.routes?.[provider];
+    const providerConfig = config.providers[provider];
+    assert.ok(route && providerConfig);
+    route.pattern = `(?:${route.pattern})|^${sharedModel}$`;
+    providerConfig.models.default = sharedModel;
+  }
+  config.providerGroups.default = [["codex"], ["claude"]];
+
+  const policy = new RoutingPolicy(
+    validateRoutingConfig(config),
+    "model-routing.json",
+    {}
+  );
+  assert.deepEqual(
+    policy.tierCandidates("default").map(({ provider, model, baseUrl }) => ({
+      provider,
+      model,
+      baseUrl
+    })),
+    providers.map((provider) => ({
+      provider,
+      model: sharedModel,
+      baseUrl: config.routes?.[provider]?.baseUrl
+    }))
+  );
+
+  policy.setModelEnabled("codex", sharedModel, false);
+  assert.deepEqual(
+    policy.tierCandidates("default").map(({ provider }) => provider),
+    ["claude"]
   );
 });
 
@@ -179,7 +222,7 @@ test("typed routing validation narrows providers, routes, and orchestrator block
         }
       }),
     new RegExp(
-      `provider claude default model "${MINIMAX_TEST_MODEL}" routes to minimax`
+      `provider claude default model "${MINIMAX_TEST_MODEL}" does not match its provider route`
     )
   );
 
@@ -605,12 +648,20 @@ test("an agent-role model applies to that role only and clears back to the tier'
   assert.equal(claudeModel("worker"), CLAUDE_DEFAULT_TEST_MODEL);
   // An agent-role model wins over the Subagent model, which wins over the
   // tier's configured model.
+  const assignedModel = "claude-assigned-test-model";
+  policy.setDiscoveredProviderModels("claude", [
+    {
+      id: assignedModel,
+      displayName: null,
+      routeability: { status: "supported" }
+    }
+  ]);
   policy.setProviderAssignment("claude", "subagent", {
     priority: 1,
-    model: "claude-assigned-test-model"
+    model: assignedModel
   });
   assert.equal(claudeModel("explorer"), CLAUDE_SMART_TEST_MODEL);
-  assert.equal(claudeModel("worker"), "claude-assigned-test-model");
+  assert.equal(claudeModel("worker"), assignedModel);
 
   // It persists and restores with the rest of the runtime state...
   const restored = assignmentTestPolicy();
@@ -620,7 +671,7 @@ test("an agent-role model applies to that role only and clears back to the tier'
   });
   // ...and clearing returns the role to the Subagent model.
   policy.setAgentModel("claude", "explorer", null);
-  assert.equal(claudeModel("explorer"), "claude-assigned-test-model");
+  assert.equal(claudeModel("explorer"), assignedModel);
   assert.deepEqual(policy.runtimeState().agentModels, {});
 
   // Unknown roles and providers are not recorded.
@@ -660,9 +711,11 @@ test("an unlisted provider enters a tier only when the operator assigns it a pri
     policy.effectiveProviderGroups(tier, "subagent").flat();
   // opencli-gemini is configured but in no group: opt-in.
   assert.equal(providers("default").includes("opencli-gemini"), false);
+  const configuredModel = policy.configuredModel("opencli-gemini", "default");
+  assert.ok(configuredModel);
   policy.setProviderAssignment("opencli-gemini", "subagent", {
     priority: 2,
-    model: "opencli-gemini-3.1-pro"
+    model: configuredModel
   });
   assert.deepEqual(policy.effectiveProviderGroups("default", "subagent"), [
     ["claude"],
@@ -671,7 +724,7 @@ test("an unlisted provider enters a tier only when the operator assigns it a pri
   const candidate = policy
     .roleCandidates("default", seeded(1))
     .find(({ provider }) => provider === "opencli-gemini");
-  assert.equal(candidate?.model, "opencli-gemini-3.1-pro");
+  assert.equal(candidate?.model, configuredModel);
   // The `subagent` assignment governs every tier a subagent runs in.
   assert.equal(providers("smart").includes("opencli-gemini"), true);
   assert.equal(providers("browser-tester").includes("opencli-gemini"), true);
@@ -820,7 +873,10 @@ test("a model the provider rejected as unknown stops being an operator choice", 
   const configured =
     ROUTING_POLICY.config.providers.claude?.models.orchestrator;
   assert.ok(configured, "claude has a configured orchestrator model");
-  const stale = "claude-4-argon-complex-tasks";
+  const stale = "claude-retired-test-model";
+  policy.setDiscoveredProviderModels("claude", [
+    { id: stale, displayName: null, routeability: { status: "supported" } }
+  ]);
   policy.setProviderAssignment("claude", "orchestrator", {
     priority: 1,
     model: stale,
@@ -872,9 +928,11 @@ test("minimax orchestrator candidates default to high reasoningEffort instead of
     ROUTING_POLICY.configFile,
     process.env
   );
+  const model = policy.configuredModel("minimax", "orchestrator");
+  assert.ok(model);
   policy.setProviderAssignment("minimax", "orchestrator", {
     priority: 2,
-    model: "MiniMax-M3.1-Flash"
+    model
   });
   const candidates = policy.orchestratorCandidates(seeded(1), "minimax");
   const minimax = candidates.find(

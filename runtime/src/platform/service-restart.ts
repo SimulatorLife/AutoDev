@@ -18,6 +18,7 @@ import {
 } from "@simulatorlife/autodev-runtime/router/ingress-client";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
@@ -31,7 +32,6 @@ import {
   readIngressControlSecret
 } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
-import { resolveCommandOnPath } from "./runtime-files.ts";
 import { sleep } from "./sleep.ts";
 import { ensureUsageStack } from "./usage-stack.ts";
 

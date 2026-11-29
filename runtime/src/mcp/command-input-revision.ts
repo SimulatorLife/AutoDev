@@ -8,7 +8,11 @@ import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 
 import type { CommandEquivalence } from "./command-scheduler.ts";
-import type { CommandDefinition } from "./commands-catalogue.ts";
+import {
+  commandInputObservationFailureSchema,
+  type CommandDefinition,
+  type CommandInputObservationFailure
+} from "./commands-catalogue.ts";
 import {
   type ApprovedCommandScope,
   prepareCommand,
@@ -46,8 +50,10 @@ const identity = (stat) => [
 ].map(String).join(":");
 const within = (root, file) => file === root || file.startsWith(root + path.sep);
 const inaccessible = (error) => error?.code === "EACCES" || error?.code === "EPERM";
+class ObservationFailure extends Error {}
+const fail = (reason) => { throw new ObservationFailure(reason); };
 function visit(file, root) {
-  if (observed.length >= maxEntries) throw new Error("input limit");
+  if (observed.length >= maxEntries) fail("entry_limit");
   const initial = lstatSync(file, { bigint: true });
   const signature = identity(initial);
   observed.push([file, signature]);
@@ -57,12 +63,12 @@ function visit(file, root) {
     // Every readable link target must itself be covered by a scanned root.
     // A dangling link or an outside link is not a valid revision proof.
     if (!roots.some((candidate) => within(candidate, realpathSync(file))))
-      throw new Error("uncovered link");
+      fail("uncovered_link");
     hash.update(JSON.stringify(["link", target]));
     return;
   }
   if (initial.isDirectory()) {
-    if (!within(root, realpathSync(file))) throw new Error("redirected directory");
+    if (!within(root, realpathSync(file))) fail("input_changed");
     let names;
     try {
       names = readdirSync(file).sort();
@@ -76,7 +82,7 @@ function visit(file, root) {
     for (const name of names) visit(path.join(file, name), root);
     return;
   }
-  if (!initial.isFile()) throw new Error("unsupported input");
+  if (!initial.isFile()) fail("unsupported_input");
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -88,35 +94,36 @@ function visit(file, root) {
   try {
     const before = fstatSync(fd, { bigint: true });
     if (identity(before) !== signature || !before.isFile())
-      throw new Error("input changed");
-    if (before.size > BigInt(maxBytes - bytes)) throw new Error("input byte limit");
+      fail("input_changed");
+    if (before.size > BigInt(maxBytes - bytes)) fail("byte_limit");
     let count;
     let length = 0;
     do {
       count = readSync(fd, buffer, 0, buffer.length, null);
       bytes += count;
       length += count;
-      if (bytes > maxBytes) throw new Error("input byte limit");
+      if (bytes > maxBytes) fail("byte_limit");
       hash.update(buffer.subarray(0, count));
     } while (count !== 0);
     if (BigInt(length) !== before.size ||
         identity(fstatSync(fd, { bigint: true })) !== signature)
-      throw new Error("input changed");
+      fail("input_changed");
   } finally {
     closeSync(fd);
   }
 }
 try {
   for (const root of roots) {
-    if (realpathSync(root) !== root) throw new Error("redirected root");
+    if (realpathSync(root) !== root) fail("input_changed");
     visit(root, root);
   }
   for (const [file, signature] of observed)
     if (identity(lstatSync(file, { bigint: true })) !== signature)
-      throw new Error("input changed");
+      fail("input_changed");
   process.stdout.write(hash.digest("hex"));
-} catch {
+} catch (error) {
   // Never print a path, content, credential or filesystem exception.
+  process.stderr.write(error instanceof ObservationFailure ? error.message : "observation_error");
   process.exitCode = 1;
 }
 `;
@@ -131,7 +138,8 @@ export function commandInputEquivalence(
   if (definition.coalescing !== "verified_inputs") return undefined;
   const unavailable: CommandEquivalence = {
     key: "unavailable",
-    revision: async () => null
+    revision: async () => null,
+    failure: () => "execution_identity_unavailable"
   };
   const identity = (file: string): readonly string[] => {
     const physical = realpathSync(file);
@@ -188,11 +196,20 @@ export function commandInputEquivalence(
     executionClass: "validation",
     concurrency: "read_only"
   };
+  let lastFailure: CommandInputObservationFailure | undefined;
+  const unavailableRevision = (reason: CommandInputObservationFailure): null => {
+    lastFailure = reason;
+    return null;
+  };
   return {
     key,
+    failure: () => lastFailure,
     async revision(signal) {
+      lastFailure = undefined;
       try {
-        if (signal.aborted || effectiveKey() !== key) return null;
+        if (signal.aborted) return unavailableRevision("observation_cancelled");
+        if (effectiveKey() !== key)
+          return unavailableRevision("execution_identity_changed");
         const result = await runApprovedCommand(
           "input_revision",
           probeDefinition,
@@ -200,14 +217,20 @@ export function commandInputEquivalence(
           probeScope,
           signal
         );
-        return result.status === "succeeded" &&
-          !signal.aborted &&
-          effectiveKey() === key &&
-          /^[a-f0-9]{64}$/u.test(result.stdout)
-          ? result.stdout
-          : null;
+        if (signal.aborted || result.status === "cancelled")
+          return unavailableRevision("observation_cancelled");
+        if (result.status === "timed_out")
+          return unavailableRevision("observation_timeout");
+        if (effectiveKey() !== key)
+          return unavailableRevision("execution_identity_changed");
+        if (result.status === "succeeded" && /^[a-f0-9]{64}$/u.test(result.stdout))
+          return result.stdout;
+        // This code is fixed by the Runtime, but do not trust arbitrary stderr
+        // from the OS, toolchain or process infrastructure as a diagnostic.
+        const reason = commandInputObservationFailureSchema.safeParse(result.stderr);
+        return unavailableRevision(reason.success ? reason.data : "observation_failed");
       } catch {
-        return null;
+        return unavailableRevision("observation_error");
       }
     }
   };

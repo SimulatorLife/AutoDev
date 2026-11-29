@@ -24,6 +24,7 @@ import { z } from "zod";
 
 import { parseCliVersion } from "../providers/cli-versions.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
+import { resolveCommandOnPath } from "../shared/executables.ts";
 import {
   deleteKeychainSecret,
   readKeychainSecret,
@@ -62,7 +63,6 @@ import {
   waitForMcpGateway,
   withInstallLock
 } from "./mcp-gateway-service.ts";
-import { resolveCommandOnPath } from "./runtime-files.ts";
 import { sleep } from "./sleep.ts";
 
 const label = "com.codex.autodev-chatgpt-tunnel";

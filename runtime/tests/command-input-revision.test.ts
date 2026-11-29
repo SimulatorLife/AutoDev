@@ -43,12 +43,16 @@ test("uncovered symlink targets and exceeded observation bounds cannot yield a p
   const { root, workspace, dispose } = fixture();
   try {
     writeFileSync(path.join(workspace, "source.ts"), "abc");
-    assert.throws(() => revision([workspace], 1));
-    assert.throws(() => revision([workspace], 1000, 2));
+    const reports = (reason: string) => (error: unknown): boolean => {
+      const stderr = (error as { stderr?: string }).stderr;
+      return stderr === reason;
+    };
+    assert.throws(() => revision([workspace], 1), reports("entry_limit"));
+    assert.throws(() => revision([workspace], 1000, 2), reports("byte_limit"));
     const external = path.join(root, "outside.txt");
     writeFileSync(external, "not covered");
     symlinkSync(external, path.join(workspace, "link"));
-    assert.throws(() => revision([workspace]));
+    assert.throws(() => revision([workspace]), reports("uncovered_link"));
   } finally {
     dispose();
   }

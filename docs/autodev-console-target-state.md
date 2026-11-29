@@ -984,6 +984,8 @@ The page header names the surface and states its purpose — _Configure which pr
 
 Each model row and enablement control identifies a provider and its exact model ID. Runtime persists the toggle for that pair and records its reconciliation history at the same provider-qualified resource. The Console submits `PATCH /control/models/{provider}/{model}` through its server-side form route. Two providers that report the same ID have independent enablement, discovery freshness, and audit history.
 
+Routing configuration validates each model ID against the route of the provider that declares it. Route patterns may overlap, and providers can configure the same exact ID independently when each provider's own route accepts it.
+
 **Dropdown styling is neutral, with one deliberate exception.** Role identity is carried by a distinct, consistent **white-outline icon** and label for each role. The single exception is the `Disabled` priority itself, which is highlighted so that "this role will not be used" is visible at a glance rather than having to be read. P1, P2 and P3 share one neutral style.
 
 **Agent Limits are provider-wide**, not per-role, and carry a provider-level **Disabled control beside the Unlimited control**. That control globally disables use of the provider regardless of individual role settings, **while preserving its configured priorities, models and limits** so re-enabling later restores the same configuration rather than requiring it to be re-entered.

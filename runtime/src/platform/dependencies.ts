@@ -10,14 +10,13 @@ import path from "node:path";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
   resolveCocoIndexBinary,
-  resolveCodeGraphContextBinary
+  resolveCodeGraphContextBinary,
+  resolveCommandOnPath
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
-
-import { resolveCommandOnPath } from "./runtime-files.ts";
 
 export interface DependencyOptions {
   readonly cocoindexPackage: string;

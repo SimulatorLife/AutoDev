@@ -11,7 +11,7 @@ import {
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -22,6 +22,7 @@ import {
   findMcodeBinary,
   findPnpmGlobalBinary,
   resolveCodexBinary,
+  resolveCommandOnPath,
   resolveCopilotBinary
 } from "@simulatorlife/autodev-runtime/shared/executables";
 
@@ -77,14 +78,16 @@ function runtimeFixture(): {
   const moduleDir = join(root, "runtime", "src", "shared");
   mkdirSync(moduleDir, { recursive: true });
   const modulePath = join(moduleDir, "executables.ts");
-  copyFileSync(
-    new URL("../../runtime/src/shared/executables.ts", import.meta.url),
-    modulePath
-  );
-  copyFileSync(
-    new URL("../../runtime/src/shared/bundled-plugins.ts", import.meta.url),
-    join(moduleDir, "bundled-plugins.ts")
-  );
+  for (const file of [
+    "bundled-plugins.ts",
+    "executable-path.ts",
+    "executables.ts"
+  ]) {
+    copyFileSync(
+      new URL(`../../runtime/src/shared/${file}`, import.meta.url),
+      join(moduleDir, file)
+    );
+  }
   const scope = join(root, "runtime", "node_modules", "@jackwener");
   return {
     root,
@@ -117,6 +120,32 @@ function runtimeFixture(): {
     cleanup: () => rmSync(root, { recursive: true, force: true })
   };
 }
+
+test("resolveCommandOnPath locates executable binaries without spawning a shell", (context) => {
+  const fixture = homeFixture();
+  context.after(fixture.cleanup);
+  const binA = join(fixture.home, "bin-a");
+  const binB = join(fixture.home, "bin-b");
+  const directoryShadow = join(fixture.home, "directory-shadow");
+  const executableDirectory = join(directoryShadow, "my-tool");
+  const nonExecutable = join(binA, "my-tool");
+  const executable = installExecutable(join(binB, "my-tool"));
+  mkdirSync(binA);
+  mkdirSync(executableDirectory, { recursive: true, mode: 0o755 });
+  writeFileSync(nonExecutable, "#!/bin/sh\n", { mode: 0o644 });
+
+  const environment = { PATH: [directoryShadow, binA, binB].join(delimiter) };
+  assert.equal(
+    resolveCommandOnPath("my-tool", environment),
+    executable,
+    "directories and non-executable files in earlier PATH entries are skipped"
+  );
+  assert.equal(resolveCommandOnPath("my-tool", environment.PATH), executable);
+  assert.equal(resolveCommandOnPath("missing-tool", environment), null);
+  assert.equal(resolveCommandOnPath(executable, {}), executable);
+  assert.equal(resolveCommandOnPath(nonExecutable, environment), null);
+  assert.equal(resolveCommandOnPath(executableDirectory, environment), null);
+});
 
 test("opencli is resolved through the package symlink as it is now, not as it was first resolved", async (t) => {
   const fixture = runtimeFixture();

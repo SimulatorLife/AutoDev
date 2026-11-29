@@ -80,11 +80,14 @@ const commandDefinitionSchema = z
         message: "Only validation commands may use read-only confinement"
       });
     }
-    if (definition.coalescing && (definition.executionClass === "dependency_install" || definition.executable === "git")) {
+    if (
+      definition.coalescing &&
+      (definition.executionClass !== "validation" || definition.executable === "git")
+    ) {
       context.addIssue({
         code: "custom",
         path: ["coalescing"],
-        message: "Network-dependent or Git commands cannot share executions"
+        message: "Only explicitly qualified non-Git validation commands can share executions"
       });
     }
     for (const [name, parameter] of Object.entries(definition.parameters)) {
@@ -288,6 +291,24 @@ export function commandInputSchema(definition: CommandDefinition) {
   return z.strictObject(shape);
 }
 
+/** Public bounded observation failures, never a filesystem path or raw error. */
+export const commandInputObservationFailureSchema = z.enum([
+  "execution_identity_unavailable",
+  "execution_identity_changed",
+  "entry_limit",
+  "byte_limit",
+  "uncovered_link",
+  "unsupported_input",
+  "input_changed",
+  "observation_error",
+  "observation_timeout",
+  "observation_cancelled",
+  "observation_failed"
+]);
+export type CommandInputObservationFailure = z.infer<
+  typeof commandInputObservationFailureSchema
+>;
+
 export const commandResultSchema = z.strictObject({
   commandId: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
   status: z.enum([
@@ -307,6 +328,7 @@ export const commandResultSchema = z.strictObject({
   stderr: z.string(),
   outputTruncated: z.boolean(),
   /** Process status is independent of whether its input revision stayed stable. */
-  inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional()
+  inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
+  inputObservationFailure: commandInputObservationFailureSchema.optional()
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;

@@ -221,6 +221,8 @@ test("a lease whose holder is still running is never taken over, even when its c
       command: exitedProcessId()
     });
     assert.equal(lease.tryAcquire(), null);
+    assert.match(lease.describeBlock(), /holder is live but no recorded command PID is live/u);
+    assert.match(lease.describeBlock(), /settlement is unrecorded/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -241,6 +243,8 @@ test("a lease whose command is still running is never taken over", () => {
     const forced = releaseCommandLease(root, WORKSPACE_KEY, { force: true });
     assert.equal(forced.released, false);
     assert.match(forced.reason, /running command/u);
+    assert.match(lease.describeBlock(), /running command whose broker is gone/u);
+    assert.match(lease.describeBlock(), /Do not release until cleanup is verified/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

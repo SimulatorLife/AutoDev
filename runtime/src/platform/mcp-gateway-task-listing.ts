@@ -8,6 +8,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { isRecord } from "@simulatorlife/autodev-core";
 
 import {
   qualifiedToolNames,
@@ -17,6 +18,8 @@ import {
   closeToolDiscoverySession,
   probeLiveToolListing
 } from "../mcp/tool-discovery.ts";
+import { resolveGatewayClient } from "../mcp/gateway-client.ts";
+import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
@@ -240,4 +243,75 @@ export async function checkGatewayTools(
       listing.status === "ok" ? undefined : listing.status
     );
   }));
+}
+
+export interface GatewayXacpxReport {
+  readonly role: string;
+  readonly status:
+    | "ok"
+    | "admission-failed"
+    | "initialize-failed"
+    | "scoped-call-failed"
+    | "unexpected-task-list";
+}
+
+/**
+Qualify the real XACPX backend through a fresh, normally admitted local
+operator session, rather than the discovery-only coordinator. The
+read-only task listing must be empty. Never forge a ChatGPT conversation,
+launch children, return task data or surface arbitrary upstream errors.
+*/
+export async function checkGatewayXacpx(
+  codexHome: string,
+  home: string
+): Promise<GatewayXacpxReport[]> {
+  const { state } = readInstalledGateway(codexHome);
+  const role = "orchestrator";
+  let connection: ReturnType<typeof resolveGatewayClient>;
+  try {
+    connection = resolveGatewayClient({
+      server: MCP_SERVER_XACPX,
+      cwd: state.workspace,
+      env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
+    });
+  } catch {
+    return [{ role, status: "admission-failed" }];
+  }
+  const client = new Client({
+    name: "autodev-xacpx-scoped-check",
+    version: "1.0.0"
+  });
+  const transport = new StreamableHTTPClientTransport(connection.url, {
+    requestInit: { headers: { Authorization: `Bearer ${connection.key}` } }
+  });
+  try {
+    try {
+      await client.connect(transport, { timeout: 20_000 });
+    } catch {
+      return [{ role, status: "initialize-failed" }];
+    }
+    try {
+      const result = await client.callTool(
+        {
+          name: "task_list",
+          arguments: {},
+          _meta: { [SESSION_GRANT_META_KEY]: connection.grant() }
+        },
+        undefined,
+        { timeout: 40_000 }
+      );
+      if (result.isError) return [{ role, status: "scoped-call-failed" }];
+      const content = result.structuredContent;
+      return [{
+        role,
+        status: isRecord(content) && Array.isArray(content.tasks) && content.tasks.length === 0
+          ? "ok"
+          : "unexpected-task-list"
+      }];
+    } catch {
+      return [{ role, status: "scoped-call-failed" }];
+    }
+  } finally {
+    await closeToolDiscoverySession(client, transport);
+  }
 }

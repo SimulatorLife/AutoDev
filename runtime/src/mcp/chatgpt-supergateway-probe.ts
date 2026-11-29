@@ -24,6 +24,7 @@ import {
   type ChatgptBackendPoolHandle,
   startChatgptBackendPool
 } from "./chatgpt-backend-pool.ts";
+import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
 import { listPaginatedMcpTools } from "./tool-discovery.ts";
 
@@ -202,6 +203,7 @@ async function probeConfiguredSupergateway(
     poolConfig,
     {
       gatewayEnv: environment,
+      commandsScheduler: new CommandScheduler(),
       ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
       secretEnv: environment,
       ...((localSurfaces.length > 0) && {

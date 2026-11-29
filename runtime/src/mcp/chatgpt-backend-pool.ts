@@ -119,12 +119,49 @@ export const CHATGPT_MCP_POOL_TOKEN_ENV = "AUTODEV_MCP_POOL_TOKEN";
 const DEFAULT_BACKEND_IDLE_TIMEOUT_MS = 180_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const TOOL_CALL_TIMEOUT_MS = 60_000;
+// The scheduler bounds queueing plus execution by the approved definition.
+// Allow the executor's bounded process-tree/output settlement to finish.
+const COMMAND_SETTLEMENT_ALLOWANCE_MS = 30_000;
+
+export function commandRequestTimeout(
+  ordinaryTimeoutMs: number,
+  approvedTimeoutMs: number | undefined
+): number {
+  return approvedTimeoutMs === undefined
+    ? ordinaryTimeoutMs
+    : Math.max(ordinaryTimeoutMs, approvedTimeoutMs + COMMAND_SETTLEMENT_ALLOWANCE_MS);
+}
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_SESSIONS_PER_SERVER = 256;
 // Limit gateway lifetime bookkeeping, not the backend's own task store.
 const MAX_PINNED_TASKS = 256;
 const MAX_TIMER_MS = 2_147_483_647;
 const PROCESS_KILL_GRACE_MS = 5000;
+
+/**
+Map only recognized XACPX startup failures to fixed public diagnostics.
+Never return arbitrary upstream stderr, which can include private paths,
+coordinator identifiers or credential material.
+*/
+export function classifyXacpxStartupFailure(stderr: string): string {
+  if (/No live router worker generation is available for XACPX orchestration\./u.test(stderr))
+    return "Router has no live XACPX worker generation";
+  if (/xacpx daemon orchestration IPC is unavailable|connect (?:ENOENT|ECONNREFUSED|ECONNRESET)\b/u.test(stderr))
+    return "Router XACPX orchestration IPC is unavailable";
+  if (/connect (?:EACCES|EPERM)\b/u.test(stderr))
+    return "Router XACPX IPC connection was denied";
+  if (/workspace "[^"\r\n]*" is not configured/u.test(stderr))
+    return "XACPX coordinator workspace configuration was rejected";
+  if (/conflicts with an existing logical session|already bound to workspace/u.test(stderr))
+    return "XACPX coordinator identity conflicts with its registered workspace";
+  if (/ORCHESTRATION_UNAVAILABLE/u.test(stderr))
+    return "Router XACPX orchestration is unavailable";
+  if (/\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u.test(stderr))
+    return "XACPX startup encountered a filesystem or process permission denial";
+  return "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics";
+}
+
+const MAX_XACPX_STARTUP_STDERR = 8192;
 
 const CLIENT_METHODS = new Set([
   "initialize",
@@ -349,6 +386,8 @@ interface PendingRpc {
 }
 
 interface LiveBackend {
+  /** Only the trusted Commands frontend can supply an approved deadline. */
+  commandTimeoutMs?(tool: string): number | undefined;
   send(message: JsonRecord): void;
   setProtocolVersion?(version: string): void;
   close(): Promise<void>;
@@ -1262,7 +1301,10 @@ class PooledBackendController {
         closing ??= running.close().finally(() => client.close());
         return closing;
       };
+      const registered = new Set(running.server.commandIds);
       const live: LiveBackend = {
+        commandTimeoutMs: (tool) =>
+          registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined,
         send: (message) => {
           if (closing) return;
           void client.send(message as unknown as JSONRPCMessage).catch(() => {
@@ -1319,8 +1361,20 @@ class PooledBackendController {
     lines.on("line", (line) => {
       this.handleBackendMessage(live, parseJson(line));
     });
-    // Drain stderr without unbounded buffering so chatty servers never block on a full pipe.
-    child.stderr?.resume();
+    // Capture a bounded startup prefix only for XACPX. Its native frontend
+    // exits with code 2 for config/registration failures before initialize.
+    // Classify known messages without ever logging or returning raw stderr.
+    let xacpxStartupStderr = "";
+    const isXacpx = this.spec.server === MCP_SERVER_XACPX;
+    if (isXacpx) {
+      child.stderr?.on("data", (chunk: Buffer) => {
+        const remaining = MAX_XACPX_STARTUP_STDERR - xacpxStartupStderr.length;
+        if (remaining > 0)
+          xacpxStartupStderr += chunk.subarray(0, remaining).toString("utf8");
+      });
+    } else {
+      child.stderr?.resume();
+    }
     child.once("error", () => {
       if (isClosed) {
         return;
@@ -1340,9 +1394,13 @@ class PooledBackendController {
 
       isClosed = true;
       lines.close();
+      const startupFailure =
+        isXacpx && code === 2
+          ? `; ${classifyXacpxStartupFailure(xacpxStartupStderr)}`
+          : "";
       this.handleBackendExit(
         live,
-        `External MCP backend "${this.name}" exited (code=${code}, signal=${signal})`
+        `External MCP backend "${this.name}" exited (code=${code}, signal=${signal})${startupFailure}`
       );
     });
     return live;
@@ -1814,7 +1872,12 @@ class PooledBackendController {
             parameters,
             id,
             sessionId,
-            this.toolCallTimeoutMs,
+            parameters?.task !== undefined
+              ? this.toolCallTimeoutMs
+              : commandRequestTimeout(
+                  this.toolCallTimeoutMs,
+                  backend.commandTimeoutMs?.(toolName)
+                ),
             owner,
             signal,
             undefined,
@@ -1888,7 +1951,12 @@ class PooledBackendController {
         message.params,
         id,
         sessionId,
-        this.requestTimeoutMs,
+        method === "tasks/result" && requestedPin
+          ? commandRequestTimeout(
+              this.requestTimeoutMs,
+              backend.commandTimeoutMs?.(requestedPin.invocation.tool)
+            )
+          : this.requestTimeoutMs,
         owner,
         signal,
         requestedPin

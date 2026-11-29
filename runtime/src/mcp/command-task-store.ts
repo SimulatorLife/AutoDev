@@ -413,6 +413,10 @@ export class DurableCommandTaskStore implements TaskStore {
       const task: Task = {
         ...record.task,
         status,
+        statusMessage:
+          status === "completed"
+            ? "Command completed."
+            : "Command did not succeed.",
         lastUpdatedAt: new Date().toISOString()
       };
       this.write({

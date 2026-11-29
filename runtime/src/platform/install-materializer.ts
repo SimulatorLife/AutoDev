@@ -29,7 +29,10 @@ import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/hooks/hook-p
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { findCopilotBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import {
+  findCopilotBinary,
+  resolveCommandOnPath
+} from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
   writeLine
@@ -75,7 +78,6 @@ import {
   materializeRuntimeFile,
   readRepoInstallCache as readRepositoryInstallCache,
   readRulesyncPackageVersion,
-  resolveCommandOnPath,
   runRulesyncGenerate,
   runRulesyncGitignore,
   runRulesyncInstallFrozen,
@@ -159,6 +161,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/shared/provider-model-ids.ts",
   "runtime/src/shared/output.ts",
   "runtime/src/shared/error-message.ts",
+  "runtime/src/shared/executable-path.ts",
   "runtime/src/shared/executables.ts",
   "runtime/src/shared/runtime-secrets.ts",
   "runtime/src/shared/private-service-files.ts",

@@ -1,15 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  accessSync,
-  constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
-  statSync,
   symlinkSync,
   unlinkSync
 } from "node:fs";
@@ -501,35 +498,6 @@ export function runRulesyncGenerate(
   if (!response?.ok) {
     throw new Error(response?.message ?? "rulesync generate failed");
   }
-}
-
-export function resolveCommandOnPath(
-  command: string,
-  environmentOrPath: string | NodeJS.ProcessEnv | undefined = process.env.PATH
-): string | null {
-  if (!command) return null;
-  if (command.includes(path.sep)) {
-    try {
-      accessSync(command, fsConstants.X_OK);
-      return statSync(command).isFile() ? command : null;
-    } catch {
-      return null;
-    }
-  }
-  const environmentPath = typeof environmentOrPath === "string" ? environmentOrPath : environmentOrPath?.PATH;
-  if (!environmentPath) return null;
-  for (const rawEntry of environmentPath.split(path.delimiter)) {
-    const candidate = path.join(rawEntry || ".", command);
-    try {
-      accessSync(candidate, fsConstants.X_OK);
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      /*
-      continue searching PATH
-      */
-    }
-  }
-  return null;
 }
 
 export function runtimeTarget(

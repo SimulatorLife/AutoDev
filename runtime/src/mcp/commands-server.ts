@@ -24,7 +24,10 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
 import { commandInputEquivalence } from "./command-input-revision.ts";
-import { CommandScheduler } from "./command-scheduler.ts";
+import {
+  CommandScheduler,
+  type CommandSchedulingEvent
+} from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
   type CommandCatalogue,
@@ -55,6 +58,15 @@ const RETENTION_MS = 120_000;
 Bound the active revocation detection interval without another protocol.
 */
 const REVOCATION_CHECK_MS = 250;
+
+/** Only scheduler-owned lifecycle facts; no output or other task identity. */
+const COMMAND_PROGRESS: Partial<
+  Record<CommandSchedulingEvent, { progress: number; message: string }>
+> = {
+  queued: { progress: 1, message: "Waiting for command admission." },
+  execute: { progress: 2, message: "Command executing." },
+  join: { progress: 2, message: "Following an equivalent in-flight command." }
+};
 
 interface ActiveCommand {
   readonly controller: AbortController;
@@ -368,14 +380,36 @@ export function createCommandsMcpServer(
                       extra._meta,
                       admittedContext
                     ),
-                  observeScheduling: (event, elapsedMs) =>
+                  observeScheduling: (event, elapsedMs) => {
                     recordCommandScheduling(
                       commandId,
                       definition.executionClass,
                       event,
                       elapsedMs,
                       admittedContext
-                    ),
+                    );
+                    const phase = COMMAND_PROGRESS[event];
+                    if (
+                      !phase ||
+                      execution.controller.signal.aborted ||
+                      !isAuthorized()
+                    ) return;
+                    // Keep native Task status useful even for clients that
+                    // did not request a progress token. The SDK owns routing
+                    // and the store independently rechecks authorization.
+                    void extra.taskStore
+                      .updateTaskStatus(task.taskId, "working", phase.message)
+                      .catch(() => {});
+                    const progressToken = extra._meta?.progressToken;
+                    if (progressToken !== undefined) {
+                      void extra
+                        .sendNotification({
+                          method: "notifications/progress",
+                          params: { progressToken, ...phase }
+                        })
+                        .catch(() => {});
+                    }
+                  },
                   observeCleanup: (verified) =>
                     recordCommandCleanupOutcome(
                       commandId,

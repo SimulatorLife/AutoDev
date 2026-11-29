@@ -1,6 +1,6 @@
 /**
-Executable lookup shared by the MCP launcher and platform lifecycle code,
-so every caller resolves a tool's binary the same way.
+Executable lookup shared by the MCP launcher and platform lifecycle code.
+This entry point exposes filesystem path checks and provider binary discovery.
 
 The Codex CLI follows one rule here, because a machine usually holds more
 than one copy of it: an explicit `CODEX_BIN` wins, and otherwise the
@@ -9,8 +9,6 @@ newest CLI installed is the one every surface runs.
 
 import { execFileSync } from "node:child_process";
 import {
-  accessSync,
-  constants,
   existsSync,
   readdirSync,
   readFileSync,
@@ -22,30 +20,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
+import { findExecutable, isExecutable } from "./executable-path.ts";
+
+export {
+  findExecutable,
+  isExecutable,
+  resolveCommandOnPath
+} from "./executable-path.ts";
 
 const NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 const OPENCLI_PACKAGE = "@jackwener/opencli";
-
-export function isExecutable(file: string): boolean {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function findExecutable(
-  name: string,
-  pathValue = process.env.PATH ?? ""
-): string | null {
-  for (const directory of pathValue.split(path.delimiter)) {
-    if (!directory) continue;
-    const candidate = path.join(directory, name);
-    if (isExecutable(candidate)) return candidate;
-  }
-  return null;
-}
 
 /**
 Find a CLI installed globally by pnpm even under launchd's minimal PATH.

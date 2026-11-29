@@ -15,12 +15,9 @@ import {
   isRecord,
   type PermissionPolicy
 } from "@simulatorlife/autodev-core";
-import {
-  parse as parseJsonc,
-  type ParseError,
-  printParseErrorCode
-} from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
+
+import { parseJsoncObjectResult } from "../files/jsonc.ts";
 
 /**
 The permission policy's one owner.
@@ -155,30 +152,6 @@ function policyFromCodexSection(section: Record<string, unknown>): {
   };
 }
 
-function parseJsoncObject(content: string): {
-  readonly value: Record<string, unknown> | null;
-  readonly reason?: string;
-} {
-  const errors: ParseError[] = [];
-  const parsed: unknown = parseJsonc(content, errors, {
-    allowTrailingComma: true
-  });
-  if (errors.length > 0) {
-    const first = errors[0]!;
-    return {
-      value: null,
-      reason: `The permission policy is not valid JSONC: ${printParseErrorCode(first.error)} at offset ${first.offset}`
-    };
-  }
-  if (!isRecord(parsed)) {
-    return {
-      value: null,
-      reason: "The permission policy must be a JSONC object."
-    };
-  }
-  return { value: parsed };
-}
-
 type PolicyFileRead =
   | { readonly ok: true; readonly content: string }
   | {
@@ -300,11 +273,10 @@ export function readAntigravityCliPermissionDefaults(
 ): AntigravityCliPermissionDefaults {
   const read = readRegularPolicyFile(file);
   if (!read.ok) return { agentMode: null, toolPermission: null };
-  const parsed = parseJsoncObject(read.content);
-  if (parsed.value === null || !isRecord(parsed.value["antigravity-cli"])) {
-    return { agentMode: null, toolPermission: null };
-  }
-  const section = parsed.value["antigravity-cli"];
+  const parsed = parseJsoncObjectResult(read.content);
+  const section =
+    parsed.status === "valid" ? parsed.value["antigravity-cli"] : null;
+  if (!isRecord(section)) return { agentMode: null, toolPermission: null };
   return {
     agentMode: nonEmptyStringOrNull(section.agentMode),
     toolPermission: nonEmptyStringOrNull(section.toolPermission)
@@ -337,11 +309,14 @@ export function readPermissionPolicyFile(file: string): PermissionPolicyRead {
 
 function parsePermissionPolicyContent(content: string): PermissionPolicyRead {
   const revision = permissionPolicyRevision(content);
-  const parsed = parseJsoncObject(content);
-  if (parsed.value === null) {
+  const parsed = parseJsoncObjectResult(content);
+  if (parsed.status !== "valid") {
+    const issue = parsed.status === "invalid_syntax" ? parsed.issues[0] : null;
     return {
       status: "invalid",
-      reason: parsed.reason ?? "The permission policy is not valid JSONC.",
+      reason: issue
+        ? `The permission policy is not valid JSONC: ${issue.code} at offset ${issue.offset}`
+        : "The permission policy must be a JSONC object.",
       revision
     };
   }

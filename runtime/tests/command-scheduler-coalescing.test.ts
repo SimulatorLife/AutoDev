@@ -171,6 +171,25 @@ for (const revision of ["inputs-b", null]) {
   });
 }
 
+test("an unverified start revision preserves its reason and skips a redundant end scan", async () => {
+  const scheduler = new CommandScheduler();
+  let observations = 0;
+  const outcome = await scheduler.submit(request({
+    equivalence: {
+      key: "approved-revision-and-semantics",
+      revision: async () => {
+        observations++;
+        return null;
+      },
+      failure: () => "byte_limit"
+    }
+  }));
+  assert.equal(outcome.result.status, "succeeded");
+  assert.equal(outcome.result.inputFreshness, "unverified");
+  assert.equal(outcome.result.inputObservationFailure, "byte_limit");
+  assert.equal(observations, 1);
+});
+
 test("different trusted execution semantics and unauthorized requests never join", async () => {
   const scheduler = new CommandScheduler();
   const running = Promise.withResolvers<void>();

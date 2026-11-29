@@ -1083,6 +1083,11 @@ checks use the same tool-name normalization from
 [`runtime/src/shared/tool-names.ts`](../runtime/src/shared/tool-names.ts).
 Each policy decides which normalized names it matches.
 
+The skill-read classifier owns tool argument parsing, path resolution, and
+matching against installed skill roots. The hook calls `identifySkillRead`
+to attribute the request, then reports the observation to the Runtime.
+[Skill-read classifier](../runtime/src/shared/skill-reads.ts)
+
 The existing launcher accepts `AUTODEV_MCP_WORKSPACE` and `AUTODEV_MCP_READ_ONLY=1` from trusted execution context, adds `--confine-roots` and the approved skill roots as `--read-only-dir`. In the mandatory gateway target, these are gateway/backend launch parameters, not client-controlled grants.
 
 ### Rulesync shared configuration

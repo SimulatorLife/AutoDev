@@ -87,10 +87,8 @@ test("changing model in a single config field dynamically propagates through Rou
   assert.ok(codexSmartCandidate, "codex candidate must exist for smart role");
   assert.equal(codexSmartCandidate.model, customSmart);
 
-  // 3. Concrete routing resolves the new models to the codex provider
-  assert.equal(
-    dynamicPolicy.routeForModel(customOrchestrator)?.provider,
-    "codex"
-  );
-  assert.equal(dynamicPolicy.routeForModel(customSmart)?.provider, "codex");
+  // 3. Concrete models remain available on the explicitly selected provider.
+  assert.equal(dynamicPolicy.providerRoute("codex")?.provider, "codex");
+  assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", customOrchestrator), true);
+  assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", customSmart), true);
 });

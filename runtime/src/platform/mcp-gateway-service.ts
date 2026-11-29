@@ -91,7 +91,10 @@ import {
 } from "../mcp/gateway-observations.ts";
 import { listPaginatedMcpTools, probeLiveToolListing } from "../mcp/tool-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { runtimeBinDirectory } from "../shared/executables.ts";
+import {
+  resolveCommandOnPath,
+  runtimeBinDirectory
+} from "../shared/executables.ts";
 import {
   declaredRoleNames,
   roleContract
@@ -132,7 +135,6 @@ import {
   missingRequiredXacpxTools,
   previousGrantSelection
 } from "./mcp-gateway-policy-review.ts";
-import { resolveCommandOnPath } from "./runtime-files.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { waitForProbe } from "./wait-for-probe.ts";
@@ -1785,6 +1787,15 @@ export async function runMcpGatewayDaemon(
     const ledger = publishedGatewayCallObservations(paths.codexHome, {
       nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null
     });
+    let closing: Promise<void> | undefined;
+    const closePool = (): Promise<void> => {
+      closing ??= (async () => {
+        // Stop publishing live evidence as soon as the gateway stops serving.
+        ledger.close();
+        await backendPool?.close().catch(() => {});
+      })();
+      return closing;
+    };
     try {
       backendPool = await startChatgptBackendPool(
         poolConfig,
@@ -1821,12 +1832,12 @@ export async function runMcpGatewayDaemon(
           stdio: ["pipe", "inherit", "inherit"]
         }
       );
-      return await superviseChild(gateway, "Supergateway");
+      // Keep the supervisor's stop handlers installed until command cleanup
+      // has settled, including if launchd sends another termination signal.
+      return await superviseChild(gateway, "Supergateway", closePool);
     } finally {
-      // Stop publishing live evidence as soon as the gateway is no longer
-      // serving, even if backend shutdown takes longer or fails.
-      ledger.close();
-      await backendPool?.close().catch(() => {});
+      // Also dispose of a pool whose child failed to launch.
+      await closePool();
     }
   };
   // Supergateway builds its inventory eagerly. A catalogue launch must not
@@ -1861,8 +1872,8 @@ export async function superviseChild(
   };
   const onSigterm = forward("SIGTERM");
   const onSigint = forward("SIGINT");
-  process.once("SIGTERM", onSigterm);
-  process.once("SIGINT", onSigint);
+  process.on("SIGTERM", onSigterm);
+  process.on("SIGINT", onSigint);
   try {
     return await new Promise<number>((resolve) => {
       child.once("error", () => {
@@ -1876,9 +1887,12 @@ export async function superviseChild(
       });
     });
   } finally {
-    process.removeListener("SIGTERM", onSigterm);
-    process.removeListener("SIGINT", onSigint);
-    await cleanup().catch(() => {});
+    try {
+      await cleanup().catch(() => {});
+    } finally {
+      process.removeListener("SIGTERM", onSigterm);
+      process.removeListener("SIGINT", onSigint);
+    }
   }
 }
 

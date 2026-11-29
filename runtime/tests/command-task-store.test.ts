@@ -101,6 +101,15 @@ test("a finished task keeps its result when the backend that ran it is gone", as
       authorize: () => {}
     });
     const task = await store.createTask({ ttl: 600_000 }, 1, request);
+    await store.updateTaskStatus(
+      task.taskId,
+      "working",
+      "Following an equivalent in-flight command."
+    );
+    assert.equal(
+      (await store.getTask(task.taskId))?.statusMessage,
+      "Following an equivalent in-flight command."
+    );
     await store.storeTaskResult(task.taskId, "completed", result);
     // A later backend reads the record the earlier one left behind.
     const later = new DurableCommandTaskStore({
@@ -108,6 +117,7 @@ test("a finished task keeps its result when the backend that ran it is gone", as
       authorize: () => {}
     });
     assert.equal((await later.getTask(task.taskId))?.status, "completed");
+    assert.equal((await later.getTask(task.taskId))?.statusMessage, "Command completed.");
     assert.deepEqual(await later.getTaskResult(task.taskId), result);
   } finally {
     rmSync(directory, { recursive: true, force: true });

@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+
 import {
   approvalPolicyFromConfig,
   permissionPolicyGeneration,
@@ -144,16 +146,46 @@ test("readPermissionPolicyFile reports an incomplete policy as invalid without p
   }
 });
 
-test("readPermissionPolicyFile reports unparseable JSONC as invalid while keeping revision", async () => {
-  const { directory, file } = await policyFixture("{ invalid jsonc\n");
-  try {
-    const read = readPermissionPolicyFile(file);
-    assert.equal(read.status, "invalid");
-    assert.ok(read.revision);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+test("the shared JSONC reader accepts comments and trailing commas", () => {
+  assert.deepEqual(parseJsoncObject('{ /* comment */ "enabled": true, }'), {
+    enabled: true
+  });
 });
+
+for (const fixture of [
+  {
+    label: "a syntax error",
+    content: "{broken more invalid tokens\n",
+    policyReason:
+      "The permission policy is not valid JSONC: InvalidSymbol at offset 1",
+    parserMessage:
+      "Invalid fixture: InvalidSymbol@1, InvalidSymbol@8, InvalidSymbol@13"
+  },
+  {
+    label: "an array root",
+    content: "[]",
+    policyReason: "The permission policy must be a JSONC object.",
+    parserMessage: "Invalid fixture: root must be an object"
+  }
+]) {
+  test(`JSONC readers report ${fixture.label} with their own diagnostics`, async (context) => {
+    const { directory, file } = await policyFixture(fixture.content);
+    context.after(() => rm(directory, { recursive: true, force: true }));
+
+    assert.deepEqual(readPermissionPolicyFile(file), {
+      status: "invalid",
+      reason: fixture.policyReason,
+      revision: permissionPolicyRevision(fixture.content)
+    });
+    assert.deepEqual(readAntigravityCliPermissionDefaults(file), {
+      agentMode: null,
+      toolPermission: null
+    });
+    assert.throws(() => parseJsoncObject(fixture.content, "fixture"), {
+      message: fixture.parserMessage
+    });
+  });
+}
 
 test("readPermissionPolicyFile reports missing files as unavailable", async () => {
   const directory = await mkdtemp(
