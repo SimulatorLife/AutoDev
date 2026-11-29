@@ -74,6 +74,7 @@
     "./router/events": "./src/router/events.ts",
     "./router/execution-contract": "./src/router/execution-contract.ts",
     "./router/http": "./src/router/http.ts",
+    "./router/ingress-client": "./src/router/ingress-client.ts",
     "./router/lifecycle": "./src/router/lifecycle/index.ts",
     "./router/live-feed": "./src/router/live-feed.ts",
     "./router/metric-label": "./src/router/metric-label.ts",
@@ -118,7 +119,7 @@
   },
   "scripts": {
     "autodev": "node src/cli/autodev.ts",
-    "openlit:verify-usage": "node src/platform/usage-contract.ts",
+    "openlit:verify-usage": "node src/platform/verify-deployed-usage.ts",
     "test": "node --import ./tests/support/isolate-autodev-state.ts --test",
     "typecheck": "tsc --noEmit"
   },

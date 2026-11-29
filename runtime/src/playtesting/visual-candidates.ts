@@ -16,7 +16,7 @@ import {
   type PlaytestVisualObservation
 } from "@simulatorlife/autodev-core";
 
-import { withoutControlCharacters } from "./recorded-text.ts";
+import { withoutControlCharacters } from "./control-character-sanitization.ts";
 
 /**
 How many candidates one observation may offer.

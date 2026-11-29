@@ -32,6 +32,7 @@ import {
   type ControlApiMcpRuntimeHealthCounts,
   type ControlApiMcpServerPatchResponse,
   type ControlApiMcpsResponse,
+  CONTROL_API_MODEL_PATCH_SCHEMA_ID,
   type ControlApiModelPatchResponse,
   type ControlApiModelsResponse,
   type ControlApiPermissionPolicy,
@@ -137,6 +138,7 @@ import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { getDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import {
+  providerModelKey,
   ROUTES,
   ROUTING_POLICY
 } from "@simulatorlife/autodev-runtime/router/routing";
@@ -161,8 +163,8 @@ import {
 } from "../router/execution-contract.ts";
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
 import { routerTelemetryTracer } from "../router/telemetry.ts";
-import { readControlApiJsonObject } from "./body.ts";
 import { githubWorkflowsView } from "./github.ts";
+import { readControlApiJsonObject } from "./json-request-body.ts";
 import {
   handlePlaytestingControlApiRequest,
   type PlaytestingControlRepository
@@ -434,7 +436,8 @@ function isAgentLimitBody(value: unknown): boolean {
       value >= 1)
   );
 }
-const MODEL_PATH = /^\/control\/models\/([a-zA-Z0-9._-]+)$/u;
+const MODEL_PATH =
+  /^\/control\/models\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
 const AGENT_DETAIL_PATH = /^\/control\/agents\/([a-zA-Z0-9._-]+)$/u;
 const PROMPT_DETAIL_PATH = /^\/control\/prompts\/([a-zA-Z0-9._-]+)$/u;
 const MCP_SERVER_PATH =
@@ -1054,8 +1057,20 @@ function providerReconciliationView(provider: string): ReconciliationView {
   });
 }
 
+function modelResource(provider: string, model: string): string {
+  return `${CONTROL_API_PATHS.models}/${providerModelKey(provider, model)}`;
+}
+
+function modelAuditEnvelopes(
+  resource: string
+): readonly Record<string, unknown>[] {
+  return getOperationHistory(resource).filter(
+    (entry) => entry.resource === resource && entry.action === "patch_model"
+  );
+}
+
 /**
-Desired-vs-actual verdict for one model's enablement.
+Desired-vs-actual verdict for one provider's model enablement.
 
 Model enablement is the same kind of mutable resource as a provider role: the
 live routing policy *is* the applied state, so the two generations cannot drift
@@ -1065,10 +1080,13 @@ this model. Deriving the verdict here rather than from the toggle's on/off
 keeps "the model is enabled" and "we have observed that enablement converge"
 as two separate, separately-evidenced statements.
 */
-function modelConvergence(model: string): ReconciliationStatus {
-  const latest = findLatestAuditFor(model);
-  const isLive = ROUTING_POLICY.isModelEnabled(model) === true;
-  const desiredGeneration = `enabled=${isLive ? "true" : "false"}`;
+function modelConvergence(
+  resource: string,
+  isEnabled: boolean
+): ReconciliationStatus {
+  const envelopes = modelAuditEnvelopes(resource);
+  const latest = latestAuditEvidence(envelopes);
+  const desiredGeneration = `enabled=${isEnabled}`;
   const observedGeneration = desiredGeneration;
   return buildReconciliationView({
     evidence: {
@@ -1078,7 +1096,7 @@ function modelConvergence(model: string): ReconciliationStatus {
       lastObservationAt: latest?.timestamp ?? null,
       lastError: boundReconciliationError(latest?.reason ?? null)
     },
-    history: historyForResource(model),
+    history: auditEnvelopesToHistory(envelopes),
     hasObservation: latest !== null
   }).status;
 }
@@ -3022,31 +3040,6 @@ function providerHasCurrentModelDiscovery(
   );
 }
 
-function modelHasCurrentDiscovery(model: string): boolean {
-  const discovery = providerModelDiscoverySource?.();
-  return (
-    discovery?.providers.some(
-      (entry) =>
-        entry.discovery.status === "observed" &&
-        entry.discovery.models.some(
-          (candidate) =>
-            candidate.id === model &&
-            candidate.routeability.status === "supported"
-        )
-    ) ?? false
-  );
-}
-
-function modelHasDiscoveryRecord(model: string): boolean {
-  return (
-    providerModelDiscoverySource?.().providers.some(
-      (entry) =>
-        entry.discovery.status !== "unavailable" &&
-        entry.discovery.models.some((candidate) => candidate.id === model)
-    ) ?? false
-  );
-}
-
 /**
 Display names from every provider's catalog; absent names stay null.
 */
@@ -3057,7 +3050,7 @@ function modelCatalogDisplayNames(repositoryRoot: string): Map<string, string> {
     if (!existsSync(catalogPath)) continue;
     try {
       for (const [slug, name] of loadModelCatalogData(catalogPath).displayNames)
-        names.set(slug, name);
+        names.set(providerModelKey(provider, slug), name);
     } catch {
       // An unreadable catalog leaves its display names unobserved.
     }
@@ -3069,12 +3062,12 @@ function modelsView(
   repositoryRoot: string = DEFAULT_REPO_ROOT
 ): Record<string, unknown> {
   const displayNames = modelCatalogDisplayNames(repositoryRoot);
-  const byId = new Map<
+  const byModel = new Map<
     string,
     { readonly id: string; readonly provider: string; readonly tiers: string[] }
   >();
   for (const entry of ROUTING_POLICY.configuredModels()) {
-    byId.set(entry.model, {
+    byModel.set(providerModelKey(entry.provider, entry.model), {
       id: entry.model,
       provider: entry.provider,
       tiers: entry.tiers
@@ -3087,12 +3080,12 @@ function modelsView(
       entry.discovery.status
     ])
   );
-  const currentlyRouteableModelIds = new Set(
+  const currentlyRouteableModels = new Set(
     (discovery?.providers ?? []).flatMap((entry) =>
       entry.discovery.status === "observed"
         ? entry.discovery.models
             .filter((model) => model.routeability.status === "supported")
-            .map((model) => model.id)
+            .map((model) => providerModelKey(entry.provider, model.id))
         : []
     )
   );
@@ -3104,27 +3097,35 @@ function modelsView(
     ) {
       continue;
     }
-    const configured = byId.get(discovered.id);
-    if (!configured) {
-      byId.set(discovered.id, {
+    const key = providerModelKey(discovered.provider, discovered.id);
+    if (!byModel.has(key)) {
+      byModel.set(key, {
         id: discovered.id,
         provider: discovered.provider,
         tiers: []
       });
     }
-    if (!displayNames.has(discovered.id) && discovered.displayName !== null) {
-      displayNames.set(discovered.id, discovered.displayName);
+    if (!displayNames.has(key) && discovered.displayName !== null) {
+      displayNames.set(key, discovered.displayName);
     }
   }
-  const models = Array.from(byId.values(), (entry) => ({
-    ...entry,
-    displayName: displayNames.get(entry.id) ?? null,
-    enablement: {
-      enabled: ROUTING_POLICY.isModelEnabled(entry.id),
-      mutable: currentlyRouteableModelIds.has(entry.id),
-      convergence: modelConvergence(entry.id)
-    }
-  })).sort(
+  const models = Array.from(byModel, ([key, entry]) => {
+    const enabled = ROUTING_POLICY.isModelEnabled(entry.provider, entry.id);
+    return {
+      ...entry,
+      displayName: displayNames.get(key) ?? null,
+      enablement: {
+        enabled,
+        mutable:
+          currentlyRouteableModels.has(key) &&
+          ROUTING_POLICY.isModelAvailableForProvider(entry.provider, entry.id),
+        convergence: modelConvergence(
+          modelResource(entry.provider, entry.id),
+          enabled
+        )
+      }
+    };
+  }).sort(
     (left, right) =>
       CONTROL_API_COLLATOR.compare(left.provider, right.provider) ||
       CONTROL_API_COLLATOR.compare(left.id, right.id)
@@ -4149,20 +4150,23 @@ type EnablementPatchResult =
   | Omit<ControlApiModelPatchResponse, "actor">
   | Omit<ControlApiAgentEnablementPatchResponse, "actor">;
 
+interface EnablementRejection {
+  readonly status: number;
+  readonly reason: string;
+  readonly code: string;
+  readonly message: string;
+}
+
 interface EnablementMutation {
   readonly action: string;
   readonly resource: string;
   readonly subject: string;
-  readonly known: boolean;
-  readonly unknownReason: string;
-  readonly unknownCode: string;
-  readonly unknownMessage: string;
-  readonly unknownStatus?: number;
+  readonly rejection: () => EnablementRejection | null;
   readonly current: () => boolean;
   readonly currentRevision?: () => string | null;
   readonly revisionConflictCode?: string;
   readonly serializeKey?: string;
-  readonly apply: (enabled: boolean) => void;
+  readonly apply: (isEnabled: boolean) => (() => void) | void;
   /**
   The body minus `actor`, which `patchEnablement` stamps from the verified
   caller. Modelled as an explicit response union rather than a bare record so
@@ -4242,18 +4246,19 @@ async function patchEnablement(
   }
   const enabled = body.enabled;
 
-  if (!mutation.known) {
-    audit("error", { enabled }, mutation.unknownReason);
-    sendControlError(
-      response,
-      mutation.unknownStatus ?? 404,
-      mutation.unknownCode,
-      mutation.unknownMessage
-    );
-    return;
-  }
-
   const applyMutation = async (): Promise<void> => {
+    const rejection = mutation.rejection();
+    if (rejection) {
+      audit("error", { enabled }, rejection.reason);
+      sendControlError(
+        response,
+        rejection.status,
+        rejection.code,
+        rejection.message
+      );
+      return;
+    }
+
     if (mutation.currentRevision) {
       const currentRevision = mutation.currentRevision();
       if (
@@ -4275,14 +4280,16 @@ async function patchEnablement(
     const previous = mutation.current();
     let result: EnablementPatchResult;
     let reconciliation: EnablementReconciliation | null;
+    let undo: (() => void) | void = undefined;
     try {
-      mutation.apply(enabled);
+      undo = mutation.apply(enabled);
       result = mutation.result(enabled, previous);
       reconciliation = reconciliationOf(result);
       await persistRoutingPolicy();
     } catch {
       try {
-        mutation.apply(previous);
+        if (undo) undo();
+        else mutation.apply(previous);
       } catch {
         // Preserve the original failure; the audit record below captures it.
       }
@@ -5474,17 +5481,21 @@ function patchAgentEnablement(
     action: "patch_agent_enablement",
     resource,
     subject: "Agent",
-    known: isKnown,
-    unknownStatus: isUnavailableAlias ? 409 : 404,
-    unknownReason: isUnavailableAlias
-      ? "agent_alias_unavailable"
-      : "unknown_agent",
-    unknownCode: isUnavailableAlias
-      ? "autodev_control_api_agent_alias_unavailable"
-      : "autodev_control_api_unknown_agent",
-    unknownMessage: isUnavailableAlias
-      ? "This Agent has no configured AutoDev routing alias, so Runtime cannot enforce enablement."
-      : "Unknown agent role.",
+    rejection: () =>
+      isKnown
+        ? null
+        : {
+            status: isUnavailableAlias ? 409 : 404,
+            reason: isUnavailableAlias
+              ? "agent_alias_unavailable"
+              : "unknown_agent",
+            code: isUnavailableAlias
+              ? "autodev_control_api_agent_alias_unavailable"
+              : "autodev_control_api_unknown_agent",
+            message: isUnavailableAlias
+              ? "This Agent has no configured AutoDev routing alias, so Runtime cannot enforce enablement."
+              : "Unknown agent role."
+          },
     current: () => ROUTING_POLICY.isAgentEnabled(role) === true,
     currentRevision: () => {
       const current = agentEnablementView(role);
@@ -5539,36 +5550,60 @@ function patchModel(
   request: IncomingMessage,
   response: ServerResponse,
   actor: ControlApiActor,
+  provider: string,
   model: string
 ): Promise<void> {
-  const isCurrentlyRouteable = modelHasCurrentDiscovery(model);
-  const knownToRuntime =
-    ROUTING_POLICY.isKnownModel(model) || modelHasDiscoveryRecord(model);
+  const resource = modelResource(provider, model);
   return patchEnablement(request, response, actor, {
     action: "patch_model",
-    resource: model,
+    resource,
     subject: "model",
-    known: isCurrentlyRouteable,
-    unknownStatus: knownToRuntime ? 409 : 404,
-    unknownReason: knownToRuntime
-      ? "model_not_currently_routeable"
-      : "unknown_model",
-    unknownCode: knownToRuntime
-      ? "autodev_control_api_model_not_currently_routeable"
-      : "autodev_control_api_unknown_model",
-    unknownMessage: knownToRuntime
-      ? "Model enablement requires a currently observed provider model that Runtime can route."
-      : "Unknown model.",
-    current: () => ROUTING_POLICY.isModelEnabled(model),
+    rejection: () => {
+      const discovery = providerDiscoveryFor(provider);
+      const reported =
+        discovery?.status === "observed" || discovery?.status === "stale"
+          ? discovery.models.find((candidate) => candidate.id === model)
+          : undefined;
+      const isAvailable = ROUTING_POLICY.isModelAvailableForProvider(
+        provider,
+        model
+      );
+      if (
+        isAvailable &&
+        discovery?.status === "observed" &&
+        reported?.routeability.status === "supported"
+      )
+        return null;
+      if (isAvailable || reported)
+        return {
+          status: 409,
+          reason: "model_not_currently_routeable",
+          code: "autodev_control_api_model_not_currently_routeable",
+          message:
+            "Model enablement requires a currently observed provider model that Runtime can route."
+        };
+      return {
+        status: 404,
+        reason: "unknown_model",
+        code: "autodev_control_api_unknown_model",
+        message: "Unknown model for this provider."
+      };
+    },
+    current: () => ROUTING_POLICY.isModelEnabled(provider, model),
     serializeKey: ROUTER_STATE_MUTATION_KEY,
-    apply: (enabled) => ROUTING_POLICY.setModelEnabled(model, enabled),
+    apply: (enabled) => {
+      const undo = ROUTING_POLICY.setModelEnabled(provider, model, enabled);
+      if (!undo) throw new Error("Provider model is unavailable.");
+      return undo;
+    },
     result: (enabled, previous) => {
-      const observed = ROUTING_POLICY.isModelEnabled(model);
-      const desiredGeneration = `enabled=${enabled ? "true" : "false"}`;
+      const observed = ROUTING_POLICY.isModelEnabled(provider, model);
+      const desiredGeneration = `enabled=${enabled}`;
       const observedGeneration =
         observed === enabled ? desiredGeneration : null;
       return {
-        schema: "autodev-control-model-v1",
+        schema: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
+        provider,
         model,
         enabled,
         previous,
@@ -5581,7 +5616,7 @@ function patchModel(
               observedGeneration === null ? null : new Date().toISOString(),
             lastError: null
           },
-          history: historyForResource(model),
+          history: auditEnvelopesToHistory(modelAuditEnvelopes(resource)),
           hasObservation: observed === enabled
         })
       };
@@ -5789,6 +5824,7 @@ async function modelRoute(
   actor: ControlApiActor,
   method: string,
   pathname: string,
+  provider: string,
   model: string
 ): Promise<boolean> {
   if (method !== "PATCH") {
@@ -5808,7 +5844,7 @@ async function modelRoute(
     );
     return true;
   }
-  await patchModel(request, response, actor, model);
+  await patchModel(request, response, actor, provider, model);
   return true;
 }
 
@@ -7268,7 +7304,8 @@ export async function handleControlApiRequest(
       actor,
       method,
       pathname,
-      modelMatch[1]!
+      modelMatch[1]!.toLowerCase(),
+      modelMatch[2]!
     );
   const agentMatch = AGENT_DETAIL_PATH.exec(pathname);
   if (agentMatch)

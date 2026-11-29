@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -52,9 +52,15 @@ test("a router log that does not exist is not an error", () => {
   );
 });
 
-test("the events of a window are read in the order they happened", async () => {
+test("router events are read in order and array records are skipped", async () => {
   const { routerLog, cleanup } = fixture();
   try {
+    const nestedEvent = routerEvent("2026-09-18T21:22:00.000Z", {
+      requestId: "req-array",
+      phase: "selected"
+    });
+    appendFileSync(routerLog, `\n[${nestedEvent}]\n`);
+
     const rows = await readRouterEvents(
       routerLog,
       "2026-09-18T00:00:00.000Z",

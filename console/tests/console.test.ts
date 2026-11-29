@@ -50,7 +50,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ResourceUnavailable } from "../app/_console.ts";
 import * as chatgptTunnelRoute from "../app/api/chatgpt-tunnel/route.ts";
 import * as mcpServerRoute from "../app/api/mcps/[name]/route.ts";
-import * as modelRoute from "../app/api/models/[model]/route.ts";
+import * as modelRoute from "../app/api/models/[provider]/[model]/route.ts";
 import * as providerCheckRoute from "../app/api/providers/[provider]/check/route.ts";
 import * as providerLimitsRoute from "../app/api/providers/[provider]/limits/route.ts";
 import * as providerRoleRoute from "../app/api/providers/[provider]/roles/[role]/route.ts";
@@ -14158,7 +14158,7 @@ test("ProvidersView Models tab puts each model's toggle next to the model", () =
   assert.equal(forms.length, 3);
   for (const model of MODELS_FIXTURE.models) {
     const form = forms.find((tag) =>
-      tag.includes(`action="/api/models/${model.id}"`)
+      tag.includes(`action="/api/models/${model.provider}/${model.id}"`)
     );
     assert.ok(form, `${model.id} toggle must be next to the model`);
     assert.ok(
@@ -14169,6 +14169,7 @@ test("ProvidersView Models tab puts each model's toggle next to the model", () =
       markup.includes(`data-live-agent-model="${model.id}"`),
       `${model.id} must show its live instance count`
     );
+    assert.equal(hiddenValue(markup, form, "provider"), model.provider);
     assert.equal(hiddenValue(markup, form, "model"), model.id);
     assert.equal(
       hiddenValue(markup, form, "returnTo"),
@@ -14318,7 +14319,9 @@ test("ProviderDetailView keeps the provider's role and model toggles on its page
     assert.equal(hiddenValue(markup, form, "returnTo"), "/providers/claude");
   }
   assert.ok(
-    modelForms.some((form) => form.includes('action="/api/models/sonnet"'))
+    modelForms.some((form) =>
+      form.includes('action="/api/models/claude/sonnet"')
+    )
   );
 
   assert.match(markup, /data-section="provider-health"/);
@@ -14497,7 +14500,7 @@ test("ModelDetailView renders the model toggle under its provider's breadcrumbs"
   assert.match(markup, /aria-current="page"[^>]*>sonnet</);
   const forms = formTags(markup);
   assert.equal(forms.length, 1);
-  assert.match(forms[0]!, /action="\/api\/models\/sonnet"/);
+  assert.match(forms[0]!, /action="\/api\/models\/claude\/sonnet"/);
   assert.equal(
     hiddenValue(markup, forms[0]!, "returnTo"),
     "/providers/claude/models/sonnet"
@@ -15054,7 +15057,8 @@ test("model Console route sends a typed model PATCH and returns to the toggle's 
         body: String(init?.body ?? "")
       });
       return Response.json({
-        schema: "autodev-control-model-v1",
+        schema: "autodev-control-model-v2",
+        provider: "antigravity-gemini",
         model: "gemini-3.8-flash-high",
         enabled: false,
         previous: true,
@@ -15076,21 +15080,27 @@ test("model Console route sends a typed model PATCH and returns to the toggle's 
     async () => {
       const response = await modelRoute.POST(
         sameOriginFormRequest(
-          "/api/models/gemini-3.8-flash-high",
+          "/api/models/antigravity-gemini/gemini-3.8-flash-high",
           new URLSearchParams({
+            provider: "antigravity-gemini",
             model: "gemini-3.8-flash-high",
             enabled: "false",
             returnTo: "/providers?tab=models"
           }).toString()
         ),
-        { params: Promise.resolve({ model: "gemini-3.8-flash-high" }) }
+        {
+          params: Promise.resolve({
+            provider: "antigravity-gemini",
+            model: "gemini-3.8-flash-high"
+          })
+        }
       );
       assert.equal(response.status, 303);
       assert.equal(response.headers.get("location"), "/providers?tab=models");
       assert.equal(requests.length, 1);
       assert.equal(
         requests[0]?.url,
-        "http://127.0.0.1:4101/control/models/gemini-3.8-flash-high"
+        "http://127.0.0.1:4101/control/models/antigravity-gemini/gemini-3.8-flash-high"
       );
       assert.equal(requests[0]?.method, "PATCH");
       assert.equal(
@@ -15107,6 +15117,7 @@ test("model Console route sends a typed model PATCH and returns to the toggle's 
 test("model Console route fails closed and reports Runtime rejections without a success claim", async () => {
   let fetchCalls = 0;
   const fields = {
+    provider: "claude",
     model: "sonnet",
     enabled: "true",
     returnTo: "/providers/claude/models/sonnet"
@@ -15132,6 +15143,16 @@ test("model Console route fails closed and reports Runtime rejections without a 
       expected: "/providers?tab=models&control=failed"
     },
     {
+      name: "provider mismatch",
+      provider: "copilot",
+      expected: "/providers/claude/models/sonnet?control=failed"
+    },
+    {
+      name: "invalid provider segment",
+      provider: "../agents",
+      expected: "/providers?tab=models&control=failed"
+    },
+    {
       name: "model mismatch",
       model: "claude-opus-5-5",
       expected: "/providers/claude/models/sonnet?control=failed"
@@ -15150,14 +15171,15 @@ test("model Console route fails closed and reports Runtime rejections without a 
     },
     async () => {
       for (const testCase of cases) {
+        const provider = testCase.provider ?? "claude";
         const model = testCase.model ?? "sonnet";
         const response = await modelRoute.POST(
           sameOriginFormRequest(
-            `/api/models/${model}`,
+            `/api/models/${provider}/${model}`,
             testCase.body ?? new URLSearchParams(fields).toString(),
             testCase
           ),
-          { params: Promise.resolve({ model }) }
+          { params: Promise.resolve({ provider, model }) }
         );
         assert.equal(response.status, 303, testCase.name);
         assert.equal(
@@ -15186,10 +15208,10 @@ test("model Console route fails closed and reports Runtime rejections without a 
     async () => {
       const response = await modelRoute.POST(
         sameOriginFormRequest(
-          "/api/models/sonnet",
+          "/api/models/claude/sonnet",
           new URLSearchParams(fields).toString()
         ),
-        { params: Promise.resolve({ model: "sonnet" }) }
+        { params: Promise.resolve({ provider: "claude", model: "sonnet" }) }
       );
       assert.equal(
         response.headers.get("location"),

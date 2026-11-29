@@ -46,14 +46,25 @@ test("models response requires nested enablement convergence on each model", () 
     }).success,
     false
   );
+});
+
+test("a model mutation response requires the provider-qualified identity", () => {
+  const response = {
+    schema: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
+    model: "gpt-5",
+    enabled: false,
+    previous: true,
+    actor: "local-operator",
+    reconciliation: { status: CONVERGENCE, history: [] }
+  };
+  assert.equal(
+    controlApiModelPatchResponseSchema.safeParse(response).success,
+    false
+  );
   assert.equal(
     controlApiModelPatchResponseSchema.safeParse({
-      schema: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
-      model: "gpt-5",
-      enabled: false,
-      previous: true,
-      actor: "local-operator",
-      reconciliation: { status: CONVERGENCE, history: [] }
+      ...response,
+      provider: "codex"
     }).success,
     true
   );

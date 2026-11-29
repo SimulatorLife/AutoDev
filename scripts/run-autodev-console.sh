@@ -183,7 +183,7 @@ verify_backend_contracts() {
 	local usage_done=0
 	"$NODE_BIN" "$repo_root/runtime/src/cli/verify-control-api.ts" &
 	local control_pid=$!
-	"$NODE_BIN" "$repo_root/runtime/src/platform/usage-contract.ts" &
+	"$NODE_BIN" "$repo_root/runtime/src/platform/verify-deployed-usage.ts" &
 	local usage_pid=$!
 
 	# Reap whichever preflight finishes first so a failing Control API or Usage

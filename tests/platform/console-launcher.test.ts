@@ -328,7 +328,7 @@ test("console launcher adheres to loopback binding contract, exact-key tokens, a
       "verify-control-api.ts"
     );
     const usagePreflightIndex = result.stdout.indexOf(
-      "platform/usage-contract.ts"
+      "platform/verify-deployed-usage.ts"
     );
     const nextStartIndex = result.stdout.indexOf("next start --hostname");
     assert.ok(controlPreflightIndex !== -1, "Control API preflight must run");
@@ -499,7 +499,7 @@ test("console launcher terminates slow sibling preflight instead of blocking whe
         "#!/usr/bin/env bash",
         'case "$*" in',
         "  *verify-control-api.ts*) exit 75 ;;",
-        "  *usage-contract.ts*) exec sleep 20 ;;",
+        "  *verify-deployed-usage.ts*) exec sleep 20 ;;",
         "esac",
         "exit 0"
       ].join("\n")

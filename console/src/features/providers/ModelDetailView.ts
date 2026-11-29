@@ -146,6 +146,7 @@ export function ModelDetailView({
       ),
       React.createElement(ProviderModelAvailabilityBadge, { availability }),
       React.createElement(ModelToggle, {
+        provider: model.provider,
         model: model.id,
         enablement: model.enablement,
         returnTo: modelPath(model.provider, model.id)

@@ -13,7 +13,10 @@ import {
   qualifiedToolNames,
   supergatewayConfigSchema
 } from "../config/render-chatgpt-supergateway.ts";
-import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
+import {
+  closeToolDiscoverySession,
+  probeLiveToolListing
+} from "../mcp/tool-discovery.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
@@ -93,25 +96,7 @@ export async function probeNativeTaskListing(
       };
     }
   } finally {
-    await closeProbe(client, transport);
-  }
-}
-
-// Bound DELETE just as the local gateway adapter does. A failed termination
-// must not prevent transport cleanup or mask the report.
-async function closeProbe(
-  client: Client,
-  transport: StreamableHTTPClientTransport
-): Promise<void> {
-  const deadline = setTimeout(() => {
-    void transport.close().catch(() => {});
-  }, 1000);
-  deadline.unref();
-  try {
-    await transport.terminateSession().catch(() => {});
-  } finally {
-    clearTimeout(deadline);
-    await Promise.allSettled([client.close(), transport.close()]);
+    await closeToolDiscoverySession(client, transport);
   }
 }
 
@@ -246,29 +231,13 @@ export async function checkGatewayTools(
     const endpoint = new URL(
       `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
     );
-    const client = new Client({
-      name: "autodev-tool-listing-check",
-      version: "1.0.0"
-    });
-    const transport = new StreamableHTTPClientTransport(endpoint, {
-      requestInit: { headers: { Authorization: `Bearer ${key}` } }
-    });
-    const timeout = { timeout: 20_000 };
-    try {
-      try {
-        await client.connect(transport, timeout);
-      } catch {
-        return compareGatewayToolInventory(role, servers, expected, [], "initialize-failed");
-      }
-      const actual: string[] = [];
-      try {
-        await listPaginatedMcpTools(client, (tool) => actual.push(tool.name));
-      } catch {
-        return compareGatewayToolInventory(role, servers, expected, actual, "listing-failed");
-      }
-      return compareGatewayToolInventory(role, servers, expected, actual);
-    } finally {
-      await closeProbe(client, transport);
-    }
+    const listing = await probeLiveToolListing(endpoint, key);
+    return compareGatewayToolInventory(
+      role,
+      servers,
+      expected,
+      listing.tools,
+      listing.status === "ok" ? undefined : listing.status
+    );
   }));
 }

@@ -20,6 +20,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
+import type { MutableFleetRow } from "./mutable-session-types.ts";
 import {
   listRecentSessions,
   mergeNativeRecentSessions,
@@ -29,7 +30,6 @@ import {
 } from "./rollout-discovery.ts";
 import { readRouterEvents, shift, summarizeRouter } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
-import type { MutableFleetRow } from "./working-shapes.ts";
 
 const COLLATOR = new Intl.Collator();
 const PRETOOLUSE_MARKER = "Command blocked by PreToolUse hook:";

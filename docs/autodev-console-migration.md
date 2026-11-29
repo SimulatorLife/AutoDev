@@ -6,6 +6,48 @@
 >
 > **Last reviewed:** 2026-11-20 (OpenLIT patch 76 remains deployed; Runtime v3 live identity and patch 77 exact-session lookup are source-implemented but await managed deployment and live acceptance; source-confirmed attribution gaps remain explicit; MCP HTTP-header credential values are no longer exposed by applied reads or mutation replies, and malformed applied-catalogue diagnostics do not echo source text; the Providers page configures Runtime-registered providers only and uses a modal for reset confirmation).
 
+## Commands MCP scheduling and coalescing — pending
+
+**Target change (2026-11-28; documentation only):** The canonical
+[allowlisted command execution contract](autodev-console-target-state.md#allowlisted-command-execution)
+now requires in-flight request coalescing, independently owned subscriptions,
+and conflict-aware scheduling across all providers. The focused
+[implementation discovery](commands-mcp-migration.md#implementation-discovery-and-ownership)
+maps the existing source owners, input-equivalence requirements and
+acceptance matrix.
+
+**Observed gaps:** The command catalogue schema accepts only exclusive
+concurrency; `createCommandsMcpServer` acquires a workspace lease before
+creating a task and rejects contention immediately. Separate backend scopes
+can compete for one workspace lock but cannot join another scope's
+execution. The executor allows validation writes, so the command class
+alone cannot establish read-only safety. The task store and cancellation
+path currently assume a task owns its execution. The gateway's ordinary
+call deadline is 60 seconds while approved commands can run up to 15
+minutes; the documented upstream combined native Tasks routing gap remains
+a cutover prerequisite. Live ChatGPT typecheck, test and even Git status
+were refused by the workspace lease. The operator's lease listing read
+`~/.autodev/run` and found none; source inspection shows the gateway's
+`CODEX_HOME` environment can select `~/.codex/run` instead. The actual
+holder and cleanup state have not been confirmed.
+
+**Remaining migration, in dependency order:** (1) align protected state-home
+projection and inspect/reconcile outstanding executions; qualify native
+Tasks transport and client ownership, (2) separate subscriber tasks from
+actual execution ownership under one shared gateway/Commands scheduler
+while preserving exclusive safety and existing confinement, (3) qualify
+trusted input equivalence and approved sharing/conflict policy, then enable
+coalescing, fair bounded queues and proven-compatible inspection, (4) project
+actual execution/subscription metrics and recovery through the existing
+Control API/Console, (5) qualify real subprocess counts, freshness,
+authorization, cancellation, restart and generation handoff across local and
+external providers before replacing the old lease admission path. Reuse
+installed queue/lifecycle dependencies where their public contracts fit;
+no parallel agent-facing job protocol.
+
+No scheduler, catalogue, permission, service or executable change is
+claimed by this documentation update. No lease has been removed.
+
 ## Console simplification: read-only RuleSync configuration — pending
 
 **Target change (2026-11-25):** [Read-only RuleSync configuration views](autodev-console-target-state.md#read-only-rulesync-configuration-views) supersede earlier Console authoring and apply requirements for Skills, Hooks, Prompts/Commands and Permissions. Keep those four resources, their list/detail routes, source/target provenance, role assignments, validation, observed state and useful read-only history/diff. The repository is the only change authority; the UI and Control API are inspection surfaces. Prior implementation evidence below describes the pre-cutover editors and mutation routes, not functionality to preserve. No UI/API implementation or deployment is claimed by this documentation change.
@@ -1506,7 +1548,7 @@ Current collection GETs (read-only unless an item detail is noted below):
 
 Current GET detail routes include Agent, Prompt, and committed Prompt version detail. Agent detail also supports the typed enablement PATCH; Prompt version history is a read-only collection subresource. General collection resources reject non-GET methods, and the two collections that are written -- the workspace catalog and the permission policy -- are named exceptions: each answers GET with the canonical source's revision and PATCH with the write the operator made.
 
-`/control/providers` v2 returns each provider's route, credential presence, role enablement, tier models, priority groups, orchestrator reasoning effort, and live router health (`null` when the router has not registered evidence). `/control/models` v2 lists each model `config/model-routing.json` maps a provider tier to, with its provider, tiers, Codex-catalog display name, and enablement.
+`/control/providers` v2 returns each provider's route, credential presence, role enablement, tier models, priority groups, orchestrator reasoning effort, and live router health (`null` when the router has not registered evidence). `/control/models` v2 lists configured and routeable discovered models by provider and exact model ID, with provider-owned display names, tiers, and pair-specific enablement. The v2 model mutation response identifies the provider and model whose change was persisted.
 
 Current non-Memory mutation routes include:
 
@@ -1515,7 +1557,7 @@ POST  /control/providers/reset
 PATCH /control/providers/:provider
 PATCH /control/providers/:provider/roles/:role
 PATCH /control/providers/:provider/limits
-PATCH /control/models/:model
+PATCH /control/models/:provider/:model
 PATCH /control/agents/:role
 PATCH /control/skills/:name
 PATCH /control/skills/:name/content

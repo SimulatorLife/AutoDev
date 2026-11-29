@@ -117,6 +117,16 @@ test(
             });
             assert.notEqual(missing.isError, true);
             assert.deepEqual(missing.structuredContent, { task: null });
+            const denied = await client.callTool({
+              name: "delegate_request",
+              arguments: {
+                targetAgent: "explorer",
+                task: "Reply PONG",
+                workingDirectory: workspace
+              }
+            });
+            assert.equal(denied.isError, true);
+            assert.match(JSON.stringify(denied), /discovery coordinator cannot execute agent operations/u);
           } finally {
             await Promise.allSettled([client.close(), transport.close()]);
           }

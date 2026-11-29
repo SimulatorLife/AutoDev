@@ -8,7 +8,7 @@ import {
 export const CONTROL_API_MODELS_SCHEMA_ID =
   "autodev-control-models-v2" as const;
 export const CONTROL_API_MODEL_PATCH_SCHEMA_ID =
-  "autodev-control-model-v1" as const;
+  "autodev-control-model-v2" as const;
 
 export const controlApiModelRecordSchema = z
   .object({
@@ -31,6 +31,7 @@ export const controlApiModelsResponseSchema = z
 export const controlApiModelPatchResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_MODEL_PATCH_SCHEMA_ID),
+    provider: z.string(),
     model: z.string(),
     enabled: z.boolean(),
     previous: z.boolean(),

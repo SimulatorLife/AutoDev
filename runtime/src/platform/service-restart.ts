@@ -11,16 +11,16 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
+import {
+  activateIngressGeneration,
+  generationIdForRelease,
+  queryIngressStatus
+} from "@simulatorlife/autodev-runtime/router/ingress-client";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
-import {
-  activateIngressGeneration,
-  generationIdForRelease,
-  queryIngressStatus
-} from "../router/ingress-client.ts";
 import { buildConsole } from "./console-build.ts";
 import {
   LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL,

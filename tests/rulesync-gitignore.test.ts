@@ -5,8 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
-
-import { runRulesyncGitignore } from "../runtime/src/platform/runtime-files.ts";
+import { runRulesyncGitignore } from "@simulatorlife/autodev-runtime/platform/runtime-files";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
 

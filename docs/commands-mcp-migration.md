@@ -601,7 +601,110 @@ const result = await execa(resolvedExecutable, definition.args, {
 
 Verify option semantics against installed Execa. This example is not a sandbox or complete lifecycle implementation. Resolve the executable via the existing trusted toolchain resolver, not caller PATH or a workspace-controlled executable. Handle subprocess output with bounded streaming/buffering; truncation or termination must be explicit and avoid memory/disk exhaustion. Prefer dependency-provided cancellation and output facilities; only add integration logic where the existing APIs demonstrably require it.
 
-Enforce a total runtime deadline including queueing where appropriate, a bounded execution/queue budget, sanitized child environment, approved cwd, reliable exit status and descendant-process cleanup. Serialize mutually interfering operations per workspace (installs, mutations, validation sharing build outputs); reuse existing concurrency facilities where applicable. Separate unrelated workspaces where safe.
+Enforce a total runtime deadline including queueing where appropriate, a bounded execution/queue budget, sanitized child environment, approved cwd, reliable exit status and descendant-process cleanup. Serialize mutually interfering operations per workspace (installs, mutations, validation sharing build outputs); reuse existing concurrency facilities where applicable. Separate unrelated workspaces where safe. Replace the current reject-on-contention lease with the shared scheduler below; ordinary contention is not a denial.
+
+### In-flight request coalescing and conflict-aware admission
+
+The canonical target requires single-flight execution across all providers and
+role surfaces. This section specifies the migration, not a claim that the
+scheduler already exists. A command execution and a caller's task are
+different objects: one sandboxed process may have multiple authorized
+subscribers. Never cache a completed build/test as validation of future edits.
+
+| Decision | Condition |
+| --- | --- |
+| Execute | Authorized; compatible resource capacity available; no equivalent in-flight execution |
+| Join | Authorized; explicitly shareable command; matching execution semantics, inputs and result access; execution still accepting subscribers |
+| Queue | Authorized; overlapping resources conflict or an existing execution validates older inputs |
+| Reject | Authorization/confinement fails, state cannot be reconciled safely, unsupported required lifecycle or bounded admission limit exceeded |
+
+Policy belongs to the approved catalogue, not provider names or tool-call
+arguments. Start conservatively:
+
+| Operation | Sharing and resource policy |
+| --- | --- |
+| Build, test, typecheck, lint, Knip, duplicate detection | In-flight equivalent requests share; serialize conflicts over outputs, caches and test state until independently qualified |
+| Install dependencies | Share only after qualifying input/dependency/registry equivalence and effects; exclusive against incompatible work |
+| Git status, diff, log, show, blame and other qualified inspection | Permit bounded concurrent read-only execution with an independently enforced non-mutating profile and coherent read semantics |
+| Format/lint fix, Git stage/unstage/commit | Never join by default; serialize writes; preserve caller identity and independent side effects |
+
+Do not infer resource independence or read-only behavior from the existing
+`validation` class. The current sandbox permits workspace/scratch/cache
+writes for validation scripts. Same-name work with different inputs must
+not join. Preserve canonical role grants and the exact approval digest;
+catalogue policy changes require the normal operator review and approval.
+
+#### Implementation discovery and ownership
+
+The current implementation is split across scoped MCP processes, which
+is why adding a Promise map to one Commands server cannot provide
+cross-provider coalescing. Move execution admission and ownership into one
+trusted Commands scheduling authority under the shared gateway service.
+Keep the existing named MCP tools and SDK task adapters, and reuse the
+existing confined Execa executor. If the scoped frontends remain separate
+processes, use a private authenticated, bounded Runtime-owned coordination
+boundary; it must not be an alternate agent-facing job protocol or a second
+unconfined execution framework. Evaluate consolidating Commands frontends
+at the existing gateway owner before adding IPC. Do not expose a scheduler
+socket or execution ticket to project subprocesses.
+
+| Current source owner | Required adjustment |
+| --- | --- |
+| `config/commands.json`, `runtime/src/mcp/commands-catalogue.ts` | Replace literal exclusive policy with reviewed sharing and conflict/resource declarations; reject unsupported combinations; regenerate/approve through existing catalogue workflow. |
+| `runtime/src/mcp/commands-main.ts` (`createWorkspaceLease`, `resolveCommandsScope`, `startCommandsServer`) | Move process-wide competing lease admission and shared scratch/cache coordination to the scheduler. Retain durable execution/cleanup evidence and explicit uncertain recovery. Do not delete old locks during migration without quiescing/reconciling them. |
+| `runtime/src/mcp/commands-server.ts` (`createCommandsMcpServer`, `createTask`, `ActiveCommand`) | Authorize and resolve argv before scheduler admission; create independently owned subscriptions and fan out bounded progress/result. Replace immediate lease refusal and one-task/one-process cancellation with subscriber detach and last-subscriber cleanup. Revalidate queued grants and inputs before launch. |
+| `runtime/src/mcp/commands-execution.ts` (`prepareCommand`, `runApprovedCommand`), `command-process-tree.ts` | Keep execution and descendant cleanup single-owned per actual run. Derive trusted effective execution semantics, resources and input identity; qualify read-only Git profile, isolate or serialize cache/output writes; report input freshness. Preserve OS confinement and cleanup uncertainty. |
+| `runtime/src/mcp/command-task-store.ts` (`DurableCommandTaskStore`) | Model separate subscriber task records and one execution lifecycle; preserve owner checks, durable terminal results, bounded retention and independent cancellation/revocation. A subscriber cancellation must not mark a still-needed execution settled. Reconcile interrupted execution once, then project each authorized task outcome. |
+| `runtime/src/mcp/chatgpt-backend-pool.ts` (`ScopedController`, `admitted`, `PooledBackendController`) and `gateway-admission.ts` | All combined external and locally admitted Commands routes use the same scheduling owner. Preserve trusted conversation/session/workspace/role binding, private grant handling, independent task pins, idle/retirement behavior, and actual execution affinity across generation cutover. Do not implement generic MCP request coalescing here: unrelated tools have different effects. |
+| `runtime/src/platform/mcp-gateway-service.ts`, `runtime/src/config/render-chatgpt-supergateway.ts`, `runtime/src/shared/autodev-home.ts`, `runtime/src/cli/lease.ts` | Provision a single protected scheduler state location and generation owner; align CLI inspection and gateway environment rather than relying on inherited provider-home defaults. Ensure old/new generations cannot execute conflicting work during migration or restart. Replace lease operations with scheduler recovery/inspection of actual execution evidence. |
+| `runtime/src/mcp/mcp-telemetry.ts`, `gateway-observations.ts`, `runtime/src/control-api/`, `core/`, `console/src/features/mcps/` | Separate execution counts from tool-call/subscriber counts; publish live running, joining, queued, cleanup-uncertain and unavailable states through existing MCP runtime observations and authenticated Console resource. Bound dimensions and retention; do not expose other sessions' task IDs or raw output to agents. |
+| `runtime/tests/commands-mcp.test.ts`, `commands-mcp-integration.test.ts`, `command-workspace-lease.test.ts`, `command-task-store.test.ts`, `gateway-local-admission.integration.test.ts`, `chatgpt-supergateway.integration.test.ts` | Migrate exclusive-admission assertions to real single-flight, independent ownership, conflict queue, changed-input, cancellation, crash and generation-handoff fixtures. Keep all existing confinement/approval/uncertain-cleanup negative tests. |
+
+#### Equivalence and freshness
+
+Compute a trusted execution key from the physical workspace identity and
+overlap scope, approved catalogue and command ID, fully resolved arguments,
+executable/toolchain identity, effective environment/profile and permitted
+result visibility, and a verified command-specific input revision. Include
+dirty and untracked inputs, dependency and configuration state, ignored
+inputs actually consumed, and symlink targets where allowed. Git HEAD or a
+hash of argv alone is insufficient. Exclude generated outputs only after
+proving they cannot be inputs to that command. Prefer a verified immutable
+input snapshot where compatible; for live-workspace execution, establish
+start and completion evidence and track modifications throughout the run.
+File events may optimize invalidation but cannot prove absence of changes
+after event loss or a change-and-restore race. Filesystem MCP, native tools
+and manual writes are not all governed by the Commands scheduler. If
+input coverage or stability cannot be established, do not join and do not
+claim a successful process exit proves the latest source revision. Queue a
+fresh run for a newer request; label earlier results with their observed
+input freshness. Do not add caller-controlled fingerprints or general
+content-addressed result caching.
+
+#### Execution and subscriber lifecycle
+
+Bound the per-workspace and host queue, execution count, subscriber count,
+result bytes and retention. Use fair conflict-aware FIFO admission so
+constant read traffic cannot starve a queued writer. A queued subscriber
+can cancel or expire without ever creating a subprocess. A join requires
+its own effective grant and compatible visibility; a weaker or revoked
+role never inherits the first caller's authority. Each subscriber has
+its own opaque native task ID, owner, deadline, progress and result;
+one execution ID remains internal. A late subscriber receives bounded
+available progress and the observed result, not a replay of unbounded
+logs or another owner's metadata. Detach a cancelled/revoked subscriber;
+only stop execution when the last authorized subscriber leaves or the
+execution's own deadline/authorization requires it. Keep resource
+ownership through verified descendant settlement. If cleanup is uncertain,
+quarantine the affected conflicts and expose an actionable recovery state;
+never retry an uncertain mutation or clear a guard by age alone.
+
+Long-running async Tasks must route correctly through the pinned
+Supergateway and actual clients before cutover. Ordinary calls are bounded
+by the entire transport chain, not just the subprocess timeout; do not
+mask the existing upstream Tasks gap by inventing job tools or unbounded
+waits. Use native progress only where qualified. Record actual execution
+spans once and subscriber admission/wait/outcome spans separately.
 
 Do not retry a mutating command or an uncertain submission automatically. On failure distinguish rejected, startup failure, nonzero exit, timed out, cancelled and uncertain outcomes. Retain uncertainty when completion or termination cannot be established.
 
@@ -710,7 +813,7 @@ Use synthetic fixtures for unit tests and independent canonical-source validatio
 | Output bounds | Bounded buffers and truthful truncation/failure |
 | Deadline and cancellation | Bounded termination and explicit status |
 | Env filtering | No unauthorized inherited variables |
-| Concurrent requests | Queue limits and workspace serialization |
+| Concurrent requests | One subprocess for equivalent authorized in-flight calls; independent subscriber receipts; bounded fair conflict queue and compatible parallel work |
 | Configuration drift | Native generation/check and independent expected policy |
 
 ### Security acceptance (real OS subprocesses, not only mocks)
@@ -746,6 +849,12 @@ Use synthetic fixtures for unit tests and independent canonical-source validatio
 | Cancel/timeout | Command and descendants terminated or uncertainty explicitly surfaced |
 | Runtime/backend crash/restart | Defined termination/recovery; no false completion or replay |
 | Revocation or shutdown | No new work; bounded cleanup |
+| Equivalent build/test from two sessions/providers | One observed subprocess; independently owned progress/results; no second launch |
+| Same command after dirty/untracked/dependency input change | Does not join older execution; fresh validation; changing inputs marked non-conclusive |
+| Non-equivalent arguments, policy, confinement or result visibility | No sharing; authorize and schedule independently |
+| Joiner cancels/revokes/disconnects | Other authorized subscriber continues; last subscriber cleanup verified |
+| Queue timeout/cancellation and writer fairness | Bounded wait; cancelled/expired work never launches; conflicting writer not starved |
+| Scheduler crash, generation cutover, uncertain cleanup | No conflicting launch or automatic mutation replay; independently owned outcomes/recovery visible |
 | Duplicate/uncertain submission | No silent duplicate mutation |
 | Excess output/expired retention | Bounded storage, secure cleanup |
 
@@ -1114,6 +1223,16 @@ still needs the deployed services.
 ## 13. Open decisions and known blockers
 
 - Native asynchronous MCP Tasks through the combined external gateway are **blocked by a confirmed dependency gap**. The installed SDK's latest protocol is `2025-11-25`; the pool now offers that version upstream, follows the SDK's supported-version negotiation downstream, and rejects unsupported backend responses. Supergateway 4.2.2's installed `dist/lib/combinedRules.js` and `combinedCatalog.js` merge the backend capabilities but route only named tools/prompts and resources/completions. None of `tasks/list`, `tasks/get`, `tasks/result`, or `tasks/cancel` is handled by that combined router. Five isolated tests on checksum-matched copies of those two modules (Node 22.16.0) confirmed the ordinary tool route works and each task method throws JSON-RPC `-32601`. This is dependency-level evidence, not a deployed gateway/tunnel test. Resolve through supported upstream combined task routing, including task ownership and collision-safe IDs; do not route to every backend, fork an independent aggregator, add text job tools or retry uncertain commands. Use `pnpm autodev -- gateway check-tasks` for a fresh-session, read-only check of the installed combined endpoints. It reports the negotiated version and listing status without task IDs, payloads or keys. Passing listing alone does not qualify creation, result retrieval, cancellation, reconnection or external client support; those still need end-to-end tests.
+- In-flight coalescing and conflict-aware scheduling are new target
+  requirements, not implemented by the existing exclusive lease. Migrate
+  the single execution owner, input equivalence, native subscriber lifecycle,
+  queue, observability and recovery together as described in section 5.
+  The gateway supplies `CODEX_HOME` but the CLI defaults to `~/.autodev`
+  when neither home variable is set; the current state resolver
+  (`autodevStateHome`) falls back to `CODEX_HOME`. This can split lease
+  inspection from the actual broker state. Fix canonical state-home
+  projection and inspect/reconcile both locations before removing the old
+  mechanism. Never assume an empty CLI listing proves the gateway is idle.
 - Trusted external conversation-to-role/workspace/session binding and cross-session task ownership require live acceptance.
 - Backend pool idle reaping still needs qualification. The backend's own task
   store now has durable retention and restart semantics; what remains open is

@@ -1545,7 +1545,7 @@ the normal 5,000 ms deadline returned in 105 ms. Runtime's default Playtesting
 read path lazily awaits Data-owned schema creation/migrations on its first GET
 (`runtime/src/control-api/playtesting.ts` →
 `data/src/playtesting/playtest-repository.ts` →
-`data/src/playtesting/schema.ts`). The sequence is consistent with cold schema
+`data/src/playtesting/clickhouse-schema.ts`). The sequence is consistent with cold schema
 initialization exceeding the user-facing deadline; the exact DDL statement was
 not isolated. This exposes a first-visit Console failure that remains to fix at
 the Runtime/Data initialization boundary, without widening the Console timeout

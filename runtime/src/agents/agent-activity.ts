@@ -538,6 +538,31 @@ export function createAgentActivityTracker({
   }
 
   /**
+  A request can settle once per subject and request ID. A duplicate or a
+  terminal record returns its current snapshot without changing the state.
+  */
+  function settleRequest(
+    subject: string,
+    { requestId = null, outcome = "success", timestamp }: AgentActivityOptions,
+    successState?: (record: ActivityRecord) => string
+  ): AgentActivitySnapshot | null {
+    const rec = subjects.get(subject);
+    if (!rec) return null;
+    if (
+      TERMINAL_STATES.has(rec.state) ||
+      trackEventId(rec.settledRequestIds, requestId)
+    ) {
+      return snapshotRecord(rec, timestamp ?? now());
+    }
+
+    rec.openRequestId = null;
+    const state =
+      outcome === "success" ? (successState?.(rec) ?? "finished") : "failed";
+    transition(rec, state, timestamp);
+    return snapshotRecord(rec, timestamp ?? now());
+  }
+
+  /**
   The request just settled. `hasToolCalls` -- derived by the caller from
   the router-visible response body -- decides the gap state: a response
   that ended with a tool call is followed by tool_wait. A response that
@@ -552,38 +577,19 @@ export function createAgentActivityTracker({
   */
   function endRequest(
     subject: string,
-    {
-      requestId = null,
-      outcome = "success",
-      hasToolCalls = false,
-      inputRequired = false,
-      hasActiveSubagents = false,
-      timestamp
-    }: AgentActivityOptions = {}
+    options: AgentActivityOptions = {}
   ): AgentActivitySnapshot | null {
-    const rec = subjects.get(subject);
-    if (!rec) return null;
-    if (TERMINAL_STATES.has(rec.state))
-      return snapshotRecord(rec, timestamp ?? now());
-    if (requestId && trackEventId(rec.settledRequestIds, requestId)) {
-      return snapshotRecord(rec, timestamp ?? now());
-    }
-    rec.openRequestId = null;
-    if (outcome !== "success") {
-      transition(rec, "failed", timestamp);
-    } else if (
-      hasActiveSubagents ||
-      (rec.role === "orchestrator" && hasLiveChildren(subject))
-    ) {
-      transition(rec, "subagent_wait", timestamp);
-    } else if (hasToolCalls) {
-      transition(rec, "tool_wait", timestamp);
-    } else if (inputRequired) {
-      transition(rec, "user_wait", timestamp);
-    } else {
-      transition(rec, "finished", timestamp);
-    }
-    return snapshotRecord(rec, timestamp ?? now());
+    return settleRequest(subject, options, (rec) => {
+      if (
+        options.hasActiveSubagents ||
+        (rec.role === "orchestrator" && hasLiveChildren(subject))
+      ) {
+        return "subagent_wait";
+      }
+      if (options.hasToolCalls) return "tool_wait";
+      if (options.inputRequired) return "user_wait";
+      return "finished";
+    });
   }
 
   /**
@@ -597,22 +603,9 @@ export function createAgentActivityTracker({
   */
   function finish(
     subject: string,
-    {
-      requestId = null,
-      outcome = "success",
-      timestamp
-    }: AgentActivityOptions = {}
+    options: AgentActivityOptions = {}
   ): AgentActivitySnapshot | null {
-    const rec = subjects.get(subject);
-    if (!rec) return null;
-    if (TERMINAL_STATES.has(rec.state))
-      return snapshotRecord(rec, timestamp ?? now());
-    if (requestId && trackEventId(rec.settledRequestIds, requestId)) {
-      return snapshotRecord(rec, timestamp ?? now());
-    }
-    rec.openRequestId = null;
-    transition(rec, outcome === "success" ? "finished" : "failed", timestamp);
-    return snapshotRecord(rec, timestamp ?? now());
+    return settleRequest(subject, options);
   }
 
   /**

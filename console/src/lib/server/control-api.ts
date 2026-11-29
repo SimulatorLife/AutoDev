@@ -51,6 +51,7 @@ import {
   controlApiMcpServerPatchResponseSchema,
   type ControlApiMcpsResponse,
   controlApiMcpsResponseSchema,
+  CONTROL_API_MODEL_PATCH_SCHEMA_ID,
   type ControlApiModelPatchResponse,
   controlApiModelPatchResponseSchema,
   type ControlApiModelsResponse,
@@ -1146,19 +1147,26 @@ Server-only typed PATCH against the canonical model enablement route,
 invoked by the Console model route handler with the server credential.
 */
 export function patchModel(
+  provider: string,
   model: string,
   enabled: boolean,
   config: ControlApiConfig,
   options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiModelPatchResponse>> {
+  const providerId = provider.toLowerCase();
   return mutateValidatedControlApi(
     "PATCH",
-    `${CONTROL_API_PATHS.models}/${encodeURIComponent(model)}`,
+    `${CONTROL_API_PATHS.models}/${encodeURIComponent(providerId)}/${encodeURIComponent(model)}`,
     { enabled },
-    controlApiModelPatchResponseSchema,
+    controlApiModelPatchResponseSchema.refine(
+      (result) =>
+        result.provider === providerId &&
+        result.model === model &&
+        result.enabled === enabled
+    ),
     {
       what: "model enablement mutation",
-      contract: "autodev-control-model-v1",
+      contract: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
       code: "autodev_control_api_invalid_model_response"
     },
     config,

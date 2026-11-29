@@ -231,6 +231,8 @@ export interface ChatgptBackendPoolOptions {
   Base clean environment inherited by local backends (never contains tunnel/remote secrets).
   */
   readonly gatewayEnv: Record<string, string>;
+  /** Private discovery-only IPC; never used for a client tool or task call. */
+  readonly xacpxCatalogueSocket?: string;
   /**
   Host environment used solely for resolving per-remote-server credentials in memory.
   */
@@ -1538,7 +1540,9 @@ class PooledBackendController {
         typeof resp.result.nextCursor === "string"
           ? resp.result.nextCursor
           : undefined;
-      if (!next || seenCursors.has(next)) break;
+      if (!next) break;
+      if (seenCursors.has(next))
+        throw new Error(`Backend "${this.name}" repeated a tool discovery cursor`);
       seenCursors.add(next);
       cursor = next;
     } while (cursor);
@@ -1968,9 +1972,21 @@ class ScopedController {
     this.resolve = resolve;
     this.options = options;
     this.maxScopes = options.maxConversations ?? DEFAULT_MAX_CONVERSATIONS;
+    const discoverySpec =
+      catalogueSpec.kind === "stdio" &&
+      catalogueSpec.server === MCP_SERVER_XACPX &&
+      options.xacpxCatalogueSocket
+        ? {
+            ...catalogueSpec,
+            env: {
+              ...catalogueSpec.env,
+              XACPX_ORCHESTRATION_SOCKET: options.xacpxCatalogueSocket
+            }
+          }
+        : catalogueSpec;
     this.catalogue = new PooledBackendController(
       name,
-      catalogueSpec,
+      discoverySpec,
       options,
       catalogueDiscovery
     );

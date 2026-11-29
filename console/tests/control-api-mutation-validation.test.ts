@@ -24,6 +24,32 @@ function stubFetch(payload: unknown): typeof fetch {
   return (async () => Response.json(payload)) as typeof fetch;
 }
 
+test("a model mutation confirmation must identify the requested provider", async () => {
+  const result = await patchModel("codex", "gpt-6-luna", false, CONFIG, {
+    fetchImpl: stubFetch({
+      schema: "autodev-control-model-v2",
+      provider: "copilot",
+      model: "gpt-6-luna",
+      enabled: false,
+      previous: true,
+      actor: "autodev-local",
+      reconciliation: {
+        status: {
+          convergence: "converged",
+          desiredGeneration: "enabled=false",
+          observedGeneration: "enabled=false",
+          lastApplyAt: null,
+          lastObservationAt: null,
+          lastError: null,
+          explanation: "The model is disabled."
+        },
+        history: []
+      }
+    })
+  });
+  assert.equal(result.kind, "invalid-response");
+});
+
 test("Control API mutation fetchers fail closed when Runtime responses drift from Core schemas", async () => {
   const missingReconciliation = {
     schema: "autodev-control-provider-role-v3",
@@ -88,9 +114,10 @@ test("Control API mutation fetchers fail closed when Runtime responses drift fro
         provider: "claude"
       })
     }),
-    patchModel("sonnet", false, CONFIG, {
+    patchModel("claude", "sonnet", false, CONFIG, {
       fetchImpl: stubFetch({
-        schema: "autodev-control-model-v1",
+        schema: "autodev-control-model-v2",
+        provider: "claude",
         model: "sonnet",
         enabled: false,
         previous: true,

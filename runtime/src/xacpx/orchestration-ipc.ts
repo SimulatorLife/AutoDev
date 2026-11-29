@@ -133,6 +133,8 @@ class OrchestrationRpcError extends Error {
 export interface XacpxOrchestrationIpcOptions {
   readonly socketPath: string;
   readonly manager: XacpxSessionManager;
+  /** Catalogue startup may register an identity, but cannot launch agents. */
+  readonly discoveryOnly?: boolean;
   readonly authorizedWorkspaceRoot?: string | null;
   readonly maxConcurrentChildrenPerCoordinator?: number;
   readonly repositoryRoot?: string;
@@ -274,6 +276,19 @@ export async function startXacpxOrchestrationIpcServer(
     method: string,
     parameters: Record<string, unknown>
   ): Promise<unknown> => {
+    if (options.discoveryOnly && ![
+      "coordinator.register_external",
+      "coordinator.close",
+      "coordinator.unregister_external",
+      "task.list",
+      "task.get",
+      "agent.list"
+    ].includes(method)) {
+      throw new OrchestrationRpcError(
+        "ORCHESTRATION_INVALID_REQUEST",
+        "The XACPX discovery coordinator cannot execute agent operations."
+      );
+    }
     switch (method) {
       case "coordinator.register_external": {
         const coordinatorSession = nonEmptyString(

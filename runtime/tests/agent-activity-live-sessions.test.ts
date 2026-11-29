@@ -148,6 +148,43 @@ test("a later request without a source session ID cannot inherit a prior ID", ()
   });
 });
 
+test("request settlement is idempotent across completion and finish", () => {
+  const tracker = createAgentActivityTracker({ ttlMs: 5, now: () => 10 });
+  const subject = "thread-subject";
+  assert.equal(tracker.endRequest(subject), null);
+  assert.equal(tracker.finish(subject), null);
+
+  tracker.beginRequest(subject, { requestId: "first", timestamp: 10 });
+  const waiting = tracker.endRequest(subject, {
+    requestId: "first",
+    hasToolCalls: true,
+    timestamp: 11
+  });
+  assert.equal(waiting?.state, "tool_wait");
+  const duplicate = tracker.finish(subject, {
+    requestId: "first",
+    outcome: "failure",
+    timestamp: 12
+  });
+  assert.deepEqual(duplicate, waiting);
+  assert.equal(tracker.getState(subject, 17), "stale");
+
+  tracker.beginRequest(subject, { requestId: "second", timestamp: 18 });
+  const finished = tracker.finish(subject, {
+    requestId: "second",
+    hasToolCalls: true,
+    timestamp: 19
+  });
+  assert.equal(finished?.state, "finished");
+  assert.equal(finished?.updatedAt, 19);
+  const late = tracker.endRequest(subject, {
+    requestId: "late",
+    outcome: "failure",
+    timestamp: 20
+  });
+  assert.deepEqual(late, finished);
+});
+
 test("terminal and stale records do not appear in the live-session projection", () => {
   let now = 10;
   const tracker = createAgentActivityTracker({ ttlMs: 5, now: () => now });

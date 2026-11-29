@@ -40,7 +40,7 @@ import {
   type PlaytestArtifactStore,
   PLAYTESTS_ARTIFACT_MAX_BYTES
 } from "./artifact-store.ts";
-import { withoutControlCharacters } from "./recorded-text.ts";
+import { withoutControlCharacters } from "./control-character-sanitization.ts";
 
 function resolveChromiumExecutablePath(
   browserType: Pick<typeof chromium, "executablePath">

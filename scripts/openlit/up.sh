@@ -490,11 +490,11 @@ while :; do
 	if command -v node >/dev/null 2>&1; then
 		AUTODEV_OPENLIT_USAGE_URL="${AUTODEV_OPENLIT_USAGE_URL:-http://127.0.0.1:${PORT:-3000}}" \
 		AUTODEV_OPENLIT_USAGE_TOKEN="${CONSOLE_USAGE_TOKEN_OVERRIDE:-$AUTODEV_OPENLIT_USAGE_TOKEN}" \
-			node "$REPO_ROOT/runtime/src/platform/usage-contract.ts" || verify_status=$?
+			node "$REPO_ROOT/runtime/src/platform/verify-deployed-usage.ts" || verify_status=$?
 	else
 		AUTODEV_OPENLIT_USAGE_URL="${AUTODEV_OPENLIT_USAGE_URL:-http://127.0.0.1:${PORT:-3000}}" \
 		AUTODEV_OPENLIT_USAGE_TOKEN="${CONSOLE_USAGE_TOKEN_OVERRIDE:-$AUTODEV_OPENLIT_USAGE_TOKEN}" \
-			pnpm --dir "$REPO_ROOT/runtime" exec node src/platform/usage-contract.ts || verify_status=$?
+			pnpm --dir "$REPO_ROOT/runtime" exec node src/platform/verify-deployed-usage.ts || verify_status=$?
 	fi
 	if [[ "$verify_status" -eq 0 ]]; then
 		break

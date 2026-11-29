@@ -15,7 +15,7 @@ import {
 } from "@simulatorlife/autodev-data/workspaces";
 
 import { errorBody, sendJson } from "../router/proxy.ts";
-import { readControlApiJsonObject } from "./body.ts";
+import { readControlApiJsonObject } from "./json-request-body.ts";
 
 const APPROVAL_ROUTE_PATTERN =
   /^\/control\/workspaces\/([^/]+)\/playtesting-approval(?:\/(revoke))?$/u;

@@ -17,14 +17,15 @@ import path from "node:path";
 
 import {
   clientSurfaceFromOriginator,
+  isRecord,
   type RecentSessionSummary,
   safeAutoDevSessionId,
   SESSION_RECENT_LIST_SCHEMA,
   type SessionRecentListResponse
 } from "@simulatorlife/autodev-core";
 
+import type { MutableRecentSession } from "./mutable-session-types.ts";
 import { readNativeSessionEvidence } from "./native-session-evidence.ts";
-import type { MutableRecentSession } from "./working-shapes.ts";
 
 /**
 The `session_meta` record, as it appears at the head of every rollout JSONL.
@@ -48,10 +49,6 @@ const COLLATOR = new Intl.Collator();
 const HEAD_READ_LIMIT = 4 * 1024 * 1024;
 const HEAD_CHUNK_BYTES = 65_536;
 const RECENT_SCAN_FILE_LIMIT = 600;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
 Read the `session_meta` payload of a rollout, keeping only the known fields.

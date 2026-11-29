@@ -21,23 +21,24 @@ import path from "node:path";
 import {
   classifyToolFailure,
   clientSurfaceFromOriginator,
+  isRecord,
   type SessionInvestigation,
   type SessionThreadEfficiency,
   type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
 import { isPathWithin } from "../files/path-containment.ts";
-import {
-  parseSessionMetaPayload,
-  type SessionMetaPayload
-} from "./rollout-discovery.ts";
 import type {
   MutableFailure,
   MutableGap,
   MutableInvestigation,
   MutableItem,
   MutableTurn
-} from "./working-shapes.ts";
+} from "./mutable-session-types.ts";
+import {
+  parseSessionMetaPayload,
+  type SessionMetaPayload
+} from "./rollout-discovery.ts";
 
 /**
 The `turn_context` record: carries the model the turn ran against.
@@ -188,10 +189,6 @@ const PROVIDER_KEY_REGEX =
 const SECRET_ASSIGNMENT_REGEX =
   /([A-Za-z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/giu;
 const REDACTED = "[redacted]";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
 Remove the credentials from an excerpt.

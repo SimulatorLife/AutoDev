@@ -36,10 +36,12 @@ that body at all, so keeping it would have left a control that silently
 failed every submission.
 */
 export function ModelToggle({
+  provider,
   model,
   enablement,
   returnTo
 }: {
+  readonly provider: string;
   readonly model: string;
   readonly enablement: ControlApiEnablement | undefined;
   readonly returnTo: string;
@@ -76,10 +78,15 @@ export function ModelToggle({
     {
       role: "group",
       method: "POST",
-      action: `/api/models/${encodeURIComponent(model)}`,
+      action: `/api/models/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`,
       className: "inline-flex",
       "data-enablement-form": "model"
     },
+    React.createElement("input", {
+      type: "hidden",
+      name: "provider",
+      value: provider
+    }),
     React.createElement("input", {
       type: "hidden",
       name: "model",

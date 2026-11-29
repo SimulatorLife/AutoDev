@@ -51,7 +51,7 @@ import { isSmartDirectVisualPolicyAvailable } from "../playtesting/smart-direct-
 import { isPlaytestVisualBrowserDriverAvailable } from "../playtesting/visual-browser-driver.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { readControlApiJsonObject } from "./body.ts";
+import { readControlApiJsonObject } from "./json-request-body.ts";
 
 const RUNS_PATH = "/control/playtesting/runs";
 const REQUEST_LOOKUP_PATH = RUNS_PATH + "/by-request";

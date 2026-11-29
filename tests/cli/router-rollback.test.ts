@@ -15,11 +15,10 @@ import {
   ingressControlTokenFile,
   ingressSocketDirectory
 } from "@simulatorlife/autodev-runtime/platform";
-
 import {
   generationIdForRelease,
   uniqueGenerationId
-} from "../../runtime/src/router/ingress-client.ts";
+} from "@simulatorlife/autodev-runtime/router/ingress-client";
 
 const TOKEN = "t".repeat(48);
 

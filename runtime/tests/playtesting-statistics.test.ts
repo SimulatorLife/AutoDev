@@ -29,18 +29,15 @@ import {
   type HumanPlaytestStudy,
   PLAYTESTS_HUMAN_STUDY_SCHEMA
 } from "@simulatorlife/autodev-core";
-
 import {
+  EXPECTED_LOCK_TAG,
+  EXPECTED_SCIENTIFIC_LOCK,
   PlaytestStatisticInputError,
   PlaytestStatisticLockDriftError,
   PlaytestStatisticTransportError,
+  resolvePlaytestStatEnvironment,
   RuntimePlaytestStatAnalysis
-} from "../src/playtesting/statistics/analysis.ts";
-import { resolvePlaytestStatEnvironment } from "../src/playtesting/statistics/environment.ts";
-import {
-  EXPECTED_LOCK_TAG,
-  EXPECTED_SCIENTIFIC_LOCK
-} from "../src/playtesting/statistics/lock-manifest.ts";
+} from "@simulatorlife/autodev-runtime/playtesting/statistics";
 
 const RUN_FIXTURE_FLAG = "RUN_PLAYTEST_STATISTICS_FIXTURE";
 

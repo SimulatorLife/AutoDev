@@ -55,6 +55,8 @@ import {
   localPoolServerKey,
   localSurfaceName,
   parseRulesyncExternalMcpPermissions,
+  qualifiedToolNames,
+  type ChatgptSupergatewayConfig,
   renderChatgptBackendPoolConfig,
   renderChatgptSupergatewayConfig,
   requiredRemoteSecretNames,
@@ -86,7 +88,7 @@ import {
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
-import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
+import { listPaginatedMcpTools, probeLiveToolListing } from "../mcp/tool-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { runtimeBinDirectory } from "../shared/executables.ts";
 import {
@@ -533,6 +535,8 @@ export interface McpGatewayDependencies {
   launchValues(paths: ServicePaths): LaunchAgentValues;
   // Whether a LaunchAgent's own process owns and serves `port`.
   ready(job: ServiceLaunchd, label: string, port: number): Promise<boolean>;
+  /** Probe actual published tools, not just the HTTP readiness endpoint. */
+  verifyPublishedInventory?(config: ChatgptSupergatewayConfig, key: string): Promise<void>;
   portFree(port: number): boolean;
   wait: typeof waitForProbe;
   run(
@@ -1121,6 +1125,7 @@ export function defaultMcpGatewayDependencies(): McpGatewayDependencies {
     backend: externalMcpBackend,
     launchValues: resolveLaunchAgentValues,
     ready: (job, label, port) => serviceReady(job, label, [port]),
+    verifyPublishedInventory,
     portFree,
     wait: waitForProbe,
     run: runCommand
@@ -1303,6 +1308,40 @@ function renderGateway(
 }
 
 /**
+Validate every published role against the live MCP inventory. Supergateway
+may serve /readyz even after omitting a failed upstream at startup.
+*/
+export async function verifyPublishedInventory(
+  config: ChatgptSupergatewayConfig,
+  key: string
+): Promise<void> {
+  const surfaces = Object.entries(config.mcpServers).flatMap(
+    ([role, surface]) => "mcpServers" in surface ? [[role, surface] as const] : []
+  );
+  if (surfaces.length === 0) throw new Error("No published MCP role surfaces");
+  await Promise.all(surfaces.map(async ([role, surface]) => {
+    const endpoint = new URL(
+      `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
+    );
+    const expected = qualifiedToolNames({
+      ...config,
+      mcpServers: { [role]: surface }
+    });
+    const listing = await probeLiveToolListing(endpoint, key);
+    if (listing.status !== "ok")
+      throw new Error(`Live MCP inventory for '${role}' could not be listed (${listing.status})`);
+    const actual = [...listing.tools].sort();
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      const missing = expected.filter((tool) => !actual.includes(tool));
+      // Never log unknown upstream tool definitions or credentials.
+      throw new Error(
+        `Live MCP inventory mismatch for '${role}' (missing: ${missing.join(", ") || "none"}; unexpected or duplicate tools: ${actual.filter((tool, index) => !expected.includes(tool) || (index > 0 && actual[index - 1] === tool)).length})`
+      );
+    }
+  }));
+}
+
+/**
 Whether the installed gateway service matches its state and serves.
 */
 export async function checkMcpGateway(
@@ -1362,7 +1401,7 @@ export async function checkMcpGateway(
       )
     )
       return false;
-    return (
+    const isReady = (
       launchAgentMatches(
         serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
         serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL),
@@ -1374,6 +1413,9 @@ export async function checkMcpGateway(
         state.mcpPort
       ))
     );
+    if (!isReady) return false;
+    await dependencies.verifyPublishedInventory?.(config, privateRead(keyFile));
+    return true;
   } catch {
     return false;
   }
@@ -1650,6 +1692,11 @@ async function reconcileGateway(
       ))
     )
       throw new Error("MCP gateway did not become ready");
+    stage = "live MCP inventory";
+    await dependencies.verifyPublishedInventory?.(
+      supergatewayConfigSchema.parse(JSON.parse(rendered.supergateway)),
+      privateRead(mcpGatewayAuthPaths(paths.codexHome).keyFile)
+    );
     privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
     isCommitted = true;
     writeLine(
@@ -1731,51 +1778,68 @@ export async function runMcpGatewayDaemon(
     state.servicePath,
     { role: state.role }
   );
-  let backendPool: ChatgptBackendPoolHandle | undefined;
-  const ledger = publishedGatewayCallObservations(paths.codexHome, {
-    nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null
-  });
-  try {
-    backendPool = await startChatgptBackendPool(
-      chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw)),
-      {
-        gatewayEnv: gatewayEnvironment,
-        secretEnv: environment,
-        observations: ledger.observations,
-        admission: createGatewayAdmission({
-          repositoryRoot: paths.repositoryRoot,
-          node: state.node,
-          home: paths.home,
-          codexHome: paths.codexHome,
-          catalogueWorkspace: state.workspace,
-          // Launchd runs this module from a physical source generation.
-          // A failed or concurrent install may already have repointed src;
-          // dynamic backends must use the same generation as this daemon.
-          runtimeSource: path.resolve(import.meta.dirname, ".."),
-          ...(dependencies.backend && { backend: dependencies.backend })
-        })
-      }
-    );
-    const gateway = (dependencies.spawnProcess ?? spawn)(
-      state.supergateway,
-      ["--config", config, "--exitWithProcess", String(process.pid)],
-      {
-        cwd: state.workspace,
-        env: {
-          ...gatewayEnvironment,
-          [CHATGPT_MCP_POOL_PORT_ENV]: String(backendPool.port),
-          [CHATGPT_MCP_POOL_TOKEN_ENV]: backendPool.token
-        },
-        stdio: ["pipe", "inherit", "inherit"]
-      }
-    );
-    return await superviseChild(gateway, "Supergateway");
-  } finally {
-    // Stop publishing live evidence as soon as the gateway is no longer
-    // serving, even if backend shutdown takes longer or fails.
-    ledger.close();
-    await backendPool?.close().catch(() => {});
-  }
+  const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
+  const serve = async (xacpxCatalogueSocket?: string): Promise<number> => {
+    let backendPool: ChatgptBackendPoolHandle | undefined;
+    const ledger = publishedGatewayCallObservations(paths.codexHome, {
+      nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null
+    });
+    try {
+      backendPool = await startChatgptBackendPool(
+        poolConfig,
+        {
+          gatewayEnv: gatewayEnvironment,
+          ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
+          secretEnv: environment,
+          observations: ledger.observations,
+          admission: createGatewayAdmission({
+            repositoryRoot: paths.repositoryRoot,
+            node: state.node,
+            home: paths.home,
+            codexHome: paths.codexHome,
+            catalogueWorkspace: state.workspace,
+            // Launchd runs this module from a physical source generation.
+            // A failed or concurrent install may already have repointed src;
+            // dynamic backends must use the same generation as this daemon.
+            runtimeSource: path.resolve(import.meta.dirname, ".."),
+            ...(dependencies.backend && { backend: dependencies.backend })
+          })
+        }
+      );
+      const gateway = (dependencies.spawnProcess ?? spawn)(
+        state.supergateway,
+        ["--config", config, "--exitWithProcess", String(process.pid)],
+        {
+          cwd: state.workspace,
+          env: {
+            ...gatewayEnvironment,
+            [CHATGPT_MCP_POOL_PORT_ENV]: String(backendPool.port),
+            [CHATGPT_MCP_POOL_TOKEN_ENV]: backendPool.token
+          },
+          stdio: ["pipe", "inherit", "inherit"]
+        }
+      );
+      return await superviseChild(gateway, "Supergateway");
+    } finally {
+      // Stop publishing live evidence as soon as the gateway is no longer
+      // serving, even if backend shutdown takes longer or fails.
+      ledger.close();
+      await backendPool?.close().catch(() => {});
+    }
+  };
+  // Supergateway builds its inventory eagerly. A catalogue launch must not
+  // register against a Router that may still be booting or changing generation.
+  // Actual tool/task calls still use the live Router socket in gatewayEnv.
+  return Object.values(poolConfig.servers).some(
+    (spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX
+  )
+    ? withXacpxDiscoveryProbe(
+        state.workspace,
+        paths.repositoryRoot,
+        gatewayEnvironment,
+        (probe) => serve(probe.XACPX_ORCHESTRATION_SOCKET)
+      )
+    : serve();
 }
 
 /**

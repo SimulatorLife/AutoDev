@@ -18,7 +18,7 @@ import {
 } from "@simulatorlife/autodev-data/workspaces";
 
 import { errorBody, sendJson } from "../router/proxy.ts";
-import { readControlApiJsonObject } from "./body.ts";
+import { readControlApiJsonObject } from "./json-request-body.ts";
 
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;

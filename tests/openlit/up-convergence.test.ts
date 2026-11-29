@@ -236,7 +236,7 @@ exit 0
   // `up.sh` runs these scripts with `node` when it is on the PATH and through
   // `pnpm` otherwise, so both are stubbed the same way.
   const scriptStub = `#!/usr/bin/env bash
-if [[ "$*" == *"usage-contract.ts"* && -n "\${STUB_VERIFY_SCRIPT:-}" ]]; then
+if [[ "$*" == *"verify-deployed-usage.ts"* && -n "\${STUB_VERIFY_SCRIPT:-}" ]]; then
   exec bash "$STUB_VERIFY_SCRIPT"
 fi
 exit 0
@@ -283,7 +283,7 @@ interface RunOptions {
   */
   readonly systemLogRows?: string;
   /**
-  Optional bash snippet run instead of usage-contract.ts.
+  Optional bash snippet run instead of verify-deployed-usage.ts.
   */
   readonly verifyScript?: string;
 }

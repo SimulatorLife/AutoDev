@@ -25,16 +25,17 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import type {
-  SessionBridgeLogAlert,
-  SessionEfficiencySummary,
-  SessionLiveReport,
-  SessionLogFileSummary
+import {
+  isRecord,
+  type SessionBridgeLogAlert,
+  type SessionEfficiencySummary,
+  type SessionLiveReport,
+  type SessionLogFileSummary
 } from "@simulatorlife/autodev-core";
 
+import type { Mutable } from "./mutable-session-types.ts";
 import { readHeadMeta, rolloutFiles } from "./rollout-discovery.ts";
 import { fileDigest } from "./thread-tracer.ts";
-import type { Mutable } from "./working-shapes.ts";
 
 /**
 The router's `/status` body, as this module reads it.
@@ -61,10 +62,6 @@ const BRIDGE_LOG_ALERT_REGEX =
 const BRIDGE_LOG_TAIL_BYTES = 64 * 1024;
 const WRITING_WINDOW_MS = 10 * 60 * 1000;
 const OPEN_THREAD_SCAN_LIMIT = 200;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function countMap(raw: unknown): Record<string, number> | null {
   if (!isRecord(raw)) return null;

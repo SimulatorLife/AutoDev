@@ -90,6 +90,11 @@ stderr); `console` is a lint error everywhere else. Do not relax a rule to make
 a change pass: fix the code, or add a narrowly scoped disable with a
 `-- reason`.
 
+The CLI and service manager use
+`@simulatorlife/autodev-runtime/router/ingress-client` for ingress status
+and generation lifecycle calls. Playtest statistical analysis is exposed at
+`@simulatorlife/autodev-runtime/playtesting/statistics`.
+
 Dead-code detection uses [Knip](https://knip.dev) (`knip.jsonc`). `pnpm run knip`
 checks the whole repository; `pnpm run knip:production` ignores tests, so it
 also reports source that only tests still reach. Knip follows imports, so any

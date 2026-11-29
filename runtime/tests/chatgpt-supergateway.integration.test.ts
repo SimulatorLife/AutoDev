@@ -39,7 +39,8 @@ import {
   chatgptSupergatewayEnvironment,
   DEFAULT_CHATGPT_SESSION_TIMEOUT_MS,
   renderChatgptBackendPoolConfig,
-  renderChatgptSupergatewayConfig
+  renderChatgptSupergatewayConfig,
+  supergatewayConfigSchema
 } from "../src/config/render-chatgpt-supergateway.ts";
 import {
   CHATGPT_MCP_POOL_PORT_ENV,
@@ -78,11 +79,13 @@ import {
   readMcpGatewayState,
   resolveSupergateway,
   runMcpGatewayDaemon,
-  serviceReady
+  serviceReady,
+  verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
 import { resolveCommandOnPath } from "../src/platform/runtime-files.ts";
 import { resolveCocoIndexBinary } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
+import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import {
   resolveXacpxOrchestrationSocketPath,
@@ -158,7 +161,8 @@ async function startSupergatewayServer(
   config: string,
   cwd: string,
   environment: Record<string, string>,
-  port: number
+  port: number,
+  xacpxCatalogueSocket?: string
 ): Promise<ChildProcess> {
   let logs = "";
   const pool = environment[CHATGPT_MCP_POOL_PORT_ENV]
@@ -170,7 +174,11 @@ async function startSupergatewayServer(
             "utf8"
           )
         ),
-        { gatewayEnv: environment, secretEnv: environment }
+        {
+          gatewayEnv: environment,
+          secretEnv: environment,
+          ...(xacpxCatalogueSocket && { xacpxCatalogueSocket })
+        }
       );
   const child = spawn(
     executable,
@@ -1622,6 +1630,27 @@ test(
       );
       assert.equal(readFileSync(plistFile, "utf8"), before);
       assert.equal(readMcpGatewayState(codexHome)?.role, "smart");
+
+      // /readyz alone is insufficient: a live gateway with an omitted
+      // upstream must fail qualification and preserve the prior generation.
+      const inventoryFailure = {
+        ...gatewayDeps,
+        verifyPublishedInventory: async () => {
+          throw new Error("fixture live inventory omitted XACPX");
+        }
+      };
+      assert.equal(await checkMcpGateway(paths, inventoryFailure), false);
+      await assert.rejects(
+        ensureMcpGateway(
+          paths,
+          { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "orchestrator" },
+          undefined,
+          inventoryFailure
+        ),
+        /MCP gateway setup failed \(live MCP inventory\): fixture live inventory omitted XACPX/u
+      );
+      assert.equal(readFileSync(plistFile, "utf8"), before);
+      assert.equal(readMcpGatewayState(codexHome)?.generation, smart.generation);
 
       // The daemon runs the backend pool in-process and Supergateway with the
       // pool's address and token but no tunnel credential.
@@ -3361,13 +3390,8 @@ test(
         target: createMockAgentForLaunch(launch)
       })
     });
-    const ipcServer = await startXacpxOrchestrationIpcServer({
-      socketPath,
-      manager,
-      authorizedWorkspaceRoot: workspace,
-      maxConcurrentChildrenPerCoordinator: 2,
-      repositoryRoot: repository
-    });
+    let ipcServer: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
+    let discovery: Awaited<ReturnType<typeof startXacpxDiscoveryProbe>> | undefined;
 
     const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
     const keyFileA = path.join(root, "supergateway-a.key");
@@ -3466,9 +3490,13 @@ test(
     const callA = inConversation(clientA, "conversation-a");
     const callB = inConversation(clientB, "conversation-b");
     try {
+      // Cold boot: the real Router does not exist yet. Discovery must
+      // still publish the native XACPX registry, without running any task.
+      discovery = await startXacpxDiscoveryProbe(workspace, repository);
+      assert.equal(existsSync(socketPath), false);
       [gatewayA, gatewayB] = await Promise.all([
-        startSupergatewayServer(executable, configA, workspace, environmentA, portA),
-        startSupergatewayServer(executable, configB, workspace, environmentB, portB)
+        startSupergatewayServer(executable, configA, workspace, environmentA, portA, discovery.socketPath),
+        startSupergatewayServer(executable, configB, workspace, environmentB, portB, discovery.socketPath)
       ]);
 
       // Route coordinator A through real tunnel-client dev proxy when installed.
@@ -3534,6 +3562,43 @@ test(
         ),
         { timeout: 45_000 }
       );
+
+      const liveConfig = supergatewayConfigSchema.parse(
+        JSON.parse(readFileSync(configA, "utf8"))
+      );
+      await verifyPublishedInventory(liveConfig, tokenA);
+      const missingConfig = structuredClone(liveConfig);
+      const orchestrator = missingConfig.mcpServers.orchestrator!;
+      assert.ok("mcpServers" in orchestrator);
+      orchestrator.mcpServers.xacpx!.tools.push("fixture_missing_tool");
+      await assert.rejects(
+        verifyPublishedInventory(missingConfig, tokenA),
+        /missing: xacpx__fixture_missing_tool/u
+      );
+      const expectedTools = Object.entries(grants)
+        .flatMap(([server, names]) => names.map((name) => server + "__" + name))
+        .sort();
+      assert.deepEqual((await clientA.listTools()).tools.map((tool) => tool.name).sort(), expectedTools);
+      assert.deepEqual((await clientB.listTools()).tools.map((tool) => tool.name).sort(), expectedTools);
+
+      // A real call before Router startup must fail rather than fall back
+      // to the isolated discovery coordinator (which has no child tasks).
+      const beforeRouter = await callA({
+        name: "xacpx__task_list",
+        arguments: {}
+      }).then((result) => result.isError === true, () => true);
+      assert.equal(beforeRouter, true);
+      assert.equal(recordedLaunches.length, 0);
+
+      // Bring up the real IPC without restarting either gateway. All
+      // subsequent calls must use this Router, not the discovery socket.
+      ipcServer = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: workspace,
+        maxConcurrentChildrenPerCoordinator: 2,
+        repositoryRoot: repository
+      });
 
       // 1. Delegate writable worker and read-only explorer through canonical xacpx MCP.
       const workerDelegate = await callA({
@@ -3729,7 +3794,8 @@ test(
       await stopProcess(proxyA);
       await stopProcess(gatewayA);
       await stopProcess(gatewayB);
-      await ipcServer.close();
+      await ipcServer?.close();
+      await discovery?.close();
       await manager.closeAllSessions();
       rmSync(root, { recursive: true, force: true });
     }

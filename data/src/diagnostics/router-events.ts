@@ -14,16 +14,17 @@ import { createReadStream, existsSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
-import type {
-  AcpPinRecord,
-  SessionRouterEventRow,
-  SessionRouterFailure,
-  SessionRouterSkippedEvent,
-  SessionRouterSummary,
-  SessionThreadTrace
+import {
+  type AcpPinRecord,
+  isRecord,
+  type SessionRouterEventRow,
+  type SessionRouterFailure,
+  type SessionRouterSkippedEvent,
+  type SessionRouterSummary,
+  type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
-import type { MutableProviderStats } from "./working-shapes.ts";
+import type { MutableProviderStats } from "./mutable-session-types.ts";
 
 const COLLATOR = new Intl.Collator();
 const TIMESTAMP_REGEX = /"timestamp":"([^"]+)"/u;
@@ -51,10 +52,6 @@ interface RouterEventFields {
   selection?: string;
   errorName?: string;
   errorCode?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseRouterEvent(raw: unknown): RouterEventFields | null {

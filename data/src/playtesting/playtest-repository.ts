@@ -42,6 +42,20 @@ import {
   type OpenLitClickHouseOptions,
   resolveOpenLitClickHouseConnection
 } from "../openlit/clickhouse-config.ts";
+import {
+  ensurePlaytestSchema,
+  PLAYTEST_BATCHES_TABLE,
+  PLAYTEST_BENCHMARKS_TABLE,
+  PLAYTEST_COMPARISONS_TABLE,
+  PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE,
+  PLAYTEST_EPISODES_TABLE,
+  PLAYTEST_EXPERIMENTS_TABLE,
+  PLAYTEST_FINDINGS_TABLE,
+  PLAYTEST_HUMAN_STUDIES_TABLE,
+  PLAYTEST_HUMAN_SUMMARIES_TABLE,
+  PLAYTEST_LAUNCH_INTENTS_TABLE,
+  PLAYTEST_REVIEWS_TABLE
+} from "./clickhouse-schema.ts";
 import { decodePlaytestCursor, encodePlaytestCursor } from "./cursor.ts";
 import { PlaytestSourceUnavailableError } from "./errors.ts";
 import {
@@ -84,20 +98,6 @@ import {
   migrateLegacyEpisodeForStorage,
   toClickHouseDateTime
 } from "./row-codec.ts";
-import {
-  ensurePlaytestSchema,
-  PLAYTEST_BATCHES_TABLE,
-  PLAYTEST_BENCHMARKS_TABLE,
-  PLAYTEST_COMPARISONS_TABLE,
-  PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE,
-  PLAYTEST_EPISODES_TABLE,
-  PLAYTEST_EXPERIMENTS_TABLE,
-  PLAYTEST_FINDINGS_TABLE,
-  PLAYTEST_HUMAN_STUDIES_TABLE,
-  PLAYTEST_HUMAN_SUMMARIES_TABLE,
-  PLAYTEST_LAUNCH_INTENTS_TABLE,
-  PLAYTEST_REVIEWS_TABLE
-} from "./schema.ts";
 import type {
   PlaytestBatchArtifactState,
   PlaytestBatchFilter,

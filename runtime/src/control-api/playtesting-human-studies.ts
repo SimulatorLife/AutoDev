@@ -35,14 +35,16 @@ import {
   RestrictedHumanStudyStorageError
 } from "@simulatorlife/autodev-data/playtesting";
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
+import {
+  EXPECTED_LOCK_TAG,
+  RuntimePlaytestStatAnalysis
+} from "@simulatorlife/autodev-runtime/playtesting/statistics";
 import { z } from "zod/v4";
 
-import { RuntimePlaytestStatAnalysis } from "../playtesting/statistics/analysis.ts";
-import { EXPECTED_LOCK_TAG } from "../playtesting/statistics/lock-manifest.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { readControlApiJsonObject } from "./body.ts";
+import { readControlApiJsonObject } from "./json-request-body.ts";
 import type { PlaytestingRunControlActor } from "./playtesting-run-control.ts";
 
 const HUMAN_PATH = "/control/playtesting/human-studies";

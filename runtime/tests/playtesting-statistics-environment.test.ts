@@ -23,15 +23,13 @@ import test from "node:test";
 
 import {
   assertDeclaredPinsMatchContract,
+  EXPECTED_LOCK_TAG,
+  EXPECTED_SCIENTIFIC_LOCK,
   PlaytestStatEnvironmentError,
   pyProjectTomlPath,
   resolvePlaytestStatEnvironment,
   uvLockPath
-} from "../src/playtesting/statistics/environment.ts";
-import {
-  EXPECTED_LOCK_TAG,
-  EXPECTED_SCIENTIFIC_LOCK
-} from "../src/playtesting/statistics/lock-manifest.ts";
+} from "@simulatorlife/autodev-runtime/playtesting/statistics";
 
 function withTemporaryProjectRoot<T>(
   factory: (projectRoot: string, cleanup: () => void) => T

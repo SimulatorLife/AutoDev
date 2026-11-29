@@ -146,14 +146,15 @@ export async function probeSupergateway(
       )
     )
   );
-  const run = (probeEnvironment: Record<string, string>) =>
+  const run = (xacpxCatalogueSocket?: string) =>
     probeConfiguredSupergateway(
       executable,
       configFile,
       config,
       poolConfig,
-      probeEnvironment,
-      reportPhase
+      environment,
+      reportPhase,
+      xacpxCatalogueSocket
     );
   if (
     Object.values(poolConfig.servers).some(
@@ -165,10 +166,10 @@ export async function probeSupergateway(
       environment.AUTODEV_XACPX_WORKSPACE || process.cwd(),
       environment.AUTODEV_REPO_ROOT || process.cwd(),
       environment,
-      run
+      (probe) => run(probe.XACPX_ORCHESTRATION_SOCKET)
     );
   }
-  return run(environment);
+  return run();
 }
 
 async function probeConfiguredSupergateway(
@@ -177,7 +178,8 @@ async function probeConfiguredSupergateway(
   config: ReturnType<typeof supergatewayConfigSchema.parse>,
   poolConfig: ReturnType<typeof chatgptBackendPoolConfigSchema.parse>,
   environment: Record<string, string>,
-  reportPhase: (phase: string) => void
+  reportPhase: (phase: string) => void,
+  xacpxCatalogueSocket?: string
 ): Promise<void> {
   const surfaces = Object.entries(config.mcpServers).flatMap(
     ([name, surface]) =>
@@ -200,6 +202,7 @@ async function probeConfiguredSupergateway(
     poolConfig,
     {
       gatewayEnv: environment,
+      ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
       secretEnv: environment,
       ...((localSurfaces.length > 0) && {
             admission: createGatewayAdmission({

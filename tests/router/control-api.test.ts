@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
   CHATGPT_TUNNEL_CONTROL_PATH,
+  controlApiModelsResponseSchema,
   type ControlApiProviderHealth,
   type ControlApiProviderModelDiscovery,
   type ControlApiProvidersResponse,
@@ -1422,7 +1423,7 @@ test("provider reset clears only role assignments, provider disables, model disa
       model: "gemini-3.8-flash-high"
     });
     ROUTING_POLICY.setProviderEnabled("claude", false);
-    ROUTING_POLICY.setModelEnabled("sonnet", false);
+    ROUTING_POLICY.setModelEnabled("claude", "sonnet", false);
     ROUTING_POLICY.setProviderLimits("antigravity-gemini", {
       perSession: 2,
       acrossSessions: 5
@@ -1482,7 +1483,7 @@ test("provider reset clears only role assignments, provider disables, model disa
       undefined
     );
     assert.equal(ROUTING_POLICY.isProviderDisabled("claude"), false);
-    assert.equal(ROUTING_POLICY.isModelEnabled("sonnet"), true);
+    assert.equal(ROUTING_POLICY.isModelEnabled("claude", "sonnet"), true);
     assert.equal(ROUTING_POLICY.limitsFor("antigravity-gemini"), undefined);
     assert.equal(ROUTING_POLICY.agentModelFor("claude", "explorer"), undefined);
 
@@ -1575,7 +1576,7 @@ test("a failed provider reset persist restores the exact prior provider state", 
       model: "sonnet"
     });
     ROUTING_POLICY.setProviderEnabled("claude", false);
-    ROUTING_POLICY.setModelEnabled("sonnet", false);
+    ROUTING_POLICY.setModelEnabled("claude", "sonnet", false);
     ROUTING_POLICY.setProviderLimits("claude", {
       perSession: 1,
       acrossSessions: 2
@@ -1788,7 +1789,7 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
   }
 });
 
-test("models v2 lists each routed model once with its provider, tiers, and enablement", async () => {
+test("models v2 lists each provider and model pair with its tiers and enablement", async () => {
   const saved = saveEnvironment();
   try {
     configure();
@@ -1797,31 +1798,36 @@ test("models v2 lists each routed model once with its provider, tiers, and enabl
     });
     assert.equal(result.response.statusCode, 200);
     assert.equal(result.body.schema, "autodev-control-models-v2");
-    const ids = result.body.models.map((model: { id: string }) => model.id);
-    assert.equal(new Set(ids).size, ids.length);
+    const keys = result.body.models.map(
+      (model: { provider: string; id: string }) =>
+        `${model.provider}/${model.id}`
+    );
+    assert.equal(new Set(keys).size, keys.length);
+    const compare = new Intl.Collator().compare;
     assert.deepEqual(
-      [...ids].sort(),
+      keys.toSorted(compare),
       ROUTING_POLICY.configuredModels()
-        .map(({ model }) => model)
-        .sort()
+        .map(({ provider, model }) => `${provider}/${model}`)
+        .sort(compare)
     );
     for (const model of result.body.models) {
       assert.equal(
-        ROUTING_POLICY.routeForModel(model.id)?.provider,
-        model.provider
+        ROUTING_POLICY.isModelAvailableForProvider(model.provider, model.id),
+        true
       );
       assert.ok(model.tiers.length > 0);
       // Model enablement carries the same desired-vs-actual contract as a
       // provider role. The GET surface reports generations but has no runtime
       // observation for this resource, so convergence stays not-observed rather
       // than inferring convergence from equal strings.
+      const enabled = ROUTING_POLICY.isModelEnabled(model.provider, model.id);
       assert.deepEqual(model.enablement, {
-        enabled: ROUTING_POLICY.isModelEnabled(model.id),
+        enabled,
         mutable: false,
         convergence: {
           convergence: "not-observed",
-          desiredGeneration: `enabled=${ROUTING_POLICY.isModelEnabled(model.id)}`,
-          observedGeneration: `enabled=${ROUTING_POLICY.isModelEnabled(model.id)}`,
+          desiredGeneration: `enabled=${enabled}`,
+          observedGeneration: `enabled=${enabled}`,
           lastApplyAt: null,
           lastObservationAt: null,
           lastError: null,
@@ -1923,7 +1929,7 @@ test("model enablement becomes mutable only for an observed routeable provider m
 test("operator model PATCH validates, persists, audits, and rolls back on persistence failure", async () => {
   const saved = saveEnvironment();
   const { model, provider } = ROUTING_POLICY.configuredModels()[0]!;
-  const path = CONTROL_API_PATHS.models + "/" + model;
+  const path = `${CONTROL_API_PATHS.models}/${provider}/${model}`;
   const previousDiscovered = ROUTING_POLICY.discoveredModels()
     .filter((entry) => entry.provider === provider)
     .map(({ id, displayName, routeability }) => ({
@@ -1981,7 +1987,7 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
 
     const unknown = await call(
       "PATCH",
-      CONTROL_API_PATHS.models + "/gpt-not-configured",
+      `${CONTROL_API_PATHS.models}/${provider}/gpt-not-configured`,
       { actor: "operator-a", body: { enabled: false } }
     );
     assert.equal(unknown.response.statusCode, 404);
@@ -1997,7 +2003,8 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
       call("PATCH", path, { actor: "operator-a", body: { enabled: false } })
     );
     assert.equal(captured.result.response.statusCode, 200);
-    assert.equal(captured.result.body.schema, "autodev-control-model-v1");
+    assert.equal(captured.result.body.schema, "autodev-control-model-v2");
+    assert.equal(captured.result.body.provider, provider);
     assert.equal(captured.result.body.model, model);
     assert.equal(captured.result.body.enabled, false);
     assert.equal(captured.result.body.previous, true);
@@ -2023,14 +2030,16 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
         (entry: { action: string }) => entry.action === "patch_model"
       )
     );
-    assert.equal(ROUTING_POLICY.isModelEnabled(model), false);
-    assert.deepEqual(ROUTING_POLICY.runtimeState().disabledModels, [model]);
+    assert.equal(ROUTING_POLICY.isModelEnabled(provider, model), false);
+    assert.deepEqual(ROUTING_POLICY.runtimeState().disabledModels, [
+      `${provider}/${model}`
+    ]);
     assert.equal(persistCalls, 1);
     const audit = captured.lines
       .map((line) => JSON.parse(line))
       .find((entry) => entry.schema === "autodev-control-api-audit-v1");
     assert.equal(audit.action, "patch_model");
-    assert.equal(audit.resource, model);
+    assert.equal(audit.resource, path);
     assert.deepEqual(audit.changes, { enabled: false, previous: true });
     assert.equal(audit.desiredGeneration, "enabled=false");
     assert.equal(audit.observedGeneration, audit.desiredGeneration);
@@ -2051,7 +2060,7 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
     });
     assert.equal(failed.response.statusCode, 500);
     assert.equal(
-      ROUTING_POLICY.isModelEnabled(model),
+      ROUTING_POLICY.isModelEnabled(provider, model),
       false,
       "a failed persist rolls the model back to its previous state"
     );
@@ -2061,6 +2070,124 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
     setControlApiProviderModelDiscoverySource(null);
     ROUTING_POLICY.setDiscoveredProviderModels(provider, previousDiscovered);
     setDefaultPersistenceManager(originalPersistence);
+    restoreEnvironment(saved);
+  }
+});
+
+test("shared model IDs have independent provider enablement and audit state", async (t) => {
+  const saved = saveEnvironment();
+  const savedPolicy = ROUTING_POLICY.runtimeState();
+  const providers = ["codex", "copilot"];
+  const model = "gpt-duplicate-fixture";
+  const route = ROUTES.find(({ provider }) => provider === "copilot");
+  assert.ok(route);
+  const testPattern = route.pattern.test.bind(route.pattern);
+  t.mock.method(
+    route.pattern,
+    "test",
+    (id: string) => id === model || testPattern(id)
+  );
+
+  const priorDiscovery = ROUTING_POLICY.discoveredModels();
+  const modelsFor = (provider: string) => [
+    {
+      id: model,
+      displayName: `${provider} fixture model`,
+      routeability: { status: "supported" as const }
+    }
+  ];
+  let isCopilotStale = false;
+  let isFailPersist = false;
+  const originalPersistence = setDefaultPersistenceManager({
+    async persistNow() {
+      if (isFailPersist) {
+        ROUTING_POLICY.setDiscoveredProviderModels("copilot", []);
+        throw new Error("disk failure after discovery changed");
+      }
+      return true;
+    }
+  } as unknown as RouterPersistence);
+  const path = `${CONTROL_API_PATHS.models}/copilot/${model}`;
+  try {
+    configure();
+    for (const provider of providers) {
+      ROUTING_POLICY.setDiscoveredProviderModels(provider, modelsFor(provider));
+    }
+    setControlApiProviderModelDiscoverySource(() => ({
+      schema: "autodev-control-provider-model-discovery-v1",
+      source: "runtime-provider-discovery",
+      providers: providers.map((provider) => {
+        const evidence = {
+          source: "fixture listing",
+          observedAt: "2026-10-14T12:00:00.000Z",
+          lastAttemptAt: "2026-10-14T12:00:00.000Z",
+          models: modelsFor(provider)
+        };
+        return {
+          provider,
+          discovery:
+            provider === "copilot" && isCopilotStale
+              ? { ...evidence, status: "stale", reason: "Listing failed." }
+              : { ...evidence, status: "observed" }
+        };
+      })
+    }));
+
+    const changed = await call("PATCH", path, {
+      actor: "operator-a",
+      body: { enabled: false }
+    });
+    assert.equal(changed.response.statusCode, 200);
+    assert.equal(changed.body.provider, "copilot");
+    assert.deepEqual(ROUTING_POLICY.runtimeState().disabledModels, [
+      `copilot/${model}`
+    ]);
+
+    isCopilotStale = true;
+    const result = await call("GET", CONTROL_API_PATHS.models, {
+      actor: "viewer-a"
+    });
+    const { models } = controlApiModelsResponseSchema.parse(result.body);
+    const rows = models.filter((row) => row.id === model);
+    assert.deepEqual(
+      rows.map((row) => [
+        row.provider,
+        row.displayName,
+        row.enablement.enabled,
+        row.enablement.mutable,
+        row.enablement.convergence.convergence
+      ]),
+      [
+        ["codex", "codex fixture model", true, true, "not-observed"],
+        ["copilot", "copilot fixture model", false, false, "converged"]
+      ]
+    );
+    const stale = await call("PATCH", path, {
+      actor: "operator-a",
+      body: { enabled: true }
+    });
+    assert.equal(stale.response.statusCode, 409);
+
+    isCopilotStale = false;
+    isFailPersist = true;
+    const failed = await call("PATCH", path, {
+      actor: "operator-a",
+      body: { enabled: true }
+    });
+    assert.equal(failed.response.statusCode, 500);
+    assert.deepEqual(ROUTING_POLICY.runtimeState().disabledModels, [
+      `copilot/${model}`
+    ]);
+  } finally {
+    setDefaultPersistenceManager(originalPersistence);
+    setControlApiProviderModelDiscoverySource(null);
+    for (const provider of providers) {
+      ROUTING_POLICY.setDiscoveredProviderModels(
+        provider,
+        priorDiscovery.filter((entry) => entry.provider === provider)
+      );
+    }
+    ROUTING_POLICY.restoreRuntimeState(savedPolicy);
     restoreEnvironment(saved);
   }
 });
@@ -2103,7 +2230,7 @@ test("operator cannot change model enablement without current routeable availabi
 
     const result = await call(
       "PATCH",
-      `${CONTROL_API_PATHS.models}/${encodeURIComponent(configured.model)}`,
+      `${CONTROL_API_PATHS.models}/${configured.provider}/${configured.model}`,
       { actor: "operator-a", body: { enabled: false } }
     );
     assert.equal(result.response.statusCode, 409);
@@ -2111,7 +2238,10 @@ test("operator cannot change model enablement without current routeable availabi
       result.body.error.code,
       "autodev_control_api_model_not_currently_routeable"
     );
-    assert.equal(ROUTING_POLICY.isModelEnabled(configured.model), true);
+    assert.equal(
+      ROUTING_POLICY.isModelEnabled(configured.provider, configured.model),
+      true
+    );
     assert.equal(persistCalls, 0);
   } finally {
     setControlApiProviderModelDiscoverySource(null);

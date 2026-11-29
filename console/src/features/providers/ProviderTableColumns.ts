@@ -375,6 +375,7 @@ export function modelEnabledColumn(
     header: "Enabled",
     cell: ({ row: { original: model } }) =>
       React.createElement(ModelToggle, {
+        provider: model.provider,
         model: model.id,
         enablement: model.enablement ?? undefined,
         returnTo

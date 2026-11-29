@@ -1028,9 +1028,7 @@ export class RoutingPolicy {
   }
 
   /**
-  Every model the routing config maps a provider tier to, once per model,
-  with the tiers that provider serves with it. Model ids are unique across
-  providers because each must match its own provider's route.
+  Every configured provider and model pair with the tiers it serves.
   */
   configuredModels(): ConfiguredModel[] {
     const byModel = new Map<string, ConfiguredModel>();
@@ -1039,9 +1037,10 @@ export class RoutingPolicy {
     )) {
       for (const [tier, rawModel] of Object.entries(models)) {
         const model = rawModel.trim();
-        const entry = byModel.get(model) ?? { model, provider, tiers: [] };
+        const key = providerModelKey(provider, model);
+        const entry = byModel.get(key) ?? { model, provider, tiers: [] };
         entry.tiers.push(tier);
-        byModel.set(model, entry);
+        byModel.set(key, entry);
       }
     }
     return [...byModel.values()];
@@ -1135,15 +1134,29 @@ export class RoutingPolicy {
     );
   }
 
-  setModelEnabled(provider: unknown, model: unknown, enabled: boolean): void {
-    if (!this.isModelAvailableForProvider(provider, model)) return;
-    const key = providerModelKey(
-      this.providerKey(provider as string),
-      (model as string).trim()
-    );
-    if (enabled) this.disabledModels.delete(key);
-    else this.disabledModels.add(key);
-    this.emitMutation();
+  setModelEnabled(
+    provider: unknown,
+    model: unknown,
+    isEnabled: boolean
+  ): (() => void) | null {
+    if (
+      typeof provider !== "string" ||
+      typeof model !== "string" ||
+      !this.isModelAvailableForProvider(provider, model)
+    ) {
+      return null;
+    }
+    const key = providerModelKey(this.providerKey(provider), model.trim());
+    const wasDisabled = this.disabledModels.has(key);
+    const setDisabled = (isDisabled: boolean): void => {
+      if (isDisabled) this.disabledModels.add(key);
+      else this.disabledModels.delete(key);
+      this.emitMutation();
+    };
+    setDisabled(!isEnabled);
+    // Discovery can refresh while persistence is pending. Undo uses the
+    // captured policy key even if the model has since disappeared.
+    return () => setDisabled(wasDisabled);
   }
 
   resetDisabledModels(): void {

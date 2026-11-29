@@ -475,8 +475,8 @@ test("model enablement removes a model from every tier it serves and survives re
     }
   ]);
 
-  policy.setModelEnabled(CLAUDE_SMART_TEST_MODEL, false);
-  assert.equal(policy.isModelEnabled(CLAUDE_SMART_TEST_MODEL), false);
+  policy.setModelEnabled("claude", CLAUDE_SMART_TEST_MODEL, false);
+  assert.equal(policy.isModelEnabled("claude", CLAUDE_SMART_TEST_MODEL), false);
   assert.deepEqual(
     policy
       .orchestratorCandidates(seeded(3))
@@ -517,10 +517,10 @@ test("model enablement removes a model from every tier it serves and survives re
   );
 
   // Interactive changes require a configured or observed-routeable model.
-  policy.setModelEnabled("gpt-unconfigured", false);
-  assert.equal(policy.isModelEnabled("gpt-unconfigured"), true);
+  policy.setModelEnabled("codex", "gpt-unconfigured", false);
+  assert.equal(policy.isModelEnabled("codex", "gpt-unconfigured"), true);
   assert.deepEqual(policy.runtimeState().disabledModels, [
-    CLAUDE_SMART_TEST_MODEL
+    `claude/${CLAUDE_SMART_TEST_MODEL}`
   ]);
 
   // Persisted disabled IDs must survive startup before background provider
@@ -528,19 +528,26 @@ test("model enablement removes a model from every tier it serves and survives re
   policy.restoreRuntimeState({
     roleAssignments: {},
     disabledProviders: [],
-    disabledModels: [CLAUDE_DEFAULT_TEST_MODEL, "gpt-unconfigured", 7],
+    disabledModels: [
+      `claude/${CLAUDE_DEFAULT_TEST_MODEL}`,
+      "codex/gpt-unconfigured",
+      7
+    ],
     providerLimits: {}
   });
   assert.deepEqual(policy.runtimeState(), {
     roleAssignments: {},
     disabledProviders: [],
-    disabledModels: [CLAUDE_DEFAULT_TEST_MODEL, "gpt-unconfigured"],
+    disabledModels: [
+      `claude/${CLAUDE_DEFAULT_TEST_MODEL}`,
+      "codex/gpt-unconfigured"
+    ],
     disabledAgentRoles: [],
     agentEnablementRevisions: {},
     providerLimits: {},
     agentModels: {}
   });
-  assert.equal(policy.isModelEnabled(CLAUDE_SMART_TEST_MODEL), true);
+  assert.equal(policy.isModelEnabled("claude", CLAUDE_SMART_TEST_MODEL), true);
 });
 
 function assignmentTestPolicy(): RoutingPolicy {
