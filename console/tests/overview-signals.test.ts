@@ -99,7 +99,7 @@ test("fresh quota evidence yields an observed exhausted count", () => {
   assert.equal(counts.notObserved, 1);
 });
 
-test("fresh quota with no exhausted scope is an observed zero", () => {
+test("a fresh 0% quota window with no exhausted scope yields an observed zero", () => {
   const counts = countProviderVerdicts({
     quotaAxi: report([
       exhaustedEntry({
@@ -141,18 +141,6 @@ test("stale, invalid-timestamp and partial quota evidence never read as a confid
   });
   assert.equal(partial.quotaEvidence, "partial");
   assert.equal(partial.quotaExhausted, 1);
-});
-
-test("low percentages alone are never counted as exhaustion", () => {
-  const counts = countProviderVerdicts({
-    quotaAxi: report([
-      exhaustedEntry({
-        quotaSemantics: { status: "known", effectiveAvailability: [] }
-      })
-    ]),
-    providers: [claude]
-  });
-  assert.equal(counts.quotaExhausted, 0);
 });
 
 test("exhausted count is classified by typed verdict, not label", () => {

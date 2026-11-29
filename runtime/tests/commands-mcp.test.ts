@@ -2105,6 +2105,11 @@ test("the installed catalogue is a valid, generic catalogue", () => {
   );
   assert.deepEqual(parsed.commands.build!.args, ["run", "build"]);
   assert.equal(parsed.commands.build!.executionClass, "workspace_mutation");
+  assert.equal(parsed.commands.build!.concurrency, "exclusive");
+  assert.equal(parsed.commands.build!.coalescing, undefined);
+  for (const id of ["typecheck", "test", "lint", "knip", "knip_production", "duplicates", "duplicates_similar"]) {
+    assert.equal(parsed.commands[id]!.coalescing, "verified_inputs");
+  }
   assert.equal(Object.hasOwn(parsed.commands, "format_check"), false);
 });
 

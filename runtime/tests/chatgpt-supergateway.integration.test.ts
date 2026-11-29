@@ -53,6 +53,7 @@ import {
   filesystemSandboxProfile
 } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import {
   assertTunnelScope,
   chatgptTunnelChannels,
@@ -4367,3 +4368,127 @@ test("gateway supervisor retains signal handlers through asynchronous cleanup", 
     await supervised;
   }
 });
+
+test(
+  "combined gateway respects the approved command deadline beyond the ordinary MCP timeout",
+  {
+    skip:
+      process.env.AUTODEV_TEST_SUPERGATEWAY !== "1" ||
+      process.platform !== "darwin",
+    timeout: 60_000
+  },
+  async () => {
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "autodev-gateway-command-deadline-"))
+    );
+    const workspace = path.join(root, "workspace");
+    const codexHome = path.join(root, ".codex");
+    const home = homedir();
+    const clients: Client[] = [];
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    let gateway: ChildProcess | undefined;
+    try {
+      mkdirSync(workspace);
+      mkdirSync(codexHome, { mode: 0o700 });
+      writeFileSync(
+        path.join(workspace, "package.json"),
+        JSON.stringify({
+          name: "command-deadline-fixture",
+          private: true,
+          scripts: { test: "node fixture.mjs" }
+        })
+      );
+      writeFileSync(
+        path.join(workspace, "fixture.mjs"),
+        'setTimeout(() => console.log("approved-command-completed"), 1500);\n'
+      );
+      execFileSync("/usr/bin/git", ["init", "--quiet"], { cwd: workspace });
+      const keyFile = path.join(root, "gateway.key");
+      const token = "fixture-command-deadline";
+      privateWrite(keyFile, token + "\n");
+      const port = await allocateLoopbackPort();
+      const config = path.join(root, "supergateway.json");
+      const catalogue = {
+        commands: {
+          command: process.execPath,
+          args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "commands"]
+        }
+      };
+      const grants = { commands: ["test", "git_status"] };
+      writeFileSync(
+        config,
+        renderGatewayConfig(
+          root, catalogue,
+          [{ role: "orchestrator", grants, reviewed: grants }],
+          workspace,
+          { port, apiKeyFile: keyFile },
+          (server, role) => externalMcpBackend(
+            server, repository, workspace, process.execPath, home, codexHome,
+            { role }
+          )
+        )
+      );
+      const environment = chatgptSupergatewayEnvironment(
+        { home, codexHome, repositoryRoot: repository },
+        workspace, process.execPath, process.env.PATH ?? "/usr/bin:/bin"
+      );
+      pool = await startChatgptBackendPool(
+        JSON.parse(readFileSync(path.join(root, "backend-pool.json"), "utf8")),
+        {
+          gatewayEnv: environment,
+          commandsScheduler: new CommandScheduler(),
+          // A real test invocation lasts longer than this generic RPC deadline.
+          toolCallTimeoutMs: 500
+        }
+      );
+      gateway = await startSupergatewayServer(
+        resolveSupergateway(path.join(repository, "runtime", "src")),
+        config, workspace,
+        {
+          ...environment,
+          [CHATGPT_MCP_POOL_PORT_ENV]: String(pool.port),
+          [CHATGPT_MCP_POOL_TOKEN_ENV]: pool.token
+        },
+        port
+      );
+      const connect = async () => {
+        const client = new Client({ name: "command-deadline", version: "1" });
+        clients.push(client);
+        await client.connect(new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${port}/orchestrator/mcp`),
+          { requestInit: { headers: { Authorization: `Bearer ${token}` } } }
+        ));
+        return client;
+      };
+      const [primary, inspector] = await Promise.all([connect(), connect()]);
+      const start = performance.now();
+      const execution = primary.callTool(
+        { name: "commands__test", arguments: {} },
+        undefined,
+        { timeout: 30_000 }
+      );
+      void execution.catch(() => undefined);
+      const status = await inspector.callTool({
+        name: "commands__git_status", arguments: {}
+      });
+      assert.equal(status.isError, false, JSON.stringify(status));
+      const result = await execution;
+      assert.notEqual(result.isError, true, JSON.stringify(result));
+      assert.match(JSON.stringify(result), /approved-command-completed/u);
+      assert.ok(performance.now() - start >= 1500);
+      // The actual mutation guard must settle, not merely allow inspection.
+      const followup = await primary.callTool(
+        { name: "commands__test", arguments: {} },
+        undefined,
+        { timeout: 30_000 }
+      );
+      assert.notEqual(followup.isError, true, JSON.stringify(followup));
+      assert.match(JSON.stringify(followup), /approved-command-completed/u);
+    } finally {
+      await Promise.allSettled(clients.map((client) => client.close()));
+      await stopProcess(gateway);
+      await pool?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);

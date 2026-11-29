@@ -1423,6 +1423,18 @@ export class RoutingPolicy {
     );
   }
 
+  /**
+  The one-based position of a provider in each effective tier's populated groups.
+  */
+  providerTierPriorities(provider: string): { tier: string; group: number }[] {
+    return Object.entries(this.effectiveTierGroups()).flatMap(
+      ([tier, groups]) => {
+        const index = groups.findIndex((group) => group.includes(provider));
+        return index === -1 ? [] : { tier, group: index + 1 };
+      }
+    );
+  }
+
   providerPriority(
     tier: string,
     random = Math.random,

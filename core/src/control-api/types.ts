@@ -93,6 +93,8 @@ export {
   mcpInFlightScopeSchema,
   type NativeTaskCounts,
   nativeTaskCountsSchema,
+  type CommandSchedulerEvidence,
+  commandSchedulerEvidenceSchema,
   mcpServerTransportSchema,
   mcpTargetOverrideSchema
 } from "./mcps.ts";

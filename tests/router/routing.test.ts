@@ -699,6 +699,13 @@ test("operator priorities rank providers within a tier and override the configur
     ["copilot"],
     ["claude"]
   ]);
+  assert.deepEqual(policy.providerTierPriorities("claude"), [
+    { tier: "default", group: 2 },
+    { tier: "smart", group: 2 },
+    { tier: "browser-tester", group: 2 },
+    { tier: "orchestrator", group: 1 }
+  ]);
+  assert.deepEqual(policy.providerTierPriorities("minimax"), []);
   assert.deepEqual(
     policy.roleCandidates("default", seeded(1)).map(({ provider }) => provider),
     ["copilot", "claude"]

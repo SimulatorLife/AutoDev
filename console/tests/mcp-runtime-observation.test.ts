@@ -8,6 +8,7 @@ import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
 
 import { fetchMcpRuntime } from "../src/lib/server/control-api.ts";
 import {
+  McpCommandSchedulerEvidence,
   McpNativeTaskEvidence,
   McpPendingActivity,
   mcpPendingCallsLabel
@@ -231,6 +232,41 @@ test("native Task evidence distinguishes unavailable, observed zero and uncertai
     "utf8"
   );
   assert.match(view, /React\.createElement\(McpNativeTaskEvidence, \{ runtime \}\)/u);
+});
+
+test("command scheduler evidence keeps execution and subscriber counts distinct", async () => {
+  const runtime: ControlApiMcpRuntimeResponse = {
+    ...RUNTIME_PUBLISHED,
+    publishedAt: "2026-11-28T12:00:00.000Z",
+    commandScheduler: {
+      activeExecutions: 1,
+      activeSubscribers: 3,
+      queuedRequests: 2,
+      quarantinedWorkspaces: 0,
+      executionStarts: 4,
+      joinedRequests: 5
+    }
+  };
+  const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
+  assert.equal(
+    (await fetchMcpRuntime(config, { fetchImpl: async () => Response.json(runtime) })).kind,
+    "ok"
+  );
+  const render = (value: ControlApiMcpRuntimeResponse | null) =>
+    renderToStaticMarkup(
+      React.createElement(McpCommandSchedulerEvidence, { runtime: value })
+    );
+  const html = render(runtime);
+  assert.match(html, /Active executions<\/dt><dd[^>]*>1<\/dd>/u);
+  assert.match(html, /Active subscribers<\/dt><dd[^>]*>3<\/dd>/u);
+  assert.match(html, /Queued requests<\/dt><dd[^>]*>2<\/dd>/u);
+  assert.match(html, /Joined requests<\/dt><dd[^>]*>5<\/dd>/u);
+  assert.match(render(RUNTIME_PUBLISHED), /Not observed/u);
+  const view = readFileSync(
+    new URL("../src/features/mcps/McpsView.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(view, /React\.createElement\(McpCommandSchedulerEvidence, \{ runtime \}\)/u);
 });
 
 test("MCP list and detail views mount LiveCountRefresh for five-second visible polling", () => {

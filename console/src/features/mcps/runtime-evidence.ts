@@ -133,6 +133,54 @@ export function McpNativeTaskEvidence({
   );
 }
 
+/** Real scheduler evidence, distinct from RPC counts and retained native Tasks. */
+export function McpCommandSchedulerEvidence({
+  runtime
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+}): React.JSX.Element {
+  const evidence = runtime?.commandScheduler;
+  const fields = evidence
+    ? [
+        ["Active executions", evidence.activeExecutions],
+        ["Active subscribers", evidence.activeSubscribers],
+        ["Queued requests", evidence.queuedRequests],
+        ["Joined requests", evidence.joinedRequests],
+        ["Execution attempts", evidence.executionStarts],
+        ["Quarantined workspaces", evidence.quarantinedWorkspaces]
+      ] as const
+    : [];
+  return React.createElement(
+    "section",
+    {
+      className: FLEX_COLUMN_DETAILS_CLASS,
+      "aria-label": "Commands scheduling"
+    },
+    React.createElement(
+      "h2",
+      { className: SECTION_HEADING_CLASS },
+      "Commands scheduling"
+    ),
+    React.createElement(
+      "p",
+      { className: MUTED_META_CLASS },
+      "Gateway-wide scheduler activity. Active executions include preparation and settlement. Attempts and joins count since the current gateway started; quarantine counts exclude pre-existing on-disk recovery guards."
+    ),
+    evidence
+      ? React.createElement(
+          "dl",
+          { className: "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" },
+          ...fields.map(([label, value]) =>
+            React.createElement(FieldBox, { key: label, label }, String(value))
+          )
+        )
+      : React.createElement(
+          StatusBadge,
+          { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
+        )
+  );
+}
+
 /** Pending scopes retain only the attribution the gateway verified. */
 export function McpPendingActivity({
   runtime,

@@ -914,17 +914,6 @@ export function setControlApiProviderCliVersionSource(
   providerCliVersionSource = source;
 }
 
-function providerTierPriorities(
-  provider: string
-): { tier: string; group: number }[] {
-  return Object.entries(ROUTING_POLICY.effectiveTierGroups()).flatMap(
-    ([tier, groups]) => {
-      const index = groups.findIndex((group) => group.includes(provider));
-      return index === -1 ? [] : [{ tier, group: index + 1 }];
-    }
-  );
-}
-
 function providerRoleConvergence(
   provider: string,
   role: ProviderRole
@@ -1123,11 +1112,10 @@ function rolesForEveryProviderRole(
 Every agent role whose tier this provider serves, with its model choice.
 */
 function agentModelsView(
-  provider: string
+  provider: string,
+  priorities: ControlApiProviderRecord["priorities"]
 ): ControlApiProviderRecord["agentModels"] {
-  const servedTiers = new Set(
-    providerTierPriorities(provider).map(({ tier }) => tier)
-  );
+  const servedTiers = new Set(priorities.map(({ tier }) => tier));
   return Object.entries(ROUTING_POLICY.config.roles)
     .filter(([, { tier }]) => servedTiers.has(tier))
     .map(([role, { tier }]) => ({
@@ -1156,6 +1144,7 @@ function providersView(now: number): Record<string, unknown> {
       ])
     );
     const links = ROUTING_POLICY.config.providers[provider]?.links;
+    const priorities = ROUTING_POLICY.providerTierPriorities(provider);
     return {
       id: provider,
       links: {
@@ -1228,11 +1217,11 @@ function providersView(now: number): Record<string, unknown> {
         };
       }),
       agentLimits,
-      agentModels: agentModelsView(provider),
+      agentModels: agentModelsView(provider, priorities),
       models: Object.entries(
         ROUTING_POLICY.config.providers[provider]?.models ?? {}
       ).map(([tier, model]) => ({ tier, model: model.trim() })),
-      priorities: providerTierPriorities(provider),
+      priorities,
       orchestratorReasoningEffort: reasoningEffort?.[provider] ?? null,
       health: health?.[provider] ?? null,
       reconciliation: providerReconciliationView(provider)
@@ -1336,6 +1325,7 @@ function mcpRuntimeView(codexHome: string): Record<string, unknown> {
     publishedAt: evidence?.publishedAt ?? null,
     inFlight: evidence?.inFlight ?? null,
     nativeTasks: evidence?.nativeTasks ?? null,
+    commandScheduler: evidence?.commandScheduler ?? null,
     observedServers: observed === null ? null : servers.length,
     health,
     servers

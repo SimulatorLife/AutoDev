@@ -3,6 +3,7 @@ One gateway-owned command scheduler. Each submission is an independently
 authorized subscriber; a running execution owns its recovery guard until
 verified settlement. Never use caller-supplied equivalence keys.
 */
+import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
 import { pathsOverlap } from "@simulatorlife/autodev-data/files";
 
 import type {
@@ -124,6 +125,20 @@ function canAuthorize(request: ScheduledCommand): boolean {
   }
 }
 
+/** Authorization may synchronously revoke and detach a subscriber. */
+function authorizedMember(
+  execution: RunningCommand,
+  member: PendingCommand
+): boolean {
+  return (
+    execution.members.has(member) &&
+    !member.observation.signal.aborted &&
+    canAuthorize(member.request) &&
+    execution.members.has(member) &&
+    !member.observation.signal.aborted
+  );
+}
+
 async function readRevision(
   request: ScheduledCommand,
   signal: AbortSignal
@@ -152,6 +167,22 @@ export class CommandScheduler {
   private readonly uncertain = new Set<string>();
   private pendingCount = 0;
   private draining = false;
+  private executionStarts = 0;
+  private joinedRequests = 0;
+
+  snapshot(): CommandSchedulerEvidence {
+    return {
+      activeExecutions: this.running.size,
+      activeSubscribers: [...this.running].reduce(
+        (count, execution) => count + execution.members.size,
+        0
+      ),
+      queuedRequests: this.queued.length,
+      quarantinedWorkspaces: this.uncertain.size,
+      executionStarts: this.executionStarts,
+      joinedRequests: this.joinedRequests
+    };
+  }
 
   submit(request: ScheduledCommand): Promise<ScheduledCommandOutcome> {
     const started = performance.now();
@@ -262,6 +293,7 @@ export class CommandScheduler {
         this.dequeue(pending);
         pending.execution = execution;
         execution.members.add(pending);
+        this.joinedRequests++;
         observe(pending.request, "join", pending.started);
       }
     } finally {
@@ -349,6 +381,7 @@ export class CommandScheduler {
             outcome = failure(request, deadlineExpired ? "timed_out" : "cancelled", "Command ended before launch.", started);
           } else {
             commandStarted = true;
+            this.executionStarts++;
             observe(request, "execute", started);
             execution.accepting = execution.revision !== null;
             this.drain();
@@ -360,16 +393,34 @@ export class CommandScheduler {
             if (request.equivalence) {
               // A failed initial observation cannot be repaired by an end
               // observation. Avoid a second expensive scan in that case.
-              const after = execution.revision === null || controller.signal.aborted
-                ? null
-                : await readRevision(request, controller.signal);
+              // The original subscriber may have detached or been revoked
+              // while an independently authorized subscriber kept the process
+              // alive. Observe completion under a still-authorized member,
+              // never under the former owner's grant.
+              const observer = execution.revision === null || controller.signal.aborted
+                ? undefined
+                : [...execution.members].find((member) =>
+                    authorizedMember(execution, member)
+                  );
+              const observationSignal = observer
+                ? AbortSignal.any([controller.signal, observer.observation.signal])
+                : controller.signal;
+              const observed = observer && !observationSignal.aborted
+                ? await readRevision(observer.request, observationSignal)
+                : null;
+              const after =
+                observer &&
+                authorizedMember(execution, observer) &&
+                !observationSignal.aborted
+                  ? observed
+                  : null;
               const inputFreshness = execution.revision === null || after === null
                 ? "unverified"
                 : execution.revision === after ? "unchanged" : "changed";
               const inputObservationFailure = inputFreshness === "unverified"
-                ? initialFailure ?? (controller.signal.aborted
+                ? initialFailure ?? (!observer || observationSignal.aborted
                   ? "observation_cancelled"
-                  : request.equivalence.failure?.() ?? "observation_failed")
+                  : observer.request.equivalence?.failure?.() ?? "observation_failed")
                 : undefined;
               result = {
                 ...result,

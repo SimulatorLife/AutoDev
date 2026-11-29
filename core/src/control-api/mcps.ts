@@ -208,6 +208,24 @@ export const nativeTaskCountsSchema = z
 
 export type NativeTaskCounts = z.infer<typeof nativeTaskCountsSchema>;
 
+/** Scheduler-owned counts, not inferred from MCP requests or retained Tasks. */
+export const commandSchedulerEvidenceSchema = z
+  .strictObject({
+    activeExecutions: z.number().int().nonnegative(),
+    activeSubscribers: z.number().int().nonnegative(),
+    queuedRequests: z.number().int().nonnegative(),
+    quarantinedWorkspaces: z.number().int().nonnegative(),
+    executionStarts: z.number().int().nonnegative(),
+    joinedRequests: z.number().int().nonnegative()
+  })
+  .refine(
+    (value) => value.activeSubscribers >= value.activeExecutions,
+    "Each active execution has at least one subscriber"
+  )
+  .readonly();
+
+export type CommandSchedulerEvidence = z.infer<typeof commandSchedulerEvidenceSchema>;
+
 export const controlApiMcpRuntimeResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_MCP_RUNTIME_SCHEMA_ID),
@@ -215,13 +233,14 @@ export const controlApiMcpRuntimeResponseSchema = z
     publishedAt: z.iso.datetime().nullable(),
     inFlight: mcpInFlightSchema.nullable(),
     nativeTasks: nativeTaskCountsSchema.readonly().nullable(),
+    commandScheduler: commandSchedulerEvidenceSchema.nullable().optional(),
     observedServers: z.number().nullable(),
     health: controlApiMcpRuntimeHealthCountsSchema.nullable(),
     servers: z.array(controlApiMcpRuntimeServerSchema).readonly()
   })
   .refine(
     (value) =>
-      (value.inFlight === null && value.nativeTasks === null) ||
+      (value.inFlight === null && value.nativeTasks === null && !value.commandScheduler) ||
       value.publishedAt !== null,
     {
       message: "Live gateway evidence requires a publication timestamp",

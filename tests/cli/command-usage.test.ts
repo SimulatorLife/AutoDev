@@ -294,8 +294,12 @@ test("help discloses the provider and hook vocabularies", async () => {
 test("gateway task check fails for absent or unqualified surfaces", async () => {
   for (const [roles, expected] of [
     [[], 1],
-    [[{ role: "orchestrator", status: "method-not-found" as const }], 1],
-    [[{ role: "orchestrator", status: "ok" as const }], 0]
+    [[{ role: "orchestrator", surface: "combined" as const, status: "method-not-found" as const }], 1],
+    [[{ role: "orchestrator", surface: "combined" as const, status: "ok" as const }], 0],
+    [[
+      { role: "orchestrator", surface: "combined" as const, status: "not-advertised" as const },
+      { role: "orchestrator", surface: "local-commands" as const, status: "ok" as const }
+    ], 1]
   ] as const) {
     const output: string[] = [];
     const originalWrite = process.stdout.write;

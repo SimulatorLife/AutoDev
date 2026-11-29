@@ -694,7 +694,12 @@ one execution ID remains internal. A late subscriber receives bounded
 available progress and the observed result, not a replay of unbounded
 logs or another owner's metadata. Detach a cancelled/revoked subscriber;
 only stop execution when the last authorized subscriber leaves or the
-execution's own deadline/authorization requires it. Keep resource
+execution's own deadline/authorization requires it. Completion input
+observation must select a surviving authorized subscriber and use its
+cancellable observation scope. Recheck membership and authorization after
+the asynchronous scan; if the observer detaches or is revoked, the scan
+cannot certify freshness. A surviving execution must never borrow a
+departed subscriber's authority. Keep resource
 ownership through verified descendant settlement. If cleanup is uncertain,
 quarantine the affected conflicts and expose an actionable recovery state;
 never retry an uncertain mutation or clear a guard by age alone.
@@ -1230,9 +1235,14 @@ still needs the deployed services.
   task lifecycle. The scheduler owns bounded FIFO admission, compatible
   in-flight subscriptions, independent cancellation, deadlines, and durable
   execution recovery guards. Read-only Git inspections have separately
-  confined no-write profiles. The proposed catalogue opts builds, tests,
+  confined no-write profiles. The proposed catalogue opts tests,
   typechecking, lint and static analysis into verified-input sharing; it does
   not change the operator-approved installed catalogue automatically.
+  Builds remain exclusive workspace mutations without coalescing until
+  generated-output execution semantics are explicitly qualified. The
+  catalogue rejects sharing arbitrary workspace mutations, Git commands
+  and dependency installations; do not reclassify a writable build solely
+  to satisfy the schema.
   Input observation is conservative: it reads bounded workspace, scratch
   and cache content through the command's confinement, includes file identity
   and metadata, and checks the approved execution semantics. Uncovered links,
@@ -1245,15 +1255,24 @@ still needs the deployed services.
   notifications distinguish waiting for admission, executing, and following
   an equivalent in-flight execution without disclosing another subscriber's
   identity or output. Staged gateway preflight constructs the same shared
-  scheduler as the serving gateway. The live Console scheduling read and
-  cross-provider acceptance remain open. Regression sources cover coalescing,
-  cancellation, queueing, freshness, independent SDK clients, and durable
-  task phase/terminal status. Language-server checks report zero errors in
-  the changed files. After the operator approved the proposed catalogue and
-  reinstalled, read-only Git status succeeded while an unrecorded recovery
-  guard still named a running command whose broker was gone; typecheck was
-  refused with infrastructure_error. No guard was released. Actual
-  XACPX tools were listed, but scoped delegation exited with code 2.
+  scheduler as the serving gateway. The existing private gateway observation
+  ledger, authenticated `/control/mcp-runtime` response and Console MCP view
+  now carry scheduler-owned active execution/subscriber, queue, join, attempt
+  and in-memory quarantine counts. Stale or stopped observations are
+  unavailable, not zero; no new task control plane is introduced. Regression
+  sources cover these projections, coalescing, cancellation, queueing,
+  freshness, independent SDK clients, and durable task phase/terminal status.
+  After the operator reconciled the orphaned command, full root and workspace
+  typechecks succeeded through the live Commands MCP (exit 0); freshness
+  remained unverified. The live test request reached the pool's fixed 60-second
+  timeout. The pool now derives ordinary Commands and pinned task-result
+  transport budgets from the trusted registered catalogue definition, plus
+  bounded settlement allowance; other tools and task creation retain their
+  existing deadlines. Unverified observations now return a bounded reason,
+  and an unsuccessful start observation skips the unnecessary end scan.
+  Real-workspace joins, full tests, installed Console evidence and upstream
+  transport/client timeout qualification remain open. Actual XACPX tools
+  were listed, but scoped invocation still exited with code 2.
   Supergateway 4.3.0's upstream documentation still excludes combined-server
   Tasks; an upgrade alone is not a lifecycle fix.
   The lease CLI inspects both state roots. Reconcile live recovery state

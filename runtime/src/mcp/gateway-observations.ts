@@ -17,6 +17,8 @@ JSON-RPC IDs or error text.
 import path from "node:path";
 
 import {
+  type CommandSchedulerEvidence,
+  commandSchedulerEvidenceSchema,
   type ControlApiMcpRuntimeServer,
   MAX_MCP_IN_FLIGHT_SCOPES,
   mcpInFlightSchema,
@@ -223,6 +225,7 @@ const observationsSchema = z
     inFlight: mcpInFlightSchema.nullable(),
     nativeTasks: nativeTaskCountsSchema.nullable(),
     nativeTaskScopes: nativeTaskScopesSchema.nullable(),
+    commandScheduler: commandSchedulerEvidenceSchema.nullable().optional(),
     servers: z.array(serverSchema)
   })
   .strict()
@@ -382,7 +385,8 @@ export class GatewayCallObservations {
 
   snapshot(
     publisher: GatewayObservations["publisher"] = "running",
-    nativeTasks: NativeTaskEvidence | null = null
+    nativeTasks: NativeTaskEvidence | null = null,
+    commandScheduler: CommandSchedulerEvidence | null = null
   ): GatewayObservations {
     return {
       schema: MCP_GATEWAY_OBSERVATIONS_SCHEMA,
@@ -394,6 +398,7 @@ export class GatewayCallObservations {
         publisher === "running" ? (nativeTasks?.counts ?? null) : null,
       nativeTaskScopes:
         publisher === "running" ? (nativeTasks?.attribution ?? null) : null,
+      commandScheduler: publisher === "running" ? commandScheduler : null,
       inFlight:
         publisher === "running"
           ? {
@@ -440,6 +445,7 @@ export function publishedGatewayCallObservations(
     readonly heartbeatMs?: number;
     readonly now?: () => Date;
     readonly nativeTasks?: () => NativeTaskEvidence | null;
+    readonly commandScheduler?: () => CommandSchedulerEvidence | null;
   } = {}
 ): { readonly observations: GatewayCallObservations; close(): void } {
   const file = mcpGatewayObservationsFile(codexHome);
@@ -454,7 +460,8 @@ export function publishedGatewayCallObservations(
         JSON.stringify(
           observations.snapshot(
             closed ? "stopped" : "running",
-            closed ? null : (options.nativeTasks?.() ?? null)
+            closed ? null : (options.nativeTasks?.() ?? null),
+            closed ? null : (options.commandScheduler?.() ?? null)
           )
         ) + "\n"
       );
@@ -508,7 +515,8 @@ export function readMcpGatewayObservations(
           ...parsed.data,
           inFlight: null,
           nativeTasks: null,
-          nativeTaskScopes: null
+          nativeTaskScopes: null,
+          commandScheduler: null
         };
   } catch {
     return null;

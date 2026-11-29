@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
 import { ensureLocalAdmission } from "@simulatorlife/autodev-runtime/mcp/gateway-admission";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
@@ -165,10 +166,10 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
       statusResponse
     );
     assert.equal(statusResponse.statusCode, 200);
-    assert.equal(
-      JSON.parse(statusResponse.body).schema,
-      "autodev-router-status-v2"
-    );
+    const statusBody = JSON.parse(statusResponse.body) as ReturnType<
+      typeof getRouterStatus
+    >;
+    assert.equal(statusBody.schema, "autodev-router-status-v2");
 
     const providerRequest = new FakeRequest("GET", "/control/providers");
     providerRequest.headers.authorization =
@@ -177,13 +178,28 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
     const providerResponse = responseRecorder();
     await handleRequest(providerRequest as any, providerResponse);
     assert.equal(providerResponse.statusCode, 200);
-    const providerBody = JSON.parse(providerResponse.body);
+    const providerBody = JSON.parse(
+      providerResponse.body
+    ) as ControlApiProvidersResponse;
     assert.equal(providerBody.schema, "autodev-control-providers-v5");
     // The router registers its live provider evidence with the Control API.
     for (const provider of providerBody.providers) {
       if (provider.route === null) continue;
       assert.equal(typeof provider.health?.inFlightRequests, "number");
       assert.equal(typeof provider.health?.failureStreak, "number");
+      assert.deepEqual(
+        statusBody.routing.priorities[provider.id],
+        Object.fromEntries(
+          provider.priorities.map(({ tier, group }) => [tier, `P${group}`])
+        )
+      );
+      const labels = provider.priorities.map(
+        ({ tier, group }) => `${tier}: P${group}`
+      );
+      assert.equal(
+        statusBody.providers[provider.id]?.routingPriority,
+        labels.join(" · ") || "—"
+      );
     }
 
     const retiredResponses = responseRecorder();

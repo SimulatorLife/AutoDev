@@ -147,6 +147,7 @@ test("the MCP runtime read reports unavailable observations when no gateway has 
     assert.equal(read.body?.publishedAt, null);
     assert.equal(read.body?.inFlight, null);
     assert.equal(read.body?.nativeTasks, null);
+    assert.equal(read.body?.commandScheduler, null);
     // No gateway has reported. Reporting an empty observation here would say
     // "agents reached no MCP server", which is a different claim from
     // "nothing could be asked".
@@ -622,6 +623,50 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
     const stopped = await h.call("GET", "/control/mcp-runtime");
     assert.equal(stopped.body?.nativeTasks, null);
+  } finally {
+    ledger.close();
+    h.restore();
+    home.remove();
+  }
+});
+
+test("scheduler evidence is independently published and suppressed when stale or stopped", async () => {
+  const home = gatewayHome();
+  const h = harness(home.codexHome);
+  let now = new Date();
+  const counts = {
+    activeExecutions: 1,
+    activeSubscribers: 3,
+    queuedRequests: 2,
+    quarantinedWorkspaces: 0,
+    executionStarts: 1,
+    joinedRequests: 2
+  };
+  const ledger = publishedGatewayCallObservations(home.codexHome, {
+    now: () => now,
+    heartbeatMs: 10,
+    commandScheduler: () => counts
+  });
+  try {
+    const active = await h.call("GET", "/control/mcp-runtime");
+    assert.deepEqual(active.body?.commandScheduler, counts);
+    assert.equal(active.body?.nativeTasks, null);
+    assert.deepEqual(active.body?.inFlight, { scopes: [], overflowCalls: 0 });
+    now = new Date(0);
+    await delay(30);
+    const expired = await h.call("GET", "/control/mcp-runtime");
+    assert.equal(expired.body?.commandScheduler, null);
+    now = new Date();
+    await delay(30);
+    assert.deepEqual(
+      (await h.call("GET", "/control/mcp-runtime")).body?.commandScheduler,
+      counts
+    );
+    ledger.close();
+    assert.equal(
+      (await h.call("GET", "/control/mcp-runtime")).body?.commandScheduler,
+      null
+    );
   } finally {
     ledger.close();
     h.restore();

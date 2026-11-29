@@ -562,14 +562,9 @@ export function routingStatus() {
       ROUTES.map((route) => [
         route.provider,
         Object.fromEntries(
-          Object.entries(ROUTING_POLICY.effectiveTierGroups()).flatMap(
-            ([tier, groups]) => {
-              const index = groups.findIndex((group) =>
-                group.includes(route.provider.toLowerCase())
-              );
-              return index === -1 ? [] : [[tier, `P${index + 1}`]];
-            }
-          )
+          ROUTING_POLICY.providerTierPriorities(
+            route.provider.toLowerCase()
+          ).map(({ tier, group }) => [tier, `P${group}`])
         )
       ])
     ),
@@ -710,17 +705,6 @@ export function recordConcurrencyDenial(denial: unknown): void {
   });
 }
 
-function providerTierPriorities(provider: string): string[] {
-  return Object.entries(ROUTING_POLICY.effectiveTierGroups()).flatMap(
-    ([tier, groups]) => {
-      const index = groups.findIndex((group) =>
-        group.includes(provider.toLowerCase())
-      );
-      return index === -1 ? [] : [`${tier}: P${index + 1}`];
-    }
-  );
-}
-
 /**
 The models of one provider that are out.
 
@@ -808,7 +792,9 @@ function routerProviderStatus(
     route.provider,
     "subagent"
   );
-  const tierPrios = providerTierPriorities(route.provider);
+  const tierPrios = ROUTING_POLICY.providerTierPriorities(
+    route.provider.toLowerCase()
+  ).map(({ tier, group }) => `${tier}: P${group}`);
   const readiness = cooldown
     ? (cooldown.failureClass ?? state.lastFailureClass ?? "cooldown")
     : "ready";

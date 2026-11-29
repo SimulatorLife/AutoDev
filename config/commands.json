@@ -409,8 +409,7 @@
       ],
       "timeoutMs": 900000,
       "executionClass": "workspace_mutation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "concurrency": "exclusive"
     },
     "git_commit": {
       "description": "Commit the staged changes with the given message.",

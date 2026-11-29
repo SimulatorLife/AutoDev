@@ -66,6 +66,14 @@ test("equivalent independent subscribers share one execution and no completed-re
     assert.equal(launches, 1);
     assert.equal(acquisitions, 1);
     assert.equal(releases, 0);
+    assert.deepEqual(scheduler.snapshot(), {
+      activeExecutions: 1,
+      activeSubscribers: 2,
+      queuedRequests: 0,
+      quarantinedWorkspaces: 0,
+      executionStarts: 1,
+      joinedRequests: 1
+    });
   } finally {
     finish.resolve(result());
   }
@@ -75,6 +83,14 @@ test("equivalent independent subscribers share one execution and no completed-re
   assert.equal(releases, 1);
   assert.equal((await scheduler.submit(shared)).result.status, "succeeded");
   assert.equal(launches, 2);
+  assert.deepEqual(scheduler.snapshot(), {
+    activeExecutions: 0,
+    activeSubscribers: 0,
+    queuedRequests: 0,
+    quarantinedWorkspaces: 0,
+    executionStarts: 2,
+    joinedRequests: 1
+  });
 });
 
 test("cancelling the first subscriber does not cancel or unlock another subscriber's execution", async () => {
@@ -222,4 +238,106 @@ test("different trusted execution semantics and unauthorized requests never join
   } finally {
     finish.resolve(result());
   }
+});
+
+test("completion observes inputs only under a surviving authorized subscriber", async () => {
+  const scheduler = new CommandScheduler();
+  const firstController = new AbortController();
+  const running = Promise.withResolvers<void>();
+  const joined = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<CommandResult>();
+  let revoked = false;
+  let firstObservations = 0;
+  let secondObservations = 0;
+  const first = scheduler.submit(request({
+    signal: firstController.signal,
+    authorize() {
+      if (revoked) throw new Error("grant revoked");
+    },
+    equivalence: {
+      key: "approved-revision-and-semantics",
+      revision: async () => {
+        firstObservations++;
+        if (revoked) throw new Error("revoked observer was invoked");
+        return "inputs-a";
+      }
+    },
+    run: () => {
+      running.resolve();
+      return finish.promise;
+    }
+  }));
+  await running.promise;
+  const second = scheduler.submit(request({
+    equivalence: {
+      key: "approved-revision-and-semantics",
+      revision: async () => {
+        secondObservations++;
+        return "inputs-a";
+      }
+    },
+    observeScheduling: (event) => {
+      if (event === "join") joined.resolve();
+    }
+  }));
+  try {
+    await joined.promise;
+    revoked = true;
+    firstController.abort();
+    assert.equal((await first).result.status, "cancelled");
+  } finally {
+    finish.resolve(result());
+  }
+  const survivor = await second;
+  assert.equal(survivor.result.status, "succeeded");
+  assert.equal(survivor.result.inputFreshness, "unchanged");
+  assert.equal(firstObservations, 1);
+  assert.equal(secondObservations, 2);
+});
+
+test("revocation during the final input observation cannot certify freshness", async () => {
+  const scheduler = new CommandScheduler();
+  const controller = new AbortController();
+  const running = Promise.withResolvers<void>();
+  const joined = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<CommandResult>();
+  const observing = Promise.withResolvers<AbortSignal>();
+  const completeObservation = Promise.withResolvers<string>();
+  let firstObservations = 0;
+  const first = scheduler.submit(request({
+    signal: controller.signal,
+    equivalence: {
+      key: "approved-revision-and-semantics",
+      revision: async (signal) => {
+        if (++firstObservations === 1) return "inputs-a";
+        observing.resolve(signal);
+        return completeObservation.promise;
+      }
+    },
+    run: () => {
+      running.resolve();
+      return finish.promise;
+    }
+  }));
+  await running.promise;
+  const second = scheduler.submit(request({
+    observeScheduling: (event) => {
+      if (event === "join") joined.resolve();
+    }
+  }));
+  try {
+    await joined.promise;
+    finish.resolve(result());
+    const signal = await observing.promise;
+    controller.abort();
+    assert.equal(signal.aborted, true);
+    assert.equal((await first).result.status, "cancelled");
+  } finally {
+    finish.resolve(result());
+    completeObservation.resolve("inputs-a");
+  }
+  const survivor = await second;
+  assert.equal(survivor.result.status, "succeeded");
+  assert.equal(survivor.result.inputFreshness, "unverified");
+  assert.equal(survivor.result.inputObservationFailure, "observation_cancelled");
 });

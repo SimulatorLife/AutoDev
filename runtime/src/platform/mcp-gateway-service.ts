@@ -244,8 +244,39 @@ export function generationPath(directory: string, generation: string): string {
   return target;
 }
 
+const installLockOwnerSchema = z.strictObject({
+  pid: z.number().int().positive().max(2_147_483_647),
+  createdAt: z.iso.datetime()
+});
+
+function installLockBlockReason(lock: string): string {
+  try {
+    const stat = lstatSync(lock);
+    if (
+      !stat.isDirectory() ||
+      (stat.mode & 0o077) !== 0 ||
+      (process.getuid && stat.uid !== process.getuid())
+    ) return "lock is not a private owned directory";
+    const raw = privateRead(path.join(lock, "owner.json"));
+    if (!raw) return "lock has no recorded owner";
+    const owner = installLockOwnerSchema.parse(JSON.parse(raw));
+    try {
+      process.kill(owner.pid, 0);
+      return `recorded PID ${owner.pid} is live (lock created ${owner.createdAt})`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH")
+        return `recorded PID ${owner.pid} is gone (lock created ${owner.createdAt})`;
+      return `cannot verify recorded PID ${owner.pid}`;
+    }
+  } catch {
+    return "lock ownership cannot be verified";
+  }
+}
+
 /**
-Hold a service's install lock for the duration of `fn`.
+Hold a service's install lock for the duration of `fn`. Record the owner
+for diagnosis, not automatic takeover: a dead installer can leave children
+or a staged service mutation behind.
 */
 export async function withInstallLock<T>(
   directory: string,
@@ -254,15 +285,24 @@ export async function withInstallLock<T>(
   const lock = path.join(directory, "install.lock");
   try {
     mkdirSync(lock, { mode: 0o700 });
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     throw new Error(
-      `${directory} install is locked; check for another installer before removing install.lock`
+      `${directory} install is locked: ${installLockBlockReason(lock)}. Verify all installer processes and staged service state before removing install.lock.`
     );
   }
+  const identity = lstatSync(lock);
   try {
+    privateWrite(
+      path.join(lock, "owner.json"),
+      JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }) + "\n"
+    );
     return await function_();
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    const current = lstatSync(lock, { throwIfNoEntry: false });
+    // A replacement lock must never be removed by the old owner.
+    if (current?.dev === identity.dev && current.ino === identity.ino)
+      rmSync(lock, { recursive: true, force: true });
   }
 }
 
@@ -986,7 +1026,8 @@ export function readMcpGatewayRuntimeEvidence(codexHome: string) {
     publishedAt: ledger.publishedAt,
     servers,
     inFlight: fresh ? ledger.inFlight : null,
-    nativeTasks: fresh ? ledger.nativeTasks : null
+    nativeTasks: fresh ? ledger.nativeTasks : null,
+    commandScheduler: fresh ? ledger.commandScheduler ?? null : null
   };
 }
 
@@ -1784,8 +1825,10 @@ export async function runMcpGatewayDaemon(
   const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
   const serve = async (xacpxCatalogueSocket?: string): Promise<number> => {
     let backendPool: ChatgptBackendPoolHandle | undefined;
+    const commandsScheduler = new CommandScheduler();
     const ledger = publishedGatewayCallObservations(paths.codexHome, {
-      nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null
+      nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null,
+      commandScheduler: () => backendPool ? commandsScheduler.snapshot() : null
     });
     let closing: Promise<void> | undefined;
     const closePool = (): Promise<void> => {
@@ -1801,7 +1844,7 @@ export async function runMcpGatewayDaemon(
         poolConfig,
         {
           gatewayEnv: gatewayEnvironment,
-          commandsScheduler: new CommandScheduler(),
+          commandsScheduler,
           ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
           secretEnv: environment,
           observations: ledger.observations,

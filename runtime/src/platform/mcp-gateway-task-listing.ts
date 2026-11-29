@@ -3,11 +3,12 @@ Read-only acceptance checks for the installed combined gateway. Tool
 inventory and native Tasks are independent capabilities: an advertised Tasks
 object does not prove that the aggregator can route even tasks/list.
 */
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, ListTasksResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import {
@@ -37,7 +38,8 @@ type TaskListingStatus =
   | "listing-failed"
   | "listing-incomplete"
   | "unexpected-tasks"
-  | "initialize-failed";
+  | "initialize-failed"
+  | "admission-failed";
 
 export interface NativeTaskListingReport {
   readonly status: TaskListingStatus;
@@ -46,6 +48,7 @@ export interface NativeTaskListingReport {
 
 export interface GatewayTaskListingReport extends NativeTaskListingReport {
   readonly role: string;
+  readonly surface: "combined" | "local-commands";
 }
 
 /**
@@ -55,7 +58,8 @@ tasks. Distinguish a missing method from a generic transport failure.
 */
 export async function probeNativeTaskListing(
   endpoint: URL,
-  key: string
+  key: string,
+  grant?: () => string
 ): Promise<NativeTaskListingReport> {
   const client = new Client({
     name: "autodev-task-listing-check",
@@ -76,8 +80,12 @@ export async function probeNativeTaskListing(
     if (!client.getServerCapabilities()?.tasks?.list)
       return { ...protocol, status: "not-advertised" };
     try {
-      const result = await client.experimental.tasks.listTasks(
-        undefined,
+      const result = await client.request(
+        {
+          method: "tasks/list",
+          params: grant ? { _meta: { [SESSION_GRANT_META_KEY]: grant() } } : {}
+        },
+        ListTasksResultSchema,
         timeout
       );
       return {
@@ -128,26 +136,55 @@ function readInstalledGateway(codexHome: string) {
   return { state, key, config };
 }
 
-/** Only query combined role surfaces that publish a task-capable backend. */
+/**
+Check combined external and normally admitted local Commands independently.
+A combined aggregator can strip Tasks even while a single-server local
+route preserves them. Never infer one result from the other.
+*/
 export async function checkGatewayTaskListing(
-  codexHome: string
+  codexHome: string,
+  home = process.env.HOME?.trim() || homedir()
 ): Promise<GatewayTaskListingReport[]> {
-  const { key, config } = readInstalledGateway(codexHome);
-  const surfaces = Object.entries(config.mcpServers).filter(
-    ([, surface]) =>
-      "mcpServers" in surface &&
-      [MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].some((server) =>
+  const { state, key, config } = readInstalledGateway(codexHome);
+  const probes: Promise<GatewayTaskListingReport>[] = [];
+  for (const [name, surface] of Object.entries(config.mcpServers)) {
+    if ("mcpServers" in surface) {
+      if (![MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].some((server) =>
         Object.hasOwn(surface.mcpServers, server)
-      )
-  );
-  return Promise.all(
-    surfaces.map(async ([role, surface]) => {
+      )) continue;
       const endpoint = new URL(
         `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
       );
-      return { role, ...(await probeNativeTaskListing(endpoint, key)) };
-    })
-  );
+      probes.push(probeNativeTaskListing(endpoint, key).then((report) => ({
+        role: name,
+        surface: "combined",
+        ...report
+      })));
+      continue;
+    }
+    const role = /^\/local\/([a-z0-9-]+)\/commands$/u.exec(surface.path)?.[1];
+    if (!role) continue;
+    probes.push((async (): Promise<GatewayTaskListingReport> => {
+      const base = { role, surface: "local-commands" as const };
+      let connection: ReturnType<typeof resolveGatewayClient>;
+      try {
+        connection = resolveGatewayClient({
+          server: MCP_SERVER_COMMANDS,
+          cwd: state.workspace,
+          env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
+        });
+      } catch {
+        return { ...base, status: "admission-failed" };
+      }
+      return {
+        ...base,
+        ...(await probeNativeTaskListing(
+          connection.url, connection.key, connection.grant
+        ))
+      };
+    })());
+  }
+  return Promise.all(probes);
 }
 
 export interface GatewayToolListingReport {
