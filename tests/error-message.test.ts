@@ -70,7 +70,6 @@ test("modules converted to the shared owner do not re-inline the ternary", () =>
       "render-bridge-mcp-catalogue",
       "render-execution-contract",
       "compose-user-config",
-      "render-model-catalog",
       "render-agent-configs"
     ].map((name) => `runtime/src/config/${name}.ts`)
   ];

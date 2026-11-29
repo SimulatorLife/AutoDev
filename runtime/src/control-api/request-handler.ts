@@ -389,35 +389,35 @@ function catalogReasoningLevels(
 }
 
 /**
-The reasoning levels a provider's models declare, read from the catalogs that
-own them.
+The catalog that owns a provider's models:
+`config/catalogs/<provider>-model-catalog.json`.
+*/
+function providerCatalogPath(
+  provider: string,
+  repositoryRoot: string = DEFAULT_REPO_ROOT
+): string {
+  return path.join(
+    repositoryRoot,
+    "config",
+    "catalogs",
+    `${provider}-model-catalog.json`
+  );
+}
 
-A provider's own catalog (`config/catalogs/<provider>-model-catalog.json`) is
-the authority for that provider's models, and the generated Codex catalog
-carries the models the Codex profile routes. The provider's catalog is read
-last, so it wins for the models it declares even when the generated catalog
-is stale.
+/**
+The reasoning levels a provider's models declare, read from the provider's
+own catalog.
 
-A model no catalog declares is absent from the map. That is the difference
-this distinction buys: an absent model has *unobserved* levels, so the
-Runtime cannot say it supports no effort, only that no catalog states which
-efforts it supports.
+A model the catalog does not declare is absent from the map. That is the
+difference this distinction buys: an absent model has *unobserved* levels, so
+the Runtime cannot say it supports no effort, only that no catalog states
+which efforts it supports.
 */
 function providerReasoningLevels(
   provider: string,
   repositoryRoot: string = DEFAULT_REPO_ROOT
 ): Map<string, ModelCatalogReasoningInfo> {
-  const catalogDirectory = path.join(repositoryRoot, "config", "catalogs");
-  const levels = new Map<string, ModelCatalogReasoningInfo>();
-  for (const catalogPath of [
-    path.join(catalogDirectory, "codex-model-catalog.json"),
-    path.join(catalogDirectory, `${provider}-model-catalog.json`)
-  ]) {
-    for (const [slug, info] of catalogReasoningLevels(catalogPath)) {
-      levels.set(slug, info);
-    }
-  }
-  return levels;
+  return catalogReasoningLevels(providerCatalogPath(provider, repositoryRoot));
 }
 
 /**
@@ -3067,21 +3067,21 @@ function modelHasDiscoveryRecord(model: string): boolean {
 }
 
 /**
-Display names from the Codex model catalog; absent names stay null.
+Display names from every provider's catalog; absent names stay null.
 */
 function modelCatalogDisplayNames(repositoryRoot: string): Map<string, string> {
-  const catalogPath = path.join(
-    repositoryRoot,
-    "config",
-    "catalogs",
-    "codex-model-catalog.json"
-  );
-  if (!existsSync(catalogPath)) return new Map();
-  try {
-    return loadModelCatalogData(catalogPath).displayNames;
-  } catch {
-    return new Map();
+  const names = new Map<string, string>();
+  for (const provider of ROUTING_POLICY.providerIds()) {
+    const catalogPath = providerCatalogPath(provider, repositoryRoot);
+    if (!existsSync(catalogPath)) continue;
+    try {
+      for (const [slug, name] of loadModelCatalogData(catalogPath).displayNames)
+        names.set(slug, name);
+    } catch {
+      // An unreadable catalog leaves its display names unobserved.
+    }
   }
+  return names;
 }
 
 function modelsView(

@@ -363,8 +363,7 @@ test("configuration tools are Runtime-owned behind a workspace export", () => {
     "config-files.ts",
     "render-agent-configs.ts",
     "render-bridge-mcp-catalogue.ts",
-    "render-execution-contract.ts",
-    "render-model-catalog.ts"
+    "render-execution-contract.ts"
   ];
   const runtimeModules = RUNTIME_MODULES as readonly string[];
   for (const filename of sourceFiles) {
@@ -1075,9 +1074,20 @@ test("unused chart.js is absent from root application dependencies", () => {
   assert.equal(rootPackage.devDependencies?.["chart.js"], undefined);
 });
 
-test("obsolete Claude quota snapshots are removed from CODEX_HOME", () => {
+test("obsolete quota snapshots and Router model catalogues are removed from CODEX_HOME", () => {
   assert.deepEqual(OBSOLETE_RUNTIME_DATA_FILES, [
-    join("run", "claude-rate-limit.json")
+    join("run", "claude-rate-limit.json"),
+    ...[
+      "codex",
+      "claude",
+      "minimax",
+      "antigravity-gemini",
+      "antigravity-argon",
+      "antigravity-claude-gpt",
+      "opencli",
+      "opencli-chatgpt",
+      "opencli-gemini"
+    ].map((name) => `${name}-model-catalog.json`)
   ]);
   const materializer = readFileSync(
     join(repositoryRoot, "runtime/src/platform/install-materializer.ts"),

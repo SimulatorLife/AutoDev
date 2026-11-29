@@ -9,12 +9,10 @@ same way and confined to the workspace. A provider-native file tool next to
 it would be a second surface with its own confinement, its own failure
 modes and its own trace, so every provider runs without its own.
 
-For Codex, AutoDev's model catalogs leave out `apply_patch_tool_type`, which
-keeps `apply_patch` out of the request. Two tools stay that a catalog cannot
-remove: `view_image`, which Codex 0.171 offers whatever `[tools]` or the
-input modalities say, and `apply_patch` on a model whose catalog AutoDev does
-not render (Codex's own bundled OpenAI catalog). Codex runs a `PreToolUse`
-hook for both, so this hook refuses them and names the tool to use instead;
+Codex runs on its own bundled model catalog, which offers `apply_patch`, and
+Codex 0.171 offers `view_image` whatever `[tools]` or the input modalities
+say; configuration removes neither. Codex runs a `PreToolUse` hook for both,
+so this hook refuses them and names the tool to use instead;
 the model reads the refusal as the call's output and makes the call again
 through `filesystem`.
 

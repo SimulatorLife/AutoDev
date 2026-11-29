@@ -506,7 +506,6 @@ export {
   handle,
   handleRequest,
   limitsStatus,
-  loadCatalog,
   requestClientSurface,
   requestSession,
   resetRouterTelemetry,

@@ -1,6 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
@@ -158,9 +157,6 @@ export const agentActivity = createAgentActivityTracker({
 getDefaultUsageTracker().setActivityTracker(agentActivity);
 const CODEX_HOME =
   process.env.CODEX_HOME ?? `${process.env.HOME ?? process.cwd()}/.codex`;
-const CATALOG_FILE =
-  process.env.CODEX_ROUTER_CATALOG_FILE ??
-  `${CODEX_HOME}/codex-model-catalog.json`;
 const ROUTER_STARTED_AT = new Date().toISOString();
 const SHUTDOWN_DRAIN_TIMEOUT_MS = Number.parseInt(
   process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS ?? "30000"
@@ -1505,70 +1501,6 @@ export function sendRouterAuthFailure(response: ServerResponse): void {
   );
 }
 
-export async function loadCatalog(
-  catalogFile = CATALOG_FILE
-): Promise<{ models: unknown[]; data: unknown[] }> {
-  try {
-    const parsed = JSON.parse(await readFile(catalogFile, "utf8"));
-    const models: Array<{ slug: string; [key: string]: unknown }> =
-      Array.isArray(parsed.models) ? parsed.models : [];
-    if (catalogFile === CATALOG_FILE) {
-      const modelSlugs = new Set(models.map((m) => m.slug));
-      const codexModels = ROUTING_POLICY.config.providers?.codex?.models ?? {};
-      for (const [key, slug] of Object.entries(codexModels)) {
-        if (typeof slug !== "string" || !slug || modelSlugs.has(slug)) {
-          continue;
-        }
-
-        models.unshift({
-          slug,
-          display_name: slug,
-          description: `OpenAI Codex model for ${key}.`,
-          default_reasoning_level:
-            key === "orchestrator"
-              ? (ROUTING_POLICY.config.orchestrator?.reasoningEffort?.codex ??
-                "xhigh")
-              : key === "smart"
-                ? "high"
-                : "medium",
-          supported_reasoning_levels: [
-            { effort: "low", description: "Low reasoning" },
-            { effort: "medium", description: "Balanced reasoning" },
-            { effort: "high", description: "High reasoning" },
-            { effort: "xhigh", description: "Extra-high reasoning" },
-            { effort: "max", description: "Maximum reasoning" }
-          ],
-          shell_type: "shell_command",
-          visibility: "list",
-          supported_in_api: true,
-          priority: 0,
-          context_window: 1_000_000,
-          max_context_window: 1_000_000,
-          supports_parallel_tool_calls: true,
-          supports_reasoning_summaries: true,
-          support_verbosity: true,
-          supports_search_tool: true,
-          tool_mode: "code_mode_only",
-          truncation_policy: { mode: "tokens", limit: 10_000 },
-          experimental_supported_tools: [],
-          use_responses_lite: true,
-          multi_agent_version: "v1",
-          input_modalities: ["text", "image"]
-        });
-        modelSlugs.add(slug);
-      }
-    }
-    return {
-      models,
-      data: models.map((model: { slug: string }) =>
-        ROUTING_POLICY.providerModelMetadata(model.slug)
-      )
-    };
-  } catch {
-    return { models: [], data: [] };
-  }
-}
-
 /**
 Whether a loopback request carries the local enrollment credential, which
 authorizes observations only, not execution.
@@ -1738,10 +1670,6 @@ async function handlePreflightRoutes(
     const now = Date.now();
     const status = buildRouterStatus(now);
     sendJson(response, 200, status, { "cache-control": "no-store" });
-    return true;
-  }
-  if (pathname === "/v1/models" && request.method === "GET") {
-    sendJson(response, 200, await loadCatalog());
     return true;
   }
   return Boolean(await handleControlApiRequest(request, response, pathname));

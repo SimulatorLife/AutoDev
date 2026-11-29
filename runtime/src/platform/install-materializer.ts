@@ -22,7 +22,6 @@ import {
   runBridgeMcpCatalogue,
   runCompose,
   runExecutionContract,
-  runModelCatalog,
   serializeToml,
   type TomlTable
 } from "@simulatorlife/autodev-runtime/config";
@@ -214,7 +213,6 @@ export const RUNTIME_MODULES = [
   "runtime/src/config/render-bridge-mcp-catalogue.ts",
   "runtime/src/config/render-chatgpt-supergateway.ts",
   "runtime/src/config/render-execution-contract.ts",
-  "runtime/src/config/render-model-catalog.ts",
   "runtime/src/telemetry/index.ts",
   "runtime/src/telemetry/github-metrics.ts",
   "runtime/src/telemetry/provider-phases.ts",
@@ -316,7 +314,19 @@ export const RUNTIME_MODULES = [
   "runtime/src/platform/mcode-profile.ts"
 ] as const;
 export const OBSOLETE_RUNTIME_DATA_FILES = [
-  path.join("run", "claude-rate-limit.json")
+  path.join("run", "claude-rate-limit.json"),
+  // Model catalogues the Router served to Codex's retired local provider.
+  ...[
+    "codex",
+    "claude",
+    "minimax",
+    "antigravity-gemini",
+    "antigravity-argon",
+    "antigravity-claude-gpt",
+    "opencli",
+    "opencli-chatgpt",
+    "opencli-gemini"
+  ].map((name) => `${name}-model-catalog.json`)
 ] as const;
 export const OBSOLETE_CLAUDE_SKILL_VIEWS = path.join(
   "provider-runtime",
@@ -333,16 +343,6 @@ export const HOOKS = [
 ] as const;
 export const MCP_LAUNCHERS = ["run-autodev-mcp.sh"] as const;
 export const PROFILES = [] as const;
-export const CATALOGS = [
-  "claude",
-  "minimax",
-  "antigravity-gemini",
-  "antigravity-argon",
-  "antigravity-claude-gpt",
-  "opencli-chatgpt",
-  "opencli-gemini",
-  "codex"
-] as const;
 export const ROLES = [
   "browser-tester",
   "default",
@@ -1317,14 +1317,6 @@ function materializeScripts(hooks: string, source: FileTarget): void {
       source(`scripts/${name}`),
       path.join(hooks, name),
       0o755
-    );
-}
-
-function linkRuntimeConfigs(codexHome: string, source: FileTarget): void {
-  for (const name of CATALOGS)
-    linkRuntimeSource(
-      source(`config/catalogs/${name}-model-catalog.json`),
-      path.join(codexHome, `${name}-model-catalog.json`)
     );
 }
 
@@ -2359,12 +2351,6 @@ export function materializeInstallation(options: MaterializeOptions): void {
     target
   );
   materializeScripts(hooks, source);
-  runModelCatalog(
-    source("config/model-routing.json"),
-    source("config/catalogs"),
-    source("config/catalogs/codex-model-catalog.json")
-  );
-  linkRuntimeConfigs(options.codexHome, source);
   const permissionsProjection = createCodexPermissionsSource(
     options.repositoryRoot
   );

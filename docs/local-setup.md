@@ -159,8 +159,6 @@ Render target arguments (after `render`; bracketed options are optional):
       [--source-dir <dir>] [--root-config <file>] [--contract <file>] [--check]
     mcp --mcp-source <toml> --output <file>
       [--check]
-    catalog --routing-config <file> --catalogs-dir <dir> --output <file>
-      [--check]
 ```
 
 The checkout-relative defaults are `agents/roles` for `--source-dir`,
@@ -1068,15 +1066,14 @@ away.
 
 Files are read and edited only through the `filesystem` MCP server
 (`@modelcontextprotocol/server-filesystem`), on every provider; see "File
-interaction surface" in `docs/autodev-console-target-state.md`. For Codex,
-AutoDev's model catalogs leave out `apply_patch_tool_type`, so `apply_patch` is
-not offered. `view_image` cannot be removed by configuration -- Codex 0.171
-offers it whatever `[tools] view_image` or the model's input modalities say --
-so `runtime/src/hooks/file-surface.ts`, a `PreToolUse` hook registered in
+interaction surface" in `docs/autodev-console-target-state.md`. Codex runs on
+its own bundled model catalog, which offers `apply_patch`, and Codex 0.171
+offers `view_image` whatever `[tools] view_image` or the model's input
+modalities say. Neither can be removed by configuration, so
+`runtime/src/hooks/file-surface.ts`, a `PreToolUse` hook registered in
 `.rulesync/hooks.jsonc` for `apply_patch|view_image`, refuses both with the
 `filesystem` tool to use instead (`read_media_file`; `edit_file` or
-`write_file`). It also covers `apply_patch` on a model whose catalog AutoDev
-does not render. Refusals are logged to `$CODEX_HOME/hooks/hooks.log` with
+`write_file`). Refusals are logged to `$CODEX_HOME/hooks/hooks.log` with
 `"hook":"file-surface"`. The refusal is AutoDev's policy for AutoDev sessions only: an
 `unmanaged` native chat that shares the projected hook keeps its host's own
 file tools, because it was never offered AutoDev's `filesystem` server.

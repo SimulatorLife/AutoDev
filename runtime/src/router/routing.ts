@@ -105,10 +105,6 @@ export interface RoutingConfig {
   [key: string]: unknown;
 }
 
-export interface CatalogModel {
-  slug: string;
-}
-
 export interface Candidate extends ProviderRoute {
   model: string;
   reasoningEffort?: string | null;
@@ -568,13 +564,6 @@ function buildRoutes(
     ...(route.envKey !== undefined && { envKey: route.envKey }),
     ...(route.maxConcurrentRequests !== undefined && { maxConcurrentRequests: route.maxConcurrentRequests })
   }));
-}
-
-function defaultRoleAliases(config: RoutingConfig): string[] {
-  return [
-    ...ROLE_NAMES.map((role) => `autodev/${role}`),
-    config.orchestrator.alias.trim()
-  ];
 }
 
 /**
@@ -1729,25 +1718,6 @@ export class RoutingPolicy {
       ...candidates.slice(0, index),
       ...candidates.slice(index + 1)
     ];
-  }
-
-  providerModelMetadata(model: string): {
-    id: string;
-    object: "model";
-    owned_by: string;
-  } {
-    return {
-      id: model,
-      object: "model",
-      owned_by: this.routeForModel(model)?.provider ?? "local-router"
-    };
-  }
-
-  catalogModelIds(
-    models: readonly CatalogModel[],
-    roles = defaultRoleAliases(this.config)
-  ): string[] {
-    return [...new Set([...models.map((model) => model.slug), ...roles])];
   }
 
   routeCredentialAvailable(

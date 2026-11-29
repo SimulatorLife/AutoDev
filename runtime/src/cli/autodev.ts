@@ -9,8 +9,7 @@ import {
   renderExecutionContract,
   requiredArg,
   runBridgeMcpCatalogue,
-  runExecutionContract,
-  runModelCatalog
+  runExecutionContract
 } from "@simulatorlife/autodev-runtime/config";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
@@ -67,7 +66,7 @@ The render vocabulary, owned here and consumed by validation, help, and
 errors. The dispatch is a `switch` over these values rather than a narrowing
 guard, so this list is what `default` rejects against.
 */
-export const RENDER_TARGETS = ["agents", "contract", "mcp", "catalog"] as const;
+export const RENDER_TARGETS = ["agents", "contract", "mcp"] as const;
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 const defaults = {
@@ -199,12 +198,6 @@ function renderCommand(kind: string, argv: string[]): number {
       const output = requiredArg(values, "output");
       return runBridgeMcpCatalogue(source, output, flags.has("check"));
     }
-    case "catalog": {
-      const routing = requiredArg(values, "routing-config");
-      const catalogsDir = requiredArg(values, "catalogs-dir");
-      const output = requiredArg(values, "output");
-      return runModelCatalog(routing, catalogsDir, output, flags.has("check"));
-    }
     default: {
       throw unsupportedChoice("render target", kind, RENDER_TARGETS);
     }
@@ -254,10 +247,6 @@ const RENDER_ARGUMENTS: Record<
   },
   mcp: {
     required: "--mcp-source <toml> --output <file>",
-    optional: "[--check]"
-  },
-  catalog: {
-    required: "--routing-config <file> --catalogs-dir <dir> --output <file>",
     optional: "[--check]"
   }
 };

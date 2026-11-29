@@ -57,16 +57,6 @@ test("typed routing policy resolves aliases, concrete models, credentials, and c
     ),
     false
   );
-  assert.deepEqual(
-    ROUTING_POLICY.catalogModelIds(
-      [
-        { slug: CONFIGURED_ORCHESTRATOR_MODEL },
-        { slug: CONFIGURED_ORCHESTRATOR_MODEL }
-      ],
-      ["autodev/explorer"]
-    ),
-    [CONFIGURED_ORCHESTRATOR_MODEL, "autodev/explorer"]
-  );
 });
 
 test("provider IDs unify configured providers and route-only providers for discovery", () => {

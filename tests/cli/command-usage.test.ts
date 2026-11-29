@@ -95,7 +95,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
   // named, because `--help` listed them all -- then told the caller to "complete
   // the owning subsystem migration", which is not something a caller can do.
   for (const [command, label, expected] of [
-    ["render", "render target", "agents, contract, mcp, or catalog"],
+    ["render", "render target", "agents, contract, or mcp"],
     ["router", "router command", "run, ensure, status, or rollback"],
     ["provider", "provider", "claude, mcode, copilot, or antigravity"],
     ["hook", "hook", "session-start, or skill-read"],
@@ -155,7 +155,7 @@ The values each command family accepts, spelled the way the CLI prints them.
 function acceptedList(command: string): string {
   switch (command) {
     case "render": {
-      return "agents, contract, mcp, or catalog";
+      return "agents, contract, or mcp";
     }
     case "router": {
       return "run, ensure, status, or rollback";
@@ -260,12 +260,7 @@ test("help shows required and optional arguments for every render target", async
       "--output <file>",
       "[--source-dir <dir>] [--root-config <file>] [--contract <file>] [--check]"
     ],
-    ["mcp", "--mcp-source <toml> --output <file>", "[--check]"],
-    [
-      "catalog",
-      "--routing-config <file> --catalogs-dir <dir> --output <file>",
-      "[--check]"
-    ]
+    ["mcp", "--mcp-source <toml> --output <file>", "[--check]"]
   ] as const) {
     assert.ok(
       help.includes(`    ${target} ${required}\n      ${optional}`),

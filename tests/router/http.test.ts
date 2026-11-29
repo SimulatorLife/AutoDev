@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 
 import { ensureLocalAdmission } from "@simulatorlife/autodev-runtime/mcp/gateway-admission";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
   handleRequest,
-  loadCatalog,
   requestSession,
   workspaceContextFromRequest
 } from "@simulatorlife/autodev-runtime/router/http";
@@ -127,24 +123,6 @@ test("workspace and session resolution prefer explicit continuity metadata", () 
     requestSession({ headers: {} } as any, {}).scope,
     "process-fallback"
   );
-});
-
-test("catalog loading returns the public models/data envelope", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "autodev-router-http-"));
-  const file = join(directory, "catalog.json");
-  await writeFile(
-    file,
-    JSON.stringify({
-      models: [{ slug: "sonnet" }, { slug: "MiniMax-test-model" }]
-    })
-  );
-  const catalog = await loadCatalog(file);
-  assert.deepEqual(catalog.models, [
-    { slug: "sonnet" },
-    { slug: "MiniMax-test-model" }
-  ]);
-  assert.equal(catalog.data.length, 2);
-  assert.equal((catalog.data[0] as any).id, "sonnet");
 });
 
 test("HTTP endpoint routing keeps health, status, models, control, and response contracts", async () => {

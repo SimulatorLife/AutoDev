@@ -16,8 +16,7 @@ import {
   renderAgentDirectory,
   renderExecutionContract,
   runBridgeMcpCatalogue,
-  runCompose,
-  runModelCatalog
+  runCompose
 } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
@@ -53,7 +52,6 @@ import {
   resolveDependencyOptions
 } from "./dependencies.ts";
 import {
-  CATALOGS,
   checkHookTrust,
   generateRepositoryRulesync,
   HOOKS,
@@ -638,22 +636,10 @@ function checkScripts(
     );
 }
 
-function checkProfilesAndCatalogs(
+function checkProfiles(
   paths: RunInstallPaths,
   failures: { value: number }
 ): void {
-  for (const name of CATALOGS)
-    check(
-      `catalog ${name}`,
-      runtimeLinkMatches(
-        path.join(
-          paths.repositoryRoot,
-          `config/catalogs/${name}-model-catalog.json`
-        ),
-        path.join(paths.codexHome, `${name}-model-catalog.json`)
-      ),
-      failures
-    );
   check(
     "model routing",
     runtimeLinkMatches(
@@ -763,19 +749,6 @@ function checkUserConfigAndAgents(
     runBridgeMcpCatalogue(
       canonicalMcpSource,
       path.join(paths.codexHome, "provider-runtime", "mcp-servers.json"),
-      true
-    ) === 0,
-    failures
-  );
-  check(
-    "codex model catalog",
-    runModelCatalog(
-      path.join(paths.repositoryRoot, "config/model-routing.json"),
-      path.join(paths.repositoryRoot, "config/catalogs"),
-      path.join(
-        paths.repositoryRoot,
-        "config/catalogs/codex-model-catalog.json"
-      ),
       true
     ) === 0,
     failures
@@ -1219,7 +1192,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
     checkRuntimeAndOt(paths, failures);
     checkCommands(paths, failures);
     checkScripts(paths, failures);
-    checkProfilesAndCatalogs(paths, failures);
+    checkProfiles(paths, failures);
     checkPortableConfig(paths, failures);
     checkUserConfigAndAgents(
       paths,

@@ -3,7 +3,6 @@
     {
       "slug": "claude-opus-5-5-high",
       "display_name": "Antigravity Claude Opus 5.5 (High)",
-      "description": "Claude Opus 5.5 through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "high",
       "supported_reasoning_levels": [
         {
@@ -18,38 +17,11 @@
           "effort": "high",
           "description": "Claude high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 200000,
-      "max_context_window": 200000,
-      "auto_compact_token_limit": 180000,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text",
-        "image"
       ]
     },
     {
       "slug": "claude-opus-5-5-medium",
       "display_name": "Antigravity Claude Opus 5.5 (Medium)",
-      "description": "Claude Opus 5.5 through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
@@ -64,38 +36,11 @@
           "effort": "high",
           "description": "Claude high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 200000,
-      "max_context_window": 200000,
-      "auto_compact_token_limit": 180000,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text",
-        "image"
       ]
     },
     {
       "slug": "claude-opus-5-5-low",
       "display_name": "Antigravity Claude Opus 5.5 (Low)",
-      "description": "Claude Opus 5.5 through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
@@ -110,38 +55,11 @@
           "effort": "high",
           "description": "Claude high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 200000,
-      "max_context_window": 200000,
-      "auto_compact_token_limit": 180000,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text",
-        "image"
       ]
     },
     {
       "slug": "claude-sonnet-5-5-high",
       "display_name": "Antigravity Claude Sonnet 5.5 (High)",
-      "description": "Claude Sonnet 5.5 through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "high",
       "supported_reasoning_levels": [
         {
@@ -156,38 +74,11 @@
           "effort": "high",
           "description": "Claude high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 200000,
-      "max_context_window": 200000,
-      "auto_compact_token_limit": 180000,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text",
-        "image"
       ]
     },
     {
       "slug": "claude-sonnet-5-5-medium",
       "display_name": "Antigravity Claude Sonnet 5.5 (Medium)",
-      "description": "Claude Sonnet 5.5 through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
@@ -202,38 +93,11 @@
           "effort": "high",
           "description": "Claude high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 200000,
-      "max_context_window": 200000,
-      "auto_compact_token_limit": 180000,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text",
-        "image"
       ]
     },
     {
       "slug": "claude-sonnet-5-5-low",
       "display_name": "Antigravity Claude Sonnet 5.5 (Low)",
-      "description": "Claude Sonnet 5.5 through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
@@ -248,38 +112,11 @@
           "effort": "high",
           "description": "Claude high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 200000,
-      "max_context_window": 200000,
-      "auto_compact_token_limit": 180000,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text",
-        "image"
       ]
     },
     {
       "slug": "gpt-oss-120b-medium",
       "display_name": "Antigravity GPT-OSS 120B (Medium)",
-      "description": "GPT-OSS 120B through the Antigravity CLI subscription, with reasoning depth encoded in the model id.",
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
@@ -294,31 +131,6 @@
           "effort": "high",
           "description": "GPT-OSS high reasoning"
         }
-      ],
-      "shell_type": "shell_command",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 0,
-      "base_instructions": "You are a bounded external-provider Codex agent.",
-      "model_messages": {
-        "instructions_template": "You are a bounded external-provider Codex agent."
-      },
-      "context_window": 131072,
-      "max_context_window": 131072,
-      "auto_compact_token_limit": 117964,
-      "supports_parallel_tool_calls": false,
-      "support_verbosity": true,
-      "supports_search_tool": false,
-      "tool_mode": "code_mode_only",
-      "truncation_policy": {
-        "mode": "tokens",
-        "limit": 6000
-      },
-      "experimental_supported_tools": [],
-      "use_responses_lite": false,
-      "multi_agent_version": "v1",
-      "input_modalities": [
-        "text"
       ]
     }
   ]
