@@ -84,7 +84,8 @@ function runInstalledHook(
     readonly agentType?: string;
     readonly toolName: string;
     readonly toolInput: unknown;
-  }
+  },
+  runtimeHome = ""
 ): { readonly status: number; readonly output: string } {
   const payload = JSON.stringify({
     session_id: "session",
@@ -105,7 +106,11 @@ function runInstalledHook(
       [path.join(codexHome, "src/hooks/role-sandbox.ts"), CODEX_HOST_ARGUMENT],
       {
         input: payload,
-        env: { ...process.env, CODEX_HOME: codexHome },
+        env: {
+          ...process.env,
+          CODEX_HOME: codexHome,
+          AUTODEV_HOME: runtimeHome
+        },
         encoding: "utf8",
         stdio: ["pipe", "pipe", "pipe"]
       }
@@ -188,4 +193,29 @@ test("the installed hook logs structured PreToolUse denials to CODEX_HOME/hooks/
   } finally {
     rmSync(codexHome, { recursive: true, force: true });
   }
+});
+
+test("the installed hook writes denial logs under AUTODEV_HOME when configured", (t) => {
+  const codexHome = installedCodexHome();
+  t.after(() => rmSync(codexHome, { recursive: true, force: true }));
+  const runtimeHome = path.join(codexHome, "runtime-home");
+  const outcome = runInstalledHook(
+    codexHome,
+    {
+      agentType: "explorer",
+      toolName: "apply_patch",
+      toolInput: { input: "*** Begin Patch" }
+    },
+    runtimeHome
+  );
+
+  assert.equal(outcome.status, 2);
+  const logPath = path.join(runtimeHome, "hooks", "hooks.log");
+  const record = JSON.parse(readFileSync(logPath, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  assert.equal(record.decision, "deny");
+  const codexLogPath = path.join(codexHome, "hooks", "hooks.log");
+  assert.equal(existsSync(codexLogPath), false);
 });

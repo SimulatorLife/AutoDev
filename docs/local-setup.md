@@ -1073,8 +1073,10 @@ modalities say. Neither can be removed by configuration, so
 `runtime/src/hooks/file-surface.ts`, a `PreToolUse` hook registered in
 `.rulesync/hooks.jsonc` for `apply_patch|view_image`, refuses both with the
 `filesystem` tool to use instead (`read_media_file`; `edit_file` or
-`write_file`). Refusals are logged to `$CODEX_HOME/hooks/hooks.log` with
-`"hook":"file-surface"`. The refusal is AutoDev's policy for AutoDev sessions only: an
+`write_file`). Refusals are recorded with `"hook":"file-surface"` in
+`hooks/hooks.log` under the active Runtime state home. The log uses
+`$AUTODEV_HOME` when set, otherwise `$CODEX_HOME` when set, and defaults to
+`~/.autodev`. The refusal is AutoDev's policy for AutoDev sessions only: an
 `unmanaged` native chat that shares the projected hook keeps its host's own
 file tools, because it was never offered AutoDev's `filesystem` server.
 

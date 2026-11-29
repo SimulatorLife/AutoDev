@@ -2,9 +2,9 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
+import { autodevHooksDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 
 import type { HookSessionOrigin } from "./hook-payload.ts";
-import { codexHome } from "./hook-roots.ts";
 
 export const MAX_HOOK_REASON_LENGTH = 200;
 export const MAX_COMMAND_HEAD_LENGTH = 120;
@@ -70,12 +70,12 @@ function normalizeReason(reason: string): string {
 }
 
 /**
-Append a best-effort JSONL event record to `$CODEX_HOME/hooks/hooks.log`.
+Append a best-effort JSONL event record to the active Runtime hook directory.
 Never throws so logging issues cannot alter hook policy enforcement.
 */
 export function appendHookLogRecord(
   record: Record<string, unknown>,
-  logFilePath = path.join(codexHome(), "hooks", "hooks.log")
+  logFilePath = path.join(autodevHooksDirectory(), "hooks.log")
 ): void {
   try {
     mkdirSync(path.dirname(logFilePath), { recursive: true });
