@@ -17,10 +17,10 @@ test("sleep resolves with no value, so it satisfies the deps `sleep` contract", 
   assert.equal(await asDependenciesMember(1), undefined);
 });
 
-test("a zero delay still resolves rather than hanging the readiness wait", async () => {
-  const outcome = await Promise.race([
-    sleep(0).then(() => "resolved"),
-    new Promise((resolve) => setTimeout(() => resolve("hung"), 2000))
-  ]);
-  assert.equal(outcome, "resolved");
-});
+test(
+  "a zero delay still resolves rather than hanging the readiness wait",
+  { timeout: 2000 },
+  async () => {
+    await sleep(0);
+  }
+);
