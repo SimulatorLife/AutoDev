@@ -13,6 +13,7 @@ import test from "node:test";
 import {
   isPathWithin,
   pathsOverlap,
+  physicalPath,
   resolvePathWithExistingAncestor
 } from "../../src/files/path-containment.ts";
 
@@ -41,6 +42,22 @@ test("a path that climbs out of the root is not within it", () => {
 test("relative paths are compared after resolution against the working directory", () => {
   assert.equal(isPathWithin("root", path.join("root", "child")), true);
   assert.equal(isPathWithin("root", path.join("root", "..", "other")), false);
+});
+
+test("physicalPath resolves existing aliases and keeps the spelling of a missing path", () => {
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-physical-path-")
+  );
+  const base = realpathSync(root.path);
+  const directory = path.join(base, "directory");
+  const alias = path.join(base, "alias");
+  mkdirSync(directory);
+  symlinkSync(directory, alias);
+  assert.equal(physicalPath(alias), directory);
+
+  const missing = path.join(alias, "future");
+  const relative = path.relative(process.cwd(), missing);
+  assert.equal(physicalPath(relative), missing);
 });
 
 test("uncreated paths resolve physical ancestors and reject dangling redirects", () => {

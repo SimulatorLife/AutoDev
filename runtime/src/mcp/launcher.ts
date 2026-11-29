@@ -1,9 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isPathWithin, pathsOverlap } from "@simulatorlife/autodev-data/files";
+import {
+  isPathWithin,
+  pathsOverlap,
+  physicalPath
+} from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
   isExecutable,
@@ -45,22 +49,6 @@ export type McpName =
   | typeof MCP_SERVER_GITHUB
   | typeof MCP_SERVER_PLAYTEST
   | typeof MCP_SERVER_XACPX;
-/**
-The physical form of `dir`, as ccc sees it: ccc resolves every path it
-walks, so a symlinked spelling (`/tmp` for `/private/tmp`, an aliased home)
-has to be compared in that same form or the launcher and ccc disagree about
-which ancestor is the project, the repository or the home directory. A path
-that does not exist has no physical form and stays as written.
-*/
-function physicalPath(dir: string): string {
-  const resolved = path.resolve(dir);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
 /**
 `pathPrepend` holds directories the server needs ahead of the caller's PATH.
 lsp-mcp-server spawns its language servers (`typescript-language-server`)
@@ -257,9 +245,8 @@ alone: `~/.cocoindex_code/` is ccc's user-level directory (its
 `global_settings.yml` and daemon socket), so a walk that stopped at any
 `.cocoindex_code` directory took the home directory for a project from every
 workspace under it, skipped initialization, and left `ccc mcp` exiting with
-"Not in an initialized project directory". `ccc mcp` performs this same walk
-for this same marker, so the launcher has to agree with it before deciding
-whether a project needs initializing.
+"Not in an initialized project directory". The launcher follows the same
+physical ancestors and looks for the same marker as `ccc mcp`.
 */
 export function findCocoindexProjectRoot(startDir: string): string | null {
   let dir = physicalPath(startDir);

@@ -34,6 +34,19 @@ export function pathsOverlap(left: string, right: string): boolean {
 }
 
 /**
+Resolve existing paths through symlinks for comparison. If realpath fails,
+keep the normalized absolute path, including the spelling of any ancestors.
+*/
+export function physicalPath(target: string): string {
+  const resolved = path.resolve(target);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
 Resolve an as-yet uncreated path through its nearest existing ancestor.
 Only missing components may be appended; an inaccessible path or dangling
 symlink is not evidence of a safe location. This is a snapshot, not an OS

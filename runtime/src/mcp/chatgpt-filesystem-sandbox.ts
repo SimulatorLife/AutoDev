@@ -6,7 +6,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { pathsOverlap } from "@simulatorlife/autodev-data/files";
+import { pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { findRuntimePackageDirectory } from "../shared/executables.ts";
@@ -69,15 +69,6 @@ const SUPPORTED_LOCAL_GATEWAY_SERVERS = new Set<string>([
 
 export function hasExternalMcpProfile(server: string): boolean {
   return SUPPORTED_LOCAL_GATEWAY_SERVERS.has(server);
-}
-
-function physicalPath(target: string): string {
-  const resolved = path.resolve(target);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
 }
 
 /**
