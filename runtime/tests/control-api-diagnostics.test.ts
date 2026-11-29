@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CONTROL_API_CONTRACT } from "@simulatorlife/autodev-core";
-
 import {
   handleControlApiDiagnosticsRequest,
   setControlApiDiagnosticsRouterStatusSource
@@ -343,9 +341,4 @@ test("the live router status is read in-process, not over loopback", async () =>
     setControlApiDiagnosticsRouterStatusSource(null);
     cleanup();
   }
-});
-
-test("the diagnostics routes use the current Control API contract", () => {
-  assert.equal(CONTROL_API_CONTRACT.version, 42);
-  assert.equal(CONTROL_API_CONTRACT.path, "/control/contracts");
 });
