@@ -167,6 +167,8 @@ export class CommandScheduler {
   private readonly uncertain = new Set<string>();
   private pendingCount = 0;
   private draining = false;
+  private closing: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  private joinChecks = 0;
   private executionStarts = 0;
   private joinedRequests = 0;
 
@@ -184,8 +186,41 @@ export class CommandScheduler {
     };
   }
 
+  /**
+  Stop admitting work immediately, independently of transport shutdown.
+  Await every existing subscription and in-flight observation; running
+  commands retain their recovery guard until the executor settles.
+  */
+  close(): Promise<void> {
+    if (this.closing) return this.closing.promise;
+    this.closing = Promise.withResolvers<void>();
+    for (const pending of [...this.queued]) this.cancel(pending, "cancelled");
+    for (const execution of this.running) {
+      execution.accepting = false;
+      for (const member of [...execution.members])
+        this.cancel(member, "cancelled");
+    }
+    this.resolveClose();
+    return this.closing.promise;
+  }
+
+  private resolveClose(): void {
+    if (
+      this.closing &&
+      this.pendingCount === 0 &&
+      this.running.size === 0 &&
+      this.joinChecks === 0
+    ) this.closing.resolve();
+  }
+
   submit(request: ScheduledCommand): Promise<ScheduledCommandOutcome> {
     const started = performance.now();
+    if (this.closing) {
+      observe(request, "reject", started);
+      return Promise.resolve(failure(
+        request, "cancelled", "Command scheduler is shutting down.", started
+      ));
+    }
     if (request.signal.aborted || !canAuthorize(request) || this.pendingCount >= MAX_PENDING) {
       observe(request, "reject", started);
       const cancelled = request.signal.aborted;
@@ -230,6 +265,7 @@ export class CommandScheduler {
     this.pendingCount--;
     observe(pending.request, "settle", pending.started);
     pending.resolve(outcome);
+    this.resolveClose();
   }
 
   private dequeue(pending: PendingCommand): void {
@@ -274,6 +310,7 @@ export class CommandScheduler {
 
   private async tryJoin(pending: PendingCommand, execution: RunningCommand): Promise<void> {
     pending.checking = true;
+    this.joinChecks++;
     pending.attemptedJoin = execution;
     try {
       const revision = await readRevision(pending.request, pending.observation.signal);
@@ -298,12 +335,14 @@ export class CommandScheduler {
       }
     } finally {
       pending.checking = false;
+      this.joinChecks--;
+      this.resolveClose();
       this.drain();
     }
   }
 
   private drain(): void {
-    if (this.draining) return;
+    if (this.draining || this.closing) return;
     this.draining = true;
     try {
       for (const pending of [...this.queued]) {

@@ -12,6 +12,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -542,6 +543,14 @@ function commandWorkspaceLeasePath(
   );
 }
 
+/** Persist each recovery transition before the next execution step. */
+function recordLeaseTransition(descriptor: number, entry: string): void {
+  const bytes = Buffer.from(entry, "utf8");
+  if (writeSync(descriptor, bytes) !== bytes.length)
+    throw new Error("Command recovery guard record was incomplete.");
+  fsyncSync(descriptor);
+}
+
 /**
 Open the lease file, or report that it is already held.
 
@@ -666,7 +675,7 @@ export function createWorkspaceLease(
       let identity: ReturnType<typeof fstatSync>;
       try {
         identity = fstatSync(descriptor);
-        writeSync(descriptor, `${LEASE_HOLDER_KEY}=${process.pid}\n`);
+        recordLeaseTransition(descriptor, `${LEASE_HOLDER_KEY}=${process.pid}\n`);
       } catch {
         closeSync(descriptor);
         // Preserve the lease on an uncertain acquisition failure.
@@ -677,7 +686,7 @@ export function createWorkspaceLease(
         noteCommand(pid: number): void {
           if (isReleased || !Number.isSafeInteger(pid) || pid <= 0)
             throw new Error("Cannot record the command process.");
-          writeSync(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n`);
+          recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n`);
         },
         release(cleanupVerified = true): void {
           if (isReleased) return;
@@ -685,17 +694,22 @@ export function createWorkspaceLease(
           try {
             // Never mark uncertain cleanup as settled, even when the root
             // has already exited. Close the descriptor but retain the lock.
-            if (!sameDirectory(physicalRun, runIdentity)) return;
+            const marker = cleanupVerified
+              ? LEASE_SETTLED_KEY
+              : LEASE_UNCERTAIN_KEY;
+            // Record evidence on the original open inode, even if the
+            // directory was moved. Never remove a replacement guard.
+            recordLeaseTransition(descriptor, `${marker}=1\n`);
+            if (!sameDirectory(physicalRun, runIdentity))
+              throw new Error("Command recovery state directory changed.");
             const current = lstatSync(lockPath);
-            if (current.dev === identity.dev && current.ino === identity.ino) {
-              const marker = cleanupVerified
-                ? LEASE_SETTLED_KEY
-                : LEASE_UNCERTAIN_KEY;
-              writeSync(descriptor, `${marker}=1\n`);
-              if (cleanupVerified) unlinkSync(lockPath);
-            }
+            if (current.dev !== identity.dev || current.ino !== identity.ino)
+              throw new Error("Command recovery guard identity changed.");
+            if (cleanupVerified) unlinkSync(lockPath);
           } catch {
-            // The lock is already gone or cannot safely be inspected.
+            // The scheduler must distinguish successful settlement from
+            // a missing, replaced or unwritable guard. Do not leak paths.
+            throw new Error("Command recovery guard could not be settled.");
           } finally {
             // Retain the descriptor until release to prevent inode reuse
             // from making a replacement lock look like our original.

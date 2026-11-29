@@ -410,6 +410,23 @@ test("visual Play can Watch its exact pending session after a refreshed active-r
   await expect(pending).toContainText(
     "Waiting for initial frames and telemetry"
   );
+
+  const unavailable = await request.post(
+    `${FIXTURE_BASE_URL}/fixture/readiness?unavailable=on`
+  );
+  expect(unavailable.ok()).toBe(true);
+  // Run receipts remain readable even when the episode store is unavailable.
+  const activeRuns = await request.get(
+    `${FIXTURE_BASE_URL}/control/playtesting/runs?workspaceId=${encodeURIComponent(FIXTURE_WORKSPACE_ID)}`
+  );
+  expect(activeRuns.ok()).toBe(true);
+  expect(await activeRuns.text()).toContain(expectedEpisodeId);
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Playtesting data is unavailable" })
+  ).toBeVisible();
+  await expect(pending).toHaveCount(0);
 });
 
 test("visual session debrief shows frozen focus and target without claiming objective completion", async ({

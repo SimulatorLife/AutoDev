@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { runApprovedCommand } from "../src/mcp/commands-execution.ts";
 import {
   createWorkspaceLease,
@@ -81,7 +82,7 @@ test("an old lease is not proof that its command stopped", () => {
     // Even an operator-replaced lock is not ours to release.
     rmSync(lock);
     writeFileSync(lock, "replacement");
-    held.release();
+    assert.throws(() => held.release(), /guard could not be settled/u);
     assert.equal(readFileSync(lock, "utf8"), "replacement");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -103,8 +104,12 @@ test("a lease never acquires or removes a lock in a replacement run directory", 
     const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
     writeFileSync(lock, "replacement");
     assert.equal(lease.tryAcquire(), null);
-    held.release();
+    assert.throws(() => held.release(), /guard could not be settled/u);
     assert.equal(readFileSync(lock, "utf8"), "replacement");
+    assert.match(
+      readFileSync(path.join(retired, `command-${WORKSPACE_KEY}.lock`), "utf8"),
+      /settled=1\n$/u
+    );
     rmSync(lock);
     assert.equal(lease.tryAcquire(), null);
     assert.equal(existsSync(lock), false);
@@ -467,3 +472,61 @@ function writeLeaseRecord(
     { mode: 0o600 }
   );
 }
+
+test("a disappeared recovery guard cannot silently certify settlement", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
+  try {
+    const lease = createWorkspaceLease(root, WORKSPACE_KEY);
+    const held = lease.tryAcquire();
+    assert.ok(held);
+    const lock = path.join(root, `command-${WORKSPACE_KEY}.lock`);
+    rmSync(lock);
+    assert.throws(() => held.release(), /guard could not be settled/u);
+    assert.equal(existsSync(lock), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("scheduler quarantines conflicting work when the actual guard cannot settle", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
+  try {
+    const lease = createWorkspaceLease(root, WORKSPACE_KEY);
+    const scheduler = new CommandScheduler();
+    const workspace = path.join(root, "workspace");
+    const lock = path.join(root, `command-${WORKSPACE_KEY}.lock`);
+    let launches = 0;
+    const request = {
+      workspace,
+      commandId: "build",
+      signal: new AbortController().signal,
+      timeoutMs: 5_000,
+      authorize() {},
+      acquire: lease.tryAcquire,
+      run: async () => {
+        launches++;
+        rmSync(lock);
+        writeFileSync(lock, "replacement");
+        return {
+          commandId: "build",
+          status: "succeeded" as const,
+          exitCode: 0,
+          durationMs: 1,
+          stdout: "",
+          stderr: "",
+          outputTruncated: false
+        };
+      }
+    };
+    const outcome = await scheduler.submit(request);
+    assert.equal(outcome.result.status, "infrastructure_error");
+    assert.equal(outcome.cleanupVerified, false);
+    assert.match(outcome.result.stderr, /guard could not be settled/u);
+    assert.equal(scheduler.snapshot().quarantinedWorkspaces, 1);
+    assert.equal((await scheduler.submit(request)).result.status, "infrastructure_error");
+    assert.equal(launches, 1);
+    assert.equal(readFileSync(lock, "utf8"), "replacement");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

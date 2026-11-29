@@ -1835,7 +1835,10 @@ export async function runMcpGatewayDaemon(
       closing ??= (async () => {
         // Stop publishing live evidence as soon as the gateway stops serving.
         ledger.close();
-        await backendPool?.close().catch(() => {});
+        await Promise.allSettled([
+          commandsScheduler.close(),
+          backendPool?.close()
+        ]);
       })();
       return closing;
     };
@@ -1908,8 +1911,16 @@ export async function superviseChild(
   cleanup: () => Promise<void> = async () => {}
 ): Promise<number> {
   let isStopping = false;
+  let cleanupPromise: Promise<void> | undefined;
+  const beginCleanup = (): Promise<void> => {
+    cleanupPromise ??= Promise.resolve().then(cleanup).catch(() => {});
+    return cleanupPromise;
+  };
   const forward = (signal: NodeJS.Signals) => (): void => {
     isStopping = true;
+    // Begin stopping admission and settling commands as soon as launchd
+    // requests shutdown, not after the transport child eventually exits.
+    void beginCleanup();
     if (child.exitCode === null && child.signalCode === null)
       child.kill(signal);
   };
@@ -1931,7 +1942,7 @@ export async function superviseChild(
     });
   } finally {
     try {
-      await cleanup().catch(() => {});
+      await beginCleanup();
     } finally {
       process.removeListener("SIGTERM", onSigterm);
       process.removeListener("SIGINT", onSigint);

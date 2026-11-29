@@ -190,6 +190,20 @@ export class CommandProcessLedger {
   }
 }
 
+export interface CommandProcessTreeHost {
+  readonly snapshot: () => Promise<Map<number, ProcessRecord>>;
+  readonly signal: (pid: number, signal: NodeJS.Signals) => void;
+  readonly now: () => number;
+  readonly pause: (milliseconds: number) => Promise<unknown>;
+}
+
+const defaultProcessTreeHost: CommandProcessTreeHost = {
+  snapshot: readProcesses,
+  signal: signalProcess,
+  now: () => performance.now(),
+  pause: delay
+};
+
 /**
 One in-flight OS snapshot per command, shared by periodic observation and
 cleanup. Snapshot-based tracking still cannot prove ownership of a child
@@ -201,7 +215,10 @@ export class CommandProcessTree {
   private rootExited = false;
   private pending: Promise<CommandProcessNode[]> | undefined;
 
-  constructor(rootPid: number | undefined) {
+  constructor(
+    rootPid: number | undefined,
+    private readonly host: CommandProcessTreeHost = defaultProcessTreeHost
+  ) {
     this.rootPid = rootPid;
   }
 
@@ -215,7 +232,7 @@ export class CommandProcessTree {
       // final descendants. Use its original observation phase for discovery
       // but exclude the reaped root from the returned signal targets.
       const rootExitedAtStart = this.rootExited;
-      this.pending = readProcesses()
+      this.pending = this.host.snapshot()
         .then((processes) =>
           this.ledger
             .observe(
@@ -240,14 +257,24 @@ export class CommandProcessTree {
   */
   async terminate(): Promise<void> {
     if (this.rootPid === undefined) return;
-    const deadline = performance.now() + CLEANUP_BUDGET_MS;
+    const deadline = this.host.now() + CLEANUP_BUDGET_MS;
     const inspect = async (): Promise<CommandProcessNode[]> => {
-      if (performance.now() >= deadline)
+      if (this.host.now() >= deadline)
         throw new Error("Command process cleanup exceeded its observation budget.");
       return this.observe();
     };
     const frozen = new Map<number, string>();
     let failure: unknown;
+    const killObserved = (live: CommandProcessNode[]): void => {
+      for (const node of live.sort((left, right) => right.depth - left.depth)) {
+        if (this.rootExited && node.pid === this.rootPid) continue;
+        try {
+          this.host.signal(node.pid, "SIGKILL");
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+    };
     try {
       for (let round = 0; round < FREEZE_ROUNDS; round++) {
         const fresh = (await inspect()).filter(
@@ -258,39 +285,49 @@ export class CommandProcessTree {
           (left, right) => left.depth - right.depth
         )) {
           if (this.rootExited && node.pid === this.rootPid) continue;
-          signalProcess(node.pid, "SIGSTOP");
+          this.host.signal(node.pid, "SIGSTOP");
           frozen.set(node.pid, node.started);
         }
-        await delay(FREEZE_INTERVAL_MS);
+        await this.host.pause(FREEZE_INTERVAL_MS);
       }
     } catch (error) {
       failure = error;
     }
     for (
       let round = 0;
-      round < FREEZE_ROUNDS && performance.now() < deadline;
+      round < FREEZE_ROUNDS && this.host.now() < deadline;
       round++
     ) {
       try {
-        const live = (await inspect()).sort(
-          (left, right) => right.depth - left.depth
-        );
-        if (live.length === 0) break;
-        for (const node of live) {
-          if (this.rootExited && node.pid === this.rootPid) continue;
-          try {
-            signalProcess(node.pid, "SIGKILL");
-          } catch (error) {
-            failure ??= error;
-          }
+        const live = await inspect();
+        if (live.length === 0) {
+          if (failure) break;
+          return;
         }
+        killObserved(live);
       } catch (error) {
         failure ??= error;
       }
-      await delay(FREEZE_INTERVAL_MS);
+      await this.host.pause(FREEZE_INTERVAL_MS);
     }
-    if ((await inspect()).length > 0)
-      throw new Error("Command descendants did not exit after termination.");
+
+    // Reserve a bounded final snapshot and verification outside the ordinary
+    // observation budget. In particular, do not abandon processes we froze
+    // merely because the freeze phase consumed the available time. Use
+    // fresh ledger evidence, never signal a cached numeric PID.
+    try {
+      const live = await this.observe();
+      killObserved(live);
+      if (live.length > 0) {
+        await this.host.pause(FREEZE_INTERVAL_MS);
+        if ((await this.observe()).length > 0)
+          throw new Error("Command descendants did not exit after termination.");
+      }
+    } catch (error) {
+      failure ??= error;
+    }
+    // Even a successful emergency sweep cannot certify a process tree
+    // whose earlier observation failed. Retain the recovery guard.
     if (failure) throw failure;
   }
 }

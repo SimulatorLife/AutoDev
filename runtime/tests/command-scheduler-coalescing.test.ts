@@ -240,6 +240,77 @@ test("different trusted execution semantics and unauthorized requests never join
   }
 });
 
+test("scheduler shutdown rejects new work and waits for the shared process and pending observations", async () => {
+  const scheduler = new CommandScheduler();
+  const running = Promise.withResolvers<AbortSignal>();
+  const joined = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<CommandResult>();
+  const observing = Promise.withResolvers<AbortSignal>();
+  const finishObservation = Promise.withResolvers<string>();
+  let releases = 0;
+  let launches = 0;
+  const first = scheduler.submit(request({
+    acquire: () => ({
+      noteCommand() {},
+      release(verified) {
+        assert.equal(verified, true);
+        releases++;
+      }
+    }),
+    run: (signal) => {
+      launches++;
+      running.resolve(signal);
+      return finish.promise;
+    }
+  }));
+  const processSignal = await running.promise;
+  const second = scheduler.submit(request({
+    observeScheduling: (event) => {
+      if (event === "join") joined.resolve();
+    }
+  }));
+  await joined.promise;
+  const checking = scheduler.submit(request({
+    equivalence: {
+      key: "approved-revision-and-semantics",
+      revision: async (signal) => {
+        observing.resolve(signal);
+        return finishObservation.promise;
+      }
+    }
+  }));
+  const observationSignal = await observing.promise;
+  const queued = scheduler.submit(request({ commandId: "test" }));
+  let closed = false;
+  const closing = scheduler.close();
+  assert.equal(scheduler.close(), closing);
+  void closing.then(() => { closed = true; });
+  try {
+    assert.equal(processSignal.aborted, true);
+    assert.equal(observationSignal.aborted, true);
+    assert.equal((await queued).result.status, "cancelled");
+    assert.equal((await checking).result.status, "cancelled");
+    assert.equal((await first).result.status, "cancelled");
+    assert.equal((await scheduler.submit(request())).result.status, "cancelled");
+    assert.equal(releases, 0);
+    assert.equal(closed, false);
+    finish.resolve({ ...result(), status: "cancelled", exitCode: null });
+    assert.equal((await second).result.status, "cancelled");
+    assert.equal(releases, 1);
+    assert.equal(closed, false);
+    finishObservation.resolve("inputs-a");
+    await closing;
+    assert.equal(closed, true);
+    assert.equal(launches, 1);
+    assert.equal(scheduler.snapshot().activeExecutions, 0);
+    assert.equal(scheduler.snapshot().queuedRequests, 0);
+  } finally {
+    finish.resolve(result());
+    finishObservation.resolve("inputs-a");
+    await closing;
+  }
+});
+
 test("completion observes inputs only under a surviving authorized subscriber", async () => {
   const scheduler = new CommandScheduler();
   const firstController = new AbortController();

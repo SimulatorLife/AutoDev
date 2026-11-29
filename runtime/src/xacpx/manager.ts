@@ -60,6 +60,11 @@ import {
   roleContract
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/opencli-mcp-app";
+import {
+  classifyCliLimit,
+  LIMIT_SOURCE_REPORTED,
+  type ProviderLimit
+} from "@simulatorlife/autodev-runtime/shared/provider-limits";
 import { composeRoleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-prompts";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import {
@@ -215,6 +220,57 @@ export interface SessionTurnResult {
   readonly stopReason: string;
   readonly acpSessionId: string | null;
   readonly conversationId?: string;
+}
+
+/**
+Antigravity's ACP adapter can emit its account-quota banner as an agent
+message followed by end_turn. This is an observed provider failure, not
+a completed task. Match only the full, provider-specific banner; arbitrary
+agent prose, quoted errors and partial results are not CLI diagnostics.
+*/
+const ANTIGRAVITY_QUOTA_BANNER =
+  /^⚠\uFE0F? Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d{1,6}[hms])+\.)?$/u;
+
+export class AcpTurnFailure extends Error {
+  readonly limit: ProviderLimit | null;
+  readonly partialOutput: string;
+
+  constructor(
+    message: string,
+    limit: ProviderLimit | null = null,
+    partialOutput = ""
+  ) {
+    super(message);
+    this.name = "AcpTurnFailure";
+    this.limit = limit;
+    this.partialOutput = partialOutput;
+  }
+}
+
+function verifyAcpTurnCompletion(
+  provider: string,
+  stopReason: string,
+  outputText: string,
+  signal?: AbortSignal
+): void {
+  if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
+  const text = outputText.trim();
+  if (
+    resolveAcpProviderId(provider) === "antigravity" &&
+    text.length <= 256 &&
+    ANTIGRAVITY_QUOTA_BANNER.test(text)
+  ) {
+    const limit = classifyCliLimit(text);
+    if (limit) throw new AcpTurnFailure(text, limit);
+  }
+  // ACP distinguishes end_turn from cancellation, token/request limits
+  // and refusal. A transport response is not itself a successful task.
+  if (stopReason !== "end_turn")
+    throw new AcpTurnFailure(
+      `ACP turn ended without completion (stopReason: ${stopReason}).`,
+      null,
+      outputText
+    );
 }
 
 interface LiveOpencliSessionHandle {
@@ -1023,6 +1079,12 @@ export class XacpxSessionManager {
       } finally {
         signal?.removeEventListener("abort", onAbort);
       }
+      verifyAcpTurnCompletion(
+        plan.session.provider,
+        promptResponse.stopReason,
+        outputText,
+        signal
+      );
       recordLaunch("succeeded", plan.session);
       this.eventSink?.emit({
         ...turn,
@@ -1040,9 +1102,14 @@ export class XacpxSessionManager {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       const cancelled = signal?.aborted === true || isOpencliCancelled;
-      if (!cancelled) {
+      const limit = error instanceof AcpTurnFailure ? error.limit : null;
+      if (!cancelled && (!(error instanceof AcpTurnFailure) || limit)) {
         COOLDOWNS.cooldownProvider(plan.session.provider, {
-          failureClass: "upstream_error",
+          failureClass: limit?.limitClass ?? "upstream_error",
+          ...(limit && {
+            resetsAt: limit.resetsAt ?? null,
+            structured: limit.source === LIMIT_SOURCE_REPORTED
+          }),
           detail,
           model: plan.session.model
         });

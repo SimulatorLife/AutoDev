@@ -1152,6 +1152,8 @@ The Runtime provisions the Data-owned Playtesting schema once before its first d
 
 **Continuous verification:** Existing orchestration/CI/schedules own opted-in run cadence and bounded retries; Playtesting adds no scheduler or release authority. Findings link experiments, authorized change PRs/builds, witness/control/fresh retests, owner decisions and recurrence. Closing a GitHub issue does not prove a fix. Human labels enter through consent-checked CSV/JSON import from existing survey tooling; instrument identity, missingness and withdrawal are enforced. Judge changes require reference-corpus checks and common-evaluator bridge results or a trend break. Immutable aggregate snapshots may outlive replay media with explicit evidence-expired labels; human consent/deletion rules override retention.
 
+**Pending session evidence.** The session page shows pending episode initialization only when the detail read returns the typed episode-not-found response and an active run in that workspace owns the exact episode ID. Readiness, authorization, transport, and response failures keep their own visible states.
+
 ### GitHub
 
 Workflow files (`.github/workflows/*.yml`) remain authoritative for workflow _definitions_ and configured cron triggers. `config/workspaces.json` is the target owner for workspace identity, enablement, and resource scope. Scheduler weights/policy remain in the scheduler's canonical policy. The Console must not fork any of these into a second schedule/configuration authority, and the GitHub page must never expose raw provider credentials, arbitrary workflow IDs, or arbitrary workflow inputs to the browser.

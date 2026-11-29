@@ -1073,6 +1073,10 @@ The target state names reduced motion in the acceptance contract — "Accessibil
 
 A pulse is the easiest animation to write and the one nobody checks, because it looks deliberate and it is only two pixels. It honours the preference now, and the sweep that holds it asks the browser rather than the source: the page is rendered with `prefers-reduced-motion: reduce` emulated, and every element is asked whether it is still animating.
 
+## Playtesting session detail preserves episode read failures
+
+The Console previously checked active runs after every failed episode read. An active receipt could therefore make an episode-store outage appear to be part of session startup. The Console now checks active ownership only for the typed episode-not-found response. The Chromium acceptance test observes the same episode first as pending and then as unavailable after the fixture disables the episode store. The active-run receipt remains readable in both states.
+
 ## The page an operator lands on after a stale link
 
 The not-found page is a page the Console renders: it has a heading, a reason, and three ways out. No sweep walked it — the sweeps walked routes, and a route that answers with a 404 is not one of the routes — so nothing had ever asked the browser about it.

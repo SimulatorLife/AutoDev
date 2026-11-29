@@ -11,7 +11,7 @@ import {
   writeFileSync
 } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -946,6 +946,163 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
   } finally {
     await cancellingManager.closeAllSessions();
     COOLDOWNS.clearAfterSuccess(provider, model);
+  }
+});
+
+test("delegated ACP quota banners are failed tasks with a provider cooldown, not successful work", { timeout: 15_000 }, async () => {
+  const provider = "antigravity-gemini";
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
+  for (const candidate of policy.providerIds()) {
+    policy.setProviderAssignment(candidate, "subagent", {
+      priority: candidate === provider ? 1 : "disabled",
+      model: null
+    });
+  }
+  COOLDOWNS.clear(provider);
+  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 46m11s.";
+  const events: XacpxTurnEvent[] = [];
+  let prompts = 0;
+  const manager = new XacpxSessionManager({
+    policy,
+    eventSink: { emit: (event) => { events.push(event); } },
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "quota-banner-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: false }
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({
+          sessionId: "acp-quota-fixture"
+        }))
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          prompts++;
+          const prompt = params.prompt.map((block) =>
+            block.type === "text" ? block.text : ""
+          ).join("");
+          const isQuota = prompt.includes("RETURN_QUOTA_BANNER");
+          await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: {
+                type: "text",
+                text: isQuota ? "\n" + banner + "\n" : "Example error: " + banner
+              }
+            }
+          });
+          return { stopReason: prompt.includes("RETURN_MAX_TOKENS") ? "max_tokens" : "end_turn" };
+        })
+        .onRequest(AGENT_METHODS.session_close, async () => ({}))
+    })
+  });
+  const directory = realpathSync(mkdtempSync("/tmp/autodev-acp-quota-"));
+  const socketPath = path.join(directory, "ipc.sock");
+  const handle = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: REPO_ROOT,
+    repositoryRoot: REPO_ROOT
+  });
+  const rpc = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
+    const socket = createConnection(socketPath);
+    try {
+      await once(socket, "connect");
+      const response = new Promise<unknown>((resolve, reject) => {
+        let buffer = "";
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk: string) => {
+          buffer += chunk;
+          const newline = buffer.indexOf("\n");
+          if (newline === -1) return;
+          try {
+            const reply = JSON.parse(buffer.slice(0, newline)) as {
+              ok: boolean;
+              result?: unknown;
+              error?: { message: string };
+            };
+            if (!reply.ok) reject(new Error(reply.error?.message ?? "RPC failed"));
+            else resolve(reply.result);
+          } catch (error) {
+            reject(error);
+          }
+        });
+        socket.once("error", reject);
+        socket.once("end", () => reject(new Error("RPC ended before response")));
+        socket.setTimeout(5_000, () => reject(new Error("RPC timed out")));
+      });
+      socket.write(JSON.stringify({ id: method, method, params }) + "\n");
+      return await response;
+    } finally {
+      socket.destroy();
+    }
+  };
+  const coordinatorSession = "quota-fixture";
+  const delegate = async (task: string) => {
+    const created = await rpc("delegate.request", {
+      sourceHandle: coordinatorSession,
+      targetAgent: "explorer",
+      cwd: REPO_ROOT,
+      task
+    }) as { taskId: string };
+    return await rpc("task.watch", {
+      coordinatorSession,
+      taskId: created.taskId,
+      mode: "until_attention_or_terminal",
+      timeoutMs: 4_000
+    }) as {
+      status: string;
+      task: { status: string; resultText: string };
+    };
+  };
+  try {
+    await rpc("coordinator.register_external", {
+      coordinatorSession,
+      workspace: REPO_ROOT
+    });
+    const quoted = await delegate("QUOTE_WARNING_AS_EXAMPLE");
+    assert.equal(quoted.status, "terminal");
+    assert.equal(quoted.task.status, "completed");
+    assert.equal(quoted.task.resultText, "Example error: " + banner);
+    assert.equal(COOLDOWNS.isCooling(provider), false);
+    const incomplete = await delegate("RETURN_MAX_TOKENS");
+    assert.equal(incomplete.status, "terminal");
+    assert.equal(incomplete.task.status, "failed");
+    assert.equal(
+      incomplete.task.resultText,
+      "Example error: " + banner +
+        "\n\n[Incomplete: ACP turn ended without completion (stopReason: max_tokens).]"
+    );
+    assert.equal(COOLDOWNS.isCooling(provider), false);
+    const before = Date.now();
+    const quota = await delegate("RETURN_QUOTA_BANNER");
+    assert.equal(quota.status, "terminal");
+    assert.equal(quota.task.status, "failed");
+    assert.equal(quota.task.resultText, banner);
+    const cooldown = COOLDOWNS.get(provider);
+    assert.equal(cooldown?.kind, "hard");
+    assert.equal(cooldown?.failureClass, "quota_exhausted");
+    assert.ok(cooldown?.resetsAt);
+    const reset = Date.parse(cooldown.resetsAt);
+    assert.ok(reset >= before + 2_771_000);
+    assert.ok(reset <= Date.now() + 2_771_000);
+    const next = await delegate("MUST_NOT_DISPATCH_COOLING_PROVIDER");
+    assert.equal(next.task.status, "failed");
+    assert.match(next.task.resultText, /cooling down/u);
+    assert.equal(prompts, 3);
+    assert.deepEqual(events.map((event) => event.type), [
+      "turn_started", "turn_completed",
+      "turn_started", "turn_failed",
+      "turn_started", "turn_failed"
+    ]);
+  } finally {
+    await handle.close();
+    await manager.closeAllSessions();
+    COOLDOWNS.clear(provider);
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

@@ -124,6 +124,8 @@ export interface CommandWorkspaceLease {
   /**
   Release the lease after verified cleanup, or retain its durable lock
   when the executor cannot establish that the workspace is idle.
+  Throw if recovery evidence cannot be recorded or the guard identity
+  cannot be verified; the scheduler quarantines the affected workspace.
   */
   release(cleanupVerified?: boolean): void;
 }

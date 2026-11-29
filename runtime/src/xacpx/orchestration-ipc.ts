@@ -34,6 +34,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import {
+  AcpTurnFailure,
   renderRoleSystemPrompt,
   validateDelegatedRole,
   validateDelegatedWorkspace,
@@ -538,7 +539,12 @@ export async function startXacpxOrchestrationIpcServer(
               return;
             }
             taskRecord.status = "failed";
-            taskRecord.resultText = detail;
+            // Keep partial work visible to its authorized owner without
+            // putting it in the failure summary, event or cooldown detail.
+            taskRecord.resultText =
+              error instanceof AcpTurnFailure && error.partialOutput.trim()
+                ? `${error.partialOutput}\n\n[Incomplete: ${detail}]`
+                : detail;
             taskRecord.summary = `Delegated ${validatedRole} task failed: ${detail}`;
             appendEvent(taskRecord, {
               type: "status_changed",

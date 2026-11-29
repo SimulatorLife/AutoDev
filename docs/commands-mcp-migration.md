@@ -982,13 +982,31 @@ The source now checks exact byte length and regular-file status before
 reading candidate duplicates; it does not skip a same-sized protected file
 or relax the sandbox. Re-run to verify this independent hypothesis.
 
+### Cleanup budget exhaustion (2026-11-28; source implemented)
+
+The ordinary observation budget could expire after freezing descendants
+but before entering the termination phase. A final bounded emergency
+sweep now observes current identities, attempts deepest-first termination,
+and verifies the remaining live set even after the ordinary budget expires.
+An earlier observation failure remains an uncertain outcome even if the
+sweep succeeds; a failed emergency snapshot never authorizes signaling
+cached numeric PIDs. Three deterministic fault-injection regressions cover
+budget exhaustion, a replaced PID and unavailable emergency inspection.
+The injected host adapter permits deterministic time and process snapshots
+without signaling actual processes in these tests. This reduces the risk
+of stopped descendants after an exhausted cleanup budget, but cannot run
+after SIGKILL of the broker itself. No new native privilege or independent
+supervisor has been introduced. Full test execution remains blocked by
+the installed unrecorded recovery guard.
+
 ### Asynchronous process observation and native tracking qualification
 
 **2026-11-27 follow-up (source implemented; installed acceptance pending).**
 The process observer now uses a single in-flight asynchronous OS snapshot
 instead of blocking the broker with synchronous `ps` calls. Each snapshot
-has a one-second timeout and cleanup has a five-second observation budget
-(plus at most one already-started snapshot and output settlement grace).
+has a one-second timeout and cleanup has a five-second ordinary observation
+budget (plus at most one already-started snapshot, a bounded emergency
+sweep of two snapshots and one short pause, and output settlement grace).
 Malformed snapshots fail closed. The ownership ledger preserves zombie
 ancestry without signaling zombies, tracks observed children across
 reparenting, and discovers previously unseen members of the independent
@@ -1111,6 +1129,21 @@ The lease now records explicit settlement immediately before removal, only
 after the executor's cleanup completes without observed failure. The same
 workspace stays closed if the executor cannot verify cleanup; the broker
 closes its descriptor but leaves the durable lease unsettled.
+
+**Recovery evidence durability (2026-11-28; source implemented):** Each
+holder, command PID and settlement transition now checks the entire write
+and synchronizes the open file before proceeding. Settlement evidence is
+written on the original descriptor, never a replacement file. A missing
+or replaced guard, changed state directory, or failed write/sync/removal
+is an explicit settlement error, not a successful release. The shared
+scheduler quarantines conflicting work after such an error. Regression
+fixtures cover replacement, disappearance, directory relocation and
+actual scheduler admission after settlement failure. File synchronization
+does not close the spawn-to-record crash window, establish power-loss
+durability of directory entries, or recover descendants after an abrupt
+broker death. The installed guard has again refused typecheck with
+unrecorded settlement; its current private process evidence has not been
+observed. Full execution of these regressions remains blocked.
 
 Automatic reclaim requires a readable settled record, a dead holder, and
 no live recorded root. An unsettled record remains unverifiable even
@@ -1275,6 +1308,26 @@ still needs the deployed services.
   were listed, but scoped invocation still exited with code 2.
   Supergateway 4.3.0's upstream documentation still excludes combined-server
   Tasks; an upgrade alone is not a lifecycle fix.
+  Gateway shutdown now closes the shared scheduler at the first stop
+  signal, concurrently with transport shutdown, rather than waiting for
+  Supergateway to exit. Admission stays closed; queued and joined
+  subscribers detach, the last subscriber aborts its execution, and
+  shutdown awaits both execution settlement and outstanding input
+  observations. Recovery guards remain held until verified settlement;
+  forced termination or uncertain cleanup still requires reconciliation.
+  Regression coverage exercises shutdown with an active shared execution,
+  queued work, a pending join observation, and repeated stop signals.
+  Following the successful reinstall, native XACPX task listing,
+  delegation creation and terminal task watch worked. The explorer returned
+  an Antigravity quota warning but was marked completed. The ACP manager
+  now rejects that specific quota-only response and non-completing ACP
+  stop reasons, preserving partial work and using canonical inferred
+  cooldown policy for the quota warning. See
+  [delegation architecture](xacpx-subagent-delegation.md). Source regression
+  coverage exists; live classification and real-workspace command joins
+  still require qualification. Typecheck again encountered
+  an unrecorded recovery guard. The shutdown ordering fix addresses a
+  source-level risk, not a proven cause of that particular guard.
   The lease CLI inspects both state roots. Reconcile live recovery state
   before reinstalling; never infer settlement from an empty listing or
   delete an uncertain guard. Retain the old deployment until the new

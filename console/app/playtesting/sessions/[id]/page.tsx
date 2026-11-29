@@ -250,15 +250,15 @@ export default async function PlaytestingSessionPage({
   }
 
   if (result.kind !== "ok") {
-    const hasActiveRun = await liveRunOwnsSession(
-      scope.workspaceId,
-      id,
-      config
-    );
+    const isPending =
+      result.kind === "http-error" &&
+      result.status === 404 &&
+      result.code === "autodev_control_playtesting_episode_not_found" &&
+      (await liveRunOwnsSession(scope.workspaceId, id, config));
     return React.createElement(
       ConsolePageShell,
       { section },
-      hasActiveRun
+      isPending
         ? sessionPendingContent(id)
         : sessionFailureContent(result, scope, scope.workspaceId)
     );

@@ -3016,7 +3016,16 @@ function respondSyntheticEpisodeDetail(
     const episodeId = decodeURIComponent(episodeMatch[1]!);
     const record = syntheticEpisodeFor(episodeId);
     if (!record) {
-      sendJson(response, { error: "Not found" }, 404);
+      sendJson(
+        response,
+        {
+          error: {
+            code: "autodev_control_playtesting_episode_not_found",
+            message: "The requested episode was not found."
+          }
+        },
+        404
+      );
       return true;
     }
     sendJson(response, {
