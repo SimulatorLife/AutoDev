@@ -129,21 +129,24 @@ function createRequestSignal(): FixtureRequestSignal {
 }
 
 /**
-Wait for the expected request, and fail the wait when it never arrives.
+Wait for the expected request with a deadline that ends when the wait settles.
 */
-function withTimeout<T>(
+async function withTimeout<T>(
   requested: Promise<T>,
   message: string,
   timeoutMs: number
 ): Promise<T> {
-  return Promise.race([
-    requested,
-    new Promise<never>((_resolve, reject) => {
-      setTimeout(() => {
-        reject(new Error(message));
-      }, timeoutMs);
-    })
-  ]);
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      requested,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
