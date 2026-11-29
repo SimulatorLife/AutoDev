@@ -15,12 +15,16 @@ the traffic changes, so the client sees the server's own name and tools.
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   InitializeResultSchema,
   isInitializeRequest,
   type JSONRPCMessage,
+  type JSONRPCRequest,
   type RequestId
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, safeAutoDevSessionId } from "@simulatorlife/autodev-core";
@@ -46,6 +50,9 @@ export const MCP_GRANT_ENV = "AUTODEV_MCP_GRANT";
 // A root client (one no Runtime launched) acts as the orchestrator.
 const ROOT_ROLE = "orchestrator";
 const RENEW_BEFORE_EXPIRY_MS = 60 * 60 * 1000;
+// A gateway that does not answer a renewed initialization in this long is
+// reported to the waiting call instead of holding every later one.
+const SESSION_RENEWAL_TIMEOUT_MS = 10_000;
 
 export interface GatewayClientContext {
   readonly server: string;
@@ -131,18 +138,49 @@ export function withGrant(
 }
 
 /**
+The gateway no longer knows the session this transport opened: it answers a
+request carrying an unknown `Mcp-Session-Id` with HTTP 404 (it restarted, or
+reclaimed the session). The request was refused at session lookup, before
+any backend saw it.
+*/
+function isExpiredSession(
+  transport: StreamableHTTPClientTransport,
+  error: unknown
+): boolean {
+  return (
+    transport.sessionId !== undefined &&
+    error instanceof StreamableHTTPError &&
+    error.code === 404
+  );
+}
+
+/**
+The protocol version an initialize result negotiated, if it is one.
+*/
+function negotiatedVersion(result: unknown): string | undefined {
+  const parsed = InitializeResultSchema.safeParse(result);
+  return parsed.success ? parsed.data.protocolVersion : undefined;
+}
+
+/**
 Relay stdio to the gateway until either side closes.
+
+The client initializes once for the life of its process, but the gateway's
+session ends whenever the gateway restarts. When the gateway reports the
+session expired, the adapter starts a new one as the Streamable HTTP
+lifecycle requires: it resolves the gateway afresh, replays the client's own
+initialization, and resends the refused message. The client keeps its
+connection and never sees the renewal.
 */
 export async function runGatewayClient(
   context: GatewayClientContext
 ): Promise<void> {
-  const { url, key, grant } = resolveGatewayClient(context);
-  const upstream = new StreamableHTTPClientTransport(url, {
-    requestInit: { headers: { Authorization: `Bearer ${key}` } }
-  });
+  let connection = resolveGatewayClient(context);
   const local = new StdioServerTransport();
   let isStopping = false;
+  let initializeRequest: JSONRPCRequest | undefined;
   let initializeId: RequestId | undefined;
+  let renewal: Promise<void> | undefined;
   const { promise: closed, resolve: resolveClosed } =
     Promise.withResolvers<void>();
   const stop = (): void => {
@@ -158,38 +196,124 @@ export async function runGatewayClient(
         .catch(stop);
     }
   };
-  // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.
-  upstream.onclose = stop;
-  // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.
-  local.onclose = stop;
-  local.onerror = stop;
-  upstream.onerror = (error) => {
-    if (!isStopping) {
-      writeErrorLine(
-        `autodev mcp gateway: ${remoteTransportErrorMessage(error)}`
-      );
-    }
+  /**
+  A transport whose events count only while it is the current upstream: a
+  replaced one may still report its own closing.
+  */
+  const openUpstream = (
+    onMessage: (message: JSONRPCMessage) => void
+  ): StreamableHTTPClientTransport => {
+    const transport = new StreamableHTTPClientTransport(connection.url, {
+      requestInit: {
+        headers: { Authorization: `Bearer ${connection.key}` }
+      }
+    });
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.
+    transport.onclose = () => {
+      if (transport === upstream) stop();
+    };
+    transport.onerror = (error) => {
+      if (!isStopping && transport === upstream) {
+        writeErrorLine(
+          `autodev mcp gateway: ${remoteTransportErrorMessage(error)}`
+        );
+      }
+    };
+    transport.onmessage = onMessage;
+    return transport;
   };
-  upstream.onmessage = (message) => {
+  const relay = (message: JSONRPCMessage): void => {
     // Only the correlated initialize response can negotiate a version.
     if ("result" in message && message.id === initializeId) {
-      const parsed = InitializeResultSchema.safeParse(message.result);
-      if (parsed.success) {
-        upstream.setProtocolVersion(parsed.data.protocolVersion);
-      }
+      const version = negotiatedVersion(message.result);
+      if (version) upstream.setProtocolVersion(version);
       initializeId = undefined;
     }
     sendLocal(message);
   };
+  let upstream = openUpstream(relay);
+  const renewSession = async (
+    expired: StreamableHTTPClientTransport,
+    initialize: JSONRPCRequest
+  ): Promise<void> => {
+    connection = resolveGatewayClient(context);
+    const initialized = Promise.withResolvers<JSONRPCMessage>();
+    let isInitializing = true;
+    const next = openUpstream((message) => {
+      if (isInitializing && "id" in message && message.id === initialize.id) {
+        isInitializing = false;
+        initialized.resolve(message);
+        return;
+      }
+      relay(message);
+    });
+    const deadline = setTimeout(() => {
+      initialized.reject(new Error("The gateway did not renew the session."));
+    }, SESSION_RENEWAL_TIMEOUT_MS);
+    try {
+      await next.start();
+      await next.send(withGrant(initialize, connection.grant()));
+      const reply = await initialized.promise;
+      const version =
+        "result" in reply ? negotiatedVersion(reply.result) : undefined;
+      if (!version) {
+        throw new Error("The gateway refused to renew the session.");
+      }
+      next.setProtocolVersion(version);
+      await next.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    } catch (error) {
+      await next.close();
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+    }
+    upstream = next;
+    // The gateway already dropped the session: there is nothing to DELETE.
+    await expired.close();
+  };
+  const renew = async (
+    expired: StreamableHTTPClientTransport,
+    initialize: JSONRPCRequest
+  ): Promise<void> => {
+    try {
+      await renewSession(expired, initialize);
+    } finally {
+      renewal = undefined;
+    }
+  };
+  const forward = async (message: JSONRPCMessage): Promise<void> => {
+    await renewal;
+    const transport = upstream;
+    try {
+      await transport.send(withGrant(message, connection.grant()));
+    } catch (error) {
+      if (!initializeRequest || !isExpiredSession(transport, error)) {
+        throw error;
+      }
+      // Concurrent refusals share one renewal of the session they all used.
+      if (upstream === transport) {
+        renewal ??= renew(transport, initializeRequest);
+        await renewal;
+      }
+      // The refused message never reached a backend, so sending it once
+      // on the new session cannot repeat its effect.
+      await upstream.send(withGrant(message, connection.grant()));
+    }
+  };
+  // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.
+  local.onclose = stop;
+  local.onerror = stop;
   local.onmessage = (message) => {
     if (isStopping) return;
     if (isInitializeRequest(message) && "id" in message) {
+      initializeRequest = message as JSONRPCRequest;
       initializeId = message.id as RequestId;
     }
     // A synchronous grant-renewal failure belongs to the same request error
-    // path as an asynchronous SDK send failure. Never replay an uncertain call.
+    // path as an asynchronous SDK send failure. Only a message the gateway
+    // refused for an expired session is sent again; never an uncertain call.
     void Promise.resolve()
-      .then(() => upstream.send(withGrant(message, grant())))
+      .then(() => forward(message))
       .catch((error: unknown) => {
         if ("id" in message && "method" in message) {
           sendLocal({
