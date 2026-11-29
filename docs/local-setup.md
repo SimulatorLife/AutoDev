@@ -1078,6 +1078,11 @@ modalities say. Neither can be removed by configuration, so
 `unmanaged` native chat that shares the projected hook keeps its host's own
 file tools, because it was never offered AutoDev's `filesystem` server.
 
+The file-surface hook, agent permission checks, and native web and delegation
+checks use the same tool-name normalization from
+[`runtime/src/shared/tool-names.ts`](../runtime/src/shared/tool-names.ts).
+Each policy decides which normalized names it matches.
+
 The existing launcher accepts `AUTODEV_MCP_WORKSPACE` and `AUTODEV_MCP_READ_ONLY=1` from trusted execution context, adds `--confine-roots` and the approved skill roots as `--read-only-dir`. In the mandatory gateway target, these are gateway/backend launch parameters, not client-controlled grants.
 
 ### Rulesync shared configuration

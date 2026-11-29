@@ -28,6 +28,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { z } from "zod";
 
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
   CommandCatalogueError,
@@ -810,6 +811,103 @@ test(
     } finally {
       await created.close();
       await client.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "two independently admitted MCP clients join one real confined execution",
+  {
+    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+    timeout: 40_000
+  },
+  async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-shared-")));
+    const base = scopeFixture(root);
+    const scope = {
+      ...base,
+      toolchainRoots: [...new Set([...base.toolchainRoots, path.dirname(realpathSync(process.execPath))])]
+    };
+    const scheduler = new CommandScheduler();
+    const running = Promise.withResolvers<void>();
+    let launches = 0;
+    let acquisitions = 0;
+    const sharedCatalogue = parseCommandCatalogue({
+      version: 1,
+      commands: {
+        typecheck: {
+          ...fixture,
+          executable: "sh",
+          args: ["-c", "sleep 5; printf shared"],
+          timeoutMs: 20_000,
+          coalescing: "verified_inputs"
+        }
+      }
+    });
+    const frontends = ["first", "second"].map((name) => {
+      const taskDirectory = path.join(root, name);
+      mkdirSync(taskDirectory, { mode: 0o700 });
+      const created = createCommandsMcpServer({
+        role: "worker",
+        workspaceId: null,
+        catalogue: sharedCatalogue,
+        scope,
+        taskDirectory,
+        scheduler,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => {
+          acquisitions++;
+          return {
+            noteCommand() {
+              launches++;
+              running.resolve();
+            },
+            release() {}
+          };
+        }
+      });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name, version: "1.0.0" });
+      return { created, client, clientTransport, serverTransport };
+    });
+    try {
+      for (const frontend of frontends) {
+        await frontend.created.server.connect(frontend.serverTransport);
+        await frontend.client.connect(frontend.clientTransport);
+      }
+      const first = frontends[0]!.client;
+      const second = frontends[1]!.client;
+      const submit = (client: Client) => client.request(
+        {
+          method: "tools/call",
+          params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
+        },
+        createdTask
+      );
+      const one = await submit(first);
+      await running.promise;
+      const two = await submit(second);
+      assert.notEqual(one.task.taskId, two.task.taskId);
+      // The second independent store cannot retrieve the first task.
+      await assert.rejects(second.experimental.tasks.getTask(one.task.taskId));
+      const results = await Promise.all([
+        first.experimental.tasks.getTaskResult(one.task.taskId, CallToolResultSchema),
+        second.experimental.tasks.getTaskResult(two.task.taskId, CallToolResultSchema)
+      ]);
+      for (const response of results) {
+        const result = response.structuredContent as CommandResult;
+        assert.equal(result.status, "succeeded");
+        assert.equal(result.stdout, "shared");
+        assert.equal(result.inputFreshness, "unchanged");
+      }
+      assert.equal(launches, 1);
+      assert.equal(acquisitions, 1);
+    } finally {
+      await Promise.allSettled(frontends.map(async ({ created, client }) => {
+        await created.close();
+        await client.close();
+      }));
       rmSync(root, { recursive: true, force: true });
     }
   }
@@ -1909,6 +2007,16 @@ test("the installed catalogue is a valid, generic catalogue", () => {
   ]) {
     assert.ok(ids.includes(required), `missing ${required}`);
   }
+  // Git inspection must use the no-write profile; mutations must never
+  // bypass the durable workspace recovery guard.
+  for (const definition of Object.values(parsed.commands)) {
+    if (definition.executable !== "git") continue;
+    assert.equal(
+      definition.concurrency,
+      definition.executionClass === "validation" ? "read_only" : "exclusive"
+    );
+    assert.equal(definition.coalescing, undefined);
+  }
   // The Git capabilities are exactly the ones the migration names: no push,
   // no reset, no configuration change.
   const gitArguments = new Set(
@@ -2055,3 +2163,99 @@ test("two workspaces never share a writable cache", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  "read-only Git inspection succeeds while the mutation guard is held",
+  {
+    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+  },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-read-only-git-"));
+    const scope = scopeFixture(root);
+    const taskDirectory = taskDirectoryFixture();
+    const git = resolveTrustedExecutables(["git"]);
+    const gitPath = git.executables.git!;
+    const preparedScope = {
+      ...scope,
+      executables: { ...scope.executables, ...git.executables },
+      toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
+    };
+    const guard = createWorkspaceLease(path.join(root, "run"), "fixture");
+    const held = guard.tryAcquire();
+    assert.ok(held);
+    let acquisitions = 0;
+    const catalogue = parseCommandCatalogue({
+      version: 1,
+      commands: {
+        git_status: {
+          ...fixture,
+          executable: "git",
+          args: ["--no-optional-locks", "status", "--short"],
+          concurrency: "read_only"
+        },
+        typecheck: {
+          ...fixture,
+          executable: "sh",
+          args: [
+            "-c",
+            'for target in "$PWD/forbidden" "$HOME/forbidden" "$XDG_RUNTIME_DIR/forbidden"; do if (printf write > "$target") 2>/dev/null; then exit 9; fi; done'
+          ],
+          concurrency: "read_only"
+        }
+      }
+    });
+    const created = createCommandsMcpServer({
+      role: "orchestrator",
+      workspaceId: null,
+      catalogue,
+      scope: preparedScope,
+      taskDirectory,
+      isAuthorized: () => true,
+      tryAcquireWorkspace: () => {
+        acquisitions++;
+        return guard.tryAcquire();
+      }
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const client = new Client({
+      name: "read-only-inspection-test",
+      version: "1.0.0"
+    });
+    try {
+      assert.ok(gitPath, "approved Git executable is available");
+      assert.equal(
+        spawnSync(gitPath, ["init", "-q"], {
+          cwd: scope.workspace,
+          encoding: "utf8"
+        }).status,
+        0
+      );
+      writeFileSync(path.join(scope.workspace, "changed.txt"), "changed");
+      await created.server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const { tools } = await client.listTools();
+      assert.equal(
+        tools.find((tool) => tool.name === "git_status")?.annotations?.readOnlyHint,
+        true
+      );
+      const [status, confinement] = await Promise.all([
+        client.callTool({ name: "git_status", arguments: {} }),
+        client.callTool({ name: "typecheck", arguments: {} })
+      ]);
+      assert.notEqual(status.isError, true, JSON.stringify(status));
+      assert.match(JSON.stringify(status.structuredContent), /changed\.txt/u);
+      assert.notEqual(confinement.isError, true, JSON.stringify(confinement));
+      assert.equal(acquisitions, 0);
+      for (const directory of [scope.workspace, scope.scratch, scope.cache])
+        assert.equal(existsSync(path.join(directory, "forbidden")), false);
+      assert.equal(guard.tryAcquire(), null, "inspection released the writer's guard");
+    } finally {
+      await created.close();
+      await client.close();
+      held.release();
+      rmSync(root, { recursive: true, force: true });
+      rmSync(taskDirectory, { recursive: true, force: true });
+    }
+  }
+);

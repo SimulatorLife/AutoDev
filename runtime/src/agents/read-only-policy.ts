@@ -27,6 +27,7 @@ it, and the MCP servers a role may reach are the role's own contract.
 */
 
 import { tokenize } from "../shared/shell-tokenize.ts";
+import { normalizeToolName } from "../shared/tool-names.ts";
 
 /**
 What the policy decided about one tool call.
@@ -770,16 +771,6 @@ export function splitSegments(command: string): string[] {
   return segments
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
-}
-
-/**
-The tool name, normalized so that the spellings of one tool are one tool.
-*/
-export function normalizeToolName(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[\s-]+/gu, "_");
 }
 
 /**

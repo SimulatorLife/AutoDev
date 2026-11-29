@@ -151,45 +151,35 @@ export function allocatePlaytestSurveillanceStrata(
     return {
       stratumKey: group.stratumKey,
       population: group.members.length,
-      flooredShare,
+      allocated: minimumAllocation + flooredShare,
       remainder: exactShare - flooredShare
     };
   });
 
-  const flooredTotal = shares.reduce(
-    (sum, share) => sum + share.flooredShare,
+  const initiallyAllocated = shares.reduce(
+    (sum, share) => sum + share.allocated,
     0
   );
-  let remainderToDistribute = remainingBudget - flooredTotal;
+  let remainderToDistribute = actualBudget - initiallyAllocated;
 
-  const byRemainderDesc = Array.from(shares, (share, index) => ({
-    ...share,
-    index
-  })).sort((a, b) =>
+  const byRemainderDesc = shares.toSorted((a, b) =>
     b.remainder === a.remainder
       ? compareStableText(a.stratumKey, b.stratumKey)
       : b.remainder - a.remainder
   );
 
-  const extraAllocation = new Map<string, number>();
   for (const share of byRemainderDesc) {
     if (remainderToDistribute <= 0) break;
-    extraAllocation.set(share.stratumKey, 1);
+    share.allocated += 1;
     remainderToDistribute -= 1;
   }
 
-  return shares.map((share) => {
-    const allocated =
-      minimumAllocation +
-      share.flooredShare +
-      (extraAllocation.get(share.stratumKey) ?? 0);
-    return {
-      stratumKey: share.stratumKey,
-      population: share.population,
-      allocated,
-      inclusionProbability: allocated / share.population
-    };
-  });
+  return shares.map(({ stratumKey, population, allocated }) => ({
+    stratumKey,
+    population,
+    allocated,
+    inclusionProbability: allocated / population
+  }));
 }
 
 /**

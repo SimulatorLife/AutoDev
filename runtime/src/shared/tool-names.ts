@@ -21,6 +21,18 @@ bridge translates into the canonical names below; do not adopt their
 style for a new AutoDev tool.
 */
 
+/**
+Normalize provider tool names for policy matching. Trim surrounding whitespace,
+lowercase the name, and collapse runs of spaces or hyphens to underscores.
+Existing underscores, including namespace separators, are preserved.
+*/
+export function normalizeToolName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[\s-]+/gu, "_");
+}
+
 // ---------------------------------------------------------------------------
 // Codex code-mode meta-tool. The runtime delivers every other tool through
 // this one; the model writes raw JavaScript that runs in a V8 isolate where
@@ -165,11 +177,7 @@ Whether `toolName` is a provider-native web search or web fetch tool disabled
 in favor of the Exa MCP server (`exa`).
 */
 export function isDisabledNativeWebTool(toolName: string): boolean {
-  const normalized = toolName
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[\s-]+/gu, "_");
-  return DISABLED_NATIVE_WEB_TOOLS.has(normalized);
+  return DISABLED_NATIVE_WEB_TOOLS.has(normalizeToolName(toolName));
 }
 
 const DISABLED_NATIVE_DELEGATION_TOOLS: ReadonlySet<string> = new Set([
@@ -196,11 +204,7 @@ Whether `toolName` is a provider-native subagent or task delegation tool
 disabled in favor of exclusive XACPX MCP delegation (`mcp__xacpx__*`).
 */
 export function isDisabledNativeDelegationTool(toolName: string): boolean {
-  const normalized = toolName
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[\s-]+/gu, "_");
-  return DISABLED_NATIVE_DELEGATION_TOOLS.has(normalized);
+  return DISABLED_NATIVE_DELEGATION_TOOLS.has(normalizeToolName(toolName));
 }
 
 // ---------------------------------------------------------------------------

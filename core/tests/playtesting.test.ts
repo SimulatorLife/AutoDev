@@ -654,6 +654,25 @@ test("allocatePlaytestSurveillanceStrata allocates at least one per stratum then
   }
 });
 
+test("allocatePlaytestSurveillanceStrata breaks remainder ties by key and returns allocations in input order", () => {
+  const groups = groupByStratum([
+    { id: "b1", stratumKey: "b" },
+    { id: "c1", stratumKey: "c" },
+    { id: "a1", stratumKey: "a" },
+    { id: "b2", stratumKey: "b" },
+    { id: "c2", stratumKey: "c" },
+    { id: "a2", stratumKey: "a" },
+    { id: "c3", stratumKey: "c" },
+    { id: "c4", stratumKey: "c" }
+  ]);
+
+  assert.deepEqual(allocatePlaytestSurveillanceStrata(groups, 5), [
+    { stratumKey: "b", population: 2, allocated: 1, inclusionProbability: 0.5 },
+    { stratumKey: "c", population: 4, allocated: 2, inclusionProbability: 0.5 },
+    { stratumKey: "a", population: 2, allocated: 2, inclusionProbability: 1 }
+  ]);
+});
+
 test("allocatePlaytestSurveillanceStrata rejects a budget smaller than the number of nonempty strata", () => {
   const groups = groupByStratum([
     { id: "e1", stratumKey: "a" },

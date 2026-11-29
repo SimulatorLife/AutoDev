@@ -7,7 +7,9 @@ protects stays closed until somebody proves the command is gone. This
 command is how that proof -- or the operator's own judgement -- reaches the
 lease.
 */
+import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
+import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
@@ -45,12 +47,27 @@ export interface LeaseCommandBackend {
 The run directory the leases live in, resolved the way the Runtime resolves
 it: from the Runtime's own state home, never from the caller's workspace.
 */
-function leaseRunDirectory(): string {
-  const environment = process.env;
-  return autodevRunDirectory(
-    environment,
-    environment.HOME?.trim() || homedir()
-  );
+export function leaseRunDirectories(
+  environment: NodeJS.ProcessEnv = process.env,
+  home = environment.HOME?.trim() || homedir()
+): string[] {
+  // The installed gateway projects CODEX_HOME explicitly. The operator's
+  // CLI may instead default to AUTODEV_HOME. Until state ownership is
+  // migrated, inspect both without moving or deleting recovery evidence.
+  const gatewayHome =
+    environment.CODEX_HOME?.trim() || path.join(home, ".codex");
+  return [
+    ...new Set(
+      [
+        autodevRunDirectory(environment, home),
+        autodevRunDirectory({ CODEX_HOME: gatewayHome }, home)
+      ].map((directory) => {
+        if (!path.isAbsolute(directory))
+          throw new ConfigError("Command state directory must be absolute.");
+        return path.normalize(directory);
+      })
+    )
+  ];
 }
 
 /**
@@ -74,20 +91,56 @@ function describeLease(report: CommandLeaseReport): string {
   return `${report.workspaceKey}  ${report.state}  holder ${holder}  command ${command}  settlement ${report.settlement}${recovery}`;
 }
 
-const defaultLeaseBackend: LeaseCommandBackend = {
-  location: leaseRunDirectory(),
-  list: () =>
-    inspectCommandLeases(leaseRunDirectory()).map((report) =>
-      describeLease(report)
-    ),
-  release: (workspaceKey, isForced) =>
-    releaseCommandLease(leaseRunDirectory(), workspaceKey, { force: isForced })
-};
+export function createLeaseCommandBackend(
+  environment: NodeJS.ProcessEnv = process.env,
+  home = environment.HOME?.trim() || homedir()
+): LeaseCommandBackend {
+  const directories = leaseRunDirectories(environment, home);
+  const inspect = () =>
+    directories.flatMap((directory) => {
+      // An absent state root is normal; an unreadable or redirected one
+      // must not be presented as evidence that no command is active.
+      try {
+        lstatSync(directory);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+      return inspectCommandLeases(directory).map((report) => ({
+        directory,
+        report
+      }));
+    });
+  return {
+    location: directories.join(", "),
+    list: () =>
+      inspect().map(
+        ({ directory, report }) => `${describeLease(report)}  [${directory}]`
+      ),
+    release(workspaceKey, isForced) {
+      const matches = inspect().filter(
+        ({ report }) => report.workspaceKey === workspaceKey
+      );
+      if (matches.length !== 1) {
+        return {
+          released: false,
+          reason:
+            matches.length === 0
+              ? "no matching lease in the inspected run directories"
+              : "matching leases exist in multiple run directories; reconcile both explicitly before releasing"
+        };
+      }
+      return releaseCommandLease(matches[0]!.directory, workspaceKey, {
+        force: isForced
+      });
+    }
+  };
+}
 
 export function dispatchLeaseCommand(
   subcommand: string,
   arguments_: readonly string[],
-  backend: LeaseCommandBackend = defaultLeaseBackend
+  backend: LeaseCommandBackend = createLeaseCommandBackend()
 ): number {
   if (subcommand === "list") return listLeases(backend);
   if (subcommand === "release") return releaseLease(arguments_, backend);

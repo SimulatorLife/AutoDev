@@ -1056,7 +1056,7 @@ export async function checkProvider(
 }
 setControlApiLiveAgentCountsSource(controlApiLiveAgentCounts);
 
-function buildRouterStatus(now = Date.now()) {
+export function getRouterStatus(now = Date.now()) {
   const projection = getDefaultUsageTracker().projectLiveAgents(now);
   const recentEvents = getDefaultRouterEventRecorder().getRecentEvents(true);
   // The agent identity is not published on the public status: it is the
@@ -1101,12 +1101,6 @@ function buildRouterStatus(now = Date.now()) {
     recentEvents: statusRecentEvents,
     liveFeed: liveFeedEvents.getRecentEvents(true, false)
   };
-}
-
-export function getRouterStatus(
-  now = Date.now()
-): ReturnType<typeof buildRouterStatus> {
-  return buildRouterStatus(now);
 }
 
 export async function requestBody(
@@ -1667,9 +1661,7 @@ async function handlePreflightRoutes(
     return true;
   }
   if (pathname === "/status" && request.method === "GET") {
-    const now = Date.now();
-    const status = buildRouterStatus(now);
-    sendJson(response, 200, status, { "cache-control": "no-store" });
+    sendJson(response, 200, getRouterStatus(), { "cache-control": "no-store" });
     return true;
   }
   return Boolean(await handleControlApiRequest(request, response, pathname));

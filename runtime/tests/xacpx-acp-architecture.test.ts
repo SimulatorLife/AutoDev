@@ -53,10 +53,7 @@ import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
-import {
-  extractSkillReadPath,
-  matchSkillReadTarget
-} from "../src/shared/skill-reads.ts";
+import { identifySkillRead } from "../src/shared/skill-reads.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import {
   resolveAcpPermissionResponse,
@@ -105,14 +102,10 @@ test("hook payload normalization handles Antigravity toolCall and call_mcp_tool 
   };
   const directCall = extractHookToolCall(agyDirect);
   assert.equal(directCall?.toolName, "read_file");
-  const directPath = extractSkillReadPath(
-    directCall?.toolName,
-    directCall?.toolInput
-  );
+  const roots = [path.join(REPO_ROOT, ".rulesync", "skills")];
   assert.equal(
-    matchSkillReadTarget(directPath, [
-      path.join(REPO_ROOT, ".rulesync", "skills")
-    ])?.skill,
+    identifySkillRead(directCall?.toolName, directCall?.toolInput, { roots })
+      ?.skill,
     "ccc"
   );
 
@@ -136,12 +129,8 @@ test("hook payload normalization handles Antigravity toolCall and call_mcp_tool 
   };
   const unwrapped = extractHookToolCall(agyMcp);
   assert.equal(unwrapped?.toolName, "mcp__filesystem__read_text_file");
-  const mcpPath = extractSkillReadPath(
-    unwrapped?.toolName,
-    unwrapped?.toolInput
-  );
   assert.equal(
-    matchSkillReadTarget(mcpPath, [path.join(REPO_ROOT, ".rulesync", "skills")])
+    identifySkillRead(unwrapped?.toolName, unwrapped?.toolInput, { roots })
       ?.skill,
     "lsp-mcp-server"
   );

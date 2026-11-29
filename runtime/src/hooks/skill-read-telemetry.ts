@@ -15,11 +15,7 @@ import {
   SKILL_READ_EVENTS_PATH,
   skillReadObservationSchema
 } from "../shared/skill-read-observation.ts";
-import {
-  extractSkillReadPath,
-  matchSkillReadTarget,
-  normaliseSkillReadPath
-} from "../shared/skill-reads.ts";
+import { identifySkillRead } from "../shared/skill-reads.ts";
 import {
   extractHookContext,
   extractHookToolCall,
@@ -65,12 +61,9 @@ export async function reportSkillRead(
   // An unrelated native chat that only shares the projected hooks is not an
   // AutoDev session, so its reads are not AutoDev's evidence.
   if (!context.sessionId || context.origin === "unmanaged") return;
-  const match = matchSkillReadTarget(
-    normaliseSkillReadPath(
-      extractSkillReadPath(tool.toolName, tool.toolInput),
-      context.cwd
-    )
-  );
+  const match = identifySkillRead(tool.toolName, tool.toolInput, {
+    cwd: context.cwd
+  });
   if (!match) return;
   const callId = pickHookString(payload, [
     "tool_use_id",

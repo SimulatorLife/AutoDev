@@ -625,7 +625,7 @@ arguments. Start conservatively:
 | --- | --- |
 | Build, test, typecheck, lint, Knip, duplicate detection | In-flight equivalent requests share; serialize conflicts over outputs, caches and test state until independently qualified |
 | Install dependencies | Share only after qualifying input/dependency/registry equivalence and effects; exclusive against incompatible work |
-| Git status, diff, log, show, blame and other qualified inspection | Permit bounded concurrent read-only execution with an independently enforced non-mutating profile and coherent read semantics |
+| Git status, diff, log, show, blame and other qualified inspection | Bounded concurrent read-only execution, including during active or cleanup-uncertain writers; never acquire the mutation recovery guard. Seatbelt denies workspace/scratch/cache writes, optional Git locks are disabled, and results describe the live tree rather than a snapshot. |
 | Format/lint fix, Git stage/unstage/commit | Never join by default; serialize writes; preserve caller identity and independent side effects |
 
 Do not infer resource independence or read-only behavior from the existing
@@ -1223,16 +1223,33 @@ still needs the deployed services.
 ## 13. Open decisions and known blockers
 
 - Native asynchronous MCP Tasks through the combined external gateway are **blocked by a confirmed dependency gap**. The installed SDK's latest protocol is `2025-11-25`; the pool now offers that version upstream, follows the SDK's supported-version negotiation downstream, and rejects unsupported backend responses. Supergateway 4.2.2's installed `dist/lib/combinedRules.js` and `combinedCatalog.js` merge the backend capabilities but route only named tools/prompts and resources/completions. None of `tasks/list`, `tasks/get`, `tasks/result`, or `tasks/cancel` is handled by that combined router. Five isolated tests on checksum-matched copies of those two modules (Node 22.16.0) confirmed the ordinary tool route works and each task method throws JSON-RPC `-32601`. This is dependency-level evidence, not a deployed gateway/tunnel test. Resolve through supported upstream combined task routing, including task ownership and collision-safe IDs; do not route to every backend, fork an independent aggregator, add text job tools or retry uncertain commands. Use `pnpm autodev -- gateway check-tasks` for a fresh-session, read-only check of the installed combined endpoints. It reports the negotiated version and listing status without task IDs, payloads or keys. Passing listing alone does not qualify creation, result retrieval, cancellation, reconnection or external client support; those still need end-to-end tests.
-- In-flight coalescing and conflict-aware scheduling are new target
-  requirements, not implemented by the existing exclusive lease. Migrate
-  the single execution owner, input equivalence, native subscriber lifecycle,
-  queue, observability and recovery together as described in section 5.
-  The gateway supplies `CODEX_HOME` but the CLI defaults to `~/.autodev`
-  when neither home variable is set; the current state resolver
-  (`autodevStateHome`) falls back to `CODEX_HOME`. This can split lease
-  inspection from the actual broker state. Fix canonical state-home
-  projection and inspect/reconcile both locations before removing the old
-  mechanism. Never assume an empty CLI listing proves the gateway is idle.
+- In-flight coalescing and conflict-aware scheduling are implemented in
+  source, but are **not qualified for cutover**. The gateway now owns a single
+  Commands scheduler, connecting admitted SDK frontends through linked
+  in-memory transports. Each frontend retains its own authorization and
+  task lifecycle. The scheduler owns bounded FIFO admission, compatible
+  in-flight subscriptions, independent cancellation, deadlines, and durable
+  execution recovery guards. Read-only Git inspections have separately
+  confined no-write profiles. The proposed catalogue opts builds, tests,
+  typechecking, lint and static analysis into verified-input sharing; it does
+  not change the operator-approved installed catalogue automatically.
+  Input observation is conservative: it reads bounded workspace, scratch
+  and cache content through the command's confinement, includes file identity
+  and metadata, and checks the approved execution semantics. Uncovered links,
+  unavailable observations or changed inputs prevent reuse; completed
+  results are never cached. Generated outputs, large dependency stores and
+  concurrent edits may make real workloads ineligible. Qualification must
+  measure actual joins, not merely mock equivalent requests.
+  Separate scheduling events and wait metrics are emitted through the
+  existing OTel owner; the live Console scheduling read and cross-provider
+  acceptance remain open. Regression sources cover coalescing, cancellation,
+  queueing, freshness and independent SDK clients; language-server checks
+  report zero errors in the changed files, but the deployed Commands
+  backend still refuses typecheck, test and lint with its existing lease.
+  The lease CLI inspects both state roots. Reconcile live recovery state
+  before reinstalling; never infer settlement from an empty listing or
+  delete an uncertain guard. Retain the old deployment until the new
+  catalogue is explicitly approved and the end-to-end checks pass.
 - Trusted external conversation-to-role/workspace/session binding and cross-session task ownership require live acceptance.
 - Backend pool idle reaping still needs qualification. The backend's own task
   store now has durable retention and restart semantics; what remains open is

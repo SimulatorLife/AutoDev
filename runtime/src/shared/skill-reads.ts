@@ -5,6 +5,9 @@ import path from "node:path";
 import { resolveRuntimeSourceRoot } from "./runtime-source-root.ts";
 import { tokenize } from "./shell-tokenize.ts";
 
+/**
+Discover the installed skill roots used by read attribution and filesystem grants.
+*/
 export function resolveSkillRoots(configuredRepositoryRoot?: string): string[] {
   const home = homedir();
   const repositoryRoot =
@@ -24,7 +27,7 @@ export function resolveSkillRoots(configuredRepositoryRoot?: string): string[] {
   ].filter((p) => existsSync(p));
 }
 
-export const SKILL_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
+const SKILL_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   // The `filesystem` MCP server's reading tools: the one file surface.
   "read_text_file",
   "read_multiple_files",
@@ -38,7 +41,7 @@ export const SKILL_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   "catfile"
 ]);
 
-export const SKILL_EXEC_TOOL_NAMES: ReadonlySet<string> = new Set([
+const SKILL_EXEC_TOOL_NAMES: ReadonlySet<string> = new Set([
   "run_command",
   "exec_command",
   "execcommand",
@@ -48,7 +51,7 @@ export const SKILL_EXEC_TOOL_NAMES: ReadonlySet<string> = new Set([
   "shell"
 ]);
 
-export const SKILL_READ_COMMANDS: ReadonlySet<string> = new Set([
+const SKILL_READ_COMMANDS: ReadonlySet<string> = new Set([
   "cat",
   "head",
   "tail",
@@ -58,7 +61,7 @@ export const SKILL_READ_COMMANDS: ReadonlySet<string> = new Set([
   "grep"
 ]);
 
-export const SHELL_CONTROL_TOKENS: ReadonlySet<string> = new Set([
+const SHELL_CONTROL_TOKENS: ReadonlySet<string> = new Set([
   "|",
   "&&",
   "||",
@@ -82,7 +85,7 @@ const ARRAY_PATH_KEYS = ["files", "paths", "file_paths"] as const;
 
 const LEADING_SEPARATORS = /^[\\/]+/;
 
-export function normaliseSkillReadPath(
+function normaliseSkillReadPath(
   raw: unknown,
   cwd: string | null = null
 ): string | null {
@@ -103,20 +106,13 @@ export function normaliseSkillReadPath(
   );
 }
 
-/**
-Reuses the canonical shell tokenizer owned by `read-only-policy.ts`.
-*/
-export function tokenizeShellWords(command: string): string[] {
-  return tokenize(command);
-}
-
-export function isPathLikeToken(token: unknown): string | null {
+function isPathLikeToken(token: unknown): string | null {
   if (typeof token !== "string" || !token || token.startsWith("-")) return null;
   if (token.startsWith("/") || token.startsWith("~")) return token;
   return null;
 }
 
-export function flattenCommandValue(raw: unknown): string {
+function flattenCommandValue(raw: unknown): string {
   let value: unknown = raw;
   while (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
@@ -131,10 +127,10 @@ export function flattenCommandValue(raw: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function matchExecReadPaths(raw: unknown): string[] {
+function matchExecReadPaths(raw: unknown): string[] {
   const command = flattenCommandValue(raw);
   if (!command || command.length > 4096) return [];
-  const tokens = tokenizeShellWords(command);
+  const tokens = tokenize(command);
   const candidates: string[] = [];
   for (let index = 0; index < tokens.length; index++) {
     const word = tokens[index] ?? "";
@@ -182,10 +178,12 @@ function skillFromSegments(segments: readonly string[]): string | null {
   return skill;
 }
 
-export function matchSkillReadTarget(
-  filePath: string | null,
-  customRoots?: readonly string[]
+function matchSkillReadTarget(
+  rawPath: string | null,
+  cwd: string | null,
+  customRoots: readonly string[] | undefined
 ): { skill: string; root: string } | null {
+  const filePath = normaliseSkillReadPath(rawPath, cwd);
   if (!filePath) return null;
   const normalised = path.normalize(filePath.replaceAll(/[\\/]+/g, path.sep));
   if (!isSkillMarkdownPath(normalised)) return null;
@@ -202,13 +200,6 @@ export function matchSkillReadTarget(
     if (skill) return { skill, root };
   }
   return null;
-}
-
-export function matchSkillReadPath(
-  filePath: string | null,
-  customRoots?: readonly string[]
-): string | null {
-  return matchSkillReadTarget(filePath, customRoots)?.skill ?? null;
 }
 
 /**
@@ -230,30 +221,22 @@ function directReadPath(arguments_: Record<string, unknown>): string | null {
   return null;
 }
 
-/**
-The path a shell command reads, preferring one that is a skill's SKILL.md.
-*/
-function execReadPath(
-  argumentsObject: unknown,
-  arguments_: Record<string, unknown>
-): string | null {
-  const command =
-    typeof argumentsObject === "string"
-      ? argumentsObject
-      : (arguments_.command ?? arguments_.cmd ?? argumentsObject);
-  const candidates = matchExecReadPaths(command);
-  const skillRead = candidates.find((candidate) =>
-    matchSkillReadPath(normaliseSkillReadPath(candidate))
-  );
-  return skillRead ?? candidates[0] ?? null;
-}
-
 const FILESYSTEM_TOOL_PREFIX = /^(?:mcp__)?filesystem(?:__|[-/.])/u;
 
-export function extractSkillReadPath(
+/**
+Identify a canonical skill read requested through a native, MCP, or shell tool.
+Resolve direct file paths against the hook's working directory and use the
+first recognized skill among shell read candidates. The result identifies the
+request for attribution. The caller owns reporting and event identity.
+*/
+export function identifySkillRead(
   toolName: unknown,
-  argumentsObject: unknown
-): string | null {
+  toolInput: unknown,
+  {
+    cwd = null,
+    roots
+  }: { readonly cwd?: string | null; readonly roots?: readonly string[] } = {}
+): { skill: string; root: string } | null {
   // A `filesystem` tool arrives under its MCP name (`mcp__filesystem__…` from
   // Codex, `filesystem__…`, `filesystem-…` or `filesystem/…` from a bridge);
   // the bare tool name is what says whether it reads.
@@ -262,16 +245,22 @@ export function extractSkillReadPath(
     .toLowerCase()
     .replace(FILESYSTEM_TOOL_PREFIX, "");
 
-  const isObject =
-    argumentsObject &&
-    typeof argumentsObject === "object" &&
-    !Array.isArray(argumentsObject);
-  const arguments_ = isObject
-    ? (argumentsObject as Record<string, unknown>)
-    : {};
+  const arguments_ =
+    toolInput && typeof toolInput === "object" && !Array.isArray(toolInput)
+      ? (toolInput as Record<string, unknown>)
+      : {};
+  if (SKILL_READ_TOOL_NAMES.has(name)) {
+    return matchSkillReadTarget(directReadPath(arguments_), cwd, roots);
+  }
+  if (!SKILL_EXEC_TOOL_NAMES.has(name)) return null;
 
-  if (SKILL_READ_TOOL_NAMES.has(name)) return directReadPath(arguments_);
-  if (SKILL_EXEC_TOOL_NAMES.has(name))
-    return execReadPath(argumentsObject, arguments_);
+  const command =
+    typeof toolInput === "string"
+      ? toolInput
+      : (arguments_.command ?? arguments_.cmd ?? toolInput);
+  for (const candidate of matchExecReadPaths(command)) {
+    const match = matchSkillReadTarget(candidate, cwd, roots);
+    if (match) return match;
+  }
   return null;
 }

@@ -62,7 +62,9 @@ const commandDefinitionSchema = z
     parameters: z.record(parameterName, commandParameterSchema).default({}),
     timeoutMs: z.number().int().positive().max(900_000),
     executionClass: z.enum(commandExecutionClasses),
-    concurrency: z.literal("exclusive"),
+    concurrency: z.enum(["exclusive", "read_only"]),
+    /** Opt-in only for executions whose entire readable workspace inputs can be verified. */
+    coalescing: z.literal("verified_inputs").optional(),
     /**
     The canonical workspace ids (`owner/repository`) this command may run
     in. An entry without the key runs in every workspace its role holds the
@@ -71,6 +73,20 @@ const commandDefinitionSchema = z
     workspaces: z.array(z.string().min(1).max(200)).max(64).optional()
   })
   .superRefine((definition, context) => {
+    if (definition.concurrency === "read_only" && definition.executionClass !== "validation") {
+      context.addIssue({
+        code: "custom",
+        path: ["concurrency"],
+        message: "Only validation commands may use read-only confinement"
+      });
+    }
+    if (definition.coalescing && (definition.executionClass === "dependency_install" || definition.executable === "git")) {
+      context.addIssue({
+        code: "custom",
+        path: ["coalescing"],
+        message: "Network-dependent or Git commands cannot share executions"
+      });
+    }
     for (const [name, parameter] of Object.entries(definition.parameters)) {
       if (parameter.minLength > parameter.maxLength) {
         context.addIssue({
@@ -289,6 +305,8 @@ export const commandResultSchema = z.strictObject({
   durationMs: z.number().nonnegative(),
   stdout: z.string(),
   stderr: z.string(),
-  outputTruncated: z.boolean()
+  outputTruncated: z.boolean(),
+  /** Process status is independent of whether its input revision stayed stable. */
+  inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional()
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;

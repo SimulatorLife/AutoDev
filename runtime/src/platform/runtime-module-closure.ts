@@ -16,9 +16,10 @@ import ts from "typescript";
 const PATH_ORDER = new Intl.Collator("en");
 
 /**
-The repository-relative modules a module's source imports at run time by a
-relative specifier: static imports and re-exports that are not type-only, and
-dynamic `import()` calls with a literal specifier.
+Find repository-relative runtime dependencies in a module's source. Include
+static imports and re-exports that survive type erasure, and dynamic
+`import()` calls with a literal specifier. The `TypeKeyword` import phase marks
+type-only declarations. Deferred imports still require their target modules.
 */
 export function relativeImportsFromSource(
   modulePath: string,
@@ -45,8 +46,9 @@ export function relativeImportsFromSource(
 
   for (const statement of file.statements) {
     if (ts.isImportDeclaration(statement)) {
-      if (!statement.importClause?.isTypeOnly)
+      if (statement.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) {
         addRelativeSpecifier(statement.moduleSpecifier);
+      }
       continue;
     }
     if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {

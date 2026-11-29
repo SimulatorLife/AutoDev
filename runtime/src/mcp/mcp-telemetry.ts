@@ -121,6 +121,7 @@ import {
   registerTracerProvider
 } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
+import type { CommandSchedulingEvent } from "./command-scheduler.ts";
 import type { CommandDefinition, CommandResult } from "./commands-catalogue.ts";
 
 const ATTR_AUTODEV_WORKSPACE = "autodev.workspace" as const;
@@ -184,6 +185,8 @@ interface McpMetricInstruments {
   readonly commandActive: UpDownCounter;
   readonly commandDenials: Counter;
   readonly commandCleanups: Counter;
+  readonly commandScheduling: Counter;
+  readonly commandSchedulingWait: Histogram;
 }
 
 export type CommandDenialReason =
@@ -248,6 +251,14 @@ function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
     commandDenials: meter.createCounter("autodev.command.denials", {
       description: "Commands MCP invocations refused before execution.",
       unit: "{denial}"
+    }),
+    commandScheduling: meter.createCounter("autodev.command.scheduling", {
+      description: "Command subscriber scheduling lifecycle events.",
+      unit: "{event}"
+    }),
+    commandSchedulingWait: meter.createHistogram("autodev.command.scheduling.wait", {
+      description: "Time from submission to execution or joining.",
+      unit: "ms"
     }),
     commandCleanups: meter.createCounter("autodev.command.cleanups", {
       description:
@@ -799,9 +810,10 @@ Record a bounded refusal of a Commands MCP invocation before launch.
 export function recordCommandDenial(
   commandId: string,
   executionClass: CommandDefinition["executionClass"],
-  reason: CommandDenialReason
+  reason: CommandDenialReason,
+  admittedContext?: { role: string; workspace: string | null }
 ): void {
-  if (!commandExecutionContext) return;
+  if (!commandExecutionContext && !admittedContext) return;
   try {
     ensureOtelInitialized();
     state.instruments?.commandDenials.add(1, {
@@ -817,12 +829,36 @@ export function recordCommandDenial(
 /**
 Record whether descendant process cleanup was verified after command settlement.
 */
+export function recordCommandScheduling(
+  commandId: string,
+  executionClass: CommandDefinition["executionClass"],
+  event: CommandSchedulingEvent,
+  elapsedMs: number,
+  admittedContext?: { role: string; workspace: string | null }
+): void {
+  if (!commandExecutionContext && !admittedContext) return;
+  try {
+    ensureOtelInitialized();
+    const attributes = {
+      "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
+      "autodev.command.class": executionClass,
+      "autodev.command.scheduling_event": event
+    };
+    state.instruments?.commandScheduling.add(1, attributes);
+    if (event === "execute" || event === "join")
+      state.instruments?.commandSchedulingWait.record(Math.max(0, elapsedMs), attributes);
+  } catch {
+    // Scheduling never depends on telemetry.
+  }
+}
+
 export function recordCommandCleanupOutcome(
   commandId: string,
   executionClass: CommandDefinition["executionClass"],
-  outcome: CommandCleanupOutcome
+  outcome: CommandCleanupOutcome,
+  admittedContext?: { role: string; workspace: string | null }
 ): void {
-  if (!commandExecutionContext) return;
+  if (!commandExecutionContext && !admittedContext) return;
   try {
     ensureOtelInitialized();
     state.instruments?.commandCleanups.add(1, {
@@ -845,11 +881,12 @@ export async function recordCommandExecutionSpan(
   commandId: string,
   executionClass: CommandDefinition["executionClass"],
   callback: () => Promise<CommandResult>,
-  metadata?: unknown
+  metadata?: unknown,
+  admittedContext?: { role: string; workspace: string | null }
 ): Promise<CommandResult> {
-  // An in-process fixture or another producer must not label an execution
-  // as a different MCP service. The real stdio entrypoint sets this once.
-  if (!commandExecutionContext) return callback();
+  // Gateway-owned Commands frontends share a tracer, not a global role.
+  const executionContext = admittedContext ?? commandExecutionContext;
+  if (!executionContext) return callback();
   let span: Span | null = null;
   const safeCommandId = safeTrim(commandId) ?? "_OTHER";
   const started = performance.now();
@@ -861,7 +898,13 @@ export async function recordCommandExecutionSpan(
         kind: SpanKind.INTERNAL,
         attributes: {
           "autodev.command.id": safeCommandId,
-          "autodev.command.class": executionClass
+          "autodev.command.class": executionClass,
+          ...(safeAutoDevAgentRole(executionContext.role) && {
+            [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevAgentRole(executionContext.role)!
+          }),
+          ...(safeAutoDevWorkspaceKey(executionContext.workspace) && {
+            [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(executionContext.workspace)!
+          })
         }
       },
       propagation.extract(context.active(), traceContextCarrier(metadata))

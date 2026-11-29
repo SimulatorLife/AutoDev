@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   isPathWithin,
   pathsOverlap,
@@ -37,6 +38,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
+import type { CommandScheduler } from "./command-scheduler.ts";
 import {
   type CommandCatalogue,
   parseCommandCatalogueText
@@ -1036,7 +1038,12 @@ The registry proxy is only started when the effective grant actually
 contains a dependency install, so a scope that may not install packages
 never opens a network path at all.
 */
-async function startCommandsServer(resolved: ResolvedCommandsScope): Promise<{
+export async function startCommandsServer(
+  resolved: ResolvedCommandsScope,
+  transport: Transport,
+  scheduler?: CommandScheduler,
+  environment: NodeJS.ProcessEnv = process.env
+): Promise<{
   readonly server: Awaited<ReturnType<typeof createCommandsMcpServer>>;
   close(): Promise<void>;
 }> {
@@ -1060,7 +1067,7 @@ async function startCommandsServer(resolved: ResolvedCommandsScope): Promise<{
   const registry = needsRegistry
     ? await startRegistryProxy({
         registry:
-          process.env[COMMANDS_REGISTRY_ENV]?.trim() ||
+          environment[COMMANDS_REGISTRY_ENV]?.trim() ||
           "https://registry.npmjs.org"
       })
     : null;
@@ -1073,13 +1080,15 @@ async function startCommandsServer(resolved: ResolvedCommandsScope): Promise<{
       role: resolved.role,
       workspaceId: resolved.workspaceId,
       catalogue: resolved.catalogue,
+      catalogueRevision: resolved.digest,
       scope,
       taskDirectory: resolved.taskDirectory,
       isAuthorized: resolved.isAuthorized,
       tryAcquireWorkspace: lease.tryAcquire,
-      describeWorkspaceBlock: lease.describeBlock
+      describeWorkspaceBlock: lease.describeBlock,
+      ...(scheduler && { scheduler })
     });
-    await created.server.connect(new StdioServerTransport());
+    await created.server.connect(transport);
   } catch (error) {
     try {
       await created?.close();
@@ -1119,7 +1128,7 @@ async function runCommandsMain(): Promise<void> {
       args: process.argv.slice(2)
     });
     configureCommandExecutionTelemetry(resolved.role, resolved.workspaceId);
-    const running = await startCommandsServer(resolved);
+    const running = await startCommandsServer(resolved, new StdioServerTransport());
     const registered = new Set(running.server.commandIds);
     const unavailable = [...effectiveCommands(resolved).keys()].filter(
       (id) => !registered.has(id)

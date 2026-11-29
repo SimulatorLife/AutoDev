@@ -37,12 +37,10 @@ import {
   buildAcpProviderLaunchSpec,
   resolveAcpProviderId
 } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
-import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
 import {
   evaluateReadOnlyToolCall,
-  isShellToolName,
-  normalizeToolName
+  isShellToolName
 } from "@simulatorlife/autodev-runtime/agents/read-only-policy";
 import { isDisabledNativeFileTool } from "@simulatorlife/autodev-runtime/hooks/file-surface";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
@@ -67,7 +65,8 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import {
   isDisabledNativeDelegationTool,
   isDisabledNativeWebTool,
-  mcpToolName
+  mcpToolName,
+  normalizeToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import {
@@ -78,6 +77,7 @@ import {
   type OpencliRunResult,
   runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
+import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
 
 export interface XacpxBinaries {
   readonly xacpxBin: string;

@@ -21,7 +21,8 @@
       ],
       "timeoutMs": 300000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "test": {
       "description": "Run the regression suite.",
@@ -31,7 +32,8 @@
       ],
       "timeoutMs": 900000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "lint_fix": {
       "description": "Apply automated lint corrections.",
@@ -55,7 +57,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_diff": {
       "description": "Inspect unstaged changes without external diff drivers or text conversion.",
@@ -68,7 +70,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_stage": {
       "description": "Stage all changes in the authorized workspace.",
@@ -113,7 +115,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_diff_path": {
       "description": "Inspect unstaged changes to one literal file or directory.",
@@ -136,7 +138,7 @@
       },
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_log": {
       "description": "Inspect the latest 30 commits reachable from HEAD.",
@@ -153,7 +155,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_log_path": {
       "description": "Inspect the latest 30 commits affecting one literal file or directory.",
@@ -180,7 +182,7 @@
       },
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_show": {
       "description": "Inspect a commit or Git revision without external diff drivers or text conversion.",
@@ -205,7 +207,7 @@
       },
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_branches": {
       "description": "List local and remote-tracking branches without network access.",
@@ -219,7 +221,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_head": {
       "description": "Report the full object ID of the current HEAD commit.",
@@ -231,7 +233,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_blame": {
       "description": "Inspect line-level authorship of a tracked file without text conversion.",
@@ -253,7 +255,7 @@
       },
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_diff_stat": {
       "description": "Summarize unstaged changes without external diff drivers or text conversion.",
@@ -267,7 +269,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_ls_files": {
       "description": "List tracked files in the authorized workspace.",
@@ -279,7 +281,7 @@
       ],
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_merge_base": {
       "description": "Find a common ancestor of two Git revisions without network access.",
@@ -304,7 +306,7 @@
       },
       "timeoutMs": 15000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "read_only"
     },
     "git_unstage": {
       "description": "Unstage a specific literal file or directory against HEAD without modifying working-tree contents.",
@@ -336,7 +338,8 @@
       ],
       "timeoutMs": 300000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "knip_production": {
       "description": "Analyze production code for unused files, exports and dependencies using the project's configured production Knip script.",
@@ -347,7 +350,8 @@
       ],
       "timeoutMs": 300000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "duplicates": {
       "description": "Detect duplicated code using the project's configured jscpd token-clone scan.",
@@ -358,7 +362,8 @@
       ],
       "timeoutMs": 300000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "duplicates_similar": {
       "description": "Detect near-duplicate functions using the project's configured jscpd similarity scan.",
@@ -369,7 +374,8 @@
       ],
       "timeoutMs": 300000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "lint": {
       "description": "Run the project's lint checks without applying source fixes.",
@@ -380,7 +386,8 @@
       ],
       "timeoutMs": 300000,
       "executionClass": "validation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "format_fix": {
       "description": "Apply the project's canonical formatting rules using its format script.",
@@ -402,7 +409,8 @@
       ],
       "timeoutMs": 900000,
       "executionClass": "workspace_mutation",
-      "concurrency": "exclusive"
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs"
     },
     "git_commit": {
       "description": "Commit the staged changes with the given message.",

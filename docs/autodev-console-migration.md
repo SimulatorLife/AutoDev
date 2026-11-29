@@ -45,8 +45,24 @@ external providers before replacing the old lease admission path. Reuse
 installed queue/lifecycle dependencies where their public contracts fit;
 no parallel agent-facing job protocol.
 
-No scheduler, catalogue, permission, service or executable change is
-claimed by this documentation update. No lease has been removed.
+**Parallel source progress (2026-11-28; not deployed):** A gateway-owned
+scheduler now supplies independently authorized Commands frontends and
+supports conflict queues, subscriber lifecycles and opt-in input revision
+observation. The catalogue distinguishes exclusive commands from enforced
+read-only Git inspection. All 13 Git inspection definitions use the
+no-write profile, disable optional Git locks, and skip the mutation
+recovery guard even during a writer or cleanup-uncertain writer. Inspection
+reports the live tree, not a snapshot. Git stage/unstage/commit and arbitrary
+validation scripts retain mutation safety. CLI recovery inspection checks
+both configured state roots and refuses ambiguous multi-root release;
+it never removes a guard just because one root is empty. Added scheduler,
+CLI and real sandboxed Git regression fixtures. The running gateway still
+rejects Commands invocations using the previous lease policy; source edits
+and LSP diagnostics are not executed acceptance. The changed catalogue
+requires operator review/approval and installed Runtime reconciliation.
+Native combined Tasks routing, cross-provider live coalescing,
+input-coverage qualification, generation recovery and Console telemetry
+remain acceptance gates; do not claim completion from source or LSP alone.
 
 ## Console simplification: read-only RuleSync configuration — pending
 

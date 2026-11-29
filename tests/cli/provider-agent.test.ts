@@ -1029,8 +1029,8 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
         "enabled = true",
         "[mcp_servers.playtest]",
         "enabled = false",
-        'command = "bash"',
-        'args = ["-lc", "exec \\"${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh\\" playtest"]',
+        'command = "/fixture/bin/bash"',
+        'args = ["-lc", "exec /fixture/hooks/run-autodev-mcp.sh playtest"]',
         "[mcp_servers.codex_app]",
         "enabled = true",
         "[mcp_servers.unexpected]",
@@ -1124,16 +1124,15 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
     // the server's guard rejects the request and the analyst ends up with no
     // Playtesting tools at all.
     assert.ok(
-      call.args.includes('mcp_servers.playtest.command="bash"'),
-      "the analyst must keep the installed Playtesting MCP launch command"
+      call.args.includes('mcp_servers.playtest.command="/fixture/bin/bash"')
     );
     assert.ok(
-      call.args.some(
-        (argument) =>
-          argument.startsWith("mcp_servers.playtest.args=") &&
-          argument.includes("run-autodev-mcp.sh")
-      ),
-      "the analyst must keep the installed Playtesting MCP launch arguments"
+      call.args.includes(
+        'mcp_servers.playtest.args=["-lc","exec /fixture/hooks/run-autodev-mcp.sh playtest"]'
+      )
+    );
+    assert.ok(
+      call.args.includes("mcp_servers.playtest.startup_timeout_sec=60")
     );
     assert.equal(
       call.args.some(
@@ -1407,8 +1406,7 @@ test("playtester provider run enables only the exact read-only runner Playtestin
         "enabled = true",
         "[mcp_servers.playtest]",
         "enabled = false",
-        'command = "bash"',
-        'args = ["-lc", "exec \\"${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh\\" playtest"]',
+        "args = []",
         "[mcp_servers.codex_app]",
         "enabled = true",
         "[mcp_servers.unexpected]",
@@ -1446,6 +1444,24 @@ test("playtester provider run enables only the exact read-only runner Playtestin
     assert.ok(call.args.includes("mcp_servers.codex_app.enabled=false"));
     assert.ok(call.args.includes("mcp_servers.unexpected.enabled=false"));
     assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
+    assert.ok(call.args.includes('mcp_servers.playtest.command="bash"'));
+    const fallbackArguments = [
+      "-lc",
+      'exec "${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh" playtest'
+    ];
+    assert.ok(
+      call.args.includes(
+        `mcp_servers.playtest.args=${JSON.stringify(fallbackArguments)}`
+      )
+    );
+    assert.ok(
+      call.args.includes("mcp_servers.playtest.startup_timeout_sec=60")
+    );
+    assert.ok(
+      call.args.includes(
+        'mcp_servers.playtest.default_tools_approval_mode="approve"'
+      )
+    );
     const enabledToolsArgument = call.args.find((argument) =>
       argument.startsWith("mcp_servers.playtest.enabled_tools=")
     );

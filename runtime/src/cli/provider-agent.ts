@@ -436,6 +436,32 @@ function roleSkillsConfigOverride(value: TomlValue, roleName: string): string {
   return `skills.config=[${entries.join(",")}]`;
 }
 
+/**
+Use the installed launcher that binds trusted Playtesting session context to
+the MCP process. Allow the server time to load its Runtime and Data modules
+before Codex expects its handshake.
+*/
+function playtestMcpLaunchOverrides(baseConfig: TomlTable): readonly string[] {
+  const installed = tomlRecord(tomlRecord(baseConfig.mcp_servers).playtest);
+  const command =
+    typeof installed.command === "string" ? installed.command : "bash";
+  const installedArguments = stringArray(installed.args);
+  const launchArguments =
+    installedArguments.length > 0
+      ? installedArguments
+      : [
+          "-lc",
+          'exec "${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh" playtest'
+        ];
+  return [
+    "mcp_servers.playtest.enabled=true",
+    `mcp_servers.playtest.command=${JSON.stringify(command)}`,
+    `mcp_servers.playtest.args=${JSON.stringify(launchArguments)}`,
+    'mcp_servers.playtest.default_tools_approval_mode="approve"',
+    "mcp_servers.playtest.startup_timeout_sec=60"
+  ];
+}
+
 function analystCodexOverrides(
   roleFile: string,
   sourceCodexHome: string
@@ -466,30 +492,6 @@ function analystCodexOverrides(
   configuredServers.delete("playtest");
   const configKey = (name: string): string =>
     TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name);
-  // The playtest server must keep the launch keys the Runtime installed for it
-  // (the `run-autodev-mcp.sh` launcher). That launcher is what binds the
-  // trusted Playtesting session context -- workspace, role, actor, analysis,
-  // selected episodes and analysis kind -- to the server process. Starting
-  // `mcp-main.ts` directly hands the server a process environment that carries
-  // none of that context, so the server's session guard rejects the request,
-  // the server exits during its handshake, and the analyst is left with no
-  // Playtesting tools at all. Carry the installed launch keys over instead of
-  // replacing them.
-  const installedPlaytestServer = tomlRecord(
-    tomlRecord(baseConfig.mcp_servers).playtest
-  );
-  const installedPlaytestCommand =
-    typeof installedPlaytestServer.command === "string"
-      ? installedPlaytestServer.command
-      : "bash";
-  const installedPlaytestArguments = stringArray(installedPlaytestServer.args);
-  const playtestLaunchArguments =
-    installedPlaytestArguments.length > 0
-      ? installedPlaytestArguments
-      : [
-          "-lc",
-          'exec "${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh" playtest'
-        ];
   const arguments_ = [
     "features.shell_tool=false",
     "features.multi_agent=false",
@@ -502,18 +504,7 @@ function analystCodexOverrides(
     arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
   }
   arguments_.push(
-    "mcp_servers.playtest.enabled=true",
-    `mcp_servers.playtest.command=${JSON.stringify(installedPlaytestCommand)}`,
-    `mcp_servers.playtest.args=${JSON.stringify(playtestLaunchArguments)}`,
-    'mcp_servers.playtest.default_tools_approval_mode="approve"',
-    // The trusted Playtesting MCP server loads the Runtime's playtesting,
-    // core and data modules and opens the artifact, approval and OpenLIT
-    // stores before it answers its first request. Codex drops an MCP server
-    // that misses its startup timeout, and the analyst then finds no playtest
-    // tools at all and reports a boundary instead of a review. Give the
-    // server room to start on a machine that is busy serving the agent
-    // session that asked for the analysis.
-    "mcp_servers.playtest.startup_timeout_sec=60",
+    ...playtestMcpLaunchOverrides(baseConfig),
     `mcp_servers.playtest.enabled_tools=${JSON.stringify(enabledTools)}`,
     // Codex itself runs in the isolated home, but the trusted Playtesting MCP
     // must read the Runtime's real approval, artifact and OpenLIT stores, which
@@ -958,25 +949,6 @@ function playtesterCodexOverrides(
   configuredServers.delete("playtest");
   const configKey = (name: string): string =>
     TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name);
-  // Keep the installed launch keys: the `run-autodev-mcp.sh` launcher is what
-  // binds the trusted Playtesting session context to the server process. A
-  // direct `mcp-main.ts` spawn has no session context, so the server's guard
-  // rejects the request and the server exits during its handshake.
-  const installedPlaytestServer = tomlRecord(
-    tomlRecord(baseConfig.mcp_servers).playtest
-  );
-  const installedPlaytestCommand =
-    typeof installedPlaytestServer.command === "string"
-      ? installedPlaytestServer.command
-      : "bash";
-  const installedPlaytestArguments = stringArray(installedPlaytestServer.args);
-  const playtestLaunchArguments =
-    installedPlaytestArguments.length > 0
-      ? installedPlaytestArguments
-      : [
-          "-lc",
-          'exec "${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh" playtest'
-        ];
   const arguments_ = [
     "features.shell_tool=false",
     "features.multi_agent=false",
@@ -990,11 +962,7 @@ function playtesterCodexOverrides(
     arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
   }
   arguments_.push(
-    "mcp_servers.playtest.enabled=true",
-    `mcp_servers.playtest.command=${JSON.stringify(installedPlaytestCommand)}`,
-    `mcp_servers.playtest.args=${JSON.stringify(playtestLaunchArguments)}`,
-    'mcp_servers.playtest.default_tools_approval_mode="approve"',
-    "mcp_servers.playtest.startup_timeout_sec=60",
+    ...playtestMcpLaunchOverrides(baseConfig),
     `mcp_servers.playtest.enabled_tools=${JSON.stringify(PLAYTESTER_ENABLED_TOOLS)}`,
     `mcp_servers.playtest.env_vars=${JSON.stringify(PLAYTESTER_MCP_ENVIRONMENT_VARIABLES)}`
   );

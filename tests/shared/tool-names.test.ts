@@ -14,6 +14,7 @@ import {
   COPILOT_NATIVE_TOOL_EXCEPTIONS,
   EXEC_TOOL,
   isCanonicalToolName,
+  isDisabledNativeDelegationTool,
   isDisabledNativeWebTool,
   MCP_NAMESPACE,
   MCP_SERVER_COCOINDEX,
@@ -87,6 +88,20 @@ test("isDisabledNativeWebTool catches provider-native web search and fetch tools
   ]) {
     assert.equal(isDisabledNativeWebTool(allowed), false, allowed);
   }
+});
+
+test("native-tool checks normalize case and separators while preserving MCP namespaces", () => {
+  assert.equal(isDisabledNativeWebTool("  WEB- Search\t"), true);
+  assert.equal(isDisabledNativeDelegationTool("  SPAWN- Agent\t"), true);
+  assert.equal(
+    isDisabledNativeDelegationTool(" MULTI_AGENT_V1__SPAWN- Agent "),
+    true
+  );
+  assert.equal(isDisabledNativeWebTool(" mcp__exa__WEB- Search "), false);
+  assert.equal(
+    isDisabledNativeDelegationTool(" mcp__xacpx__SPAWN- Agent "),
+    false
+  );
 });
 
 test("multiAgentToolName and mcpToolName produce the documented form", () => {

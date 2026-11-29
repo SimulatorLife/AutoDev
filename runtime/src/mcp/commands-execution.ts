@@ -271,7 +271,7 @@ export function commandSandboxProfile(
   scratch: string,
   cache: string,
   toolchainRoots: readonly string[],
-  options: { readonly registryPort?: number } = {}
+  options: { readonly registryPort?: number; readonly readOnly?: boolean } = {}
 ): string {
   const systemRoots = [
     "/System",
@@ -310,9 +310,7 @@ export function commandSandboxProfile(
       ")",
     "(allow file-write* " +
       [
-        subtree(workspace),
-        subtree(scratch),
-        subtree(cache),
+        ...(!options.readOnly ? [subtree(workspace), subtree(scratch), subtree(cache)] : []),
         literal("/dev/null")
       ].join(" ") +
       ")",
@@ -532,16 +530,21 @@ export function prepareCommand(
     GIT_CONFIG_VALUE_0: "false",
     // A confined command has no terminal to answer a credential prompt on.
     GIT_TERMINAL_PROMPT: "0",
+    // Inspection must not attempt optional index refreshes or other locks.
+    ...(definition.concurrency === "read_only" && { GIT_OPTIONAL_LOCKS: "0" }),
     // The Runtime's own commit identity, and nothing else from the operator's
     // Git configuration.
-    ...scope.commitIdentityEnv
+    ...(definition.executable === "git" &&
+      definition.executionClass === "workspace_mutation" &&
+      scope.commitIdentityEnv)
   };
   return {
     executable: SANDBOX,
     args: [
       "-p",
       commandSandboxProfile(workspace, scratch, cache, roots, {
-        ...(registryPort && { registryPort })
+        ...(registryPort && { registryPort }),
+        ...(definition.concurrency === "read_only" && { readOnly: true })
       }),
       executable,
       ...arguments_

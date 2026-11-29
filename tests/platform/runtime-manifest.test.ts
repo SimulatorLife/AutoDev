@@ -159,6 +159,18 @@ test("runtime manifest closure follows runtime imports but ignores erased type-o
   );
 });
 
+test("runtime manifest closure follows side-effect and deferred imports", () => {
+  const source = [
+    'import "./startup.ts";',
+    'import defer * as deferred from "./deferred.ts";'
+  ].join("\n");
+
+  assert.deepEqual(
+    relativeImportsFromSource("runtime/src/router/index.ts", source),
+    ["runtime/src/router/startup.ts", "runtime/src/router/deferred.ts"]
+  );
+});
+
 test("runtime manifest is closed under relative imports", () => {
   const gaps = runtimeManifestGaps(repositoryRoot, RUNTIME_MODULES);
   assert.deepEqual(

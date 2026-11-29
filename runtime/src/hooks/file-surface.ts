@@ -27,7 +27,10 @@ import { readFileSync } from "node:fs";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { MCP_SERVER_FILESYSTEM } from "@simulatorlife/autodev-runtime/shared/tool-names";
+import {
+  MCP_SERVER_FILESYSTEM,
+  normalizeToolName
+} from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { logPreToolUseDenial } from "./hook-log.ts";
 import {
@@ -60,13 +63,6 @@ const REPLACEMENTS: ReadonlyMap<string, string> = new Map([
   ["replace_file_content", "`edit_file`"],
   ["multi_replace_file_content", "`edit_file`"]
 ]);
-
-function normalizeToolName(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[\s-]+/gu, "_");
-}
 
 /**
 Whether `toolName` is a provider-native file tool superseded by the `filesystem` MCP server.

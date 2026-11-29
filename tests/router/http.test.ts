@@ -4,6 +4,7 @@ import test from "node:test";
 import { ensureLocalAdmission } from "@simulatorlife/autodev-runtime/mcp/gateway-admission";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
+  getRouterStatus,
   handleRequest,
   requestSession,
   workspaceContextFromRequest
@@ -123,6 +124,19 @@ test("workspace and session resolution prefer explicit continuity metadata", () 
     requestSession({ headers: {} } as any, {}).scope,
     "process-fallback"
   );
+});
+
+test("HTTP status serializes the in-process Router snapshot", async (context) => {
+  const now = Date.now();
+  context.mock.method(Date, "now", () => now);
+  const response = responseRecorder();
+
+  await handleRequest(new FakeRequest("GET", "/status") as any, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers["cache-control"], "no-store");
+  const snapshot = getRouterStatus(now);
+  assert.equal(response.body, JSON.stringify(snapshot));
 });
 
 test("HTTP endpoint routing keeps health, status, models, control, and response contracts", async () => {

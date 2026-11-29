@@ -47,6 +47,7 @@ import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   CallToolResultSchema,
   CancelledNotificationSchema,
@@ -73,9 +74,11 @@ import {
 } from "../shared/runtime-secrets.ts";
 import {
   MCP_SERVER_COCOINDEX,
+  MCP_SERVER_COMMANDS,
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import type { CommandScheduler } from "./command-scheduler.ts";
 import type {
   McpToolCallCorrelation,
   ToolCallOutcome
@@ -231,6 +234,8 @@ export interface ChatgptBackendPoolOptions {
   Base clean environment inherited by local backends (never contains tunnel/remote secrets).
   */
   readonly gatewayEnv: Record<string, string>;
+  /** One scheduler for all Commands frontends in the serving gateway. */
+  readonly commandsScheduler?: CommandScheduler;
   /** Private discovery-only IPC; never used for a client tool or task call. */
   readonly xacpxCatalogueSocket?: string;
   /**
@@ -573,6 +578,7 @@ class PooledBackendController {
   private readonly spec: PooledBackendSpec;
   private readonly allowed: Set<string>;
   private readonly gatewayEnv: Record<string, string>;
+  private readonly commandsScheduler: CommandScheduler | undefined;
   private readonly secretEnv: NodeJS.ProcessEnv;
   private readonly idleTimeoutMs: number;
   private readonly toolCallTimeoutMs: number;
@@ -612,6 +618,7 @@ class PooledBackendController {
     this.spec = spec;
     this.allowed = new Set(spec.tools);
     this.gatewayEnv = options.gatewayEnv;
+    this.commandsScheduler = options.commandsScheduler;
     this.secretEnv = options.secretEnv ?? process.env;
     this.idleTimeoutMs =
       options.idleTimeoutMs ?? DEFAULT_BACKEND_IDLE_TIMEOUT_MS;
@@ -1235,6 +1242,54 @@ class PooledBackendController {
     }
 
     const childEnvironment = await this.buildLocalChildEnv();
+    if (this.spec.server === MCP_SERVER_COMMANDS && this.commandsScheduler) {
+      const { resolveCommandsScope, startCommandsServer } =
+        await import("./commands-main.ts");
+      const resolved = resolveCommandsScope({
+        moduleDirectory: import.meta.dirname,
+        env: childEnvironment,
+        args: this.spec.args
+      });
+      const [client, server] = InMemoryTransport.createLinkedPair();
+      const running = await startCommandsServer(
+        resolved,
+        server,
+        this.commandsScheduler,
+        childEnvironment
+      );
+      let closing: Promise<void> | undefined;
+      const close = (): Promise<void> => {
+        closing ??= running.close().finally(() => client.close());
+        return closing;
+      };
+      const live: LiveBackend = {
+        send: (message) => {
+          if (closing) return;
+          void client.send(message as unknown as JSONRPCMessage).catch(() => {
+            this.handleBackendExit(live, "Commands transport closed");
+            void close().catch(() => {});
+          });
+        },
+        close,
+        // Never kill the gateway process; cancel and settle its own frontend.
+        kill: () => { void close().catch(() => {}); }
+      };
+      client.onmessage = (message) =>
+        this.handleBackendMessage(live, message as unknown as JsonRecord);
+      client.onclose = () => {
+        if (!closing) {
+          this.handleBackendExit(live, "Commands transport closed");
+          void close().catch(() => {});
+        }
+      };
+      try {
+        await client.start();
+        return live;
+      } catch (error) {
+        await close();
+        throw error;
+      }
+    }
     const child = spawn(this.spec.command, this.spec.args, {
       cwd: this.spec.cwd,
       env: childEnvironment,

@@ -17,10 +17,14 @@ ordinary call creates the native task and polls it to its terminal state,
 while an augmented call receives the task immediately and drives the native
 lifecycle -- creation, status, result and cancellation -- itself.
 */
+import { createHash } from "node:crypto";
+
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
+import { commandInputEquivalence } from "./command-input-revision.ts";
+import { CommandScheduler } from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
   type CommandCatalogue,
@@ -39,7 +43,8 @@ import {
 import {
   recordCommandCleanupOutcome,
   recordCommandDenial,
-  recordCommandExecutionSpan
+  recordCommandExecutionSpan,
+  recordCommandScheduling
 } from "./mcp-telemetry.ts";
 
 /**
@@ -65,6 +70,7 @@ export interface CommandsServerGrant {
   */
   readonly workspaceId: string | null;
   readonly catalogue: CommandCatalogue;
+  readonly catalogueRevision?: string;
   readonly scope: ApprovedCommandScope;
   /**
   The private directory this scope's task records live in. It belongs to
@@ -78,8 +84,9 @@ export interface CommandsServerGrant {
   /**
   Existing Runtime admission owner must serialize across workspace sessions.
   */
-  readonly tryAcquireWorkspace: () => CommandWorkspaceLease | null;
+  readonly tryAcquireWorkspace: (definition: CommandDefinition) => CommandWorkspaceLease | null;
   readonly describeWorkspaceBlock?: () => string;
+  readonly scheduler?: CommandScheduler;
 }
 
 /**
@@ -186,6 +193,12 @@ export function createCommandsMcpServer(
   let closing: Promise<void> | undefined;
   let isRevoked = false;
   const active = new Map<string, ActiveCommand>();
+  const scheduler = grant.scheduler ?? new CommandScheduler();
+  const catalogueRevision = grant.catalogueRevision ??
+    createHash("sha256").update(JSON.stringify(grant.catalogue)).digest("hex");
+  const admittedContext = grant.scheduler
+    ? { role: grant.role, workspace: grant.workspaceId }
+    : undefined;
   const isAuthorized = (): boolean => {
     if (!isRevoked) {
       try {
@@ -215,10 +228,9 @@ export function createCommandsMcpServer(
       if (!execution) throw new Error("Command is not active in this backend.");
       execution.cancelling = true;
       execution.controller.abort();
-      // Do not release the lease or acknowledge cancellation before the
-      // subprocess invocation has settled. A cancelled command may still
-      // have descendants running, and reporting it as finished early would
-      // let a second command start against the same workspace.
+      // Wait for this subscription to detach, or, if it was the last one,
+      // for the subprocess and its descendants to settle. The shared
+      // scheduler keeps the execution's guard independently of this task.
       await execution.done;
       if (!execution.cleanupVerified)
         throw new Error(
@@ -248,15 +260,17 @@ export function createCommandsMcpServer(
     server.experimental.tasks.registerToolTask(
       commandId,
       {
-        description: definition.description,
+        description: definition.coalescing
+          ? definition.description + " Input freshness is reported separately: changed or unverified inputs do not establish validation of newer edits."
+          : definition.description,
         inputSchema,
         outputSchema: commandResultSchema,
         annotations: {
-          // Even validation scripts may execute arbitrary project code and
-          // write within the workspace. These are conservative MCP hints.
-          readOnlyHint: false,
-          destructiveHint: true,
-          idempotentHint: false,
+          // Only the separately confined catalogue class is read-only.
+          // Other validation scripts may execute arbitrary project code.
+          readOnlyHint: definition.concurrency === "read_only",
+          destructiveHint: definition.concurrency !== "read_only",
+          idempotentHint: definition.concurrency === "read_only",
           openWorldHint: definition.executionClass === "dependency_install"
         },
         execution: { taskSupport: "optional" }
@@ -269,7 +283,8 @@ export function createCommandsMcpServer(
             recordCommandDenial(
               commandId,
               definition.executionClass,
-              "authorization_revoked"
+              "authorization_revoked",
+              admittedContext
             );
             throw error;
           }
@@ -283,21 +298,10 @@ export function createCommandsMcpServer(
             recordCommandDenial(
               commandId,
               definition.executionClass,
-              "invalid_arguments"
+              "invalid_arguments",
+              admittedContext
             );
             throw error;
-          }
-          const lease = grant.tryAcquireWorkspace();
-          if (!lease) {
-            recordCommandDenial(
-              commandId,
-              definition.executionClass,
-              "workspace_busy"
-            );
-            throw new Error(
-              grant.describeWorkspaceBlock?.() ??
-                "Workspace command lease is unavailable."
-            );
           }
           let createdTaskId: string | undefined;
           try {
@@ -332,41 +336,56 @@ export function createCommandsMcpServer(
             revocationCheck.unref();
             execution.done = (async () => {
               try {
-                const started = performance.now();
-                let result: CommandResult;
-                try {
-                  authorize();
-                  result = await recordCommandExecutionSpan(
-                    commandId,
-                    definition.executionClass,
-                    () =>
-                      runApprovedCommand(
-                        commandId,
-                        definition,
-                        argv,
-                        grant.scope,
-                        execution.controller.signal,
-                        (pid) => lease.noteCommand(pid),
-                        () => {
-                          execution.cleanupVerified = false;
-                        }
-                      ),
-                    extra._meta
-                  );
-                } catch {
-                  result = {
-                    commandId,
-                    status: "infrastructure_error",
-                    exitCode: null,
-                    durationMs: Math.round(performance.now() - started),
-                    stdout: "",
-                    // An exception from a process runner can include argv,
-                    // paths and environment values. Do not return it verbatim.
-                    stderr:
-                      "Command could not be executed within the approved scope.",
-                    outputTruncated: false
-                  };
-                }
+                const equivalence = commandInputEquivalence(
+                  catalogueRevision, commandId, definition, argv, grant.scope
+                );
+                const outcome = await scheduler.submit({
+                  workspace: grant.scope.workspace,
+                  ...(equivalence && { equivalence }),
+                  commandId,
+                  timeoutMs: definition.timeoutMs,
+                  readOnly: definition.concurrency === "read_only",
+                  signal: execution.controller.signal,
+                  authorize,
+                  acquire: () => grant.tryAcquireWorkspace(definition),
+                  ...(grant.describeWorkspaceBlock && {
+                    describeBlock: grant.describeWorkspaceBlock
+                  }),
+                  run: (signal, lease, cleanupUncertain) =>
+                    recordCommandExecutionSpan(
+                      commandId,
+                      definition.executionClass,
+                      () =>
+                        runApprovedCommand(
+                          commandId,
+                          definition,
+                          argv,
+                          grant.scope,
+                          signal,
+                          (pid) => lease.noteCommand(pid),
+                          cleanupUncertain
+                        ),
+                      extra._meta,
+                      admittedContext
+                    ),
+                  observeScheduling: (event, elapsedMs) =>
+                    recordCommandScheduling(
+                      commandId,
+                      definition.executionClass,
+                      event,
+                      elapsedMs,
+                      admittedContext
+                    ),
+                  observeCleanup: (verified) =>
+                    recordCommandCleanupOutcome(
+                      commandId,
+                      definition.executionClass,
+                      verified ? "verified" : "uncertain",
+                      admittedContext
+                    )
+                });
+                execution.cleanupVerified = outcome.cleanupVerified;
+                const result = outcome.result;
                 if (execution.cancelling) {
                   if (!execution.cleanupVerified) {
                     store.interrupt(
@@ -402,30 +421,21 @@ export function createCommandsMcpServer(
                   );
                 }
               } catch {
-                // A lost or revoked task cannot be replayed.
+                // A lost or revoked task cannot be replayed or left working.
+                store.interrupt(task.taskId, "Command subscription could not be settled.");
               } finally {
                 clearInterval(revocationCheck);
                 extra.signal.removeEventListener("abort", abortRequest);
                 active.delete(task.taskId);
-                recordCommandCleanupOutcome(
-                  commandId,
-                  definition.executionClass,
-                  execution.cleanupVerified ? "verified" : "uncertain"
-                );
-                lease.release(execution.cleanupVerified);
               }
             })();
             return { task };
           } catch (error) {
-            try {
-              if (createdTaskId)
-                store.interrupt(
-                  createdTaskId,
-                  "Command admission ended before launch."
-                );
-            } finally {
-              lease.release();
-            }
+            if (createdTaskId)
+              store.interrupt(
+                createdTaskId,
+                "Command admission ended before launch."
+              );
             throw error;
           }
         },

@@ -69,29 +69,25 @@ export function resetsAtFromDuration(text: string, now: number): string | null {
   return new Date(now + durationMs).toISOString();
 }
 
-function headerReader(headers: unknown): ((name: string) => unknown) | null {
-  if (!headers || typeof headers !== "object") return null;
+function readHeader(headers: object, name: string): unknown {
   const get = (headers as { get?: unknown }).get;
   if (typeof get === "function")
-    return (name) => (get as (key: string) => unknown).call(headers, name);
+    return (get as (key: string) => unknown).call(headers, name);
   const record = headers as LimitHeaders;
-  return (name) => {
-    const key = Object.keys(record).find(
-      (candidate: string) => candidate.toLowerCase() === name
-    );
-    return key === undefined ? undefined : record[key];
-  };
+  const key = Object.keys(record).find(
+    (candidate) => candidate.toLowerCase() === name
+  );
+  return key === undefined ? undefined : record[key];
 }
 
 /**
-Case-insensitive reader for a single trimmed header value.
+Find a header by its lowercase name and trim its first value.
 */
 export function headerValue(headers: unknown, name: string): string | null {
-  const read = headerReader(headers);
-  if (!read) return null;
-  const raw = read(name);
+  if (headers === null || typeof headers !== "object") return null;
+  const raw = readHeader(headers, name);
   const single = Array.isArray(raw) ? raw[0] : raw;
-  return typeof single === "string" && single.trim() ? single.trim() : null;
+  return typeof single === "string" ? single.trim() || null : null;
 }
 
 function parseRelativeSecondsReset(

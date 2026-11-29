@@ -21,10 +21,10 @@ opencli roots, whose tools Codex executes) and the Copilot bridge's
 */
 
 import { tokenize } from "../shared/shell-tokenize.ts";
+import { normalizeToolName } from "../shared/tool-names.ts";
 import {
   gitSubcommand,
   isShellToolName,
-  normalizeToolName,
   shellCommandFromToolInput,
   shellInterpreterScript,
   splitSegments

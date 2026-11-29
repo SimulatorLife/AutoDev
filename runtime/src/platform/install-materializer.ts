@@ -231,6 +231,8 @@ export const RUNTIME_MODULES = [
   "runtime/src/providers/opencli-role.ts",
   "runtime/src/mcp/commands-catalogue.ts",
   "runtime/src/mcp/command-process-tree.ts",
+  "runtime/src/mcp/command-input-revision.ts",
+  "runtime/src/mcp/command-scheduler.ts",
   "runtime/src/mcp/command-task-store.ts",
   "runtime/src/mcp/commands-execution.ts",
   "runtime/src/mcp/commands-registry-proxy.ts",

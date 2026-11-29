@@ -71,6 +71,7 @@ import {
   type ChatgptBackendPoolHandle,
   startChatgptBackendPool
 } from "../mcp/chatgpt-backend-pool.ts";
+import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import {
   externalMcpBackend,
   hasExternalMcpProfile
@@ -1789,6 +1790,7 @@ export async function runMcpGatewayDaemon(
         poolConfig,
         {
           gatewayEnv: gatewayEnvironment,
+          commandsScheduler: new CommandScheduler(),
           ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
           secretEnv: environment,
           observations: ledger.observations,

@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { runMain } from "@simulatorlife/autodev-runtime/cli";
+
+import {
+  createLeaseCommandBackend,
+  leaseRunDirectories
+} from "../../runtime/src/cli/lease.ts";
+import { createWorkspaceLease } from "../../runtime/src/mcp/commands-main.ts";
 
 /*
 The operator's lease recovery.
@@ -97,5 +106,65 @@ test("releasing a lease without a workspace key says what is missing", async () 
         }
       }),
     /lease release requires a workspace key/u
+  );
+});
+
+test("lease diagnostics inspect the CLI and actual gateway state roots", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "autodev-lease-cli-"));
+  const [cli, gateway] = leaseRunDirectories({}, home);
+  assert.equal(cli, path.join(home, ".autodev", "run"));
+  assert.equal(gateway, path.join(home, ".codex", "run"));
+  const backend = createLeaseCommandBackend({}, home);
+  try {
+    assert.deepEqual(backend.list(), []);
+    assert.equal(existsSync(cli!), false);
+    assert.equal(existsSync(gateway!), false);
+
+    const held = createWorkspaceLease(gateway!, "test-workspace").tryAcquire();
+    assert.ok(held);
+    try {
+      assert.equal(backend.list().length, 1);
+      assert.ok(backend.list()[0]!.includes(gateway!));
+      assert.match(backend.list()[0]!, /test-workspace {2}held/u);
+      assert.equal(backend.release("test-workspace", true).released, false);
+
+      // A duplicate recovery guard is not permission to select one at random.
+      const competing = createWorkspaceLease(
+        cli!,
+        "test-workspace"
+      ).tryAcquire();
+      assert.ok(competing);
+      try {
+        assert.equal(backend.list().length, 2);
+        const release = backend.release("test-workspace", true);
+        assert.equal(release.released, false);
+        assert.match(release.reason, /multiple run directories/u);
+      } finally {
+        competing.release();
+      }
+    } finally {
+      held.release();
+    }
+    assert.deepEqual(backend.list(), []);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("explicit provider state home is not inspected twice", () => {
+  const home = "/operator";
+  assert.deepEqual(
+    leaseRunDirectories({ CODEX_HOME: "/operator/custom-codex" }, home),
+    ["/operator/custom-codex/run"]
+  );
+  assert.deepEqual(
+    leaseRunDirectories(
+      {
+        AUTODEV_HOME: "/operator/custom-autodev",
+        CODEX_HOME: "/operator/custom-codex"
+      },
+      home
+    ),
+    ["/operator/custom-autodev/run", "/operator/custom-codex/run"]
   );
 });

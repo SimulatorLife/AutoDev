@@ -276,7 +276,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
   );
   // The Control API runs inside the router, so the diagnostics read the live
   // status from this process rather than calling the router over loopback.
-  setControlApiDiagnosticsRouterStatusSource(() => getRouterStatus());
+  setControlApiDiagnosticsRouterStatusSource(getRouterStatus);
   setControlApiDiagnosticsHandler(
     (request, response, pathname, codexHome, repositoryRoot) =>
       handleControlApiDiagnosticsRequest(request, response, pathname, {

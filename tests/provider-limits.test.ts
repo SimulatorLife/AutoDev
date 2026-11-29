@@ -376,6 +376,24 @@ test("an absolute reset time still wins over a duration in the same message", ()
   assert.equal(limit?.resetsAt, "2026-10-14T18:00:00.000Z");
 });
 
+test("readResetAtFromHeaders reads the first value from a mixed-case header record", () => {
+  const now = Date.parse("2026-10-14T14:00:00.000Z");
+  assert.equal(
+    readResetAtFromHeaders({ "Retry-After": [" 90 ", "120"] }, now),
+    "2026-10-14T14:01:30.000Z"
+  );
+  assert.equal(
+    readResetAtFromHeaders(
+      {
+        "Retry-After": [" \t", "120"],
+        "X-RateLimit-Reset-Requests": "30s"
+      },
+      now
+    ),
+    "2026-10-14T14:00:30.000Z"
+  );
+});
+
 test("readResetAtFromHeaders parses Codex, Retry-After, and OpenAI rate-limit headers", () => {
   const now = Date.parse("2026-10-14T14:00:00.000Z");
   assert.equal(
