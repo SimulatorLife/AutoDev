@@ -21,6 +21,7 @@ import {
   type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
+import { PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
@@ -159,9 +160,17 @@ test("a visual episode that could not start reports why", async () => {
         "The approved episode budget was spent before the visual browser opened."
       );
     };
+    const repository = inMemoryRepository(episodes);
+    const writeFailure = new PlaytestSourceUnavailableError(
+      "Batch write failed"
+    );
+    let isInitialWriteUnavailable = true;
+    repository.insertBatch = async () => {
+      if (isInitialWriteUnavailable) throw writeFailure;
+    };
     const control = createPlaytestRunControl({
       artifactStoreForWorkspace: () => artifacts,
-      playtestRepository: inMemoryRepository(episodes),
+      playtestRepository: repository,
       launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
       visualTargetRepository,
       readWorkspaceCatalog: enabledWorkspaceCatalog(),
@@ -178,13 +187,36 @@ test("a visual episode that could not start reports why", async () => {
       areasOfFocus: "Explore the visible controls.",
       limits: approval().limits
     };
+    await assert.rejects(control.startRun(session(), request), writeFailure);
+    const pending = await control.lookupRunByRequest(
+      session(),
+      WORKSPACE_ID,
+      request.requestId
+    );
+    assert.equal(pending.state, "pending");
+    assert.deepEqual(await control.listActiveRuns(session(), WORKSPACE_ID), []);
+
+    isInitialWriteUnavailable = false;
     const receipt = await control.startRun(session(), request);
-    await control.waitForRun(session(), WORKSPACE_ID, receipt.batchId, 20_000);
+    assert.equal(receipt.batchId, pending.batchId);
+    assert.equal(receipt.createdAt, pending.createdAt);
+    assert.equal(receipt.assignmentCount, 1);
+    const terminal = await control.waitForRun(
+      session(),
+      WORKSPACE_ID,
+      receipt.batchId,
+      20_000
+    );
+    assert.equal(terminal.status, "failed");
+    assert.equal(terminal.error, null);
 
     assert.ok(episodes.length > 0);
     const episode = episodes.at(-1);
     assert.ok(episode);
     assert.equal(episode.status, "infrastructure-failed");
+    assert.deepEqual(receipt.sessions, [
+      { assignmentId: episode.assignmentId, episodeId: episode.episodeId }
+    ]);
 
     const events = reported
       .join("")

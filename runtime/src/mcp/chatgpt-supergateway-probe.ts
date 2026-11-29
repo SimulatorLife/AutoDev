@@ -25,6 +25,7 @@ import {
   startChatgptBackendPool
 } from "./chatgpt-backend-pool.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
+import { listPaginatedMcpTools } from "./tool-discovery.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
   const server = createServer();
@@ -42,17 +43,7 @@ async function allocateLoopbackPort(): Promise<number> {
 
 async function listAllTools(client: Client): Promise<string[]> {
   const tools: string[] = [];
-  let cursor: string | undefined;
-  const seen = new Set<string>();
-  do {
-    const page = await client.listTools(cursor ? { cursor } : {}, {
-      timeout: 20_000
-    });
-    tools.push(...page.tools.map((tool) => tool.name));
-    cursor = page.nextCursor;
-    if (cursor && seen.has(cursor)) throw new Error("Repeated MCP tool cursor");
-    if (cursor) seen.add(cursor);
-  } while (cursor);
+  await listPaginatedMcpTools(client, (tool) => tools.push(tool.name));
   return tools.sort();
 }
 

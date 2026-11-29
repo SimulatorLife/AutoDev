@@ -242,6 +242,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/mcp/launcher.ts",
   "runtime/src/mcp/chatgpt-backend-pool.ts",
   "runtime/src/mcp/chatgpt-supergateway-probe.ts",
+  "runtime/src/mcp/tool-discovery.ts",
   "runtime/src/mcp/gateway-admission.ts",
   "runtime/src/mcp/gateway-observations.ts",
   "runtime/src/mcp/gateway-client.ts",

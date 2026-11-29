@@ -1284,7 +1284,7 @@ function serviceFixture(root: string) {
           : server === "lsp"
             ? ["lsp_find_symbol", "lsp_workspace_diagnostics"]
             : server === "xacpx"
-              ? ["delegate_request", "task_get", "task_list", "task_cancel"]
+              ? ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel"]
               : server === "openaiDeveloperDocs"
                 ? ["search_openai_docs", "list_openai_docs"]
                 : server === "context7"
@@ -1695,12 +1695,15 @@ test(
       // with no delegation surface.
       await assert.rejects(
         reconcile(),
-        /required XACPX delegation inventory is empty/u
+        /required XACPX delegation inventory is incomplete/u
       );
       assert.equal(readMcpGatewayState(codexHome), undefined);
       assert.equal(events.length, 0);
 
-      xacpxTools = ["delegate_request", "task_watch"];
+      const completeLifecycle = [
+        "delegate_request", "task_get", "task_list", "task_watch", "task_cancel"
+      ];
+      xacpxTools = [...completeLifecycle, "agent_send"];
       const initial = await reconcile();
       assert.deepEqual(initial.reviewed.xacpx, xacpxTools);
       assert.ok(commandRoles.has("orchestrator"));
@@ -1715,8 +1718,8 @@ test(
       const stateFile = path.join(codexHome, "mcp-gateway", "gateway.json");
       const degradedReviewed = { ...initial.reviewed };
       const degradedGrants = { ...initial.grants };
-      delete degradedReviewed.xacpx;
-      delete degradedGrants.xacpx;
+      degradedReviewed.xacpx = ["task_watch"];
+      degradedGrants.xacpx = ["task_watch"];
       const degraded = {
         ...initial,
         reviewed: degradedReviewed,
@@ -1725,16 +1728,16 @@ test(
       privateWrite(stateFile, JSON.stringify(degraded) + "\n");
       assert.equal(await checkMcpGateway(paths, dependencies), false);
       const beforeFailure = events.length;
-      xacpxTools = [];
+      xacpxTools = ["task_watch"];
       await assert.rejects(
         reconcile(),
-        /required XACPX delegation inventory is empty/u
+        /required XACPX delegation inventory is incomplete.*delegate_request/u
       );
       assert.equal(events.length, beforeFailure);
       assert.deepEqual(readMcpGatewayState(codexHome), degraded);
 
       // Recovery needs no policy, workspace or generation change.
-      xacpxTools = ["delegate_request", "task_watch"];
+      xacpxTools = [...completeLifecycle, "agent_send"];
       const recovered = await reconcile();
       assert.equal(recovered.policyDigest, initial.policyDigest);
       assert.deepEqual(recovered.reviewed.xacpx, xacpxTools);
@@ -1748,7 +1751,7 @@ test(
 
       const selection = {
         filesystem: ["read_text_file"],
-        xacpx: ["delegate_request"]
+        xacpx: ["delegate_request", "agent_send"]
       };
       const narrowed = await ensureMcpGateway(
         paths,
@@ -1777,17 +1780,29 @@ test(
         dependencies
       );
 
-      // An unavailable selected tool disappears from the effective surface,
-      // but not from the operator's persisted selection.
+      // Loss of a required lifecycle tool fails reconciliation even when
+      // the operator narrowed the external grants. Preserve the active generation.
+      const beforeRegression = readMcpGatewayState(codexHome);
       xacpxTools = ["task_watch"];
       selectGeneration("without-delegate");
+      await assert.rejects(
+        reconcile(),
+        /required XACPX delegation inventory is incomplete.*delegate_request/u
+      );
+      assert.deepEqual(readMcpGatewayState(codexHome), beforeRegression);
+
+      // An unavailable optional tool disappears from the effective surface,
+      // but not from the operator's persisted selection.
+      xacpxTools = [...completeLifecycle];
       const reduced = await reconcile();
-      assert.deepEqual(reduced.grants, { filesystem: ["read_text_file"] });
+      assert.deepEqual(reduced.grants, {
+        filesystem: ["read_text_file"], xacpx: ["delegate_request"]
+      });
       assert.deepEqual(reduced.grantSelection, selection);
 
       // A different workspace must also rediscover the backend, even with
       // the same installed release and policy.
-      xacpxTools = ["delegate_request", "task_watch", "task_get"];
+      xacpxTools = [...completeLifecycle, "agent_send"];
       const otherWorkspace = path.join(paths.home, "another-project");
       mkdirSync(otherWorkspace);
       const moved = await ensureMcpGateway(

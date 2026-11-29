@@ -1,6 +1,24 @@
 /** Review identity and effective grant selection for the managed MCP gateway. */
 import { createHash } from "node:crypto";
 
+// Native XACPX lifecycle required for a delegation-owning role. Discovery
+// of unrelated task tools alone is not proof that a child can be delegated,
+// observed, retrieved and cancelled.
+export const REQUIRED_XACPX_TOOLS = [
+  "delegate_request",
+  "task_get",
+  "task_list",
+  "task_watch",
+  "task_cancel"
+] as const;
+
+export function missingRequiredXacpxTools(
+  tools: readonly string[] | undefined
+): string[] {
+  const discovered = new Set(tools ?? []);
+  return REQUIRED_XACPX_TOOLS.filter((tool) => !discovered.has(tool));
+}
+
 interface ReviewedPolicy {
   role: string;
   policyFile: string;

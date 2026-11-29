@@ -820,6 +820,8 @@ interface ActivePlaytestRun {
   readonly resolveCompletion: (status: PlaytestRunStatus) => void;
 }
 
+type OnRunRegistered = (run: ActivePlaytestRun) => void;
+
 interface ActiveAnalystReviewRun {
   readonly process: PlaytestAnalystProcess;
 }
@@ -2061,8 +2063,9 @@ function sessionReferencesForBatch(
   );
 }
 
-function startReceiptForActiveRun(
-  run: ActivePlaytestRun
+function startReceiptForRegisteredRun(
+  run: ActivePlaytestRun,
+  status: PlaytestRunStatus["status"] = run.phase
 ): PlaytestRunStartReceipt {
   return {
     batchId: run.batchId,
@@ -2070,7 +2073,7 @@ function startReceiptForActiveRun(
     assignmentIds: run.assignmentIds,
     sessions: run.sessions,
     createdAt: run.createdAt,
-    status: run.phase
+    status
   };
 }
 
@@ -2157,7 +2160,7 @@ async function priorLaunchReceiptForRequest(input: {
     );
   }
   const livePriorRun = input.activeRuns.get(priorIntent.batchId);
-  if (livePriorRun) return startReceiptForActiveRun(livePriorRun);
+  if (livePriorRun) return startReceiptForRegisteredRun(livePriorRun);
   const priorBatch = await input.repository.getBatch(
     input.targetWorkspaceId,
     priorIntent.batchId
@@ -2799,12 +2802,7 @@ interface ExecuteBatchInput {
   ) => Promise<PlaytestEpisodeRunResult>;
   readonly activeRuns: Map<string, ActivePlaytestRun>;
   readonly assignmentLocks: Map<string, Promise<void>>;
-  readonly onRegistered: (
-    batchId: string,
-    createdAt: string,
-    assignmentIds: readonly string[],
-    sessions: readonly PlaytestSessionReference[]
-  ) => void;
+  readonly onRegistered: OnRunRegistered;
 }
 
 interface RegisteredBatchContext extends ApprovedBatchContext {
@@ -3051,12 +3049,7 @@ async function registerApprovedBatch(
     })
   );
   input.activeRuns.set(batchId, activeRun);
-  input.onRegistered(
-    batchId,
-    activeRun.createdAt,
-    activeRun.assignmentIds,
-    activeRun.sessions
-  );
+  input.onRegistered(activeRun);
   return registered;
 }
 
@@ -3974,12 +3967,7 @@ interface ExecuteVisualBatchInput {
   readonly assignmentLocks: Map<string, Promise<void>>;
   readonly openVisualDriver: PlaytestVisualDriverOpener;
   readonly createVisualPolicy: PlaytestVisualPolicyFactory;
-  readonly onRegistered: (
-    batchId: string,
-    createdAt: string,
-    assignmentIds: readonly string[],
-    sessions: readonly PlaytestSessionReference[]
-  ) => void;
+  readonly onRegistered: OnRunRegistered;
 }
 
 /**
@@ -5256,12 +5244,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
     resolveCompletion
   };
   input.activeRuns.set(batchId, activeRun);
-  input.onRegistered(
-    batchId,
-    input.createdAt,
-    activeRun.assignmentIds,
-    activeRun.sessions
-  );
+  input.onRegistered(activeRun);
 
   const policyWorkspaces: PlaytestPolicyWorkspace[] = [];
   try {
@@ -5944,6 +5927,75 @@ export function createPlaytestRunControl(
       completedRuns.delete(oldest);
     }
   };
+  async function startRegisteredRun(
+    workspaceId: string,
+    execute: (onRegistered: OnRunRegistered) => Promise<{
+      readonly batchId: string;
+      readonly status: Exclude<
+        PlaytestRunStatus["status"],
+        "running" | "persisting"
+      >;
+      readonly cancellation: RunCancellationReason | null;
+    }>
+  ): Promise<PlaytestRunStartReceipt> {
+    const started = Promise.withResolvers<ActivePlaytestRun>();
+    let registeredBatchId: string | null = null;
+    const execution = execute((run) => {
+      registeredBatchId = run.batchId;
+      started.resolve(run);
+    });
+    async function settleExecution(): Promise<void> {
+      let result: Awaited<typeof execution>;
+      try {
+        result = await execution;
+      } catch (error) {
+        // Before registration there is no active run for wait or status reads.
+        if (registeredBatchId === null) {
+          started.reject(error);
+          return;
+        }
+        const active = activeRuns.get(registeredBatchId);
+        const safeError = playtestMcpErrorDetails(error);
+        if (safeError.code === "playtest_internal_error") {
+          writeErrorLine("playtest-mcp: internal operation failure.");
+        }
+        finishRun(
+          registeredBatchId,
+          {
+            batchId: registeredBatchId,
+            status: active?.reason ? "cancelled" : "failed",
+            cancellationReason: active?.reason ?? null,
+            result: active ? activeRunProgress(active) : null,
+            error: safeError
+          },
+          workspaceId
+        );
+        return;
+      }
+
+      finishRun(
+        result.batchId,
+        {
+          batchId: result.batchId,
+          status: result.cancellation === null ? result.status : "cancelled",
+          cancellationReason: result.cancellation,
+          result,
+          error: null
+        },
+        workspaceId
+      );
+    }
+
+    void settleExecution();
+    const run = await started.promise;
+    const active = activeRuns.get(run.batchId);
+    const completed = completedRuns.get(run.batchId);
+    return startReceiptForRegisteredRun(
+      run,
+      active?.phase ?? completed?.status.status ?? "running"
+    );
+  }
+
   const pruneAnalystReviewHistory = (): void => {
     while (analystReviewRuns.size > MAX_RETAINED_ANALYST_RUNS) {
       let oldestTerminal: string | undefined;
@@ -6340,105 +6392,28 @@ export function createPlaytestRunControl(
             });
           }
 
-          let resolveStarted!: (registration: {
-            readonly batchId: string;
-            readonly createdAt: string;
-            readonly assignmentIds: readonly string[];
-            readonly sessions: readonly PlaytestSessionReference[];
-          }) => void;
-          let rejectStarted!: (error: unknown) => void;
-          let registeredBatchId: string | null = null;
-          const started = new Promise<{
-            readonly batchId: string;
-            readonly createdAt: string;
-            readonly assignmentIds: readonly string[];
-            readonly sessions: readonly PlaytestSessionReference[];
-          }>((resolve, reject) => {
-            resolveStarted = resolve;
-            rejectStarted = reject;
-          });
-          const execution = executeApprovedVisualBatch({
-            session,
-            workspaceId: targetWorkspaceId,
-            target,
-            request: parsed,
-            requestedBatchId: intent.batchId,
-            createdAt: intent.createdAt,
-            artifacts,
-            repository,
-            visualTargetRepository,
-            readWorkspaceCatalog,
-            activeRuns,
-            assignmentLocks,
-            openVisualDriver:
-              options.openVisualDriver ??
-              ((driverOptions) =>
-                PlaytestVisualBrowserDriver.open(driverOptions)),
-            createVisualPolicy,
-            onRegistered(batchId, createdAt, assignmentIds, sessions) {
-              registeredBatchId = batchId;
-              resolveStarted({ batchId, createdAt, assignmentIds, sessions });
-            }
-          });
-          void execution.then(
-            (result) => {
-              const cancellationReason =
-                result.cancellation as RunCancellationReason | null;
-              // The execution always reports a terminal status, but the
-              // finisher treats a result that carries none as a completed
-              // run rather than reporting a status it does not have.
-              const executionStatus: PlaytestRunStatus["status"] | undefined =
-                result.status;
-              finishRun(
-                result.batchId,
-                {
-                  batchId: result.batchId,
-                  status:
-                    cancellationReason === null
-                      ? (executionStatus ?? "completed")
-                      : "cancelled",
-                  cancellationReason,
-                  result,
-                  error: null
-                },
-                targetWorkspaceId
-              );
-              return undefined;
-            },
-            (error: unknown) => {
-              if (registeredBatchId === null) {
-                rejectStarted(error);
-                return undefined;
-              }
-              const active = activeRuns.get(registeredBatchId);
-              const safeError = playtestMcpErrorDetails(error);
-              if (safeError.code === "playtest_internal_error") {
-                writeErrorLine("playtest-mcp: internal operation failure.");
-              }
-              finishRun(
-                registeredBatchId,
-                {
-                  batchId: registeredBatchId,
-                  status: active?.reason ? "cancelled" : "failed",
-                  cancellationReason: active?.reason ?? null,
-                  result: active ? activeRunProgress(active) : null,
-                  error: safeError
-                },
-                targetWorkspaceId
-              );
-              return undefined;
-            }
+          return startRegisteredRun(targetWorkspaceId, (onRegistered) =>
+            executeApprovedVisualBatch({
+              session,
+              workspaceId: targetWorkspaceId,
+              target,
+              request: parsed,
+              requestedBatchId: intent.batchId,
+              createdAt: intent.createdAt,
+              artifacts,
+              repository,
+              visualTargetRepository,
+              readWorkspaceCatalog,
+              activeRuns,
+              assignmentLocks,
+              openVisualDriver:
+                options.openVisualDriver ??
+                ((driverOptions) =>
+                  PlaytestVisualBrowserDriver.open(driverOptions)),
+              createVisualPolicy,
+              onRegistered
+            })
           );
-          const registration = await started;
-          const active = activeRuns.get(registration.batchId);
-          const completed = completedRuns.get(registration.batchId);
-          return {
-            ...registration,
-            assignmentCount,
-            status: active
-              ? active.phase
-              : (completed?.status.status ?? "running")
-          };
         }
 
         const approval = activeRunApproval(
@@ -6487,97 +6462,27 @@ export function createPlaytestRunControl(
           });
         }
 
-        let resolveStarted!: (registration: {
-          readonly batchId: string;
-          readonly createdAt: string;
-          readonly assignmentIds: readonly string[];
-          readonly sessions: readonly PlaytestSessionReference[];
-        }) => void;
-        let rejectStarted!: (error: unknown) => void;
-        let registeredBatchId: string | null = null;
-        const started = new Promise<{
-          readonly batchId: string;
-          readonly createdAt: string;
-          readonly assignmentIds: readonly string[];
-          readonly sessions: readonly PlaytestSessionReference[];
-        }>((resolve, reject) => {
-          resolveStarted = resolve;
-          rejectStarted = reject;
-        });
-        const execution = executeApprovedBatch({
-          session,
-          workspaceId: targetWorkspaceId,
-          approval,
-          requestedBatchId: intent.batchId,
-          createdAt: intent.createdAt,
-          assignments,
-          branchPlan,
-          prepared,
-          artifacts,
-          repository,
-          approvalRepository: approvalRepository!,
-          readWorkspaceCatalog,
-          launchSandbox: launchSandboxHandler ?? launchPlaytestSandbox,
-          runEpisode: runEpisodeHandler,
-          activeRuns,
-          assignmentLocks,
-          onRegistered(batchId, createdAt, assignmentIds, sessions) {
-            registeredBatchId = batchId;
-            resolveStarted({ batchId, createdAt, assignmentIds, sessions });
-          }
-        });
-        void execution.then(
-          (result) => {
-            const cancellationReason =
-              result.cancellation as RunCancellationReason | null;
-            finishRun(
-              result.batchId,
-              {
-                batchId: result.batchId,
-                status:
-                  cancellationReason === null ? result.status : "cancelled",
-                cancellationReason,
-                result,
-                error: null
-              },
-              targetWorkspaceId
-            );
-            return undefined;
-          },
-          (error: unknown) => {
-            if (registeredBatchId === null) {
-              rejectStarted(error);
-              return undefined;
-            }
-            const active = activeRuns.get(registeredBatchId);
-            const safeError = playtestMcpErrorDetails(error);
-            if (safeError.code === "playtest_internal_error") {
-              writeErrorLine("playtest-mcp: internal operation failure.");
-            }
-            finishRun(
-              registeredBatchId,
-              {
-                batchId: registeredBatchId,
-                status: active?.reason ? "cancelled" : "failed",
-                cancellationReason: active?.reason ?? null,
-                result: active ? activeRunProgress(active) : null,
-                error: safeError
-              },
-              targetWorkspaceId
-            );
-            return undefined;
-          }
+        return startRegisteredRun(targetWorkspaceId, (onRegistered) =>
+          executeApprovedBatch({
+            session,
+            workspaceId: targetWorkspaceId,
+            approval,
+            requestedBatchId: intent.batchId,
+            createdAt: intent.createdAt,
+            assignments,
+            branchPlan,
+            prepared,
+            artifacts,
+            repository,
+            approvalRepository: approvalRepository!,
+            readWorkspaceCatalog,
+            launchSandbox: launchSandboxHandler ?? launchPlaytestSandbox,
+            runEpisode: runEpisodeHandler,
+            activeRuns,
+            assignmentLocks,
+            onRegistered
+          })
         );
-        const registration = await started;
-        const active = activeRuns.get(registration.batchId);
-        const completed = completedRuns.get(registration.batchId);
-        return {
-          ...registration,
-          assignmentCount,
-          status: active
-            ? active.phase
-            : (completed?.status.status ?? "running")
-        };
       });
     },
     async lookupRunByRequest(session, workspaceId, requestId) {
@@ -6643,7 +6548,7 @@ export function createPlaytestRunControl(
         return {
           requestId,
           state: "accepted",
-          ...startReceiptForActiveRun(activeRun)
+          ...startReceiptForRegisteredRun(activeRun)
         };
       }
       const batch = await repository.getBatch(

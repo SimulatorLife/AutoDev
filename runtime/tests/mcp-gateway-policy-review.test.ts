@@ -5,7 +5,9 @@ import {
   availableGrantSelection,
   canReuseReviewedPolicy,
   computePolicyDigest,
-  previousGrantSelection
+  missingRequiredXacpxTools,
+  previousGrantSelection,
+  REQUIRED_XACPX_TOOLS
 } from "../src/platform/mcp-gateway-policy-review.ts";
 
 test("review identity changes with the installed generation and workspace", () => {
@@ -58,6 +60,20 @@ test("a required server's missing review cannot become a permanent cache hit", (
     canReuseReviewedPolicy(degraded, role, policyFile, policyDigest, []),
     true
   );
+});
+
+test("delegation requires the complete native XACPX task lifecycle", () => {
+  assert.deepEqual(missingRequiredXacpxTools(undefined), REQUIRED_XACPX_TOOLS);
+  assert.deepEqual(missingRequiredXacpxTools(["task_watch"]), [
+    "delegate_request", "task_get", "task_list", "task_cancel"
+  ]);
+  assert.deepEqual(missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "agent_send"]), []);
+  for (const tool of REQUIRED_XACPX_TOOLS) {
+    assert.deepEqual(
+      missingRequiredXacpxTools(REQUIRED_XACPX_TOOLS.filter((name) => name !== tool)),
+      [tool]
+    );
+  }
 });
 
 test("default grants follow review; an existing narrow grant remains explicit", () => {

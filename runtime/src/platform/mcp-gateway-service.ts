@@ -86,6 +86,7 @@ import {
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
+import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { runtimeBinDirectory } from "../shared/executables.ts";
 import {
@@ -125,6 +126,7 @@ import {
   availableGrantSelection,
   canReuseReviewedPolicy,
   computePolicyDigest,
+  missingRequiredXacpxTools,
   previousGrantSelection
 } from "./mcp-gateway-policy-review.ts";
 import { resolveCommandOnPath } from "./runtime-files.ts";
@@ -568,29 +570,6 @@ function createRemoteMcpTransport(
   });
 }
 
-async function listPaginatedMcpTools(
-  client: Client,
-  onTool: (tool: {
-    readonly name: string;
-    readonly annotations?:
-      { readonly readOnlyHint?: boolean | undefined } | undefined;
-  }) => void
-): Promise<void> {
-  let cursor: string | undefined;
-  const seenCursors = new Set<string>();
-  do {
-    const page = await client.listTools(cursor ? { cursor } : {}, {
-      timeout: 20_000
-    });
-    for (const tool of page.tools) {
-      onTool(tool);
-    }
-    cursor = page.nextCursor;
-    if (cursor && seenCursors.has(cursor)) break;
-    if (cursor) seenCursors.add(cursor);
-  } while (cursor);
-}
-
 async function discoverServerTools(
   server: string,
   descriptor: Record<string, unknown>,
@@ -789,9 +768,9 @@ async function resolveReviewedFromRoleContract(
   );
   const contract = roleContract(role);
   const requiresDelegation = contract.mcp.includes(MCP_SERVER_XACPX);
-  // A role that owns delegation must not indefinitely reuse an empty
-  // XACPX review from an earlier degraded installation. The reviewed
-  // inventory is distinct from the operator's external grant selection.
+  // A role that owns delegation must not indefinitely reuse an incomplete
+  // XACPX lifecycle review from an earlier degraded installation. The
+  // reviewed inventory is distinct from the operator's external grant selection.
   if (
     canReuseReviewedPolicy(
       prior,
@@ -799,7 +778,9 @@ async function resolveReviewedFromRoleContract(
       policyFile,
       policyDigest,
       requiresDelegation ? [MCP_SERVER_XACPX] : []
-    )
+    ) &&
+    (!requiresDelegation ||
+      missingRequiredXacpxTools(prior.reviewed[MCP_SERVER_XACPX]).length === 0)
   ) {
     return { policyFile, policyDigest, reviewed: prior.reviewed };
   }
@@ -944,10 +925,13 @@ async function resolveReviewedFromRoleContract(
       )
     )
   );
-  if (requiresDelegation && !reviewed[MCP_SERVER_XACPX]?.length) {
-    throw new Error(
-      `MCP gateway (${role}): required XACPX delegation inventory is empty; verify the canonical backend declaration and isolated MCP discovery before reconciling. No gateway generation changes applied.`
-    );
+  if (requiresDelegation) {
+    const missing = missingRequiredXacpxTools(reviewed[MCP_SERVER_XACPX]);
+    if (missing.length > 0) {
+      throw new Error(
+        `MCP gateway (${role}): required XACPX delegation inventory is incomplete (missing: ${missing.join(", ")}); verify the canonical backend declaration and isolated MCP discovery before reconciling. No gateway generation changes applied.`
+      );
+    }
   }
   return { policyFile, policyDigest, reviewed };
 }
@@ -1354,10 +1338,11 @@ export async function checkMcpGateway(
         member?.kind !== "admitted" ||
         member.role !== role ||
         member.server !== MCP_SERVER_XACPX ||
-        !member.tools.length ||
+        missingRequiredXacpxTools(member.tools).length > 0 ||
         !surface ||
         "mcpServers" in surface ||
-        (role === state.role && !state.reviewed[MCP_SERVER_XACPX]?.length)
+        (role === state.role &&
+          missingRequiredXacpxTools(state.reviewed[MCP_SERVER_XACPX]).length > 0)
       )
         return false;
     }

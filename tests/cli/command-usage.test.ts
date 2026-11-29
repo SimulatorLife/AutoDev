@@ -79,7 +79,10 @@ const STUBS = {
   repo: { bootstrap: () => 0 },
   playtest: { init: () => 0, check: () => 0, conformance: () => 0 },
   install: { install: () => 0 },
-  gateway: { checkTasks: () => Promise.resolve([]) },
+  gateway: {
+    checkTasks: () => Promise.resolve([]),
+    checkTools: () => Promise.resolve([])
+  },
   lease: {
     location: "/tmp/run",
     list: () => [],
@@ -102,7 +105,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["repo", "repo subcommand", "bootstrap"],
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
-    ["gateway", "gateway command", "check-tasks"]
+    ["gateway", "gateway command", "check-tasks, or check-tools"]
   ] as const) {
     assert.throws(
       () => runMain([command], STUBS),
@@ -176,7 +179,7 @@ function acceptedList(command: string): string {
       return "list, or release";
     }
     case "gateway": {
-      return "check-tasks";
+      return "check-tasks, or check-tools";
     }
     default: {
       throw new Error(`no accepted list for ${command}`);
@@ -302,7 +305,7 @@ test("gateway task check fails for absent or unqualified surfaces", async () => 
     try {
       assert.equal(
         await runMain(["gateway", "check-tasks"], {
-          gateway: { checkTasks: () => Promise.resolve(roles) }
+          gateway: { ...STUBS.gateway, checkTasks: () => Promise.resolve(roles) }
         }),
         expected
       );
@@ -318,4 +321,36 @@ test("gateway task check fails for absent or unqualified surfaces", async () => 
     () => runMain(["gateway", "check-tasks", "extra"], STUBS),
     /do not accept positional arguments/u
   );
+});
+
+test("gateway tool check reports incomplete and complete live inventories", async () => {
+  for (const status of ["delegation-unavailable", "ok"] as const) {
+    const roles = [{
+      role: "orchestrator",
+      status,
+      expectedTools: ["filesystem__read_text_file"],
+      actualTools: ["filesystem__read_text_file"],
+      missingTools: [],
+      unexpectedTools: [],
+      unpublishedContractServers: status === "ok" ? [] : ["xacpx"],
+      missingDelegationTools: status === "ok" ? [] : ["delegate_request"]
+    }];
+    const output: string[] = [];
+    const originalWrite = process.stdout.write;
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      output.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      assert.equal(
+        await runMain(["gateway", "check-tools"], {
+          gateway: { ...STUBS.gateway, checkTools: () => Promise.resolve(roles) }
+        }),
+        status === "ok" ? 0 : 1
+      );
+      assert.deepEqual(JSON.parse(output.join("")), { ok: status === "ok", roles });
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+  }
 });
