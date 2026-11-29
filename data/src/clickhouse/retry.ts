@@ -9,6 +9,8 @@ the caller unchanged. Keeping the policy in one place stops the two paths
 from drifting apart on which failures are retryable.
 */
 
+import timers from "node:timers/promises";
+
 /**
 Syscall codes that mean the connection itself failed, not the statement.
 */
@@ -43,15 +45,6 @@ function isRetryableClickHouseTransportError(error: unknown): boolean {
 }
 
 /**
-Resolve after `milliseconds`, without leaking the timer handle.
-*/
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
-}
-
-/**
 Run `operation` and retry it while it fails with a retryable transport
 error, up to `maxRetries` additional attempts.
 
@@ -76,7 +69,7 @@ export async function withClickHouseConnectionRetry<T>(
       ) {
         throw error;
       }
-      await delay(baseDelayMs * (attempt + 1));
+      await timers.setTimeout(baseDelayMs * (attempt + 1));
     }
   }
   /* eslint-enable no-await-in-loop */
