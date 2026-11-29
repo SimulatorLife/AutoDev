@@ -36,6 +36,15 @@ export function buildOtlpSpanProcessors(options: {
   readonly processors: SpanProcessor[];
   readonly hasOtlpExporter: boolean;
 } {
+  // A test exporter replaces the OTLP exporter: a test that inherited the
+  // live receiver's endpoint would otherwise export its fixtures into the
+  // operator's Usage history.
+  if (options.testExporter) {
+    return {
+      processors: [new SimpleSpanProcessor({ exporter: options.testExporter })],
+      hasOtlpExporter: false
+    };
+  }
   const processors: SpanProcessor[] = [];
   let hasOtlpExporter = false;
   if (options.endpoint) {
@@ -52,11 +61,6 @@ export function buildOtlpSpanProcessors(options: {
     } catch {
       options.onExporterError();
     }
-  }
-  if (options.testExporter) {
-    processors.push(
-      new SimpleSpanProcessor({ exporter: options.testExporter })
-    );
   }
   return { processors, hasOtlpExporter };
 }

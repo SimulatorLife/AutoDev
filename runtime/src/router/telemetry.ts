@@ -339,9 +339,9 @@ function createOtlpMetricReader(): MetricReader | null {
 function initializeMetrics(): void {
   if (state.metricsInitialized) return;
   state.metricsInitialized = true;
-  const readers = [state.metricReaderForTest, createOtlpMetricReader()].filter(
-    (reader): reader is MetricReader => reader !== null
-  );
+  // A test reader replaces the OTLP reader, as the test span exporter does.
+  const reader = state.metricReaderForTest ?? createOtlpMetricReader();
+  const readers = reader === null ? [] : [reader];
   try {
     if (readers.length === 0) {
       state.meter = metrics.getMeter(TRACER_NAME, TRACER_VERSION);

@@ -390,11 +390,12 @@ export function ensureOtelInitialized(): Tracer {
     logTelemetryError("tracer_provider_initialization_failed");
   }
   try {
-    const otlpMetricReader = createOtlpMetricReader();
+    // A test reader replaces the OTLP reader, as the test span exporter does.
+    const otlpMetricReader =
+      state.testMetricReader === null ? createOtlpMetricReader() : null;
     state.otlpMetricExporterInstalled = otlpMetricReader !== null;
-    const readers = [state.testMetricReader, otlpMetricReader].filter(
-      (reader): reader is MetricReader => reader !== null
-    );
+    const reader = state.testMetricReader ?? otlpMetricReader;
+    const readers = reader === null ? [] : [reader];
     if (readers.length > 0) {
       const meterProvider = new MeterProvider({ resource, readers });
       state.meterProvider = meterProvider;

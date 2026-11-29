@@ -164,14 +164,31 @@ test("buildOtlpSpanProcessors configures OTLP and test exporters cleanly", async
   const valid = buildOtlpSpanProcessors({
     endpoint: "http://127.0.0.1:4318/v1/traces",
     headers: { authorization: "Bearer token" },
-    testExporter,
+    testExporter: null,
     onExporterError: () => {
       errors += 1;
     }
   });
   assert.equal(valid.hasOtlpExporter, true);
-  assert.equal(valid.processors.length, 2);
+  assert.equal(valid.processors.length, 1);
+
+  // A test exporter replaces the OTLP exporter even when an endpoint is
+  // inherited, so a test never exports into the live receiver.
+  const isolated = buildOtlpSpanProcessors({
+    endpoint: "http://127.0.0.1:4318/v1/traces",
+    headers: { authorization: "Bearer token" },
+    testExporter,
+    onExporterError: () => {
+      errors += 1;
+    }
+  });
+  assert.equal(isolated.hasOtlpExporter, false);
+  assert.equal(isolated.processors.length, 1);
   assert.equal(errors, 0);
-  await Promise.all(valid.processors.map((processor) => processor.shutdown()));
+  await Promise.all(
+    [...valid.processors, ...isolated.processors].map((processor) =>
+      processor.shutdown()
+    )
+  );
   await testExporter.shutdown();
 });
