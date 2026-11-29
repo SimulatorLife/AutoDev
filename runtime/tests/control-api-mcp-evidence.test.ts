@@ -10,14 +10,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
 import {
+  collectNativeTaskEvidence,
   GatewayCallObservations,
   mcpRuntimeServersFromGateway,
-  mergeNativeTaskCounts,
   nativeTaskCounts,
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../src/mcp/gateway-observations.ts";
-import { ensurePrivateDirectory } from "../src/shared/private-service-files.ts";
+import {
+  ensurePrivateDirectory,
+  privateWrite
+} from "../src/shared/private-service-files.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "m".repeat(64);
@@ -472,24 +475,111 @@ test("the private reader does not expose stale pending invocation counts", async
   }
 });
 
+test("native Task attribution preserves totals at the scope limit and strips unverified labels", () => {
+  const identity = {
+    server: "lsp",
+    tool: "hover",
+    role: "invalid role",
+    workspace: "/private/path",
+    sessionId: "https://private.example/session"
+  };
+  const evidence = collectNativeTaskEvidence([
+    { identity, status: "working" },
+    { identity, status: "working" },
+    ...Array.from({ length: 1024 }, (_, i) => ({
+      identity: { ...identity, sessionId: `fixture-${i}` },
+      status: "completed" as const
+    })),
+    { status: "uncertainBackends" }
+  ]);
+  assert.equal(evidence.counts.working, 2);
+  assert.equal(evidence.counts.completed, 1024);
+  assert.equal(evidence.counts.uncertainBackends, 1);
+  assert.equal(evidence.attribution.scopes.length, 1024);
+  assert.equal(evidence.attribution.overflowTasks, 1);
+  assert.deepEqual(evidence.attribution.scopes[0], {
+    server: "lsp",
+    tool: "hover",
+    role: null,
+    workspace: null,
+    sessionId: null,
+    status: "working",
+    count: 2
+  });
+  assert.equal(
+    evidence.attribution.scopes.reduce((sum, scope) => sum + scope.count, 0) +
+      evidence.attribution.overflowTasks,
+    1026
+  );
+});
+
+test("inconsistent Task scope totals cannot be read as gateway evidence", () => {
+  const home = gatewayHome();
+  try {
+    const observations = new GatewayCallObservations();
+    const evidence = collectNativeTaskEvidence([
+      {
+        identity: {
+          server: "lsp",
+          tool: "hover",
+          role: null,
+          workspace: null,
+          sessionId: null
+        },
+        status: "working"
+      }
+    ]);
+    const snapshot = observations.snapshot("running", evidence);
+    const file = path.join(
+      mcpGatewayDirectory(home.codexHome),
+      "observations.json"
+    );
+    privateWrite(file, JSON.stringify(snapshot));
+    assert.ok(readMcpGatewayObservations(home.codexHome));
+    privateWrite(file, JSON.stringify({
+      ...snapshot,
+      nativeTasks: { ...evidence.counts, working: 0 }
+    }));
+    assert.equal(readMcpGatewayObservations(home.codexHome), null);
+    privateWrite(file, JSON.stringify({
+      ...snapshot,
+      nativeTaskScopes: null
+    }));
+    assert.equal(readMcpGatewayObservations(home.codexHome), null);
+  } finally {
+    home.remove();
+  }
+});
+
 test("native Task pin evidence is independent of RPCs and becomes unavailable on stale or stopped publication", async () => {
   const home = gatewayHome();
   const h = harness(home.codexHome);
   let now = new Date();
-  let counts: ReturnType<typeof nativeTaskCounts> | null = null;
+  let evidence: ReturnType<typeof collectNativeTaskEvidence> | null = null;
   const ledger = publishedGatewayCallObservations(home.codexHome, {
     now: () => now,
     heartbeatMs: 10,
-    nativeTasks: () => counts
+    nativeTasks: () => evidence
   });
   try {
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
     const initial = await h.call("GET", "/control/mcp-runtime");
     assert.equal(initial.status, 200);
     assert.equal(initial.body?.nativeTasks, null);
-    counts = mergeNativeTaskCounts([
-      { ...nativeTaskCounts(), working: 2, uncertainBackends: 1 },
-      { ...nativeTaskCounts(), completed: 1, terminal_unknown: 1 }
+    const identity = {
+      server: "lsp",
+      tool: "hover",
+      role: "explorer",
+      workspace: "repository",
+      sessionId: "session-1"
+    };
+    evidence = collectNativeTaskEvidence([
+      { identity, status: "working" },
+      { identity, status: "working" },
+      { identity, status: "completed" },
+      { identity, status: "terminal_unknown" },
+      { status: "uncertainBackends" }
     ]);
     await delay(30);
     const active = readMcpGatewayObservations(home.codexHome);
@@ -500,33 +590,36 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
       terminal_unknown: 1,
       uncertainBackends: 1
     });
+    assert.deepEqual(active?.nativeTaskScopes, evidence.attribution);
     assert.deepEqual(active?.inFlight, { scopes: [], overflowCalls: 0 });
     const published = await h.call("GET", "/control/mcp-runtime");
-    assert.deepEqual(published.body?.nativeTasks, counts);
+    assert.deepEqual(published.body?.nativeTasks, evidence.counts);
     assert.equal(published.body?.observedServers, 0);
     assert.deepEqual(published.body?.inFlight, { scopes: [], overflowCalls: 0 });
     assert.equal(published.body?.publishedAt, active?.publishedAt);
-    counts = nativeTaskCounts();
+    evidence = collectNativeTaskEvidence([]);
     await delay(30);
     assert.deepEqual(
       readMcpGatewayObservations(home.codexHome)?.nativeTasks,
-      counts
+      evidence.counts
     );
     const empty = await h.call("GET", "/control/mcp-runtime");
-    assert.deepEqual(empty.body?.nativeTasks, counts);
+    assert.deepEqual(empty.body?.nativeTasks, evidence.counts);
     now = new Date(0);
     await delay(30);
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
     const expired = await h.call("GET", "/control/mcp-runtime");
     assert.equal(expired.body?.nativeTasks, null);
     now = new Date();
     await delay(30);
     assert.deepEqual(
       readMcpGatewayObservations(home.codexHome)?.nativeTasks,
-      counts
+      evidence.counts
     );
     ledger.close();
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
+    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
     const stopped = await h.call("GET", "/control/mcp-runtime");
     assert.equal(stopped.body?.nativeTasks, null);
   } finally {

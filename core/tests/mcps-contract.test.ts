@@ -65,38 +65,86 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
     true
   );
 
+  const baseMcpRuntimePayload = {
+    schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
+    source: "mcp-gateway",
+    publishedAt: "2026-11-28T12:00:00Z",
+    inFlight: null,
+    nativeTasks: null,
+    observedServers: 1,
+    health: { ready: 1, error: 0, stale: 0, configured: 0, observed: 0 },
+    servers: [
+      {
+        name: "lsp",
+        health: "ready",
+        lastSeenAt: "2026-11-27T08:00:00Z",
+        lastStatus: "ok",
+        initAttempts: null,
+        toolDiscoveryAttempts: null,
+        failures: 0,
+        toolCalls: 2,
+        averageDurationMs: 12,
+        roles: [
+          {
+            role: "coder",
+            health: "ready",
+            lastSeenAt: null,
+            lastStatus: "ok"
+          }
+        ],
+        tools: [{ name: "goto_definition", count: 2, errors: 0 }]
+      }
+    ]
+  };
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse(baseMcpRuntimePayload).success,
+    true
+  );
   assert.equal(
     controlApiMcpRuntimeResponseSchema.safeParse({
-      schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
-      source: "otel",
-      publishedAt: "2026-11-28T12:00:00Z",
-      inFlight: null,
-      observedServers: 1,
-      health: { ready: 1, error: 0, stale: 0, configured: 0, observed: 0 },
-      servers: [
-        {
-          name: "lsp",
-          health: "ready",
-          lastSeenAt: "2026-11-27T08:00:00Z",
-          lastStatus: "ok",
-          initAttempts: null,
-          toolDiscoveryAttempts: null,
-          failures: 0,
-          toolCalls: 2,
-          averageDurationMs: 12,
-          roles: [
-            {
-              role: "coder",
-              health: "ready",
-              lastSeenAt: null,
-              lastStatus: "ok"
-            }
-          ],
-          tools: [{ name: "goto_definition", count: 2, errors: 0 }]
-        }
-      ]
+      ...baseMcpRuntimePayload,
+      nativeTasks: {
+        working: 1,
+        input_required: 0,
+        completed: 2,
+        failed: 0,
+        cancelled: 0,
+        terminal_unknown: 0,
+        uncertainBackends: 0
+      }
     }).success,
     true
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      publishedAt: null,
+      nativeTasks: {
+        working: 1,
+        input_required: 0,
+        completed: 0,
+        failed: 0,
+        cancelled: 0,
+        terminal_unknown: 0,
+        uncertainBackends: 0
+      }
+    }).success,
+    false
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      nativeTasks: {
+        working: -1,
+        input_required: 0,
+        completed: 0,
+        failed: 0,
+        cancelled: 0,
+        terminal_unknown: 0,
+        uncertainBackends: 0
+      }
+    }).success,
+    false
   );
 
   const serverLaunch = {

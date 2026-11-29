@@ -38,14 +38,13 @@ import {
 } from "../shared/private-service-files.ts";
 import { mcpGatewayDirectory } from "./gateway-admission.ts";
 
-const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v4";
+const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v5";
 
 /**
 Bounds that keep the ledger finite whatever the catalogue holds.
 */
 const MAX_SERVERS = 256;
 const MAX_ENTRIES_PER_SERVER = 256;
-
 
 /**
 How long the published file may lag the ledger after a call completes.
@@ -75,9 +74,22 @@ export interface GatewayToolCall extends GatewayToolIdentity {
   readonly durationMs: number;
 }
 
-interface GatewayInvocation extends GatewayToolIdentity {
+export interface GatewayInvocation extends GatewayToolIdentity {
   readonly workspace: string | null;
   readonly sessionId: string | null;
+}
+
+/** Retain only the bounded labels supplied by the verified call boundary. */
+export function gatewayInvocation(
+  invocation: GatewayInvocation
+): GatewayInvocation {
+  return {
+    server: invocation.server,
+    tool: invocation.tool,
+    role: safeAutoDevAgentRole(invocation.role) ?? null,
+    workspace: safeAutoDevWorkspaceKey(invocation.workspace) ?? null,
+    sessionId: safeAutoDevSessionId(invocation.sessionId) ?? null
+  };
 }
 
 const statusSchema = z.enum(["ok", "error"]);
@@ -135,6 +147,72 @@ export function mergeNativeTaskCounts(
   return total;
 }
 
+const nativeTaskStatusSchema = z.enum([
+  "working",
+  "input_required",
+  "completed",
+  "failed",
+  "cancelled",
+  "terminal_unknown"
+]);
+
+export type NativeTaskObservation =
+  | {
+      readonly identity: GatewayInvocation;
+      readonly status: z.infer<typeof nativeTaskStatusSchema>;
+    }
+  | { readonly status: "uncertainBackends" };
+
+// Keep the Task attribution budget independent of the pending RPC budget.
+const MAX_NATIVE_TASK_SCOPES = 1024;
+
+const nativeTaskScopeSchema = mcpInFlightScopeSchema.extend({
+  status: nativeTaskStatusSchema
+});
+
+const nativeTaskScopesSchema = z
+  .object({
+    scopes: z.array(nativeTaskScopeSchema).max(MAX_NATIVE_TASK_SCOPES),
+    overflowTasks: countSchema
+  })
+  .strict();
+
+export interface NativeTaskEvidence {
+  readonly counts: NativeTaskCounts;
+  readonly attribution: z.infer<typeof nativeTaskScopesSchema>;
+}
+
+/**
+One bounded projection across all backend controllers. Count every retained
+pin even if its distinct attribution scope cannot be retained. Uncertain
+creation is counted in backends, never as a fabricated task.
+*/
+export function collectNativeTaskEvidence(
+  observations: Iterable<NativeTaskObservation>
+): NativeTaskEvidence {
+  const counts = nativeTaskCounts();
+  const scopes = new Map<string, z.infer<typeof nativeTaskScopeSchema>>();
+  let overflowTasks = 0;
+  for (const observation of observations) {
+    counts[observation.status] += 1;
+    if (observation.status === "uncertainBackends") continue;
+    const identity = gatewayInvocation(observation.identity);
+    const key = JSON.stringify([identity, observation.status]);
+    const existing = scopes.get(key);
+    if (existing) existing.count += 1;
+    else if (scopes.size < MAX_NATIVE_TASK_SCOPES)
+      scopes.set(key, { ...identity, status: observation.status, count: 1 });
+    else overflowTasks += 1;
+  }
+  return {
+    counts,
+    attribution: {
+      scopes: [...scopes.values()],
+      overflowTasks
+    }
+  };
+}
+
 const observationsSchema = z
   .object({
     schema: z.literal(MCP_GATEWAY_OBSERVATIONS_SCHEMA),
@@ -144,9 +222,24 @@ const observationsSchema = z
     publisher: z.enum(["running", "stopped"]),
     inFlight: mcpInFlightSchema.nullable(),
     nativeTasks: nativeTaskCountsSchema.nullable(),
+    nativeTaskScopes: nativeTaskScopesSchema.nullable(),
     servers: z.array(serverSchema)
   })
-  .strict();
+  .strict()
+  .refine(({ nativeTasks, nativeTaskScopes }) => {
+    if (!nativeTasks || !nativeTaskScopes)
+      return nativeTasks === null && nativeTaskScopes === null;
+    const accounted = nativeTaskCounts();
+    for (const scope of nativeTaskScopes.scopes)
+      accounted[scope.status] += scope.count;
+    let unscoped = 0;
+    for (const status of nativeTaskStatusSchema.options) {
+      const remaining = nativeTasks[status] - accounted[status];
+      if (remaining < 0) return false;
+      unscoped += remaining;
+    }
+    return unscoped === nativeTaskScopes.overflowTasks;
+  }, "Native Task scope counts must reconcile with retained Task totals");
 
 export type GatewayObservations = z.infer<typeof observationsSchema>;
 
@@ -217,13 +310,7 @@ export class GatewayCallObservations {
   the asynchronous task continues executing after its reply.
   */
   begin(invocation: GatewayInvocation): (status: GatewayCallStatus) => void {
-    const identity: GatewayInvocation = {
-      server: invocation.server,
-      tool: invocation.tool,
-      role: safeAutoDevAgentRole(invocation.role) ?? null,
-      workspace: safeAutoDevWorkspaceKey(invocation.workspace) ?? null,
-      sessionId: safeAutoDevSessionId(invocation.sessionId) ?? null
-    };
+    const identity = gatewayInvocation(invocation);
     const key = JSON.stringify(identity);
     const current = this.#inFlight.get(key);
     const tracked =
@@ -295,7 +382,7 @@ export class GatewayCallObservations {
 
   snapshot(
     publisher: GatewayObservations["publisher"] = "running",
-    nativeTasks: NativeTaskCounts | null = null
+    nativeTasks: NativeTaskEvidence | null = null
   ): GatewayObservations {
     return {
       schema: MCP_GATEWAY_OBSERVATIONS_SCHEMA,
@@ -303,7 +390,10 @@ export class GatewayCallObservations {
       startedAt: this.#startedAt,
       publishedAt: this.#now().toISOString(),
       publisher,
-      nativeTasks: publisher === "running" ? nativeTasks : null,
+      nativeTasks:
+        publisher === "running" ? (nativeTasks?.counts ?? null) : null,
+      nativeTaskScopes:
+        publisher === "running" ? (nativeTasks?.attribution ?? null) : null,
       inFlight:
         publisher === "running"
           ? {
@@ -349,7 +439,7 @@ export function publishedGatewayCallObservations(
     readonly delayMs?: number;
     readonly heartbeatMs?: number;
     readonly now?: () => Date;
-    readonly nativeTasks?: () => NativeTaskCounts | null;
+    readonly nativeTasks?: () => NativeTaskEvidence | null;
   } = {}
 ): { readonly observations: GatewayCallObservations; close(): void } {
   const file = mcpGatewayObservationsFile(codexHome);
@@ -414,7 +504,12 @@ export function readMcpGatewayObservations(
     if (!parsed.success) return null;
     return mcpGatewayObservationsAreFresh(parsed.data)
       ? parsed.data
-      : { ...parsed.data, inFlight: null, nativeTasks: null };
+      : {
+          ...parsed.data,
+          inFlight: null,
+          nativeTasks: null,
+          nativeTaskScopes: null
+        };
   } catch {
     return null;
   }

@@ -173,7 +173,18 @@ export interface DiscoveredProviderModel extends ControlApiDiscoveredProviderMod
 const ORCHESTRATOR_ALIAS_PATTERN = /^autodev\/[a-z0-9-]+$/u;
 const AUTODEV_ROLE_PATTERN = /^autodev\/([a-z0-9-]+)$/iu;
 const ROUTING_MODEL_COLLATOR = new Intl.Collator();
-const PERSISTED_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u;
+/**
+A provider's model, as one key: `<provider>/<model>`. Two providers may each
+serve a model with the same id (Copilot and Codex both list `gpt-6-luna`), so
+a model is identified by its provider and id together. Neither part may
+contain `/`, so the key is unambiguous.
+*/
+const PERSISTED_PROVIDER_MODEL_KEY_PATTERN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u;
+
+export function providerModelKey(provider: string, model: string): string {
+  return `${provider}/${model}`;
+}
 
 const DEFAULT_ROUTES: readonly ProviderRoute[] = [
   {
@@ -1092,20 +1103,6 @@ export class RoutingPolicy {
   }
 
   /**
-  Whether one model is assigned or currently provider-discovered.
-  */
-  isKnownModel(model: unknown): model is string {
-    if (this.isConfiguredModel(model)) return true;
-    if (typeof model !== "string" || model.trim().length === 0) return false;
-    const normalized = model.trim();
-    return this.discoveredModels().some(
-      (discovered) =>
-        discovered.id === normalized &&
-        discovered.routeability.status === "supported"
-    );
-  }
-
-  /**
   Model choices are scoped to their owner; an ID from another provider is not a choice.
   */
   isModelAvailableForProvider(provider: unknown, model: unknown): boolean {
@@ -1130,14 +1127,20 @@ export class RoutingPolicy {
     );
   }
 
-  isModelEnabled(model: unknown): boolean {
-    if (typeof model !== "string" || model.trim().length === 0) return false;
-    return !this.disabledModels.has(model.trim());
+  isModelEnabled(provider: unknown, model: unknown): boolean {
+    if (typeof provider !== "string" || typeof model !== "string") return false;
+    if (model.trim().length === 0) return false;
+    return !this.disabledModels.has(
+      providerModelKey(this.providerKey(provider), model.trim())
+    );
   }
 
-  setModelEnabled(model: unknown, enabled: boolean): void {
-    if (!this.isKnownModel(model)) return;
-    const key = model.trim();
+  setModelEnabled(provider: unknown, model: unknown, enabled: boolean): void {
+    if (!this.isModelAvailableForProvider(provider, model)) return;
+    const key = providerModelKey(
+      this.providerKey(provider as string),
+      (model as string).trim()
+    );
     if (enabled) this.disabledModels.delete(key);
     else this.disabledModels.add(key);
     this.emitMutation();
@@ -1164,7 +1167,7 @@ export class RoutingPolicy {
     if (
       typeof route.model === "string" &&
       route.model.trim().length > 0 &&
-      !this.isModelEnabled(route.model)
+      !this.isModelEnabled(route.provider, route.model)
     )
       return "model_disabled";
     return null;
@@ -1263,17 +1266,12 @@ export class RoutingPolicy {
 
   private restoreDisabledModels(raw: unknown): void {
     if (!Array.isArray(raw)) return;
-    for (const model of raw) {
-      if (
-        typeof model === "string" &&
-        model.trim() === model &&
-        PERSISTED_MODEL_ID_PATTERN.test(model)
-      ) {
-        // Model enablement survives provider-list outages and router restarts.
-        // It is harmless to retain a disabled unknown ID: routing still requires
-        // a configured or freshly discovered provider model before selection.
-        this.disabledModels.add(model);
-      }
+    for (const key of raw) {
+      // Model enablement survives provider-list outages and router restarts.
+      // It is harmless to retain a disabled unknown model: routing still
+      // requires a configured or currently listed provider model.
+      if (typeof key === "string" && PERSISTED_PROVIDER_MODEL_KEY_PATTERN.test(key))
+        this.disabledModels.add(key);
     }
   }
 
@@ -1509,7 +1507,7 @@ export class RoutingPolicy {
         continue;
       }
       const model = governing?.model ?? this.configuredModel(provider, tier);
-      if (model && !this.isModelEnabled(model)) {
+      if (model && !this.isModelEnabled(provider, model)) {
         excluded.push({
           provider,
           reason: `its model ${model} is switched off`
@@ -1619,12 +1617,14 @@ export class RoutingPolicy {
     return true;
   }
 
-  routeForModel(model: unknown): ProviderRoute | null {
-    if (typeof model !== "string") return null;
-    const trimmed = model.trim();
-    if (trimmed === "copilot")
-      return this.routes.find((route) => route.provider === "copilot") ?? null;
-    return this.routes.find((route) => route.pattern.test(trimmed)) ?? null;
+  /**
+  The route a provider is served through. A model is routed through its
+  provider's route, never by guessing the provider from the model id.
+  */
+  providerRoute(provider: unknown): ProviderRoute | null {
+    if (typeof provider !== "string") return null;
+    const key = this.providerKey(provider);
+    return this.routes.find((route) => route.provider === key) ?? null;
   }
 
   tierCandidates(
@@ -1652,9 +1652,10 @@ export class RoutingPolicy {
         this.agentModelFor(provider, agentRole) ??
         assignment?.model ??
         this.configuredModel(provider, tier);
-      if (!model || !this.isModelEnabled(model)) return [];
-      const route = this.routeForModel(model);
-      if (!route) return [];
+      if (!model || !this.isModelEnabled(provider, model)) return [];
+      const route = this.providerRoute(provider);
+      if (!route || !this.isModelAvailableForProvider(provider, model))
+        return [];
       const configuredEffort =
         assignment?.reasoningEffort ??
         (role === "orchestrator"

@@ -87,6 +87,11 @@ import {
 } from "./remote-transport.ts";
 import {
   type GatewayCallObservations,
+  type GatewayInvocation,
+  type NativeTaskEvidence,
+  type NativeTaskObservation,
+  collectNativeTaskEvidence,
+  gatewayInvocation,
   nativeTaskCounts,
   mergeNativeTaskCounts
 } from "./gateway-observations.ts";
@@ -291,6 +296,8 @@ export interface ChatgptBackendPoolHandle {
   readonly port: number;
   readonly token: string;
   readonly server: Server;
+  /** Bounded Task evidence from the current retained pins. */
+  nativeTaskEvidence(): NativeTaskEvidence;
   /**
   Active backend process/transport metrics for diagnostics and tests.
   */
@@ -324,6 +331,7 @@ interface PendingRpc {
   readonly createsTask: boolean;
   readonly taskId?: string;
   readonly taskPin?: TaskPin;
+  readonly taskInvocation?: GatewayInvocation;
   // Who may see the task this request creates or names.
   readonly taskOwner: string | null;
   readonly timer: NodeJS.Timeout;
@@ -346,6 +354,7 @@ interface TaskPin {
   // task. A task ID is a handle, never a credential: only its owner may read,
   // cancel or list it.
   readonly owner: string;
+  readonly invocation: GatewayInvocation;
   readonly ttl: number | null;
   readonly createdAt: number;
   status: Task["status"] | "terminal_unknown";
@@ -618,19 +627,10 @@ class PooledBackendController {
   canonical server, the tool, the verified role, the outcome and the time.
   */
   private async observedToolCall(
-    toolName: string,
-    correlation: McpToolCallCorrelation | undefined,
+    invocation: GatewayInvocation,
     call: () => Promise<ToolCallOutcome>
   ): Promise<void> {
-    const finish = this.observations?.begin({
-      server:
-        correlation?.server ??
-        ("server" in this.spec ? this.spec.server : this.name),
-      tool: toolName,
-      role: correlation?.role ?? null,
-      workspace: correlation?.workspace ?? null,
-      sessionId: correlation?.sessionId ?? null
-    });
+    const finish = this.observations?.begin(invocation);
     let status: ToolCallOutcome["status"] = "error";
     try {
       status = (await call()).status;
@@ -748,6 +748,7 @@ class PooledBackendController {
         "error" in message ||
         !task?.taskId ||
         pending.taskOwner === null ||
+        !pending.taskInvocation ||
         !Number.isFinite(createdAt) ||
         !Number.isFinite(updatedAt) ||
         updatedAt < createdAt ||
@@ -764,6 +765,7 @@ class PooledBackendController {
       const pin: TaskPin = {
         backend: pending.backend,
         owner: pending.taskOwner,
+        invocation: pending.taskInvocation,
         ttl,
         createdAt,
         status: task.status,
@@ -831,11 +833,18 @@ class PooledBackendController {
     return failure();
   }
 
-  stats() {
+  *taskObservations(): IterableIterator<NativeTaskObservation> {
     this.pruneTaskPins();
+    for (const pin of this.taskPins.values())
+      yield { identity: pin.invocation, status: pin.status };
+    if (this.uncertainTaskBackend !== null)
+      yield { status: "uncertainBackends" };
+  }
+
+  stats() {
     const taskCounts = nativeTaskCounts();
-    for (const pin of this.taskPins.values()) taskCounts[pin.status] += 1;
-    taskCounts.uncertainBackends = this.uncertainTaskBackend === null ? 0 : 1;
+    for (const observation of this.taskObservations())
+      taskCounts[observation.status] += 1;
     return {
       running: this.live !== null,
       spawns: this.spawns,
@@ -1291,7 +1300,8 @@ class PooledBackendController {
     timeoutMs: number,
     taskOwner: string | null = null,
     signal?: AbortSignal,
-    expectedTaskPin?: TaskPin
+    expectedTaskPin?: TaskPin,
+    taskInvocation?: GatewayInvocation
   ): Promise<JsonRecord> {
     if (signal?.aborted)
       return Promise.resolve(
@@ -1380,6 +1390,7 @@ class PooledBackendController {
         createsTask,
         ...(taskId !== undefined && { taskId }),
         ...(taskPin !== undefined && { taskPin }),
+        ...(createsTask && taskInvocation && { taskInvocation }),
         taskOwner,
         ...(progressToken.success && { progressToken: progressToken.data }),
         timer,
@@ -1721,6 +1732,15 @@ class PooledBackendController {
       if (parameters?.task !== undefined && owner === null) {
         return errorResponse(id, TASK_OWNER_REQUIRED);
       }
+      const invocation = gatewayInvocation({
+        server:
+          correlation?.server ??
+          ("server" in this.spec ? this.spec.server : this.name),
+        tool: toolName,
+        role: correlation?.role ?? null,
+        workspace: correlation?.workspace ?? null,
+        sessionId: correlation?.sessionId ?? null
+      });
       this.activeCalls += 1;
       this.clearIdleTimer();
       try {
@@ -1737,7 +1757,9 @@ class PooledBackendController {
             sessionId,
             this.toolCallTimeoutMs,
             owner,
-            signal
+            signal,
+            undefined,
+            invocation
           );
           const resultObject = isRecord(response.result)
             ? response.result
@@ -1757,7 +1779,7 @@ class PooledBackendController {
         };
         try {
           const telemetry = await loadSharedTelemetry().catch(() => null);
-          await this.observedToolCall(toolName, correlation, () =>
+          await this.observedToolCall(invocation, () =>
             telemetry
               ? telemetry.recordToolCallSpan(
                   `${this.name}__${toolName}`,
@@ -2048,6 +2070,12 @@ class ScopedController {
       resolution.owner,
       resolution.correlation
     );
+  }
+
+  *taskObservations(): IterableIterator<NativeTaskObservation> {
+    yield* this.catalogue.taskObservations();
+    for (const controller of this.scopes.values())
+      yield* controller.taskObservations();
   }
 
   stats() {
@@ -2424,6 +2452,13 @@ export async function startChatgptBackendPool(
     port: address.port,
     token,
     server,
+    nativeTaskEvidence: () =>
+      collectNativeTaskEvidence(
+        (function* () {
+          for (const controller of controllers.values())
+            yield* controller.taskObservations();
+        })()
+      ),
     stats: () =>
       Object.fromEntries(
         Array.from(controllers, ([name, ctrl]) => [name, ctrl.stats()])

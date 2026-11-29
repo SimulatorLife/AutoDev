@@ -14,10 +14,15 @@ import {
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { GatewayCallObservations } from "../src/mcp/gateway-observations.ts";
+import {
+  issueSessionGrant,
+  SESSION_GRANT_META_KEY
+} from "../src/mcp/session-grant.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 
 const TTL_MS = 500;
 const IDLE_MS = 80;
+const ADMISSION_SECRET = "fixture-admission-secret";
 
 async function fixture(
   conversationScoped = false,
@@ -25,6 +30,7 @@ async function fixture(
   options: {
     backendProtocol?: string;
     taskListing?: "missing" | "not-advertised";
+    admitted?: boolean;
   } = {}
 ) {
   const temporary = mkdtempDisposableSync(
@@ -180,18 +186,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       {
         version: 1,
         servers: {
-          fixture: {
-            kind: "stdio",
-            server: "fixture",
-            command: process.execPath,
-            args: [script],
-            cwd: temporary.path,
-            tools: ["echo"],
-            ...(conversationScoped && {
-              conversationScopedEnv: "AUTODEV_XACPX_COORDINATOR_SESSION",
-              env: { AUTODEV_XACPX_COORDINATOR_SESSION: "fixture" }
-            })
-          }
+          fixture: options.admitted
+            ? {
+                kind: "admitted",
+                role: "explorer",
+                server: "fixture",
+                tools: ["echo"]
+              }
+            : {
+                kind: "stdio",
+                server: "fixture",
+                command: process.execPath,
+                args: [script],
+                cwd: temporary.path,
+                tools: ["echo"],
+                ...(conversationScoped && {
+                  conversationScopedEnv: "AUTODEV_XACPX_COORDINATOR_SESSION",
+                  env: { AUTODEV_XACPX_COORDINATOR_SESSION: "fixture" }
+                })
+              }
         }
       },
       {
@@ -199,6 +212,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         idleTimeoutMs: IDLE_MS,
         toolCallTimeoutMs: 800,
         maxConversations: 1,
+        ...(options.admitted && {
+          admission: {
+            secret: ADMISSION_SECRET,
+            catalogueWorkspace: temporary.path,
+            provision: (server, _role, workspace) => ({
+              server,
+              command: process.execPath,
+              args: [script],
+              cwd: workspace
+            })
+          }
+        }),
         ...(observations && { observations })
       }
     );
@@ -247,6 +272,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       open,
       request,
       endpoint: new URL(url),
+      workspace: temporary.path,
       close: async () => {
         try {
           await pool.close();
@@ -383,6 +409,80 @@ test(
 );
 
 test(
+  "native Task attribution uses the original verified session grant, not request metadata",
+  { timeout: 15_000 },
+  async () => {
+    const f = await fixture(false, undefined, { admitted: true });
+    try {
+      const session = await f.open();
+      const grant = (id: string, runtimeSession: boolean) =>
+        issueSessionGrant(ADMISSION_SECRET, {
+          workspace: f.workspace,
+          role: "explorer",
+          session: id,
+          ...(runtimeSession && { runtimeSession: true })
+        });
+      const verified = grant("runtime-session-1", true);
+      const unlinked = grant("private-client-session", false);
+      const create = async (token: string) =>
+        CreateTaskResultSchema.parse(
+          (await f.request(session, "tools/call", {
+            name: "echo",
+            arguments: {},
+            task: { ttl: TTL_MS },
+            _meta: {
+              [SESSION_GRANT_META_KEY]: token,
+              role: "orchestrator",
+              workspace: "spoofed",
+              sessionId: "spoofed-session"
+            }
+          })).body.result
+        ).task;
+      const first = await create(verified);
+      await create(unlinked);
+      const scope = {
+        server: "fixture",
+        tool: "echo",
+        role: "explorer",
+        workspace: path.basename(f.workspace),
+        count: 1
+      };
+      assert.deepEqual(f.pool.nativeTaskEvidence().attribution, {
+        scopes: [
+          { ...scope, sessionId: "runtime-session-1", status: "working" },
+          { ...scope, sessionId: null, status: "working" }
+        ],
+        overflowTasks: 0
+      });
+      const denied = await f.request(session, "tasks/get", {
+        taskId: first.taskId,
+        _meta: { [SESSION_GRANT_META_KEY]: unlinked }
+      });
+      assert.equal(denied.body.error?.message, "Task not found");
+      await f.request(session, "tasks/get", {
+        taskId: first.taskId,
+        _meta: {
+          [SESSION_GRANT_META_KEY]: verified,
+          fixtureStatus: "input-required",
+          sessionId: "spoofed-session"
+        }
+      });
+      const evidence = f.pool.nativeTaskEvidence();
+      assert.deepEqual(evidence.attribution.scopes, [
+        { ...scope, sessionId: "runtime-session-1", status: "input_required" },
+        { ...scope, sessionId: null, status: "working" }
+      ]);
+      assert.doesNotMatch(
+        JSON.stringify(evidence),
+        /private-client-session|spoofed|fixture-admission-secret/u
+      );
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+test(
   "native Task evidence comes from owned pins, not pending RPCs or result retention",
   { timeout: 15_000 },
   async (t) => {
@@ -409,13 +509,34 @@ test(
         (await call({}, true)).body.result
       ).task;
       const counts = () => f.pool.stats().fixture?.taskCounts;
+      const scope = {
+        server: "fixture",
+        tool: "echo",
+        role: null,
+        workspace: null,
+        sessionId: null,
+        count: 1
+      };
+      const evidence = () => f.pool.nativeTaskEvidence();
+      assert.deepEqual(evidence().attribution, {
+        scopes: [{ ...scope, status: "working" }],
+        overflowTasks: 0
+      });
       assert.equal(counts()?.working, 1);
       assert.equal(f.pool.stats().fixture?.activeCalls, 0);
       await request(
         "tasks/get",
         { taskId: created.taskId },
-        { fixtureStatus: "input-required" }
+        {
+          fixtureStatus: "input-required",
+          role: "orchestrator",
+          workspace: "spoofed",
+          sessionId: "spoofed-session"
+        }
       );
+      assert.deepEqual(evidence().attribution.scopes, [
+        { ...scope, status: "input_required" }
+      ]);
       assert.equal(counts()?.working, 0);
       assert.equal(counts()?.input_required, 1);
       await call({ staleAll: true });
@@ -423,6 +544,9 @@ test(
       await request("tasks/result", { taskId: created.taskId });
       assert.equal(counts()?.input_required, 0);
       assert.equal(counts()?.terminal_unknown, 1);
+      assert.deepEqual(evidence().attribution.scopes, [
+        { ...scope, status: "terminal_unknown" }
+      ]);
       await call({ staleAll: true });
       assert.equal(counts()?.terminal_unknown, 1);
       await call({ finishAll: true });
@@ -435,6 +559,10 @@ test(
       await waitForReap(f.pool, t.signal);
       assert.equal(counts()?.completed, 0);
       assert.equal(f.pool.stats().fixture?.retainedTasks, 0);
+      assert.deepEqual(evidence().attribution, {
+        scopes: [],
+        overflowTasks: 0
+      });
     } finally {
       await f.close();
     }
@@ -525,6 +653,11 @@ test(
       assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, true);
       assert.equal(f.pool.stats().fixture?.taskCounts.uncertainBackends, 1);
       assert.equal(f.pool.stats().fixture?.taskCounts.working, 0);
+      assert.equal(f.pool.nativeTaskEvidence().counts.uncertainBackends, 1);
+      assert.deepEqual(f.pool.nativeTaskEvidence().attribution, {
+        scopes: [],
+        overflowTasks: 0
+      });
       assert.match(
         (await call(false)).body.error.message,
         /retention capacity/u

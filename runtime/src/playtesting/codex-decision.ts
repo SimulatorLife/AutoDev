@@ -122,7 +122,7 @@ export type CodexDecisionRunner = (
 The one-model catalogue entry a decision turn runs on: the caller's
 instructions in place of Codex's agent prompt, and no shell.
 */
-export function decisionModelEntry(
+function decisionModelEntry(
   model: string,
   instructions: string
 ): Record<string, unknown> {
@@ -164,7 +164,7 @@ function tomlString(value: string): string {
 /**
 The `codex exec` arguments for one decision turn.
 */
-export function codexDecisionArguments(
+function codexDecisionArguments(
   request: CodexDecisionRequest,
   files: {
     readonly catalog: string;

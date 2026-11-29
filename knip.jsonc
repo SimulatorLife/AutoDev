@@ -67,9 +67,12 @@
         // Launchd entry of the unfinished zero-downtime Router generation
         // workstream (docs/autodev-console-migration.md); not yet installed.
         "src/router/ingress-main.ts!",
-        // Started by scripts/run-autodev-console.sh and package scripts (which
-        // production mode does not read).
+        // Started by scripts/run-autodev-console.sh, scripts/openlit/up.sh and
+        // package scripts (which production mode does not read).
         "src/cli/verify-control-api.ts!",
+        "src/platform/usage-contract.ts!",
+        // Manually run GitHub metrics benchmark (`pnpm run bench:github-metrics`).
+        "src/benchmarks/github-metrics.ts",
         // Spawned as child processes by the playtesting tests.
         "tests/fixtures/**/*.mjs"
       ],

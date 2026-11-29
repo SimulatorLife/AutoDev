@@ -83,7 +83,6 @@ import {
 } from "../mcp/gateway-admission.ts";
 import {
   mcpRuntimeServersFromGateway,
-  mergeNativeTaskCounts,
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
@@ -1749,12 +1748,7 @@ export async function runMcpGatewayDaemon(
   );
   let backendPool: ChatgptBackendPoolHandle | undefined;
   const ledger = publishedGatewayCallObservations(paths.codexHome, {
-    nativeTasks: () =>
-      backendPool
-        ? mergeNativeTaskCounts(
-            Object.values(backendPool.stats()).map((stats) => stats.taskCounts)
-          )
-        : null
+    nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null
   });
   try {
     backendPool = await startChatgptBackendPool(
