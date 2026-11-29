@@ -43,26 +43,6 @@ type PendingPacket = ReturnType<
   PlaytestArtifactStore["listPendingArtifacts"]
 >["entries"][number];
 
-interface BatchCandidates {
-  readonly batchId: string;
-  readonly packets: readonly PendingPacket[];
-}
-
-function groupByBatch(
-  packets: readonly PendingPacket[]
-): readonly BatchCandidates[] {
-  const grouped = new Map<string, PendingPacket[]>();
-  for (const packet of packets) {
-    const entries = grouped.get(packet.pendingCommitId);
-    if (entries) entries.push(packet);
-    else grouped.set(packet.pendingCommitId, [packet]);
-  }
-  return Array.from(grouped, ([batchId, entries]) => ({
-    batchId,
-    packets: entries
-  }));
-}
-
 function sameArtifact(
   left: PlaytestArtifactReference,
   right: PlaytestArtifactReference
@@ -191,8 +171,11 @@ export async function reconcilePendingPlaytestPackets(input: {
       entry.expiresAt > now &&
       entry.createdAt <= now - PLAYTEST_PACKET_PENDING_GRACE_MS
   );
-  const groups = groupByBatch(eligible);
-  const selected = groups.slice(0, PLAYTEST_PACKET_PENDING_BATCH_LIMIT);
+  const groups = Map.groupBy(eligible, (entry) => entry.pendingCommitId);
+  const selected = groups
+    .entries()
+    .take(PLAYTEST_PACKET_PENDING_BATCH_LIMIT)
+    .toArray();
   const counts = {
     candidates: eligible.length,
     committed: 0,
@@ -204,7 +187,7 @@ export async function reconcilePendingPlaytestPackets(input: {
           entry.expiresAt > now &&
           entry.createdAt > now - PLAYTEST_PACKET_PENDING_GRACE_MS
       ).length,
-    truncated: pending.truncated || groups.length > selected.length
+    truncated: pending.truncated || groups.size > selected.length
   };
   if (selected.length === 0) {
     return {
@@ -216,7 +199,7 @@ export async function reconcilePendingPlaytestPackets(input: {
   const states = await mapConcurrentOrdered(
     selected,
     PACKET_STATE_READ_CONCURRENCY,
-    async ({ batchId }) => {
+    async ([batchId]) => {
       try {
         return await input.repository.getBatchArtifactState(
           input.workspaceId,
@@ -227,10 +210,10 @@ export async function reconcilePendingPlaytestPackets(input: {
       }
     }
   );
-  for (const [index, group] of selected.entries()) {
+  for (const [index, [batchId, packets]] of selected.entries()) {
     const reconciled = reconcileBatchPackets({
-      batchId: group.batchId,
-      packets: group.packets,
+      batchId,
+      packets,
       state: states[index],
       artifacts: input.artifacts
     });

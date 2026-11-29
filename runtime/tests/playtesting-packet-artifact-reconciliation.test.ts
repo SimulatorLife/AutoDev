@@ -376,6 +376,42 @@ test("reconciliation commits referenced packets and removes terminal unreference
   }
 });
 
+test("reconciliation groups packets and reads only the oldest 64 batches", async (t) => {
+  let now = 100_000;
+  const { store, cleanup } = createArtifacts(() => now);
+  t.after(cleanup);
+
+  const firstBatchId = "batch-first";
+  const batchIds = [
+    firstBatchId,
+    ...Array.from({ length: 64 }, (_, index) => `batch-${index}`)
+  ];
+  for (const batchId of batchIds) {
+    writePendingPacket(store, `packet-${batchId}`, batchId, batchId);
+    now += 1;
+  }
+  writePendingPacket(store, "packet-first-extra", firstBatchId, "extra");
+  now += PLAYTEST_PACKET_PENDING_GRACE_MS + 1;
+
+  const reads: string[] = [];
+  const result = await reconcilePendingPlaytestPackets({
+    workspaceId: "owner/game",
+    artifacts: store,
+    repository: {
+      async getBatchArtifactState(_workspaceId, batchId) {
+        reads.push(batchId);
+        return { latestStatus: "failed", packetArtifacts: [] };
+      }
+    },
+    now
+  });
+
+  assert.deepEqual(reads, batchIds.slice(0, 64));
+  assert.equal(result.removed, 65);
+  assert.equal(result.truncated, true);
+  assert.equal(result.status, "deferred");
+});
+
 test("reconciliation preserves active-batch packets and young pending writes", async () => {
   let now = 200_000;
   const { store, cleanup } = createArtifacts(() => now);
