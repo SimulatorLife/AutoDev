@@ -187,6 +187,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/shared/runtime-directory-lease.ts",
   "runtime/src/shared/router-ingress-client.ts",
   "runtime/src/shared/router-ingress-secret.ts",
+  "runtime/src/shared/router-shutdown-budget.ts",
   "runtime/src/shared/unix-socket-ownership.ts",
   "runtime/src/shared/xacpx-coordinator-session.ts",
   "runtime/src/shared/xacpx-socket-path.ts",
