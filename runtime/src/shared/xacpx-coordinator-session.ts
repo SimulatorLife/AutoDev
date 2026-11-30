@@ -1,6 +1,13 @@
 import { isRecord } from "@simulatorlife/autodev-core";
 
 const RESET_SUFFIX_PATTERN = /:reset-\d+$/u;
+const READ_ONLY_XACPX_METHODS = new Set([
+  "task.get", "task.list", "task.watch", "agent.list", "peer.list", "peer.get", "peer.watch"
+]);
+
+export function isReadOnlyXacpxRpc(method: string | undefined): boolean {
+  return method !== undefined && READ_ONLY_XACPX_METHODS.has(method);
+}
 
 export function stableXacpxCoordinatorSession(session: string): string {
   return session.replace(RESET_SUFFIX_PATTERN, "");

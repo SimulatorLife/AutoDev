@@ -16,7 +16,6 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readFileSync,
   readlinkSync,
@@ -27,9 +26,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
+import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
@@ -53,6 +55,7 @@ export interface CodeGraphState {
   stamp: string;
   refreshedAt: string;
   action: "index" | "update";
+  summary: CodeGraphRepositorySummary;
 }
 
 export interface CodeGraphRepositorySummary {
@@ -149,7 +152,21 @@ export function checkoutStamp(root: string): string {
 
 function readState(file: string): CodeGraphState | null {
   try {
-    return JSON.parse(readFileSync(file, "utf8")) as CodeGraphState;
+    const parsed: unknown = JSON.parse(privateRead(file));
+    if (!isRecord(parsed) || typeof parsed.stamp !== "string" ||
+        !/^[0-9a-f]{64}$/u.test(parsed.stamp) ||
+        typeof parsed.refreshedAt !== "string" ||
+        (parsed.action !== "index" && parsed.action !== "update") ||
+        !isRecord(parsed.summary) || typeof parsed.summary.path !== "string")
+      return null;
+    const summary = {
+      path: parsed.summary.path,
+      files: numericField(parsed.summary.files, "files"),
+      codeFiles: numericField(parsed.summary.codeFiles, "codeFiles"),
+      symbols: numericField(parsed.summary.symbols, "symbols")
+    };
+    if (!isCodeGraphRepositoryHealthy(summary)) return null;
+    return { stamp: parsed.stamp, refreshedAt: parsed.refreshedAt, action: parsed.action, summary };
   } catch {
     return null;
   }
@@ -218,8 +235,10 @@ function findRepositorySummary(
   root: string
 ): CodeGraphRepositorySummary | undefined {
   const canonical = physicalPath(root);
+  if (repositories.some((entry) => !path.isAbsolute(entry.path) || physicalPath(entry.path) !== canonical))
+    throw new Error("CodeGraphContext workspace graph contains a foreign repository.");
   return repositories.find(
-    (entry) => entry.path === root || entry.path === canonical
+    (entry) => physicalPath(entry.path) === canonical
   );
 }
 
@@ -378,11 +397,16 @@ export function runCodeGraphWorker(
   environment: NodeJS.ProcessEnv = process.env
 ): CodeGraphWorkerResult {
   const stateDir = codeGraphStateDir(root, environment);
-  mkdirSync(stateDir, { recursive: true });
+  ensurePrivateDirectory(stateDir);
+  const lease = tryAcquireRuntimeDirectoryLease(stateDir, "exclusive");
+  if (lease === null) return "locked";
   const lock = path.join(stateDir, "lock");
   const stateFile = path.join(stateDir, "state.json");
-  if (!acquireLock(lock)) return "locked";
+  const failureFile = path.join(stateDir, "failure.json");
+  let locked = false;
   try {
+    locked = acquireLock(lock);
+    if (!locked) return "locked";
     const stamp = checkoutStamp(root);
     const binary = resolveCodeGraphContextBinary(environment);
     if (!binary)
@@ -399,8 +423,10 @@ export function runCodeGraphWorker(
       existing &&
       isCodeGraphRepositoryHealthy(existing) &&
       readState(stateFile)?.stamp === stamp
-    )
+    ) {
+      rmSync(failureFile, { force: true });
       return "fresh";
+    }
     const action = isIndexed ? "update" : "index";
     // Clear any prior freshness stamp before mutating the graph so an
     // interrupted or failed refresh can never leave a stale stamp matching a
@@ -422,17 +448,64 @@ export function runCodeGraphWorker(
     const state: CodeGraphState = {
       stamp,
       refreshedAt: new Date().toISOString(),
-      action
+      action,
+      summary: refreshed
     };
-    atomicWriteSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+    atomicWriteSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    rmSync(failureFile, { force: true });
     return isIndexed ? "updated" : "indexed";
   } catch (error) {
+    if (locked) {
+      rmSync(stateFile, { force: true });
+      privateWrite(failureFile, JSON.stringify({ status: "failed", at: new Date().toISOString() }));
+    }
     writeErrorLine(
       `code-graph-ensure: ${root}: ${error instanceof Error ? error.message : error}`
     );
     return "failed";
   } finally {
-    rmSync(lock, { force: true });
+    try {
+      if (locked) rmSync(lock, { force: true });
+    } finally {
+      closeSync(lease);
+    }
+  }
+}
+
+/**
+ * Hold a shared lease for the complete graph read. An indexing worker cannot
+ * mutate the graph while a gateway query is in flight, and a repository
+ * registration by itself is never treated as a completed index.
+ */
+export function acquireCodeGraphReadLease(
+  root: string,
+  environment: NodeJS.ProcessEnv = process.env
+): { readonly summary: CodeGraphRepositorySummary; release(): void } {
+  const stateDir = codeGraphStateDir(physicalPath(root), environment);
+  const lease = tryAcquireRuntimeDirectoryLease(stateDir, "shared");
+  if (lease === null)
+    throw new Error("CodeGraphContext indexing is pending or in progress; retry after indexing completes.");
+  try {
+    const lock = lstatSync(path.join(stateDir, "lock"), { throwIfNoEntry: false });
+    if (lock)
+      throw new Error("CodeGraphContext indexing is in progress or was interrupted; retry after recovery.");
+    if (privateRead(path.join(stateDir, "failure.json")))
+      throw new Error("CodeGraphContext last indexing attempt failed; see the managed graph worker log. Retry on a subsequent call.");
+    const state = readState(path.join(stateDir, "state.json"));
+    if (!state || physicalPath(state.summary.path) !== physicalPath(root))
+      throw new Error("CodeGraphContext has no verified completed index; indexing is pending.");
+    let released = false;
+    return {
+      summary: state.summary,
+      release() {
+        if (released) return;
+        released = true;
+        closeSync(lease);
+      }
+    };
+  } catch (error) {
+    closeSync(lease);
+    throw error;
   }
 }
 
@@ -483,7 +556,7 @@ function startCodeGraphWorker(
   spawnWorker: SpawnCodeGraphWorker
 ): string {
   const stateDir = codeGraphStateDir(root, environment);
-  mkdirSync(stateDir, { recursive: true });
+  ensurePrivateDirectory(stateDir);
   spawnWorker(root, path.join(stateDir, "worker.log"), environment);
   return root;
 }

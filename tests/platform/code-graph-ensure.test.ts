@@ -15,6 +15,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  acquireCodeGraphReadLease,
   checkCodeGraphDatabase,
   type CodeGraphRepositorySummary,
   codeGraphStateDir,
@@ -102,6 +103,40 @@ esac
     cleanup: () => rmSync(base, { recursive: true, force: true })
   };
 }
+
+test("graph reads require a completed healthy index and exclude concurrent refresh", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /pending/u);
+  f.setRepositories([{ path: f.root, files: 0, codeFiles: 0, symbols: 0 }]);
+  assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_KEEP_INDEXED: "1" }), "failed");
+  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+  assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+  const reader = acquireCodeGraphReadLease(f.root, f.env);
+  try {
+    assert.equal(reader.summary.files, 1);
+    assert.equal(reader.summary.symbols, 1);
+    const calls = f.calls().length;
+    assert.equal(runCodeGraphWorker(f.root, f.env), "locked");
+    assert.equal(f.calls().length, calls);
+  } finally {
+    reader.release();
+  }
+  reader.release();
+  assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+  const stateDir = codeGraphStateDir(f.root, f.env);
+  writeFileSync(join(stateDir, "lock"), String(process.pid));
+  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /in progress or was interrupted/u);
+});
+
+test("the indexing worker refuses foreign graph membership before modifying a graph", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  f.setIndexed([f.root, join(f.root, "..", "foreign")]);
+  assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
+  assert.equal(f.calls().length, 1);
+  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+});
 
 test("a repository the graph does not list is indexed and stamped", (t) => {
   const f = fixture();
@@ -347,6 +382,7 @@ exit 0
   });
   assert.match(output.stdout, /ok CodeGraphContext graph database/u);
   assert.equal(output.stderr, "");
+  f.setIndexed([f.root]);
   assert.equal(runCodeGraphWorker(f.root, wrappedEnvironment), "updated");
 });
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import {
   createServer,
   type IncomingHttpHeaders,
@@ -7,6 +8,8 @@ import {
   type Server,
   type ServerResponse
 } from "node:http";
+
+import path from "node:path";
 
 import PQueue from "p-queue";
 
@@ -64,6 +67,7 @@ export interface RouterGenerationEndpoint {
   id: string;
   host: string;
   port: number;
+  xacpxJournalVersion?: number;
 }
 
 /**
@@ -546,20 +550,55 @@ export class RouterIngress {
   }
 
   /**
-  Admit XACPX traffic against the same drain deadline as HTTP traffic.
-  An expired coordinator retains its original generation affinity.
-  */
+   * A lost coordinator can be re-registered only when durable admission
+   * evidence proves it never received a state-changing operation, or a
+   * compatible worker can restore its verified checkpoint. Invalidate
+   * that evidence before forwarding any possible mutation, not after its
+   * response: an uncertain RPC may already have executed.
+   */
   admitXacpxRequest(
     coordinatorSession: string | null,
-    isClosingSession: boolean
+    isClosingSession: boolean,
+    request?: { readonly registrationWorkspace?: string; readonly readOnly: boolean; readonly checkpointAvailable?: boolean; readonly journalExists?: boolean }
   ): GenerationRequestAdmission | SessionAffinityFailure | null {
-    const generation = this.resolveTargetGeneration(
-      coordinatorSession
-        ? { key: `xacpx:${coordinatorSession}`, endsSession: isClosingSession }
-        : null
-    );
-    if (generation === null || typeof generation === "symbol") return generation;
-    return this.admitRequest(generation);
+    const key = coordinatorSession ? `xacpx:${coordinatorSession}` : null;
+    const history = this.sessionHistory;
+    try {
+      const registeredWorkspace = request?.registrationWorkspace;
+      const workspace = registeredWorkspace && path.isAbsolute(registeredWorkspace)
+        ? realpathSync(registeredWorkspace)
+        : undefined;
+      const newlyClaimed = key !== null && history && !history.has(key) &&
+        !this.sessionGenerations.has(key);
+      let generation = this.resolveTargetGeneration(
+        key ? { key, endsSession: isClosingSession } : null
+      );
+      if (
+        generation === SESSION_GENERATION_LOST && key && workspace &&
+        (history?.isIdleXacpx(key, workspace) ||
+          (request?.checkpointAvailable === true && this.active?.endpoint.xacpxJournalVersion === 1)) &&
+        (!request?.journalExists || this.active?.endpoint.xacpxJournalVersion === 1) &&
+        this.active?.state === "active"
+      ) {
+        generation = this.active;
+        this.sessionGenerations.set(key, generation.endpoint.id);
+        generation.sessions.add(key);
+      }
+      if (generation === null || typeof generation === "symbol") return generation;
+      if (request?.journalExists && generation.endpoint.xacpxJournalVersion !== 1)
+        return SESSION_AFFINITY_UNAVAILABLE;
+      if (key && history) {
+        if (newlyClaimed && workspace && !request?.journalExists) {
+          history.markIdleXacpx(key, workspace);
+        } else if (newlyClaimed || (!request?.readOnly &&
+            (!workspace || !history.isIdleXacpx(key, workspace)))) {
+          history.invalidateIdleXacpx(key);
+        }
+      }
+      return this.admitRequest(generation);
+    } catch {
+      return SESSION_AFFINITY_UNAVAILABLE;
+    }
   }
 
   /**

@@ -13,7 +13,8 @@ import {
   codeGraphWorkspaceEnvironment,
   codeGraphWorkspaceName,
   scopedCodeGraphArguments,
-  verifyCodeGraphWorkspaceListing
+  verifyCodeGraphWorkspaceListing,
+  verifyCodeGraphWorkspaceStats
 } from "../src/shared/code-graph-workspace.ts";
 
 test("CGC namespace is canonical, workspace-specific and overrides inherited selection", () => {
@@ -67,6 +68,13 @@ test("CGC namespace is canonical, workspace-specific and overrides inherited sel
     assert.throws(() => verifyCodeGraphWorkspaceListing(a, result(b)), /could not be verified/);
     assert.throws(() => verifyCodeGraphWorkspaceListing(a, { content: [{ type: "text", text: "broken" }] }), /could not be verified/);
     assert.throws(() => verifyCodeGraphWorkspaceListing(a, { ...result(a), isError: true }), /could not be verified/);
+    const stats = (repository: string, files: number) => ({
+      content: [{ type: "text", text: JSON.stringify({ success: true, repository, stats: { files } }) }]
+    });
+    assert.doesNotThrow(() => verifyCodeGraphWorkspaceStats(a, stats(a, 1)));
+    assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(a, 0)), /no indexed files/u);
+    assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(b, 1)), /could not be verified/u);
+    assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(a, -1)), /could not be verified/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -81,6 +89,7 @@ test("gateway schedules only authorized graph calls using the admitted workspace
   mkdirSync(admitted);
   const script = path.join(root, "backend.mjs");
   writeFileSync(script, `import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
   if (request.id === undefined) return;
@@ -88,14 +97,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     ? { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} },
         serverInfo: { name: "cgc-fixture", version: "1" } }
     : request.method === "tools/list"
-      ? { tools: [{ name: "list_indexed_repositories", inputSchema: { type: "object" } }] }
-      : { content: [{ type: "text", text: JSON.stringify({ success: true, repositories: [] }) }] };
+      ? { tools: ["list_indexed_repositories", "get_repository_stats", "find_code"].map(name => ({ name, inputSchema: { type: "object" } })) }
+      : { content: [{ type: "text", text: JSON.stringify(request.params.name === "list_indexed_repositories"
+        ? { success: true, repositories: [{ path: process.cwd() }] }
+        : request.params.name === "get_repository_stats"
+          ? { success: true, repository: process.cwd(), stats: { files: Number(readFileSync("files", "utf8")) } }
+          : { success: true, results: { total_matches: 1 } }) }] };
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
 });
 `);
   const scheduled: string[] = [];
   const secret = "fixture-admission-secret";
-  const tools = ["list_indexed_repositories", "find_code"];
+  const tools = ["list_indexed_repositories", "get_repository_stats", "find_code"];
+  writeFileSync(path.join(fixed, "files"), "0");
+  writeFileSync(path.join(admitted, "files"), "1");
+  let ready = false;
+  let activeReadLeases = 0;
   const provision = (server: string, _role: string, workspace: string) => ({
     server,
     command: process.execPath,
@@ -112,6 +129,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     gatewayEnv: {},
     ensureCodeGraphWorkspace: (workspace) => {
       scheduled.push(workspace);
+    },
+    acquireCodeGraphReadLease: () => {
+      if (!ready) throw new Error("indexing is pending");
+      activeReadLeases += 1;
+      return { release() { activeReadLeases -= 1; } };
     },
     admission: { secret, catalogueWorkspace: fixed, provision }
   });
@@ -138,7 +160,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     arguments: { graph_name: "foreign" }
   }), /outside the admitted workspace/);
   assert.deepEqual(scheduled, []);
+  await assert.rejects(fixedClient.callTool(list), /indexing is pending/u);
+  assert.equal(activeReadLeases, 0);
+  ready = true;
   await fixedClient.callTool(list);
   await localClient.callTool(localList);
-  assert.deepEqual(scheduled, [fixed, admitted]);
+  assert.deepEqual(scheduled, [fixed, fixed, admitted]);
+  const find = { name: "find_code", arguments: { query: "knownSymbol" } };
+  await assert.rejects(fixedClient.callTool(find), /no indexed files/u);
+  await assert.rejects(fixedClient.callTool({ name: "get_repository_stats", arguments: {} }), /no indexed files/u);
+  assert.equal(activeReadLeases, 0);
+  writeFileSync(path.join(fixed, "files"), "1");
+  const found = await fixedClient.callTool(find);
+  assert.match(JSON.stringify(found), /total_matches/);
+  assert.equal(activeReadLeases, 0);
 });

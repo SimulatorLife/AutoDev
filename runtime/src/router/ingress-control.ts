@@ -15,6 +15,7 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
 import { writeErrorLine } from "../shared/output.ts";
+import { hasXacpxCoordinatorCheckpoint, hasXacpxCoordinatorJournal, XACPX_COORDINATOR_JOURNAL_ENV } from "../xacpx/coordinator-journal.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import {
@@ -115,6 +116,7 @@ export class RouterIngressSupervisor {
   private acceptingControlRequests = false;
   private readonly controlTokenFile: string;
   private readonly releasesDirectory: string;
+  private readonly xacpxJournalDirectory: string;
   private readonly ingressReleaseName: string | null;
   private ingressLease: number | null = null;
   private readonly startupTimeoutMs: number;
@@ -153,6 +155,7 @@ export class RouterIngressSupervisor {
     );
     this.controlTokenFile = controlTokenFileForSocket(this.controlSocket);
     this.releasesDirectory = options.releasesDirectory;
+    this.xacpxJournalDirectory = path.join(this.releasesDirectory, "run", "xacpx-coordinators");
     // The loaded module identifies the ingress release independently of
     // the worker generations it supervises.
     const releaseDirectory = path.dirname(import.meta.dirname);
@@ -197,8 +200,29 @@ export class RouterIngressSupervisor {
     this.xacpxSocketRouter = options.xacpxSocketPath
       ? new XacpxOrchestrationSocketRouter(
           options.xacpxSocketPath,
-          (coordinatorSession, isClosingSession) =>
-            this.ingress.admitXacpxRequest(coordinatorSession, isClosingSession),
+          (coordinatorSession, isClosingSession, request) => {
+            let checkpointAvailable = false;
+            let journalExists = false;
+            if (coordinatorSession) {
+              try {
+                journalExists = hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, coordinatorSession);
+              } catch {
+                journalExists = true; // an inaccessible journal is not absent
+              }
+            }
+            if (coordinatorSession && request.registrationWorkspace) {
+              try {
+                checkpointAvailable = hasXacpxCoordinatorCheckpoint(
+                  this.xacpxJournalDirectory, coordinatorSession, request.registrationWorkspace
+                );
+              } catch {
+                // Corrupt, inaccessible or still-owned checkpoints never grant recovery.
+              }
+            }
+            return this.ingress.admitXacpxRequest(coordinatorSession, isClosingSession, {
+              ...request, checkpointAvailable, journalExists
+            });
+          },
           (coordinatorSession, generationId) =>
             this.ingress.releaseXacpxCoordinator(
               coordinatorSession,
@@ -428,6 +452,7 @@ export class RouterIngressSupervisor {
         CODEX_MODEL_ROUTER_PORT: "0",
         AUTODEV_CONTROL_API_DISABLED: "1",
         AUTODEV_ROUTER_WORKER_GENERATION: id,
+        [XACPX_COORDINATOR_JOURNAL_ENV]: this.xacpxJournalDirectory,
         AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
         ...(this.sharedStateServer && {
           AUTODEV_ROUTER_SHARED_STATE_SOCKET: this.sharedStateServer.socketPath
@@ -444,7 +469,8 @@ export class RouterIngressSupervisor {
       const finish = async (
         error?: Error,
         port?: number,
-        reportedXacpxSocket?: string | null
+        reportedXacpxSocket?: string | null,
+        xacpxJournalVersion?: number
       ) => {
         if (isSettled) return;
         isSettled = true;
@@ -471,7 +497,7 @@ export class RouterIngressSupervisor {
         } else {
           resolve({
             child,
-            endpoint: { id, host: "127.0.0.1", port },
+            endpoint: { id, host: "127.0.0.1", port, ...(xacpxJournalVersion === 1 && { xacpxJournalVersion }) },
             xacpxSocket: reportedXacpxSocket ?? null
           });
         }
@@ -495,7 +521,8 @@ export class RouterIngressSupervisor {
             payload.xacpxSocket.trim().length > 0
               ? payload.xacpxSocket.trim()
               : null;
-          void finish(undefined, payload.port, announcedXacpx);
+          void finish(undefined, payload.port, announcedXacpx,
+            payload.xacpxJournalVersion === 1 ? 1 : undefined);
         }
       };
       const timer = setTimeout(

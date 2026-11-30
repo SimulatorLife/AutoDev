@@ -127,6 +127,7 @@ export interface PeerDelegationControllerDeps {
   ) => Promise<SessionTurnResult>;
   readonly createInvalidRequestError: (message: string) => Error;
   readonly now?: () => Date;
+  readonly recordChanged?: (coordinatorSession: string) => void;
 }
 
 function isPeerRequestTerminal(status: XacpxPeerRequestStatus): boolean {
@@ -318,8 +319,54 @@ export class PeerDelegationController {
     }
   }
 
+  snapshot(coordinatorSession: string): XacpxPeerRequestRecord[] {
+    return this.records.values().filter((record) =>
+      sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)
+    ).toArray();
+  }
+
+  cancelPendingForCoordinator(coordinatorSession: string): void {
+    const now = this.now().toISOString();
+    for (const record of this.snapshot(coordinatorSession)) {
+      if (record.status === "needs_confirmation") {
+        this.upsert({ ...record, status: "cancelled", cancelledAt: now, updatedAt: now });
+      }
+    }
+  }
+
+  assertCanRestore(records: readonly XacpxPeerRequestRecord[]): void {
+    const ids = new Set<string>();
+    for (const record of records) {
+      if (ids.has(record.requestId) || this.records.has(record.requestId))
+        throw this.deps.createInvalidRequestError("Conflicting recovered peer request identity.");
+      ids.add(record.requestId);
+    }
+  }
+
+  forget(coordinatorSession: string): void {
+    for (const [requestId, record] of this.records) {
+      if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) continue;
+      this.records.delete(requestId);
+      this.targetSessions.delete(requestId);
+    }
+  }
+
+  restore(records: readonly XacpxPeerRequestRecord[]): void {
+    this.assertCanRestore(records);
+    for (const record of records) {
+      this.records.set(record.requestId, record);
+      if (record.targetTransportSession)
+        this.targetSessions.set(record.requestId, record.targetTransportSession);
+    }
+  }
+
+  coordinatorForRequest(requestId: string): string | undefined {
+    return this.records.get(requestId)?.coordinator;
+  }
+
   private upsert(record: XacpxPeerRequestRecord): XacpxPeerRequestRecord {
     this.records.set(record.requestId, record);
+    this.deps.recordChanged?.(record.coordinator);
     this.notifyWaiters(record.requestId);
     return record;
   }

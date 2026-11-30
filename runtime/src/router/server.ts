@@ -166,6 +166,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
   let sharedStateClient: SharedRouterStateClient | null = null;
   let isCleanedUp = false;
   let playtestingShutdown: Promise<void> | null = null;
+  let xacpxShutdown: Promise<void> | null = null;
   const modelDiscovery = IS_MAIN
     ? createProviderModelDiscoveryService({
         onSnapshotChanged: scheduleRouterStatePersist,
@@ -292,12 +293,29 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     return playtestingShutdown;
   };
 
+  const closeXacpxSafely = (): Promise<void> => {
+    if (!xacpxShutdown) {
+      const ipc = xacpxIpcServer;
+      xacpxIpcServer = null;
+      xacpxShutdown = (async () => {
+        try {
+          await ipc?.close();
+        } finally {
+          await SHARED_XACPX_SESSION_MANAGER.closeAllSessions();
+        }
+      })().catch(() => {
+        writeErrorLine("XACPX shutdown could not verify all executor cleanup.");
+      });
+    }
+    return xacpxShutdown;
+  };
+
   const sigtermHandler = (signal: string) => {
     void getDefaultRouterLifecycle()
       .beginShutdown(signal, server, persistRouterStateNow)
       .then(async () => {
         cleanup();
-        await closePlaytestingSafely();
+        await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
         process.exit(0);
       });
   };
@@ -310,12 +328,12 @@ export function startRouterServer(port = PORT, host = HOST): Server {
       return;
     }
     cleanup();
-    await closePlaytestingSafely();
+    await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
     handleFatalProcessError("uncaught_exception", error);
   };
   const onUnhandledRejection = async (reason: unknown) => {
     cleanup();
-    await closePlaytestingSafely();
+    await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
     handleFatalProcessError("unhandled_rejection", reason);
   };
   const cleanup = () => {
@@ -325,15 +343,11 @@ export function startRouterServer(port = PORT, host = HOST): Server {
       clearTimeout(backgroundWarmupTimer);
       backgroundWarmupTimer = null;
     }
-    if (xacpxIpcServer) {
-      void xacpxIpcServer.close().catch(() => undefined);
-      xacpxIpcServer = null;
-    }
+    void closeXacpxSafely();
     if (sharedStateClient) {
       sharedStateClient.close();
       sharedStateClient = null;
     }
-    void SHARED_XACPX_SESSION_MANAGER.closeAllSessions().catch(() => undefined);
     if (quotaPollInterval !== null) {
       clearInterval(quotaPollInterval);
       quotaPollInterval = null;
@@ -449,7 +463,8 @@ export function startRouterServer(port = PORT, host = HOST): Server {
               generationId: workerGenerationId,
               port: bound.port,
               ...(startedXacpxSocket !== null && {
-                xacpxSocket: startedXacpxSocket
+                xacpxSocket: startedXacpxSocket,
+                xacpxJournalVersion: 1
               })
             });
           }

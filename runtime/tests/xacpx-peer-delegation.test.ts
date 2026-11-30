@@ -32,6 +32,7 @@ import {
   orchestrationPeerRequestId
 } from "../src/shared/xacpx-coordinator-session.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { hasXacpxCoordinatorCheckpoint, openXacpxCoordinatorJournal } from "../src/xacpx/coordinator-journal.ts";
 import {
   startXacpxOrchestrationIpcServer,
   type XacpxPeerRequestRecord,
@@ -1036,6 +1037,89 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
   }
 });
 
+
+test("coordinator journal preserves completed work across IPC worker restart and quarantines uncertain execution", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-recovery-"));
+  const workspace = path.join(root, "workspace");
+  const foreign = path.join(root, "foreign");
+  const journal = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  mkdirSync(workspace);
+  mkdirSync(foreign);
+  const coordinatorSession = "recovery-fixture";
+  let prompts = 0;
+  const start = () => startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`),
+    repositoryRoot: REPO_ROOT,
+    coordinatorJournalDirectory: journal
+  });
+  let ipc = await start();
+  const register = () => rpcOk(socketPath, "coordinator.register_external", {
+    coordinatorSession, workspace
+  });
+  try {
+    await register();
+    assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace), false);
+    const first = await spawnWorker(socketPath, coordinatorSession, "explorer", workspace);
+    const peer = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
+      coordinatorSession, originatorAlias: coordinatorSession,
+      targetAlias: first.workerSession, task: "unapproved work", requestId: "pending-peer"
+    });
+    assert.equal(peer.status, "needs_confirmation");
+    await ipc.close();
+    assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace), true);
+    assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, foreign), false);
+    ipc = await start();
+    await register();
+    const restored = await rpcOk<{ status: string; resultText: string }>(
+      socketPath, "task.get", { coordinatorSession, taskId: first.taskId }
+    );
+    assert.equal(restored.status, "completed");
+    assert.equal(restored.resultText, "RESULT_1");
+    const restoredPeer = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.get", {
+      coordinatorSession, callerAlias: coordinatorSession, requestId: peer.requestId
+    });
+    assert.equal(restoredPeer.status, "cancelled");
+    assert.equal(prompts, 1, "restoration must not replay a task");
+    const second = await spawnWorker(socketPath, coordinatorSession, "explorer", workspace);
+    assert.notEqual(second.workerSession, first.workerSession);
+    assert.equal(prompts, 2);
+    const wrongWorkspace = await sendIpc(socketPath, "coordinator.register_external", {
+      coordinatorSession, workspace: foreign
+    });
+    assert.equal(wrongWorkspace.ok, false);
+    await ipc.close();
+
+    // Simulate a crash after durable admission, before terminal acknowledgement.
+    const checkpoint = openXacpxCoordinatorJournal(journal, coordinatorSession, workspace);
+    try {
+      assert.ok(checkpoint.previous);
+      const snapshot = checkpoint.previous;
+      assert.equal(snapshot.mayHaveExecuted, false);
+      const unfinished = snapshot.tasks.find((task) => task.taskId === second.taskId)!;
+      unfinished.status = "running";
+      checkpoint.save({ ...snapshot, mayHaveExecuted: true });
+    } finally {
+      checkpoint.close();
+    }
+    ipc = await start();
+    await register();
+    const uncertain = await rpcOk<{ status: string; summary: string }>(
+      socketPath, "task.get", { coordinatorSession, taskId: second.taskId }
+    );
+    assert.equal(uncertain.status, "failed");
+    assert.match(uncertain.summary, /uncertain/u);
+    const denied = await sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: workspace, task: "must not execute"
+    });
+    assert.equal(denied.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    assert.equal(prompts, 2);
+  } finally {
+    await ipc.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("sequential delegation reuses only an idle persistent worker in the same coordinator and cwd", async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-reuse-"));

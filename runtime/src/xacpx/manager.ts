@@ -42,15 +42,15 @@ import {
   buildAcpProviderLaunchSpec,
   resolveAcpProviderId
 } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
-import {
-  type AgentActivityTracker,
-  agentActivity
-} from "@simulatorlife/autodev-runtime/agents";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
 import {
   evaluateReadOnlyToolCall,
   isShellToolName
 } from "@simulatorlife/autodev-runtime/agents/read-only-policy";
+import {
+  type AgentActivityTracker,
+  agentActivity
+} from "@simulatorlife/autodev-runtime/agents";
 import { isDisabledNativeFileTool } from "@simulatorlife/autodev-runtime/hooks/file-surface";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
@@ -83,6 +83,7 @@ import {
   normalizeToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
+import { CommandProcessTree } from "../mcp/command-process-tree.ts";
 import {
   buildOpencliRoleTaskSpec,
   isOpencliProvider,
@@ -220,6 +221,7 @@ export interface PlanSessionRequest {
 
 export interface AcpTransportConnection {
   readonly target: Stream | AgentApp;
+  isAlive?: () => boolean;
   close?: () => void | Promise<void>;
 }
 
@@ -501,6 +503,7 @@ async function startedExecutor(
     {
       cwd: launch.cwd,
       env: launch.env,
+      detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"]
     }
   );
@@ -536,17 +539,74 @@ async function defaultAcpTransportFactory(
     Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
   );
-  return {
-    target: stream,
-    close: () => {
-      if (!child.stdin?.destroyed) {
-        child.stdin?.end();
-      }
-      if (child.exitCode === null && !child.killed) {
-        child.kill("SIGTERM");
-      }
-    }
+  child.stderr?.resume();
+  const tree = new CommandProcessTree(child.pid);
+  const exited = Promise.withResolvers<void>();
+  let rootExited = child.exitCode !== null || child.signalCode !== null;
+  let observedRoot = false;
+  let observationFailed = false;
+  let observing: Promise<void> | undefined;
+  let cleanup: Promise<void> | undefined;
+  const observe = () => {
+    if (observing || cleanup) return;
+    observing = tree
+      .observe()
+      .then((nodes) => {
+        if (nodes.some((node) => node.pid === child.pid)) observedRoot = true;
+      })
+      .catch(() => {
+        observationFailed = true;
+      })
+      .finally(() => {
+        observing = undefined;
+      });
   };
+  const observations = setInterval(observe, 500);
+  observations.unref();
+  const close = (): Promise<void> => {
+    cleanup ??= (async () => {
+      clearInterval(observations);
+      await observing;
+      if (!child.stdin?.destroyed) child.stdin?.end();
+      try {
+        await tree.terminate();
+      } catch {
+        observationFailed = true;
+        if (!rootExited) child.kill("SIGKILL");
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          exited.promise,
+          new Promise<void>((_resolve, reject) => {
+            timer = setTimeout(() => {
+              if (!rootExited) child.kill("SIGKILL");
+              reject(new Error("ACP executor did not exit during cleanup."));
+            }, 5000);
+          })
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+      if (!observedRoot || observationFailed)
+        throw new Error(
+          "ACP executor descendant cleanup could not be verified."
+        );
+    })();
+    return cleanup;
+  };
+  const onExit = () => {
+    rootExited = true;
+    tree.markRootExited();
+    exited.resolve();
+    void close().catch(() => undefined);
+  };
+  child.once("exit", onExit);
+  if (rootExited) onExit();
+  else observe();
+  return { target: stream, close, isAlive: () => !rootExited && !cleanup };
 }
 
 /**
@@ -642,18 +702,30 @@ async function connectLiveAcpSession(
     };
   } catch (error) {
     connection.close(error);
-    await transport.close?.();
+    try {
+      await transport.close?.();
+    } catch (cleanupError) {
+      throw new AcpSessionCleanupFailure(cleanupError);
+    }
     throw error;
   }
 }
 
 async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await live.connection.agent.request(AGENT_METHODS.session_close, {
-      sessionId: live.acpSessionId
-    });
+    await Promise.race([
+      live.connection.agent.request(AGENT_METHODS.session_close, {
+        sessionId: live.acpSessionId
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 2000);
+      })
+    ]);
   } catch {
     // Agent may already have closed the session or not implement session/close.
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   live.activeSession.dispose();
   live.connection.close();
@@ -680,6 +752,8 @@ export class XacpxSessionManager {
   private readonly acpTransportFactory: AcpTransportFactory;
   private readonly opencliRunner: OpencliRunner;
   private readonly pinLedger: AcpPinLedgerPublisher | null;
+  private readonly closingSessions = new Map<string, Promise<boolean>>();
+  private readonly uncertainCoordinatorCleanup = new Set<string>();
   /**
   The client surface each session was started from, kept for the life of the
   session so a delegated child inherits the surface of the session that
@@ -767,7 +841,9 @@ export class XacpxSessionManager {
     for (const provider of blockers.servable) {
       if (!reasons.has(provider)) reasons.set(provider, genericReason);
     }
-    const tierProviders = this.policy.effectiveProviderGroups(tier, scope).flat();
+    const tierProviders = this.policy
+      .effectiveProviderGroups(tier, scope)
+      .flat();
     for (const provider of tierProviders) {
       const known = reasons.get(provider);
       if (known !== undefined && known !== genericReason) continue;
@@ -803,7 +879,14 @@ export class XacpxSessionManager {
   canReuseIdleSession(sessionId: string): boolean {
     const pinned = this.pins.get(sessionId);
     const opencli = this.opencliSessions.get(sessionId);
-    if (!pinned || this.startsExecutor(sessionId) || opencli?.active || opencli?.uncertain)
+    if (
+      !pinned ||
+      this.closingSessions.has(sessionId) ||
+      this.startsExecutor(sessionId) ||
+      opencli?.active ||
+      opencli?.uncertain ||
+      this.liveSessions.get(sessionId)?.transport.isAlive?.() === false
+    )
       return false;
     try {
       this.selectCandidateForSession(sessionId, pinned.role);
@@ -879,6 +962,8 @@ export class XacpxSessionManager {
     request: PlanSessionRequest,
     environment: NodeJS.ProcessEnv = process.env
   ): SessionDispatchPlan {
+    if (this.closingSessions.has(request.sessionId))
+      throw new Error("XACPX session is closing.");
     const role = request.parentSessionId
       ? validateDelegatedRole(request.role)
       : request.role.trim().toLowerCase();
@@ -1315,6 +1400,10 @@ export class XacpxSessionManager {
         acpSessionId: handle.acpSessionId
       };
     } catch (error) {
+      if (error instanceof AcpSessionCleanupFailure || opencli?.uncertain) {
+        if (plan.session.parentSessionId)
+          this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
+      }
       const detail = error instanceof Error ? error.message : String(error);
       const cancelled = signal?.aborted === true || isOpencliCancelled;
       const limit = error instanceof AcpTurnFailure ? error.limit : null;
@@ -1399,19 +1488,43 @@ export class XacpxSessionManager {
   /**
   Close live transport, settle any cancelled OpenCLI turn, and clear session pin state.
   */
-  async closeSession(sessionId: string): Promise<boolean> {
-    const activeOpencli = this.opencliSessions.get(sessionId)?.active;
-    if (activeOpencli) {
-      activeOpencli.controller.abort();
-      await activeOpencli.settled;
+  closeSession(sessionId: string): Promise<boolean> {
+    const existing = this.closingSessions.get(sessionId);
+    if (existing) return existing;
+    const operation = this.closeSessionOnce(sessionId).finally(() => {
+      this.closingSessions.delete(sessionId);
+    });
+    this.closingSessions.set(sessionId, operation);
+    return operation;
+  }
+
+  private async closeSessionOnce(sessionId: string): Promise<boolean> {
+    const parent = this.pins.get(sessionId)?.parentSessionId;
+    const opencli = this.opencliSessions.get(sessionId);
+    try {
+      if (opencli?.active) {
+        opencli.active.controller.abort();
+        await opencli.active.settled;
+      }
+      if (opencli?.uncertain) {
+        if (parent) this.uncertainCoordinatorCleanup.add(parent);
+      }
+      const live = this.liveSessions.get(sessionId);
+      if (live) {
+        await closeLiveAcpSession(live);
+        this.liveSessions.delete(sessionId);
+      }
+      const hadPin = this.clearPinnedSession(sessionId);
+      this.finishSessionActivity(sessionId);
+      return live !== undefined || hadPin;
+    } catch (error) {
+      if (parent) this.uncertainCoordinatorCleanup.add(parent);
+      throw error;
     }
-    const live = this.liveSessions.get(sessionId);
-    this.liveSessions.delete(sessionId);
-    const hadPin = this.clearPinnedSession(sessionId);
-    this.finishSessionActivity(sessionId);
-    if (!live) return hadPin;
-    await closeLiveAcpSession(live);
-    return true;
+  }
+
+  hasUncertainCoordinatorCleanup(coordinatorSession: string): boolean {
+    return this.uncertainCoordinatorCleanup.has(coordinatorSession);
   }
 
   async closeAllSessions(): Promise<void> {

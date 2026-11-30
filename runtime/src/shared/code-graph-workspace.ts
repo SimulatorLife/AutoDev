@@ -59,12 +59,7 @@ export function scopedCodeGraphArguments(
   }
 }
 
-/** Refuse graph access if the backend ignored the workspace namespace. */
-export function verifyCodeGraphWorkspaceListing(
-  workspace: string,
-  result: unknown
-): boolean {
-  const invalid = () => new Error("CodeGraphContext workspace listing could not be verified.");
+function graphResult(result: unknown, invalid: () => Error): Record<string, unknown> {
   if (!isRecord(result) || result.isError === true) throw invalid();
   let listing: unknown = result.structuredContent;
   if (listing === undefined) {
@@ -79,8 +74,18 @@ export function verifyCodeGraphWorkspaceListing(
       throw invalid();
     }
   }
-  if (!isRecord(listing) || listing.success !== true || !Array.isArray(listing.repositories))
-    throw invalid();
+  if (!isRecord(listing) || listing.success !== true) throw invalid();
+  return listing;
+}
+
+/** Refuse graph access if the backend ignored the workspace namespace. */
+export function verifyCodeGraphWorkspaceListing(
+  workspace: string,
+  result: unknown
+): boolean {
+  const invalid = () => new Error("CodeGraphContext workspace listing could not be verified.");
+  const listing = graphResult(result, invalid);
+  if (!Array.isArray(listing.repositories)) throw invalid();
   const root = physicalPath(workspace);
   for (const entry of listing.repositories) {
     if (!isRecord(entry) || typeof entry.path !== "string" ||
@@ -88,4 +93,22 @@ export function verifyCodeGraphWorkspaceListing(
       throw invalid();
   }
   return listing.repositories.length > 0;
+}
+
+/** A registered repository with no files is not an operational index. */
+export function verifyCodeGraphWorkspaceStats(
+  workspace: string,
+  result: unknown
+): void {
+  const invalid = () => new Error("CodeGraphContext workspace statistics could not be verified.");
+  const payload = graphResult(result, invalid);
+  if (typeof payload.repository !== "string" || !path.isAbsolute(payload.repository) ||
+      physicalPath(payload.repository) !== physicalPath(workspace) ||
+      !isRecord(payload.stats))
+    throw invalid();
+  const files = payload.stats.files;
+  if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0)
+    throw invalid();
+  if (files === 0)
+    throw new Error("CodeGraphContext workspace graph has no indexed files; indexing is incomplete or unhealthy.");
 }

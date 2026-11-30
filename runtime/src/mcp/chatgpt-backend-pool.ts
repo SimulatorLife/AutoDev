@@ -72,7 +72,8 @@ import {
 } from "../shared/runtime-secrets.ts";
 import {
   scopedCodeGraphArguments,
-  verifyCodeGraphWorkspaceListing
+  verifyCodeGraphWorkspaceListing,
+  verifyCodeGraphWorkspaceStats
 } from "../shared/code-graph-workspace.ts";
 import {
   MCP_SERVER_CODEGRAPHCONTEXT,
@@ -285,6 +286,8 @@ export interface ChatgptBackendPoolOptions {
   readonly commandsScheduler?: CommandScheduler;
   /** Schedule graph refresh only for an authorized workspace tool call. */
   readonly ensureCodeGraphWorkspace?: (workspace: string) => void;
+  /** A production graph query holds this lease until all backend reads settle. */
+  readonly acquireCodeGraphReadLease?: (workspace: string) => { release(): void };
   /** Private discovery-only IPC; never used for a client tool or task call. */
   readonly xacpxCatalogueSocket?: string;
   /**
@@ -616,6 +619,7 @@ class PooledBackendController {
   private readonly shareDiscovery: boolean;
   private readonly observations: GatewayCallObservations | null;
   private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
+  private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
 
   private live: LiveBackend | null = null;
   private starting: Promise<LiveBackend> | null = null;
@@ -659,6 +663,7 @@ class PooledBackendController {
       discovery?.shareDiscovery === true && this.discoveryKey !== null;
     this.observations = options.observations ?? null;
     this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
+    this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
   }
 
   /**
@@ -1875,52 +1880,67 @@ class PooledBackendController {
         }> => {
           if (graphWorkspace !== undefined)
             this.ensureCodeGraphWorkspace?.(graphWorkspace);
-          const backend = await this.ensureStarted();
-          if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
-            const listing = await this.sendRawRequest(
+          const graphLease = graphWorkspace === undefined
+            ? undefined
+            : this.acquireCodeGraphReadLease?.(graphWorkspace);
+          try {
+            const backend = await this.ensureStarted();
+            if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
+              const preflight = (name: string) => this.sendRawRequest(
+                backend,
+                "tools/call",
+                { name, arguments: scopedCodeGraphArguments(graphWorkspace, name, {}) },
+                id,
+                sessionId,
+                this.toolCallTimeoutMs,
+                owner,
+                signal
+              );
+              const listing = await preflight("list_indexed_repositories");
+              if (listing.error || !verifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
+                throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+              if (toolName !== "get_repository_stats") {
+                const stats = await preflight("get_repository_stats");
+                verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
+              }
+            }
+            const response = await this.sendRawRequest(
               backend,
               "tools/call",
-              {
-                name: "list_indexed_repositories",
-                arguments: scopedCodeGraphArguments(graphWorkspace, "list_indexed_repositories", {})
-              },
+              forwardedParameters,
               id,
               sessionId,
-              this.toolCallTimeoutMs,
+              parameters?.task !== undefined
+                ? this.toolCallTimeoutMs
+                : commandRequestTimeout(
+                    this.toolCallTimeoutMs,
+                    backend.commandTimeoutMs?.(toolName)
+                  ),
               owner,
-              signal
+              signal,
+              undefined,
+              invocation
             );
-            if (listing.error || !verifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
-              throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+            if (graphWorkspace !== undefined) {
+              if (toolName === "list_indexed_repositories") {
+                const listed = verifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
+                if (graphLease && !listed)
+                  throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
+              } else if (toolName === "get_repository_stats") {
+                verifyCodeGraphWorkspaceStats(graphWorkspace, response.result);
+              }
+            }
+            const resultObject = isRecord(response.result)
+              ? response.result
+              : null;
+            const outcome: ToolCallOutcome =
+              response.error || resultObject?.isError === true
+                ? { status: "error", errorType: "tool_error" }
+                : { status: "ok" };
+            return { response, outcome };
+          } finally {
+            graphLease?.release();
           }
-          const response = await this.sendRawRequest(
-            backend,
-            "tools/call",
-            forwardedParameters,
-            id,
-            sessionId,
-            parameters?.task !== undefined
-              ? this.toolCallTimeoutMs
-              : commandRequestTimeout(
-                  this.toolCallTimeoutMs,
-                  backend.commandTimeoutMs?.(toolName)
-                ),
-            owner,
-            signal,
-            undefined,
-            invocation
-          );
-          if (graphWorkspace !== undefined && toolName === "list_indexed_repositories") {
-            verifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
-          }
-          const resultObject = isRecord(response.result)
-            ? response.result
-            : null;
-          const outcome: ToolCallOutcome =
-            response.error || resultObject?.isError === true
-              ? { status: "error", errorType: "tool_error" }
-              : { status: "ok" };
-          return { response, outcome };
         };
 
         let callResult: JsonRecord | undefined;

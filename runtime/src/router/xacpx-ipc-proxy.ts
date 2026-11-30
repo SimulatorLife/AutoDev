@@ -10,6 +10,7 @@ import { isRecord } from "@simulatorlife/autodev-core";
 
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import {
+  isReadOnlyXacpxRpc,
   orchestrationCoordinatorSession,
   orchestrationPeerRequestId,
   stableXacpxCoordinatorSession
@@ -26,7 +27,8 @@ const MAX_TRACKED_PEER_REQUESTS = 4096;
 
 type AdmitXacpxRequest = (
   coordinatorSession: string | null,
-  isClosingSession: boolean
+  isClosingSession: boolean,
+  request: { readonly registrationWorkspace?: string; readonly readOnly: boolean }
 ) => GenerationRequestAdmission | SessionAffinityFailure | null;
 
 interface RpcEnvelope {
@@ -181,7 +183,15 @@ export class XacpxOrchestrationSocketRouter {
       parsed.method === "peer.approve" ||
       parsed.method === "peer.get" ||
       parsed.method === "peer.list";
-    const admission = this.admitRequest(coordinatorSession, isCloseMethod);
+    const registrationWorkspace =
+      parsed.method === "coordinator.register_external" &&
+      typeof parsed.params?.workspace === "string"
+        ? parsed.params.workspace
+        : undefined;
+    const admission = this.admitRequest(coordinatorSession, isCloseMethod, {
+      ...(registrationWorkspace !== undefined && { registrationWorkspace }),
+      readOnly: isReadOnlyXacpxRpc(parsed.method)
+    });
     if (admission === SESSION_GENERATION_LOST) {
       writeRpcError(
         clientSocket,

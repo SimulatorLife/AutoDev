@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import {
   createServer,
   type IncomingHttpHeaders,
@@ -8,13 +9,16 @@ import {
   type Server,
   type ServerResponse
 } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
   type RouterGenerationEndpoint,
   RouterIngress,
-  type RouterIngressEvent
+  type RouterIngressEvent,
+  SESSION_GENERATION_LOST
 } from "../src/router/ingress.ts";
 
 async function worker(
@@ -108,6 +112,68 @@ async function close(server: Server): Promise<void> {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
+
+test("only proven empty XACPX coordinators re-register after generation or ingress loss", async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-idle-xacpx-")));
+  const workspace = path.join(root, "workspace");
+  const foreign = path.join(root, "foreign");
+  const history = path.join(root, "history");
+  mkdirSync(workspace);
+  mkdirSync(foreign);
+  const previous = await worker("previous");
+  const successor = await worker("successor");
+  const ingress = new RouterIngress();
+  ingress.openSessionHistory(history);
+  t.after(async () => {
+    await Promise.all([close(previous.server), close(successor.server)]);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const register = (owner: RouterIngress, session: string, cwd = workspace) =>
+    owner.admitXacpxRequest(session, false, { registrationWorkspace: cwd, readOnly: false });
+  const admitted = (result: ReturnType<RouterIngress["admitXacpxRequest"]>, id: string) => {
+    assert.ok(result && typeof result !== "symbol");
+    assert.equal(result.generationId, id);
+    result.finish();
+  };
+  try {
+    await ingress.activateGeneration(previous.endpoint);
+    admitted(register(ingress, "idle"), "previous");
+    admitted(ingress.admitXacpxRequest("idle", false, { readOnly: true }), "previous");
+    admitted(register(ingress, "dirty"), "previous");
+    admitted(ingress.admitXacpxRequest("dirty", false, { readOnly: false }), "previous");
+    // A subsequent registration must not erase evidence of possible work.
+    admitted(register(ingress, "dirty"), "previous");
+    admitted(ingress.admitXacpxRequest("legacy", false), "previous");
+    ingress.failGeneration("previous");
+    await ingress.activateGeneration(successor.endpoint);
+    assert.equal(register(ingress, "idle", foreign), SESSION_GENERATION_LOST);
+    assert.equal(ingress.admitXacpxRequest("idle", false, { readOnly: true }), SESSION_GENERATION_LOST);
+    assert.equal(register(ingress, "dirty"), SESSION_GENERATION_LOST);
+    assert.equal(ingress.admitXacpxRequest("dirty", false, {
+      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, journalExists: true
+    }), SESSION_GENERATION_LOST, "a legacy successor cannot restore a journal");
+    assert.equal(register(ingress, "legacy"), SESSION_GENERATION_LOST);
+    admitted(register(ingress, "idle"), "successor");
+  } finally {
+    ingress.closeSessionHistory();
+  }
+  const restarted = new RouterIngress();
+  restarted.openSessionHistory(history);
+  try {
+    await restarted.activateGeneration({ ...successor.endpoint, xacpxJournalVersion: 1 });
+    admitted(register(restarted, "idle"), "successor");
+    assert.equal(register(restarted, "dirty"), SESSION_GENERATION_LOST);
+    admitted(restarted.admitXacpxRequest("dirty", false, {
+      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, journalExists: true
+    }), "successor");
+    admitted(restarted.admitXacpxRequest("idle", false, { readOnly: false }), "successor");
+    restarted.failGeneration("successor");
+    await restarted.activateGeneration(previous.endpoint);
+    assert.equal(register(restarted, "idle"), SESSION_GENERATION_LOST);
+  } finally {
+    restarted.closeSessionHistory();
+  }
+});
 
 test("failed successor never replaces the active generation", async () => {
   const ingress = new RouterIngress();

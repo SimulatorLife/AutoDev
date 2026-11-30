@@ -122,7 +122,7 @@ import {
   approvedCommandCataloguePath,
   installedCommandCatalogueDigest
 } from "./command-catalogue-approval.ts";
-import { createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
+import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import {
   launchAgentMatches,
@@ -1870,6 +1870,7 @@ export async function runMcpGatewayDaemon(
           gatewayEnv: gatewayEnvironment,
           commandsScheduler,
           ensureCodeGraphWorkspace: createAdmittedCodeGraphEnsurer(gatewayEnvironment),
+          acquireCodeGraphReadLease: (workspace) => acquireCodeGraphReadLease(workspace, gatewayEnvironment),
           ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
           secretEnv: environment,
           observations: ledger.observations,
