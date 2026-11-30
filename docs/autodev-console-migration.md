@@ -325,10 +325,17 @@ installation qualification and a failed candidate preserving an existing
 healthy generation. All changed TypeScript files report zero error
 diagnostics; full tests/typecheck and the actual installed delegation path
 remain blocked. The running ingress's private socket and logs were not
-observable, so its exact failure cause is not established. A worker-only
-reconciliation does not replace an older ingress binary; if that is the
-failure, arrange an operator-controlled ingress restart after drain. No
-guard release or permission change was performed.
+observable, so its exact failure cause is not established. The subsequent install still failed with `router-ipc-unavailable`.
+Normal installation now assesses the stable ingress contract version and
+required public socket before accepting or activating a worker; it
+automatically replaces an older/incompatible owned ingress once, then
+requalifies it. Worker-only changes leave a compatible ingress running;
+failed candidate activation does not request ingress replacement. A newer
+contract is never implicitly downgraded. This replaces the temporary
+manual restart option. Maintenance may interrupt existing sessions and
+is explicitly reported. Tests cover the decision and bounded replacement;
+installed acceptance remains open. No guard release or permission change
+was performed.
 
 
 **Observed from ChatGPT (2026-11-27):** XACPX batch creation and terminal watches worked, but the explorer and validator tasks failed before starting with Antigravity's `--app-data-dir` absolute-path rejection. The generated XACPX catalogue advertised provider names `claude` and `codex` even though they are not delegated roles. `task_get` and `task_list` returned `Unknown tool` through the connected app; both names exist in the installed checkout dependency's XACPX 0.24.10 MCP registry and in Runtime IPC handling. The failing live boundary has not been localized, so do not introduce duplicate task tools or relax grants. Commands Git reads worked, but repeated `typecheck`, `test` and `lint` calls were terminated by SIGKILL (429/362/292 ms on the follow-up run). The root test also reported `no other instruction copies exist` before termination. The precise macOS process/confinement cause is not established; investigate the installed broker, executable and descendant profiles and OS denial logs without weakening confinement.

@@ -379,7 +379,7 @@ export async function requireGatewayXacpxReady(
   if (reports.length === 0 || reports.some((report) => report.status !== "ok")) {
     const failures = reports.map((report) => `${report.role}: ${report.status}`).join(", ");
     const maintenance = reports.some((report) => report.status === "router-ipc-unavailable")
-      ? " If the running ingress is stale, end active Router sessions and rerun pnpm run install:autodev --restart-router-ingress to authorize an ingress maintenance restart."
+      ? " Normal installation checks the ingress contract and performs required maintenance automatically. If IPC remains unavailable, inspect the managed Router startup logs rather than repeating restarts."
       : "";
     throw new Error(
       `Live XACPX admission failed (${failures || "no role reports"}). Run pnpm autodev -- router status and pnpm autodev -- gateway check-xacpx. Discovery alone does not qualify delegation.${maintenance}`

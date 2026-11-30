@@ -8,11 +8,13 @@ import {
   LABEL_OPENCLI_PROXY,
   MANAGED_SERVICE_LABELS,
   type ManagedServiceLabel,
+  assessRouterIngress,
   restartServices,
-  serviceRestartCommandOptions,
   type ServiceRestartDeps,
   type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
+
+import { ROUTER_INGRESS_CONTRACT_VERSION } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 const PORTS: Record<ManagedServiceLabel, number> = {
   [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -1150,14 +1152,58 @@ test("zero-downtime Router generation activation skips launchd restart when ingr
   );
 });
 
-test("explicit ingress maintenance replaces the managed Router before activating the publication", async () => {
+test("ingress contract checks distinguish stale ingress, socket failure and worker-only updates", async () => {
+  const socket = "/private/fixture/xacpx.sock";
+  const status = {
+    ready: true,
+    activeGenerationId: "previous-worker",
+    activeReleaseName: ".src-previous",
+    rollbackGenerationId: null,
+    generations: [],
+    ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
+    xacpxSocketPath: socket
+  };
+  let probes = 0;
+  const listening = async (endpoint: string) => {
+    probes++;
+    assert.equal(endpoint, socket);
+    return true;
+  };
+  assert.equal(await assessRouterIngress(status, socket, listening), "compatible");
+  assert.equal(await assessRouterIngress(
+    { ...status, activeReleaseName: ".src-new-worker" }, socket, listening
+  ), "compatible");
+  assert.equal(await assessRouterIngress(
+    { ...status, ingressContractVersion: 0 }, socket, listening
+  ), "older-contract");
+  const { ingressContractVersion: _version, ...oldStatus } = status;
+  assert.equal(await assessRouterIngress(oldStatus, socket, listening), "older-contract");
+  assert.equal(await assessRouterIngress(
+    { ...status, ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION + 1 },
+    socket, listening
+  ), "newer-contract");
+  assert.equal(await assessRouterIngress(
+    { ...status, xacpxSocketPath: null }, socket, listening
+  ), "socket-mismatch");
+  assert.equal(await assessRouterIngress(
+    { ...status, xacpxSocketPath: "/tmp/wrong.sock" }, socket, listening
+  ), "socket-mismatch");
+  assert.equal(probes, 2);
+  assert.equal(await assessRouterIngress(status, socket, async () => false), "socket-unavailable");
+});
+
+test("required ingress maintenance automatically replaces the managed Router once", async () => {
   const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
   let activations = 0;
   const [status, stderr] = await captureStderr(() =>
-    restartServices(options({ restartRouterIngress: true }), {
+    restartServices(options(), {
       ...fake,
       tryActivateRouterGeneration: async () => {
         activations++;
+        if (activations === 1) {
+          assert.ok(!fake.calls.includes(`bootout:${LABEL_MODEL_ROUTER}`));
+          return "restart-required";
+        }
         assert.ok(fake.calls.includes(`bootout:${LABEL_MODEL_ROUTER}`));
         assert.ok(fake.state.loaded.has(LABEL_MODEL_ROUTER));
         return "activated";
@@ -1165,21 +1211,29 @@ test("explicit ingress maintenance replaces the managed Router before activating
     })
   );
   assert.equal(status, 0, stderr);
-  assert.equal(activations, 1);
+  assert.equal(activations, 2);
   assert.equal(fake.calls.filter((call) =>
     call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
   ).length, 1);
-  assert.match(stderr, /Operator-requested Router ingress restart/u);
+  assert.match(stderr, /Automatically replacing the managed Router ingress/u);
 });
 
-test("service restart maintenance requires an explicit command-line argument", () => {
-  const environment = { HOME: "/home", CODEX_HOME: "/home/.codex" };
-  assert.equal(serviceRestartCommandOptions([], environment).restartRouterIngress, false);
-  assert.equal(
-    serviceRestartCommandOptions(["--restart-router-ingress"], environment).restartRouterIngress,
-    true
+test("an incompatible replacement fails without another restart", async () => {
+  const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+  let activations = 0;
+  const [status, stderr] = await captureStderr(() =>
+    restartServices(options(), {
+      ...fake,
+      tryActivateRouterGeneration: async () => {
+        activations++;
+        return "restart-required";
+      }
+    })
   );
-  assert.throws(() => serviceRestartCommandOptions(["--unknown"], environment), /Unsupported/u);
+  assert.equal(status, 1);
+  assert.equal(activations, 2);
+  assert.equal(fake.calls.filter((call) => call === `bootout:${LABEL_MODEL_ROUTER}`).length, 1);
+  assert.match(stderr, /refusing another restart/u);
 });
 
 test("failed zero-downtime Router generation activation preserves running job instead of falling back to ensure", async () => {

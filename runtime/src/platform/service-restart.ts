@@ -17,7 +17,9 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
   activateIngressGeneration,
   generationIdForRelease,
-  queryIngressStatus
+  type IngressStatusResponse,
+  queryIngressStatus,
+  ROUTER_INGRESS_CONTRACT_VERSION
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
@@ -27,6 +29,8 @@ import {
   type RuntimeWorkerRelease,
   verifyRuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
+import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
 import {
   LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL,
@@ -97,8 +101,6 @@ export interface ServiceRestartOptions {
   readonly consolePort: number;
   readonly readyAttempts: number;
   readonly readyDelayMs: number;
-  /** Explicit operator-authorized maintenance, never an implicit worker update. */
-  readonly restartRouterIngress?: boolean;
 }
 
 export interface ServiceRestartDeps {
@@ -146,12 +148,13 @@ export interface ServiceRestartDeps {
   readonly ensureUsageStack: () => Promise<boolean>;
   /**
   Attempt zero-downtime generation activation against an already-running Router ingress.
-  Returns `"activated"` (generation cut over or already active), `"unavailable"` (no healthy ingress),
-  or `"failed"` (ingress was reachable but successor activation failed).
+  Returns `"activated"` (generation cut over or already active), `"unavailable"`
+  (control endpoint unavailable), `"restart-required"` (verified publication
+  needs ingress repair), or `"failed"` (unsafe or failed activation).
   */
   readonly tryActivateRouterGeneration?: (
     options: ServiceRestartOptions
-  ) => Promise<"activated" | "unavailable" | "failed">;
+  ) => Promise<"activated" | "unavailable" | "restart-required" | "failed">;
 }
 
 /**
@@ -452,6 +455,22 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
         );
         return "failed";
       }
+      // Check the stable ingress independently from its active worker.
+      // An HTTP-ready old ingress must not suppress required IPC repair.
+      const expectedSocket = resolveXacpxOrchestrationSocketPath(
+        restartOptions.codexHome, {}
+      );
+      const maintenance = await assessRouterIngress(
+        status, expectedSocket, isUnixSocketListening
+      );
+      if (maintenance !== "compatible") {
+        writeErrorLine(
+          maintenance === "newer-contract"
+            ? "Running Router ingress uses a newer contract; refusing an implicit downgrade."
+            : `Router ingress maintenance required: ${maintenance}.`
+        );
+        return maintenance === "newer-contract" ? "failed" : "restart-required";
+      }
       if (status.ready && status.activeReleaseName === release.name) {
         writeErrorLine(
           `Router generation ${status.activeGenerationId} already active on zero-downtime ingress.`
@@ -499,6 +518,25 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       return "failed";
     }
   };
+}
+
+/**
+Only the installer of a verified publication may request stable ingress
+maintenance. Worker release differences alone are not a restart criterion.
+*/
+export async function assessRouterIngress(
+  status: IngressStatusResponse,
+  expectedSocket: string,
+  listening: (socket: string, timeoutMs: number) => Promise<boolean>
+): Promise<"compatible" | "older-contract" | "newer-contract" | "socket-mismatch" | "socket-unavailable"> {
+  const version = status.ingressContractVersion;
+  if (typeof version === "number" && version > ROUTER_INGRESS_CONTRACT_VERSION)
+    return "newer-contract";
+  if (version !== ROUTER_INGRESS_CONTRACT_VERSION) return "older-contract";
+  if (status.xacpxSocketPath !== expectedSocket) return "socket-mismatch";
+  return await listening(expectedSocket, 1000)
+    ? "compatible"
+    : "socket-unavailable";
 }
 
 function plistPath(
@@ -964,6 +1002,10 @@ async function reconcileBootstrappedRouter(
     // eslint-disable-next-line no-await-in-loop -- only one cutover request may be in flight.
     const result = await activate(options);
     if (result === "activated") return "ok";
+    if (result === "restart-required") {
+      writeErrorLine("Router ingress remains incompatible or its required IPC listener is unavailable after bootstrap; refusing another restart.");
+      return ACTIVATION_FAILED;
+    }
     if (result === "failed") return ACTIVATION_FAILED;
     if (attempt + 1 < attempts) {
       // eslint-disable-next-line no-await-in-loop -- wait between control-socket probes.
@@ -990,7 +1032,6 @@ async function reloadOneLabel(
   if (!dependencies.fileExists(plist)) return "no-plist";
   if (
     label === LABEL_MODEL_ROUTER &&
-    !options.restartRouterIngress &&
     dependencies.launchd.isLoaded(label) &&
     dependencies.tryActivateRouterGeneration
   ) {
@@ -998,9 +1039,11 @@ async function reloadOneLabel(
       await dependencies.tryActivateRouterGeneration(options);
     if (activationOutcome === "activated") return "ok";
     if (activationOutcome === "failed") return ACTIVATION_FAILED;
+    if (activationOutcome === "restart-required")
+      writeErrorLine(
+        "Automatically replacing the managed Router ingress to repair its required contract. Existing sessions may lose their worker affinity."
+      );
   }
-  if (label === LABEL_MODEL_ROUTER && options.restartRouterIngress)
-    writeErrorLine("Operator-requested Router ingress restart; existing sessions may lose their worker affinity.");
   try {
     dependencies.launchd.bootout(label);
   } catch (error) {
@@ -1226,25 +1269,8 @@ export async function restartServices(
   return verifySupervisedServices(dependencies, options, logOffsets);
 }
 
-/** Only the explicit command-line maintenance option permits an ingress reload. */
-export function serviceRestartCommandOptions(
-  arguments_: readonly string[],
-  environment: NodeJS.ProcessEnv = process.env
-): ServiceRestartOptions {
-  if (
-    arguments_.length > 1 ||
-    (arguments_.length === 1 && arguments_[0] !== "--restart-router-ingress")
-  )
-    throw new Error("Unsupported service-restart argument.");
-  return {
-    ...resolveServiceRestartOptions(environment),
-    restartRouterIngress: arguments_.length === 1
-  };
-}
-
 if (isEntryPoint(import.meta.url)) {
-  Promise.resolve()
-    .then(() => restartServices(serviceRestartCommandOptions(process.argv.slice(2))))
+  restartServices()
     .then((status) => {
       process.exitCode = status;
       return status;

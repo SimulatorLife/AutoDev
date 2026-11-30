@@ -93,14 +93,10 @@ test("scripts/install.sh loads the real CLI with native Node type stripping", ()
   );
 });
 
-test("ingress restart cannot be combined with materialize-only or tunnel disable", async () => {
+test("manual ingress restart option is no longer needed", async () => {
   await assert.rejects(
-    () => runInstallCommand(["--restart-router-ingress", "--materialize-only"]),
-    /Router ingress restart requires a normal install/u
-  );
-  await assert.rejects(
-    () => runInstallCommand(["--restart-router-ingress", "--disable-chatgpt-tunnel"]),
-    /Router ingress restart requires a normal install/u
+    () => runInstallCommand(["--restart-router-ingress"]),
+    /unsupported install option/u
   );
 });
 

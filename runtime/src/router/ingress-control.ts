@@ -15,6 +15,7 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
 import { writeErrorLine } from "../shared/output.ts";
+import { ROUTER_INGRESS_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import {
   controlTokenFileForSocket,
@@ -556,10 +557,16 @@ export class RouterIngressSupervisor {
   getStatus(): ReturnType<RouterIngress["getStatus"]> & {
     activeReleaseName: string | null;
     rollbackGenerationId: string | null;
+    ingressContractVersion: number;
+    ingressReleaseName: string | null;
+    xacpxSocketPath: string | null;
   } {
     const status = this.ingress.getStatus();
     return {
       ...status,
+      ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
+      ingressReleaseName: this.ingressReleaseName,
+      xacpxSocketPath: this.xacpxSocketRouter?.socketPath ?? null,
       activeReleaseName: status.activeGenerationId
         ? this.releases.get(status.activeGenerationId)?.name ?? null
         : null,
