@@ -45,6 +45,7 @@ export interface InstallCommandOptions {
 interface InstallFlags {
   materializeOnly: boolean;
   rotateIngressSecret: boolean;
+  restartRouterIngress: boolean;
   chatgptTunnel: ChatgptTunnelMode;
   /**
   The command catalogue digest the operator approved on this command line.
@@ -56,6 +57,7 @@ function parseFlags(arguments_: readonly string[]): InstallFlags {
   const flags: InstallFlags = {
     materializeOnly: false,
     rotateIngressSecret: false,
+    restartRouterIngress: false,
     chatgptTunnel: "reconcile"
   };
   for (const argument of arguments_) {
@@ -66,6 +68,8 @@ function parseFlags(arguments_: readonly string[]): InstallFlags {
     else if (argument === "--materialize-only") flags.materializeOnly = true;
     else if (argument === "--rotate-ingress-secret")
       flags.rotateIngressSecret = true;
+    else if (argument === "--restart-router-ingress")
+      flags.restartRouterIngress = true;
     else if (
       argument === "--enable-chatgpt-tunnel" ||
       argument === "--disable-chatgpt-tunnel"
@@ -88,6 +92,11 @@ function parseFlags(arguments_: readonly string[]): InstallFlags {
   }
   if (flags.materializeOnly && flags.chatgptTunnel !== "reconcile")
     throw new ConfigError("ChatGPT tunnel setup requires a normal install");
+  if (
+    flags.restartRouterIngress &&
+    (flags.materializeOnly || flags.chatgptTunnel === "disable")
+  )
+    throw new ConfigError("Router ingress restart requires a normal install");
   if (flags.rotateIngressSecret && flags.chatgptTunnel === "disable")
     throw new ConfigError(
       "Router ingress secret rotation cannot be combined with ChatGPT tunnel disable"
@@ -213,7 +222,7 @@ export async function runInstallCommand(
       // before treating the installation as operational.
       runNodeModule(
         resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"),
-        [],
+        flags.restartRouterIngress ? ["--restart-router-ingress"] : [],
         environment
       );
       await requireGatewayXacpxReady(codexHome, home);

@@ -97,6 +97,8 @@ export interface ServiceRestartOptions {
   readonly consolePort: number;
   readonly readyAttempts: number;
   readonly readyDelayMs: number;
+  /** Explicit operator-authorized maintenance, never an implicit worker update. */
+  readonly restartRouterIngress?: boolean;
 }
 
 export interface ServiceRestartDeps {
@@ -988,6 +990,7 @@ async function reloadOneLabel(
   if (!dependencies.fileExists(plist)) return "no-plist";
   if (
     label === LABEL_MODEL_ROUTER &&
+    !options.restartRouterIngress &&
     dependencies.launchd.isLoaded(label) &&
     dependencies.tryActivateRouterGeneration
   ) {
@@ -996,6 +999,8 @@ async function reloadOneLabel(
     if (activationOutcome === "activated") return "ok";
     if (activationOutcome === "failed") return ACTIVATION_FAILED;
   }
+  if (label === LABEL_MODEL_ROUTER && options.restartRouterIngress)
+    writeErrorLine("Operator-requested Router ingress restart; existing sessions may lose their worker affinity.");
   try {
     dependencies.launchd.bootout(label);
   } catch (error) {
@@ -1221,8 +1226,25 @@ export async function restartServices(
   return verifySupervisedServices(dependencies, options, logOffsets);
 }
 
+/** Only the explicit command-line maintenance option permits an ingress reload. */
+export function serviceRestartCommandOptions(
+  arguments_: readonly string[],
+  environment: NodeJS.ProcessEnv = process.env
+): ServiceRestartOptions {
+  if (
+    arguments_.length > 1 ||
+    (arguments_.length === 1 && arguments_[0] !== "--restart-router-ingress")
+  )
+    throw new Error("Unsupported service-restart argument.");
+  return {
+    ...resolveServiceRestartOptions(environment),
+    restartRouterIngress: arguments_.length === 1
+  };
+}
+
 if (isEntryPoint(import.meta.url)) {
-  restartServices()
+  Promise.resolve()
+    .then(() => restartServices(serviceRestartCommandOptions(process.argv.slice(2))))
     .then((status) => {
       process.exitCode = status;
       return status;

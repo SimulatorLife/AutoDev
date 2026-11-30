@@ -9,6 +9,7 @@ import {
   MANAGED_SERVICE_LABELS,
   type ManagedServiceLabel,
   restartServices,
+  serviceRestartCommandOptions,
   type ServiceRestartDeps,
   type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
@@ -1147,6 +1148,38 @@ test("zero-downtime Router generation activation skips launchd restart when ingr
     !fake.calls.some((call) => call.includes(`bootstrap:`) && call.includes(LABEL_MODEL_ROUTER)),
     "running ingress must not be re-bootstrapped on zero-downtime activation"
   );
+});
+
+test("explicit ingress maintenance replaces the managed Router before activating the publication", async () => {
+  const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+  let activations = 0;
+  const [status, stderr] = await captureStderr(() =>
+    restartServices(options({ restartRouterIngress: true }), {
+      ...fake,
+      tryActivateRouterGeneration: async () => {
+        activations++;
+        assert.ok(fake.calls.includes(`bootout:${LABEL_MODEL_ROUTER}`));
+        assert.ok(fake.state.loaded.has(LABEL_MODEL_ROUTER));
+        return "activated";
+      }
+    })
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(activations, 1);
+  assert.equal(fake.calls.filter((call) =>
+    call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
+  ).length, 1);
+  assert.match(stderr, /Operator-requested Router ingress restart/u);
+});
+
+test("service restart maintenance requires an explicit command-line argument", () => {
+  const environment = { HOME: "/home", CODEX_HOME: "/home/.codex" };
+  assert.equal(serviceRestartCommandOptions([], environment).restartRouterIngress, false);
+  assert.equal(
+    serviceRestartCommandOptions(["--restart-router-ingress"], environment).restartRouterIngress,
+    true
+  );
+  assert.throws(() => serviceRestartCommandOptions(["--unknown"], environment), /Unsupported/u);
 });
 
 test("failed zero-downtime Router generation activation preserves running job instead of falling back to ensure", async () => {
