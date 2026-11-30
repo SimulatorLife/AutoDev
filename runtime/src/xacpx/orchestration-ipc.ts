@@ -612,7 +612,8 @@ export async function startXacpxOrchestrationIpcServer(
                 !previous.ephemeralWorkerSession &&
                 !workerOperations.has(previous.workerSession) &&
                 manager.getPinnedSession(previous.workerSession)?.parentSessionId ===
-                  coordinatorSession
+                  coordinatorSession &&
+                manager.canReuseIdleSession(previous.workerSession)
             );
         const workerSession =
           reusableWorker?.workerSession ??

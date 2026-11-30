@@ -160,9 +160,9 @@ export function classifyXacpxStartupFailure(stderr: string): string {
     return "XACPX coordinator identity conflicts with its registered workspace";
   if (/ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u.test(stderr))
     return "The XACPX worker did not confirm the coordinator request";
-  if (/ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE/u.test(stderr))
+  if (/ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u.test(stderr))
     return "The Router could not record XACPX coordinator ownership";
-  if (/ORCHESTRATION_SESSION_GENERATION_LOST/u.test(stderr))
+  if (/ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u.test(stderr))
     return "The Router worker that owned this XACPX coordinator is gone";
   if (/ORCHESTRATION_UNAVAILABLE/u.test(stderr))
     return "Router XACPX orchestration is unavailable";
@@ -283,6 +283,8 @@ export interface ChatgptBackendPoolOptions {
   readonly gatewayEnv: Record<string, string>;
   /** One scheduler for all Commands frontends in the serving gateway. */
   readonly commandsScheduler?: CommandScheduler;
+  /** Schedule graph refresh only for an authorized workspace tool call. */
+  readonly ensureCodeGraphWorkspace?: (workspace: string) => void;
   /** Private discovery-only IPC; never used for a client tool or task call. */
   readonly xacpxCatalogueSocket?: string;
   /**
@@ -613,6 +615,7 @@ class PooledBackendController {
   private readonly discoveryKey: string | null;
   private readonly shareDiscovery: boolean;
   private readonly observations: GatewayCallObservations | null;
+  private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
 
   private live: LiveBackend | null = null;
   private starting: Promise<LiveBackend> | null = null;
@@ -655,6 +658,7 @@ class PooledBackendController {
     this.shareDiscovery =
       discovery?.shareDiscovery === true && this.discoveryKey !== null;
     this.observations = options.observations ?? null;
+    this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
   }
 
   /**
@@ -1869,6 +1873,8 @@ class PooledBackendController {
           response: JsonRecord;
           outcome: ToolCallOutcome;
         }> => {
+          if (graphWorkspace !== undefined)
+            this.ensureCodeGraphWorkspace?.(graphWorkspace);
           const backend = await this.ensureStarted();
           if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
             const listing = await this.sendRawRequest(

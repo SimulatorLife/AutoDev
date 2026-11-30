@@ -773,6 +773,24 @@ export class XacpxSessionManager {
     return this.liveSessions.has(sessionId);
   }
 
+  /**
+   * A new delegation may continue an existing idle executor only while its
+   * provider/model pin is still eligible. A pin without an executor is not a
+   * reusable conversation. This never changes an existing session's pin.
+   */
+  canReuseIdleSession(sessionId: string): boolean {
+    const pinned = this.pins.get(sessionId);
+    const opencli = this.opencliSessions.get(sessionId);
+    if (!pinned || this.startsExecutor(sessionId) || opencli?.active || opencli?.uncertain)
+      return false;
+    try {
+      this.selectCandidateForSession(sessionId, pinned.role);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   clearPinnedSession(sessionId: string): boolean {
     if (this.opencliSessions.get(sessionId)?.active) return false;
     this.opencliSessions.delete(sessionId);

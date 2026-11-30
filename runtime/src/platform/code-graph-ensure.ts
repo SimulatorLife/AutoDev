@@ -436,16 +436,28 @@ export function runCodeGraphWorker(
   }
 }
 
-export type SpawnCodeGraphWorker = (root: string, log: string) => void;
+export type SpawnCodeGraphWorker = (
+  root: string,
+  log: string,
+  environment: NodeJS.ProcessEnv
+) => void;
 
-function spawnDetachedWorker(root: string, log: string): void {
+function spawnDetachedWorker(
+  root: string,
+  log: string,
+  environment: NodeJS.ProcessEnv
+): void {
   const fd = openSync(log, "a", 0o600);
   try {
-    spawn(
+    const child = spawn(
       process.execPath,
       [fileURLToPath(import.meta.url), WORKER_FLAG, root],
-      { detached: true, stdio: ["ignore", fd, fd] }
-    ).unref();
+      { cwd: root, env: environment, detached: true, stdio: ["ignore", fd, fd] }
+    );
+    child.once("error", (error) => {
+      writeErrorLine(`code-graph-ensure: worker launch failed: ${error.message}`);
+    });
+    child.unref();
   } finally {
     closeSync(fd);
   }
@@ -462,10 +474,50 @@ export function ensureCodeGraph(
 ): string | null {
   const root = gitRoot(cwd);
   if (!root) return null;
+  return startCodeGraphWorker(physicalPath(root), environment, spawnWorker);
+}
+
+function startCodeGraphWorker(
+  root: string,
+  environment: NodeJS.ProcessEnv,
+  spawnWorker: SpawnCodeGraphWorker
+): string {
   const stateDir = codeGraphStateDir(root, environment);
   mkdirSync(stateDir, { recursive: true });
-  spawnWorker(root, path.join(stateDir, "worker.log"));
+  spawnWorker(root, path.join(stateDir, "worker.log"), environment);
   return root;
+}
+
+/**
+ * Gateway calls are bound to the admitted physical workspace, not to a
+ * caller-provided repository path. Never expand a nested grant to its parent
+ * checkout. Coalesce launch attempts across roles; the worker's process lock
+ * and checkout stamp remain the authoritative concurrency/freshness guards.
+ */
+export function createAdmittedCodeGraphEnsurer(
+  environment: NodeJS.ProcessEnv,
+  spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker,
+  now: () => number = Date.now
+): (workspace: string) => void {
+  const lastAttempt = new Map<string, number>();
+  const retryIntervalMs = 30_000;
+  const maxRetainedWorkspaces = 256;
+  return (workspace) => {
+    const root = physicalPath(workspace);
+    const time = now();
+    const previous = lastAttempt.get(root);
+    if (previous !== undefined && time - previous < retryIntervalMs) return;
+    const checkout = gitRoot(root);
+    if (checkout === null || physicalPath(checkout) !== root)
+      throw new Error("CodeGraphContext requires an admitted repository root.");
+    startCodeGraphWorker(root, environment, spawnWorker);
+    lastAttempt.delete(root);
+    lastAttempt.set(root, time);
+    if (lastAttempt.size > maxRetainedWorkspaces) {
+      const oldest = lastAttempt.keys().next();
+      if (!oldest.done) lastAttempt.delete(oldest.value);
+    }
+  };
 }
 
 if (isEntryPoint(import.meta.url)) {

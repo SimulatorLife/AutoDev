@@ -18,6 +18,7 @@ import {
   checkCodeGraphDatabase,
   type CodeGraphRepositorySummary,
   codeGraphStateDir,
+  createAdmittedCodeGraphEnsurer,
   ensureCodeGraph,
   gitRoot,
   inspectCodeGraphRepository,
@@ -206,6 +207,34 @@ test("a failed index records no stamp, releases the lock, and retries next time"
   assert.equal(existsSync(join(stateDir, "state.json")), false);
   assert.equal(existsSync(join(stateDir, "lock")), false);
   assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+});
+
+test("admitted graph scheduling coalesces launches, retries and never widens a workspace", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  const nested = join(f.root, "nested");
+  mkdirSync(nested);
+  let time = 0;
+  const started: string[] = [];
+  const ensure = createAdmittedCodeGraphEnsurer(
+    f.env,
+    (root, log, environment) => {
+      assert.equal(environment, f.env);
+      assert.equal(log, join(codeGraphStateDir(root, f.env), "worker.log"));
+      started.push(root);
+    },
+    () => time
+  );
+  assert.throws(() => ensure(nested), /admitted repository root/);
+  assert.deepEqual(started, []);
+  ensure(f.root);
+  ensure(f.root);
+  time += 29_999;
+  ensure(f.root);
+  assert.deepEqual(started, [f.root]);
+  time += 1;
+  ensure(f.root);
+  assert.deepEqual(started, [f.root, f.root]);
 });
 
 test("ensureCodeGraph starts a worker for the checkout's top level only", (t) => {

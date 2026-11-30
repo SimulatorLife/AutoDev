@@ -4379,6 +4379,8 @@ test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
     ["ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN", "The XACPX worker did not confirm the coordinator request"],
     ["ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE", "The Router could not record XACPX coordinator ownership"],
     ["ORCHESTRATION_SESSION_GENERATION_LOST", "The Router worker that owned this XACPX coordinator is gone"],
+    ["The Router worker that owned this XACPX coordinator is gone.", "The Router worker that owned this XACPX coordinator is gone"],
+    ["The Router could not record the coordinator\'s session ownership.", "The Router could not record XACPX coordinator ownership"],
     ["unrecognized startup error", "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"]
   ] as const) {
     assert.equal(classifyXacpxStartupFailure(stderr + "\n" + secret), expected);

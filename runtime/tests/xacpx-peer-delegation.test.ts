@@ -1049,7 +1049,8 @@ test("sequential delegation reuses only an idle persistent worker in the same co
       started.resolve();
       await gate.promise;
     }
-    return sessionId;
+    const label = prompt.endsWith("FIRST") ? "FIRST" : prompt.endsWith("SECOND") ? "SECOND" : "OTHER";
+    return `${sessionId}:${label}`;
   });
   const ipc = await startXacpxOrchestrationIpcServer({
     socketPath,
@@ -1081,7 +1082,18 @@ test("sequential delegation reuses only an idle persistent worker in the same co
     assert.equal(secondResult.task.status, "completed");
     assert.notEqual(first.taskId, second.taskId);
     assert.equal(second.workerSession, first.workerSession);
-    assert.equal(secondResult.task.resultText, firstResult.task.resultText);
+    assert.match(firstResult.task.resultText, /:FIRST$/u);
+    assert.match(secondResult.task.resultText, /:SECOND$/u);
+    assert.equal(
+      secondResult.task.resultText.replace(/:SECOND$/u, ""),
+      firstResult.task.resultText.replace(/:FIRST$/u, "")
+    );
+    assert.equal(manager.canReuseIdleSession(first.workerSession), true);
+    const original = await rpcOk<{ resultText: string; status: string }>(
+      socketPath, "task.get", { coordinatorSession: "reuse-a", taskId: first.taskId }
+    );
+    assert.equal(original.resultText, firstResult.task.resultText);
+    assert.equal(original.status, "completed");
     const parallel = await delegate("reuse-a", root, "PARALLEL", true);
     assert.notEqual(parallel.workerSession, first.workerSession);
     assert.equal((await watch("reuse-a", parallel.taskId)).task.status, "completed");
@@ -1100,6 +1112,11 @@ test("sequential delegation reuses only an idle persistent worker in the same co
     gate.resolve();
     assert.equal((await watch("reuse-a", active.taskId)).task.status, "completed");
     assert.equal((await watch("reuse-a", concurrent.taskId)).task.status, "completed");
+    await manager.closeSession(first.workerSession);
+    assert.equal(manager.canReuseIdleSession(first.workerSession), false);
+    const afterClose = await delegate("reuse-a", root, "AFTER CLOSE");
+    assert.notEqual(afterClose.workerSession, first.workerSession);
+    assert.equal((await watch("reuse-a", afterClose.taskId)).task.status, "completed");
   } finally {
     gate.resolve();
     await ipc.close();
