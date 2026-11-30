@@ -279,6 +279,7 @@ export class PeerDelegationController {
   private readonly records = new Map<string, XacpxPeerRequestRecord>();
   private readonly targetSessions = new Map<string, string>();
   private readonly locks = new Map<string, Promise<void>>();
+  private readonly executions = new Map<string, { coordinator: string; finished: Promise<void> }>();
   private readonly waiters = new Map<string, Set<() => void>>();
   private closed = false;
 
@@ -317,6 +318,12 @@ export class PeerDelegationController {
       }
       release();
     }
+  }
+
+  async settleExecutions(coordinatorSession: string): Promise<void> {
+    await Promise.allSettled(this.executions.values()
+      .filter((execution) => sameXacpxCoordinatorSession(execution.coordinator, coordinatorSession))
+      .map((execution) => execution.finished));
   }
 
   snapshot(coordinatorSession: string): XacpxPeerRequestRecord[] {
@@ -604,6 +611,7 @@ export class PeerDelegationController {
     );
 
     const running = await this.withRequestLock(requestId, async () => {
+      if (this.closed) throw err("Peer delegation controller is shutting down.");
       const record = this.requireRecord(requestId);
       if (record.status !== "needs_confirmation") {
         throw err(
@@ -638,7 +646,11 @@ export class PeerDelegationController {
       });
     });
 
-    void this.runExecution(running).catch(() => {});
+    const finished = this.runExecution(running)
+      .catch((error: unknown) => this.backfillIfRunning(requestId, { error: errorMessage(error) }))
+      .finally(() => this.executions.delete(requestId));
+    this.executions.set(requestId, { coordinator: running.coordinator, finished });
+    void finished.catch(() => undefined);
     return running;
   }
 

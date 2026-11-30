@@ -17,6 +17,7 @@ import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 import { writeErrorLine } from "../shared/output.ts";
 import { hasXacpxCoordinatorCheckpoint, hasXacpxCoordinatorJournal, XACPX_COORDINATOR_JOURNAL_ENV } from "../xacpx/coordinator-journal.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
+import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import {
   controlTokenFileForSocket,
@@ -43,7 +44,6 @@ import {
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
 import { XacpxOrchestrationSocketRouter } from "./xacpx-ipc-proxy.ts";
 
-const DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS = 60_000;
 // A worker that served this long before crashing was healthy; its crash
 // starts a fresh restart streak instead of extending a crash loop.
 const WORKER_STABLE_MS = 60_000;
@@ -176,9 +176,9 @@ export class RouterIngressSupervisor {
     // exceed 10 seconds under CPU contention; 20 seconds avoids false startup
     // timeouts while still failing fast on real hangs (crash/syntax errors exit
     // immediately via the child `exit` listener).
-    this.startupTimeoutMs = options.workerStartupTimeoutMs ?? 20_000;
+    this.startupTimeoutMs = options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
     this.shutdownTimeoutMs =
-      options.workerShutdownTimeoutMs ?? DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS;
+      options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
     if (
       !Number.isInteger(this.shutdownTimeoutMs) ||
       this.shutdownTimeoutMs < 1 ||

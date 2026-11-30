@@ -166,7 +166,10 @@ export function startRouterServer(port = PORT, host = HOST): Server {
   let sharedStateClient: SharedRouterStateClient | null = null;
   let isCleanedUp = false;
   let playtestingShutdown: Promise<void> | null = null;
+  let xacpxIpcShutdown: Promise<void> | null = null;
   let xacpxShutdown: Promise<void> | null = null;
+  let processShutdown: Promise<void> | null = null;
+  const isManagedWorker = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION);
   const modelDiscovery = IS_MAIN
     ? createProviderModelDiscoveryService({
         onSnapshotChanged: scheduleRouterStatePersist,
@@ -293,34 +296,51 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     return playtestingShutdown;
   };
 
-  const closeXacpxSafely = (): Promise<void> => {
-    if (!xacpxShutdown) {
+  const closeXacpxIpcSafely = (): Promise<void> => {
+    if (!xacpxIpcShutdown) {
       const ipc = xacpxIpcServer;
       xacpxIpcServer = null;
-      xacpxShutdown = (async () => {
-        try {
-          await ipc?.close();
-        } finally {
-          await SHARED_XACPX_SESSION_MANAGER.closeAllSessions();
-        }
+      xacpxIpcShutdown = (async () => {
+        await ipc?.close();
       })().catch(() => {
-        writeErrorLine("XACPX shutdown could not verify all executor cleanup.");
+        writeErrorLine("XACPX shutdown could not verify all coordinator cleanup.");
       });
     }
+    return xacpxIpcShutdown;
+  };
+
+  const closeXacpxSafely = (): Promise<void> => {
+    xacpxShutdown ??= closeXacpxIpcSafely()
+      .then(() => SHARED_XACPX_SESSION_MANAGER.closeAllSessions())
+      .catch(() => {
+        writeErrorLine("XACPX shutdown could not verify all executor cleanup.");
+      });
     return xacpxShutdown;
   };
 
   const sigtermHandler = (signal: string) => {
-    void getDefaultRouterLifecycle()
-      .beginShutdown(signal, server, persistRouterStateNow)
-      .then(async () => {
-        cleanup();
-        await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
-        process.exit(0);
-      });
+    if (processShutdown) return;
+    processShutdown = (async () => {
+      // Close XACPX admission and begin its cleanup at the same time as
+      // HTTP draining. Do not spend the executor cleanup budget waiting
+      // for unrelated HTTP requests to finish.
+      await Promise.all([
+        getDefaultRouterLifecycle().beginShutdown(signal, server, persistRouterStateNow),
+        closeXacpxIpcSafely()
+      ]);
+      cleanup();
+      // Direct HTTP ACP sessions may be part of the HTTP drain. Close them
+      // only after that drain and coordinator-owned cleanup have settled.
+      await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
+      process.exit(0);
+    })();
   };
   const onSigint = () => sigtermHandler("SIGINT");
   const onSigterm = () => sigtermHandler("SIGTERM");
+  // The worker owns its journal lease and executor transports even if the
+  // ingress dies. Loss of its private parent IPC triggers the same cleanup
+  // path as graceful retirement, rather than leaving an orphan generation.
+  const onParentDisconnect = () => sigtermHandler("parent_disconnect");
   const onUncaughtException = async (error: Error) => {
     // Client disconnects are intentionally ignored; keep the live server resources.
     if (isClientDisconnectError(error)) {
@@ -365,8 +385,11 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     void closePlaytestingSafely();
     process.off("uncaughtException", onUncaughtException);
     process.off("unhandledRejection", onUnhandledRejection);
-    process.off("SIGINT", onSigint);
-    process.off("SIGTERM", onSigterm);
+    if (!processShutdown) {
+      process.off("SIGINT", onSigint);
+      process.off("SIGTERM", onSigterm);
+      process.off("disconnect", onParentDisconnect);
+    }
     server.off("close", cleanup);
   };
 
@@ -375,6 +398,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
   process.on("unhandledRejection", onUnhandledRejection);
   process.on("SIGINT", onSigint);
   process.on("SIGTERM", onSigterm);
+  if (isManagedWorker) process.on("disconnect", onParentDisconnect);
   try {
     server.listen(port, host, () => {
       if (isCleanedUp) return;
@@ -400,8 +424,8 @@ export function startRouterServer(port = PORT, host = HOST): Server {
               socketPath: workerXacpxSocket,
               manager: SHARED_XACPX_SESSION_MANAGER
             });
-            if (isCleanedUp) {
-              void handle.close().catch(() => undefined);
+            if (isCleanedUp || processShutdown) {
+              await handle.close();
               return;
             }
             xacpxIpcServer = handle;
@@ -422,7 +446,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
               manager: SHARED_XACPX_SESSION_MANAGER
             })
               .then((handle) => {
-                if (isCleanedUp) {
+                if (isCleanedUp || processShutdown) {
                   void handle.close().catch(() => undefined);
                   return;
                 }
@@ -457,7 +481,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
             );
           }
 
-          if (workerGenerationId && process.send) {
+          if (workerGenerationId && process.connected && process.send) {
             process.send({
               type: "autodev-router-worker-listening",
               generationId: workerGenerationId,
@@ -510,6 +534,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     cleanup();
     throw error;
   }
+  if (isManagedWorker && !process.connected) onParentDisconnect();
   return server;
 }
 

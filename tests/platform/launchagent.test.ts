@@ -10,6 +10,11 @@ import {
   resolveLaunchAgentValues
 } from "@simulatorlife/autodev-runtime/platform/launchagent";
 
+import {
+  ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS,
+  ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
+  ROUTER_WORKER_STARTUP_TIMEOUT_MS
+} from "../../runtime/src/shared/router-shutdown-budget.ts";
 import { withTempDir } from "../support/test-helpers.ts";
 
 test("launchagent rendering replaces placeholders without replacement-string interpolation", () =>
@@ -115,6 +120,23 @@ const RENDERED_VALUES = {
   codexBin: "/codex-bin",
   consolePort: "3300"
 };
+
+test("router LaunchAgent exit allowance covers candidate startup and worker settlement", () =>
+  withTempDir((directory) => {
+    const template = new URL(
+      "../../config/launchagents/com.codex.model-router.plist",
+      import.meta.url
+    ).pathname;
+    const target = join(directory, "router.plist");
+    renderLaunchAgent(template, target, RENDERED_VALUES);
+    const match = /<key>ExitTimeOut<\/key>\s*<integer>(\d+)<\/integer>/u.exec(
+      readFileSync(target, "utf8")
+    );
+    assert.ok(match);
+    assert.equal(Number(match[1]), ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS);
+    assert.ok(Number(match[1]) * 1000 >
+      ROUTER_WORKER_STARTUP_TIMEOUT_MS + ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS);
+  }));
 
 test("every shipped LaunchAgent template renders with no unresolved placeholder", () =>
   withTempDir((directory) => {

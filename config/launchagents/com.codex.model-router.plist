@@ -12,8 +12,8 @@
        plist does not pin a brittle version-specific PATH. The installer
        ensures $CODEX_HOME/run exists with mode 0700 so launchd can write
        to the separate stdout/stderr logs there. ExitTimeOut is sized so the
-       router can finish its graceful drain (30s + buffer) without the
-       desktop session tearing the launchd job away mid-shutdown. -->
+       ingress can settle a worker startup and all retiring workers
+       without launchd interrupting their cleanup. -->
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
@@ -28,12 +28,9 @@
   <key>ThrottleInterval</key>
   <integer>5</integer>
 
-  <!-- Bound the launchd-killed exit window: the router drains in-flight
-       /v1/responses requests for CODEX_ROUTER_SHUTDOWN_DRAIN_MS (30s by
-       default) and then closes the HTTP server. 45s gives the process a
-       few extra seconds to persist state and exit cleanly. -->
+  <!-- Rendered from the canonical managed Router lifecycle budgets. -->
   <key>ExitTimeOut</key>
-  <integer>45</integer>
+  <integer>__AUTODEV_ROUTER_EXIT_TIMEOUT__</integer>
 
   <!-- The launcher (run-autodev-model-router.sh) runs AUTODEV_NODE_BIN, the
        native Node the installer resolved, and falls back to PATH if that

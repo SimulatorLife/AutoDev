@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 
+import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
+
 export interface CommandResult {
   stdout: string;
   stderr: string;
@@ -50,10 +52,11 @@ export interface LaunchdClientOptions {
   sleep?: (ms: number) => void;
 }
 
-// Covers the longest ExitTimeOut we ship (the router's 45s drain budget):
-// launchd SIGKILLs a job by then, so unloading must have finished.
-const UNLOAD_ATTEMPTS_DEFAULT = 500;
+// Cover the longest managed ExitTimeOut plus a short unload margin.
 const UNLOAD_DELAY_MS_DEFAULT = 100;
+const UNLOAD_ATTEMPTS_DEFAULT = Math.ceil(
+  (ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS + 5) * 1000 / UNLOAD_DELAY_MS_DEFAULT
+);
 
 /**
 `launchctl bootout` returns before launchd finishes tearing the job down.

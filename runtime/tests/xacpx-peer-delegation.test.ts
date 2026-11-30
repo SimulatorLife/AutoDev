@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -96,7 +96,11 @@ async function rpcOk<T>(
 }
 
 function createScriptedAcpManager(
-  onPrompt: (prompt: string, sessionId: string) => Promise<string>
+  onPrompt: (prompt: string, sessionId: string) => Promise<string>,
+  options: {
+    stopReason?: "end_turn" | "refusal";
+    onClose?: (sessionId: string) => Promise<void>;
+  } = {}
 ): XacpxSessionManager {
   let counter = 0;
   return new XacpxSessionManager({
@@ -122,9 +126,12 @@ function createScriptedAcpManager(
               content: { type: "text", text: reply }
             }
           });
-          return { stopReason: "end_turn" };
+          return { stopReason: options.stopReason ?? "end_turn" };
         })
-        .onRequest(AGENT_METHODS.session_close, async () => ({}))
+        .onRequest(AGENT_METHODS.session_close, async ({ params }) => {
+          await options.onClose?.(params.sessionId);
+          return {};
+        })
     })
   });
 }
@@ -1091,15 +1098,38 @@ test("coordinator journal preserves completed work across IPC worker restart and
     assert.equal(wrongWorkspace.ok, false);
     await ipc.close();
 
+    // A terminal task is not proof its old executor exited. A dirty
+    // checkpoint containing only terminal tasks must still be quarantined.
+    const terminalCheckpoint = openXacpxCoordinatorJournal(journal, coordinatorSession, workspace);
+    try {
+      assert.ok(terminalCheckpoint.previous);
+      terminalCheckpoint.save({ ...terminalCheckpoint.previous, mayHaveExecuted: true });
+    } finally {
+      terminalCheckpoint.close();
+    }
+    ipc = await start();
+    await register();
+    const terminalHistory = await rpcOk<{ status: string; resultText: string }>(
+      socketPath, "task.get", { coordinatorSession, taskId: second.taskId }
+    );
+    assert.equal(terminalHistory.status, "completed");
+    assert.equal(terminalHistory.resultText, "RESULT_2");
+    const deniedTerminal = await sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: workspace, task: "must not execute"
+    });
+    assert.equal(deniedTerminal.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    await ipc.close();
+
     // Simulate a crash after durable admission, before terminal acknowledgement.
     const checkpoint = openXacpxCoordinatorJournal(journal, coordinatorSession, workspace);
     try {
       assert.ok(checkpoint.previous);
       const snapshot = checkpoint.previous;
-      assert.equal(snapshot.mayHaveExecuted, false);
+      assert.equal(snapshot.mayHaveExecuted, true);
       const unfinished = snapshot.tasks.find((task) => task.taskId === second.taskId)!;
       unfinished.status = "running";
-      checkpoint.save({ ...snapshot, mayHaveExecuted: true });
+      // A false clean marker cannot make an unfinished record safe.
+      checkpoint.save({ ...snapshot, mayHaveExecuted: false });
     } finally {
       checkpoint.close();
     }
@@ -1116,6 +1146,103 @@ test("coordinator journal preserves completed work across IPC worker restart and
     assert.equal(denied.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
     assert.equal(prompts, 2);
   } finally {
+    await ipc.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("settled ephemeral and failed persistent turns publish clean checkpoints before Router shutdown", async () => {
+  for (const scenario of [
+    { parallel: true, stopReason: "end_turn", status: "completed" },
+    { parallel: false, stopReason: "refusal", status: "failed" }
+  ] as const) {
+    const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-settled-"));
+    const journal = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    const coordinatorSession = "settled-fixture";
+    let closes = 0;
+    const manager = createScriptedAcpManager(async () => "fixture result", {
+      stopReason: scenario.stopReason,
+      onClose: async () => { closes += 1; }
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+      socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journal
+    });
+    try {
+      await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+      const { taskId, workerSession } = await rpcOk<{ taskId: string; workerSession: string }>(
+        socketPath, "delegate.request", {
+          sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root,
+          task: "settled fixture", parallel: scenario.parallel
+        }
+      );
+      const watched = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
+        coordinatorSession, taskId, timeoutMs: 5_000
+      });
+      assert.equal(watched.task.status, scenario.status);
+      assert.equal(closes, 1);
+      assert.equal(manager.getPinnedSession(workerSession), null);
+      // Cross another IPC boundary so the operation's completion finalizer
+      // has run, then inspect the durable snapshot while the owner is alive.
+      await rpcOk(socketPath, "task.list", { coordinatorSession });
+      const [directory] = readdirSync(journal);
+      assert.ok(directory);
+      const checkpoint = JSON.parse(readFileSync(path.join(journal, directory, "checkpoint.json"), "utf8"));
+      assert.equal(checkpoint.mayHaveExecuted, false);
+      assert.equal(checkpoint.tasks[0].status, scenario.status);
+    } finally {
+      await ipc.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("shutdown checkpoints idle coordinators independently of unsettled work in another scope", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-drain-"));
+  const journal = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const manager = createScriptedAcpManager(async (prompt) => {
+    if (prompt.includes("HOLD_SHUTDOWN_FIXTURE")) {
+      started.resolve();
+      await release.promise;
+    }
+    return "fixture result";
+  });
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journal
+  });
+  try {
+    for (const coordinatorSession of ["busy", "idle"]) {
+      await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+    }
+    const idle = await spawnWorker(socketPath, "idle", "explorer", root);
+    await rpcOk(socketPath, "delegate.request", {
+      sourceHandle: "busy", targetAgent: "explorer", cwd: root, task: "HOLD_SHUTDOWN_FIXTURE"
+    });
+    await started.promise;
+    const closing = ipc.close();
+    assert.equal(ipc.close(), closing, "concurrent shutdown callers share settlement");
+    // Wait for the idle owner's lease to be released, while the other
+    // coordinator's turn intentionally remains unsettled.
+    const deadline = Date.now() + 5_000;
+    while (!hasXacpxCoordinatorCheckpoint(journal, "idle", root) && Date.now() < deadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(hasXacpxCoordinatorCheckpoint(journal, "idle", root), true);
+    assert.equal(hasXacpxCoordinatorCheckpoint(journal, "busy", root), false);
+    const checkpoint = openXacpxCoordinatorJournal(journal, "idle", root);
+    try {
+      assert.equal(checkpoint.previous?.mayHaveExecuted, false);
+      assert.equal(checkpoint.previous?.tasks[0]?.taskId, idle.taskId);
+    } finally {
+      checkpoint.close();
+    }
+    release.resolve();
+    await closing;
+  } finally {
+    release.resolve();
     await ipc.close();
     rmSync(root, { recursive: true, force: true });
   }

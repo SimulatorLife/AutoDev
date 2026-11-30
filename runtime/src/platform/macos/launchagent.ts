@@ -6,6 +6,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
 import { resolveConsolePort } from "../console-ensure.ts";
 import { resolveServiceNode } from "../host-arch.ts";
 
@@ -103,6 +104,7 @@ function renderedTemplate(
     .replaceAll("__AUTODEV_NODE_BIN__", () => values.nodeBin)
     .replaceAll("__CODEX_BIN__", () => values.codexBin)
     .replaceAll("__AUTODEV_CONSOLE_PORT__", () => values.consolePort)
+    .replaceAll("__AUTODEV_ROUTER_EXIT_TIMEOUT__", String(ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS))
     .replaceAll("__SERVICE_HOME__", () => escapeXml(values.home))
     .replaceAll(/__SERVICE_([A-Z_]+)__/gu, (placeholder, name: string) => {
       const field = SERVICE_PLACEHOLDERS[name];
