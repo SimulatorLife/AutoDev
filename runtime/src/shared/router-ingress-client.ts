@@ -4,7 +4,7 @@ import path from "node:path";
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener or lifecycle contract. Worker-only changes
 // do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 2;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 3;
 
 export interface IngressStatusResponse {
   readonly ingressContractVersion?: number;

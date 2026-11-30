@@ -568,6 +568,22 @@ export class RouterIngress {
       const workspace = registeredWorkspace && path.isAbsolute(registeredWorkspace)
         ? realpathSync(registeredWorkspace)
         : undefined;
+      const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
+      const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
+      const journalExists = request?.journalExists === true;
+      const canRestoreJournal = Boolean(
+        workspace && request?.checkpointAvailable === true &&
+        this.active?.endpoint.xacpxJournalVersion === 1 &&
+        this.active.state === "active"
+      );
+      // A journal outlives both a closed affinity claim and a lost generation.
+      // Require verified registration before claiming a successor. An older
+      // empty-session marker cannot authorize a journal that is still leased,
+      // invalid, inaccessible, or bound to another workspace.
+      if (key && journalExists && (!pinned || pinned.state === "retired")) {
+        history?.invalidateIdleXacpx(key);
+        if (!canRestoreJournal) return SESSION_GENERATION_LOST;
+      }
       const newlyClaimed = key !== null && history && !history.has(key) &&
         !this.sessionGenerations.has(key);
       let generation = this.resolveTargetGeneration(
@@ -575,9 +591,7 @@ export class RouterIngress {
       );
       if (
         generation === SESSION_GENERATION_LOST && key && workspace &&
-        (history?.isIdleXacpx(key, workspace) ||
-          (request?.checkpointAvailable === true && this.active?.endpoint.xacpxJournalVersion === 1)) &&
-        (!request?.journalExists || this.active?.endpoint.xacpxJournalVersion === 1) &&
+        (journalExists ? canRestoreJournal : history?.isIdleXacpx(key, workspace)) &&
         this.active?.state === "active"
       ) {
         generation = this.active;
@@ -585,10 +599,10 @@ export class RouterIngress {
         generation.sessions.add(key);
       }
       if (generation === null || typeof generation === "symbol") return generation;
-      if (request?.journalExists && generation.endpoint.xacpxJournalVersion !== 1)
+      if (journalExists && generation.endpoint.xacpxJournalVersion !== 1)
         return SESSION_AFFINITY_UNAVAILABLE;
       if (key && history) {
-        if (newlyClaimed && workspace && !request?.journalExists) {
+        if (newlyClaimed && workspace && !journalExists) {
           history.markIdleXacpx(key, workspace);
         } else if (newlyClaimed || (!request?.readOnly &&
             (!workspace || !history.isIdleXacpx(key, workspace)))) {

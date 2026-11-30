@@ -20,6 +20,11 @@ import {
   type RouterIngressEvent,
   SESSION_GENERATION_LOST
 } from "../src/router/ingress.ts";
+import {
+  hasXacpxCoordinatorCheckpoint,
+  hasXacpxCoordinatorJournal,
+  openXacpxCoordinatorJournal
+} from "../src/xacpx/coordinator-journal.ts";
 
 async function worker(
   id: string,
@@ -161,7 +166,47 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
   restarted.openSessionHistory(history);
   try {
     await restarted.activateGeneration({ ...successor.endpoint, xacpxJournalVersion: 1 });
-    admitted(register(restarted, "idle"), "successor");
+    // The legacy idle marker cannot override a managed journal that is
+    // corrupt, inaccessible, bound to another workspace, or still leased.
+    assert.equal(restarted.admitXacpxRequest("idle", false, {
+      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: false, journalExists: true
+    }), SESSION_GENERATION_LOST);
+    assert.equal(restarted.admitXacpxRequest("idle", false, { readOnly: true }), SESSION_GENERATION_LOST,
+      "a rejected registration must not pin the successor");
+    admitted(restarted.admitXacpxRequest("idle", false, {
+      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, journalExists: true
+    }), "successor");
+    // A journal may also survive an acknowledged close (which removes
+    // the affinity claim). Use a real checkpoint and directory lease to
+    // verify that no owner can be claimed until its predecessor settles.
+    const journalRoot = path.join(root, "journals");
+    const journal = openXacpxCoordinatorJournal(journalRoot, "closed", workspace);
+    const registration = (cwd: string) => restarted.admitXacpxRequest("closed", false, {
+      registrationWorkspace: cwd,
+      readOnly: false,
+      journalExists: hasXacpxCoordinatorJournal(journalRoot, "closed"),
+      checkpointAvailable: hasXacpxCoordinatorCheckpoint(journalRoot, "closed", cwd)
+    });
+    try {
+      journal.save({
+        version: 1,
+        coordinatorSession: "closed",
+        workspaceRoot: workspace,
+        createdAt: new Date().toISOString(),
+        mayHaveExecuted: false,
+        tasks: [],
+        groups: [],
+        peers: []
+      });
+      assert.equal(registration(workspace), SESSION_GENERATION_LOST);
+      assert.equal(restarted.admitXacpxRequest("closed", false, {
+        readOnly: true, journalExists: true
+      }), SESSION_GENERATION_LOST);
+    } finally {
+      journal.close();
+    }
+    assert.equal(registration(foreign), SESSION_GENERATION_LOST);
+    admitted(registration(workspace), "successor");
     assert.equal(register(restarted, "dirty"), SESSION_GENERATION_LOST);
     admitted(restarted.admitXacpxRequest("dirty", false, {
       registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, journalExists: true
