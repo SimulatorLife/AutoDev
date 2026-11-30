@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  clientSurfaceFromCoordinatorSession,
   clientSurfaceFromOriginator,
   clientSurfaceFromUserAgent,
   formatClientSurface,
-  isClientSurface
+  isClientSurface,
+  nativeSessionClientFromMarker
 } from "../src/diagnostics/index.ts";
 
 test("maps every known Codex originator onto its client surface", () => {
@@ -43,4 +45,32 @@ test("narrows only the closed surface set", () => {
   assert.equal(isClientSurface("codex_cli"), true);
   assert.equal(isClientSurface("unknown"), false);
   assert.equal(isClientSurface(null), false);
+});
+
+test("names the client of a published surface from its coordinator namespace", () => {
+  assert.equal(
+    clientSurfaceFromCoordinatorSession("chatgpt:orchestrator:AutoDev"),
+    "chatgpt"
+  );
+  assert.equal(
+    clientSurfaceFromCoordinatorSession("chatgpt:orchestrator:AutoDev:c-42"),
+    "chatgpt"
+  );
+  // A namespace AutoDev cannot name stays unobserved rather than being
+  // guessed into a known surface.
+  assert.equal(
+    clientSurfaceFromCoordinatorSession("local:worker:AutoDev:s-1"),
+    null
+  );
+  assert.equal(clientSurfaceFromCoordinatorSession(""), null);
+  assert.equal(clientSurfaceFromCoordinatorSession(undefined), null);
+});
+
+test("reads a host's declared client marker", () => {
+  assert.equal(nativeSessionClientFromMarker("mcode"), "minimax_code");
+  assert.equal(nativeSessionClientFromMarker("claude_code"), "claude_code");
+  assert.equal(nativeSessionClientFromMarker("MCode"), "minimax_code");
+  assert.equal(nativeSessionClientFromMarker("codex"), null);
+  assert.equal(nativeSessionClientFromMarker(""), null);
+  assert.equal(nativeSessionClientFromMarker(undefined), null);
 });

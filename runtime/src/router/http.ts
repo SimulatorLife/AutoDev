@@ -6,8 +6,6 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
 import {
   type ClientSurface,
-  clientSurfaceFromOriginator,
-  clientSurfaceFromUserAgent,
   type ControlApiLiveAgentCounts,
   type ControlApiProviderCheck,
   type ControlApiProviderCheckResponse,
@@ -17,10 +15,7 @@ import {
   isRecord,
   SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
-import {
-  createAgentActivityTracker,
-  resolveAgentActivityTtlMs
-} from "@simulatorlife/autodev-runtime/agents";
+import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
 import {
   ConcurrencyManager,
@@ -99,6 +94,7 @@ import {
   skillReadObservationSchema
 } from "../shared/skill-read-observation.ts";
 import { didHandleAcpRoute } from "../xacpx/http.ts";
+import { requestClientSurface } from "./client-surface.ts";
 import { providerCapabilities } from "./execution-contract.ts";
 import {
   CHAIN_SELECTION_DEADLINE_MS,
@@ -150,10 +146,10 @@ export const HOST = process.env.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
 export const PORT = Number.parseInt(
   process.env.CODEX_MODEL_ROUTER_PORT ?? "4100"
 );
-export const AGENT_ACTIVITY_TTL_MS = resolveAgentActivityTtlMs();
-export const agentActivity = createAgentActivityTracker({
-  ttlMs: AGENT_ACTIVITY_TTL_MS
-});
+export {
+  AGENT_ACTIVITY_TTL_MS,
+  agentActivity
+} from "@simulatorlife/autodev-runtime/agents";
 getDefaultUsageTracker().setActivityTracker(agentActivity);
 const CODEX_HOME =
   process.env.CODEX_HOME ?? `${process.env.HOME ?? process.cwd()}/.codex`;
@@ -1138,21 +1134,7 @@ Resolve the client surface that originated an HTTP request from Codex's
 `originator` header, falling back to the product token of `User-Agent`.
 Returns `null` when neither header carries an observable originator.
 */
-export function requestClientSurface(
-  request: IncomingMessage
-): ClientSurface | null {
-  const rawOriginator = request.headers.originator;
-  const originator = Array.isArray(rawOriginator)
-    ? rawOriginator[0]
-    : rawOriginator;
-  const fromOriginator = clientSurfaceFromOriginator(originator);
-  if (fromOriginator !== null) return fromOriginator;
-  const rawUserAgent = request.headers["user-agent"];
-  const userAgent = Array.isArray(rawUserAgent)
-    ? rawUserAgent[0]
-    : rawUserAgent;
-  return clientSurfaceFromUserAgent(userAgent);
-}
+export { requestClientSurface } from "./client-surface.ts";
 
 /**
 Who is asking: the session (a Codex root thread and its whole agent tree

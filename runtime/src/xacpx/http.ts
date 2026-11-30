@@ -24,8 +24,8 @@ import {
   type XacpxTurnEventSink
 } from "@simulatorlife/autodev-runtime/xacpx/manager";
 
+import { requestClientSurface } from "../router/client-surface.ts";
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
-import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 import {
   endAttemptSpan,
   endLogicalRequestSpan,
@@ -33,6 +33,7 @@ import {
   startAttemptSpan,
   startLogicalRequestSpan
 } from "../router/telemetry.ts";
+import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 
 const MAX_BODY_BYTES = 1_048_576;
 const METHOD_NOT_ALLOWED_ERROR = "Method not allowed";
@@ -103,12 +104,15 @@ async function handleSessionsCollection(
     const body = await readJsonObject(request);
     if (Object.hasOwn(body, "sessionId")) {
       writeJson(response, 400, {
-        error: "Use the x-autodev-session-id header for a caller-assigned ACP session ID."
+        error:
+          "Use the x-autodev-session-id header for a caller-assigned ACP session ID."
       });
       return;
     }
     const rawSessionId = request.headers["x-autodev-session-id"];
-    const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
+    const sessionId = (
+      Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId
+    )?.trim();
     const role = optionalTrimmedField(body, "role") ?? "";
     const cwd = optionalTrimmedField(body, "cwd") ?? "";
     const promptOrTask =
@@ -132,6 +136,8 @@ async function handleSessionsCollection(
       systemPrompt:
         typeof body.systemPrompt === "string" ? body.systemPrompt : "",
       promptOrTask,
+      // The client names itself in the request it opens the session with.
+      clientSurface: requestClientSurface(request),
       ...(repository && { repository }),
       ...(parentSessionId && { parentSessionId })
     };

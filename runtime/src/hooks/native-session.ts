@@ -3,6 +3,8 @@ Observe enrolled native host sessions without granting execution authority.
 */
 import { readFileSync } from "node:fs";
 
+import { nativeSessionClientFromMarker } from "@simulatorlife/autodev-core";
+
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
   NATIVE_SESSION_EVENTS_PATH,
@@ -15,8 +17,22 @@ import { extractHookContext, parseHookPayload } from "./hook-payload.ts";
 import { postRuntimeObservation } from "./runtime-observation.ts";
 
 /**
-MiniMax's installed projection supplies a fixed host marker; Claude Code
-supplies its own launch environment. Never infer a client from a model.
+The client a host's own hook projection declares with `--client=<marker>`.
+*/
+function declaredClient(
+  arguments_: readonly string[]
+): ReturnType<typeof nativeSessionClientFromMarker> {
+  for (const argument of arguments_) {
+    if (!argument.startsWith("--client=")) continue;
+    return nativeSessionClientFromMarker(argument.slice("--client=".length));
+  }
+  return null;
+}
+
+/**
+A host's projection names the client it projects for; MiniMax Code's
+projection supplies a fixed host marker and Claude Code supplies its own
+launch environment. Never infer a client from a model.
 */
 export function nativeHookObservation(
   input: string,
@@ -35,11 +51,11 @@ export function nativeHookObservation(
   ) {
     return null;
   }
-  const client = arguments_.includes("--client=mcode")
-    ? "minimax_code"
-    : environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT
+  const client =
+    declaredClient(arguments_) ??
+    (environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT
       ? "claude_code"
-      : null;
+      : null);
   if (!client) return null;
   const parsed = nativeSessionObservationSchema.safeParse({
     client,
@@ -66,7 +82,10 @@ export async function reportNativeSession(
 
 if (isEntryPoint(import.meta.url)) {
   const event = process.argv[2];
-  if (event === "prompt" || event === "stop" || event === "end") {
-    await reportNativeSession(readFileSync(0, "utf8"), event);
+  if (["prompt", "stop", "end"].includes(event ?? "")) {
+    await reportNativeSession(
+      readFileSync(0, "utf8"),
+      event as "prompt" | "stop" | "end"
+    );
   }
 }

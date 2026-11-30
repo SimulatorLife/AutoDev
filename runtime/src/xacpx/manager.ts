@@ -30,7 +30,11 @@ import {
   type RequestPermissionResponse,
   type Stream
 } from "@agentclientprotocol/sdk";
-import type { ProviderRole } from "@simulatorlife/autodev-core";
+import {
+  clientSurfaceFromCoordinatorSession,
+  type ClientSurface,
+  type ProviderRole
+} from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import {
   type AcpProviderId,
@@ -38,6 +42,10 @@ import {
   buildAcpProviderLaunchSpec,
   resolveAcpProviderId
 } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
+import {
+  type AgentActivityTracker,
+  agentActivity
+} from "@simulatorlife/autodev-runtime/agents";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
 import {
   evaluateReadOnlyToolCall,
@@ -203,6 +211,11 @@ export interface PlanSessionRequest {
   readonly repository?: string;
   readonly parentSessionId?: string | null;
   readonly authorizedWorkspaceRoot?: string | null;
+  /**
+  The client surface the caller observed at its own ingress, when it observed
+  one. The surface is never inferred from the provider that serves the turn.
+  */
+  readonly clientSurface?: ClientSurface | null;
 }
 
 export interface AcpTransportConnection {
@@ -667,6 +680,13 @@ export class XacpxSessionManager {
   private readonly acpTransportFactory: AcpTransportFactory;
   private readonly opencliRunner: OpencliRunner;
   private readonly pinLedger: AcpPinLedgerPublisher | null;
+  /**
+  The client surface each session was started from, kept for the life of the
+  session so a delegated child inherits the surface of the session that
+  delegated it.
+  */
+  private readonly clientSurfaces = new Map<string, ClientSurface>();
+  private readonly activityTracker: AgentActivityTracker;
 
   constructor(options?: {
     readonly policy?: RoutingPolicy;
@@ -674,6 +694,7 @@ export class XacpxSessionManager {
     readonly acpTransportFactory?: AcpTransportFactory;
     readonly opencliRunner?: OpencliRunner;
     readonly pinLedger?: AcpPinLedgerPublisher | null;
+    readonly activityTracker?: AgentActivityTracker;
   }) {
     this.policy = options?.policy ?? ROUTING_POLICY;
     this.eventSink = options?.eventSink ?? null;
@@ -681,6 +702,7 @@ export class XacpxSessionManager {
       options?.acpTransportFactory ?? defaultAcpTransportFactory;
     this.opencliRunner = options?.opencliRunner ?? runOpencliRoleTurn;
     this.pinLedger = options?.pinLedger ?? null;
+    this.activityTracker = options?.activityTracker ?? agentActivity;
   }
 
   private selectPinnedCandidate(
@@ -794,6 +816,7 @@ export class XacpxSessionManager {
   clearPinnedSession(sessionId: string): boolean {
     if (this.opencliSessions.get(sessionId)?.active) return false;
     this.opencliSessions.delete(sessionId);
+    this.clientSurfaces.delete(sessionId);
     this.pinLedger?.markClosed(sessionId);
     return this.pins.delete(sessionId);
   }
@@ -976,6 +999,120 @@ export class XacpxSessionManager {
   }
 
   /**
+  The client surface a session was started from.
+
+  A session keeps the surface it was first observed with: the caller's own
+  ingress observation, else the surface of the session that delegated it,
+  else the client namespace AutoDev gave the coordinator that owns it. A
+  session with no source-confirmed surface stays unobserved; the provider
+  that serves it never names the client.
+  */
+  private resolveClientSurface(
+    sessionId: string,
+    parentSessionId: string | null,
+    observed: ClientSurface | null
+  ): ClientSurface | null {
+    const known = this.clientSurfaces.get(sessionId);
+    if (known) return known;
+    const inherited = parentSessionId
+      ? (this.clientSurfaces.get(parentSessionId) ??
+        clientSurfaceFromCoordinatorSession(parentSessionId))
+      : null;
+    const surface = observed ?? inherited;
+    if (surface) this.clientSurfaces.set(sessionId, surface);
+    return surface ?? null;
+  }
+
+  /**
+  The activity record's attribution for one session turn.
+
+  A delegated child is tagged with the session that delegated it, so the
+  parent can be seen waiting for its children, and its origin names the
+  delegation rather than the transport: a child serves the session that
+  spawned it whichever transport runs the turn.
+  */
+  private sessionAttribution(
+    session: PinnedSessionRecord,
+    transport: "acp" | "opencli",
+    clientSurface: ClientSurface | null
+  ): {
+    readonly kind: string;
+    readonly tag: string | null;
+    readonly origin: string;
+    readonly workspace: string;
+    readonly sessionId: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly role: string;
+    readonly clientSurface: ClientSurface | null;
+  } {
+    return {
+      kind: "session",
+      tag: session.parentSessionId,
+      origin: session.parentSessionId ? "subagent" : transport,
+      workspace: path.basename(session.cwd),
+      sessionId: session.sessionId,
+      provider: session.provider,
+      model: session.model,
+      role: session.role,
+      clientSurface
+    };
+  }
+
+  /**
+  The turn started: the session is serving work now.
+  */
+  private beginSessionActivity(
+    session: PinnedSessionRecord,
+    transport: "acp" | "opencli",
+    turnId: string,
+    clientSurface: ClientSurface | null
+  ): void {
+    this.activityTracker.beginRequest(session.sessionId, {
+      ...this.sessionAttribution(session, transport, clientSurface),
+      requestId: turnId
+    });
+  }
+
+  /**
+  The turn ended. A session that stays pinned waits for the next turn of the
+  client that started it, and a session whose children are still running waits
+  for them instead; a failed turn ends the session's activity.
+  */
+  private endSessionActivity(
+    session: PinnedSessionRecord,
+    turnId: string,
+    outcome: "success" | "failure"
+  ): void {
+    if (outcome === "failure") {
+      this.activityTracker.endRequest(session.sessionId, {
+        requestId: turnId,
+        outcome: "failure"
+      });
+      return;
+    }
+    const waitingForChildren = this.activityTracker.hasLiveChildren(
+      session.sessionId
+    );
+    this.activityTracker.endRequest(session.sessionId, {
+      requestId: turnId,
+      // The session is pinned and alive: it waits for the next turn of the
+      // client that started it, or for the children it delegated to.
+      inputRequired: !waitingForChildren,
+      hasActiveSubagents: waitingForChildren
+    });
+  }
+
+  /**
+  The session is closed: it is no longer live.
+  */
+  private finishSessionActivity(sessionId: string): void {
+    this.activityTracker.finish(sessionId, {
+      requestId: `closed:${sessionId}`
+    });
+  }
+
+  /**
   Dispatch and execute one turn for a session via native ACP or an opencli
   site, reusing pinned live sessions across follow-up turns.
   */
@@ -1018,6 +1155,11 @@ export class XacpxSessionManager {
       throw error;
     }
     recordLaunch("admitted", plan.session);
+    const clientSurface = this.resolveClientSurface(
+      plan.session.sessionId,
+      plan.session.parentSessionId,
+      request.clientSurface ?? null
+    );
     const turn = {
       turnId: randomUUID(),
       sessionId: plan.session.sessionId,
@@ -1028,6 +1170,12 @@ export class XacpxSessionManager {
       cwd: plan.session.cwd,
       transport: plan.kind
     } as const;
+    this.beginSessionActivity(
+      plan.session,
+      plan.kind,
+      turn.turnId,
+      clientSurface
+    );
     this.eventSink?.emit({ ...turn, type: "turn_started" });
     let isOpencliCancelled = false;
     let executorStarted = false;
@@ -1080,6 +1228,7 @@ export class XacpxSessionManager {
           settle();
         }
         recordLaunch("succeeded", plan.session);
+        this.endSessionActivity(plan.session, turn.turnId, "success");
         this.eventSink?.emit({
           ...turn,
           type: "turn_completed",
@@ -1151,6 +1300,7 @@ export class XacpxSessionManager {
         signal
       );
       recordLaunch("succeeded", plan.session);
+      this.endSessionActivity(plan.session, turn.turnId, "success");
       this.eventSink?.emit({
         ...turn,
         type: "turn_completed",
@@ -1187,6 +1337,7 @@ export class XacpxSessionManager {
           : "failed_before_start",
         plan.session
       );
+      this.endSessionActivity(plan.session, turn.turnId, "failure");
       this.eventSink?.emit({
         ...turn,
         type: "turn_failed",
@@ -1257,6 +1408,7 @@ export class XacpxSessionManager {
     const live = this.liveSessions.get(sessionId);
     this.liveSessions.delete(sessionId);
     const hadPin = this.clearPinnedSession(sessionId);
+    this.finishSessionActivity(sessionId);
     if (!live) return hadPin;
     await closeLiveAcpSession(live);
     return true;

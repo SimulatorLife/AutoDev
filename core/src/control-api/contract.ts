@@ -169,11 +169,14 @@ from account observations, including when assigning or enabling a model.
 v46: the MCP runtime read (v4) publishes nullable bounded native Task scope
 counts (nativeTaskScopes) reconciled with gateway-wide nativeTasks totals,
 enabling per-server, tool, role, workspace and session Task presentation.
+v47: the published client surface vocabulary adds `chatgpt`, the client AutoDev
+publishes its ChatGPT surface for, so a session that surface started carries
+the client it was started from instead of reading as an unrecognised one.
 */
 export const CONTROL_API_CONTRACT = {
   path: "/control/contracts",
   schema: "autodev-control-api-contract-v1",
-  version: 46
+  version: 47
 } as const;
 
 export const controlApiContractResponseSchema = z

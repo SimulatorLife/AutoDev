@@ -74,6 +74,27 @@ test("native lifecycle hook projects only bounded observation fields and exclude
   );
 });
 
+test("a host's declared client marker names the client it projects for", () => {
+  assert.equal(
+    nativeHookObservation(input, "start", {}, ["--client=mcode"])?.client,
+    "minimax_code"
+  );
+  // A declaration outranks the launch environment: it names the host the
+  // projection was written for.
+  assert.equal(
+    nativeHookObservation(input, "start", { CLAUDECODE: "1" }, [
+      "--client=mcode"
+    ])?.client,
+    "minimax_code"
+  );
+  // An unrecognised marker names no client rather than guessing one.
+  assert.equal(
+    nativeHookObservation(input, "start", {}, ["--client=unknown"])?.client ??
+      null,
+    null
+  );
+});
+
 test("standalone sessions share the live projection without becoming managed requests", () => {
   let now = 100;
   const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 50 });

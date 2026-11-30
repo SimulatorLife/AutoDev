@@ -216,12 +216,21 @@ interface AgentActivityOptions {
   hasToolCalls?: boolean | undefined;
   inputRequired?: boolean | undefined;
   hasActiveSubagents?: boolean | undefined;
+  /**
+  The client surface the session was started from, when the source that
+  observed it named one. First observed wins: a later turn never overwrites
+  the surface the session was started with.
+  */
+  clientSurface?: ClientSurface | null;
 }
 
 /**
 Session IDs are attribution metadata, never activity filters or metric dimensions.
 */
-type AgentActivityFilter = Omit<AgentActivityOptions, "sessionId">;
+type AgentActivityFilter = Omit<
+  AgentActivityOptions,
+  "sessionId" | "clientSurface"
+>;
 
 /**
 A normalized untrusted lifecycle event; session identity is router-owned.
@@ -477,6 +486,7 @@ export function createAgentActivityTracker({
       tag = null,
       parentRequestId = null,
       sessionId,
+      clientSurface = null,
       timestamp
     } = options;
     const safeSessionId = safeAutoDevSessionId(sessionId);
@@ -489,6 +499,11 @@ export function createAgentActivityTracker({
     if (tag !== null && tag !== undefined) rec.tag = tag;
     if (parentRequestId !== null && parentRequestId !== undefined)
       rec.parentRequestId = parentRequestId;
+    // First observed wins: the surface a session was started from is not
+    // rewritten by a later turn that arrives without one.
+    if (clientSurface !== null && rec.clientSurface === undefined) {
+      rec.clientSurface = clientSurface;
+    }
     if (
       requestId &&
       rec.openRequestId === requestId &&
@@ -735,6 +750,9 @@ export function createAgentActivityTracker({
     if (event.role !== undefined) rec.role = event.role;
     if (event.origin !== undefined) rec.origin = event.origin;
     if (event.workspace !== undefined) rec.workspace = event.workspace;
+    if (event.clientSurface && rec.clientSurface === undefined) {
+      rec.clientSurface = event.clientSurface;
+    }
     if (TERMINAL_STATES.has(rec.state))
       return snapshotRecord(rec, event.timestamp ?? now());
     const eventId =
@@ -947,9 +965,11 @@ export function createAgentActivityTracker({
       const update = (field: "provider" | "model" | "role") => {
         const value = activity[field];
         if (value === null) return;
-        if (!(activity.updatedAt > times[field]) &&
+        if (
+          !(activity.updatedAt > times[field]) &&
           (activity.updatedAt !== times[field] ||
-            identity[field] !== null && !(value < identity[field]!))) {
+            (identity[field] !== null && !(value < identity[field]!)))
+        ) {
           return;
         }
 

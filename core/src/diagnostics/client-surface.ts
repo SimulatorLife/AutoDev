@@ -1,6 +1,7 @@
 /**
 The client surface a session was started from -- the Codex desktop app, the
-interactive Codex CLI, `codex exec`, or the Codex VS Code extension.
+interactive Codex CLI, `codex exec`, the Codex VS Code extension, Claude Code,
+MiniMax Code or ChatGPT.
 
 Codex names its own client in the `originator` it sends with every model
 request (the `originator` header, and the first token of its `User-Agent`)
@@ -10,9 +11,12 @@ the single owner of turning that observed value into the bounded
 (`autodev.client.surface`), the session diagnostics contract and the Console
 all speak.
 
-A value that was observed but is not recognised is `other`, never guessed
-into a known surface; a session that carried no originator has no surface
-(`null`), which is distinct from `other`.
+A client that is not Codex is named by the surface that owns it: a host's own
+lifecycle hook declares the client it runs for, and a session AutoDev
+publishes for a client carries that client's namespace in its coordinator
+session id. A value that was observed but is not recognised is `other`, never
+guessed into a known surface; a session that carried no originator has no
+surface (`null`), which is distinct from `other`.
 */
 
 /**
@@ -25,6 +29,7 @@ export const CLIENT_SURFACES = [
   "codex_vscode",
   "claude_code",
   "minimax_code",
+  "chatgpt",
   "other"
 ] as const;
 
@@ -47,6 +52,37 @@ export const NATIVE_SESSION_CLIENTS = [
 A client surface that reports native session lifecycle observations.
 */
 export type NativeSessionClient = (typeof NATIVE_SESSION_CLIENTS)[number];
+
+/**
+The markers a host's own hook projection may declare with `--client=<marker>`.
+
+A projection that installs AutoDev's lifecycle hook knows which host it is
+projecting for, so the marker is a declaration by the host's owner rather than
+a guess made from a model, a provider or a hook payload. MiniMax Code's
+projection appends `mcode`; Claude Code is recognised by the launch
+environment it sets instead, because its projection is not AutoDev's.
+*/
+export const NATIVE_SESSION_CLIENT_MARKERS = {
+  claude_code: "claude_code",
+  mcode: "minimax_code"
+} as const satisfies Readonly<Record<string, NativeSessionClient>>;
+
+/**
+Maps a host's `--client=<marker>` declaration onto the client surface it
+names. Returns `null` for an absent or unrecognised marker: an unrecognised
+host is not a known surface.
+*/
+export function nativeSessionClientFromMarker(
+  marker: string | null | undefined
+): NativeSessionClient | null {
+  const normalized = marker?.trim().toLowerCase();
+  if (!normalized) return null;
+  return Object.hasOwn(NATIVE_SESSION_CLIENT_MARKERS, normalized)
+    ? NATIVE_SESSION_CLIENT_MARKERS[
+        normalized as keyof typeof NATIVE_SESSION_CLIENT_MARKERS
+      ]
+    : null;
+}
 
 /**
 The lifecycle events a native session observation may carry.
@@ -124,6 +160,40 @@ export function clientSurfaceFromUserAgent(
 }
 
 /**
+The client surfaces AutoDev names in the coordinator session it issues for a
+published surface. A coordinator session id starts with the namespace of the
+client the surface serves (`chatgpt:<role>:<workspace>`), so the client is
+read from AutoDev's own naming of the surface rather than inferred from the
+provider that later executes the work.
+
+A namespace that is not listed here names a surface whose client AutoDev
+cannot distinguish -- the local MCP gateway's `local:` namespace, for one,
+serves whichever IDE or application opened the session -- and stays
+unobserved rather than being guessed into a known surface.
+*/
+const COORDINATOR_SESSION_SURFACES: Readonly<Record<string, ClientSurface>> = {
+  chatgpt: "chatgpt"
+};
+
+/**
+Maps a coordinator session id onto the client surface that owns it, or `null`
+when the namespace names no surface AutoDev can identify.
+*/
+export function clientSurfaceFromCoordinatorSession(
+  sessionId: string | null | undefined
+): ClientSurface | null {
+  const separator = sessionId?.indexOf(":") ?? -1;
+  const namespace =
+    separator === -1
+      ? (sessionId ?? "").trim().toLowerCase()
+      : sessionId!.slice(0, separator).trim().toLowerCase();
+  if (!namespace) return null;
+  return Object.hasOwn(COORDINATOR_SESSION_SURFACES, namespace)
+    ? COORDINATOR_SESSION_SURFACES[namespace]!
+    : null;
+}
+
+/**
 Narrows an untrusted value (a persisted event, a contract field) to a `ClientSurface`.
 */
 export function isClientSurface(value: unknown): value is ClientSurface {
@@ -140,6 +210,7 @@ const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
   codex_vscode: "Codex VS Code extension",
   claude_code: "Claude Code",
   minimax_code: "MiniMax Code",
+  chatgpt: "ChatGPT",
   other: "Other client"
 };
 
