@@ -1101,7 +1101,7 @@ test("UsageView Active Sessions consumes nativeTaskScopes per session with maske
     sessionIdentities: [
       {
         sessionId: "sess-alpha-1234567890",
-        state: "running" as const,
+        state: "active" as const,
         provider: "claude",
         model: "claude-opus-5-5",
         role: "orchestrator",
@@ -1110,7 +1110,7 @@ test("UsageView Active Sessions consumes nativeTaskScopes per session with maske
       },
       {
         sessionId: "sess-beta-9876543210",
-        state: "running" as const,
+        state: "active" as const,
         provider: "codex",
         model: "gpt-6-luna",
         role: "worker",

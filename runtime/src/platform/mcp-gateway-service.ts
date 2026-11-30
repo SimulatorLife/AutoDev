@@ -89,6 +89,7 @@ import {
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
+import { isRecord } from "@simulatorlife/autodev-core";
 import { listPaginatedMcpTools, probeLiveToolListing } from "../mcp/tool-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
@@ -114,7 +115,7 @@ import {
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
-import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
+import { probeEmptyXacpxPeerList, withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 import {
   approvedCommandCataloguePath,
   installedCommandCatalogueDigest
@@ -687,23 +688,11 @@ async function discoverServerTools(
         descriptor.url === undefined &&
         REQUIRED_XACPX_PEER_TOOLS.some((tool) => uniqueTools.includes(tool))
       ) {
-        let peerReady = false;
-        try {
-          const probe = await client.callTool(
-            { name: "peer_list", arguments: {} },
-            undefined,
-            { timeout: 20_000 }
+        const peerStatus = await probeEmptyXacpxPeerList(client, 20_000);
+        if (peerStatus !== "ok") {
+          throw new Error(
+            `MCP gateway (${role}): isolated XACPX peer_list readiness failed (${peerStatus}); the backend advertises peer tools but did not qualify the canonical peer RPC. No gateway generation changes applied.`
           );
-          peerReady =
-            probe.isError !== true &&
-            isRecord(probe.structuredContent) &&
-            Array.isArray(probe.structuredContent.requests);
-        } catch {
-          peerReady = false;
-        }
-        if (!peerReady) {
-          const peerToolSet = new Set<string>(REQUIRED_XACPX_PEER_TOOLS);
-          return uniqueTools.filter((tool) => !peerToolSet.has(tool));
         }
       }
       return uniqueTools;

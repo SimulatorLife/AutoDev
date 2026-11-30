@@ -34,6 +34,7 @@ import {
   readMcpGatewayState
 } from "./mcp-gateway-service.ts";
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
+import { probeEmptyXacpxPeerList } from "../xacpx/discovery-probe.ts";
 
 type TaskListingStatus =
   | "ok"
@@ -376,31 +377,17 @@ export async function checkGatewayXacpx(
     } catch {
       return [{ role, status: "incomplete-tool-surface" }];
     }
-    try {
-      const peerResult = await client.callTool(
-        {
-          name: "peer_list",
-          arguments: {},
-          _meta: { [SESSION_GRANT_META_KEY]: connection.grant() }
-        },
-        undefined,
-        { timeout: 40_000 }
-      );
-      if (peerResult.isError) {
-        return [{ role, status: "peer-capability-unavailable" }];
-      }
-      const peerContent = peerResult.structuredContent;
-      if (
-        !isRecord(peerContent) ||
-        !Array.isArray(peerContent.requests) ||
-        peerContent.requests.length !== 0
-      ) {
-        return [{ role, status: "unexpected-peer-list" }];
-      }
-      return [{ role, status: "ok" }];
-    } catch {
-      return [{ role, status: "peer-capability-unavailable" }];
-    }
+    const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, {
+      [SESSION_GRANT_META_KEY]: connection.grant()
+    });
+    return [{
+      role,
+      status: peerStatus === "ok"
+        ? "ok"
+        : peerStatus === "invalid-result" || peerStatus === "unexpected-requests"
+          ? "unexpected-peer-list"
+          : "peer-capability-unavailable"
+    }];
   } finally {
     await closeToolDiscoverySession(client, transport);
   }
@@ -422,5 +409,5 @@ export async function requireGatewayXacpxReady(
       `Live XACPX admission failed (${failures || "no role reports"}). Run pnpm autodev -- router status and pnpm autodev -- gateway check-xacpx. Discovery alone does not qualify delegation.${maintenance}`
     );
   }
-  writeLine("AutoDev live XACPX coordinator admission and task listing verified.");
+  writeLine("AutoDev live XACPX coordinator admission, task listing and peer listing verified.");
 }
