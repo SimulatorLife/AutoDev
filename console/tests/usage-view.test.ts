@@ -860,11 +860,12 @@ const sampleMcpServers: readonly McpServerResource[] = [
 ];
 
 const sampleMcpRuntime: ControlApiMcpRuntimeResponse = {
-  schema: "autodev-control-mcp-runtime-v3",
+  schema: "autodev-control-mcp-runtime-v4",
   source: "mcp-gateway",
   publishedAt: null,
   inFlight: null,
   nativeTasks: null,
+  nativeTaskScopes: null,
   observedServers: 2,
   health: { ready: 1, error: 1, stale: 0, configured: 0, observed: 0 },
   servers: [

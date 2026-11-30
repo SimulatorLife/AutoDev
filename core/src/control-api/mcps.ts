@@ -10,7 +10,7 @@ import {
 export const CONTROL_API_MCPS_SCHEMA_ID = "autodev-control-mcps-v3" as const;
 export const CONTROL_API_MCPS_SOURCE = ".rulesync/mcp.jsonc" as const;
 export const CONTROL_API_MCP_RUNTIME_SCHEMA_ID =
-  "autodev-control-mcp-runtime-v3" as const;
+  "autodev-control-mcp-runtime-v4" as const;
 export const CONTROL_API_MCP_APPLIED_SCHEMA_ID =
   "autodev-control-mcp-applied-v3" as const;
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID =
@@ -194,6 +194,19 @@ export const mcpInFlightSchema = z
 export type McpInFlight = z.infer<typeof mcpInFlightSchema>;
 
 /** Last-reported retained Task pins, not a probe of actual execution. */
+export const NATIVE_TASK_STATUSES = [
+  "working",
+  "input_required",
+  "completed",
+  "failed",
+  "cancelled",
+  "terminal_unknown"
+] as const;
+
+export const nativeTaskStatusSchema = z.enum(NATIVE_TASK_STATUSES);
+
+export type NativeTaskStatus = z.infer<typeof nativeTaskStatusSchema>;
+
 export const nativeTaskCountsSchema = z
   .object({
     working: z.number().int().nonnegative(),
@@ -207,6 +220,63 @@ export const nativeTaskCountsSchema = z
   .strict();
 
 export type NativeTaskCounts = z.infer<typeof nativeTaskCountsSchema>;
+
+/**
+Keep the Task attribution budget independent of the pending RPC budget.
+*/
+export const MAX_NATIVE_TASK_SCOPES = 1024;
+
+export const nativeTaskScopeSchema = mcpInFlightScopeSchema
+  .extend({
+    status: nativeTaskStatusSchema
+  })
+  .strict();
+
+export type NativeTaskScope = z.infer<typeof nativeTaskScopeSchema>;
+
+export const nativeTaskScopesSchema = z
+  .object({
+    scopes: z
+      .array(nativeTaskScopeSchema)
+      .max(MAX_NATIVE_TASK_SCOPES)
+      .readonly(),
+    overflowTasks: z.number().int().nonnegative()
+  })
+  .strict()
+  .readonly();
+
+export type NativeTaskScopes = z.infer<typeof nativeTaskScopesSchema>;
+
+/**
+Verify that scoped native Task counts reconcile with gateway-wide Task totals.
+Uncertain creations remain an affected-backend count rather than Task scopes.
+*/
+export function areNativeTaskScopesReconciled(
+  nativeTasks: NativeTaskCounts | null,
+  nativeTaskScopes: NativeTaskScopes | null
+): boolean {
+  if (!nativeTasks || !nativeTaskScopes) {
+    return nativeTasks === null && nativeTaskScopes === null;
+  }
+  const accounted: Record<NativeTaskStatus, number> = {
+    working: 0,
+    input_required: 0,
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    terminal_unknown: 0
+  };
+  for (const scope of nativeTaskScopes.scopes) {
+    accounted[scope.status] += scope.count;
+  }
+  let unscoped = 0;
+  for (const status of NATIVE_TASK_STATUSES) {
+    const remaining = nativeTasks[status] - accounted[status];
+    if (remaining < 0) return false;
+    unscoped += remaining;
+  }
+  return unscoped === nativeTaskScopes.overflowTasks;
+}
 
 /** Scheduler-owned counts, not inferred from MCP requests or retained Tasks. */
 export const commandSchedulerEvidenceSchema = z
@@ -224,7 +294,9 @@ export const commandSchedulerEvidenceSchema = z
   )
   .readonly();
 
-export type CommandSchedulerEvidence = z.infer<typeof commandSchedulerEvidenceSchema>;
+export type CommandSchedulerEvidence = z.infer<
+  typeof commandSchedulerEvidenceSchema
+>;
 
 export const controlApiMcpRuntimeResponseSchema = z
   .object({
@@ -233,6 +305,7 @@ export const controlApiMcpRuntimeResponseSchema = z
     publishedAt: z.iso.datetime().nullable(),
     inFlight: mcpInFlightSchema.nullable(),
     nativeTasks: nativeTaskCountsSchema.readonly().nullable(),
+    nativeTaskScopes: nativeTaskScopesSchema.nullable(),
     commandScheduler: commandSchedulerEvidenceSchema.nullable().optional(),
     observedServers: z.number().nullable(),
     health: controlApiMcpRuntimeHealthCountsSchema.nullable(),
@@ -240,11 +313,23 @@ export const controlApiMcpRuntimeResponseSchema = z
   })
   .refine(
     (value) =>
-      (value.inFlight === null && value.nativeTasks === null && !value.commandScheduler) ||
+      (value.inFlight === null &&
+        value.nativeTasks === null &&
+        value.nativeTaskScopes === null &&
+        !value.commandScheduler) ||
       value.publishedAt !== null,
     {
       message: "Live gateway evidence requires a publication timestamp",
       path: ["publishedAt"]
+    }
+  )
+  .refine(
+    (value) =>
+      areNativeTaskScopesReconciled(value.nativeTasks, value.nativeTaskScopes),
+    {
+      message:
+        "Native Task scope counts must reconcile with retained Task totals",
+      path: ["nativeTaskScopes"]
     }
   )
   .readonly();

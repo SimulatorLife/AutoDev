@@ -71,6 +71,7 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
     publishedAt: "2026-11-28T12:00:00Z",
     inFlight: null,
     nativeTasks: null,
+    nativeTaskScopes: null,
     observedServers: 1,
     health: { ready: 1, error: 0, stale: 0, configured: 0, observed: 0 },
     servers: [
@@ -100,20 +101,108 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
     controlApiMcpRuntimeResponseSchema.safeParse(baseMcpRuntimePayload).success,
     true
   );
+  const sampleNativeTasks = {
+    working: 1,
+    input_required: 0,
+    completed: 2,
+    failed: 0,
+    cancelled: 0,
+    terminal_unknown: 0,
+    uncertainBackends: 1
+  };
+  const sampleNativeTaskScopes = {
+    scopes: [
+      {
+        server: "lsp",
+        tool: "goto_definition",
+        role: "explorer",
+        workspace: "owner/repository",
+        sessionId: "session-1",
+        status: "working" as const,
+        count: 1
+      },
+      {
+        server: "commands",
+        tool: "test",
+        role: null,
+        workspace: null,
+        sessionId: null,
+        status: "completed" as const,
+        count: 1
+      }
+    ],
+    overflowTasks: 1
+  };
   assert.equal(
     controlApiMcpRuntimeResponseSchema.safeParse({
       ...baseMcpRuntimePayload,
-      nativeTasks: {
-        working: 1,
-        input_required: 0,
-        completed: 2,
-        failed: 0,
-        cancelled: 0,
-        terminal_unknown: 0,
-        uncertainBackends: 0
-      }
+      nativeTasks: sampleNativeTasks,
+      nativeTaskScopes: sampleNativeTaskScopes
     }).success,
     true
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      nativeTasks: sampleNativeTasks,
+      nativeTaskScopes: null
+    }).success,
+    false
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      nativeTasks: null,
+      nativeTaskScopes: sampleNativeTaskScopes
+    }).success,
+    false
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      nativeTasks: sampleNativeTasks,
+      nativeTaskScopes: { ...sampleNativeTaskScopes, overflowTasks: 0 }
+    }).success,
+    false
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      nativeTasks: sampleNativeTasks,
+      nativeTaskScopes: {
+        scopes: [
+          ...sampleNativeTaskScopes.scopes,
+          {
+            server: "lsp",
+            tool: "hover",
+            role: "explorer",
+            workspace: null,
+            sessionId: null,
+            status: "working" as const,
+            count: 1
+          }
+        ],
+        overflowTasks: 0
+      }
+    }).success,
+    false
+  );
+  assert.equal(
+    controlApiMcpRuntimeResponseSchema.safeParse({
+      ...baseMcpRuntimePayload,
+      nativeTasks: sampleNativeTasks,
+      nativeTaskScopes: {
+        scopes: [
+          {
+            ...sampleNativeTaskScopes.scopes[0]!,
+            taskId: "private-handle"
+          },
+          sampleNativeTaskScopes.scopes[1]!
+        ],
+        overflowTasks: 1
+      }
+    }).success,
+    false
   );
   assert.equal(
     controlApiMcpRuntimeResponseSchema.safeParse({
@@ -127,6 +216,10 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
         cancelled: 0,
         terminal_unknown: 0,
         uncertainBackends: 0
+      },
+      nativeTaskScopes: {
+        scopes: [sampleNativeTaskScopes.scopes[0]!],
+        overflowTasks: 0
       }
     }).success,
     false
@@ -142,7 +235,8 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
         cancelled: 0,
         terminal_unknown: 0,
         uncertainBackends: 0
-      }
+      },
+      nativeTaskScopes: { scopes: [], overflowTasks: 0 }
     }).success,
     false
   );

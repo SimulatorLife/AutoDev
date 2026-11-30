@@ -373,11 +373,12 @@ Runtime has never reached is the interesting case, and it is the one that
 has to read `Not observed` rather than blank.
 */
 const NO_MCP_OBSERVATIONS: ControlApiMcpRuntimeResponse = {
-  schema: "autodev-control-mcp-runtime-v3",
+  schema: "autodev-control-mcp-runtime-v4",
   source: "runtime.telemetry",
   publishedAt: null,
   inFlight: null,
   nativeTasks: null,
+  nativeTaskScopes: null,
   observedServers: 0,
   health: { ready: 0, error: 0, stale: 0, configured: 0, observed: 0 },
   servers: []
@@ -5132,11 +5133,12 @@ test("McpsView reports the runtime's connection per server rather than for the p
         }
       ],
       runtime: {
-        schema: "autodev-control-mcp-runtime-v3",
+        schema: "autodev-control-mcp-runtime-v4",
         source: "runtime.telemetry",
         publishedAt: null,
         inFlight: null,
         nativeTasks: null,
+        nativeTaskScopes: null,
         observedServers: 1,
         health: {
           ready: 1,
@@ -5679,11 +5681,12 @@ test("McpDetailView renders the runtime's own evidence for a server it has obser
     roles: ["docs-researcher"]
   };
   const runtime: ControlApiMcpRuntimeResponse = {
-    schema: "autodev-control-mcp-runtime-v3",
+    schema: "autodev-control-mcp-runtime-v4",
     source: "runtime.telemetry",
     publishedAt: null,
     inFlight: null,
     nativeTasks: null,
+    nativeTaskScopes: null,
     observedServers: 1,
     health: {
       ready: 1,
@@ -5795,11 +5798,12 @@ test("McpDetailView says a count the Runtime does not observe is not observed", 
   // publishes no count for it. A zero there would claim the server was never
   // brought up, which is a claim about a read that never happens.
   const runtime: ControlApiMcpRuntimeResponse = {
-    schema: "autodev-control-mcp-runtime-v3",
+    schema: "autodev-control-mcp-runtime-v4",
     source: "runtime.telemetry",
     publishedAt: null,
     inFlight: null,
     nativeTasks: null,
+    nativeTaskScopes: null,
     observedServers: 1,
     health: {
       ready: 1,
@@ -13212,11 +13216,12 @@ test("Catalog collections fail closed on unreadable responses", async () => {
   // what the page shows as the server's health, so an unreadable verdict must
   // not reach the page as a default.
   const mcpRuntime = {
-    schema: "autodev-control-mcp-runtime-v3",
+    schema: "autodev-control-mcp-runtime-v4",
     source: "runtime.telemetry",
     publishedAt: null,
     inFlight: null,
     nativeTasks: null,
+    nativeTaskScopes: null,
     observedServers: 1,
     health: {
       ready: 1,

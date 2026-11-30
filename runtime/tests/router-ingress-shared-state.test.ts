@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { SharedRouterStateClient } from "../src/router/shared-state-ipc.ts";
+import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -581,6 +582,9 @@ test("a worker without its assigned listening XACPX endpoint cannot replace a he
     const activate = (id: string, entry: string) =>
       controlCall(controlSocket, token, "POST", "/v1/generations", { id, entry });
     assert.equal((await activate("healthy", healthy)).status, 200);
+    const initialStatus = await controlCall(controlSocket, token, "GET", "/v1/status");
+    assert.equal(initialStatus.body.ingressContractVersion, ROUTER_INGRESS_CONTRACT_VERSION);
+    assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
 
     for (const mode of ["missing", "wrong", "unbound"] as const) {
       const candidate = publishRouterWorker(releases, workerHarnessSource({ xacpxAnnouncement: mode }));

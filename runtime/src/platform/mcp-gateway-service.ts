@@ -1025,6 +1025,7 @@ export function readMcpGatewayRuntimeEvidence(codexHome: string) {
     servers,
     inFlight: fresh ? ledger.inFlight : null,
     nativeTasks: fresh ? ledger.nativeTasks : null,
+    nativeTaskScopes: fresh ? ledger.nativeTaskScopes : null,
     commandScheduler: fresh ? ledger.commandScheduler ?? null : null
   };
 }

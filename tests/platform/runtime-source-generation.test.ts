@@ -405,6 +405,45 @@ test("protected live and rollback generations are never garbage-collected regard
   }
 });
 
+test("generation collection fails closed on an unreadable protection snapshot", () => {
+  const home = codexHome();
+  try {
+    const old = materializeRuntimeSourceGeneration(home, tree({ "a.ts": "1" }), 0);
+    const currentTree = tree({ "a.ts": "2" });
+    const current = materializeRuntimeSourceGeneration(home, currentTree, 1000);
+    const stateFile = ingressGenerationsStateFile(home);
+    mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
+    const now = 1000 + GENERATION_RETENTION_MS * 2;
+    for (const invalid of [
+      "{",
+      "{}",
+      JSON.stringify({ protectedReleases: [old.generation, null] })
+    ]) {
+      writeFileSync(stateFile, invalid, { mode: 0o600 });
+      assert.ok(resolveProtectedRuntimeGenerations(home).has(old.generation));
+      const result = materializeRuntimeSourceGeneration(
+        home,
+        currentTree,
+        now,
+        new Set()
+      );
+      assert.deepEqual(result.collected, []);
+      assert.ok(generations(home).includes(old.generation));
+    }
+    writeFileSync(
+      stateFile,
+      JSON.stringify({ protectedReleases: [current.generation] }),
+      { mode: 0o600 }
+    );
+    assert.deepEqual(
+      materializeRuntimeSourceGeneration(home, currentTree, now).collected,
+      [old.generation]
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supports rotation", async () => {
   const home = codexHome();
   try {

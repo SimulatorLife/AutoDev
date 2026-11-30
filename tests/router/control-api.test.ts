@@ -521,7 +521,9 @@ test("viewer reads control resources; MCP and Skills views contain configuration
       actor: "viewer-a"
     });
     assert.equal(mcpRuntime.response.statusCode, 200);
-    assert.equal(mcpRuntime.body.schema, "autodev-control-mcp-runtime-v3");
+    assert.equal(mcpRuntime.body.schema, "autodev-control-mcp-runtime-v4");
+    assert.equal(mcpRuntime.body.nativeTasks, null);
+    assert.equal(mcpRuntime.body.nativeTaskScopes, null);
     assert.equal(mcpRuntime.body.observedServers, null);
     assert.equal(mcpRuntime.body.health, null);
     assert.deepEqual(mcpRuntime.body.servers, []);

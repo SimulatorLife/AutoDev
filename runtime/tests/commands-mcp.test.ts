@@ -2260,6 +2260,23 @@ test(
         0
       );
       writeFileSync(path.join(scope.workspace, "changed.txt"), "changed");
+      writeFileSync(
+        path.join(scope.workspace, ".gitignore"),
+        readFileSync(new URL("../../.gitignore", import.meta.url))
+      );
+      const codexDirectory = path.join(scope.workspace, ".codex");
+      mkdirSync(codexDirectory);
+      const projectConfig = path.join(codexDirectory, "config.toml");
+      writeFileSync(projectConfig, "original");
+      assert.equal(
+        spawnSync(gitPath, ["add", "-f", ".codex/config.toml"], {
+          cwd: scope.workspace,
+          encoding: "utf8"
+        }).status,
+        0
+      );
+      writeFileSync(projectConfig, "modified project configuration");
+      writeFileSync(path.join(codexDirectory, "hooks.json"), "generated");
       await created.server.connect(serverTransport);
       await client.connect(clientTransport);
       const { tools } = await client.listTools();
@@ -2272,7 +2289,12 @@ test(
         client.callTool({ name: "typecheck", arguments: {} })
       ]);
       assert.notEqual(status.isError, true, JSON.stringify(status));
-      assert.match(JSON.stringify(status.structuredContent), /changed\.txt/u);
+      const result = status.structuredContent as unknown as CommandResult;
+      assert.equal(result.status, "succeeded", result.stderr);
+      assert.equal(result.stderr, "");
+      assert.match(result.stdout, /changed\.txt/u);
+      assert.match(result.stdout, /AM \.codex\/config\.toml/u);
+      assert.doesNotMatch(result.stdout, /hooks\.json/u);
       assert.notEqual(confinement.isError, true, JSON.stringify(confinement));
       assert.equal(acquisitions, 0);
       for (const directory of [scope.workspace, scope.scratch, scope.cache])

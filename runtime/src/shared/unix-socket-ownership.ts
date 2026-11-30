@@ -119,6 +119,7 @@ export async function listenOnOwnedUnixSocket(
     connection.once("close", () => connections.delete(connection));
   };
   server.on("connection", trackConnection);
+  const onServerError = (): void => undefined;
   const close = async () => {
     try {
       if (server.listening) {
@@ -130,6 +131,7 @@ export async function listenOnOwnedUnixSocket(
       }
     } finally {
       server.off("connection", trackConnection);
+      server.off("error", onServerError);
       closeSync(lock);
     }
   };
@@ -139,6 +141,7 @@ export async function listenOnOwnedUnixSocket(
       server.once("error", reject);
       server.listen(socketPath, () => {
         server.off("error", reject);
+        server.on("error", onServerError);
         resolve();
       });
     });

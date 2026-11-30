@@ -26,11 +26,12 @@ import {
 } from "../../components/tables/DataTable.ts";
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import {
-  McpConnectionBadge,
   McpCommandSchedulerEvidence,
+  McpConnectionBadge,
   McpNativeTaskEvidence,
   McpObservationTimestamp,
-  McpPendingCalls
+  McpPendingCalls,
+  McpServerNativeTasks
 } from "./runtime-evidence.ts";
 
 /**
@@ -241,7 +242,14 @@ export function McpsView({
           React.createElement(McpConnectionBadge, {
             evidence: observation ?? null
           }),
-          React.createElement(McpPendingCalls, { runtime, server: server.name })
+          React.createElement(McpPendingCalls, {
+            runtime,
+            server: server.name
+          }),
+          React.createElement(McpServerNativeTasks, {
+            runtime,
+            server: server.name
+          })
         );
       },
       meta: {

@@ -35,6 +35,8 @@ bash scripts/install.sh
 # or: pnpm run install:autodev
 ```
 
+Both entrypoints forward installer options unchanged. Normal installation reconciles an existing ChatGPT tunnel; enable the optional tunnel explicitly on first setup with `pnpm run install:autodev --enable-chatgpt-tunnel`. Run the read-only installation diagnostic with `pnpm run install:autodev --check` (equivalent to `bash scripts/install.sh --check`), without tunnel mutation flags.
+
 `scripts/install.sh` passes `--env-file-if-exists="$repo_root/.env"` to Node.js so
 a git-ignored `.env` file at the repository root is loaded automatically when
 present (including during MCP gateway/tunnel provisioning). Explicit

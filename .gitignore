@@ -34,8 +34,10 @@ tmp/
 /.claude/commands/
 /.github/prompts/
 # Rulesync-generated hook projections; `.rulesync/hooks.jsonc` is the only
-# tracked declaration source.
-/.codex/hooks.json
+# tracked declaration source. The repository-local Codex directory is private
+# to the harness; do not scan its untracked contents from confined Git commands.
+# Existing tracked project configuration remains tracked.
+/.codex/
 /.claude/settings.json
 /.github/hooks/
 /.agents/hooks.json

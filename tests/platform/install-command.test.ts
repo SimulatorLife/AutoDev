@@ -309,6 +309,39 @@ test("normal install checks required Keychain API keys without migrating or over
   }
 });
 
+test("package installer forwards check and explicit tunnel options unchanged", () => {
+  const manifest = JSON.parse(
+    readFileSync(path.join(repositoryRoot, "package.json"), "utf8")
+  ) as { scripts: Record<string, string> };
+  withInstallerFixture(({ repoRoot, envOutputFile }) => {
+    writeFileSync(
+      path.join(repoRoot, "package.json"),
+      JSON.stringify({
+        private: true,
+        scripts: { "install:autodev": manifest.scripts["install:autodev"] }
+      })
+    );
+    for (const args of [[], ["--check"], ["--enable-chatgpt-tunnel"], ["--disable-chatgpt-tunnel"]]) {
+      const result = spawnSync("pnpm", ["run", "install:autodev", ...args], {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: "",
+          PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
+        },
+        encoding: "utf8",
+        timeout: 30_000
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
+        args: string[];
+      };
+      assert.deepEqual(loaded.args, args);
+    }
+  });
+});
+
 test("scripts/install.sh continues cleanly when repository-root .env is absent", () => {
   withInstallerFixture(({ repoRoot, envOutputFile, execInstall }) => {
     const result = execInstall(["--materialize-only"]);

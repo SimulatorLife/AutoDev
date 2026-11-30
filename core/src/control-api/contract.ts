@@ -166,11 +166,14 @@ v44: the MCP runtime read (v3) adds nullable gateway-wide native Task pin
 counts, separate from RPCs and historical call evidence.
 v45: provider model discovery (v2) distinguishes documented declarations
 from account observations, including when assigning or enabling a model.
+v46: the MCP runtime read (v4) publishes nullable bounded native Task scope
+counts (nativeTaskScopes) reconciled with gateway-wide nativeTasks totals,
+enabling per-server, tool, role, workspace and session Task presentation.
 */
 export const CONTROL_API_CONTRACT = {
   path: "/control/contracts",
   schema: "autodev-control-api-contract-v1",
-  version: 45
+  version: 46
 } as const;
 
 export const controlApiContractResponseSchema = z

@@ -52,8 +52,11 @@ export {
   hookEventSchema
 } from "./hooks.ts";
 export {
+  areNativeTaskScopesReconciled,
   CHATGPT_TUNNEL_SCHEMA_ID,
   chatgptTunnelStatusSchema,
+  type CommandSchedulerEvidence,
+  commandSchedulerEvidenceSchema,
   CONTROL_API_MCP_APPLIED_SCHEMA_ID,
   CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
   CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
@@ -87,16 +90,22 @@ export {
   type ControlApiMcpsResponse,
   controlApiMcpsResponseSchema,
   MAX_MCP_IN_FLIGHT_SCOPES,
+  MAX_NATIVE_TASK_SCOPES,
   mcpApprovedCatalogueSchema,
   type McpInFlight,
   mcpInFlightSchema,
   mcpInFlightScopeSchema,
+  mcpServerTransportSchema,
+  mcpTargetOverrideSchema,
+  NATIVE_TASK_STATUSES,
   type NativeTaskCounts,
   nativeTaskCountsSchema,
-  type CommandSchedulerEvidence,
-  commandSchedulerEvidenceSchema,
-  mcpServerTransportSchema,
-  mcpTargetOverrideSchema
+  type NativeTaskScope,
+  nativeTaskScopeSchema,
+  type NativeTaskScopes,
+  nativeTaskScopesSchema,
+  type NativeTaskStatus,
+  nativeTaskStatusSchema
 } from "./mcps.ts";
 export {
   CONTROL_API_MODEL_PATCH_SCHEMA_ID,

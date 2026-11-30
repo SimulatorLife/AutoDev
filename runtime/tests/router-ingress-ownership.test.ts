@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -182,3 +182,254 @@ test("offline rotation refuses to replace the secret of a listener without the s
     await once(external, "close");
   }
 });
+
+async function sendAndDisconnect(
+  socketPath: string,
+  payload: string
+): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const client = createConnection(socketPath);
+    client.on("error", () => undefined);
+    client.once("connect", () => {
+      client.write(payload, () => {
+        client.destroy();
+        resolve();
+      });
+    });
+  });
+}
+
+async function readSingleJsonLine(
+  socketPath: string,
+  payload: string
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const client = createConnection(socketPath);
+    let buffer = "";
+    const timer = setTimeout(() => {
+      client.destroy();
+      reject(new Error(`Timed out waiting for JSON line from ${socketPath}`));
+    }, 3000);
+    client.setEncoding("utf8");
+    client.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    client.once("connect", () => {
+      client.write(payload);
+    });
+    client.on("data", (chunk: string) => {
+      buffer += chunk;
+      const newlineIndex = buffer.indexOf("\n");
+      if (newlineIndex === -1) return;
+      clearTimeout(timer);
+      const line = buffer.slice(0, newlineIndex).trim();
+      client.destroy();
+      resolve(JSON.parse(line) as Record<string, unknown>);
+    });
+  });
+}
+
+test(
+  "abruptly closing an XACPX orchestration client socket does not crash the Router ingress supervisor",
+  { timeout: 15_000 },
+  async (t) => {
+    const home = await mkdtemp("/tmp/adi-owner-");
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const secret = await ensureIngressControlSecret(home);
+    const environment = ingressEnvironment(home);
+    const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
+    const xacpxSocket = environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET;
+    const ingress = spawn(process.execPath, [ingressEntry], {
+      env: environment,
+      stdio: ["ignore", "ignore", "pipe"]
+    });
+    let stderr = "";
+    ingress.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    try {
+      const ready = await waitForProbe(
+        {
+          sleep: delay,
+          probe: async () =>
+            (await queryIngressStatus(controlSocket, secret.token, 1000)) !== null
+        },
+        7500
+      );
+      assert.ok(ready, `ingress did not become ready: ${stderr}`);
+
+      const burst = '{"id":"drop-1","method":"task.watch","params":{}}\n'.repeat(5);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await sendAndDisconnect(xacpxSocket, burst);
+      }
+      await delay(100);
+
+      assert.equal(
+        ingress.exitCode,
+        null,
+        `ingress exited after client disconnect: ${stderr}`
+      );
+      assert.ok(
+        await queryIngressStatus(controlSocket, secret.token, 1000),
+        "ingress control API still answers after client disconnect"
+      );
+
+      const reply = await readSingleJsonLine(
+        xacpxSocket,
+        '{"id":"after-drop","method":"task.watch","params":{}}\n'
+      );
+      assert.equal(reply.id, "after-drop");
+      assert.equal(reply.ok, false);
+    } finally {
+      await stopIngress(ingress, "SIGTERM");
+    }
+  }
+);
+
+test(
+  "abruptly closing a client socket does not crash the XACPX orchestration IPC server",
+  { timeout: 15_000 },
+  async (t) => {
+    const directory = await mkdtemp("/tmp/adi-orch-ipc-");
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const socketPath = path.join(directory, "orch.sock");
+    const moduleUrl = new URL(
+      "../src/xacpx/orchestration-ipc.ts",
+      import.meta.url
+    ).href;
+    const script = [
+      `import { startXacpxOrchestrationIpcServer } from ${JSON.stringify(moduleUrl)};`,
+      `const server = await startXacpxOrchestrationIpcServer({ socketPath: ${JSON.stringify(socketPath)}, manager: {} });`,
+      'process.stdout.write("READY\\n");',
+      'process.once("SIGTERM", async () => { await server.close(); process.exit(0); });'
+    ].join("\n");
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          if (chunk.toString("utf8").includes("READY")) resolve();
+        });
+        child.once("exit", (code) => {
+          reject(
+            new Error(`orchestration IPC server exited early (${code}): ${stderr}`)
+          );
+        });
+      });
+
+      const burst =
+        '{"id":"drop-1","method":"unknown.method","params":{}}\n'.repeat(5);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await sendAndDisconnect(socketPath, burst);
+      }
+      await delay(100);
+
+      assert.equal(
+        child.exitCode,
+        null,
+        `orchestration IPC server exited after client disconnect: ${stderr}`
+      );
+
+      const reply = await readSingleJsonLine(
+        socketPath,
+        '{"id":"after-drop","method":"unknown.method","params":{}}\n'
+      );
+      assert.equal(reply.id, "after-drop");
+      assert.equal(reply.ok, false);
+    } finally {
+      await stopIngress(child, "SIGTERM");
+    }
+  }
+);
+
+test(
+  "XacpxOrchestrationSocketRouter survives a client disconnect while forwarding a worker reply",
+  { timeout: 15_000 },
+  async (t) => {
+    const directory = await mkdtemp("/tmp/adi-xacpx-proxy-");
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const publicSocket = path.join(directory, "public.sock");
+    const workerSocket = path.join(directory, "worker.sock");
+    const proxyModuleUrl = new URL(
+      "../src/router/xacpx-ipc-proxy.ts",
+      import.meta.url
+    ).href;
+    const worker = createServer((socket) => {
+      socket.on("error", () => undefined);
+      let buffer = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        buffer += chunk;
+        const newlineIndex = buffer.indexOf("\n");
+        if (newlineIndex === -1) return;
+        const request = JSON.parse(buffer.slice(0, newlineIndex)) as {
+          id: string;
+        };
+        if (!socket.destroyed && !socket.writableEnded && socket.writable) {
+          socket.write(
+            `${JSON.stringify({ id: request.id, ok: true, result: { label: "café" } })}\n`
+          );
+        }
+      });
+    });
+    worker.listen(workerSocket);
+    await once(worker, "listening");
+
+    const script = [
+      `import { XacpxOrchestrationSocketRouter } from ${JSON.stringify(proxyModuleUrl)};`,
+      `const router = new XacpxOrchestrationSocketRouter(${JSON.stringify(publicSocket)}, () => ({ generationId: "gen-1", signal: new AbortController().signal, finish: () => undefined }));`,
+      `router.registerGeneration("gen-1", ${JSON.stringify(workerSocket)});`,
+      "await router.listen();",
+      'process.stdout.write("READY\\n");',
+      'process.once("SIGTERM", async () => { await router.close(); process.exit(0); });'
+    ].join("\n");
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          if (chunk.toString("utf8").includes("READY")) resolve();
+        });
+        child.once("exit", (code) => {
+          reject(new Error(`proxy exited early (${code}): ${stderr}`));
+        });
+      });
+
+      const burst =
+        '{"id":"fwd-drop","method":"task.watch","params":{}}\n'.repeat(5);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await sendAndDisconnect(publicSocket, burst);
+      }
+      await delay(100);
+
+      assert.equal(
+        child.exitCode,
+        null,
+        `proxy exited while forwarding replies: ${stderr}`
+      );
+
+      const reply = await readSingleJsonLine(
+        publicSocket,
+        '{"id":"after-fwd-drop","method":"task.watch","params":{}}\n'
+      );
+      assert.equal(reply.id, "after-fwd-drop");
+      assert.equal(reply.ok, true);
+      assert.deepEqual(reply.result, { label: "café" });
+    } finally {
+      await stopIngress(child, "SIGTERM");
+      worker.close();
+      await once(worker, "close");
+    }
+  }
+);

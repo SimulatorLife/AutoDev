@@ -142,11 +142,12 @@ test("the MCP runtime read reports unavailable observations when no gateway has 
   try {
     const read = await h.call("GET", "/control/mcp-runtime");
     assert.equal(read.status, 200);
-    assert.equal(read.body?.schema, "autodev-control-mcp-runtime-v3");
+    assert.equal(read.body?.schema, "autodev-control-mcp-runtime-v4");
     assert.equal(read.body?.source, "mcp-gateway");
     assert.equal(read.body?.publishedAt, null);
     assert.equal(read.body?.inFlight, null);
     assert.equal(read.body?.nativeTasks, null);
+    assert.equal(read.body?.nativeTaskScopes, null);
     assert.equal(read.body?.commandScheduler, null);
     // No gateway has reported. Reporting an empty observation here would say
     // "agents reached no MCP server", which is a different claim from
@@ -568,6 +569,7 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     const initial = await h.call("GET", "/control/mcp-runtime");
     assert.equal(initial.status, 200);
     assert.equal(initial.body?.nativeTasks, null);
+    assert.equal(initial.body?.nativeTaskScopes, null);
     const identity = {
       server: "lsp",
       tool: "hover",
@@ -595,6 +597,7 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     assert.deepEqual(active?.inFlight, { scopes: [], overflowCalls: 0 });
     const published = await h.call("GET", "/control/mcp-runtime");
     assert.deepEqual(published.body?.nativeTasks, evidence.counts);
+    assert.deepEqual(published.body?.nativeTaskScopes, evidence.attribution);
     assert.equal(published.body?.observedServers, 0);
     assert.deepEqual(published.body?.inFlight, { scopes: [], overflowCalls: 0 });
     assert.equal(published.body?.publishedAt, active?.publishedAt);
@@ -606,12 +609,14 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     );
     const empty = await h.call("GET", "/control/mcp-runtime");
     assert.deepEqual(empty.body?.nativeTasks, evidence.counts);
+    assert.deepEqual(empty.body?.nativeTaskScopes, evidence.attribution);
     now = new Date(0);
     await delay(30);
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
     const expired = await h.call("GET", "/control/mcp-runtime");
     assert.equal(expired.body?.nativeTasks, null);
+    assert.equal(expired.body?.nativeTaskScopes, null);
     now = new Date();
     await delay(30);
     assert.deepEqual(
@@ -623,6 +628,7 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
     const stopped = await h.call("GET", "/control/mcp-runtime");
     assert.equal(stopped.body?.nativeTasks, null);
+    assert.equal(stopped.body?.nativeTaskScopes, null);
   } finally {
     ledger.close();
     h.restore();

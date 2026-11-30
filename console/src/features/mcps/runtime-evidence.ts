@@ -1,7 +1,10 @@
-import type {
-  ControlApiMcpRuntimeEvidence,
-  ControlApiMcpRuntimeHealth,
-  ControlApiMcpRuntimeResponse
+import {
+  type ControlApiMcpRuntimeEvidence,
+  type ControlApiMcpRuntimeHealth,
+  type ControlApiMcpRuntimeResponse,
+  NATIVE_TASK_STATUSES,
+  type NativeTaskScope,
+  type NativeTaskStatus
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -17,6 +20,125 @@ import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
+
+const NATIVE_TASK_STATUS_LABELS: Readonly<Record<NativeTaskStatus, string>> = {
+  working: "working (last reported)",
+  input_required: "input required (last reported)",
+  completed: "completed (retained)",
+  failed: "failed (retained)",
+  cancelled: "cancelled (retained)",
+  terminal_unknown: "terminal, outcome unknown (retained)"
+};
+
+const NATIVE_TASK_STATUS_ORDER = new Map<NativeTaskStatus, number>(
+  NATIVE_TASK_STATUSES.map((status, index) => [status, index])
+);
+
+function compareNativeTaskScopes(
+  left: NativeTaskScope,
+  right: NativeTaskScope
+): number {
+  return (
+    left.server.localeCompare(right.server) ||
+    left.tool.localeCompare(right.tool) ||
+    (NATIVE_TASK_STATUS_ORDER.get(left.status) ?? 0) -
+      (NATIVE_TASK_STATUS_ORDER.get(right.status) ?? 0) ||
+    (left.role ?? "").localeCompare(right.role ?? "") ||
+    (left.workspace ?? "").localeCompare(right.workspace ?? "") ||
+    (left.sessionId ?? "").localeCompare(right.sessionId ?? "")
+  );
+}
+
+function formatNativeTaskScope(
+  scope: NativeTaskScope,
+  shouldIncludeServer: boolean
+): string {
+  const prefix = shouldIncludeServer
+    ? `${scope.server} / ${scope.tool}`
+    : scope.tool;
+  return `${prefix} — ${scope.count} ${NATIVE_TASK_STATUS_LABELS[scope.status]}; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${scope.sessionId ?? NOT_OBSERVED_LABEL}`;
+}
+
+function renderNativeTaskScopeItem(
+  scope: NativeTaskScope,
+  shouldIncludeServer: boolean
+): React.JSX.Element {
+  const key = JSON.stringify([
+    scope.server,
+    scope.tool,
+    scope.status,
+    scope.role,
+    scope.workspace,
+    scope.sessionId
+  ]);
+  return React.createElement(
+    "li",
+    { key, className: MUTED_META_CLASS },
+    formatNativeTaskScope(scope, shouldIncludeServer)
+  );
+}
+
+function renderNativeTaskScopeList(
+  scopes: readonly NativeTaskScope[],
+  shouldIncludeServer: boolean,
+  ariaLabel: string
+): React.JSX.Element {
+  const items = scopes.map((scope) =>
+    renderNativeTaskScopeItem(scope, shouldIncludeServer)
+  );
+  return React.createElement(
+    "ul",
+    { className: FLEX_COLUMN_DETAILS_CLASS, "aria-label": ariaLabel },
+    ...items
+  );
+}
+
+/**
+Per-server retained native Task count from the gateway's source-owned scope
+projection. Never redistributes gateway-wide totals; overflow or uncertain
+backend creation makes every per-server count a lower bound (including zero).
+*/
+export function mcpNativeTasksLabel(
+  runtime: ControlApiMcpRuntimeResponse | null,
+  server: string
+): string {
+  const counts = runtime?.nativeTasks;
+  const taskScopes = runtime?.nativeTaskScopes;
+  if (!counts || !taskScopes) return NOT_OBSERVED_LABEL;
+  let active = 0;
+  let terminal = 0;
+  for (const scope of taskScopes.scopes) {
+    if (scope.server !== server) continue;
+    if (scope.status === "working" || scope.status === "input_required") {
+      active += scope.count;
+    } else {
+      terminal += scope.count;
+    }
+  }
+  const total = active + terminal;
+  const isPartial =
+    taskScopes.overflowTasks > 0 || counts.uncertainBackends > 0;
+  if (total === 0) return isPartial ? "Partial: unknown" : "0";
+  const parts: string[] = [];
+  if (active > 0) parts.push(`${active} active`);
+  if (terminal > 0) parts.push(`${terminal} retained`);
+  const summary = parts.join(", ");
+  return isPartial ? `At least ${summary}` : summary;
+}
+
+export function McpServerNativeTasks({
+  runtime,
+  server
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+  readonly server: string;
+}): React.JSX.Element {
+  return React.createElement(
+    "span",
+    { className: MUTED_META_CLASS, "data-mcp-native-tasks": server },
+    `Native Tasks: ${mcpNativeTasksLabel(runtime, server)}`
+  );
+}
 
 /**
 The count is a gateway observation, not a connection or native Task verdict.
@@ -71,8 +193,8 @@ export function McpObservationTimestamp({
 }
 
 /**
-Gateway-wide retained Task evidence. These are last-reported statuses,
-not live execution probes or historical outcome totals.
+Gateway-wide and scoped retained Task evidence. These are last-reported
+statuses, not live execution probes or historical outcome totals.
 */
 export function McpNativeTaskEvidence({
   runtime
@@ -80,8 +202,9 @@ export function McpNativeTaskEvidence({
   readonly runtime: ControlApiMcpRuntimeResponse | null;
 }): React.JSX.Element {
   const counts = runtime?.nativeTasks;
+  const taskScopes = runtime?.nativeTaskScopes;
   const fields = counts
-    ? [
+    ? ([
         ["Working (last reported)", counts.working],
         ["Input required (last reported)", counts.input_required],
         ["Completed (retained)", counts.completed],
@@ -89,8 +212,19 @@ export function McpNativeTaskEvidence({
         ["Cancelled (retained)", counts.cancelled],
         ["Terminal, outcome unknown (retained)", counts.terminal_unknown],
         ["Backends with uncertain creation", counts.uncertainBackends]
-      ] as const
+      ] as const)
     : [];
+  const sortedScopes =
+    taskScopes && taskScopes.scopes.length > 0
+      ? [...taskScopes.scopes].sort(compareNativeTaskScopes)
+      : [];
+  const fieldBoxes = fields.map(([label, value]) =>
+    React.createElement(FieldBox, { key: label, label }, String(value))
+  );
+  const scopeList =
+    sortedScopes.length > 0
+      ? renderNativeTaskScopeList(sortedScopes, true, "Native MCP Task scopes")
+      : null;
   return React.createElement(
     "section",
     {
@@ -105,18 +239,18 @@ export function McpNativeTaskEvidence({
     React.createElement(
       "p",
       { className: MUTED_META_CLASS },
-      "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Per-server, role, workspace and session counts are not observed."
+      "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Scoped counts reflect the original admitted invocation's verified server, tool, role, workspace and Runtime session."
     ),
-    counts
+    counts && taskScopes
       ? React.createElement(
           React.Fragment,
           null,
           React.createElement(
             "dl",
-            { className: "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" },
-            ...fields.map(([label, value]) =>
-              React.createElement(FieldBox, { key: label, label }, String(value))
-            )
+            {
+              className: "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+            },
+            ...fieldBoxes
           ),
           counts.uncertainBackends > 0
             ? React.createElement(
@@ -124,11 +258,98 @@ export function McpNativeTaskEvidence({
                 { className: MUTED_META_CLASS, role: "status" },
                 "Partial coverage: uncertain creation means the number of unacknowledged Tasks is unknown."
               )
-            : null
+            : null,
+          taskScopes.overflowTasks > 0
+            ? React.createElement(
+                "p",
+                { className: MUTED_META_CLASS, role: "status" },
+                `Partial scope coverage: ${taskScopes.overflowTasks} retained Task${taskScopes.overflowTasks === 1 ? "" : "s"} lacked a retained scope.`
+              )
+            : null,
+          scopeList
+        )
+      : React.createElement(StatusBadge, {
+          status: NOT_OBSERVED_STATUS,
+          label: NOT_OBSERVED_LABEL
+        })
+  );
+}
+
+/**
+Per-server retained native Task scopes from the gateway's source-owned
+projection, kept distinct from pending RPCs and historical completed calls.
+*/
+export function McpServerNativeTaskActivity({
+  runtime,
+  server
+}: {
+  readonly runtime: ControlApiMcpRuntimeResponse | null;
+  readonly server: string;
+}): React.JSX.Element {
+  const counts = runtime?.nativeTasks;
+  const taskScopes = runtime?.nativeTaskScopes;
+  const serverScopes =
+    taskScopes === null || taskScopes === undefined
+      ? []
+      : taskScopes.scopes
+          .filter((scope) => scope.server === server)
+          .sort(compareNativeTaskScopes);
+  const isPartial =
+    counts !== null &&
+    counts !== undefined &&
+    taskScopes !== null &&
+    taskScopes !== undefined &&
+    (taskScopes.overflowTasks > 0 || counts.uncertainBackends > 0);
+  const serverScopeContent =
+    serverScopes.length > 0
+      ? renderNativeTaskScopeList(
+          serverScopes,
+          false,
+          "Retained native Task scopes"
+        )
+      : isPartial
+        ? null
+        : React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            "No retained native Tasks observed for this server."
+          );
+  return React.createElement(
+    "div",
+    {
+      className: `mt-4 ${FLEX_COLUMN_DETAILS_CLASS}`,
+      "data-mcp-native-task-activity": server
+    },
+    React.createElement(
+      "h4",
+      { className: SECTION_HEADING_CLASS },
+      "Native MCP Tasks"
+    ),
+    React.createElement(McpServerNativeTasks, { runtime, server }),
+    counts && taskScopes
+      ? React.createElement(
+          React.Fragment,
+          null,
+          counts.uncertainBackends > 0
+            ? React.createElement(
+                "p",
+                { className: MUTED_META_CLASS, role: "status" },
+                `Partial coverage: ${counts.uncertainBackends} gateway backend${counts.uncertainBackends === 1 ? "" : "s"} had uncertain Task creation, so unacknowledged Tasks are not included in scoped counts.`
+              )
+            : null,
+          taskScopes.overflowTasks > 0
+            ? React.createElement(
+                "p",
+                { className: MUTED_META_CLASS, role: "status" },
+                `Partial scope coverage: ${taskScopes.overflowTasks} retained gateway Task${taskScopes.overflowTasks === 1 ? "" : "s"} lacked a retained scope.`
+              )
+            : null,
+          serverScopeContent
         )
       : React.createElement(
-          StatusBadge,
-          { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
+          "p",
+          { className: MUTED_META_CLASS },
+          "Retained native Task evidence is not observed for this gateway publication."
         )
   );
 }
@@ -141,14 +362,14 @@ export function McpCommandSchedulerEvidence({
 }): React.JSX.Element {
   const evidence = runtime?.commandScheduler;
   const fields = evidence
-    ? [
+    ? ([
         ["Active executions", evidence.activeExecutions],
         ["Active subscribers", evidence.activeSubscribers],
         ["Queued requests", evidence.queuedRequests],
         ["Joined requests", evidence.joinedRequests],
         ["Execution attempts", evidence.executionStarts],
         ["Quarantined workspaces", evidence.quarantinedWorkspaces]
-      ] as const
+      ] as const)
     : [];
   return React.createElement(
     "section",
@@ -174,10 +395,10 @@ export function McpCommandSchedulerEvidence({
             React.createElement(FieldBox, { key: label, label }, String(value))
           )
         )
-      : React.createElement(
-          StatusBadge,
-          { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
-        )
+      : React.createElement(StatusBadge, {
+          status: NOT_OBSERVED_STATUS,
+          label: NOT_OBSERVED_LABEL
+        })
   );
 }
 
@@ -190,7 +411,8 @@ export function McpPendingActivity({
   readonly server: string;
 }): React.JSX.Element {
   const pending = runtime?.inFlight;
-  const scopes = pending?.scopes.filter((scope) => scope.server === server) ?? [];
+  const scopes =
+    pending?.scopes.filter((scope) => scope.server === server) ?? [];
   return React.createElement(
     "div",
     { className: FLEX_COLUMN_DETAILS_CLASS },
@@ -206,12 +428,20 @@ export function McpPendingActivity({
     scopes.length > 0
       ? React.createElement(
           "ul",
-          { className: FLEX_COLUMN_DETAILS_CLASS, "aria-label": "Pending invocation scopes" },
+          {
+            className: FLEX_COLUMN_DETAILS_CLASS,
+            "aria-label": "Pending invocation scopes"
+          },
           ...scopes.map((scope) =>
             React.createElement(
               "li",
               {
-                key: JSON.stringify([scope.tool, scope.role, scope.workspace, scope.sessionId]),
+                key: JSON.stringify([
+                  scope.tool,
+                  scope.role,
+                  scope.workspace,
+                  scope.sessionId
+                ]),
                 className: MUTED_META_CLASS
               },
               `${scope.tool} — ${scope.count} pending; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${scope.sessionId ?? NOT_OBSERVED_LABEL}`

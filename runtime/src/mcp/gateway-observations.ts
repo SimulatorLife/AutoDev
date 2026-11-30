@@ -17,14 +17,20 @@ JSON-RPC IDs or error text.
 import path from "node:path";
 
 import {
+  areNativeTaskScopesReconciled,
   type CommandSchedulerEvidence,
   commandSchedulerEvidenceSchema,
   type ControlApiMcpRuntimeServer,
   MAX_MCP_IN_FLIGHT_SCOPES,
+  MAX_NATIVE_TASK_SCOPES,
   mcpInFlightSchema,
-  mcpInFlightScopeSchema,
+  type mcpInFlightScopeSchema,
   type NativeTaskCounts,
   nativeTaskCountsSchema,
+  type NativeTaskScope,
+  type NativeTaskScopes,
+  nativeTaskScopesSchema,
+  type NativeTaskStatus,
   safeAutoDevSessionId
 } from "@simulatorlife/autodev-core";
 import {
@@ -149,39 +155,16 @@ export function mergeNativeTaskCounts(
   return total;
 }
 
-const nativeTaskStatusSchema = z.enum([
-  "working",
-  "input_required",
-  "completed",
-  "failed",
-  "cancelled",
-  "terminal_unknown"
-]);
-
 export type NativeTaskObservation =
   | {
       readonly identity: GatewayInvocation;
-      readonly status: z.infer<typeof nativeTaskStatusSchema>;
+      readonly status: NativeTaskStatus;
     }
   | { readonly status: "uncertainBackends" };
 
-// Keep the Task attribution budget independent of the pending RPC budget.
-const MAX_NATIVE_TASK_SCOPES = 1024;
-
-const nativeTaskScopeSchema = mcpInFlightScopeSchema.extend({
-  status: nativeTaskStatusSchema
-});
-
-const nativeTaskScopesSchema = z
-  .object({
-    scopes: z.array(nativeTaskScopeSchema).max(MAX_NATIVE_TASK_SCOPES),
-    overflowTasks: countSchema
-  })
-  .strict();
-
 export interface NativeTaskEvidence {
   readonly counts: NativeTaskCounts;
-  readonly attribution: z.infer<typeof nativeTaskScopesSchema>;
+  readonly attribution: NativeTaskScopes;
 }
 
 /**
@@ -193,7 +176,7 @@ export function collectNativeTaskEvidence(
   observations: Iterable<NativeTaskObservation>
 ): NativeTaskEvidence {
   const counts = nativeTaskCounts();
-  const scopes = new Map<string, z.infer<typeof nativeTaskScopeSchema>>();
+  const scopes = new Map<string, NativeTaskScope>();
   let overflowTasks = 0;
   for (const observation of observations) {
     counts[observation.status] += 1;
@@ -209,7 +192,7 @@ export function collectNativeTaskEvidence(
   return {
     counts,
     attribution: {
-      scopes: [...scopes.values()],
+      scopes: scopes.values().toArray(),
       overflowTasks
     }
   };
@@ -229,20 +212,11 @@ const observationsSchema = z
     servers: z.array(serverSchema)
   })
   .strict()
-  .refine(({ nativeTasks, nativeTaskScopes }) => {
-    if (!nativeTasks || !nativeTaskScopes)
-      return nativeTasks === null && nativeTaskScopes === null;
-    const accounted = nativeTaskCounts();
-    for (const scope of nativeTaskScopes.scopes)
-      accounted[scope.status] += scope.count;
-    let unscoped = 0;
-    for (const status of nativeTaskStatusSchema.options) {
-      const remaining = nativeTasks[status] - accounted[status];
-      if (remaining < 0) return false;
-      unscoped += remaining;
-    }
-    return unscoped === nativeTaskScopes.overflowTasks;
-  }, "Native Task scope counts must reconcile with retained Task totals");
+  .refine(
+    ({ nativeTasks, nativeTaskScopes }) =>
+      areNativeTaskScopesReconciled(nativeTasks, nativeTaskScopes),
+    "Native Task scope counts must reconcile with retained Task totals"
+  );
 
 export type GatewayObservations = z.infer<typeof observationsSchema>;
 

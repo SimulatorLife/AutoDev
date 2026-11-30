@@ -53,7 +53,9 @@ import {
   McpObservedTools,
   McpPendingActivity,
   McpPendingCalls,
-  McpRuntimeEvidence
+  McpRuntimeEvidence,
+  McpServerNativeTaskActivity,
+  McpServerNativeTasks
 } from "./runtime-evidence.ts";
 
 /**
@@ -671,6 +673,14 @@ export function McpDetailView({
         ),
         React.createElement(
           "p",
+          { className: "mt-1" },
+          React.createElement(McpServerNativeTasks, {
+            runtime,
+            server: server.name
+          })
+        ),
+        React.createElement(
+          "p",
           { className: `mt-2 ${MUTED_META_CLASS}` },
           observation
             ? "The Runtime has observed this server; its own verdict and timings are on the Connection / Health tab."
@@ -937,6 +947,10 @@ export function McpDetailView({
         "Activity & Telemetry"
       ),
       React.createElement(McpPendingActivity, { runtime, server: server.name }),
+      React.createElement(McpServerNativeTaskActivity, {
+        runtime,
+        server: server.name
+      }),
       React.createElement(ObservedActivity, {
         observation,
         observationAvailable: isObservationAvailable

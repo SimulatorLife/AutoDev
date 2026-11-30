@@ -24,7 +24,6 @@ started still import from it.
 */
 import {
   closeSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -40,6 +39,7 @@ import path from "node:path";
 
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
+  isRuntimeSourceGenerationName,
   RUNTIME_SOURCE_GENERATION_PREFIX,
   runtimeSourceGenerationName,
   type RuntimeSourceTree
@@ -149,20 +149,31 @@ export function resolveProtectedRuntimeGenerations(
   const current = currentRuntimeSourceGeneration(codexHome);
   if (current) protectedSet.add(current);
   const stateFile = ingressGenerationsStateFile(codexHome);
-  if (!existsSync(stateFile)) return protectedSet;
   try {
     const parsed = JSON.parse(readFileSync(stateFile, "utf8")) as {
       protectedReleases?: unknown;
     };
-    if (Array.isArray(parsed.protectedReleases)) {
-      for (const item of parsed.protectedReleases) {
-        if (typeof item === "string" && item.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX)) {
-          protectedSet.add(item);
-        }
+    const releases = parsed?.protectedReleases;
+    if (
+      !Array.isArray(releases) ||
+      !releases.every(
+        (item): item is string =>
+          typeof item === "string" && isRuntimeSourceGenerationName(item)
+      )
+    ) {
+      throw new Error("Invalid Router release protection snapshot");
+    }
+    for (const release of releases) protectedSet.add(release);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return protectedSet;
+    // An unreadable or malformed snapshot is not evidence that rollback
+    // releases are unreferenced. Keep every source generation (and therefore
+    // its dependency closure) until the protected state is readable again.
+    for (const name of readdirSync(codexHome)) {
+      if (name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX)) {
+        protectedSet.add(name);
       }
     }
-  } catch {
-    /* ignore unreadable or mid-write state file */
   }
   return protectedSet;
 }

@@ -30,15 +30,20 @@ interface RpcEnvelope {
 
 
 
+function writeRpcLine(socket: Socket, line: string): void {
+  if (socket.destroyed || socket.writableEnded || !socket.writable) return;
+  socket.write(`${line}\n`);
+}
+
 function writeRpcError(
   socket: Socket,
   id: string,
   code: string,
   message: string
 ): void {
-  if (socket.destroyed) return;
-  socket.write(
-    `${JSON.stringify({ id, ok: false, error: { code, message } })}\n`
+  writeRpcLine(
+    socket,
+    JSON.stringify({ id, ok: false, error: { code, message } })
   );
 }
 
@@ -164,12 +169,14 @@ export class XacpxOrchestrationSocketRouter {
 
     admission.signal.addEventListener("abort", fail, { once: true });
     upstream.once("connect", () => {
+      if (hasSettled) return;
       wasForwarded = true;
       upstream.write(`${line}\n`);
     });
-    upstream.on("data", (chunk: Buffer) => {
+    upstream.setEncoding("utf8");
+    upstream.on("data", (chunk: string) => {
       if (hasSettled) return;
-      buffer += chunk.toString("utf8");
+      buffer += chunk;
       const newlineIndex = buffer.indexOf("\n");
       if (newlineIndex === -1) return;
       const responseLine = buffer.slice(0, newlineIndex).trim();
@@ -203,14 +210,14 @@ export class XacpxOrchestrationSocketRouter {
           }
         }
       }
-      if (!clientSocket.destroyed) {
-        clientSocket.write(`${responseLine}\n`);
-      }
+      writeRpcLine(clientSocket, responseLine);
       finish();
     });
     // A client disconnect cannot determine whether its request ran.
     // Retain the worker admission until the upstream settles or expires.
-    upstream.once("error", fail);
+    // Keep the upstream error listener attached for the socket's full lifetime
+    // so a secondary error during destroy cannot surface as unhandled.
+    upstream.on("error", fail);
     upstream.once("close", fail);
   }
 
@@ -218,9 +225,14 @@ export class XacpxOrchestrationSocketRouter {
     if (this.closeSocket) return;
     mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
     const server = createServer((socket) => {
+      // A peer that disconnects or resets while a reply or error is in flight
+      // emits EPIPE/ECONNRESET on the accepted socket; absorb it so a dying
+      // client cannot crash the Router ingress supervisor.
+      socket.on("error", () => undefined);
       let buffer = "";
-      socket.on("data", (chunk: Buffer) => {
-        buffer += chunk.toString("utf8");
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        buffer += chunk;
         if (Buffer.byteLength(buffer, "utf8") > MAX_RPC_LINE_BYTES) {
           buffer = "";
           socket.destroy();

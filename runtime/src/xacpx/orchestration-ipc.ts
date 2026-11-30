@@ -920,6 +920,10 @@ export async function startXacpxOrchestrationIpcServer(
 
   const server = createServer((socket) => {
     sockets.add(socket);
+    // A client or ingress proxy that closes or resets mid-reply emits
+    // EPIPE/ECONNRESET on the accepted socket; absorb it so a dying peer
+    // cannot crash the orchestration IPC server.
+    socket.on("error", () => undefined);
     socket.once("close", () => {
       sockets.delete(socket);
     });
@@ -955,7 +959,7 @@ export async function startXacpxOrchestrationIpcServer(
             requestId = request.id;
             const result = await handleMethod(request.method, request.params);
             const response: RpcSuccess = { id: request.id, ok: true, result };
-            if (!socket.destroyed) {
+            if (!socket.destroyed && !socket.writableEnded && socket.writable) {
               socket.write(`${JSON.stringify(response)}\n`);
             }
           } catch (error) {
@@ -968,7 +972,7 @@ export async function startXacpxOrchestrationIpcServer(
               ok: false,
               error: { code, message: errorMessage(error) }
             };
-            if (!socket.destroyed) {
+            if (!socket.destroyed && !socket.writableEnded && socket.writable) {
               socket.write(`${JSON.stringify(response)}\n`);
             }
           }
@@ -977,10 +981,12 @@ export async function startXacpxOrchestrationIpcServer(
     });
   });
 
+  const onServerError = (): void => undefined;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(socketPath, () => {
       server.off("error", reject);
+      server.on("error", onServerError);
       try {
         chmodSync(socketPath, 0o600);
       } catch {
@@ -1010,6 +1016,7 @@ export async function startXacpxOrchestrationIpcServer(
       }
       sockets.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      server.off("error", onServerError);
       rmSync(socketPath, { force: true });
     }
   };

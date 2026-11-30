@@ -1326,6 +1326,7 @@ function mcpRuntimeView(codexHome: string): Record<string, unknown> {
     publishedAt: evidence?.publishedAt ?? null,
     inFlight: evidence?.inFlight ?? null,
     nativeTasks: evidence?.nativeTasks ?? null,
+    nativeTaskScopes: evidence?.nativeTaskScopes ?? null,
     commandScheduler: evidence?.commandScheduler ?? null,
     observedServers: observed === null ? null : servers.length,
     health,
