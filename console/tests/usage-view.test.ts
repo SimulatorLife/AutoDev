@@ -1088,3 +1088,145 @@ test("UsageView separates root launches from child delegations and marks pre-sel
     /Not applicable: pre-selection provider filter is active/u
   );
 });
+
+test("UsageView Active Sessions consumes nativeTaskScopes per session with masked IDs and fails closed on partial or unavailable evidence", () => {
+  const activeSessions = {
+    schema: "autodev-usage-active-sessions-v3" as const,
+    lifecycle: "ready" as const,
+    lifecycleChangedAt: "2026-11-29T12:00:00.000Z",
+    activeSessions: 2,
+    identifiedSessionCount: 2,
+    activeSubagentThreads: 1,
+    inFlightRequests: 1,
+    sessionIdentities: [
+      {
+        sessionId: "sess-alpha-1234567890",
+        state: "running" as const,
+        provider: "claude",
+        model: "claude-opus-5-5",
+        role: "orchestrator",
+        clientSurface: "codex_desktop" as const,
+        lastActivityAt: Date.parse("2026-11-29T12:00:00.000Z")
+      },
+      {
+        sessionId: "sess-beta-9876543210",
+        state: "running" as const,
+        provider: "codex",
+        model: "gpt-6-luna",
+        role: "worker",
+        clientSurface: "codex_cli" as const,
+        lastActivityAt: Date.parse("2026-11-29T11:59:00.000Z")
+      }
+    ],
+    sessionIdentitiesPartial: false,
+    unattributedLiveActivityCount: 0
+  };
+  const completeRuntime: ControlApiMcpRuntimeResponse = {
+    ...sampleMcpRuntime,
+    publishedAt: "2026-11-29T12:00:05.000Z",
+    nativeTasks: {
+      working: 2,
+      input_required: 0,
+      completed: 1,
+      failed: 0,
+      cancelled: 0,
+      terminal_unknown: 0,
+      uncertainBackends: 0
+    },
+    nativeTaskScopes: {
+      scopes: [
+        {
+          server: "commands",
+          tool: "test",
+          role: "validator",
+          workspace: "owner/repository",
+          sessionId: "sess-alpha-1234567890",
+          status: "working",
+          count: 2
+        },
+        {
+          server: "lsp",
+          tool: "hover",
+          role: null,
+          workspace: null,
+          sessionId: null,
+          status: "completed",
+          count: 1
+        }
+      ],
+      overflowTasks: 0
+    }
+  };
+
+  const observedMarkup = renderToStaticMarkup(
+    React.createElement(UsageView, {
+      selection: { range: "ACTIVE_SESSIONS", values: {} },
+      activeSessions,
+      activeMcpRuntime: completeRuntime
+    })
+  );
+  assert.match(observedMarkup, /Native Tasks/u);
+  assert.match(
+    observedMarkup,
+    /data-session-native-tasks="sess-alp…7890">2 active<\/span>/u
+  );
+  assert.match(
+    observedMarkup,
+    /data-session-native-tasks="sess-bet…3210">0<\/span>/u
+  );
+  // Session IDs stay masked in the rendered scope list, never printed raw.
+  assert.match(
+    observedMarkup,
+    /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-alp…7890/u
+  );
+  assert.doesNotMatch(observedMarkup, /session: sess-alpha-1234567890/u);
+
+  const partialRuntime: ControlApiMcpRuntimeResponse = {
+    ...completeRuntime,
+    nativeTasks: {
+      ...completeRuntime.nativeTasks!,
+      completed: 2,
+      uncertainBackends: 1
+    },
+    nativeTaskScopes: {
+      scopes: completeRuntime.nativeTaskScopes!.scopes,
+      overflowTasks: 1
+    }
+  };
+  const partialMarkup = renderToStaticMarkup(
+    React.createElement(UsageView, {
+      selection: { range: "ACTIVE_SESSIONS", values: {} },
+      activeSessions,
+      activeMcpRuntime: partialRuntime
+    })
+  );
+  assert.match(
+    partialMarkup,
+    /data-session-native-tasks="sess-alp…7890">At least 2 active<\/span>/u
+  );
+  assert.match(
+    partialMarkup,
+    /data-session-native-tasks="sess-bet…3210">Partial: unknown<\/span>/u
+  );
+  assert.match(partialMarkup, /Partial coverage: uncertain creation/u);
+  assert.match(
+    partialMarkup,
+    /Partial scope coverage: 1 retained Task lacked a retained scope/u
+  );
+
+  const unavailableMarkup = renderToStaticMarkup(
+    React.createElement(UsageView, {
+      selection: { range: "ACTIVE_SESSIONS", values: {} },
+      activeSessions,
+      activeMcpRuntime: null
+    })
+  );
+  assert.match(
+    unavailableMarkup,
+    /data-session-native-tasks="sess-alp…7890">Not observed<\/span>/u
+  );
+  assert.match(
+    unavailableMarkup,
+    /data-session-native-tasks="sess-bet…3210">Not observed<\/span>/u
+  );
+});

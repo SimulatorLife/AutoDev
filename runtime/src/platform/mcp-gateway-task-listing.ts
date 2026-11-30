@@ -17,6 +17,7 @@ import {
 } from "../config/render-chatgpt-supergateway.ts";
 import {
   closeToolDiscoverySession,
+  listPaginatedMcpTools,
   probeLiveToolListing
 } from "../mcp/tool-discovery.ts";
 import { resolveGatewayClient } from "../mcp/gateway-client.ts";
@@ -293,14 +294,19 @@ export interface GatewayXacpxReport {
     | "initialize-failed"
     | "router-ipc-unavailable"
     | "scoped-call-failed"
-    | "unexpected-task-list";
+    | "unexpected-task-list"
+    | "incomplete-tool-surface"
+    | "peer-capability-unavailable"
+    | "unexpected-peer-list";
 }
 
 /**
 Qualify the real XACPX backend through a fresh, normally admitted local
-operator session, rather than the discovery-only coordinator. The
-read-only task listing must be empty. Never forge a ChatGPT conversation,
-launch children, return task data or surface arbitrary upstream errors.
+operator session, rather than the discovery-only coordinator. Both the
+read-only task listing and peer delegation listing must succeed and be empty,
+and the admitted backend must expose the complete required XACPX task and peer
+tool surface. Never forge a ChatGPT conversation, launch children, return task
+data or surface arbitrary upstream errors.
 */
 export async function checkGatewayXacpx(
   codexHome: string,
@@ -355,14 +361,45 @@ export async function checkGatewayXacpx(
       );
       if (result.isError) return await callFailure();
       const content = result.structuredContent;
-      return [{
-        role,
-        status: isRecord(content) && Array.isArray(content.tasks) && content.tasks.length === 0
-          ? "ok"
-          : "unexpected-task-list"
-      }];
+      if (!isRecord(content) || !Array.isArray(content.tasks) || content.tasks.length !== 0) {
+        return [{ role, status: "unexpected-task-list" }];
+      }
     } catch {
       return await callFailure();
+    }
+    try {
+      const discoveredTools: string[] = [];
+      await listPaginatedMcpTools(client, (tool) => discoveredTools.push(tool.name));
+      if (missingRequiredXacpxTools(discoveredTools).length > 0) {
+        return [{ role, status: "incomplete-tool-surface" }];
+      }
+    } catch {
+      return [{ role, status: "incomplete-tool-surface" }];
+    }
+    try {
+      const peerResult = await client.callTool(
+        {
+          name: "peer_list",
+          arguments: {},
+          _meta: { [SESSION_GRANT_META_KEY]: connection.grant() }
+        },
+        undefined,
+        { timeout: 40_000 }
+      );
+      if (peerResult.isError) {
+        return [{ role, status: "peer-capability-unavailable" }];
+      }
+      const peerContent = peerResult.structuredContent;
+      if (
+        !isRecord(peerContent) ||
+        !Array.isArray(peerContent.requests) ||
+        peerContent.requests.length !== 0
+      ) {
+        return [{ role, status: "unexpected-peer-list" }];
+      }
+      return [{ role, status: "ok" }];
+    } catch {
+      return [{ role, status: "peer-capability-unavailable" }];
     }
   } finally {
     await closeToolDiscoverySession(client, transport);

@@ -1294,7 +1294,20 @@ function serviceFixture(root: string) {
           : server === "lsp"
             ? ["lsp_find_symbol", "lsp_workspace_diagnostics"]
             : server === "xacpx"
-              ? ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel"]
+              ? [
+                  "delegate_request",
+                  "task_get",
+                  "task_list",
+                  "task_watch",
+                  "task_cancel",
+                  "peer_delegate",
+                  "peer_approve",
+                  "peer_watch",
+                  "peer_confirm",
+                  "peer_cancel",
+                  "peer_list",
+                  "peer_get"
+                ]
               : server === "openaiDeveloperDocs"
                 ? ["search_openai_docs", "list_openai_docs"]
                 : server === "context7"
@@ -1743,7 +1756,18 @@ test(
       assert.equal(events.length, 0);
 
       const completeLifecycle = [
-        "delegate_request", "task_get", "task_list", "task_watch", "task_cancel"
+        "delegate_request",
+        "task_get",
+        "task_list",
+        "task_watch",
+        "task_cancel",
+        "peer_delegate",
+        "peer_approve",
+        "peer_watch",
+        "peer_confirm",
+        "peer_cancel",
+        "peer_list",
+        "peer_get"
       ];
       xacpxTools = [...completeLifecycle, "agent_send"];
       const initial = await reconcile();

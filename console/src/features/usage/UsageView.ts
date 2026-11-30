@@ -64,6 +64,10 @@ import {
   MUTED_META_CLASS
 } from "../../components/ui/text-classes.ts";
 import {
+  McpNativeTaskEvidence,
+  mcpNativeTasksSummaryLabel
+} from "../mcps/runtime-evidence.ts";
+import {
   UsageFreshnessControls,
   type UsageFreshnessProperties
 } from "./UsageFreshnessControls.ts";
@@ -93,6 +97,14 @@ export interface UsageViewProps {
   that as unavailable rather than as an empty scope.
   */
   readonly activeSessions?: UsageActiveSessions | undefined;
+  /**
+  Live gateway MCP runtime evidence for the `ACTIVE_SESSIONS` scope.
+
+  Read independently of `/control/runtime` so a missing or stale gateway
+  observation leaves live session counts intact and renders Native MCP Tasks as
+  Not observed.
+  */
+  readonly activeMcpRuntime?: ControlApiMcpRuntimeResponse | null | undefined;
   /**
   The session scope the page is narrowed to, when the operator typed one.
   
@@ -270,83 +282,99 @@ whole session's diagnostics without a second click. The label stays
 redacted: the id is in the link, and a link's own href is not the same as a
 table cell that prints an identity in full.
 */
-const LIVE_SESSION_COLUMNS: readonly ColumnDef<
-  DataTableFeatures,
-  UsageActiveSessionIdentity
->[] = [
-  {
-    id: "session",
-    header: "Session",
-    cell: ({ row: { original: session } }) =>
-      React.createElement(
-        NavigationLink,
-        {
-          href: `/usage?range=24H&sessionId=${encodeURIComponent(session.sessionId)}`,
-          className: ACTION_LINK_CLASS
-        },
-        redactedSessionLabel(session.sessionId)
-      ),
-    meta: {
-      weight: 120,
-      align: "tokens"
+function liveSessionColumns(
+  mcpRuntime: ControlApiMcpRuntimeResponse | null
+): readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] {
+  return [
+    {
+      id: "session",
+      header: "Session",
+      cell: ({ row: { original: session } }) =>
+        React.createElement(
+          NavigationLink,
+          {
+            href: `/usage?range=24H&sessionId=${encodeURIComponent(session.sessionId)}`,
+            className: ACTION_LINK_CLASS
+          },
+          redactedSessionLabel(session.sessionId)
+        ),
+      meta: {
+        weight: 120,
+        align: "tokens"
+      }
+    },
+    {
+      id: "client-surface",
+      header: "Client",
+      cell: ({ row: { original: session } }) =>
+        formatClientSurface(session.clientSurface),
+      meta: {
+        weight: 140
+      }
+    },
+    {
+      id: "activity",
+      header: "Activity",
+      cell: ({ row: { original: session } }) =>
+        session.state.replaceAll("_", " "),
+      meta: {
+        weight: 120
+      }
+    },
+    {
+      id: "provider",
+      header: "Provider",
+      cell: ({ row: { original: session } }) =>
+        session.provider ?? NOT_OBSERVED_LABEL,
+      meta: { weight: 120, align: "tokens" }
+    },
+    {
+      id: "model",
+      header: "Model",
+      cell: ({ row: { original: session } }) =>
+        session.model ?? NOT_OBSERVED_LABEL,
+      meta: { weight: 150, align: "tokens" }
+    },
+    {
+      id: "role",
+      header: "Role",
+      cell: ({ row: { original: session } }) =>
+        session.role ?? NOT_OBSERVED_LABEL,
+      meta: { weight: 100, align: "tokens" }
+    },
+    {
+      id: "native-tasks",
+      header: "Native Tasks",
+      cell: ({ row: { original: session } }) =>
+        React.createElement(
+          "span",
+          { "data-session-native-tasks": redactedSessionLabel(session.sessionId) },
+          mcpNativeTasksSummaryLabel(
+            mcpRuntime,
+            (scope) => scope.sessionId === session.sessionId
+          )
+        ),
+      meta: { weight: 140, align: "tokens" }
+    },
+    {
+      id: "last-activity",
+      header: "Last activity",
+      cell: ({ row: { original: session } }) =>
+        React.createElement(InstantDisplay, {
+          value: new Date(session.lastActivityAt).toISOString(),
+          label: "Last activity"
+        }),
+      meta: {
+        weight: 180,
+        align: "tokens"
+      }
     }
-  },
-  {
-    id: "client-surface",
-    header: "Client",
-    cell: ({ row: { original: session } }) =>
-      formatClientSurface(session.clientSurface),
-    meta: {
-      weight: 140
-    }
-  },
-  {
-    id: "activity",
-    header: "Activity",
-    cell: ({ row: { original: session } }) =>
-      session.state.replaceAll("_", " "),
-    meta: {
-      weight: 120
-    }
-  },
-  {
-    id: "provider",
-    header: "Provider",
-    cell: ({ row: { original: session } }) =>
-      session.provider ?? NOT_OBSERVED_LABEL,
-    meta: { weight: 120, align: "tokens" }
-  },
-  {
-    id: "model",
-    header: "Model",
-    cell: ({ row: { original: session } }) =>
-      session.model ?? NOT_OBSERVED_LABEL,
-    meta: { weight: 150, align: "tokens" }
-  },
-  {
-    id: "role",
-    header: "Role",
-    cell: ({ row: { original: session } }) =>
-      session.role ?? NOT_OBSERVED_LABEL,
-    meta: { weight: 100, align: "tokens" }
-  },
-  {
-    id: "last-activity",
-    header: "Last activity",
-    cell: ({ row: { original: session } }) =>
-      React.createElement(InstantDisplay, {
-        value: new Date(session.lastActivityAt).toISOString(),
-        label: "Last activity"
-      }),
-    meta: {
-      weight: 180,
-      align: "tokens"
-    }
-  }
-];
+  ];
+}
 
 function renderActiveSessionsScope(
-  active: UsageActiveSessions | undefined
+  active: UsageActiveSessions | undefined,
+  activeMcpRuntime: ControlApiMcpRuntimeResponse | null = null
 ): React.JSX.Element {
   if (active === undefined) {
     return React.createElement(
@@ -440,11 +468,15 @@ function renderActiveSessionsScope(
             )
           : React.createElement(DataTable<UsageActiveSessionIdentity>, {
               data: active.sessionIdentities,
-              columns: LIVE_SESSION_COLUMNS,
+              columns: liveSessionColumns(activeMcpRuntime),
               keyExtractor: (session) => session.sessionId,
               emptyMessage: "No identified live sessions were observed.",
               label: "Live Runtime sessions"
-            })
+            }),
+      React.createElement(McpNativeTaskEvidence, {
+        runtime: activeMcpRuntime,
+        formatSessionId: redactedSessionLabel
+      })
     )
   );
 }
@@ -2732,6 +2764,7 @@ export function UsageView({
   traceLookup,
   selection = DEFAULT_SELECTION,
   activeSessions,
+  activeMcpRuntime = null,
   sessionScope,
   sessionView,
   fleetView,
@@ -2846,7 +2879,7 @@ export function UsageView({
             ? renderTraceLookup(traceLookup, selection)
             : null,
           isActiveSessions
-            ? renderActiveSessionsScope(activeSessions)
+            ? renderActiveSessionsScope(activeSessions, activeMcpRuntime)
             : metrics === undefined
               ? null
               : React.createElement(

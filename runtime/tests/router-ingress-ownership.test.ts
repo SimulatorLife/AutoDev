@@ -301,7 +301,7 @@ test(
     const script = [
       `import { startXacpxOrchestrationIpcServer } from ${JSON.stringify(moduleUrl)};`,
       `const server = await startXacpxOrchestrationIpcServer({ socketPath: ${JSON.stringify(socketPath)}, manager: {} });`,
-      'process.stdout.write("READY\\n");',
+      String.raw`process.stdout.write("READY\n");`,
       'process.once("SIGTERM", async () => { await server.close(); process.exit(0); });'
     ].join("\n");
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
@@ -386,7 +386,7 @@ test(
       `const router = new XacpxOrchestrationSocketRouter(${JSON.stringify(publicSocket)}, () => ({ generationId: "gen-1", signal: new AbortController().signal, finish: () => undefined }));`,
       `router.registerGeneration("gen-1", ${JSON.stringify(workerSocket)});`,
       "await router.listen();",
-      'process.stdout.write("READY\\n");',
+      String.raw`process.stdout.write("READY\n");`,
       'process.once("SIGTERM", async () => { await router.close(); process.exit(0); });'
     ].join("\n");
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], {

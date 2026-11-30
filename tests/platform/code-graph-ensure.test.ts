@@ -1,22 +1,27 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import {
   checkCodeGraphDatabase,
+  type CodeGraphRepositorySummary,
   codeGraphStateDir,
   ensureCodeGraph,
   gitRoot,
+  inspectCodeGraphRepository,
+  isCodeGraphRepositoryHealthy,
   runCodeGraphWorker
 } from "@simulatorlife/autodev-runtime/platform/code-graph-ensure";
 import { patchCodeGraphContextFalkorDb } from "@simulatorlife/autodev-runtime/platform/install-materializer";
@@ -26,11 +31,12 @@ interface Fixture {
   env: NodeJS.ProcessEnv;
   calls(): string[];
   setIndexed(paths: string[]): void;
+  setRepositories(repositories: readonly CodeGraphRepositorySummary[]): void;
   cleanup(): void;
 }
 
 // A git checkout plus a fake `codegraphcontext` that records each call and
-// answers `query` with the repository paths the test says are indexed.
+// answers `query` with the repository summaries the test configures.
 function fixture(): Fixture {
   const base = mkdtempSync(join(tmpdir(), "autodev-code-graph-"));
   const repository = join(base, "repo");
@@ -60,13 +66,25 @@ case "$1" in
       exit 1
     fi
     echo "Services initialized."; cat "${indexed}" ;;
-  index|update) exit "\${FAKE_CGC_EXIT:-0}" ;;
+  index|update)
+    if [ "\${FAKE_CGC_EXIT:-0}" != "0" ]; then
+      exit "\${FAKE_CGC_EXIT}"
+    fi
+    if [ "\${FAKE_CGC_KEEP_INDEXED:-0}" != "1" ]; then
+      printf '[{"path":"%s","files":1,"codeFiles":1,"symbols":1}]\n' "$3" > "${indexed}"
+    fi
+    exit 0 ;;
 esac
 `,
     { mode: 0o755 }
   );
   const root = gitRoot(repository);
   assert.ok(root);
+  const setRepositories = (
+    repositories: readonly CodeGraphRepositorySummary[]
+  ): void => {
+    writeFileSync(indexed, JSON.stringify(repositories));
+  };
   return {
     root,
     env: {
@@ -76,7 +94,10 @@ esac
     },
     calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
     setIndexed: (paths) =>
-      writeFileSync(indexed, JSON.stringify(paths.map((path) => ({ path })))),
+      setRepositories(
+        paths.map((path) => ({ path, files: 1, codeFiles: 1, symbols: 1 }))
+      ),
+    setRepositories,
     cleanup: () => rmSync(base, { recursive: true, force: true })
   };
 }
@@ -85,7 +106,12 @@ test("a repository the graph does not list is indexed and stamped", (t) => {
   const f = fixture();
   t.after(f.cleanup);
   assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
-  assert.deepEqual(f.calls().slice(1), [`index --no-progress ${f.root}`]);
+  assert.equal(f.calls()[1], `index --no-progress ${f.root}`);
+  assert.equal(
+    f.calls().length,
+    3,
+    "index runs pre-check query, index, and post-index readiness query"
+  );
   const stateDir = codeGraphStateDir(f.root, f.env);
   const state = JSON.parse(
     readFileSync(join(stateDir, "state.json"), "utf8")
@@ -100,14 +126,19 @@ test("a listed repository is refreshed, then skipped until the checkout changes"
   t.after(f.cleanup);
   f.setIndexed([f.root]);
   assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-  assert.deepEqual(f.calls().slice(1), [`update --quiet ${f.root}`]);
+  assert.equal(f.calls()[1], `update --quiet ${f.root}`);
 
+  const callsAfterUpdate = f.calls().length;
   assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
-  assert.equal(f.calls().length, 3, "a fresh graph only runs the query");
+  assert.equal(
+    f.calls().length,
+    callsAfterUpdate + 1,
+    "a fresh graph only runs the query"
+  );
 
   writeFileSync(join(f.root, "b.ts"), "export const b = 2;\n");
   assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-  assert.equal(f.calls().at(-1), `update --quiet ${f.root}`);
+  assert.equal(f.calls().at(-2), `update --quiet ${f.root}`);
 });
 
 test("a content edit to an already-dirty file invalidates the graph stamp", (t) => {
@@ -127,7 +158,7 @@ test("a content edit to an already-dirty file invalidates the graph stamp", (t) 
   assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
   writeFileSync(untracked, "export const b = 3;\n");
   assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-  assert.equal(f.calls().at(-1), `update --quiet ${f.root}`);
+  assert.equal(f.calls().at(-2), `update --quiet ${f.root}`);
 });
 
 test("a stamp from an earlier run does not skip a repository the graph lost", (t) => {
@@ -384,4 +415,310 @@ test("patchCodeGraphContextFalkorDb updates upstream and prior patches so shutdo
     upgraded,
     /Redis\(host="127\.0\.0\.1", port=port, password=os\.getenv/u
   );
+});
+
+test("zero linked symbols on indexed code files fails readiness and forces refresh", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  f.setIndexed([f.root]);
+  assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+  assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+
+  // Simulate the FalkorDB occurrence_index bug: files and codeFiles are present,
+  // but 0 symbols are linked via `(File)-[:CONTAINS]->(symbol)`.
+  f.setRepositories([
+    { path: f.root, files: 103, codeFiles: 90, symbols: 0 }
+  ]);
+  const summary = inspectCodeGraphRepository(f.root, f.env);
+  assert.deepEqual(summary, {
+    path: f.root,
+    files: 103,
+    codeFiles: 90,
+    symbols: 0
+  });
+  assert.equal(isCodeGraphRepositoryHealthy(summary), false);
+
+  const unhealthyCheck = captureOutput(() => {
+    assert.equal(checkCodeGraphDatabase(f.env, f.root), 1);
+  });
+  assert.match(
+    unhealthyCheck.stderr,
+    /CodeGraphContext graph database is unhealthy.*90 indexed code files.*0 linked symbols/u
+  );
+
+  // If the refresh itself still yields 0 linked symbols, the worker fails
+  // instead of stamping the broken graph fresh and removes any prior stamp.
+  const stateDir = codeGraphStateDir(f.root, f.env);
+  const failedRefresh = captureOutput(() => {
+    assert.equal(
+      runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_KEEP_INDEXED: "1" }),
+      "failed"
+    );
+  });
+  assert.match(failedRefresh.stderr, /0 linked symbols/u);
+  assert.equal(existsSync(join(stateDir, "state.json")), false);
+  assert.equal(existsSync(join(stateDir, "lock")), false);
+
+  // Once the underlying index produces linked symbols, refresh succeeds and
+  // database readiness returns healthy.
+  assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+  assert.equal(existsSync(join(stateDir, "state.json")), true);
+  const healthyCheck = captureOutput(() => {
+    assert.equal(checkCodeGraphDatabase(f.env, f.root), 0);
+  });
+  assert.match(healthyCheck.stdout, /ok CodeGraphContext graph database/u);
+  assert.equal(healthyCheck.stderr, "");
+});
+
+test("failed update clears any prior freshness stamp so a partial graph is never skipped", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  f.setIndexed([f.root]);
+  assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+  const stateDir = codeGraphStateDir(f.root, f.env);
+  assert.equal(existsSync(join(stateDir, "state.json")), true);
+
+  writeFileSync(join(f.root, "b.ts"), "export const b = 2;\n");
+  assert.equal(
+    runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_EXIT: "1" }),
+    "failed"
+  );
+  assert.equal(
+    existsSync(join(stateDir, "state.json")),
+    false,
+    "prior stamp is cleared before running update"
+  );
+});
+
+test("non-code repositories with zero symbols remain healthy while empty repositories fail", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  f.setRepositories([{ path: f.root, files: 6, codeFiles: 0, symbols: 0 }]);
+  assert.equal(
+    isCodeGraphRepositoryHealthy({
+      path: f.root,
+      files: 6,
+      codeFiles: 0,
+      symbols: 0
+    }),
+    true
+  );
+  const okOutput = captureOutput(() => {
+    assert.equal(checkCodeGraphDatabase(f.env, f.root), 0);
+  });
+  assert.match(okOutput.stdout, /ok CodeGraphContext graph database/u);
+
+  f.setRepositories([{ path: f.root, files: 0, codeFiles: 0, symbols: 0 }]);
+  const emptyOutput = captureOutput(() => {
+    assert.equal(checkCodeGraphDatabase(f.env, f.root), 1);
+  });
+  assert.match(emptyOutput.stderr, /0 indexed files/u);
+});
+
+test("patchCodeGraphContextFalkorDb drops FalkorDB occurrence_index range indexes idempotently", (t) => {
+  const base = mkdtempSync(join(tmpdir(), "autodev-cgc-schema-patch-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const indexingDir = join(base, "tools", "indexing");
+  mkdirSync(indexingDir, { recursive: true });
+  const schemaPath = join(indexingDir, "schema.py");
+  const upstreamSchema = [
+    "                # occurrence_index is part of the MERGE key for these labels",
+    "                # (#1393), so it belongs in the supporting index.",
+    "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
+    "                    ddl.run(",
+    '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
+    '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number, {_var}.occurrence_index)"',
+    "                    )"
+  ].join("\n");
+  writeFileSync(schemaPath, `${upstreamSchema}\n`, "utf8");
+
+  patchCodeGraphContextFalkorDb(base);
+  const patched = readFileSync(schemaPath, "utf8");
+  assert.match(
+    patched,
+    /DROP INDEX FOR \(\{_var\}:\{_label\}\)"\n\s+f"ON \(\{_var\}\.occurrence_index\)"/u
+  );
+  assert.match(
+    patched,
+    /ON \(\{_var\}\.name, \{_var\}\.path, \{_var\}\.line_number\)"/u
+  );
+  assert.doesNotMatch(
+    patched,
+    /ON \(\{_var\}\.name, \{_var\}\.path, \{_var\}\.line_number, \{_var\}\.occurrence_index\)"/u
+  );
+
+  // Applying the patch a second time is a no-op.
+  patchCodeGraphContextFalkorDb(base);
+  assert.equal(readFileSync(schemaPath, "utf8"), patched);
+});
+
+function findInstalledCgcVenv(): {
+  readonly python: string;
+  readonly packageDir: string;
+} | null {
+  const venvRoot = join(
+    homedir(),
+    ".local",
+    "pipx",
+    "venvs",
+    "codegraphcontext"
+  );
+  const python = join(venvRoot, "bin", "python");
+  const libDir = join(venvRoot, "lib");
+  if (!existsSync(python) || !existsSync(libDir)) return null;
+  for (const entry of readdirSync(libDir)) {
+    if (!entry.startsWith("python")) continue;
+    const packageDir = join(libDir, entry, "site-packages", "codegraphcontext");
+    if (existsSync(join(packageDir, "tools", "indexing", "schema.py")))
+      return { python, packageDir };
+  }
+  return null;
+}
+
+test("patched FalkorDB schema preserves TypeScript symbols and parameters across RDB reloads", (t) => {
+  const installed = findInstalledCgcVenv();
+  if (!installed) {
+    t.skip("local codegraphcontext pipx venv is unavailable");
+    return;
+  }
+  const base = mkdtempSync(join(tmpdir(), "autodev-cgc-falkor-rdb-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+
+  const patchedOverlay = join(base, "overlay");
+  mkdirSync(join(patchedOverlay, "tools", "indexing"), { recursive: true });
+  copyFileSync(
+    join(installed.packageDir, "tools", "indexing", "schema.py"),
+    join(patchedOverlay, "tools", "indexing", "schema.py")
+  );
+  patchCodeGraphContextFalkorDb(patchedOverlay);
+  const patchedSchemaPath = join(
+    patchedOverlay,
+    "tools",
+    "indexing",
+    "schema.py"
+  );
+
+  const probeScript = `
+import asyncio, importlib.util, json, sys
+from pathlib import Path
+from codegraphcontext.core.database_falkordb import FalkorDBManager
+from codegraphcontext.core.jobs import JobManager
+from codegraphcontext.tools.code_finder import CodeFinder
+from codegraphcontext.tools.graph_builder import GraphBuilder
+from codegraphcontext.tools.handlers.management_handlers import get_repository_stats
+import codegraphcontext.tools.graph_builder as gb_mod
+import codegraphcontext.tools.indexing.schema as schema_mod
+
+base = Path(sys.argv[1]).resolve()
+patched_schema_path = Path(sys.argv[2]).resolve()
+repo = base / "ts-repo"
+repo.mkdir()
+(repo / "sample.ts").write_text(
+    "export function alpha(x: number): number { return beta(x); }\\n"
+    "export function beta(y: number): number { return y + 1; }\\n"
+    "export class Service { run(z: string) { return alpha(z.length); } }\\n"
+    "export interface Config { name: string; }\\n",
+    encoding="utf-8",
+)
+db_path = str(base / "test.db")
+sock_path = str(base / "test.sock")
+
+def reset_singleton():
+    FalkorDBManager._instance = None
+    FalkorDBManager._failed_configurations.clear()
+
+# 1. Start with a persisted RDB that has the upstream occurrence_index range index.
+mgr = FalkorDBManager(db_path=db_path, socket_path=sock_path)
+try:
+    with mgr.get_driver().session() as s:
+        for label, var in schema_mod.POSITIONAL_IDENTITY_LABELS.items():
+            s.run(f"CREATE INDEX FOR ({var}:{label}) ON ({var}.name, {var}.path, {var}.line_number, {var}.occurrence_index)")
+    gb = GraphBuilder(mgr, JobManager(), asyncio.new_event_loop())
+    asyncio.run(gb.build_graph_from_path_async(repo))
+finally:
+    mgr.shutdown()
+    reset_singleton()
+
+# 2. Load the patched schema module and verify it repairs the reloaded RDB and
+#    preserves linked TS symbols + parameters across another RDB save/reload.
+spec = importlib.util.spec_from_file_location("patched_cgc_schema", patched_schema_path)
+patched = importlib.util.module_from_spec(spec)
+patched.__package__ = "codegraphcontext.tools.indexing"
+spec.loader.exec_module(patched)
+gb_mod.create_graph_schema = patched.create_graph_schema
+
+mgr2 = FalkorDBManager(db_path=db_path, socket_path=sock_path)
+try:
+    gb2 = GraphBuilder(mgr2, JobManager(), asyncio.new_event_loop())
+    gb2.delete_repository_from_graph(str(repo))
+    asyncio.run(gb2.build_graph_from_path_async(repo))
+    repaired_stats = get_repository_stats(CodeFinder(mgr2), repo_path=str(repo))["stats"]
+finally:
+    mgr2.shutdown()
+    reset_singleton()
+
+mgr3 = FalkorDBManager(db_path=db_path, socket_path=sock_path)
+try:
+    gb3 = GraphBuilder(mgr3, JobManager(), asyncio.new_event_loop())
+    gb3.delete_repository_from_graph(str(repo))
+    asyncio.run(gb3.build_graph_from_path_async(repo))
+    cf3 = CodeFinder(mgr3)
+    persisted_stats = get_repository_stats(cf3, repo_path=str(repo))["stats"]
+    with mgr3.get_driver().session() as s:
+        params = s.run("MATCH (fn:Function)-[:HAS_PARAMETER]->(p:Parameter) RETURN count(p) AS c").single()["c"]
+        occ_indexes = sorted(
+            r["label"]
+            for r in s.run("CALL db.indexes()").data()
+            if "occurrence_index" in (r.get("properties") or [])
+        )
+    callers = cf3.who_calls_function("beta", repo_path=str(repo))
+    by_arg = cf3.find_functions_by_argument("x", repo_path=str(repo))
+finally:
+    mgr3.shutdown()
+    reset_singleton()
+
+print(json.dumps({
+    "repairedStats": repaired_stats,
+    "persistedStats": persisted_stats,
+    "params": params,
+    "occIndexes": occ_indexes,
+    "callers": [c["caller_function"] for c in callers],
+    "byArg": [f["function_name"] for f in by_arg],
+}))
+`;
+
+  const result = spawnSync(
+    installed.python,
+    ["-c", probeScript, base, patchedSchemaPath],
+    { encoding: "utf8" }
+  );
+  assert.equal(
+    result.status,
+    0,
+    `isolated FalkorDB probe failed: ${result.stderr || result.stdout}`
+  );
+  const parsed = JSON.parse(result.stdout.trim()) as {
+    repairedStats: { files: number; functions: number; classes: number };
+    persistedStats: { files: number; functions: number; classes: number };
+    params: number;
+    occIndexes: string[];
+    callers: string[];
+    byArg: string[];
+  };
+  assert.deepEqual(parsed.repairedStats, {
+    files: 1,
+    functions: 3,
+    classes: 1,
+    modules: 0
+  });
+  assert.deepEqual(parsed.persistedStats, {
+    files: 1,
+    functions: 3,
+    classes: 1,
+    modules: 0
+  });
+  assert.equal(parsed.params, 3);
+  assert.deepEqual(parsed.occIndexes, []);
+  assert.deepEqual(parsed.callers, ["alpha"]);
+  assert.deepEqual(parsed.byArg, ["alpha"]);
 });

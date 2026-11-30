@@ -7,6 +7,7 @@ import {
   computePolicyDigest,
   missingRequiredXacpxTools,
   previousGrantSelection,
+  REQUIRED_XACPX_PEER_TOOLS,
   REQUIRED_XACPX_TOOLS
 } from "../src/platform/mcp-gateway-policy-review.ts";
 
@@ -62,10 +63,14 @@ test("a required server's missing review cannot become a permanent cache hit", (
   );
 });
 
-test("delegation requires the complete native XACPX task lifecycle", () => {
+test("delegation requires the complete native XACPX task and peer lifecycle", () => {
   assert.deepEqual(missingRequiredXacpxTools(undefined), REQUIRED_XACPX_TOOLS);
   assert.deepEqual(missingRequiredXacpxTools(["task_watch"]), [
-    "delegate_request", "task_get", "task_list", "task_cancel"
+    "delegate_request",
+    "task_get",
+    "task_list",
+    "task_cancel",
+    ...REQUIRED_XACPX_PEER_TOOLS
   ]);
   assert.deepEqual(missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "agent_send"]), []);
   for (const tool of REQUIRED_XACPX_TOOLS) {

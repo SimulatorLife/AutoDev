@@ -51,17 +51,25 @@ function compareNativeTaskScopes(
 
 function formatNativeTaskScope(
   scope: NativeTaskScope,
-  shouldIncludeServer: boolean
+  shouldIncludeServer: boolean,
+  formatSessionId?: (sessionId: string) => string
 ): string {
   const prefix = shouldIncludeServer
     ? `${scope.server} / ${scope.tool}`
     : scope.tool;
-  return `${prefix} — ${scope.count} ${NATIVE_TASK_STATUS_LABELS[scope.status]}; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${scope.sessionId ?? NOT_OBSERVED_LABEL}`;
+  const sessionLabel =
+    scope.sessionId === null
+      ? NOT_OBSERVED_LABEL
+      : formatSessionId
+        ? formatSessionId(scope.sessionId)
+        : scope.sessionId;
+  return `${prefix} — ${scope.count} ${NATIVE_TASK_STATUS_LABELS[scope.status]}; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${sessionLabel}`;
 }
 
 function renderNativeTaskScopeItem(
   scope: NativeTaskScope,
-  shouldIncludeServer: boolean
+  shouldIncludeServer: boolean,
+  formatSessionId?: (sessionId: string) => string
 ): React.JSX.Element {
   const key = JSON.stringify([
     scope.server,
@@ -74,17 +82,18 @@ function renderNativeTaskScopeItem(
   return React.createElement(
     "li",
     { key, className: MUTED_META_CLASS },
-    formatNativeTaskScope(scope, shouldIncludeServer)
+    formatNativeTaskScope(scope, shouldIncludeServer, formatSessionId)
   );
 }
 
 function renderNativeTaskScopeList(
   scopes: readonly NativeTaskScope[],
   shouldIncludeServer: boolean,
-  ariaLabel: string
+  ariaLabel: string,
+  formatSessionId?: (sessionId: string) => string
 ): React.JSX.Element {
   const items = scopes.map((scope) =>
-    renderNativeTaskScopeItem(scope, shouldIncludeServer)
+    renderNativeTaskScopeItem(scope, shouldIncludeServer, formatSessionId)
   );
   return React.createElement(
     "ul",
@@ -94,13 +103,15 @@ function renderNativeTaskScopeList(
 }
 
 /**
-Per-server retained native Task count from the gateway's source-owned scope
-projection. Never redistributes gateway-wide totals; overflow or uncertain
-backend creation makes every per-server count a lower bound (including zero).
+Summarize retained native Task counts for one attributed slice (server, session,
+or other verified scope dimension) directly from the gateway's source-owned
+`nativeTaskScopes` projection. Never redistributes gateway-wide totals; overflow
+or uncertain backend creation makes every slice count a lower bound (including
+zero).
 */
-export function mcpNativeTasksLabel(
+export function mcpNativeTasksSummaryLabel(
   runtime: ControlApiMcpRuntimeResponse | null,
-  server: string
+  matchesScope: (scope: NativeTaskScope) => boolean
 ): string {
   const counts = runtime?.nativeTasks;
   const taskScopes = runtime?.nativeTaskScopes;
@@ -108,7 +119,7 @@ export function mcpNativeTasksLabel(
   let active = 0;
   let terminal = 0;
   for (const scope of taskScopes.scopes) {
-    if (scope.server !== server) continue;
+    if (!matchesScope(scope)) continue;
     if (scope.status === "working" || scope.status === "input_required") {
       active += scope.count;
     } else {
@@ -124,6 +135,20 @@ export function mcpNativeTasksLabel(
   if (terminal > 0) parts.push(`${terminal} retained`);
   const summary = parts.join(", ");
   return isPartial ? `At least ${summary}` : summary;
+}
+
+/**
+Per-server retained native Task count from the gateway's source-owned scope
+projection.
+*/
+export function mcpNativeTasksLabel(
+  runtime: ControlApiMcpRuntimeResponse | null,
+  server: string
+): string {
+  return mcpNativeTasksSummaryLabel(
+    runtime,
+    (scope) => scope.server === server
+  );
 }
 
 export function McpServerNativeTasks({
@@ -197,9 +222,11 @@ Gateway-wide and scoped retained Task evidence. These are last-reported
 statuses, not live execution probes or historical outcome totals.
 */
 export function McpNativeTaskEvidence({
-  runtime
+  runtime,
+  formatSessionId
 }: {
   readonly runtime: ControlApiMcpRuntimeResponse | null;
+  readonly formatSessionId?: ((sessionId: string) => string) | undefined;
 }): React.JSX.Element {
   const counts = runtime?.nativeTasks;
   const taskScopes = runtime?.nativeTaskScopes;
@@ -223,7 +250,12 @@ export function McpNativeTaskEvidence({
   );
   const scopeList =
     sortedScopes.length > 0
-      ? renderNativeTaskScopeList(sortedScopes, true, "Native MCP Task scopes")
+      ? renderNativeTaskScopeList(
+          sortedScopes,
+          true,
+          "Native MCP Task scopes",
+          formatSessionId
+        )
       : null;
   return React.createElement(
     "section",

@@ -1,0 +1,1024 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import { type AddressInfo, createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
+import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import {
+  REQUIRED_XACPX_PEER_TOOLS,
+  REQUIRED_XACPX_TOOLS
+} from "../src/platform/mcp-gateway-policy-review.ts";
+import {
+  mcpGatewayAuthPaths,
+  MCP_GATEWAY_LABEL
+} from "../src/platform/mcp-gateway-service.ts";
+import { checkGatewayXacpx } from "../src/platform/mcp-gateway-task-listing.ts";
+import { RouterIngress } from "../src/router/ingress.ts";
+import { XacpxOrchestrationSocketRouter } from "../src/router/xacpx-ipc-proxy.ts";
+import { privateWrite } from "../src/shared/private-service-files.ts";
+import {
+  orchestrationCoordinatorSession,
+  orchestrationPeerRequestId
+} from "../src/shared/xacpx-coordinator-session.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import {
+  startXacpxOrchestrationIpcServer,
+  type XacpxPeerRequestRecord,
+  type XacpxPeerWatchResult
+} from "../src/xacpx/orchestration-ipc.ts";
+import {
+  boundPeerResult,
+  sanitizePeerCompletionError
+} from "../src/xacpx/peer-delegation.ts";
+
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+ensureLocalAdmission(process.env.CODEX_HOME!);
+
+interface RpcReply {
+  readonly id: string;
+  readonly ok: boolean;
+  readonly result?: unknown;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+async function sendIpc(
+  socketPath: string,
+  method: string,
+  params: Record<string, unknown>
+): Promise<RpcReply> {
+  const socket = createConnection(socketPath);
+  try {
+    await once(socket, "connect");
+    const response = new Promise<RpcReply>((resolve, reject) => {
+      let buffer = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        buffer += chunk;
+        const newline = buffer.indexOf("\n");
+        if (newline === -1) return;
+        try {
+          resolve(JSON.parse(buffer.slice(0, newline)) as RpcReply);
+        } catch (error) {
+          reject(error);
+        }
+      });
+      socket.once("error", reject);
+      socket.once("end", () => reject(new Error("IPC socket closed before reply")));
+      socket.setTimeout(10_000, () => reject(new Error(`IPC timed out: ${method}`)));
+    });
+    socket.write(`${JSON.stringify({ id: `${method}-${Date.now()}`, method, params })}\n`);
+    return await response;
+  } finally {
+    socket.destroy();
+  }
+}
+
+async function rpcOk<T>(
+  socketPath: string,
+  method: string,
+  params: Record<string, unknown>
+): Promise<T> {
+  const reply = await sendIpc(socketPath, method, params);
+  assert.equal(reply.ok, true, `${method} failed: ${reply.error?.message}`);
+  return reply.result as T;
+}
+
+function createScriptedAcpManager(
+  onPrompt: (prompt: string, sessionId: string) => Promise<string>
+): XacpxSessionManager {
+  let counter = 0;
+  return new XacpxSessionManager({
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "peer-fixture-acp" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: false }
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => {
+          counter += 1;
+          return { sessionId: `acp-peer-${counter}` };
+        })
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          const text = params.prompt
+            .map((block) => (block.type === "text" ? block.text : ""))
+            .join("");
+          const reply = await onPrompt(text, params.sessionId);
+          await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: reply }
+            }
+          });
+          return { stopReason: "end_turn" };
+        })
+        .onRequest(AGENT_METHODS.session_close, async () => ({}))
+    })
+  });
+}
+
+async function spawnWorker(
+  socketPath: string,
+  coordinatorSession: string,
+  role: string,
+  cwd: string,
+  task = "init worker"
+): Promise<{ taskId: string; workerSession: string }> {
+  const created = await rpcOk<{ taskId: string; workerSession: string }>(
+    socketPath,
+    "delegate.request",
+    { sourceHandle: coordinatorSession, targetAgent: role, cwd, task }
+  );
+  const watched = await rpcOk<{ status: string; task: { status: string } }>(
+    socketPath,
+    "task.watch",
+    {
+      coordinatorSession,
+      taskId: created.taskId,
+      mode: "until_attention_or_terminal",
+      timeoutMs: 5_000
+    }
+  );
+  assert.equal(watched.status, "terminal");
+  assert.equal(watched.task.status, "completed");
+  return created;
+}
+
+test(
+  "real upstream xacpx mcp-stdio exercises all seven peer RPC methods end to end",
+  { timeout: 30_000 },
+  async () => {
+    const home = realpathSync(mkdtempSync("/tmp/autodev-peer-mcp-"));
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(home, "workspace");
+    mkdirSync(codexHome, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    const socketPath = path.join(home, "ipc.sock");
+    const prompts: string[] = [];
+    const slowGate = Promise.withResolvers<void>();
+    const slowStarted = Promise.withResolvers<void>();
+
+    const manager = createScriptedAcpManager(async (prompt) => {
+      prompts.push(prompt);
+      if (prompt.includes("WAIT_FOR_CANCEL")) {
+        slowStarted.resolve();
+        await slowGate.promise;
+        return "LATE_RESULT_AFTER_CANCEL";
+      }
+      if (prompt.includes("COMPUTE_PEER_ANSWER")) {
+        return "PEER_ANSWER_42";
+      }
+      return "WORKER_READY";
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+      socketPath,
+      manager,
+      authorizedWorkspaceRoot: workspace,
+      repositoryRoot: REPO_ROOT
+    });
+
+    const coordinatorSession = "peer-mcp-coordinator";
+    const environment = {
+      ...chatgptSupergatewayEnvironment(
+        { home, codexHome, repositoryRoot: REPO_ROOT },
+        workspace,
+        process.execPath,
+        process.env.PATH ?? "/usr/bin:/bin"
+      ),
+      XACPX_ORCHESTRATION_SOCKET: socketPath,
+      AUTODEV_XACPX_WORKSPACE: workspace,
+      AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
+    };
+    const backend =
+      process.platform === "darwin"
+        ? externalMcpBackend(
+            "xacpx",
+            REPO_ROOT,
+            workspace,
+            process.execPath,
+            home,
+            codexHome,
+            { role: "orchestrator" }
+          )
+        : {
+            command: process.execPath,
+            args: [path.join(REPO_ROOT, "runtime/src/mcp/launcher.ts"), "xacpx"]
+          };
+
+    const client = new Client({
+      name: "autodev-peer-e2e",
+      version: "1.0.0"
+    });
+    const transport = new StdioClientTransport({
+      ...backend,
+      env: environment,
+      cwd: workspace,
+      stderr: "pipe"
+    });
+
+    try {
+      await client.connect(transport, { timeout: 20_000 });
+      const listed = new Set((await client.listTools()).tools.map((tool) => tool.name));
+      for (const tool of REQUIRED_XACPX_PEER_TOOLS) {
+        assert.ok(listed.has(tool), `xacpx mcp-stdio must expose ${tool}`);
+      }
+
+      // Spawn a child worker through delegate_request + task_watch.
+      const delegated = await client.callTool({
+        name: "delegate_request",
+        arguments: {
+          targetAgent: "explorer",
+          task: "Initial worker warmup",
+          workingDirectory: workspace
+        }
+      });
+      assert.notEqual(delegated.isError, true, JSON.stringify(delegated));
+      const taskId = (delegated.structuredContent as { taskId: string }).taskId;
+      const watchedTask = await client.callTool({
+        name: "task_watch",
+        arguments: { taskId, timeoutMs: 5_000 }
+      });
+      assert.notEqual(watchedTask.isError, true);
+
+      const agents = await client.callTool({ name: "agent_list", arguments: {} });
+      assert.notEqual(agents.isError, true);
+      const agentList = (agents.structuredContent as {
+        agents: Array<{ sessionAlias: string; displayName: string; workspace: string }>;
+      }).agents;
+      assert.equal(agentList.length, 1);
+      const targetWorker = agentList[0]!;
+
+      // 1. peer_delegate creates needs_confirmation and does NOT run until approved.
+      const promptsBeforeDelegate = prompts.length;
+      const created = await client.callTool({
+        name: "peer_delegate",
+        arguments: {
+          targetAlias: targetWorker.displayName,
+          targetWorkspace: targetWorker.workspace,
+          task: "COMPUTE_PEER_ANSWER",
+          requestId: "peer-req-1"
+        }
+      });
+      assert.notEqual(created.isError, true, JSON.stringify(created));
+      const createdRecord = created.structuredContent as XacpxPeerRequestRecord;
+      assert.equal(createdRecord.requestId, "peer-req-1");
+      assert.equal(createdRecord.status, "needs_confirmation");
+      assert.equal(prompts.length, promptsBeforeDelegate);
+
+      // Idempotent replay with identical inputs returns the same record.
+      const replayed = await client.callTool({
+        name: "peer_delegate",
+        arguments: {
+          targetAlias: targetWorker.displayName,
+          targetWorkspace: targetWorker.workspace,
+          task: "COMPUTE_PEER_ANSWER",
+          requestId: "peer-req-1"
+        }
+      });
+      assert.notEqual(replayed.isError, true);
+      assert.equal(
+        (replayed.structuredContent as XacpxPeerRequestRecord).createdAt,
+        createdRecord.createdAt
+      );
+
+      // 2. peer_list & 3. peer_get see the pending delegation.
+      const listedPending = await client.callTool({
+        name: "peer_list",
+        arguments: { status: "needs_confirmation" }
+      });
+      assert.notEqual(listedPending.isError, true);
+      assert.equal(
+        (listedPending.structuredContent as { requests: XacpxPeerRequestRecord[] })
+          .requests.length,
+        1
+      );
+      const fetched = await client.callTool({
+        name: "peer_get",
+        arguments: { requestId: "peer-req-1" }
+      });
+      assert.notEqual(fetched.isError, true);
+      assert.equal(
+        (fetched.structuredContent as XacpxPeerRequestRecord).status,
+        "needs_confirmation"
+      );
+
+      // 4. peer_approve starts execution and returns running immediately.
+      const approved = await client.callTool({
+        name: "peer_approve",
+        arguments: { requestId: "peer-req-1" }
+      });
+      assert.notEqual(approved.isError, true, JSON.stringify(approved));
+      const approvedRecord = approved.structuredContent as XacpxPeerRequestRecord;
+      assert.equal(approvedRecord.status, "running");
+      assert.equal(approvedRecord.approvedBy, coordinatorSession);
+
+      // 5. peer_watch observes terminal completion with result.
+      const watched = await client.callTool({
+        name: "peer_watch",
+        arguments: { requestId: "peer-req-1", timeoutMs: 5_000 }
+      });
+      assert.notEqual(watched.isError, true, JSON.stringify(watched));
+      const watchResult = watched.structuredContent as XacpxPeerWatchResult;
+      assert.equal(watchResult.status, "terminal");
+      assert.equal(watchResult.request.status, "completed");
+      assert.equal(watchResult.request.result, "PEER_ANSWER_42");
+      assert.equal(watchResult.request.resultTruncated, false);
+
+      // 6. peer_confirm marks delivered.
+      const confirmed = await client.callTool({
+        name: "peer_confirm",
+        arguments: { requestId: "peer-req-1" }
+      });
+      assert.notEqual(confirmed.isError, true, JSON.stringify(confirmed));
+      const deliveredRecord = confirmed.structuredContent as XacpxPeerRequestRecord;
+      assert.equal(deliveredRecord.status, "delivered");
+      assert.ok(deliveredRecord.deliveredAt);
+
+      // 7. peer_cancel withdraws unapproved request and cancels running request without backfilling.
+      const withdrawnCreate = await client.callTool({
+        name: "peer_delegate",
+        arguments: {
+          targetAlias: targetWorker.sessionAlias,
+          task: "WITHDRAW_BEFORE_APPROVE",
+          requestId: "peer-req-withdraw"
+        }
+      });
+      assert.notEqual(withdrawnCreate.isError, true);
+      const withdrawn = await client.callTool({
+        name: "peer_cancel",
+        arguments: { requestId: "peer-req-withdraw" }
+      });
+      assert.notEqual(withdrawn.isError, true);
+      assert.equal(
+        (withdrawn.structuredContent as XacpxPeerRequestRecord).status,
+        "cancelled"
+      );
+      const approveWithdrawn = await client.callTool({
+        name: "peer_approve",
+        arguments: { requestId: "peer-req-withdraw" }
+      });
+      assert.equal(approveWithdrawn.isError, true);
+
+      const runningCreate = await client.callTool({
+        name: "peer_delegate",
+        arguments: {
+          targetAlias: targetWorker.sessionAlias,
+          task: "WAIT_FOR_CANCEL",
+          requestId: "peer-req-cancel"
+        }
+      });
+      assert.notEqual(runningCreate.isError, true);
+      const runningApprove = await client.callTool({
+        name: "peer_approve",
+        arguments: { requestId: "peer-req-cancel" }
+      });
+      assert.notEqual(runningApprove.isError, true);
+      await slowStarted.promise;
+
+      const cancelled = await client.callTool({
+        name: "peer_cancel",
+        arguments: { requestId: "peer-req-cancel" }
+      });
+      assert.notEqual(cancelled.isError, true);
+      assert.equal(
+        (cancelled.structuredContent as XacpxPeerRequestRecord).status,
+        "cancelled"
+      );
+      const watchCancelled = await client.callTool({
+        name: "peer_watch",
+        arguments: { requestId: "peer-req-cancel", timeoutMs: 2_000 }
+      });
+      assert.notEqual(watchCancelled.isError, true);
+      assert.equal(
+        (watchCancelled.structuredContent as XacpxPeerWatchResult).request.status,
+        "cancelled"
+      );
+
+      // Let the underlying turn finish; cancelled record must NOT be overwritten.
+      slowGate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const afterLateFinish = await client.callTool({
+        name: "peer_get",
+        arguments: { requestId: "peer-req-cancel" }
+      });
+      const finalCancelled = afterLateFinish.structuredContent as XacpxPeerRequestRecord;
+      assert.equal(finalCancelled.status, "cancelled");
+      assert.equal(finalCancelled.result, undefined);
+    } finally {
+      slowGate.resolve();
+      await Promise.allSettled([client.close(), transport.close()]);
+      await ipc.close();
+      await manager.closeAllSessions();
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+);
+
+test("peer RPC enforces coordinator/worker authorization, isolation, queueing, bounding, and error sanitization", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-peer-auth-"));
+  const socketPath = path.join(root, "ipc.sock");
+  const promptOrder: string[] = [];
+  const activeTurnGate = Promise.withResolvers<void>();
+  const activeTurnStarted = Promise.withResolvers<void>();
+
+  const manager = createScriptedAcpManager(async (prompt) => {
+    if (prompt.includes("HOLD_ACTIVE_TURN")) {
+      promptOrder.push("active-start");
+      activeTurnStarted.resolve();
+      await activeTurnGate.promise;
+      promptOrder.push("active-end");
+      return "ACTIVE_DONE";
+    }
+    if (prompt.includes("QUEUED_PEER_TASK")) {
+      promptOrder.push("peer-run");
+      return "QUEUED_PEER_OK";
+    }
+    if (prompt.includes("FAIL_PEER_TASK")) {
+      throw new Error("Boom line 1\n    at internalFrame (file.ts:1:1)\nBoom line 2");
+    }
+    if (prompt.includes("LARGE_PEER_OUTPUT")) {
+      return "😀".repeat(5000);
+    }
+    return "READY";
+  });
+
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: root,
+    repositoryRoot: REPO_ROOT
+  });
+
+  try {
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession: "coord-a",
+      workspace: root
+    });
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession: "coord-b",
+      workspace: root
+    });
+
+    const workerA = await spawnWorker(socketPath, "coord-a", "explorer", root);
+    const workerB = await spawnWorker(socketPath, "coord-a", "validator", root);
+    const workerC = await spawnWorker(socketPath, "coord-a", "worker", root);
+    const foreignWorker = await spawnWorker(socketPath, "coord-b", "explorer", root);
+
+    // Self-delegation denied.
+    const selfDelegation = await sendIpc(socketPath, "peer.delegate", {
+      originatorAlias: workerA.workerSession,
+      targetAlias: workerA.workerSession,
+      task: "self",
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(selfDelegation.ok, false);
+    assert.match(selfDelegation.error!.message, /self is not allowed/u);
+
+    // Cross-coordinator target denied.
+    const crossTarget = await sendIpc(socketPath, "peer.delegate", {
+      originatorAlias: "coord-a",
+      targetAlias: foreignWorker.workerSession,
+      task: "cross-coord",
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(crossTarget.ok, false);
+    assert.match(crossTarget.error!.message, /not found/u);
+
+    // Workspace mismatch denied.
+    const wrongWorkspace = await sendIpc(socketPath, "peer.delegate", {
+      originatorAlias: "coord-a",
+      targetAlias: workerB.workerSession,
+      targetWorkspace: "wrong-workspace",
+      task: "ws mismatch",
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(wrongWorkspace.ok, false);
+    assert.match(wrongWorkspace.error!.message, /is in workspace/u);
+
+    // Unknown parameter rejected fail-closed.
+    const extraParam = await sendIpc(socketPath, "peer.list", {
+      callerAlias: "coord-a",
+      coordinatorSession: "coord-a",
+      unexpected: true
+    });
+    assert.equal(extraParam.ok, false);
+
+    // Worker A delegates to Worker B under coord-a.
+    const created = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
+      originatorAlias: workerA.workerSession,
+      targetAlias: workerB.workerSession,
+      task: "QUEUED_PEER_TASK",
+      requestId: "req-a-to-b",
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(created.status, "needs_confirmation");
+
+    // Conflicting requestId reuse rejected.
+    const conflict = await sendIpc(socketPath, "peer.delegate", {
+      originatorAlias: workerA.workerSession,
+      targetAlias: workerB.workerSession,
+      task: "DIFFERENT_TASK",
+      requestId: "req-a-to-b",
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(conflict.ok, false);
+    assert.match(conflict.error!.message, /already used by a different delegation/u);
+
+    // Visibility: coord-a sees it, workerA & workerB see it, unrelated workerC & coord-b do NOT.
+    assert.equal(
+      (
+        await rpcOk<XacpxPeerRequestRecord[]>(socketPath, "peer.list", {
+          callerAlias: "coord-a",
+          coordinatorSession: "coord-a"
+        })
+      ).length,
+      1
+    );
+    assert.equal(
+      (
+        await rpcOk<XacpxPeerRequestRecord[]>(socketPath, "peer.list", {
+          callerAlias: workerA.workerSession,
+          coordinatorSession: "coord-a"
+        })
+      ).length,
+      1
+    );
+    assert.equal(
+      (
+        await rpcOk<XacpxPeerRequestRecord[]>(socketPath, "peer.list", {
+          callerAlias: workerB.workerSession,
+          coordinatorSession: "coord-a"
+        })
+      ).length,
+      1
+    );
+    assert.deepEqual(
+      await rpcOk<XacpxPeerRequestRecord[]>(socketPath, "peer.list", {
+        callerAlias: workerC.workerSession,
+        coordinatorSession: "coord-a"
+      }),
+      []
+    );
+    assert.equal(
+      await rpcOk<XacpxPeerRequestRecord | null>(socketPath, "peer.get", {
+        requestId: "req-a-to-b",
+        callerAlias: workerC.workerSession,
+        coordinatorSession: "coord-a"
+      }),
+      null
+    );
+    assert.equal(
+      await rpcOk<XacpxPeerRequestRecord | null>(socketPath, "peer.get", {
+        requestId: "req-a-to-b",
+        callerAlias: "coord-b",
+        coordinatorSession: "coord-b"
+      }),
+      null
+    );
+
+    // Neither originator worker, target worker, nor foreign coordinator can approve.
+    const workerApprove = await sendIpc(socketPath, "peer.approve", {
+      requestId: "req-a-to-b",
+      approverAlias: workerA.workerSession,
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(workerApprove.ok, false);
+    const targetApprove = await sendIpc(socketPath, "peer.approve", {
+      requestId: "req-a-to-b",
+      approverAlias: workerB.workerSession,
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(targetApprove.ok, false);
+    assert.match(targetApprove.error!.message, /cannot approve a delegation addressed to itself/u);
+    const foreignApprove = await sendIpc(socketPath, "peer.approve", {
+      requestId: "req-a-to-b",
+      approverAlias: "coord-b",
+      coordinatorSession: "coord-b"
+    });
+    assert.equal(foreignApprove.ok, false);
+
+    // Start an active turn on workerB so peer.approve must queue behind it without interrupting.
+    const activeSend = sendIpc(socketPath, "agent.send", {
+      coordinatorSession: "coord-a",
+      to: workerB.workerSession,
+      message: "HOLD_ACTIVE_TURN"
+    });
+    await activeTurnStarted.promise;
+
+    // Coordinator (even with :reset-<digits> suffix) can approve.
+    const approved = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.approve", {
+      requestId: "req-a-to-b",
+      approverAlias: "coord-a:reset-12345",
+      coordinatorSession: "coord-a:reset-12345"
+    });
+    assert.equal(approved.status, "running");
+
+    // Coordinator close is refused while peer work is active.
+    const busyClose = await sendIpc(socketPath, "coordinator.close", {
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(busyClose.ok, false);
+    assert.equal(busyClose.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
+
+    // Release active turn; queued peer turn runs strictly after it completes.
+    activeTurnGate.resolve();
+    const activeSendReply = await activeSend;
+    assert.equal(activeSendReply.ok, true);
+
+    const watched = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
+      requestId: "req-a-to-b",
+      timeoutMs: 5_000
+    });
+    assert.equal(watched.status, "terminal");
+    assert.equal(watched.request.status, "completed");
+    assert.equal(watched.request.result, "QUEUED_PEER_OK");
+    assert.deepEqual(promptOrder, ["active-start", "active-end", "peer-run"]);
+
+    // Only originator (workerA) can confirm, not coordinator or target.
+    const coordConfirm = await sendIpc(socketPath, "peer.confirm", {
+      requestId: "req-a-to-b",
+      originatorAlias: "coord-a"
+    });
+    assert.equal(coordConfirm.ok, false);
+    const confirmed = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.confirm", {
+      requestId: "req-a-to-b",
+      originatorAlias: workerA.workerSession
+    });
+    assert.equal(confirmed.status, "delivered");
+
+    // Failure sanitizes stack lines; large output truncates cleanly on UTF-8 boundary.
+    await rpcOk(socketPath, "peer.delegate", {
+      originatorAlias: "coord-a",
+      targetAlias: workerB.workerSession,
+      task: "FAIL_PEER_TASK",
+      requestId: "req-fail",
+      coordinatorSession: "coord-a"
+    });
+    await rpcOk(socketPath, "peer.approve", {
+      requestId: "req-fail",
+      approverAlias: "coord-a",
+      coordinatorSession: "coord-a"
+    });
+    const failedWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
+      requestId: "req-fail",
+      timeoutMs: 5_000
+    });
+    assert.equal(failedWatch.request.status, "failed");
+    assert.equal(failedWatch.request.error, "Boom line 1 Boom line 2");
+
+    await rpcOk(socketPath, "peer.delegate", {
+      originatorAlias: "coord-a",
+      targetAlias: workerB.workerSession,
+      task: "LARGE_PEER_OUTPUT",
+      requestId: "req-large",
+      coordinatorSession: "coord-a"
+    });
+    await rpcOk(socketPath, "peer.approve", {
+      requestId: "req-large",
+      approverAlias: "coord-a",
+      coordinatorSession: "coord-a"
+    });
+    const largeWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
+      requestId: "req-large",
+      timeoutMs: 5_000
+    });
+    assert.equal(largeWatch.request.status, "completed");
+    assert.equal(largeWatch.request.resultTruncated, true);
+    assert.ok(Buffer.byteLength(largeWatch.request.result!, "utf8") <= 16 * 1024);
+    assert.ok(largeWatch.request.result!.endsWith("\n[xacpx: result truncated]"));
+
+    assert.equal(sanitizePeerCompletionError(""), "Peer turn failed");
+    assert.equal(boundPeerResult("short"), "short");
+  } finally {
+    activeTurnGate.resolve();
+    await ipc.close();
+    await manager.closeAllSessions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("peer coordinator affinity pins all seven peer RPCs to the owning worker generation across cutover", async () => {
+  assert.equal(
+    orchestrationCoordinatorSession("peer.delegate", { coordinatorSession: "c1:reset-42" }),
+    "c1"
+  );
+  assert.equal(
+    orchestrationCoordinatorSession("peer.approve", { coordinatorSession: "c1" }),
+    "c1"
+  );
+  assert.equal(
+    orchestrationCoordinatorSession("peer.list", { coordinatorSession: "c1" }),
+    "c1"
+  );
+  assert.equal(
+    orchestrationCoordinatorSession("peer.get", { coordinatorSession: "c1" }),
+    "c1"
+  );
+  assert.equal(orchestrationCoordinatorSession("peer.watch", { requestId: "r1" }), null);
+  assert.equal(orchestrationPeerRequestId("peer.watch", { requestId: "r1" }), "r1");
+  assert.equal(orchestrationPeerRequestId("peer.confirm", { requestId: "r2" }), "r2");
+  assert.equal(orchestrationPeerRequestId("peer.cancel", { requestId: "r3" }), "r3");
+
+  const root = realpathSync(mkdtempSync("/tmp/autodev-peer-affinity-"));
+  const publicSocket = path.join(root, "public.sock");
+  const gen1Socket = path.join(root, "gen1.sock");
+  const gen2Socket = path.join(root, "gen2.sock");
+
+  const startReadinessHttp = async (): Promise<{ server: HttpServer; port: number }> => {
+    const server = createHttpServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          status: "ready",
+          router: "codex-model-router",
+          lifecycle: { state: "ready", draining: false }
+        })
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    return { server, port };
+  };
+
+  const gen1Http = await startReadinessHttp();
+  const gen2Http = await startReadinessHttp();
+  const gen1Manager = createScriptedAcpManager(async (prompt) =>
+    prompt.includes("GEN1_PEER") ? "GEN1_PEER_DONE" : "GEN1_INIT"
+  );
+  const gen2Manager = createScriptedAcpManager(async () => "GEN2_UNEXPECTED");
+  const gen1Ipc = await startXacpxOrchestrationIpcServer({
+    socketPath: gen1Socket,
+    manager: gen1Manager,
+    authorizedWorkspaceRoot: root,
+    repositoryRoot: REPO_ROOT
+  });
+  const gen2Ipc = await startXacpxOrchestrationIpcServer({
+    socketPath: gen2Socket,
+    manager: gen2Manager,
+    authorizedWorkspaceRoot: root,
+    repositoryRoot: REPO_ROOT
+  });
+
+  const ingress = new RouterIngress({ retirementDrainTimeoutMs: 10_000 });
+  const router = new XacpxOrchestrationSocketRouter(
+    publicSocket,
+    (coordinatorSession, isClosingSession) =>
+      ingress.admitXacpxRequest(coordinatorSession, isClosingSession),
+    (coordinatorSession, generationId) =>
+      ingress.releaseXacpxCoordinator(coordinatorSession, generationId)
+  );
+
+  try {
+    await router.listen();
+    router.registerGeneration("gen-1", gen1Socket);
+    await ingress.activateGeneration({ id: "gen-1", host: "127.0.0.1", port: gen1Http.port });
+
+    await rpcOk(publicSocket, "coordinator.register_external", {
+      coordinatorSession: "coord-gen1",
+      workspace: root
+    });
+    const workerA = await spawnWorker(publicSocket, "coord-gen1", "explorer", root);
+    const workerB = await spawnWorker(publicSocket, "coord-gen1", "validator", root);
+
+    // Worker-originated peer request so originatorAlias !== coordinatorSession.
+    const req1 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
+      originatorAlias: workerA.workerSession,
+      targetAlias: workerB.workerSession,
+      task: "GEN1_PEER",
+      requestId: "req-cutover-1",
+      coordinatorSession: "coord-gen1"
+    });
+    assert.equal(req1.status, "needs_confirmation");
+
+    const req2 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
+      originatorAlias: workerA.workerSession,
+      targetAlias: workerB.workerSession,
+      task: "GEN1_PEER_CANCEL",
+      requestId: "req-cutover-2",
+      coordinatorSession: "coord-gen1"
+    });
+    assert.equal(req2.status, "needs_confirmation");
+
+    // Cut over to Generation 2 while coord-gen1 stays pinned on Generation 1.
+    router.registerGeneration("gen-2", gen2Socket);
+    await ingress.activateGeneration({ id: "gen-2", host: "127.0.0.1", port: gen2Http.port });
+
+    // All peer RPCs for coord-gen1 — including peer.watch, peer.confirm, peer.cancel
+    // which carry only requestId (no coordinatorSession) — still hit Generation 1!
+    const approved = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.approve", {
+      requestId: "req-cutover-1",
+      approverAlias: "coord-gen1",
+      coordinatorSession: "coord-gen1"
+    });
+    assert.equal(approved.status, "running");
+
+    const watched = await rpcOk<XacpxPeerWatchResult>(publicSocket, "peer.watch", {
+      requestId: "req-cutover-1",
+      timeoutMs: 5_000
+    });
+    assert.equal(watched.status, "terminal");
+    assert.equal(watched.request.result, "GEN1_PEER_DONE");
+
+    const confirmed = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.confirm", {
+      requestId: "req-cutover-1",
+      originatorAlias: workerA.workerSession
+    });
+    assert.equal(confirmed.status, "delivered");
+
+    const cancelled = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.cancel", {
+      requestId: "req-cutover-2",
+      originatorAlias: workerA.workerSession
+    });
+    assert.equal(cancelled.status, "cancelled");
+
+    // Unknown peer requestId routes to active gen-2 without leaking a bogus coordinator pin.
+    const unknownWatch = await sendIpc(publicSocket, "peer.watch", {
+      requestId: "never-created-req",
+      timeoutMs: 0
+    });
+    assert.equal(unknownWatch.ok, false);
+    assert.match(unknownWatch.error!.message, /not found/u);
+
+    // If Generation 1 is lost, tracked peer requests fail with SESSION_GENERATION_LOST
+    // rather than silently misrouting to Generation 2.
+    const req3 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
+      originatorAlias: "coord-gen1",
+      targetAlias: workerB.workerSession,
+      task: "GEN1_LOST",
+      requestId: "req-lost-1",
+      coordinatorSession: "coord-gen1"
+    });
+    assert.equal(req3.status, "needs_confirmation");
+
+    ingress.failGeneration("gen-1");
+    router.unregisterGeneration("gen-1");
+
+    for (const [method, params] of [
+      ["peer.watch", { requestId: "req-lost-1", timeoutMs: 0 }],
+      ["peer.confirm", { requestId: "req-lost-1", originatorAlias: "coord-gen1" }],
+      ["peer.cancel", { requestId: "req-lost-1", originatorAlias: "coord-gen1" }],
+      ["peer.list", { callerAlias: "coord-gen1", coordinatorSession: "coord-gen1" }]
+    ] as const) {
+      const lost = await sendIpc(publicSocket, method, { ...params });
+      assert.equal(lost.ok, false);
+      assert.equal(
+        lost.error?.code,
+        "ORCHESTRATION_SESSION_GENERATION_LOST",
+        `${method} must report lost owning generation`
+      );
+    }
+  } finally {
+    await router.close();
+    await gen1Ipc.close();
+    await gen2Ipc.close();
+    await gen1Manager.closeAllSessions();
+    await gen2Manager.closeAllSessions();
+    gen1Http.close();
+    gen2Http.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkGatewayXacpx verifies live tool surface and peer_list backend readiness", async () => {
+  const home = realpathSync(mkdtempSync("/tmp/autodev-xacpx-ready-"));
+  const codexHome = path.join(home, ".codex");
+  const workspace = path.join(home, "workspace");
+  mkdirSync(workspace, { recursive: true });
+  ensureLocalAdmission(codexHome);
+
+  let mode: "ok" | "missing-peer-tools" | "peer-unsupported" | "unexpected-peer-list" = "ok";
+  const httpServer = createHttpServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined;
+
+    const mcpServer = new McpServer(
+      { name: "xacpx-readiness-fixture", version: "1.0.0" },
+      { capabilities: { tools: {} } }
+    );
+    mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+      const tools =
+        mode === "missing-peer-tools"
+          ? ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel"]
+          : [...REQUIRED_XACPX_TOOLS];
+      return {
+        tools: tools.map((name) => ({
+          name,
+          inputSchema: { type: "object", properties: {} }
+        }))
+      };
+    });
+    mcpServer.setRequestHandler(CallToolRequestSchema, async (req) => {
+      if (req.params.name === "task_list") {
+        return { content: [{ type: "text", text: "[]" }], structuredContent: { tasks: [] } };
+      }
+      if (req.params.name === "peer_list") {
+        if (mode === "peer-unsupported") {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Unsupported XACPX orchestration RPC method: peer.list" }]
+          };
+        }
+        if (mode === "unexpected-peer-list") {
+          return {
+            content: [{ type: "text", text: "unexpected" }],
+            structuredContent: { requests: [{ requestId: "leaked" }] }
+          };
+        }
+        return { content: [{ type: "text", text: "[]" }], structuredContent: { requests: [] } };
+      }
+      return { isError: true, content: [{ type: "text", text: "unexpected tool" }] };
+    });
+
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true
+    });
+    await mcpServer.connect(transport);
+    await transport.handleRequest(request, response, body);
+    await Promise.allSettled([transport.close(), mcpServer.close()]);
+  });
+
+  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  const port = (httpServer.address() as AddressInfo).port;
+
+  try {
+    const gatewayDir = path.join(codexHome, "mcp-gateway");
+    const generation = "gen-fixture";
+    const genDir = path.join(gatewayDir, generation);
+    mkdirSync(genDir, { recursive: true, mode: 0o700 });
+    const { keyFile, headerFile } = mcpGatewayAuthPaths(codexHome);
+    privateWrite(keyFile, "fixture-gateway-key\n");
+    privateWrite(headerFile, "Bearer fixture-gateway-key\n");
+    privateWrite(
+      path.join(gatewayDir, "gateway.json"),
+      JSON.stringify({
+        version: 1,
+        label: MCP_GATEWAY_LABEL,
+        generation,
+        workspace,
+        role: "orchestrator",
+        roles: ["orchestrator"],
+        mcpPort: port,
+        policyFile: path.join(REPO_ROOT, ".rulesync/permissions.jsonc"),
+        policyDigest: "0".repeat(64),
+        reviewed: { xacpx: [...REQUIRED_XACPX_TOOLS] },
+        grants: { xacpx: [...REQUIRED_XACPX_TOOLS] }
+      }) + "\n"
+    );
+    privateWrite(
+      path.join(genDir, "supergateway.json"),
+      JSON.stringify({
+        host: "127.0.0.1",
+        port,
+        mcpServers: {
+          "local.orchestrator.xacpx": {
+            path: "/local/orchestrator/xacpx",
+            streamableHttpPath: "/mcp",
+            sessionTimeout: 600_000,
+            apiKeyFile: keyFile,
+            command: process.execPath,
+            args: []
+          }
+        }
+      }) + "\n"
+    );
+
+    mode = "ok";
+    assert.deepEqual(await checkGatewayXacpx(codexHome, home), [
+      { role: "orchestrator", status: "ok" }
+    ]);
+
+    mode = "missing-peer-tools";
+    assert.deepEqual(await checkGatewayXacpx(codexHome, home), [
+      { role: "orchestrator", status: "incomplete-tool-surface" }
+    ]);
+
+    mode = "peer-unsupported";
+    assert.deepEqual(await checkGatewayXacpx(codexHome, home), [
+      { role: "orchestrator", status: "peer-capability-unavailable" }
+    ]);
+
+    mode = "unexpected-peer-list";
+    assert.deepEqual(await checkGatewayXacpx(codexHome, home), [
+      { role: "orchestrator", status: "unexpected-peer-list" }
+    ]);
+  } finally {
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    rmSync(home, { recursive: true, force: true });
+  }
+});

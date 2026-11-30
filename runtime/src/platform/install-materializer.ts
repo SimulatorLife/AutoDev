@@ -328,6 +328,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/xacpx/manager.ts",
   "runtime/src/xacpx/mcp-launch-environment.ts",
   "runtime/src/xacpx/orchestration-ipc.ts",
+  "runtime/src/xacpx/peer-delegation.ts",
   "runtime/src/xacpx/pin-ledger.ts",
   "runtime/src/platform/mcode-profile.ts"
 ] as const;
@@ -1050,6 +1051,50 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
           '                    f"Underlying error: {e}"\n                )\n                sys.exit(1)'
         );
       if (updated !== original) writeFileSync(workerFile, updated, "utf8");
+    }
+  }
+  // FalkorDB Lite's range index loses lookups for integer 0 after an RDB
+  // save/reload. Indexing `occurrence_index` (0 for every non-colliding
+  // symbol) therefore breaks subsequent `MATCH (n:<Label> {...,
+  // occurrence_index: row.occurrence_index})` linking passes, leaving files
+  // with zero `(File)-[:CONTAINS]->(Function|Class|...)` and zero
+  // `Parameter` edges. Keep `(name, path, line_number)` indexed and drop any
+  // persisted `occurrence_index` range index on FalkorDB.
+  const schemaFile = path.join(cgcDir, "tools", "indexing", "schema.py");
+  if (exists(schemaFile)) {
+    const original = readFileSync(schemaFile, "utf8");
+    const upstreamSchemaTarget = [
+      "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
+      "                    ddl.run(",
+      '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
+      '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number, {_var}.occurrence_index)"',
+      "                    )"
+    ].join("\n");
+    const schemaReplacement = [
+      "                try:",
+      "                    _falkor_indexed = {",
+      '                        row.get("label"): set(row.get("properties") or [])',
+      '                        for row in session.run("CALL db.indexes()").data()',
+      "                    }",
+      "                except Exception:",
+      "                    _falkor_indexed = {}",
+      "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
+      '                    if "occurrence_index" in _falkor_indexed.get(_label, ()):',
+      "                        ddl.run(",
+      '                            f"DROP INDEX FOR ({_var}:{_label}) "',
+      '                            f"ON ({_var}.occurrence_index)"',
+      "                        )",
+      "                    ddl.run(",
+      '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
+      '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number)"',
+      "                    )"
+    ].join("\n");
+    if (
+      original.includes(upstreamSchemaTarget) &&
+      !original.includes("DROP INDEX FOR ({_var}:{_label})")
+    ) {
+      const updated = original.replace(upstreamSchemaTarget, schemaReplacement);
+      if (updated !== original) writeFileSync(schemaFile, updated, "utf8");
     }
   }
 }

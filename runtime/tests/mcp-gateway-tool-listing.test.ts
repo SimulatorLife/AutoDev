@@ -63,7 +63,16 @@ test("installation requires successful live XACPX admission, not only a reviewed
     assert.equal(home, "/private/home");
     return roles("ok");
   });
-  for (const status of ["router-ipc-unavailable", "scoped-call-failed", "admission-failed", "initialize-failed", "unexpected-task-list"] as const) {
+  for (const status of [
+    "router-ipc-unavailable",
+    "scoped-call-failed",
+    "admission-failed",
+    "initialize-failed",
+    "unexpected-task-list",
+    "incomplete-tool-surface",
+    "peer-capability-unavailable",
+    "unexpected-peer-list"
+  ] as const) {
     await assert.rejects(
       requireGatewayXacpxReady("/private/fixture", "/private/home", async () => roles(status)),
       new RegExp("Live XACPX admission failed.*" + status, "u")

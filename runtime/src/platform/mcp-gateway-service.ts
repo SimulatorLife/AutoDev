@@ -132,7 +132,8 @@ import {
   canReuseReviewedPolicy,
   computePolicyDigest,
   missingRequiredXacpxTools,
-  previousGrantSelection
+  previousGrantSelection,
+  REQUIRED_XACPX_PEER_TOOLS
 } from "./mcp-gateway-policy-review.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
@@ -678,7 +679,34 @@ async function discoverServerTools(
           discovered.push(tool.name);
         }
       });
-      return [...new Set(discovered)];
+      const uniqueTools = [...new Set(discovered)];
+      // Verify actual backend peer capability on real XACPX discovery rather
+      // than trusting static tool advertising alone.
+      if (
+        server === MCP_SERVER_XACPX &&
+        descriptor.url === undefined &&
+        REQUIRED_XACPX_PEER_TOOLS.some((tool) => uniqueTools.includes(tool))
+      ) {
+        let peerReady = false;
+        try {
+          const probe = await client.callTool(
+            { name: "peer_list", arguments: {} },
+            undefined,
+            { timeout: 20_000 }
+          );
+          peerReady =
+            probe.isError !== true &&
+            isRecord(probe.structuredContent) &&
+            Array.isArray(probe.structuredContent.requests);
+        } catch {
+          peerReady = false;
+        }
+        if (!peerReady) {
+          const peerToolSet = new Set<string>(REQUIRED_XACPX_PEER_TOOLS);
+          return uniqueTools.filter((tool) => !peerToolSet.has(tool));
+        }
+      }
+      return uniqueTools;
     } finally {
       await Promise.allSettled([client.close(), transport.close()]);
     }

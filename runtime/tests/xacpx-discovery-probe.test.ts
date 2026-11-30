@@ -100,7 +100,14 @@ test(
               "task_get",
               "task_list",
               "task_watch",
-              "agent_list"
+              "agent_list",
+              "peer_delegate",
+              "peer_approve",
+              "peer_watch",
+              "peer_confirm",
+              "peer_cancel",
+              "peer_list",
+              "peer_get"
             ]) {
               assert.ok(listed.has(tool), tool);
             }
@@ -117,6 +124,33 @@ test(
             });
             assert.notEqual(missing.isError, true);
             assert.deepEqual(missing.structuredContent, { task: null });
+            const peerList = await client.callTool({
+              name: "peer_list",
+              arguments: {}
+            });
+            assert.notEqual(peerList.isError, true);
+            assert.deepEqual(peerList.structuredContent, { requests: [] });
+            const missingPeer = await client.callTool({
+              name: "peer_get",
+              arguments: { requestId: "missing-fixture-peer" }
+            });
+            assert.equal(missingPeer.isError, true);
+            assert.match(
+              JSON.stringify(missingPeer),
+              /peer request "missing-fixture-peer" not found/u
+            );
+            const deniedPeer = await client.callTool({
+              name: "peer_delegate",
+              arguments: {
+                targetAlias: "child-explorer-1",
+                task: "Reply PONG"
+              }
+            });
+            assert.equal(deniedPeer.isError, true);
+            assert.match(
+              JSON.stringify(deniedPeer),
+              /discovery coordinator cannot execute agent operations/u
+            );
             const denied = await client.callTool({
               name: "delegate_request",
               arguments: {

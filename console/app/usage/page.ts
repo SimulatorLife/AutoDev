@@ -262,7 +262,10 @@ export default async function UsagePage({
   // Asking OpenLIT for it would request a window that does not exist.
   const queryString = selectionQueryString(selection);
   if (!isHistoricalUsageSelection(selection)) {
-    const live = await loadUsageActiveSessions(config ?? null);
+    const [live, mcpRuntimeResult] = await Promise.all([
+      loadUsageActiveSessions(config ?? null),
+      config ? fetchMcpRuntime(config) : Promise.resolve(null)
+    ]);
     const liveObservedAt = new Date().toISOString();
     if (live.kind === NOT_CONFIGURED) {
       return React.createElement(
@@ -317,6 +320,8 @@ export default async function UsagePage({
       React.createElement(UsageView, {
         selection,
         activeSessions: live.activeSessions,
+        activeMcpRuntime:
+          mcpRuntimeResult?.kind === "ok" ? mcpRuntimeResult.data : null,
         freshness: {
           scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
           queryString,

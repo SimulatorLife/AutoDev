@@ -6,8 +6,14 @@ import {
 } from "node:net";
 import path from "node:path";
 
+import { isRecord } from "@simulatorlife/autodev-core";
+
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
-import { orchestrationCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
+import {
+  orchestrationCoordinatorSession,
+  orchestrationPeerRequestId,
+  stableXacpxCoordinatorSession
+} from "../shared/xacpx-coordinator-session.ts";
 import {
   type GenerationRequestAdmission,
   SESSION_AFFINITY_UNAVAILABLE,
@@ -16,6 +22,7 @@ import {
 } from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
+const MAX_TRACKED_PEER_REQUESTS = 4096;
 
 type AdmitXacpxRequest = (
   coordinatorSession: string | null,
@@ -57,6 +64,7 @@ export class XacpxOrchestrationSocketRouter {
   private closeSocket: (() => Promise<void>) | null = null;
   readonly socketPath: string;
   private readonly workerSockets = new Map<string, string>();
+  private readonly peerRequestCoordinators = new Map<string, string>();
   private readonly upstreamSockets = new Set<Socket>();
   private readonly admitRequest: AdmitXacpxRequest;
   private readonly onCoordinatorClosed:
@@ -84,6 +92,58 @@ export class XacpxOrchestrationSocketRouter {
     this.workerSockets.delete(generationId);
   }
 
+  private rememberPeerRequest(
+    requestId: string,
+    coordinatorSession: string
+  ): void {
+    const normalized = stableXacpxCoordinatorSession(coordinatorSession.trim());
+    if (!requestId || !normalized) return;
+    if (this.peerRequestCoordinators.has(requestId)) {
+      this.peerRequestCoordinators.delete(requestId);
+    } else if (
+      this.peerRequestCoordinators.size >= MAX_TRACKED_PEER_REQUESTS
+    ) {
+      const oldest = this.peerRequestCoordinators.keys().next().value;
+      if (oldest !== undefined) this.peerRequestCoordinators.delete(oldest);
+    }
+    this.peerRequestCoordinators.set(requestId, normalized);
+  }
+
+  private recordPeerAffinityFromResult(
+    method: string | undefined,
+    result: unknown,
+    fallbackCoordinator: string | null
+  ): void {
+    const recordEntry = (entry: unknown) => {
+      if (!isRecord(entry) || typeof entry.requestId !== "string") return;
+      const coordinator =
+        typeof entry.coordinator === "string" && entry.coordinator.trim()
+          ? entry.coordinator
+          : fallbackCoordinator;
+      if (coordinator) {
+        this.rememberPeerRequest(entry.requestId.trim(), coordinator);
+      }
+    };
+    if (
+      method === "peer.delegate" ||
+      method === "peer.approve" ||
+      method === "peer.get"
+    ) {
+      recordEntry(result);
+    } else if (method === "peer.list" && Array.isArray(result)) {
+      for (const entry of result) recordEntry(entry);
+    }
+  }
+
+  private forgetCoordinatorPeerRequests(coordinatorSession: string): void {
+    const normalized = stableXacpxCoordinatorSession(coordinatorSession);
+    for (const [requestId, owner] of this.peerRequestCoordinators) {
+      if (owner === normalized) {
+        this.peerRequestCoordinators.delete(requestId);
+      }
+    }
+  }
+
   private forwardLine(line: string, clientSocket: Socket): void {
     let parsed: RpcEnvelope;
     try {
@@ -100,13 +160,27 @@ export class XacpxOrchestrationSocketRouter {
       return;
     }
 
-    const coordinatorSession = orchestrationCoordinatorSession(
+    const explicitCoordinator = orchestrationCoordinatorSession(
       parsed.method,
       parsed.params
     );
+    const peerRequestId = orchestrationPeerRequestId(
+      parsed.method,
+      parsed.params
+    );
+    const coordinatorSession =
+      explicitCoordinator ??
+      (peerRequestId
+        ? (this.peerRequestCoordinators.get(peerRequestId) ?? null)
+        : null);
     const isCloseMethod =
       parsed.method === "coordinator.close" ||
       parsed.method === "coordinator.unregister_external";
+    const isPeerAffinityResponseMethod =
+      parsed.method === "peer.delegate" ||
+      parsed.method === "peer.approve" ||
+      parsed.method === "peer.get" ||
+      parsed.method === "peer.list";
     const admission = this.admitRequest(coordinatorSession, isCloseMethod);
     if (admission === SESSION_GENERATION_LOST) {
       writeRpcError(
@@ -184,18 +258,33 @@ export class XacpxOrchestrationSocketRouter {
         fail();
         return;
       }
-      if (isCloseMethod && coordinatorSession) {
-        let acknowledged = false;
+      if (
+        (isCloseMethod && coordinatorSession) ||
+        isPeerAffinityResponseMethod
+      ) {
+        let reply: {
+          id?: unknown;
+          ok?: unknown;
+          result?: unknown;
+        } | null = null;
         try {
-          const reply = JSON.parse(responseLine) as {
+          reply = JSON.parse(responseLine) as {
             id?: unknown;
             ok?: unknown;
+            result?: unknown;
           };
-          acknowledged = reply?.id === parsed.id && reply.ok === true;
         } catch {
-          // Leave pin intact if response was malformed.
+          // Leave affinity state intact if response was malformed.
         }
-        if (acknowledged) {
+        const acknowledged = reply?.id === parsed.id && reply.ok === true;
+        if (acknowledged && isPeerAffinityResponseMethod) {
+          this.recordPeerAffinityFromResult(
+            parsed.method,
+            reply?.result,
+            coordinatorSession
+          );
+        }
+        if (acknowledged && isCloseMethod && coordinatorSession) {
           try {
             this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
           } catch {
@@ -208,6 +297,7 @@ export class XacpxOrchestrationSocketRouter {
             );
             return;
           }
+          this.forgetCoordinatorPeerRequests(coordinatorSession);
         }
       }
       writeRpcLine(clientSocket, responseLine);
@@ -257,6 +347,7 @@ export class XacpxOrchestrationSocketRouter {
     if (!closeSocket) return;
     this.closeSocket = null;
     this.workerSockets.clear();
+    this.peerRequestCoordinators.clear();
     for (const upstream of this.upstreamSockets) upstream.destroy();
     await closeSocket();
   }

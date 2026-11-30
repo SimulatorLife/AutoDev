@@ -32,16 +32,32 @@ import {
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { orchestrationCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
+import {
+  orchestrationCoordinatorSession,
+  sameXacpxCoordinatorSession
+} from "../shared/xacpx-coordinator-session.ts";
 import {
   AcpSessionCleanupFailure,
   AcpTurnFailure,
+  type PinnedSessionRecord,
   renderRoleSystemPrompt,
   type SessionTurnResult,
   validateDelegatedRole,
   validateDelegatedWorkspace,
   type XacpxSessionManager
 } from "./manager.ts";
+import {
+  DISCOVERY_ALLOWED_PEER_RPC_METHODS,
+  PEER_RPC_METHODS,
+  PeerDelegationController
+} from "./peer-delegation.ts";
+
+export type {
+  XacpxPeerEndpointRef,
+  XacpxPeerRequestRecord,
+  XacpxPeerRequestStatus,
+  XacpxPeerWatchResult
+} from "./peer-delegation.ts";
 
 export type XacpxTaskStatus =
   | "needs_confirmation"
@@ -192,6 +208,11 @@ function isTerminal(status: XacpxTaskStatus): boolean {
 Start AutoDev's canonical XACPX orchestration Unix-socket IPC server backed by
 `XacpxSessionManager`.
 */
+function ignoreOrchestrationServerError(): void {
+  // Post-listen socket errors are absorbed so transient accept failures do not
+  // crash the orchestration IPC server.
+}
+
 export async function startXacpxOrchestrationIpcServer(
   options: XacpxOrchestrationIpcOptions
 ): Promise<XacpxOrchestrationIpcHandle> {
@@ -214,8 +235,30 @@ export async function startXacpxOrchestrationIpcServer(
   const executions = new Map<string, DelegatedExecution>();
   const waiters = new Map<string, Set<() => void>>();
   const workerOperations = new Map<string, number>();
+  const workerTurnTails = new Map<string, Promise<void>>();
   const workerToCoordinator = new Map<string, string>();
   const sockets = new Set<Socket>();
+
+  const formatAgentDisplayName = (session: PinnedSessionRecord): string =>
+    `${session.role} (${session.provider}/${session.model})`;
+
+  const enqueueWorkerTurn = async <T>(
+    workerSession: string,
+    operation: () => Promise<T>
+  ): Promise<T> => {
+    const previous = workerTurnTails.get(workerSession) ?? Promise.resolve();
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    workerTurnTails.set(workerSession, gate);
+    await previous.catch(() => {});
+    try {
+      return await operation();
+    } finally {
+      if (workerTurnTails.get(workerSession) === gate) {
+        workerTurnTails.delete(workerSession);
+      }
+      release();
+    }
+  };
 
   const notifyWaiters = (taskId: string): void => {
     const set = waiters.get(taskId);
@@ -327,22 +370,67 @@ export async function startXacpxOrchestrationIpcServer(
     return globalWorkspaceRoot;
   };
 
+  const listCoordinatorWorkers = (
+    coordinatorSession: string
+  ): PinnedSessionRecord[] =>
+    manager
+      .listPinnedSessions()
+      .filter(
+        (session) =>
+          session.parentSessionId !== null &&
+          sameXacpxCoordinatorSession(
+            session.parentSessionId,
+            coordinatorSession
+          )
+      );
+
+  const peerController = new PeerDelegationController({
+    listCoordinatorWorkers,
+    isKnownWorkerOfCoordinator: (workerSession, coordinatorSession) => {
+      const recordedOwner = workerToCoordinator.get(workerSession);
+      if (
+        recordedOwner !== undefined &&
+        sameXacpxCoordinatorSession(recordedOwner, coordinatorSession)
+      ) {
+        return true;
+      }
+      return listCoordinatorWorkers(coordinatorSession).some(
+        (session) => session.sessionId === workerSession
+      );
+    },
+    resolveBoundWorkspaceRoot,
+    formatAgentDisplayName,
+    beginWorkerOperation,
+    enqueueWorkerTurn,
+    promptWorkerSession: (workerSession, promptText) =>
+      manager.promptSession(workerSession, promptText, environment),
+    createInvalidRequestError: (message) =>
+      new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", message)
+  });
+
   const handleMethod = async (
     method: string,
     parameters: Record<string, unknown>
   ): Promise<unknown> => {
-    if (options.discoveryOnly && ![
-      "coordinator.register_external",
-      "coordinator.close",
-      "coordinator.unregister_external",
-      "task.list",
-      "task.get",
-      "agent.list"
-    ].includes(method)) {
+    if (
+      options.discoveryOnly &&
+      ![
+        "coordinator.register_external",
+        "coordinator.close",
+        "coordinator.unregister_external",
+        "task.list",
+        "task.get",
+        "agent.list"
+      ].includes(method) &&
+      !DISCOVERY_ALLOWED_PEER_RPC_METHODS.has(method)
+    ) {
       throw new OrchestrationRpcError(
         "ORCHESTRATION_INVALID_REQUEST",
         "The XACPX discovery coordinator cannot execute agent operations."
       );
+    }
+    if (PEER_RPC_METHODS.has(method)) {
+      return peerController.handleMethod(method, parameters);
     }
     const coordinatorSession = orchestrationCoordinatorSession(
       method,
@@ -562,31 +650,33 @@ export async function startXacpxOrchestrationIpcServer(
         tasks.set(taskId, taskRecord);
         executions.set(taskId, execution);
 
-        void manager
-          .executeTurn(
-            {
-              sessionId: workerSession,
-              role: validatedRole,
-              cwd: validatedCwd,
-              systemPrompt,
-              promptOrTask: taskPrompt,
-              parentSessionId: coordinatorSession,
-              ...(boundWorkspaceRoot && {
-                authorizedWorkspaceRoot: boundWorkspaceRoot
-              })
-            },
-            environment,
-            controller.signal
-          )
-          .then(
-            (result) => finishDelegatedTurn(taskRecord, execution, { result }),
-            (error: unknown) => finishDelegatedTurn(taskRecord, execution, { error })
-          )
-          .finally(() => {
-            executions.delete(taskId);
-            finishOperation();
-            completion.resolve();
-          });
+        void enqueueWorkerTurn(workerSession, () =>
+          manager
+            .executeTurn(
+              {
+                sessionId: workerSession,
+                role: validatedRole,
+                cwd: validatedCwd,
+                systemPrompt,
+                promptOrTask: taskPrompt,
+                parentSessionId: coordinatorSession,
+                ...(boundWorkspaceRoot && {
+                  authorizedWorkspaceRoot: boundWorkspaceRoot
+                })
+              },
+              environment,
+              controller.signal
+            )
+            .then(
+              (result) => finishDelegatedTurn(taskRecord, execution, { result }),
+              (error: unknown) =>
+                finishDelegatedTurn(taskRecord, execution, { error })
+            )
+        ).finally(() => {
+          executions.delete(taskId);
+          finishOperation();
+          completion.resolve();
+        });
 
         return {
           taskId,
@@ -792,16 +882,14 @@ export async function startXacpxOrchestrationIpcServer(
             "coordinatorSession is required"
           );
         }
-        const owned = manager
-          .listPinnedSessions()
-          .filter((session) => session.parentSessionId === coordinatorSession);
+        const owned = listCoordinatorWorkers(coordinatorSession);
         return owned.map((session) => ({
           address: { nodeId: "autodev-local", endpointId: session.sessionId },
           handle: session.sessionId,
           node: "autodev-local",
           agent: session.role,
           workspace: path.basename(session.cwd),
-          displayName: `${session.role} (${session.provider}/${session.model})`,
+          displayName: formatAgentDisplayName(session),
           sessionAlias: session.sessionId,
           state: workerOperations.has(session.sessionId) ? "running" : "idle",
           activity: {
@@ -876,7 +964,9 @@ export async function startXacpxOrchestrationIpcServer(
           if (shouldInterrupt) {
             await manager.cancelSession(target.sessionId).catch(() => undefined);
           }
-          result = await manager.promptSession(target.sessionId, content, environment);
+          result = await enqueueWorkerTurn(target.sessionId, () =>
+            manager.promptSession(target.sessionId, content, environment)
+          );
         } finally {
           finishOperation();
         }
@@ -981,12 +1071,11 @@ export async function startXacpxOrchestrationIpcServer(
     });
   });
 
-  const onServerError = (): void => undefined;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(socketPath, () => {
       server.off("error", reject);
-      server.on("error", onServerError);
+      server.on("error", ignoreOrchestrationServerError);
       try {
         chmodSync(socketPath, 0o600);
       } catch {
@@ -1005,6 +1094,7 @@ export async function startXacpxOrchestrationIpcServer(
     async close(): Promise<void> {
       if (isClosed) return;
       isClosed = true;
+      peerController.close();
       for (const execution of executions.values()) {
         execution.controller.abort();
       }
@@ -1016,7 +1106,7 @@ export async function startXacpxOrchestrationIpcServer(
       }
       sockets.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      server.off("error", onServerError);
+      server.off("error", ignoreOrchestrationServerError);
       rmSync(socketPath, { force: true });
     }
   };

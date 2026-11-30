@@ -1,7 +1,47 @@
 import { isRecord } from "@simulatorlife/autodev-core";
 
+const RESET_SUFFIX_PATTERN = /:reset-\d+$/u;
+
+export function stableXacpxCoordinatorSession(session: string): string {
+  return session.replace(RESET_SUFFIX_PATTERN, "");
+}
+
+export function sameXacpxCoordinatorSession(a: string, b: string): boolean {
+  return stableXacpxCoordinatorSession(a) === stableXacpxCoordinatorSession(b);
+}
+
 function sessionId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? stableXacpxCoordinatorSession(trimmed) : null;
+}
+
+function requestId(value: unknown): string | null {
   return typeof value === "string" ? value.trim() || null : null;
+}
+
+/**
+Extract the peer request identifier carried by peer-delegation RPCs whose wire
+contract does not repeat `coordinatorSession` (`peer.watch`, `peer.confirm`,
+`peer.cancel`), as well as peer RPCs that carry both.
+*/
+export function orchestrationPeerRequestId(
+  method: string | undefined,
+  parameters: unknown
+): string | null {
+  if (!isRecord(parameters)) return null;
+  switch (method) {
+    case "peer.approve":
+    case "peer.watch":
+    case "peer.confirm":
+    case "peer.cancel":
+    case "peer.get": {
+      return requestId(parameters.requestId);
+    }
+    default: {
+      return null;
+    }
+  }
 }
 
 /**
@@ -37,7 +77,11 @@ export function orchestrationCoordinatorSession(
     case "task.watch":
     case "task.approve":
     case "agent.list":
-    case "agent.send": {
+    case "agent.send":
+    case "peer.delegate":
+    case "peer.approve":
+    case "peer.list":
+    case "peer.get": {
       return sessionId(parameters.coordinatorSession);
     }
     default: {

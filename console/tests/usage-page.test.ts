@@ -522,3 +522,130 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
     restore();
   }
 });
+
+test("UsagePage Active Sessions loads nativeTaskScopes and degrades independently when /control/mcp-runtime fails", async () => {
+  const restore = withUsageConfig();
+  const restoreControl = withControlApiConfig();
+  const runtimePayload = {
+    schema: "autodev-control-runtime-v3",
+    routerInstanceId: "test-router",
+    lifecycle: {
+      state: "ready",
+      draining: false,
+      changedAt: "2026-11-29T12:00:00.000Z",
+      activeResponseRequests: 1
+    },
+    concurrency: {
+      scope: "test",
+      configSource: "config_file",
+      configFileSource: "default_codex_home",
+      configFileExists: true,
+      maxConcurrentThreadsPerSession: 4,
+      effectivePerSessionLimit: 4,
+      activeSubagentThreads: 1,
+      activeSessions: 1
+    },
+    inFlightRequestCount: 1,
+    liveSessions: {
+      identifiedSessionCount: 1,
+      partial: false,
+      unattributedLiveActivityCount: 0,
+      identitiesObserved: [
+        {
+          sessionId: "sess-live-1122334455",
+          state: "running",
+          provider: "claude",
+          model: "claude-opus-5-5",
+          role: "orchestrator",
+          clientSurface: "codex_desktop",
+          lastActivityAt: Date.parse("2026-11-29T12:00:00.000Z")
+        }
+      ]
+    },
+    liveAgents: null
+  };
+
+  try {
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === "http://control.test/control/runtime") {
+        return Response.json(runtimePayload);
+      }
+      if (url === "http://control.test/control/mcp-runtime") {
+        return Response.json({
+          schema: "autodev-control-mcp-runtime-v4",
+          source: "mcp-gateway",
+          publishedAt: "2026-11-29T12:00:05.000Z",
+          inFlight: { scopes: [], overflowCalls: 0 },
+          nativeTasks: {
+            working: 1,
+            input_required: 0,
+            completed: 0,
+            failed: 0,
+            cancelled: 0,
+            terminal_unknown: 0,
+            uncertainBackends: 0
+          },
+          nativeTaskScopes: {
+            scopes: [
+              {
+                server: "commands",
+                tool: "test",
+                role: "validator",
+                workspace: "owner/repository",
+                sessionId: "sess-live-1122334455",
+                status: "working",
+                count: 1
+              }
+            ],
+            overflowTasks: 0
+          },
+          observedServers: 0,
+          health: { ready: 0, error: 0, stale: 0, configured: 0, observed: 0 },
+          servers: []
+        });
+      }
+      throw new Error(`Unexpected UsagePage request: ${url}`);
+    };
+
+    const observedMarkup = renderToStaticMarkup(
+      await UsagePage({
+        searchParams: Promise.resolve({ range: "ACTIVE_SESSIONS" })
+      })
+    );
+    assert.match(
+      observedMarkup,
+      /data-session-native-tasks="sess-liv…4455">1 active<\/span>/u
+    );
+    assert.match(
+      observedMarkup,
+      /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
+    );
+
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === "http://control.test/control/runtime") {
+        return Response.json(runtimePayload);
+      }
+      if (url === "http://control.test/control/mcp-runtime") {
+        return new Response("unavailable", { status: 503 });
+      }
+      throw new Error(`Unexpected UsagePage request: ${url}`);
+    };
+
+    const degradedMarkup = renderToStaticMarkup(
+      await UsagePage({
+        searchParams: Promise.resolve({ range: "ACTIVE_SESSIONS" })
+      })
+    );
+    assert.match(degradedMarkup, /Active Sessions/u);
+    assert.match(
+      degradedMarkup,
+      /data-session-native-tasks="sess-liv…4455">Not observed<\/span>/u
+    );
+    assert.doesNotMatch(degradedMarkup, /Working \(last reported\)/u);
+  } finally {
+    restoreControl();
+    restore();
+  }
+});

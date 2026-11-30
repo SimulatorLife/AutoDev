@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
@@ -36,7 +36,8 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 
 const WORKER_FLAG = "--worker";
-const REPOSITORIES_QUERY = "MATCH (r:Repository) RETURN r.path AS path";
+const REPOSITORIES_QUERY =
+  "MATCH (r:Repository) OPTIONAL MATCH (r)-[:CONTAINS*]->(f:File) OPTIONAL MATCH (f)-[:CONTAINS]->(s) RETURN r.path AS path, count(DISTINCT f) AS files, count(DISTINCT CASE WHEN f.language IS NOT NULL THEN f END) AS codeFiles, count(DISTINCT s) AS symbols";
 const JSON_RESULT_START = /^\[/m;
 // Python's `rich` console wraps output at 80 columns by default when stdout is
 // piped, or whenever `is_dumb_terminal` is true (`is_terminal && TERM=dumb`),
@@ -51,6 +52,13 @@ export interface CodeGraphState {
   stamp: string;
   refreshedAt: string;
   action: "index" | "update";
+}
+
+export interface CodeGraphRepositorySummary {
+  readonly path: string;
+  readonly files: number;
+  readonly codeFiles: number;
+  readonly symbols: number;
 }
 
 export type CodeGraphWorkerResult =
@@ -179,13 +187,49 @@ function acquireLock(lock: string): boolean {
   return false;
 }
 
+function numericField(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+    throw new Error(`codegraphcontext query returned invalid ${field} count`);
+  return value;
+}
+
 /**
-The repository paths the graph has indexed, parsed from `query`'s JSON.
+Whether an indexed repository has files and, when it contains recognized code
+files, linked symbol edges (`(File)-[:CONTAINS]->(symbol)`).
+*/
+export function isCodeGraphRepositoryHealthy(
+  summary: CodeGraphRepositorySummary
+): boolean {
+  return summary.files > 0 && (summary.codeFiles === 0 || summary.symbols > 0);
+}
+
+function codeGraphRepositoryHealthError(
+  root: string,
+  summary: CodeGraphRepositorySummary | undefined
+): string {
+  if (!summary) return `repository ${root} is missing from the graph`;
+  if (summary.files === 0) return `repository ${root} has 0 indexed files`;
+  return `repository ${root} has ${summary.codeFiles} indexed code files (${summary.files} files) but 0 linked symbols`;
+}
+
+function findRepositorySummary(
+  repositories: readonly CodeGraphRepositorySummary[],
+  root: string
+): CodeGraphRepositorySummary | undefined {
+  const canonical = physicalPath(root);
+  return repositories.find(
+    (entry) => entry.path === root || entry.path === canonical
+  );
+}
+
+/**
+The indexed repositories and their file/symbol linkage counts, parsed from
+`query`'s JSON.
 */
 function indexedRepositories(
   binary: string,
   environment: NodeJS.ProcessEnv
-): string[] {
+): CodeGraphRepositorySummary[] {
   let output: string;
   try {
     const queryEnvironment: NodeJS.ProcessEnv = {
@@ -207,10 +251,36 @@ function indexedRepositories(
   const start = output.search(JSON_RESULT_START);
   if (start < 0)
     throw new Error("codegraphcontext query returned no JSON result");
-  const rows = JSON.parse(output.slice(start)) as { path?: unknown }[];
+  const rows = JSON.parse(output.slice(start)) as {
+    path?: unknown;
+    files?: unknown;
+    codeFiles?: unknown;
+    symbols?: unknown;
+  }[];
   return rows
-    .map((row) => row.path)
-    .filter((value): value is string => typeof value === "string");
+    .filter((row): row is typeof row & { path: string } => typeof row.path === "string")
+    .map((row) => ({
+      path: row.path,
+      files: numericField(row.files, "files"),
+      codeFiles: numericField(row.codeFiles, "codeFiles"),
+      symbols: numericField(row.symbols, "symbols")
+    }));
+}
+
+/**
+Read the indexed file and linked-symbol counts for `root`, or null if `root` is
+not present in the graph.
+*/
+export function inspectCodeGraphRepository(
+  root: string,
+  environment: NodeJS.ProcessEnv = process.env
+): CodeGraphRepositorySummary | null {
+  const binary = resolveCodeGraphContextBinary(environment);
+  if (!binary)
+    throw new Error(
+      "CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
+    );
+  return findRepositorySummary(indexedRepositories(binary, environment), root) ?? null;
 }
 
 /**
@@ -247,18 +317,22 @@ function failureReason(error: unknown): string {
 }
 
 /**
-Whether the graph database answers a query.
+Whether the graph database answers a query and, when `repositoryRoot` is
+indexed, exposes linked symbols for its code files.
 
 The MCP server and the indexing worker read the same graph, and a database
 that is down takes both with it: the MCP server exits before it answers its
 first request, so the client reports "Connection closed" and names nothing,
 and the session-start refresh fails into a log the operator does not read.
+Likewise, a graph whose repository has indexed code files but zero linked
+symbols reports empty stats and drops containment edges until repaired.
 
 The graph is a dependency this repository's own tooling needs, so the check
 that names it belongs beside the check that says the executable is there.
 */
 export function checkCodeGraphDatabase(
-  environment: NodeJS.ProcessEnv = process.env
+  environment: NodeJS.ProcessEnv = process.env,
+  repositoryRoot?: string
 ): number {
   const binary = resolveCodeGraphContextBinary(environment);
   if (!binary) {
@@ -268,7 +342,16 @@ export function checkCodeGraphDatabase(
     return 1;
   }
   try {
-    indexedRepositories(binary, environment);
+    const repositories = indexedRepositories(binary, environment);
+    if (repositoryRoot) {
+      const repository = findRepositorySummary(repositories, repositoryRoot);
+      if (repository && !isCodeGraphRepositoryHealthy(repository)) {
+        writeErrorLine(
+          `CodeGraphContext graph database is unhealthy: ${codeGraphRepositoryHealthError(repositoryRoot, repository)}`
+        );
+        return 1;
+      }
+    }
     writeLine("ok CodeGraphContext graph database");
     return 0;
   } catch (error) {
@@ -280,7 +363,8 @@ export function checkCodeGraphDatabase(
 }
 
 /**
-Index or refresh `root`'s graph unless it is current or another run holds it.
+Index or refresh `root`'s graph unless it is current and healthy or another
+run holds it.
 */
 export function runCodeGraphWorker(
   root: string,
@@ -298,9 +382,22 @@ export function runCodeGraphWorker(
       throw new Error(
         "CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
       );
-    const isIndexed = indexedRepositories(binary, environment).includes(root);
-    if (isIndexed && readState(stateFile)?.stamp === stamp) return "fresh";
+    const existing = findRepositorySummary(
+      indexedRepositories(binary, environment),
+      root
+    );
+    const isIndexed = existing !== undefined;
+    if (
+      existing &&
+      isCodeGraphRepositoryHealthy(existing) &&
+      readState(stateFile)?.stamp === stamp
+    )
+      return "fresh";
     const action = isIndexed ? "update" : "index";
+    // Clear any prior freshness stamp before mutating the graph so an
+    // interrupted or failed refresh can never leave a stale stamp matching a
+    // partial or zero-symbol index.
+    rmSync(stateFile, { force: true });
     execFileSync(
       binary,
       isIndexed
@@ -308,6 +405,12 @@ export function runCodeGraphWorker(
         : ["index", "--no-progress", root],
       { cwd: root, env: environment, stdio: ["ignore", "inherit", "inherit"] }
     );
+    const refreshed = findRepositorySummary(
+      indexedRepositories(binary, environment),
+      root
+    );
+    if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed))
+      throw new Error(codeGraphRepositoryHealthError(root, refreshed));
     const state: CodeGraphState = {
       stamp,
       refreshedAt: new Date().toISOString(),

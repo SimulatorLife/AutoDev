@@ -1,15 +1,27 @@
 /** Review identity and effective grant selection for the managed MCP gateway. */
 import { createHash } from "node:crypto";
 
+// Upstream `@ganglion/xacpx` peer delegation RPC tools exposed by `xacpx mcp-stdio`.
+export const REQUIRED_XACPX_PEER_TOOLS = [
+  "peer_delegate",
+  "peer_approve",
+  "peer_watch",
+  "peer_confirm",
+  "peer_cancel",
+  "peer_list",
+  "peer_get"
+] as const;
+
 // Native XACPX lifecycle required for a delegation-owning role. Discovery
 // of unrelated task tools alone is not proof that a child can be delegated,
-// observed, retrieved and cancelled.
+// observed, retrieved, peer-delegated, and cancelled.
 export const REQUIRED_XACPX_TOOLS = [
   "delegate_request",
   "task_get",
   "task_list",
   "task_watch",
-  "task_cancel"
+  "task_cancel",
+  ...REQUIRED_XACPX_PEER_TOOLS
 ] as const;
 
 export function missingRequiredXacpxTools(

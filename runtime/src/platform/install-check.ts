@@ -1157,7 +1157,10 @@ function checkDependencies(
   // A host that has declined the CodeGraphContext dependency is not asked
   // about its database: the executable check already reported the absence,
   // and a database that was never installed is not a second missing thing.
-  if (!options.skipCodeGraphContext && checkCodeGraphDatabase() !== 0)
+  if (
+    !options.skipCodeGraphContext &&
+    checkCodeGraphDatabase(process.env, paths.repositoryRoot) !== 0
+  )
     failures.value = 1;
 }
 

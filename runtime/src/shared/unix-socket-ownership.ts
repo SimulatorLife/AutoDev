@@ -105,6 +105,11 @@ async function clearStaleSocket(socketPath: string): Promise<void> {
   unlinkSync(socketPath);
 }
 
+function ignoreServerError(): void {
+  // Post-listen socket errors are absorbed so transient accept failures do not
+  // crash the long-lived daemon process.
+}
+
 export async function listenOnOwnedUnixSocket(
   server: Server,
   socketPath: string
@@ -119,7 +124,6 @@ export async function listenOnOwnedUnixSocket(
     connection.once("close", () => connections.delete(connection));
   };
   server.on("connection", trackConnection);
-  const onServerError = (): void => undefined;
   const close = async () => {
     try {
       if (server.listening) {
@@ -131,7 +135,7 @@ export async function listenOnOwnedUnixSocket(
       }
     } finally {
       server.off("connection", trackConnection);
-      server.off("error", onServerError);
+      server.off("error", ignoreServerError);
       closeSync(lock);
     }
   };
@@ -141,7 +145,7 @@ export async function listenOnOwnedUnixSocket(
       server.once("error", reject);
       server.listen(socketPath, () => {
         server.off("error", reject);
-        server.on("error", onServerError);
+        server.on("error", ignoreServerError);
         resolve();
       });
     });
