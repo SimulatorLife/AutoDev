@@ -208,8 +208,11 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
     assert.equal(registration(foreign), SESSION_GENERATION_LOST);
     admitted(registration(workspace), "successor");
     assert.equal(register(restarted, "dirty"), SESSION_GENERATION_LOST);
+    assert.equal(restarted.admitXacpxRequest("dirty", false, {
+      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, checkpointVersion: 2, journalExists: true
+    }), SESSION_GENERATION_LOST, "a v1 rollback worker cannot restore receipt-aware journals");
     admitted(restarted.admitXacpxRequest("dirty", false, {
-      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, journalExists: true
+      registrationWorkspace: workspace, readOnly: false, checkpointAvailable: true, checkpointVersion: 1, journalExists: true
     }), "successor");
     admitted(restarted.admitXacpxRequest("idle", false, { readOnly: false }), "successor");
     restarted.failGeneration("successor");

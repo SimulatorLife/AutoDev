@@ -84,6 +84,7 @@ import {
 } from "../shared/tool-names.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
+import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type {
   McpToolCallCorrelation,
   ToolCallOutcome
@@ -322,6 +323,8 @@ export interface ChatgptBackendPoolOptions {
   The gateway's ledger of the tool calls it served.
   */
   readonly observations?: GatewayCallObservations;
+  /** Source-owned observations for the authenticated external ChatGPT surfaces. */
+  readonly chatgptSessions?: ChatgptSessionObserver;
 }
 
 export interface GatewayAdmission {
@@ -618,6 +621,7 @@ class PooledBackendController {
   private readonly discoveryKey: string | null;
   private readonly shareDiscovery: boolean;
   private readonly observations: GatewayCallObservations | null;
+  private readonly chatgptSessions: ChatgptSessionObserver | undefined;
   private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
   private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
 
@@ -662,6 +666,9 @@ class PooledBackendController {
     this.shareDiscovery =
       discovery?.shareDiscovery === true && this.discoveryKey !== null;
     this.observations = options.observations ?? null;
+    this.chatgptSessions = this.name.startsWith("local.")
+      ? undefined
+      : options.chatgptSessions;
     this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
     this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
   }
@@ -1862,6 +1869,17 @@ class PooledBackendController {
       if (parameters?.task !== undefined && owner === null) {
         return errorResponse(id, TASK_OWNER_REQUIRED);
       }
+      // External routes are distinct from locally admitted routes. Correlation
+      // is observation only: never turn platform metadata into an execution grant.
+      const conversation = this.chatgptSessions
+        ? chatgptConversationKey(parameters?._meta)
+        : null;
+      const observed = conversation
+        ? this.chatgptSessions?.begin(conversation)
+        : undefined;
+      if (observed) {
+        correlation = { ...correlation, sessionId: observed.sessionId };
+      }
       const invocation = gatewayInvocation({
         server:
           correlation?.server ??
@@ -1971,6 +1989,7 @@ class PooledBackendController {
           callResult ?? errorResponse(id, "External MCP call returned no reply")
         );
       } finally {
+        observed?.finish();
         this.activeCalls = Math.max(0, this.activeCalls - 1);
         this.armIdleTimer();
       }

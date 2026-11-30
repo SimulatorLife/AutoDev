@@ -499,8 +499,8 @@ test("Usage active-session stats and detail use the shared section spacing", () 
         schema: "autodev-usage-active-sessions-v3",
         lifecycle: "ready",
         lifecycleChangedAt: "2026-10-01T12:00:00.000Z",
-        activeSessions: 3,
-        identifiedSessionCount: 3,
+        activeSessions: 4,
+        identifiedSessionCount: 4,
         activeSubagentThreads: 1,
         inFlightRequests: 0,
         sessionIdentities: [
@@ -530,6 +530,15 @@ test("Usage active-session stats and detail use the shared section spacing", () 
             model: null,
             role: null,
             clientSurface: "codex_exec"
+          },
+          {
+            sessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa",
+            state: "user_wait",
+            lastActivityAt: 1_760_000_003_000,
+            provider: "opencli-chatgpt",
+            model: null,
+            role: null,
+            clientSurface: "chatgpt"
           }
         ],
         sessionIdentitiesPartial: false,
@@ -551,6 +560,9 @@ test("Usage active-session stats and detail use the shared section spacing", () 
   assert.doesNotMatch(markup, />abc</u);
   assert.match(markup, /sessionId=session-fixture-a/u);
   assert.match(markup, /Live Runtime sessions/u);
+  assert.match(markup, /ChatGPT \(plugin\)/u);
+  assert.match(markup, /tool idle/u);
+  assert.match(markup, /opencli-chatgpt/u);
   for (const value of [
     "Client",
     "Provider",

@@ -14,7 +14,7 @@ their telemetry and the commits they made -- without `/responses` proxying.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -83,7 +83,8 @@ import {
   normalizeToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { CommandProcessTree } from "../mcp/command-process-tree.ts";
+import { startExecutor, ACP_EXECUTOR_SETTLED } from "./executor-supervisor.ts";
+import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import {
   buildOpencliRoleTaskSpec,
   isOpencliProvider,
@@ -226,7 +227,8 @@ export interface AcpTransportConnection {
 }
 
 export type AcpTransportFactory = (
-  launch: AcpProviderLaunchSpec
+  launch: AcpProviderLaunchSpec,
+  receipt?: number
 ) => AcpTransportConnection | Promise<AcpTransportConnection>;
 
 export interface SessionTurnResult {
@@ -494,119 +496,81 @@ Start the executor and wait until it is running. A child that cannot start
 `error` event rather than a throw; waiting for `spawn` turns it into a failed
 turn instead of an unhandled event that would take the Runtime down.
 */
-async function startedExecutor(
-  launch: AcpProviderLaunchSpec
-): Promise<ChildProcess> {
-  const child: ChildProcess = spawn(
-    launch.program,
-    [...launch.programArgs, ...launch.args],
-    {
-      cwd: launch.cwd,
-      env: launch.env,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"]
-    }
-  );
-  try {
-    await once(child, "spawn");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    throw new Error(
-      code === "ENOENT"
-        ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-        : `ACP executor '${launch.command}' for provider '${launch.provider}' could not start (${code ?? "unknown error"}).`,
-      { cause: error }
-    );
+async function defaultAcpTransportFactory(
+  launch: AcpProviderLaunchSpec,
+  receipt?: number
+): Promise<AcpTransportConnection> {
+  if (receipt === undefined) {
+    const executor = await startExecutor(launch);
+    return { target: executorStream(executor.child), close: executor.close, isAlive: executor.isAlive };
   }
-  // A running child can still fail later (a broken pipe on exit); the
-  // connection observes that through its streams, so the event is only
-  // kept from becoming unhandled.
-  child.on("error", () => {});
-  return child;
+  // The supervisor holds the original private receipt inode and (for
+  // managed Router workers) the immutable Runtime release lease.
+  const managed = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION && process.send);
+  const child = spawn(process.execPath, [
+    path.join(import.meta.dirname, "executor-supervisor.ts"), "--receipt"
+  ], {
+    detached: true,
+    stdio: ["pipe", "pipe", "ignore", "ipc", receipt, ...(managed ? [4] : [])]
+  });
+  const exited = Promise.withResolvers<number | null>();
+  const startup = Promise.withResolvers<{ started: boolean; notStarted?: boolean; message?: string }>();
+  child.once("exit", (code) => {
+    exited.resolve(code);
+    startup.resolve({ started: false, message: "ACP supervisor exited before startup acknowledgement." });
+  });
+  child.on("error", () => {
+    exited.resolve(null);
+    startup.resolve({ started: false, message: "ACP supervisor transport failed." });
+  });
+  child.on("message", (message: unknown) => {
+    if (!message || typeof message !== "object") return;
+    if ("type" in message && message.type === "started") startup.resolve({ started: true });
+    if ("type" in message && message.type === "startup_failed") {
+      startup.resolve({
+        started: false,
+        notStarted: "notStarted" in message && message.notStarted === true,
+        message: "message" in message && typeof message.message === "string" ? message.message : "ACP executor startup failed."
+      });
+    }
+  });
+  await once(child, "spawn");
+  const target = executorStream(child);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.send({ type: "start", launch }, (error) => error ? reject(error) : resolve());
+    });
+  } catch (error) {
+    if (child.connected) child.disconnect();
+    throw new AcpSessionCleanupFailure(error);
+  }
+  const acknowledgement = await startup.promise;
+  if (!acknowledgement.started) {
+    if (child.connected) child.disconnect();
+    const code = await exited.promise;
+    const error = new Error(acknowledgement.message ?? "ACP executor startup failed.");
+    if (acknowledgement.notStarted && code === 0) throw error;
+    throw new AcpSessionCleanupFailure(error);
+  }
+  let closing: Promise<void> | undefined;
+  return {
+    target,
+    isAlive: () => child.exitCode === null && child.signalCode === null && !closing,
+    close: () => closing ??= (async () => {
+      if (child.connected) child.disconnect();
+      const code = await exited.promise;
+      if (code !== 0) throw new Error("Independent ACP executor cleanup could not be verified.");
+    })()
+  };
 }
 
-async function defaultAcpTransportFactory(
-  launch: AcpProviderLaunchSpec
-): Promise<AcpTransportConnection> {
-  const child = await startedExecutor(launch);
-  if (!child.stdin || !child.stdout) {
-    child.kill("SIGTERM");
-    throw new Error(
-      `ACP transport '${launch.command}' failed to open stdio pipes.`
-    );
-  }
-  const stream = ndJsonStream(
+function executorStream(child: ChildProcess): Stream {
+  if (!child.stdin || !child.stdout)
+    throw new Error("ACP executor did not open stdio pipes.");
+  return ndJsonStream(
     Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
   );
-  child.stderr?.resume();
-  const tree = new CommandProcessTree(child.pid);
-  const exited = Promise.withResolvers<void>();
-  let rootExited = child.exitCode !== null || child.signalCode !== null;
-  let observedRoot = false;
-  let observationFailed = false;
-  let observing: Promise<void> | undefined;
-  let cleanup: Promise<void> | undefined;
-  const observe = () => {
-    if (observing || cleanup) return;
-    observing = tree
-      .observe()
-      .then((nodes) => {
-        if (nodes.some((node) => node.pid === child.pid)) observedRoot = true;
-      })
-      .catch(() => {
-        observationFailed = true;
-      })
-      .finally(() => {
-        observing = undefined;
-      });
-  };
-  const observations = setInterval(observe, 500);
-  observations.unref();
-  const close = (): Promise<void> => {
-    cleanup ??= (async () => {
-      clearInterval(observations);
-      await observing;
-      if (!child.stdin?.destroyed) child.stdin?.end();
-      try {
-        await tree.terminate();
-      } catch {
-        observationFailed = true;
-        if (!rootExited) child.kill("SIGKILL");
-      }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          exited.promise,
-          new Promise<void>((_resolve, reject) => {
-            timer = setTimeout(() => {
-              if (!rootExited) child.kill("SIGKILL");
-              reject(new Error("ACP executor did not exit during cleanup."));
-            }, 5000);
-          })
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }
-      if (!observedRoot || observationFailed)
-        throw new Error(
-          "ACP executor descendant cleanup could not be verified."
-        );
-    })();
-    return cleanup;
-  };
-  const onExit = () => {
-    rootExited = true;
-    tree.markRootExited();
-    exited.resolve();
-    void close().catch(() => undefined);
-  };
-  child.once("exit", onExit);
-  if (rootExited) onExit();
-  else observe();
-  return { target: stream, close, isAlive: () => !rootExited && !cleanup };
 }
 
 /**
@@ -666,20 +630,20 @@ function connectStreamTarget(
 async function connectLiveAcpSession(
   request: PlanSessionRequest,
   launch: AcpProviderLaunchSpec,
-  acpTransportFactory: AcpTransportFactory
+  acpTransportFactory: AcpTransportFactory,
+  receipt?: number
 ): Promise<LiveAcpSessionHandle> {
-  const transport = await acpTransportFactory(launch);
-  const client = new ClientApp({
-    name: `autodev-xacpx-${launch.provider}`
-  }).onRequest("session/request_permission", ({ params }) =>
-    Promise.resolve(resolveAcpPermissionResponse(request.role, params))
-  );
-
-  const connection =
-    "builder" in transport.target
+  const transport = await acpTransportFactory(launch, receipt);
+  let connection: ClientConnection | undefined;
+  try {
+    const client = new ClientApp({
+      name: `autodev-xacpx-${launch.provider}`
+    }).onRequest("session/request_permission", ({ params }) =>
+      Promise.resolve(resolveAcpPermissionResponse(request.role, params))
+    );
+    connection = "builder" in transport.target
       ? connectAgentAppTarget(client, transport.target)
       : connectStreamTarget(client, transport.target);
-  try {
     await connection.agent.request(AGENT_METHODS.initialize, {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {}
@@ -701,11 +665,14 @@ async function connectLiveAcpSession(
       promptSent: false
     };
   } catch (error) {
-    connection.close(error);
     try {
-      await transport.close?.();
-    } catch (cleanupError) {
-      throw new AcpSessionCleanupFailure(cleanupError);
+      connection?.close(error);
+    } finally {
+      try {
+        await transport.close?.();
+      } catch (cleanupError) {
+        throw new AcpSessionCleanupFailure(cleanupError);
+      }
     }
     throw error;
   }
@@ -727,9 +694,12 @@ async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  live.activeSession.dispose();
-  live.connection.close();
-  await live.transport.close?.();
+  try {
+    live.activeSession.dispose();
+    live.connection.close();
+  } finally {
+    await live.transport.close?.();
+  }
 }
 
 /**
@@ -754,6 +724,19 @@ export class XacpxSessionManager {
   private readonly pinLedger: AcpPinLedgerPublisher | null;
   private readonly closingSessions = new Map<string, Promise<boolean>>();
   private readonly uncertainCoordinatorCleanup = new Set<string>();
+  private readonly recoveryTicketFactories = new Map<string, () => number>();
+
+  registerCoordinatorRecovery(session: string, createTicket: () => number): void {
+    this.recoveryTicketFactories.set(session, createTicket);
+  }
+
+  unregisterCoordinatorRecovery(session: string): void {
+    this.recoveryTicketFactories.delete(session);
+  }
+
+  private recoveryTicket(parent: string | null): number | undefined {
+    return parent ? this.recoveryTicketFactories.get(parent)?.() : undefined;
+  }
   /**
   The client surface each session was started from, kept for the life of the
   session so a delegated child inherits the surface of the session that
@@ -1284,9 +1267,11 @@ export class XacpxSessionManager {
         const abort = (): void => controller.abort();
         signal?.addEventListener("abort", abort, { once: true });
         let result: OpencliRunResult;
+        let receipt: number | undefined;
         executorStarted = true;
         recordLaunch("started", plan.session);
         try {
+          receipt = this.recoveryTicket(plan.session.parentSessionId);
           result = await this.opencliRunner(plan.task, controller.signal);
           if (controller.signal.aborted) {
             throw new Error("OpenCLI turn cancelled.");
@@ -1303,11 +1288,13 @@ export class XacpxSessionManager {
             );
           }
           opencli.conversationId = result.conversationId;
+          if (receipt !== undefined) recordLeaseTransition(receipt, ACP_EXECUTOR_SETTLED);
         } catch (error) {
           isOpencliCancelled = controller.signal.aborted;
           opencli.uncertain = true;
           throw error;
         } finally {
+          if (receipt !== undefined) closeSync(receipt);
           signal?.removeEventListener("abort", abort);
           opencli.active = null;
           settle();
@@ -1334,11 +1321,12 @@ export class XacpxSessionManager {
 
       let handle = this.liveSessions.get(request.sessionId);
       if (!handle) {
-        handle = await connectLiveAcpSession(
-          request,
-          plan.launch,
-          this.acpTransportFactory
-        );
+        const receipt = this.recoveryTicket(plan.session.parentSessionId);
+        try {
+          handle = await connectLiveAcpSession(request, plan.launch, this.acpTransportFactory, receipt);
+        } finally {
+          if (receipt !== undefined) closeSync(receipt);
+        }
         if (signal?.aborted) {
           try {
             await closeLiveAcpSession(handle);

@@ -21,6 +21,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { runDiagnosticsCommand } from "./diagnostics.ts";
+import { dispatchXacpxRecoveryCommand, XACPX_RECOVERY_COMMANDS } from "./xacpx-recovery.ts";
 import {
   dispatchGatewayCommand,
   GATEWAY_COMMANDS,
@@ -210,7 +211,8 @@ const COMMAND_ROWS: readonly (readonly [string, string])[] = [
   ["playtest", PLAYTESTS_SUBCOMMANDS.join("|")],
   ["install", ""],
   ["lease", LEASE_SUBCOMMANDS.join("|")],
-  ["gateway", GATEWAY_COMMANDS.join("|")]
+  ["gateway", GATEWAY_COMMANDS.join("|")],
+  ["xacpx", XACPX_RECOVERY_COMMANDS.join("|")]
 ];
 
 const RENDER_ARGUMENTS: Record<
@@ -258,6 +260,11 @@ function usage(): void {
       "    list",
       "    release <workspace-key> [--force]",
       "      --force releases a lease that cannot be verified as abandoned.",
+      "",
+      'Offline XACPX recovery (after "xacpx"):',
+      "    inspect <coordinator-session> <absolute-workspace>",
+      "    reconcile <coordinator-session> <absolute-workspace> <checkpoint-digest> <verified-cleanup-evidence>",
+      "      Requires an exclusive journal lease and independent operator verification.",
       ""
     ].join("\n")
   );
@@ -329,6 +336,9 @@ export function runMain(
   }
   if (command === "lease") {
     return dispatchLeaseCommand(subcommand ?? "", rest, backends.lease);
+  }
+  if (command === "xacpx") {
+    return dispatchXacpxRecoveryCommand(subcommand ?? "", rest);
   }
   if (command === "gateway") {
     return dispatchGatewayCommand(subcommand ?? "", rest, backends.gateway);

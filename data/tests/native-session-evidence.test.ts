@@ -79,3 +79,20 @@ test("native history joins existing diagnostics without pretending there are rol
   assert.equal(report.nativeSession?.endedAt, "2026-11-26T12:02:00.000Z");
   assert.equal(report.threads.length, 0);
 });
+
+test("ChatGPT tool observations remain discoverable without fabricated start or end time", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "chatgpt-session-history-"));
+  const log = path.join(root.path, "router.log");
+  const id = "native:chatgpt:" + "a".repeat(24);
+  const event = (timestamp: string, outcome: string) => JSON.stringify({
+    schema: "autodev-router-event-v1", phase: "native_session", origin: "native_session",
+    timestamp, thread: id, outcome, clientSurface: "chatgpt", provider: "opencli-chatgpt",
+    model: null, workspace: null
+  });
+  writeFileSync(log, [event("2026-11-30T12:00:00.000Z", "tool_start"), event("2026-11-30T12:01:00.000Z", "tool_stop")].join("\n") + "\n");
+  assert.deepEqual(readNativeSessionEvidence(log), [{
+    id, clientSurface: "chatgpt", startedAt: null, endedAt: null,
+    lastObservedAt: "2026-11-30T12:01:00.000Z", model: null, workspace: null
+  }]);
+  assert.equal(listRecentSessionsResponse(rolloutRoots(root.path), 10, log).sessions[0]?.id, id);
+});

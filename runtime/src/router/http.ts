@@ -5,6 +5,7 @@ import path from "node:path";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
 import {
+  CHATGPT_OBSERVED_PROVIDER,
   type ClientSurface,
   type ControlApiLiveAgentCounts,
   type ControlApiProviderCheck,
@@ -1570,6 +1571,7 @@ async function handleNativeSessionObservation(
       thread: sessionId,
       clientSurface: observed.client,
       origin: "native_session",
+      ...(observed.client === "chatgpt" && { provider: CHATGPT_OBSERVED_PROVIDER }),
       model: observed.model,
       workspace: observed.workspace,
       outcome: observed.event

@@ -254,6 +254,8 @@ export async function startXacpxOrchestrationIpcServer(
   const journals = new Map<string, ReturnType<typeof openXacpxCoordinatorJournal>>();
   const mayHaveExecuted = new Set<string>();
   const quarantined = new Set<string>();
+  const recoveryTickets = new Map<string, string[]>();
+  const receiptRecovery = new Set<string>();
   const closingCoordinators = new Set<string>();
   const persistenceFailures = new Set<string>();
   let closing = false;
@@ -271,6 +273,7 @@ export async function startXacpxOrchestrationIpcServer(
         workspaceRoot: coordinator.workspaceRoot,
         createdAt: coordinator.createdAt,
         mayHaveExecuted: mayHaveExecuted.has(session),
+        ...(recoveryTickets.has(session) && { recoveryTickets: recoveryTickets.get(session)! }),
         tasks: tasks.values().filter((task) => task.coordinatorSession === session).toArray(),
         groups: groups.values().filter((group) => group.coordinatorSession === session).toArray(),
         peers: peerController.snapshot(session)
@@ -283,6 +286,36 @@ export async function startXacpxOrchestrationIpcServer(
         throw new OrchestrationRpcError("ORCHESTRATION_CHECKPOINT_UNAVAILABLE", "The XACPX coordinator could not durably record its operation.");
     }
   };
+
+  function publishCleanCheckpoint(session: string): void {
+    const journal = journals.get(session);
+    if (!journal) return;
+    const tickets = recoveryTickets.get(session);
+    mayHaveExecuted.delete(session);
+    recoveryTickets.set(session, []);
+    try {
+      persistCoordinator(session);
+    } catch (error) {
+      mayHaveExecuted.add(session);
+      if (tickets) recoveryTickets.set(session, tickets);
+      else recoveryTickets.delete(session);
+      throw error;
+    }
+    journal.discardTickets(tickets ?? []);
+  }
+
+  function reconcileRecoveredCoordinator(session: string): void {
+    if (!receiptRecovery.has(session)) return;
+    const journal = journals.get(session);
+    const tickets = recoveryTickets.get(session);
+    if (!journal || !tickets || !journal.ticketsSettled(tickets)) return;
+    // The predecessor's lease is gone and every admitted executor's start
+    // gate is closed or its transport has independently settled. Historical
+    // interrupted tasks remain failed; no operation is replayed.
+    publishCleanCheckpoint(session);
+    quarantined.delete(session);
+    receiptRecovery.delete(session);
+  }
 
   const formatAgentDisplayName = (session: PinnedSessionRecord): string =>
     `${session.role} (${session.provider}/${session.model})`;
@@ -504,6 +537,9 @@ export async function startXacpxOrchestrationIpcServer(
         (!coordinatorSession || !journals.has(coordinatorSession)))
       throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Managed XACPX coordinator is not registered.");
     if (coordinatorSession && !isReadOnlyXacpxRpc(method) &&
+        !closingCoordinators.has(coordinatorSession))
+      reconcileRecoveredCoordinator(coordinatorSession);
+    if (coordinatorSession && !isReadOnlyXacpxRpc(method) &&
         (closingCoordinators.has(coordinatorSession) || (method !== "coordinator.register_external" &&
         (quarantined.has(coordinatorSession) || persistenceFailures.has(coordinatorSession) || manager.hasUncertainCoordinatorCleanup(coordinatorSession))))) {
       throw new OrchestrationRpcError("ORCHESTRATION_RECOVERY_REQUIRED",
@@ -575,6 +611,12 @@ export async function startXacpxOrchestrationIpcServer(
                   previous.peers.some((peer) => peer.status === "running")) {
                 mayHaveExecuted.add(coordinatorSession);
                 quarantined.add(coordinatorSession);
+                if (previous.mayHaveExecuted && previous.recoveryTickets !== undefined) {
+                  recoveryTickets.set(coordinatorSession, previous.recoveryTickets);
+                  receiptRecovery.add(coordinatorSession);
+                }
+              } else {
+                recoveryTickets.set(coordinatorSession, []);
               }
               for (const task of previous.tasks) {
                 if (!isTerminal(task.status)) {
@@ -597,9 +639,18 @@ export async function startXacpxOrchestrationIpcServer(
                     : peer
               ));
             }
+            if (!previous) recoveryTickets.set(coordinatorSession, []);
             journals.set(coordinatorSession, journal);
             coordinators.set(coordinatorSession, record);
             persistCoordinator(coordinatorSession);
+            reconcileRecoveredCoordinator(coordinatorSession);
+            manager.registerCoordinatorRecovery(coordinatorSession, () => journal.createTicket((id) => {
+              const tickets = recoveryTickets.get(coordinatorSession);
+              if (!tickets || !mayHaveExecuted.has(coordinatorSession))
+                throw new Error("Executor launch has no durable coordinator admission.");
+              tickets.push(id);
+              persistCoordinator(coordinatorSession);
+            }));
           } catch (error) {
             journals.delete(coordinatorSession);
             coordinators.delete(coordinatorSession);
@@ -608,6 +659,9 @@ export async function startXacpxOrchestrationIpcServer(
             peerController.forget(coordinatorSession);
             quarantined.delete(coordinatorSession);
             mayHaveExecuted.delete(coordinatorSession);
+            recoveryTickets.delete(coordinatorSession);
+            receiptRecovery.delete(coordinatorSession);
+            manager.unregisterCoordinatorRecovery(coordinatorSession);
             persistenceFailures.delete(coordinatorSession);
             journal.close();
             throw error;
@@ -652,6 +706,9 @@ export async function startXacpxOrchestrationIpcServer(
             }
             journals.get(coordinatorSession)?.close();
             journals.delete(coordinatorSession);
+            manager.unregisterCoordinatorRecovery(coordinatorSession);
+            recoveryTickets.delete(coordinatorSession);
+            receiptRecovery.delete(coordinatorSession);
           } finally {
             closingCoordinators.delete(coordinatorSession);
           }
@@ -1301,8 +1358,7 @@ export async function startXacpxOrchestrationIpcServer(
     // Pending approvals cannot survive the loss of their target transports.
     try {
       peerController.cancelPendingForCoordinator(session);
-      mayHaveExecuted.delete(session);
-      persistCoordinator(session);
+      publishCleanCheckpoint(session);
     } catch {
       mayHaveExecuted.add(session);
       persistenceFailures.add(session);
@@ -1353,6 +1409,7 @@ export async function startXacpxOrchestrationIpcServer(
           await settleCoordinator(session);
           persistCoordinator(session, false);
         } finally {
+          manager.unregisterCoordinatorRecovery(session);
           journal.close();
         }
       }));

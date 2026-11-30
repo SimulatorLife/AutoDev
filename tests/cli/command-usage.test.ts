@@ -106,7 +106,8 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["repo", "repo subcommand", "bootstrap"],
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
-    ["gateway", "gateway command", "check-tasks, check-tools, or check-xacpx"]
+    ["gateway", "gateway command", "check-tasks, check-tools, or check-xacpx"],
+    ["xacpx", "xacpx recovery command", "inspect, or reconcile"]
   ] as const) {
     assert.throws(
       () => runMain([command], STUBS),
@@ -134,7 +135,8 @@ test("an unusable value reports what was accepted, not just what was typed", () 
     ["repo", "repo subcommand"],
     ["playtest", "playtest subcommand"],
     ["lease", "lease subcommand"],
-    ["gateway", "gateway command"]
+    ["gateway", "gateway command"],
+    ["xacpx", "xacpx recovery command"]
   ] as const) {
     assert.throws(
       () => runMain([command, "definitely-not-a-command"], STUBS),
@@ -182,6 +184,9 @@ function acceptedList(command: string): string {
     case "gateway": {
       return "check-tasks, check-tools, or check-xacpx";
     }
+    case "xacpx": {
+      return "inspect, or reconcile";
+    }
     default: {
       throw new Error(`no accepted list for ${command}`);
     }
@@ -194,7 +199,7 @@ test("an unknown command lists the families instead of blaming a migration", () 
     (error: unknown) => {
       assert.equal(
         messageOf(error),
-        "unsupported command: definitely-not-a-command (expected one of: check, render, router, provider, hook, repo, diagnostics, playtest, install, lease, or gateway)"
+        "unsupported command: definitely-not-a-command (expected one of: check, render, router, provider, hook, repo, diagnostics, playtest, install, lease, gateway, or xacpx)"
       );
       return true;
     }
@@ -221,7 +226,8 @@ test("help advertises exactly what each command accepts", async () => {
       "playtest",
       "install",
       "lease",
-      "gateway"
+      "gateway",
+      "xacpx"
     ]
   );
 

@@ -1,0 +1,95 @@
+diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
+--- a/src/client/src/app/api/autodev/usage/session/route.ts
++++ b/src/client/src/app/api/autodev/usage/session/route.ts
+@@ -103,7 +103,15 @@
+ 	});
+ }
+ 
+-function parseSessionId(value: unknown): string | null {
++// A gateway-observed session has no Router model execution. Select only its
++// known producer, not an arbitrary caller-supplied service or a wider query.
++function sessionService(sessionId: string): "autodev-router" | "autodev-chatgpt-mcp" {
++	return /^native:chatgpt:[a-f0-9]{24}$/u.test(sessionId)
++		? "autodev-chatgpt-mcp"
++		: "autodev-router";
++}
++
++function parseSessionId(value: unknown): string | null {
+ 	if (typeof value !== "string" || !SESSION_ID_PATTERN.test(value)) return null;
+ 	return RESERVED_SESSION_IDS.has(value.toLowerCase()) ? null : value;
+ }
+@@ -186,7 +194,7 @@
+ 		? parseUsageTraceSpanId(span.parentSpanId)
+ 		: null;
+ 	if (
+-		span.serviceName !== "autodev-router" ||
++		span.serviceName !== sessionService(sessionId) ||
+ 		span.spanAttributes["autodev.session.id"] !== sessionId ||
+ 		!spanId ||
+ 		!traceId ||
+@@ -290,7 +298,7 @@
+ 				scope: "resource",
+ 				key: "service.name",
+ 				op: "eq",
+-				value: "autodev-router",
++				value: sessionService(sessionId),
+ 			},
+ 			{
+ 				target: "attribute",
+@@ -326,7 +334,7 @@
+ 			if (isRecord(aggregateRow)) {
+ 				total = aggregateCount(aggregateRow.total);
+ 				const cost = aggregateNumber(aggregateRow.cost);
+-				estimatedCostUsd = cost !== null && cost >= 0 ? cost : null;
++				estimatedCostUsd = sessionService(sessionId) === "autodev-router" && cost !== null && cost >= 0 ? cost : null;
+ 			}
+ 		} catch {
+ 			total = null;
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+--- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+@@ -386,7 +386,43 @@
+ 		expect(longBody.hasMore).toBe(true);
+ 	});
+ 
+-	it("rejects an invalid range before querying", async () => {
++	it("queries only the exact native ChatGPT gateway session without inventing model cost", async () => {
++		const sessionId = "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa";
++		const gatewaySpan = {
++			...span(),
++			serviceName: "autodev-chatgpt-mcp",
++			spanAttributes: {
++				"autodev.session.id": sessionId,
++				"gen_ai.operation.name": "execute_tool",
++			},
++		};
++		mockListSpans.mockResolvedValueOnce({
++			rows: [gatewaySpan],
++			meta: { truncated: false },
++		});
++		const response = await POST(request({ sessionId, range: "24H" }));
++		const body = await response.json();
++		expect(response.status).toBe(200);
++		expect(body.estimatedCostUsd).toBeNull();
++		expect(body.spans).toHaveLength(1);
++		expect(body.spans[0]).toEqual(expect.objectContaining({
++			operationName: "execute_tool", requestedModel: null, costUsd: null,
++		}));
++		for (const query of [mockListSpans.mock.calls[0][0], mockAggregateSpans.mock.calls[0][0]]) {
++			expect(query.filters).toEqual(expect.arrayContaining([
++				expect.objectContaining({ key: "service.name", value: "autodev-chatgpt-mcp" }),
++				expect.objectContaining({ key: "autodev.session.id", value: sessionId }),
++			]));
++		}
++		mockListSpans.mockResolvedValueOnce({
++			rows: [{ ...gatewaySpan, serviceName: "autodev-router" }],
++			meta: { truncated: false },
++		});
++		const wrong = await POST(request({ sessionId, range: "24H" }));
++		expect(await wrong.json()).toEqual(expect.objectContaining({ partial: true, spans: [] }));
++	});
++
++	it("rejects an invalid range before querying", async () => {
+ 		const response = await POST(
+ 			request({ sessionId: SESSION_ID, range: "all" }),
+ 		);

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,7 +34,8 @@ import {
   orchestrationPeerRequestId
 } from "../src/shared/xacpx-coordinator-session.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
-import { hasXacpxCoordinatorCheckpoint, openXacpxCoordinatorJournal } from "../src/xacpx/coordinator-journal.ts";
+import { hasXacpxCoordinatorCheckpoint, openXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion } from "../src/xacpx/coordinator-journal.ts";
+import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
 import {
   startXacpxOrchestrationIpcServer,
   type XacpxPeerRequestRecord,
@@ -1103,7 +1106,8 @@ test("coordinator journal preserves completed work across IPC worker restart and
     const terminalCheckpoint = openXacpxCoordinatorJournal(journal, coordinatorSession, workspace);
     try {
       assert.ok(terminalCheckpoint.previous);
-      terminalCheckpoint.save({ ...terminalCheckpoint.previous, mayHaveExecuted: true });
+      const { recoveryTickets: _tickets, ...legacy } = terminalCheckpoint.previous;
+      terminalCheckpoint.save({ ...legacy, mayHaveExecuted: true });
     } finally {
       terminalCheckpoint.close();
     }
@@ -1147,6 +1151,110 @@ test("coordinator journal preserves completed work across IPC worker restart and
     assert.equal(prompts, 2);
   } finally {
     await ipc.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-receipts-"));
+  const journalRoot = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const coordinatorSession = "receipt-fixture";
+  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+  const ids: string[] = [];
+  const createdAt = new Date().toISOString();
+  const receipt = journal.createTicket((id) => {
+    ids.push(id);
+    journal.save({
+      version: 1, coordinatorSession, workspaceRoot: root, createdAt,
+      mayHaveExecuted: true, recoveryTickets: ids, tasks: [], groups: [], peers: []
+    });
+  });
+  const supervisor = fileURLToPath(new URL("../src/xacpx/executor-supervisor.ts", import.meta.url));
+  // The disposable broker owns IPC, then dies without requesting cleanup.
+  // The actual detached supervisor must settle the real provider process.
+  const brokerSource = `
+    import { spawn } from "node:child_process";
+    const child = spawn(process.execPath, [${JSON.stringify(supervisor)}, "--receipt"], {
+      detached: true, stdio: ["pipe", "pipe", "ignore", "ipc", 3]
+    });
+    child.stdout.pipe(process.stdout);
+    child.send({type:"start", launch:{
+      program:process.execPath, programArgs:["-e", "console.log(process.pid); setInterval(()=>{},1000)"],
+      args:[], env:process.env, cwd:${JSON.stringify(root)}, command:"fixture", provider:"fixture"
+    }});
+  `;
+  const broker = spawn(process.execPath, ["--input-type=module", "-e", brokerSource], {
+    stdio: ["ignore", "pipe", "pipe", receipt]
+  });
+  closeSync(receipt);
+  journal.close();
+  let ipc: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
+  try {
+    const [chunk] = await once(broker.stdout!, "data", { signal: AbortSignal.timeout(5_000) });
+    const providerPid = Number(String(chunk).trim());
+    assert.ok(Number.isSafeInteger(providerPid) && providerPid > 0);
+    // Allow the real process-tree observer to establish the provider root.
+    await new Promise<void>((resolve) => setTimeout(resolve, 600));
+    assert.equal(xacpxCheckpointRequiredVersion(journalRoot, coordinatorSession, root), 2);
+    let prompts = 0;
+    ipc = await startXacpxOrchestrationIpcServer({
+      socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
+      manager: createScriptedAcpManager(async () => `FRESH_${++prompts}`)
+    });
+    await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+    const delegate = () => sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root, task: "fresh only"
+    });
+    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    const exited = once(broker, "exit");
+    broker.kill("SIGKILL");
+    await exited;
+    const [directory] = readdirSync(journalRoot);
+    const receiptFile = path.join(journalRoot, directory!, `executor-${ids[0]}.receipt`);
+    const deadline = Date.now() + 10_000;
+    while (readFileSync(receiptFile, "utf8").trim() !== "settled=1" && Date.now() < deadline)
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    assert.equal(readFileSync(receiptFile, "utf8").trim(), "settled=1");
+    assert.throws(() => process.kill(providerPid, 0), { code: "ESRCH" });
+    const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    assert.ok(fresh.taskId);
+    assert.equal(prompts, 1);
+  } finally {
+    if (broker.exitCode === null && broker.signalCode === null) broker.kill("SIGKILL");
+    await ipc?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("legacy journal recovery requires an exact offline operator attestation", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-legacy-"));
+  const journalRoot = path.join(root, "journal");
+  const coordinatorSession = "legacy-fixture";
+  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+  const snapshot = {
+    version: 1 as const, coordinatorSession, workspaceRoot: root,
+    createdAt: new Date().toISOString(), mayHaveExecuted: true, tasks: [], groups: [], peers: []
+  };
+  try {
+    journal.save(snapshot);
+    assert.throws(() => dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot), /live owner/u);
+    journal.close();
+    const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    const digest = createHash("sha256").update(JSON.stringify(reopened.previous)).digest("hex");
+    reopened.close();
+    assert.throws(() => dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, "wrong", "fixture evidence"], journalRoot), /exact inspected/u);
+    assert.equal(dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, digest, "fixture: prior executor settlement verified"], journalRoot), 0);
+    const reconciled = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    try {
+      assert.deepEqual(reconciled.previous, { ...snapshot, mayHaveExecuted: false, recoveryTickets: [] });
+      const [directory] = readdirSync(journalRoot);
+      assert.ok(readdirSync(path.join(journalRoot, directory!)).some((file) => file.startsWith("operator-reconciliation-")));
+    } finally {
+      reconciled.close();
+    }
+  } finally {
+    journal.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

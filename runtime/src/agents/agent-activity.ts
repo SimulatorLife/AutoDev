@@ -1,4 +1,5 @@
 import {
+  CHATGPT_OBSERVED_PROVIDER,
   type ClientSurface,
   CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
   safeAutoDevSessionId
@@ -803,13 +804,14 @@ export function createAgentActivityTracker({
     }
     rec.origin = "native_session";
     rec.clientSurface = observation.client;
+    if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
     rec.model = observation.model ?? rec.model;
     rec.workspace = observation.workspace ?? rec.workspace;
     transition(
       rec,
       observation.event === "end"
         ? "finished"
-        : observation.event === "prompt"
+        : observation.event === "prompt" || observation.event === "tool_start"
           ? "active"
           : "user_wait",
       at

@@ -3,6 +3,8 @@ import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { createHash } from "node:crypto";
 
 import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 
@@ -10,6 +12,8 @@ import {
   commandRequestTimeout,
   startChatgptBackendPool
 } from "../src/mcp/chatgpt-backend-pool.ts";
+import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
+import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
 
 test("command result calls allow the approved execution and cleanup deadline, without changing other MCP timeouts", () => {
   assert.equal(commandRequestTimeout(60_000, undefined), 60_000);
@@ -72,6 +76,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
     const abort = new AbortController();
     const signal = AbortSignal.any([abort.signal, t.signal]);
+    const observations: NativeSessionObservation[] = [];
     try {
       pool = await startChatgptBackendPool(
         {
@@ -87,7 +92,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             }
           }
         },
-        { gatewayEnv: {}, idleTimeoutMs: 0 }
+        {
+          gatewayEnv: {},
+          idleTimeoutMs: 0,
+          chatgptSessions: createChatgptSessionObserver(async (observation) => {
+            observations.push(observation);
+          })
+        }
       );
       const url = `http://127.0.0.1:${pool.port}/mcp/fixture`;
       const headers = {
@@ -130,6 +141,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return { id, events };
       };
       const [a, b] = await Promise.all([open(), open()]);
+      assert.deepEqual(observations, []);
       const call = (id: string, label: string, withProgress = true) =>
         request(id, {
           jsonrpc: "2.0",
@@ -138,7 +150,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           params: {
             name: "echo",
             arguments: { label },
-            ...(withProgress && { _meta: { progressToken: 0 } })
+            ...(withProgress && { _meta: { progressToken: 0, "openai/session": "platform-private-conversation" } })
           }
         });
       const [first, second] = await Promise.all([
@@ -184,6 +196,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         { progressToken: 0, progress: 1, message: "second" }
       ]);
       assert.equal(pool.stats().fixture?.spawns, 1);
+      await setImmediate();
+      const digest = createHash("sha256").update("platform-private-conversation").digest("hex").slice(0, 24);
+      assert.deepEqual(observations, ["tool_start", "tool_stop"].map((event) => ({
+        client: "chatgpt", sessionId: digest, event, model: null, workspace: null
+      })));
     } finally {
       abort.abort();
       await pool?.close();

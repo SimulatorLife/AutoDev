@@ -39,19 +39,35 @@ A bounded, metric-safe client surface.
 export type ClientSurface = (typeof CLIENT_SURFACES)[number];
 
 /**
-The host-native clients whose own lifecycle hooks report sessions that the
-Runtime did not launch. Shared by the Runtime's intake schema and Data's
-evidence reader so the two cannot accept different clients.
+The host-native clients whose lifecycle hooks or authenticated gateway
+observations report sessions outside managed Runtime turns. Shared by the
+Runtime's intake schema and Data's evidence reader.
 */
 export const NATIVE_SESSION_CLIENTS = [
   "claude_code",
-  "minimax_code"
+  "minimax_code",
+  "chatgpt"
 ] as const satisfies readonly ClientSurface[];
 
 /**
 A client surface that reports native session lifecycle observations.
 */
 export type NativeSessionClient = (typeof NATIVE_SESSION_CLIENTS)[number];
+
+/** Provider attribution for ChatGPT work observed at the plugin gateway. */
+export const CHATGPT_OBSERVED_PROVIDER = "opencli-chatgpt";
+
+/** Platform correlation is represented only by its existing 96-bit digest. */
+export function isChatgptConversationDigest(value: string): boolean {
+  return /^[a-f0-9]{24}$/u.test(value);
+}
+
+/** Identify a gateway-observed session without claiming how the chat opened. */
+export function isChatgptObservedSessionId(value: string): boolean {
+  const prefix = "native:chatgpt:";
+  return value.startsWith(prefix) &&
+    isChatgptConversationDigest(value.slice(prefix.length));
+}
 
 /**
 The markers a host's own hook projection may declare with `--client=<marker>`.
@@ -91,7 +107,9 @@ export const NATIVE_SESSION_EVENTS = [
   "start",
   "prompt",
   "stop",
-  "end"
+  "end",
+  "tool_start",
+  "tool_stop"
 ] as const;
 
 /**

@@ -488,7 +488,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
               port: bound.port,
               ...(startedXacpxSocket !== null && {
                 xacpxSocket: startedXacpxSocket,
-                xacpxJournalVersion: 1
+                xacpxJournalVersion: 2
               })
             });
           }

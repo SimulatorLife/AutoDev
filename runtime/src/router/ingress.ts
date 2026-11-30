@@ -559,7 +559,7 @@ export class RouterIngress {
   admitXacpxRequest(
     coordinatorSession: string | null,
     isClosingSession: boolean,
-    request?: { readonly registrationWorkspace?: string; readonly readOnly: boolean; readonly checkpointAvailable?: boolean; readonly journalExists?: boolean }
+    request?: { readonly registrationWorkspace?: string; readonly readOnly: boolean; readonly checkpointAvailable?: boolean; readonly checkpointVersion?: 1 | 2; readonly journalExists?: boolean }
   ): GenerationRequestAdmission | SessionAffinityFailure | null {
     const key = coordinatorSession ? `xacpx:${coordinatorSession}` : null;
     const history = this.sessionHistory;
@@ -573,8 +573,8 @@ export class RouterIngress {
       const journalExists = request?.journalExists === true;
       const canRestoreJournal = Boolean(
         workspace && request?.checkpointAvailable === true &&
-        this.active?.endpoint.xacpxJournalVersion === 1 &&
-        this.active.state === "active"
+        (this.active?.endpoint.xacpxJournalVersion ?? 0) >= (request.checkpointVersion ?? 1) &&
+        this.active?.state === "active"
       );
       // A journal outlives both a closed affinity claim and a lost generation.
       // Require verified registration before claiming a successor. An older
@@ -599,7 +599,7 @@ export class RouterIngress {
         generation.sessions.add(key);
       }
       if (generation === null || typeof generation === "symbol") return generation;
-      if (journalExists && generation.endpoint.xacpxJournalVersion !== 1)
+      if (journalExists && ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0))
         return SESSION_AFFINITY_UNAVAILABLE;
       if (key && history) {
         if (newlyClaimed && workspace && !journalExists) {

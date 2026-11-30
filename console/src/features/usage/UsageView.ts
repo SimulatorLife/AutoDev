@@ -2,6 +2,7 @@ import {
   CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
   type ControlApiMcpRuntimeResponse,
   formatClientSurface,
+  isChatgptObservedSessionId,
   type McpServerResource,
   type RuleSyncValidationIssue,
   USAGE_VARIABLE_IDS,
@@ -282,6 +283,19 @@ whole session's diagnostics without a second click. The label stays
 redacted: the id is in the link, and a link's own href is not the same as a
 table cell that prints an identity in full.
 */
+function isPluginObservedChatgpt(session: UsageActiveSessionIdentity): boolean {
+  return session.clientSurface === "chatgpt" &&
+    isChatgptObservedSessionId(session.sessionId);
+}
+
+function liveSessionActivity(session: UsageActiveSessionIdentity): string {
+  if (isPluginObservedChatgpt(session)) {
+    if (session.state === "user_wait") return "tool idle";
+    if (session.state === "active") return "tool active";
+  }
+  return session.state.replaceAll("_", " ");
+}
+
 function liveSessionColumns(
   mcpRuntime: ControlApiMcpRuntimeResponse | null
 ): readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] {
@@ -307,7 +321,9 @@ function liveSessionColumns(
       id: "client-surface",
       header: "Client",
       cell: ({ row: { original: session } }) =>
-        formatClientSurface(session.clientSurface),
+        isPluginObservedChatgpt(session)
+          ? "ChatGPT (plugin)"
+          : formatClientSurface(session.clientSurface),
       meta: {
         weight: 140
       }
@@ -316,7 +332,7 @@ function liveSessionColumns(
       id: "activity",
       header: "Activity",
       cell: ({ row: { original: session } }) =>
-        session.state.replaceAll("_", " "),
+        liveSessionActivity(session),
       meta: {
         weight: 120
       }

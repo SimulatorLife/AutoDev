@@ -5,6 +5,7 @@ authorize a model request, tool, workspace or role.
 import path from "node:path";
 
 import {
+  isChatgptConversationDigest,
   NATIVE_SESSION_CLIENTS,
   NATIVE_SESSION_EVENTS,
   safeAutoDevSessionId
@@ -50,7 +51,14 @@ export const nativeSessionObservationSchema = z
     workspace: z.string().regex(OBSERVED_WORKSPACE).nullable()
   })
   .strict()
-  .refine((event) => nativeSessionIdentity(event) !== null);
+  .refine((event) => nativeSessionIdentity(event) !== null)
+  .refine((event) =>
+    event.client === "chatgpt"
+      ? isChatgptConversationDigest(event.sessionId) &&
+        (event.event === "tool_start" || event.event === "tool_stop") &&
+        event.model === null && event.workspace === null
+      : event.event !== "tool_start" && event.event !== "tool_stop"
+  );
 
 export type NativeSessionObservation = z.infer<
   typeof nativeSessionObservationSchema

@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { closeSync, lstatSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, constants, lstatSync, openSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { physicalPath } from "@simulatorlife/autodev-data/files";
@@ -47,6 +47,9 @@ const snapshotSchema = z.object({
   // Set before dispatch and never cleared merely because a turn returned.
   // A dirty checkpoint permits history recovery, not another execution.
   mayHaveExecuted: z.boolean(),
+  // Absent means legacy dirty history, for which no receipts can prove
+  // settlement. Present means every executor launch was ticketed.
+  recoveryTickets: z.array(z.string().uuid()).optional(),
   tasks: z.array(taskSchema),
   groups: z.array(groupSchema),
   peers: z.array(peerSchema)
@@ -59,6 +62,7 @@ export interface XacpxCoordinatorCheckpoint {
   workspaceRoot: string;
   createdAt: string;
   mayHaveExecuted: boolean;
+  recoveryTickets?: string[];
   tasks: XacpxTaskRecord[];
   groups: XacpxJournalGroup[];
   peers: XacpxPeerRequestRecord[];
@@ -98,17 +102,23 @@ export function hasXacpxCoordinatorJournal(root: string, session: string): boole
 
 /** Check for recoverable, owner-scoped history without acquiring ownership. */
 export function hasXacpxCoordinatorCheckpoint(root: string, session: string, workspace: string): boolean {
-  if (!path.isAbsolute(workspace)) return false;
+  return xacpxCheckpointRequiredVersion(root, session, workspace) !== null;
+}
+
+export function xacpxCheckpointRequiredVersion(root: string, session: string, workspace: string): 1 | 2 | null {
+  if (!path.isAbsolute(workspace)) return null;
   const dir = directory(root, session);
-  if (!lstatSync(dir, { throwIfNoEntry: false })) return false;
+  if (!lstatSync(dir, { throwIfNoEntry: false })) return null;
   assertPrivateDirectory(dir);
   const lease = tryAcquireRuntimeDirectoryLease(dir, "shared");
-  if (lease === null) return false; // a predecessor still owns the journal
+  if (lease === null) return null; // a predecessor still owns the journal
   try {
     const raw = privateRead(path.join(dir, "checkpoint.json"));
-    return raw.length > 0 && decode(raw, session, workspace).coordinatorSession === session;
+    if (!raw) return null;
+    const checkpoint = decode(raw, session, workspace);
+    return checkpoint.recoveryTickets === undefined ? 1 : 2;
   } catch {
-    return false;
+    return null;
   } finally {
     closeSync(lease);
   }
@@ -118,6 +128,10 @@ export function hasXacpxCoordinatorCheckpoint(root: string, session: string, wor
 export function openXacpxCoordinatorJournal(root: string, session: string, workspace: string): {
   readonly previous: XacpxCoordinatorCheckpoint | null;
   save(checkpoint: XacpxCoordinatorCheckpoint): void;
+  createTicket(record: (id: string) => void): number;
+  ticketsSettled(ids: readonly string[]): boolean;
+  discardTickets(ids: readonly string[]): void;
+  recordOperatorReconciliation(digest: string, evidence: string): void;
   close(): void;
 } {
   ensurePrivateDirectory(root);
@@ -130,6 +144,10 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
     const raw = privateRead(file);
     const previous = raw ? decode(raw, session, workspace) : null;
     let closed = false;
+    const ticketFile = (id: string): string => {
+      if (!z.string().uuid().safeParse(id).success) throw new Error("Invalid executor ticket.");
+      return path.join(dir, `executor-${id}.receipt`);
+    };
     return {
       previous,
       save(checkpoint) {
@@ -137,6 +155,39 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
         const encoded = JSON.stringify(checkpoint);
         decode(encoded, session, workspace);
         privateWrite(file, encoded);
+      },
+      createTicket(record) {
+        if (closed) throw new Error("XACPX coordinator journal is closed.");
+        const id = randomUUID();
+        const descriptor = openSync(ticketFile(id), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+        try {
+          record(id); // durable inclusion before the descriptor reaches an executor
+          return descriptor;
+        } catch (error) {
+          closeSync(descriptor);
+          throw error;
+        }
+      },
+      ticketsSettled(ids) {
+        if (closed || new Set(ids).size !== ids.length) return false;
+        try {
+          return ids.every((id) => privateRead(ticketFile(id)) === "settled=1");
+        } catch {
+          return false;
+        }
+      },
+      discardTickets(ids) {
+        if (closed) return;
+        for (const id of ids) {
+          try { rmSync(ticketFile(id), { force: true }); } catch { /* retained evidence is harmless */ }
+        }
+      },
+      recordOperatorReconciliation(digest, evidence) {
+        if (closed) throw new Error("XACPX coordinator journal is closed.");
+        privateWrite(path.join(dir, `operator-reconciliation-${randomUUID()}.json`), JSON.stringify({
+          coordinatorSession: session, workspaceRoot: physicalPath(workspace),
+          checkpointDigest: digest, evidence, recordedAt: new Date().toISOString()
+        }));
       },
       close() {
         if (closed) return;

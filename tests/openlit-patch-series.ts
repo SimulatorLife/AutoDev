@@ -100,7 +100,8 @@ export const OPENLIT_PATCH_NAMES = [
   "81-autodev-usage-models",
   "82-optimize-dockerfile-build-cache",
   "83-autodev-clickhouse-max-threads",
-  "84-autodev-agent-launches-usage"
+  "84-autodev-agent-launches-usage",
+  "85-autodev-chatgpt-session-usage"
 ] as const;
 
 /**

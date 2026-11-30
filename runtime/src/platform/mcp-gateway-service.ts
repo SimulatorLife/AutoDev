@@ -71,7 +71,10 @@ import {
   type ChatgptBackendPoolHandle,
   startChatgptBackendPool
 } from "../mcp/chatgpt-backend-pool.ts";
+import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
 import { CommandScheduler } from "../mcp/command-scheduler.ts";
+import { postRuntimeObservation } from "../hooks/runtime-observation.ts";
+import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import {
   externalMcpBackend,
   hasExternalMcpProfile
@@ -1874,6 +1877,12 @@ export async function runMcpGatewayDaemon(
           ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
           secretEnv: environment,
           observations: ledger.observations,
+          chatgptSessions: createChatgptSessionObserver((observation) =>
+            postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation, {
+              ...gatewayEnvironment,
+              CODEX_MODEL_ROUTER_PORT: environment.CODEX_MODEL_ROUTER_PORT
+            })
+          ),
           admission: createGatewayAdmission({
             repositoryRoot: paths.repositoryRoot,
             node: state.node,

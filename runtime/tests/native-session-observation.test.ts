@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { nativeHookObservation } from "../src/hooks/native-session.ts";
+import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { UsageTracker } from "../src/router/usage.ts";
 import {
   nativeSessionIdentity,
@@ -140,4 +142,57 @@ test("standalone sessions share the live projection without becoming managed req
   assert.equal(usage.listLiveSessions(now)?.identifiedSessionCount, 0);
   tracker.observeNativeSession({ ...claude, event: "start" });
   assert.equal(usage.listLiveSessions(now)?.identifiedSessionCount, 1);
+});
+
+test("external ChatGPT tool activity is correlated across overlapping calls, isolated and TTL-bound", async () => {
+  let now = 100;
+  const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 50 });
+  const usage = new UsageTracker({ activityTracker: tracker });
+  const events: string[] = [];
+  const observer = createChatgptSessionObserver(async (observation) => {
+    events.push(observation.event);
+    tracker.observeNativeSession(nativeSessionObservationSchema.parse(observation));
+  });
+  const key = "a".repeat(24);
+  const first = observer.begin(key)!;
+  const second = observer.begin(key)!;
+  const other = observer.begin("b".repeat(24))!;
+  assert.equal(observer.begin("raw-private-identifier"), undefined);
+  await setImmediate();
+  assert.equal(first.sessionId, "native:chatgpt:" + key);
+  assert.equal(second.sessionId, first.sessionId);
+  assert.notEqual(other.sessionId, first.sessionId);
+  const row = usage.listLiveSessions(now)?.identitiesObserved.find((row) => row.sessionId === first.sessionId);
+  assert.equal(row?.provider, "opencli-chatgpt");
+  assert.equal(row?.clientSurface, "chatgpt");
+  assert.equal(row?.state, "active");
+  assert.equal(row?.model, null);
+  first.finish();
+  first.finish();
+  await setImmediate();
+  assert.equal(tracker.getState(first.sessionId), "active");
+  second.finish();
+  await setImmediate();
+  assert.equal(tracker.getState(first.sessionId), "user_wait");
+  assert.equal(tracker.getState(other.sessionId), "active");
+  other.finish();
+  await setImmediate();
+  assert.deepEqual(events, ["tool_start", "tool_start", "tool_stop", "tool_stop"]);
+  now += 100;
+  assert.equal(usage.listLiveSessions(now)?.identifiedSessionCount, 0);
+  const resumed = observer.begin(key)!;
+  await setImmediate();
+  assert.equal(tracker.getState(resumed.sessionId), "active");
+  resumed.finish();
+  await setImmediate();
+});
+
+test("ChatGPT observations cannot claim native lifecycle, model or workspace", () => {
+  const observation = {
+    client: "chatgpt", sessionId: "a".repeat(24), event: "tool_start", model: null, workspace: null
+  };
+  assert.equal(nativeSessionObservationSchema.safeParse(observation).success, true);
+  for (const override of [{ event: "prompt" }, { event: "end" }, { model: "gpt-6" }, { workspace: "project" }, { sessionId: "raw" }, { client: "claude_code" }]) {
+    assert.equal(nativeSessionObservationSchema.safeParse({ ...observation, ...override }).success, false);
+  }
 });
