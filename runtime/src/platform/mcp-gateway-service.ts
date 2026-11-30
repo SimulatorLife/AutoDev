@@ -89,7 +89,6 @@ import {
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
-import { isRecord } from "@simulatorlife/autodev-core";
 import { listPaginatedMcpTools, probeLiveToolListing } from "../mcp/tool-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
@@ -115,7 +114,10 @@ import {
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
-import { probeEmptyXacpxPeerList, withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
+import {
+  probeEmptyXacpxPeerList,
+  withXacpxDiscoveryProbe
+} from "../xacpx/discovery-probe.ts";
 import {
   approvedCommandCataloguePath,
   installedCommandCatalogueDigest

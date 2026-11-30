@@ -22,10 +22,7 @@ import {
   REQUIRED_XACPX_PEER_TOOLS,
   REQUIRED_XACPX_TOOLS
 } from "../src/platform/mcp-gateway-policy-review.ts";
-import {
-  mcpGatewayAuthPaths,
-  MCP_GATEWAY_LABEL
-} from "../src/platform/mcp-gateway-service.ts";
+import { mcpGatewayAuthPaths } from "../src/platform/mcp-gateway-service.ts";
 import { checkGatewayXacpx } from "../src/platform/mcp-gateway-task-listing.ts";
 import { RouterIngress } from "../src/router/ingress.ts";
 import { XacpxOrchestrationSocketRouter } from "../src/router/xacpx-ipc-proxy.ts";
@@ -232,10 +229,11 @@ test(
 
     try {
       await client.connect(transport, { timeout: 20_000 });
-      const listed = new Set((await client.listTools()).tools.map((tool) => tool.name));
+      const listed = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
       for (const tool of REQUIRED_XACPX_PEER_TOOLS) {
         assert.ok(listed.has(tool), `xacpx mcp-stdio must expose ${tool}`);
       }
+      assert.match(listed.get("peer_delegate")?.description ?? "", /prefer the unique sessionAlias/u);
 
       // Spawn a child worker through delegate_request + task_watch.
       const delegated = await client.callTool({
@@ -367,6 +365,8 @@ test(
         (withdrawn.structuredContent as XacpxPeerRequestRecord).status,
         "cancelled"
       );
+      assert.match(JSON.stringify(withdrawn.content), /withdrawn before approval; no target turn was started/u);
+      assert.doesNotMatch(JSON.stringify(withdrawn.content), /target keeps running/u);
       const approveWithdrawn = await client.callTool({
         name: "peer_approve",
         arguments: { requestId: "peer-req-withdraw" }
@@ -398,6 +398,7 @@ test(
         (cancelled.structuredContent as XacpxPeerRequestRecord).status,
         "cancelled"
       );
+      assert.match(JSON.stringify(cancelled.content), /If the target turn has already started, it is not interrupted/u);
       const watchCancelled = await client.callTool({
         name: "peer_watch",
         arguments: { requestId: "peer-req-cancel", timeoutMs: 2_000 }
@@ -887,8 +888,14 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
     await gen2Ipc.close();
     await gen1Manager.closeAllSessions();
     await gen2Manager.closeAllSessions();
-    gen1Http.close();
-    gen2Http.close();
+    await Promise.all(
+      [gen1Http, gen2Http].map(({ server }) =>
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+          server.closeAllConnections();
+        })
+      )
+    );
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -945,7 +952,6 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
     });
 
     const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
       enableJsonResponse: true
     });
     await mcpServer.connect(transport);
@@ -958,7 +964,7 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
 
   try {
     const gatewayDir = path.join(codexHome, "mcp-gateway");
-    const generation = "gen-fixture";
+    const generation = "generation-fixture";
     const genDir = path.join(gatewayDir, generation);
     mkdirSync(genDir, { recursive: true, mode: 0o700 });
     const { keyFile, headerFile } = mcpGatewayAuthPaths(codexHome);
@@ -968,8 +974,10 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
       path.join(gatewayDir, "gateway.json"),
       JSON.stringify({
         version: 1,
-        label: MCP_GATEWAY_LABEL,
         generation,
+        node: process.execPath,
+        supergateway: process.execPath,
+        servicePath: path.dirname(process.execPath),
         workspace,
         role: "orchestrator",
         roles: ["orchestrator"],
@@ -985,14 +993,19 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
       JSON.stringify({
         host: "127.0.0.1",
         port,
+        logLevel: "none",
+        logFormat: "json",
+        healthEndpoint: ["/readyz"],
         mcpServers: {
-          "local.orchestrator.xacpx": {
+          "local-orchestrator-xacpx": {
             path: "/local/orchestrator/xacpx",
+            url: "http://127.0.0.1:1/mcp/fixture",
+            type: "streamableHttp",
+            oauth2Bearer: "fixture",
+            outputTransport: "streamableHttp",
             streamableHttpPath: "/mcp",
-            sessionTimeout: 600_000,
-            apiKeyFile: keyFile,
-            command: process.execPath,
-            args: []
+            stateful: true,
+            apiKeyFile: keyFile
           }
         }
       }) + "\n"
@@ -1020,5 +1033,77 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
   } finally {
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+
+test("sequential delegation reuses only an idle persistent worker in the same coordinator and cwd", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-reuse-"));
+  const socketPath = path.join(root, "ipc.sock");
+  const otherCwd = path.join(root, "other");
+  mkdirSync(otherCwd);
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const manager = createScriptedAcpManager(async (prompt, sessionId) => {
+    if (prompt.includes("HOLD_REUSE_FIXTURE")) {
+      started.resolve();
+      await gate.promise;
+    }
+    return sessionId;
+  });
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: root,
+    repositoryRoot: REPO_ROOT
+  });
+  const delegate = (coordinatorSession: string, cwd: string, task: string, parallel = false) =>
+    rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd, task, parallel
+    });
+  const watch = (coordinatorSession: string, taskId: string) =>
+    rpcOk<{ status: string; task: { status: string; resultText: string } }>(
+      socketPath, "task.watch", {
+        coordinatorSession, taskId, mode: "until_attention_or_terminal", timeoutMs: 5_000
+      }
+    );
+  try {
+    for (const coordinatorSession of ["reuse-a", "reuse-b"]) {
+      await rpcOk(socketPath, "coordinator.register_external", {
+        coordinatorSession, workspace: root
+      });
+    }
+    const first = await delegate("reuse-a", root, "FIRST");
+    const firstResult = await watch("reuse-a", first.taskId);
+    assert.equal(firstResult.task.status, "completed");
+    const second = await delegate("reuse-a", root, "SECOND");
+    const secondResult = await watch("reuse-a", second.taskId);
+    assert.equal(secondResult.task.status, "completed");
+    assert.notEqual(first.taskId, second.taskId);
+    assert.equal(second.workerSession, first.workerSession);
+    assert.equal(secondResult.task.resultText, firstResult.task.resultText);
+    const parallel = await delegate("reuse-a", root, "PARALLEL", true);
+    assert.notEqual(parallel.workerSession, first.workerSession);
+    assert.equal((await watch("reuse-a", parallel.taskId)).task.status, "completed");
+    assert.equal(manager.getPinnedSession(parallel.workerSession), null);
+    const other = await delegate("reuse-a", otherCwd, "OTHER DIRECTORY");
+    assert.notEqual(other.workerSession, first.workerSession);
+    assert.equal((await watch("reuse-a", other.taskId)).task.status, "completed");
+    const foreign = await delegate("reuse-b", root, "OTHER COORDINATOR");
+    assert.notEqual(foreign.workerSession, first.workerSession);
+    assert.equal((await watch("reuse-b", foreign.taskId)).task.status, "completed");
+    const active = await delegate("reuse-a", root, "HOLD_REUSE_FIXTURE");
+    assert.equal(active.workerSession, first.workerSession);
+    await started.promise;
+    const concurrent = await delegate("reuse-a", root, "CONCURRENT");
+    assert.notEqual(concurrent.workerSession, active.workerSession);
+    gate.resolve();
+    assert.equal((await watch("reuse-a", active.taskId)).task.status, "completed");
+    assert.equal((await watch("reuse-a", concurrent.taskId)).task.status, "completed");
+  } finally {
+    gate.resolve();
+    await ipc.close();
+    await manager.closeAllSessions();
+    rmSync(root, { recursive: true, force: true });
   }
 });

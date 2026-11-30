@@ -377,17 +377,21 @@ export async function checkGatewayXacpx(
     } catch {
       return [{ role, status: "incomplete-tool-surface" }];
     }
-    const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, {
+    const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, () => ({
       [SESSION_GRANT_META_KEY]: connection.grant()
-    });
-    return [{
-      role,
-      status: peerStatus === "ok"
-        ? "ok"
-        : peerStatus === "invalid-result" || peerStatus === "unexpected-requests"
-          ? "unexpected-peer-list"
-          : "peer-capability-unavailable"
-    }];
+    }));
+    return [
+      {
+        role,
+        status:
+          peerStatus === "ok"
+            ? "ok"
+            : peerStatus === "invalid-result" ||
+                peerStatus === "unexpected-requests"
+              ? "unexpected-peer-list"
+              : "peer-capability-unavailable"
+      }
+    ];
   } finally {
     await closeToolDiscoverySession(client, transport);
   }

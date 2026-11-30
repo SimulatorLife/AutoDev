@@ -1,0 +1,30 @@
+diff --git a/dist/cli.js b/dist/cli.js
+--- a/dist/cli.js
++++ b/dist/cli.js
+@@ -31882,7 +31882,7 @@
+     })
+   }, {
+     name: "peer_delegate",
+-    description: "Delegate a task directly to another session, peer-to-peer, bypassing the coordinator — this is NOT top-down dispatch. The delegation is created in needs_confirmation and does NOT execute until peer_approve is called with operator authorization; an unapproved delegation never runs. Execution prompts the target session, which queues behind the target's active turn and never interrupts it. Completion only fills this request's record; call peer_watch to read the terminal result and peer_confirm to validate it — completion is not proof the deliverable is correct. For plain messages between peers, use agent_send, not this tool. Find the target first with agent_list: use the target's displayName (for a logical session, its displayName is its alias); do not pass a message handle as the alias.",
++    description: "Delegate a task directly to another session, peer-to-peer, bypassing the coordinator — this is NOT top-down dispatch. The delegation is created in needs_confirmation and does NOT execute until peer_approve is called with operator authorization; an unapproved delegation never runs. Execution prompts the target session, which queues behind the target's active turn and never interrupts it. Completion only fills this request's record; call peer_watch to read the terminal result and peer_confirm to validate it — completion is not proof the deliverable is correct. For plain messages between peers, use agent_send, not this tool. Find the target first with agent_list: prefer the unique sessionAlias returned by agent_list; use displayName only if no sessionAlias is provided and the display name is unambiguous.",
+     inputSchema: exports_external.object({
+       targetAlias: exports_external.string().min(1).describe("Target session alias"),
+       targetWorkspace: exports_external.string().min(1).optional().describe("Expected workspace of the target session; rejected on mismatch"),
+@@ -31962,7 +31962,7 @@
+     })
+   }, {
+     name: "peer_cancel",
+-    description: "Cancel a running peer delegation, or withdraw one still waiting for approval. Only the originator can cancel. Cancellation is record-level only: it does NOT stop the target's turn — the target keeps running, but its result will no longer be backfilled, and peer_watch reports cancelled. Withdrawing an unapproved request is safe because it never executed; a withdrawn request cannot be approved afterwards.",
++    description: "Cancel a running peer delegation, or withdraw one still waiting for approval. Only the originator can cancel. Cancellation is record-level only: if the target turn has started, it is not interrupted, but its result will no longer be backfilled; peer_watch reports cancelled. Withdrawing an unapproved request is safe because it never executed; a withdrawn request cannot be approved afterwards.",
+     inputSchema: exports_external.object({
+       requestId: exports_external.string().min(1)
+     }).strict(),
+@@ -31974,7 +31974,7 @@
+         originatorAlias: sourceHandle ?? coordinatorSession
+       });
+       return createSuccessResult(`Peer delegation "${record3.requestId}" cancelled.
+-Note: cancellation is record-level only — it does not stop the target's turn. The target keeps running, but its result will no longer be backfilled, and peer_watch reports cancelled.
++${record3.approvedAt ? "Note: cancellation is record-level only. If the target turn has already started, it is not interrupted, and its result will no longer be backfilled." : "Note: withdrawn before approval; no target turn was started."} peer_watch reports cancelled.
+ Next: if the task is still needed, delegate it again with a new requestId and approve it. This is a new delegation, not a resend.`, record3);
+     })
+   }, {

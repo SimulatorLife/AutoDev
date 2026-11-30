@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 
 import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
@@ -280,7 +281,10 @@ export function inspectCodeGraphRepository(
     throw new Error(
       "CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
     );
-  return findRepositorySummary(indexedRepositories(binary, environment), root) ?? null;
+  return findRepositorySummary(
+    indexedRepositories(binary, codeGraphWorkspaceEnvironment(root, environment)),
+    root
+  ) ?? null;
 }
 
 /**
@@ -342,7 +346,10 @@ export function checkCodeGraphDatabase(
     return 1;
   }
   try {
-    const repositories = indexedRepositories(binary, environment);
+    const repositories = indexedRepositories(
+      binary,
+      repositoryRoot ? codeGraphWorkspaceEnvironment(repositoryRoot, environment) : environment
+    );
     if (repositoryRoot) {
       const repository = findRepositorySummary(repositories, repositoryRoot);
       if (repository && !isCodeGraphRepositoryHealthy(repository)) {
@@ -382,8 +389,9 @@ export function runCodeGraphWorker(
       throw new Error(
         "CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
       );
+    const graphEnvironment = codeGraphWorkspaceEnvironment(root, environment);
     const existing = findRepositorySummary(
-      indexedRepositories(binary, environment),
+      indexedRepositories(binary, graphEnvironment),
       root
     );
     const isIndexed = existing !== undefined;
@@ -403,10 +411,10 @@ export function runCodeGraphWorker(
       isIndexed
         ? ["update", "--quiet", root]
         : ["index", "--no-progress", root],
-      { cwd: root, env: environment, stdio: ["ignore", "inherit", "inherit"] }
+      { cwd: root, env: graphEnvironment, stdio: ["ignore", "inherit", "inherit"] }
     );
     const refreshed = findRepositorySummary(
-      indexedRepositories(binary, environment),
+      indexedRepositories(binary, graphEnvironment),
       root
     );
     if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed))

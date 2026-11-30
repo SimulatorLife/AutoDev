@@ -32,6 +32,7 @@ import {
   ensureIngressControlSecret,
   REQUIRED_INSTALL_KEYCHAIN_SECRETS
 } from "./install-state.ts";
+import { installedServiceRunner } from "./mcp-gateway-service.ts";
 import { requireGatewayXacpxReady } from "./mcp-gateway-task-listing.ts";
 import { installOpencliBrowser } from "./opencli-browser-install.ts";
 
@@ -198,12 +199,14 @@ export async function runInstallCommand(
         "Materialized AutoDev integration without restarting services."
       );
     } else {
-      // The shared MCP gateway is mandatory and independent of the optional
-      // ChatGPT tunnel, which only publishes it.
+      // Reconcile using the materialized release, not the editable checkout:
+      // its isolated orchestration IPC, gateway and vendor launcher must all
+      // qualify the same installed Runtime and dependency generation.
+      // The gateway is mandatory independently of the optional tunnel.
       runNodeModule(
-        resolveRuntimeSourcePath(
-          repositoryRoot,
-          "platform/mcp-gateway-service.ts"
+        installedServiceRunner(
+          { repositoryRoot, home, codexHome },
+          "mcp-gateway-service.ts"
         ),
         ["reconcile", repositoryRoot, home, codexHome],
         environment

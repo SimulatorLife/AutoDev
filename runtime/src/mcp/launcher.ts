@@ -31,6 +31,7 @@ import {
   MCP_SERVER_XACPX
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
+import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
 import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 
@@ -383,7 +384,9 @@ function runMcpCommand(
   ];
   const options = {
     cwd: workspace,
-    env: childEnvironment,
+    env: name === MCP_SERVER_CODEGRAPHCONTEXT
+      ? codeGraphWorkspaceEnvironment(workspace, childEnvironment)
+      : childEnvironment,
     stdio: "inherit" as const
   };
   if (name === MCP_SERVER_XACPX) {

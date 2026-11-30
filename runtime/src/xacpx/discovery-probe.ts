@@ -23,20 +23,25 @@ Return only fixed diagnostic categories; upstream errors can contain secrets.
 export async function probeEmptyXacpxPeerList(
   client: Pick<Client, "callTool">,
   timeout: number,
-  meta?: Record<string, unknown>
+  meta?: () => Record<string, unknown>
 ): Promise<XacpxPeerListingStatus> {
   try {
     const result = await client.callTool(
-      { name: "peer_list", arguments: {}, ...(meta && { _meta: meta }) },
+      { name: "peer_list", arguments: {}, ...(meta && { _meta: meta() }) },
       undefined,
       { timeout }
     );
     if (result.isError === true) {
-      const unsupported = Array.isArray(result.content) &&
-        result.content.some((entry: unknown) =>
-          isRecord(entry) && entry.type === "text" &&
-          typeof entry.text === "string" &&
-          /Unsupported XACPX orchestration RPC method: peer\.list\b/u.test(entry.text)
+      const unsupported =
+        Array.isArray(result.content) &&
+        result.content.some(
+          (entry: unknown) =>
+            isRecord(entry) &&
+            entry.type === "text" &&
+            typeof entry.text === "string" &&
+            /Unsupported XACPX orchestration RPC method: peer\.list\b/u.test(
+              entry.text
+            )
         );
       return unsupported ? "unsupported-rpc" : "tool-error";
     }

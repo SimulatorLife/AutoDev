@@ -231,6 +231,7 @@ export async function startXacpxOrchestrationIpcServer(
 
   const coordinators = new Map<string, RegisteredCoordinator>();
   const tasks = new Map<string, XacpxTaskRecord>();
+  const latestTaskByWorker = new Map<string, XacpxTaskRecord>();
   const groups = new Map<string, OrchestrationGroupRecord>();
   const executions = new Map<string, DelegatedExecution>();
   const waiters = new Map<string, Set<() => void>>();
@@ -596,7 +597,26 @@ export async function startXacpxOrchestrationIpcServer(
 
         const taskId = `task-${randomUUID().slice(0, 12)}`;
         const isParallel = parameters.parallel === true;
-        const workerSession = `child-${validatedRole}-${randomUUID().slice(0, 8)}`;
+        // Reuse only a successfully completed, idle, persistent worker with
+        // the same exact coordinator, role, agent and physical working directory.
+        // Reserve it synchronously below, before dispatching any asynchronous work.
+        const reusableWorker = isParallel
+          ? undefined
+          : latestTaskByWorker.values().find(
+              (previous) =>
+                previous.coordinatorSession === coordinatorSession &&
+                previous.role === validatedRole &&
+                previous.targetAgent === targetAgent &&
+                previous.cwd === validatedCwd &&
+                previous.status === "completed" &&
+                !previous.ephemeralWorkerSession &&
+                !workerOperations.has(previous.workerSession) &&
+                manager.getPinnedSession(previous.workerSession)?.parentSessionId ===
+                  coordinatorSession
+            );
+        const workerSession =
+          reusableWorker?.workerSession ??
+          `child-${validatedRole}-${randomUUID().slice(0, 8)}`;
         const now = new Date().toISOString();
         const workspaceLabel =
           coordinators.get(coordinatorSession)?.workspace ??
@@ -648,6 +668,7 @@ export async function startXacpxOrchestrationIpcServer(
           isFinishing: false
         };
         tasks.set(taskId, taskRecord);
+        latestTaskByWorker.set(workerSession, taskRecord);
         executions.set(taskId, execution);
 
         void enqueueWorkerTurn(workerSession, () =>
@@ -970,12 +991,10 @@ export async function startXacpxOrchestrationIpcServer(
         } finally {
           finishOperation();
         }
-        // Record the latest follow-up output on the matching task if present.
-        for (const task of tasks.values()) {
-          if (task.workerSession !== target.sessionId) {
-            continue;
-          }
-
+        // A reused worker has multiple historical tasks. A follow-up belongs
+        // only to its latest task, not to every task previously run on it.
+        const task = latestTaskByWorker.get(target.sessionId);
+        if (task) {
           task.resultText = result.outputText;
           task.summary = `Follow-up completed (${result.session.provider}/${result.session.model})`;
           appendEvent(task, {

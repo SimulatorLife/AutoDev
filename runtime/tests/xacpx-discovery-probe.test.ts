@@ -18,9 +18,58 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
-import { withXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
+import {
+  probeEmptyXacpxPeerList,
+  withXacpxDiscoveryProbe
+} from "../src/xacpx/discovery-probe.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
+
+test("peer discovery distinguishes unsupported RPC, failed calls and isolation failures", async () => {
+  const content = [{ type: "text" as const, text: "fixture" }];
+  const probe = (result: Awaited<ReturnType<Client["callTool"]>>) =>
+    probeEmptyXacpxPeerList({ callTool: async () => result }, 100);
+  assert.equal(
+    await probe({ content, structuredContent: { requests: [] } }),
+    "ok"
+  );
+  assert.equal(
+    await probe({ content, structuredContent: { requests: [{}] } }),
+    "unexpected-requests"
+  );
+  assert.equal(await probe({ content }), "invalid-result");
+  assert.equal(await probe({ content, isError: true }), "tool-error");
+  assert.equal(
+    await probe({
+      content: [
+        {
+          type: "text",
+          text: "Unsupported XACPX orchestration RPC method: peer.list"
+        }
+      ],
+      isError: true
+    }),
+    "unsupported-rpc"
+  );
+  assert.equal(
+    await probeEmptyXacpxPeerList({
+      callTool: async () => {
+        throw new Error("private upstream failure");
+      }
+    }, 100),
+    "call-failed"
+  );
+  assert.equal(
+    await probeEmptyXacpxPeerList({
+      callTool: async (request) => {
+        assert.equal(request.name, "peer_list");
+        assert.deepEqual(request._meta, { grant: "fixture-grant" });
+        return { content, structuredContent: { requests: [] } };
+      }
+    }, 100, () => ({ grant: "fixture-grant" })),
+    "ok"
+  );
+});
 
 test(
   "isolated XACPX discovery lists real vendor tools without altering live configuration",
@@ -111,6 +160,8 @@ test(
             ]) {
               assert.ok(listed.has(tool), tool);
             }
+            // Match installer ordering: qualify peer RPC before any task call.
+            assert.equal(await probeEmptyXacpxPeerList(client, 20_000), "ok");
             // Exercise the real vendor tool dispatcher, not only the listing.
             const list = await client.callTool({
               name: "task_list",

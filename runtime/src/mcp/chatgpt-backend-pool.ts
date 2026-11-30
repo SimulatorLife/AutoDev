@@ -71,6 +71,11 @@ import {
   readRuntimeSecret
 } from "../shared/runtime-secrets.ts";
 import {
+  scopedCodeGraphArguments,
+  verifyCodeGraphWorkspaceListing
+} from "../shared/code-graph-workspace.ts";
+import {
+  MCP_SERVER_CODEGRAPHCONTEXT,
   MCP_SERVER_COCOINDEX,
   MCP_SERVER_COMMANDS,
   MCP_SERVER_FILESYSTEM,
@@ -1828,6 +1833,23 @@ class PooledBackendController {
       if (typeof toolName !== "string" || !this.allowed.has(toolName)) {
         return errorResponse(id, "Tool is not enabled for this role");
       }
+      let forwardedParameters = parameters;
+      const graphWorkspace =
+        this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_CODEGRAPHCONTEXT
+          ? this.spec.cwd
+          : undefined;
+      if (graphWorkspace !== undefined) {
+        try {
+          forwardedParameters = {
+            ...parameters,
+            arguments: scopedCodeGraphArguments(
+              graphWorkspace, toolName, parameters?.arguments
+            )
+          };
+        } catch (error) {
+          return errorResponse(id, error instanceof Error ? error.message : "Invalid graph scope", -32_602);
+        }
+      }
       if (parameters?.task !== undefined && owner === null) {
         return errorResponse(id, TASK_OWNER_REQUIRED);
       }
@@ -1848,10 +1870,27 @@ class PooledBackendController {
           outcome: ToolCallOutcome;
         }> => {
           const backend = await this.ensureStarted();
+          if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
+            const listing = await this.sendRawRequest(
+              backend,
+              "tools/call",
+              {
+                name: "list_indexed_repositories",
+                arguments: scopedCodeGraphArguments(graphWorkspace, "list_indexed_repositories", {})
+              },
+              id,
+              sessionId,
+              this.toolCallTimeoutMs,
+              owner,
+              signal
+            );
+            if (listing.error || !verifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
+              throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+          }
           const response = await this.sendRawRequest(
             backend,
             "tools/call",
-            parameters,
+            forwardedParameters,
             id,
             sessionId,
             parameters?.task !== undefined
@@ -1865,6 +1904,9 @@ class PooledBackendController {
             undefined,
             invocation
           );
+          if (graphWorkspace !== undefined && toolName === "list_indexed_repositories") {
+            verifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
+          }
           const resultObject = isRecord(response.result)
             ? response.result
             : null;
