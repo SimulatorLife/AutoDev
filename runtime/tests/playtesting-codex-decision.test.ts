@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
+  realpathSync,
   rmSync,
   writeFileSync
 } from "node:fs";
@@ -163,7 +162,7 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
     assert.ok(arguments_.includes("features.multi_agent=false"));
     assert.equal(arguments_.at(-1), "-", "the prompt is read from stdin");
     assert.equal(record.stdin, '{"controls":[]}');
-    assert.equal(record.cwd, readlinkOrSelf(f.workspace));
+    assert.equal(record.cwd, realpathSync(f.workspace));
     assert.equal(record.image, Buffer.from([137, 80, 78, 71]).toString("base64"));
 
     // The turn's system prompt is the caller's, and it offers no shell.
@@ -195,13 +194,6 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
     f.restore();
   }
 });
-
-function readlinkOrSelf(directory: string): string {
-  // macOS resolves /var to /private/var for a child's working directory.
-  return lstatSync(directory).isSymbolicLink()
-    ? readlinkSync(directory)
-    : path.resolve(directory).replace(/^\/var\//u, "/private/var/");
-}
 
 test("a decision turn reports each way it can fail", async () => {
   const cases: ReadonlyArray<

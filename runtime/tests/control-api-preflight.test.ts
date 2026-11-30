@@ -27,7 +27,7 @@ function controlApiFixture(
       providers: []
     }),
     "/control/provider-models": Response.json({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: []
     }),

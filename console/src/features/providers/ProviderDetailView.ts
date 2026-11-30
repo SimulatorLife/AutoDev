@@ -23,8 +23,7 @@ import { ControlFailureNotice } from "../../components/status/ControlFailureNoti
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import {
   NOT_OBSERVED_LABEL,
-  NOT_OBSERVED_STATUS,
-  StatusBadge
+  NOT_OBSERVED_STATUS
 } from "../../components/status/StatusBadge.ts";
 import {
   DataTable,
@@ -57,7 +56,10 @@ import {
 import { CredentialBadge, ProviderStatusBadge } from "./provider-status.ts";
 import { ProviderExternalLinks } from "./ProviderExternalLinks.ts";
 import { ProviderLimitsControls } from "./ProviderLimitsControls.ts";
-import { ProviderModelDiscoveryBadge } from "./ProviderModelAvailabilityBadge.ts";
+import {
+  ProviderModelDiscoveryBadge,
+  ProviderModelSourceBadge
+} from "./ProviderModelAvailabilityBadge.ts";
 import type { ProviderQuotaExhaustion } from "./ProviderQuota.ts";
 import { ProviderRoleControls } from "./ProviderRoleControls.ts";
 import {
@@ -273,7 +275,7 @@ function ModelsPanel({
             className: `mb-3 ${MUTED_BODY_CLASS}`,
             "data-model-routing-state": "unavailable"
           },
-          "Runtime routing state could not be read. Observed provider models remain visible without assignment or enablement controls."
+          "Runtime routing state could not be read. Reported provider models remain visible without assignment or enablement controls."
         )
       : null,
     models === null && provider.models.length > 0
@@ -313,7 +315,7 @@ function ModelsPanel({
           React.createElement(
             "h4",
             { className: `mb-2 ${MUTED_META_CLASS}` },
-            "Discovered but not routeable"
+            "Models without a Runtime route"
           ),
           React.createElement(
             "ul",
@@ -331,13 +333,8 @@ function ModelsPanel({
                   { className: "font-mono text-xs text-fg" },
                   model.id
                 ),
-                React.createElement(StatusBadge, {
-                  status:
-                    model.discoveryStatus === "observed"
-                      ? "valid"
-                      : "unavailable",
-                  label:
-                    model.discoveryStatus === "observed" ? "Observed" : "Stale"
+                React.createElement(ProviderModelSourceBadge, {
+                  status: model.discoveryStatus
                 }),
                 React.createElement(
                   "span",

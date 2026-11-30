@@ -90,6 +90,7 @@ const CONSOLE_BUILD_STAMP_FILE = ".autodev-build-stamp";
 const CONSOLE_BUILD_FINGERPRINT_PATHS = [
   "package.json",
   "pnpm-lock.yaml",
+  "tsconfig.json",
   "console/package.json",
   "console/next.config.ts",
   "console/tsconfig.json",
@@ -110,7 +111,6 @@ export function computeConsoleBuildFingerprint(repositoryRoot: string): string {
   );
 }
 const NEXT_ENV_FILE = "next-env.d.ts";
-const TSCONFIG_FILE = "tsconfig.json";
 const CACHE_DIR = "cache";
 const RSC_INFO_FILE = ".rscinfo";
 const SEEDED_CACHE_ENTRIES = [
@@ -120,12 +120,6 @@ const SEEDED_CACHE_ENTRIES = [
   ".tsbuildinfo",
   ".previewinfo"
 ] as const;
-const STAGED_TYPES_INCLUDE_PATTERN =
-  /^\.next-staging-[^/]+\/types\/\*\*\/\*\.ts$/u;
-const STAGED_DEV_TYPES_INCLUDE_PATTERN =
-  /^\.next-staging-[^/]+\/dev\/types\/\*\*\/\*\.ts$/u;
-const PRODUCTION_TYPES_INCLUDE = `${PRODUCTION_DIST_DIR}/types/**/*.ts`;
-const PRODUCTION_DEV_TYPES_INCLUDE = `${PRODUCTION_DIST_DIR}/dev/types/**/*.ts`;
 const DIGITS_ONLY_PATTERN = /^\d+$/u;
 
 function parseStagingDirPid(entry: string): number | null {
@@ -155,82 +149,6 @@ function normalizeGeneratedTypeReference(
     `./${PRODUCTION_DIST_DIR}/`
   );
   if (normalized !== content) dependencies.writeFile(nextEnvironmentPath, normalized);
-}
-
-function isGeneratedTypesInclude(entry: string): boolean {
-  return (
-    STAGED_TYPES_INCLUDE_PATTERN.test(entry) ||
-    entry === PRODUCTION_TYPES_INCLUDE
-  );
-}
-
-function isGeneratedDevelopmentTypesInclude(entry: string): boolean {
-  return (
-    STAGED_DEV_TYPES_INCLUDE_PATTERN.test(entry) ||
-    entry === PRODUCTION_DEV_TYPES_INCLUDE
-  );
-}
-
-function filterTsconfigInclude(
-  includeList: readonly unknown[],
-  targetTypesInclude: string,
-  targetDevelopmentTypesInclude: string
-): unknown[] {
-  const filtered: unknown[] = [];
-  const seen = new Set<string>();
-  for (const entry of includeList) {
-    if (typeof entry !== "string") {
-      filtered.push(entry);
-      continue;
-    }
-    let normalized = entry;
-    if (isGeneratedTypesInclude(entry)) {
-      normalized = targetTypesInclude;
-    } else if (isGeneratedDevelopmentTypesInclude(entry)) {
-      normalized = targetDevelopmentTypesInclude;
-    }
-    if (seen.has(normalized)) {
-      continue;
-    }
-
-    seen.add(normalized);
-    filtered.push(normalized);
-  }
-  return filtered;
-}
-
-function normalizeGeneratedTsconfig(
-  consoleRoot: string,
-  dependencies: ConsoleBuildDeps,
-  targetTypesInclude = PRODUCTION_TYPES_INCLUDE,
-  targetDevelopmentTypesInclude = PRODUCTION_DEV_TYPES_INCLUDE
-): string | null {
-  const tsconfigPath = path.join(consoleRoot, TSCONFIG_FILE);
-  if (!dependencies.fileExists(tsconfigPath)) return null;
-  const content = dependencies.readFile(tsconfigPath);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    return content;
-  }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    !Array.isArray((parsed as { include?: unknown }).include)
-  ) {
-    return content;
-  }
-  const record = parsed as { include: unknown[] };
-  record.include = filterTsconfigInclude(
-    record.include,
-    targetTypesInclude,
-    targetDevelopmentTypesInclude
-  );
-  const normalized = `${JSON.stringify(record, null, 2)}\n`;
-  if (normalized !== content) dependencies.writeFile(tsconfigPath, normalized);
-  return normalized;
 }
 
 function cleanStaleStagingDirectories(
@@ -490,7 +408,6 @@ export function buildConsole(
     const buildIdPath = path.join(stagingPath, "BUILD_ID");
     const stampPath = path.join(buildPath, CONSOLE_BUILD_STAMP_FILE);
     const nextEnvironmentPath = path.join(consoleRoot, NEXT_ENV_FILE);
-    const tsconfigPath = path.join(consoleRoot, TSCONFIG_FILE);
     recoverPreviousBuild(consoleRoot, dependencies);
     if (
       !options.forceRebuild &&
@@ -508,13 +425,6 @@ export function buildConsole(
     const previousNextEnvironment = dependencies.fileExists(nextEnvironmentPath)
       ? dependencies.readFile(nextEnvironmentPath)
       : null;
-    const previousTsconfig = normalizeGeneratedTsconfig(consoleRoot, dependencies);
-    normalizeGeneratedTsconfig(
-      consoleRoot,
-      dependencies,
-      `${stagingDistDir}/types/**/*.ts`,
-      `${stagingDistDir}/dev/types/**/*.ts`
-    );
     const movedCacheSubdirs = seedStagingBuildCache(
       buildPath,
       stagingPath,
@@ -537,7 +447,6 @@ export function buildConsole(
         );
       }
       normalizeGeneratedTypeReference(consoleRoot, stagingDistDir, dependencies);
-      normalizeGeneratedTsconfig(consoleRoot, dependencies);
       dependencies.writeFile(
         path.join(stagingPath, CONSOLE_BUILD_STAMP_FILE),
         `${computeConsoleBuildFingerprint(options.repositoryRoot)}\n`
@@ -551,7 +460,6 @@ export function buildConsole(
         dependencies
       );
       restoreOptionalFile(nextEnvironmentPath, previousNextEnvironment, dependencies);
-      restoreOptionalFile(tsconfigPath, previousTsconfig, dependencies);
       throw error;
     } finally {
       dependencies.remove(stagingPath);

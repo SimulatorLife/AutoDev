@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -87,25 +87,105 @@ test("a universal binary runs natively on either architecture", () =>
     assert.equal(runsNatively(intel, "arm64"), false);
   }));
 
-test("services run on the first native Node, not the first one on PATH", () =>
+function writeNodeProbe(
+  directory: string,
+  name: string,
+  executable: string,
+  version: string
+): string {
+  const probe = writeExecutable(
+    directory,
+    name,
+    Buffer.from('#!/bin/sh\nexec /bin/cat "$0.json"\n')
+  );
+  writeFileSync(probe + ".json", JSON.stringify({ executable, version }));
+  return probe;
+}
+
+test("service Node pins a supported binary and prefers native architecture", () =>
   withTempDir((directory) => {
+    writeFileSync(
+      join(directory, "package.json"),
+      JSON.stringify({ engines: { node: ">=26.13.1 <27" } })
+    );
     const intel = writeExecutable(
       directory,
-      "intel-node",
+      "intel-binary",
       executableHeader("amd64")
     );
     const native = writeExecutable(
       directory,
-      "native-node",
+      "native-binary",
       executableHeader("arm64")
     );
+    const emulated = writeNodeProbe(directory, "emulated", intel, "26.13.1");
+    const supported = writeNodeProbe(directory, "supported", native, "26.14.0");
+    const outdated = writeNodeProbe(directory, "outdated", native, "26.12.0");
+    const tooNew = writeNodeProbe(directory, "too-new", native, "27.0.0");
+    const invalid = writeNodeProbe(directory, "invalid", directory, "26.14.0");
+    const paths = {
+      repositoryRoot: directory,
+      home: directory,
+      host: "arm64" as const
+    };
+
     assert.equal(
-      resolveServiceNode(directory, "arm64", [intel, null, native]),
-      native
+      resolveServiceNode({
+        ...paths,
+        candidates: [outdated, emulated, tooNew, supported]
+      }),
+      realpathSync(native),
+      "resolve the shim to its real native executable"
     );
     assert.equal(
-      resolveServiceNode(directory, "arm64", [join(directory, "gone"), intel]),
-      intel,
-      "with no native Node, a usable one still beats none"
+      resolveServiceNode({ ...paths, candidates: [outdated, emulated] }),
+      realpathSync(intel),
+      "a supported emulated binary is usable when native Node is incompatible"
+    );
+    assert.throws(
+      () => resolveServiceNode({ ...paths, candidates: [outdated, tooNew, invalid] }),
+      /No service Node.js binary satisfies >=26\.13\.1 <27/u
+    );
+  }));
+
+test("the managed shim resolves from the repository with a toolchain-only environment", () =>
+  withTempDir((directory) => {
+    const pnpmHome = join(directory, "pnpm");
+    const binDirectory = join(pnpmHome, "bin");
+    const nativeArchitecture = process.arch === "arm64" ? "amd64" : "arm64";
+    mkdirSync(binDirectory, { recursive: true });
+    const native = writeExecutable(
+      directory,
+      "native-binary",
+      executableHeader(nativeArchitecture)
+    );
+    writeFileSync(
+      join(directory, "package.json"),
+      JSON.stringify({ engines: { node: ">=26.13.1 <27" } })
+    );
+    writeFileSync(
+      join(directory, "node-runtime.json"),
+      JSON.stringify({ executable: native, version: "26.13.1" })
+    );
+    writeExecutable(
+      binDirectory,
+      "node",
+      Buffer.from(
+        '#!/bin/sh\ntest -z "$AUTODEV_CONTROL_API_TOKEN" || exit 1\nexec /bin/cat ./node-runtime.json\n'
+      )
+    );
+
+    assert.equal(
+      resolveServiceNode({
+        repositoryRoot: directory,
+        home: directory,
+        host: nativeArchitecture,
+        environment: {
+          PNPM_HOME: pnpmHome,
+          PATH: "/usr/bin:/bin",
+          AUTODEV_CONTROL_API_TOKEN: "fixture-token"
+        }
+      }),
+      realpathSync(native)
     );
   }));

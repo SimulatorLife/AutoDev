@@ -339,10 +339,11 @@ test("ACP MCP tools are checked against canonical role permissions", () => {
 
 test("ACP provider profiles project canonical role capabilities, native mcpServers, and truthful isolation", () => {
   for (const provider of ACP_PROVIDER_IDS) {
+    const model = provider === "copilot" ? "copilot" : `${provider}-model`;
     const spec = buildAcpProviderLaunchSpec({
       provider,
       role: "worker",
-      model: `${provider}-model`,
+      model,
       cwd: REPO_ROOT,
       systemPrompt: "Static role prompt",
       sessionId: `sess-${provider}`
@@ -369,7 +370,7 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
     const browserSpec = buildAcpProviderLaunchSpec({
       provider,
       role: "browser-tester",
-      model: `${provider}-model`,
+      model,
       cwd: REPO_ROOT,
       systemPrompt: "Browser tester prompt",
       sessionId: `sess-bt-${provider}`
@@ -741,11 +742,11 @@ test("an opencli-backed provider serves every role its transport can reach", asy
   }
   policy.setProviderAssignment("opencli-chatgpt", "subagent", {
     priority: 1,
-    model: "opencli-chatgpt-fast"
+    model: "opencli-chatgpt-balanced"
   });
   policy.setProviderAssignment("opencli-chatgpt", "orchestrator", {
     priority: 1,
-    model: "opencli-chatgpt-balanced"
+    model: "opencli-chatgpt-advanced"
   });
   assert.deepEqual(
     policy.roleCandidates("worker").map((candidate) => candidate.provider),
@@ -848,7 +849,7 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
     });
   }
   const provider = "opencli-chatgpt";
-  const model = "opencli-chatgpt-fast";
+  const model = "opencli-chatgpt-balanced";
   policy.setProviderAssignment(provider, "subagent", { priority: 1, model });
   COOLDOWNS.clearAfterSuccess(provider, model);
   const calls: Array<{
@@ -1395,7 +1396,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
   // Workspace confinement.
   assert.equal(
     validateDelegatedWorkspace(workspace, workspace),
-    path.resolve(workspace).replace(/^\/var\//, "/private/var/")
+    realpathSync(workspace)
   );
   assert.throws(
     () => validateDelegatedWorkspace(outside, workspace),

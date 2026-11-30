@@ -88,7 +88,8 @@ function describeLease(report: CommandLeaseReport): string {
       ? "not recorded"
       : `${report.command}${report.isCommandAlive ? " (running)" : " (gone)"}`;
   const recovery = report.recoveryGuardPresent ? "  recovery guard present" : "";
-  return `${report.workspaceKey}  ${report.state}  holder ${holder}  command ${command}  settlement ${report.settlement}${recovery}`;
+  const processLabel = report.supervised ? "supervisor" : "command";
+  return `${report.workspaceKey}  ${report.state}  holder ${holder}  ${processLabel} ${command}  settlement ${report.settlement}${recovery}`;
 }
 
 export function createLeaseCommandBackend(

@@ -387,13 +387,18 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
   );
   assert.match(
     providersSection,
-    /Model availability is provider-owned, observed state[\s\S]*outside request, routing, and page-load hot paths[\s\S]*observed list[\s\S]*stale last-known list[\s\S]*unavailable source[\s\S]*A provider-discovered ID is not automatically routeable[\s\S]*cannot be selected until the route supports them[\s\S]*IDs are preserved verbatim, including case/u,
+    /Model availability records the provider's evidence[\s\S]*outside request, routing, and page-load hot paths[\s\S]*observed list[\s\S]*stale last-known list[\s\S]*unavailable source[\s\S]*A provider-discovered ID is not automatically routeable[\s\S]*cannot be selected until the route supports them[\s\S]*IDs are preserved verbatim, including case/u,
     "provider model discovery must be bounded, provider-owned, and explicit about freshness"
   );
   assert.match(
     providersSection,
-    /New role assignments and model-enablement writes require a provider's current observed, routeable list[\s\S]*preserve it unchanged/u,
+    /New role assignments and model-enablement writes require a routeable ID from a current account listing or a documented provider declaration[\s\S]*preserve it unchanged/u,
     "stale discovery may preserve an existing routing choice but cannot authorize a new model"
+  );
+  assert.match(
+    providersSection,
+    /`declared` with the documentation as their source[\s\S]*Declared, not discovered[\s\S]*no account observation timestamps[\s\S]*exact ID to the ACP executor using `--model`/u,
+    "Copilot declarations preserve their evidence and select the actual ACP model"
   );
   assert.match(
     target,

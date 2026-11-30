@@ -14,6 +14,8 @@ export default function nextConfig(phase: string): NextConfig {
     // Console's own live-count cadence; Next.js 16 requires static >= 30. See
     // `src/lib/router-staleness.ts` for details.
     experimental: {
+      // Type references follow this run's output via next-env.d.ts.
+      strictRouteTypes: true,
       staleTimes: {
         dynamic: ROUTER_STALE_SECONDS,
         static: ROUTER_STATIC_STALE_SECONDS

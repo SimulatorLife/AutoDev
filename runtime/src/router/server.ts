@@ -48,7 +48,7 @@ import {
   startXacpxOrchestrationIpcServer,
   type XacpxOrchestrationIpcHandle
 } from "../xacpx/orchestration-ipc.ts";
-import { configuredControlApiListener } from "./control-plane-config.ts";
+import { configuredControlApiListener, isControlApiPath } from "./control-plane-config.ts";
 import {
   agentActivity,
   checkProvider,
@@ -118,7 +118,7 @@ export function createControlApiServer(): Server {
         response.end();
         return;
       }
-      if (!pathname.startsWith("/control/")) {
+      if (!isControlApiPath(pathname)) {
         response.writeHead(404, { "cache-control": "no-store" });
         response.end();
         return;

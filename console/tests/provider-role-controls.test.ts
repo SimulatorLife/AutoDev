@@ -23,7 +23,7 @@ import { MUTATION_REJECTION_SCHEMA } from "../src/lib/server/mutation-rejection.
 const mockDiscovery: ProviderModelDiscoveryState = {
   status: "available",
   data: {
-    schema: "autodev-control-provider-model-discovery-v1",
+    schema: "autodev-control-provider-model-discovery-v2",
     source: "runtime-provider-discovery",
     providers: [
       {

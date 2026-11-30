@@ -11814,7 +11814,7 @@ const MODELS_FIXTURE: ControlApiModelsResponse = {
 const PROVIDER_MODEL_DISCOVERY_FIXTURE: ProviderModelDiscoveryState = {
   status: "available",
   data: {
-    schema: "autodev-control-provider-model-discovery-v1",
+    schema: "autodev-control-provider-model-discovery-v2",
     source: "runtime-provider-discovery",
     providers: PROVIDERS_FIXTURE.providers.map((provider) => ({
       provider: provider.id,

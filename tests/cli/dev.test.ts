@@ -182,7 +182,7 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
     }),
     Response.json(providersResponseBody("copilot")),
     Response.json({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {
@@ -495,7 +495,7 @@ test("dev Control API probe rejects a Runtime that does not register Playtesting
     }),
     Response.json(providersResponseBody("copilot")),
     Response.json({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {

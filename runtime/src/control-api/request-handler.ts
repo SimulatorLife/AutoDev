@@ -10,6 +10,8 @@ import {
   CHATGPT_TUNNEL_CONTROL_PATH,
   CONTROL_API_CONTRACT,
   CONTROL_API_EVALUATIONS_SCHEMA_ID,
+  CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
+  CONTROL_API_MODEL_PATCH_SCHEMA_ID,
   CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
   CONTROL_API_REVISION_PATTERN,
   CONTROL_API_TOOLS_SCHEMA_ID,
@@ -27,12 +29,10 @@ import {
   type ControlApiMcpAppliedServer,
   type ControlApiMcpDeclaredServer,
   type ControlApiMcpGateway,
-  CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
   type ControlApiMcpRuntimeHealth,
   type ControlApiMcpRuntimeHealthCounts,
   type ControlApiMcpServerPatchResponse,
   type ControlApiMcpsResponse,
-  CONTROL_API_MODEL_PATCH_SCHEMA_ID,
   type ControlApiModelPatchResponse,
   type ControlApiModelsResponse,
   type ControlApiPermissionPolicy,
@@ -65,6 +65,7 @@ import {
   type HookAction,
   type HookEvent,
   isAntigravityProvider,
+  isSelectableProviderModelDiscovery,
   LOCAL_CONTROL_API_ACTOR,
   type McpServerApprovedCatalogue,
   type McpServerResource,
@@ -3016,13 +3017,13 @@ function providerDiscoveryFor(
   );
 }
 
-function providerHasCurrentModelDiscovery(
+function hasSelectableProviderModel(
   provider: string,
   model: string
 ): boolean {
   const discovery = providerDiscoveryFor(provider);
   return (
-    discovery?.status === "observed" &&
+    isSelectableProviderModelDiscovery(discovery) &&
     discovery.models.some(
       (candidate) =>
         candidate.id === model && candidate.routeability.status === "supported"
@@ -3072,7 +3073,7 @@ function modelsView(
   );
   const currentlyRouteableModels = new Set(
     (discovery?.providers ?? []).flatMap((entry) =>
-      entry.discovery.status === "observed"
+      isSelectableProviderModelDiscovery(entry.discovery)
         ? entry.discovery.models
             .filter((model) => model.routeability.status === "supported")
             .map((model) => providerModelKey(entry.provider, model.id))
@@ -3082,8 +3083,9 @@ function modelsView(
   for (const discovered of ROUTING_POLICY.discoveredModels()) {
     const status = discoveryStatus.get(discovered.provider);
     if (
-      discovered.routeability.status !== "supported" ||
-      (status !== "observed" && status !== "stale")
+      !status ||
+      status === "unavailable" ||
+      discovered.routeability.status !== "supported"
     ) {
       continue;
     }
@@ -4415,7 +4417,7 @@ async function patchProviderRole(
       response,
       400,
       "autodev_control_api_bad_body",
-      'Provider role body must carry a priority of 1, 2, 3 or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or currently observed as routeable for this provider.'
+      'Provider role body must carry a priority of 1, 2, 3 or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.'
     );
     return;
   }
@@ -4512,7 +4514,7 @@ async function patchProviderRole(
         response,
         400,
         "autodev_control_api_bad_body",
-        'Provider role body must carry a priority of 1, 2, 3 or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or currently observed as routeable for this provider.'
+        'Provider role body must carry a priority of 1, 2, 3 or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.'
       );
       return;
     }
@@ -4607,7 +4609,7 @@ async function patchProviderRole(
 }
 /**
 Whether an operator may choose `model` for a provider: the model it already
-has, or one currently observed as routeable for that provider. Provider-role
+has, or a routeable model with a current listing or declaration. Provider-role
 and agent-role assignments both choose a model this way.
 */
 function isProviderModelChoice(
@@ -4618,7 +4620,7 @@ function isProviderModelChoice(
   return (
     model === current ||
     (ROUTING_POLICY.isModelAvailableForProvider(provider, model) &&
-      providerHasCurrentModelDiscovery(provider, model))
+      hasSelectableProviderModel(provider, model))
   );
 }
 
@@ -4715,7 +4717,7 @@ async function patchProviderAgentModel(
         response,
         400,
         "autodev_control_api_bad_body",
-        "Agent model body must carry only a model that is null (use the tier's model), unchanged, or currently observed as routeable for this provider."
+        "Agent model body must carry only a model that is null (use the tier's model), unchanged, or routeable with a current provider listing or documented declaration."
       );
       return;
     }
@@ -5551,7 +5553,7 @@ function patchModel(
     rejection: () => {
       const discovery = providerDiscoveryFor(provider);
       const reported =
-        discovery?.status === "observed" || discovery?.status === "stale"
+        discovery && discovery.status !== "unavailable"
           ? discovery.models.find((candidate) => candidate.id === model)
           : undefined;
       const isAvailable = ROUTING_POLICY.isModelAvailableForProvider(
@@ -5560,7 +5562,7 @@ function patchModel(
       );
       if (
         isAvailable &&
-        discovery?.status === "observed" &&
+        isSelectableProviderModelDiscovery(discovery) &&
         reported?.routeability.status === "supported"
       )
         return null;
@@ -5570,7 +5572,7 @@ function patchModel(
           reason: "model_not_currently_routeable",
           code: "autodev_control_api_model_not_currently_routeable",
           message:
-            "Model enablement requires a currently observed provider model that Runtime can route."
+            "Model enablement requires a routeable model with a current provider listing or documented declaration."
         };
       return {
         status: 404,

@@ -189,7 +189,7 @@ test("unsettled leases remain closed even after the holder and root exit", () =>
     const lock = path.join(root, `command-${WORKSPACE_KEY}.lock`);
     assert.equal(
       readFileSync(lock, "utf8"),
-      `holder=${process.pid}\ncommand=${command}\nuncertain=1\n`
+      `holder=${process.pid}\nprepared=1\ncommand=${command}\nuncertain=1\n`
     );
     assert.equal(inspectCommandLeases(root)[0]!.settlement, "uncertain");
     assert.equal(lease.tryAcquire(), null);
@@ -530,3 +530,31 @@ test("scheduler quarantines conflicting work when the actual guard cannot settle
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("supervisor settlement is reclaimable only after both process identities are gone", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "autodev-supervised-lease-"));
+  try {
+    const lease = createWorkspaceLease(root, WORKSPACE_KEY);
+    const lock = path.join(root, `command-${WORKSPACE_KEY}.lock`);
+    const holder = exitedProcessId();
+    writeFileSync(
+      lock,
+      `holder=${holder}\nprepared=1\ncommand=${process.pid}\nsupervised-settled=1\n`,
+      { mode: 0o600 }
+    );
+    assert.equal(inspectCommandLeases(root)[0]?.settlement, "settled");
+    assert.equal(lease.tryAcquire(), null);
+    const supervisor = exitedProcessId();
+    writeFileSync(
+      lock,
+      `holder=${holder}\nprepared=1\ncommand=${supervisor}\nsupervised-settled=1\n`
+    );
+    assert.equal(inspectCommandLeases(root)[0]?.state, "abandoned");
+    const reclaimed = lease.tryAcquire();
+    assert.ok(reclaimed);
+    reclaimed.release();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+

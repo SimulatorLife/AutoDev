@@ -20,6 +20,7 @@ import {
   MUTED_META_CLASS
 } from "../../components/ui/text-classes.ts";
 import {
+  DECLARED_MODEL_LABEL,
   providerModelAvailability,
   providerModelChoices,
   type ProviderModelDiscoveryState,
@@ -106,8 +107,13 @@ function availableModels(
   discovery: ProviderModelDiscoveryState,
   provider: string
 ): readonly ModelChoice[] {
+  const isDeclared =
+    providerModelDiscoveryView(discovery, provider).status === "declared";
   return providerModelChoices(discovery, provider)
-    .map(({ id }) => ({ id, label: id }))
+    .map(({ id }) => ({
+      id,
+      label: isDeclared ? `${id} — ${DECLARED_MODEL_LABEL}` : id
+    }))
     .sort((left, right) => MODEL_COLLATOR.compare(left.id, right.id));
 }
 
@@ -125,13 +131,16 @@ function preservedModelLabel(
       return `${model} — last known, stale`;
     }
     case "not-listed": {
-      return `${model} — not in current provider listing`;
+      return `${model} — not listed`;
     }
     case "unavailable": {
       return `${model} — provider availability unavailable`;
     }
     case "not-observed": {
       return `${model} — provider availability not observed`;
+    }
+    case "declared": {
+      return `${model} — ${DECLARED_MODEL_LABEL}`;
     }
     case "observed": {
       return model;
@@ -146,6 +155,7 @@ function modelDiscoveryDisabledReason(
 ): string | null {
   const state = providerModelDiscoveryView(discovery, provider);
   switch (state.status) {
+    case "declared":
     case "observed": {
       return null;
     }

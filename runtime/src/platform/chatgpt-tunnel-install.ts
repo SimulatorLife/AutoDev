@@ -509,6 +509,8 @@ export async function checkChatgptTunnel(
       return !launchd.isLoaded(label) && !existsSync(plist);
     const gateway = readMcpGatewayState(paths.codexHome);
     if (!gateway || gateway.mcpPort === state.port) return false;
+    const launchValues = dependencies.launchValues(paths);
+    if (state.node !== launchValues.nodeBin) return false;
     const profileText = readFileSync(
       path.join(generationPath(directory, state.generation), "autodev.yaml"),
       "utf8"
@@ -530,7 +532,7 @@ export async function checkChatgptTunnel(
       launchAgentMatches(
         serviceTemplatePath(paths, label),
         plist,
-        tunnelLaunchValues(paths, state, dependencies.launchValues(paths))
+        tunnelLaunchValues(paths, state, launchValues)
       ) &&
       (await dependencies.ready(launchd, label, state.port))
     );
@@ -666,7 +668,8 @@ async function reconcile(
   validateRuntimeKey(rawKey, adminKey);
 
   const binary = dependencies.tunnelBinary(dependencyEnvironment(environment));
-  const node = dependencies.node(paths.home);
+  const launchValues = dependencies.launchValues(paths);
+  const node = launchValues.nodeBin;
   const port = servicePort(
     environment[CHATGPT_TUNNEL_PORT_ENV]?.trim() || prior?.port,
     defaultPort,
@@ -838,7 +841,7 @@ async function reconcile(
     renderLaunchAgent(
       serviceTemplatePath(paths, label),
       candidatePlist,
-      tunnelLaunchValues(paths, nextState, dependencies.launchValues(paths))
+      tunnelLaunchValues(paths, nextState, launchValues)
     );
 
     stage = "launchd stop";

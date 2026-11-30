@@ -74,7 +74,6 @@
     "./router/events": "./src/router/events.ts",
     "./router/execution-contract": "./src/router/execution-contract.ts",
     "./router/http": "./src/router/http.ts",
-    "./router/ingress-client": "./src/router/ingress-client.ts",
     "./router/lifecycle": "./src/router/lifecycle/index.ts",
     "./router/live-feed": "./src/router/live-feed.ts",
     "./router/metric-label": "./src/router/metric-label.ts",
@@ -103,6 +102,7 @@
     "./shared/request-content": "./src/shared/request-content.ts",
     "./shared/resolve-workspace": "./src/shared/resolve-workspace.ts",
     "./shared/role-prompts": "./src/shared/role-prompts.ts",
+    "./shared/router-ingress-client": "./src/shared/router-ingress-client.ts",
     "./shared/runtime-source-root": "./src/shared/runtime-source-root.ts",
     "./shared/runtime-secrets": "./src/shared/runtime-secrets.ts",
     "./shared/service-lifecycle": "./src/shared/service-lifecycle.ts",
@@ -148,10 +148,12 @@
     "acpx": "0.22.0",
     "cockatiel": "4.0.0",
     "execa": "10.2.1",
+    "fs-ext": "2.1.1",
     "lsp-mcp-server": "^1.1.27",
     "p-queue": "^10.0.0",
     "playwright-core": "1.65.1",
     "quota-axi": "0.1.69",
+    "semver": "7.8.6",
     "smol-toml": "^1.9.1",
     "supergateway": "4.2.2",
     "typescript": "^6.0.3",
@@ -159,6 +161,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "catalog:"
+    "@types/fs-ext": "2.0.3",
+    "@types/node": "catalog:",
+    "@types/semver": "7.8.0"
   }
 }

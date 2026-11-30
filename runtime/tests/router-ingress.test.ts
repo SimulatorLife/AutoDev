@@ -456,7 +456,7 @@ test("ingress delegates authentication and creates request IDs", async () => {
   }
 });
 
-test("session affinity keeps pinned ACP and provider sessions on their generation until end or deadline", async () => {
+test("ACP, provider, and MCP session affinity survives cutover and refuses lost owners", async () => {
   const ingress = new RouterIngress({ retirementDrainTimeoutMs: 400 });
   const acpFirstServer = await worker("first");
   const acpSecondServer = await worker("second");
@@ -482,10 +482,22 @@ test("session affinity keeps pinned ACP and provider sessions on their generatio
       response.end(JSON.stringify({ worker: "first", sessionId: "sess-alpha" }));
       return;
     }
+    if (request.url === "/mcp" && request.method === "POST") {
+      response.writeHead(200, { "mcp-session-id": "mcp-on-first" }).end();
+      return;
+    }
+    if (request.url === "/v1/acp/sessions/sess-alpha/cancel") {
+      response.writeHead(404).end();
+      return;
+    }
     if (
       request.url === "/v1/acp/sessions/sess-alpha" &&
       request.method === "DELETE"
     ) {
+      if (request.headers["x-test-refuse-close"]) {
+        response.writeHead(403).end();
+        return;
+      }
       response.writeHead(200, {
         "content-type": "application/json",
         "x-autodev-session-id": "sess-alpha",
@@ -505,7 +517,10 @@ test("session affinity keeps pinned ACP and provider sessions on their generatio
     await ingress.activateGeneration(acpFirstServer.endpoint);
 
     // 1. Establish both an ACP session and a pinned provider session on first generation.
-    const created = await fetch(base + "/v1/acp/sessions", { method: "POST" });
+    const created = await fetch(base + "/v1/acp/sessions", {
+      method: "POST",
+      headers: { "x-autodev-session-id": "sess-alpha" }
+    });
     assert.equal(created.status, 200);
     assert.equal((await created.json()).worker, "first");
 
@@ -513,6 +528,8 @@ test("session affinity keeps pinned ACP and provider sessions on their generatio
       headers: { "x-codex-session-id": "provider-pinned-1" }
     });
     assert.equal(pinnedFirst.headers.get("x-worker"), "first");
+    const mcp = await fetch(base + "/mcp", { method: "POST" });
+    assert.equal(mcp.headers.get("mcp-session-id"), "mcp-on-first");
 
     // 2. Cut over to successor: new unpinned and new session traffic move to second.
     await ingress.activateGeneration(acpSecondServer.endpoint);
@@ -529,15 +546,29 @@ test("session affinity keeps pinned ACP and provider sessions on their generatio
     });
     assert.equal(newSession.headers.get("x-worker"), "second");
 
+    const cancelled = await fetch(base + "/v1/acp/sessions/sess-alpha/cancel", {
+      method: "POST"
+    });
+    assert.equal(cancelled.status, 404, "there was no active ACP turn to cancel");
+    const refusedClose = await fetch(base + "/v1/acp/sessions/sess-alpha", {
+      method: "DELETE",
+      headers: { "x-test-refuse-close": "1" }
+    });
+    assert.equal(refusedClose.status, 403);
+
     // 3. Existing ACP prompt and pinned provider session remain pinned to first.
     const acpPrompt = await fetch(base + "/v1/acp/sessions/sess-alpha/prompt", {
       method: "POST"
     });
     assert.equal(acpPrompt.headers.get("x-worker"), "first");
     const pinnedContinuation = await fetch(base + "/v1/responses", {
-      headers: { "x-codex-session-id": "provider-pinned-1" }
+      headers: { "session-id": "provider-pinned-1" }
     });
     assert.equal(pinnedContinuation.headers.get("x-worker"), "first");
+    const continueMcp = await fetch(base + "/mcp", {
+      headers: { "mcp-session-id": "mcp-on-first" }
+    });
+    assert.equal(continueMcp.headers.get("x-worker"), "first");
 
     // 4. Ending ACP session explicitly removes it; drain deadline cleans up the unclosed provider pin.
     const deleted = await fetch(base + "/v1/acp/sessions/sess-alpha", {
@@ -550,11 +581,27 @@ test("session affinity keeps pinned ACP and provider sessions on their generatio
       "retired"
     );
 
-    // After first retired, re-using that stale session id routes fresh onto second.
+    // Expiring a worker's drain does not authorize a new attempt on the successor.
     const postRetire = await fetch(base + "/v1/responses", {
       headers: { "x-codex-session-id": "provider-pinned-1" }
     });
-    assert.equal(postRetire.headers.get("x-worker"), "second");
+    assert.equal(postRetire.status, 410);
+    assert.deepEqual(await postRetire.json(), {
+      error: { code: "router_session_generation_lost" }
+    });
+    assert.equal(postRetire.headers.get("x-worker"), null);
+    const lostMcp = await fetch(base + "/mcp", {
+      headers: { "mcp-session-id": "mcp-on-first" }
+    });
+    assert.equal(lostMcp.status, 404);
+    assert.equal(lostMcp.headers.get("x-worker"), null);
+    assert.deepEqual(await lostMcp.json(), {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32_001, message: "Session not found" }
+    });
+    const newMcp = await fetch(base + "/mcp", { method: "POST" });
+    assert.equal(newMcp.headers.get("x-worker"), "second");
   } finally {
     await Promise.all([
       close(ingress.server),

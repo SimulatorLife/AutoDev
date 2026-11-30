@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync
 } from "node:fs";
@@ -27,6 +26,18 @@ import {
   writeKeychainSecret
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
+import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
+import { rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
+import {
+  controlTokenFileForSocket,
+  readControlTokenFile,
+  replaceControlTokenFile
+} from "../shared/router-ingress-secret.ts";
+import {
+  checkRouterSocketInactive,
+  tryLockRouterSocket
+} from "../shared/unix-socket-ownership.ts";
+
 /**
 The private Router-to-bridge credentials, one per bridge that authenticates
 the router. Each is loaded by both the router's and that bridge's launcher,
@@ -39,7 +50,6 @@ export const BRIDGE_ROUTER_AUTH_VARIABLES = {
 
 const LINE_SPLIT_PATTERN = /\r?\n/u;
 const INGRESS_SOCKET_DIR_MAX_BYTES = 76;
-const MIN_INGRESS_CONTROL_TOKEN_LENGTH = 32;
 
 /**
 Private directory holding the Router ingress Unix sockets (`0700`, user-owned).
@@ -63,7 +73,7 @@ export function ingressControlSocketPath(codexHome: string): string {
 }
 
 export function ingressControlTokenFile(codexHome: string): string {
-  return path.join(ingressSocketDirectory(codexHome), "control-token");
+  return controlTokenFileForSocket(ingressControlSocketPath(codexHome));
 }
 
 export function ingressGenerationsStateFile(codexHome: string): string {
@@ -71,28 +81,10 @@ export function ingressGenerationsStateFile(codexHome: string): string {
 }
 
 export function readIngressControlSecret(codexHome: string): string | null {
-  const tokenFile = ingressControlTokenFile(codexHome);
-  if (!existsSync(tokenFile)) return null;
   try {
-    const token = readFileSync(tokenFile, "utf8").trim();
-    return token.length >= MIN_INGRESS_CONTROL_TOKEN_LENGTH ? token : null;
+    return readControlTokenFile(ingressControlTokenFile(codexHome));
   } catch {
     return null;
-  }
-}
-
-function ensurePrivateDirectory(directory: string): void {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  chmodSync(directory, 0o700);
-  const stats = lstatSync(directory);
-  if (
-    !stats.isDirectory() ||
-    (stats.mode & 0o077) !== 0 ||
-    (process.getuid && stats.uid !== process.getuid())
-  ) {
-    throw new Error(
-      `Ingress socket directory must be a private (0700) directory owned by this user: ${directory}`
-    );
   }
 }
 
@@ -100,27 +92,59 @@ function ensurePrivateDirectory(directory: string): void {
 Provision the Router ingress control directory (`0700`) and per-install bearer
 secret (`0600`), or rotate the secret cleanly when requested.
 */
-export function ensureIngressControlSecret(
+export async function ensureIngressControlSecret(
   codexHome: string,
   options: { readonly rotate?: boolean } = {}
-): { token: string; created: boolean; rotated: boolean; tokenFile: string } {
-  const socketDirectory = ingressSocketDirectory(codexHome);
-  ensurePrivateDirectory(socketDirectory);
-  const tokenFile = ingressControlTokenFile(codexHome);
-  const existing = options.rotate ? null : readIngressControlSecret(codexHome);
-  if (existing) {
-    chmodSync(tokenFile, 0o600);
+): Promise<{
+  token: string;
+  created: boolean;
+  rotated: boolean;
+  tokenFile: string;
+}> {
+  const socket = ingressControlSocketPath(codexHome);
+  ensurePrivateDirectory(path.dirname(socket));
+  const tokenFile = controlTokenFileForSocket(socket);
+  const existing = readControlTokenFile(tokenFile);
+  if (existing && !options.rotate) {
     return { token: existing, created: false, rotated: false, tokenFile };
   }
-  const hadFile = existsSync(tokenFile);
-  const token = randomBytes(32).toString("hex");
-  atomicWriteSync(tokenFile, `${token}\n`, { mode: 0o600 });
-  return {
-    token,
-    created: !hadFile,
-    rotated: Boolean(options.rotate && hadFile),
-    tokenFile
-  };
+
+  const lock = tryLockRouterSocket(socket);
+  if (lock === null) {
+    if (!existing) {
+      throw new Error(
+        "Cannot provision a Router control secret while its socket is owned"
+      );
+    }
+    await rotateIngressControlSecret(socket, existing);
+    const token = readControlTokenFile(tokenFile);
+    if (!token || token === existing) {
+      throw new Error(
+        "Router ingress did not persist the rotated control secret"
+      );
+    }
+    return { token, created: false, rotated: true, tokenFile };
+  }
+
+  try {
+    // Holding the socket lock excludes ingress startup. The probe detects
+    // an existing listener outside the ownership contract.
+    await checkRouterSocketInactive(socket);
+    const installed = readControlTokenFile(tokenFile);
+    if (installed && !options.rotate) {
+      return { token: installed, created: false, rotated: false, tokenFile };
+    }
+    const hadFile = existsSync(tokenFile);
+    const token = replaceControlTokenFile(tokenFile);
+    return {
+      token,
+      created: !hadFile,
+      rotated: hadFile && options.rotate === true,
+      tokenFile
+    };
+  } finally {
+    closeSync(lock);
+  }
 }
 
 function existingToken(filePath: string, variable: string): string | null {

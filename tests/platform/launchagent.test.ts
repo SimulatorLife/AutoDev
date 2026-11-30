@@ -165,8 +165,12 @@ test("the unresolved-placeholder guard fires and names the placeholder", () =>
 
 test("resolveLaunchAgentValues derives the console port the installer renders", () =>
   withTempDir((directory) => {
+    writeFileSync(
+      join(directory, "package.json"),
+      JSON.stringify({ engines: { node: process.versions.node } })
+    );
     const paths = {
-      repositoryRoot: "/repo",
+      repositoryRoot: directory,
       home: directory,
       codexHome: "/codex"
     };

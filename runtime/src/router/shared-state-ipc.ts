@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, rmSync, statSync } from "node:fs";
 import {
   connect as connectUnixSocket,
   createServer,
-  type Server,
   type Socket
 } from "node:net";
 
@@ -20,6 +18,8 @@ import {
   effectiveStateFile,
   RouterPersistence
 } from "@simulatorlife/autodev-runtime/router/persistence";
+
+import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 
 export interface CooldownSyncSnapshot {
   cooldowns: Record<string, CooldownEntry>;
@@ -148,8 +148,8 @@ cooldowns, concurrency limits/slots, active provider counts, and persisted
 state sections through this server so limits never double and writes never race.
 */
 export class SharedRouterStateServer {
+  private closeSocket: (() => Promise<void>) | null = null;
   readonly socketPath: string;
-  private server: Server | null = null;
   private readonly clients = new Map<Socket, { generationId: string | null }>();
   private readonly persistence: RouterPersistence;
   private version = 1;
@@ -182,7 +182,6 @@ export class SharedRouterStateServer {
       getSnapshot: () => this.buildDiskSnapshot(),
       restoreSection: (section, value) => this.restoreDiskSection(section, value)
     });
-    this.persistence.load();
   }
 
   private buildDiskSnapshot(): Record<string, unknown> {
@@ -607,14 +606,7 @@ export class SharedRouterStateServer {
   }
 
   async listen(): Promise<void> {
-    if (this.server) return;
-    try {
-      if (statSync(this.socketPath).isSocket()) {
-        rmSync(this.socketPath, { force: true });
-      }
-    } catch {
-      /* absent */
-    }
+    if (this.closeSocket) return;
     const server = createServer((socket) => {
       this.clients.set(socket, { generationId: null });
       let buffer = "";
@@ -669,36 +661,18 @@ export class SharedRouterStateServer {
         this.clients.delete(socket);
       });
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(this.socketPath, () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
-    chmodSync(this.socketPath, 0o600);
-    this.server = server;
+    this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
+    this.persistence.load();
   }
 
   async close(): Promise<void> {
+    const closeSocket = this.closeSocket;
+    if (!closeSocket) return;
+    this.closeSocket = null;
     this.persistence.cancelScheduledPersist();
     await this.persistence.persistNow().catch(() => false);
-    for (const socket of this.clients.keys()) {
-      socket.destroy();
-    }
+    await closeSocket();
     this.clients.clear();
-    if (this.server) {
-      const server = this.server;
-      this.server = null;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-    try {
-      if (statSync(this.socketPath).isSocket()) {
-        rmSync(this.socketPath, { force: true });
-      }
-    } catch {
-      /* ignore cleanup errors */
-    }
   }
 }
 

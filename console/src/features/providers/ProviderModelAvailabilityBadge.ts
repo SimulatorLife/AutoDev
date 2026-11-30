@@ -5,10 +5,13 @@ import {
   StatusBadge,
   type StatusBadgeVariant
 } from "../../components/status/StatusBadge.ts";
+import { ACTION_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import {
+  DECLARED_MODEL_LABEL,
   type ProviderModelAvailability,
   providerModelAvailabilityLabel,
-  type ProviderModelDiscoveryView
+  type ProviderModelDiscoveryView,
+  type UnsupportedProviderModel
 } from "./provider-model-discovery.ts";
 
 export function ProviderModelAvailabilityBadge({
@@ -22,6 +25,11 @@ export function ProviderModelAvailabilityBadge({
     case "observed": {
       status = "valid";
       title = `Current provider listing: ${availability.source}.`;
+      break;
+    }
+    case "declared": {
+      status = "configured";
+      title = `Declared in provider documentation: ${availability.source}`;
       break;
     }
     case "not-observed": {
@@ -57,6 +65,22 @@ export function ProviderModelDiscoveryBadge({
       title = `Current listing from ${discovery.source}, observed ${discovery.observedAt}.`;
       break;
     }
+    case "declared": {
+      return React.createElement(
+        "a",
+        {
+          className: ACTION_LINK_CLASS,
+          href: discovery.source,
+          target: "_blank",
+          rel: "noreferrer",
+          title: "Open the provider's documented model declaration"
+        },
+        React.createElement(StatusBadge, {
+          status: "configured",
+          label: DECLARED_MODEL_LABEL
+        })
+      );
+    }
     case "stale": {
       status = "unavailable";
       label = `Stale · ${discovery.models.length} last-known models`;
@@ -77,4 +101,21 @@ export function ProviderModelDiscoveryBadge({
     }
   }
   return React.createElement(StatusBadge, { status, label, title });
+}
+
+export function ProviderModelSourceBadge({
+  status
+}: {
+  readonly status: UnsupportedProviderModel["discoveryStatus"];
+}): React.JSX.Element {
+  if (status === "declared") {
+    return React.createElement(StatusBadge, {
+      status: "configured",
+      label: DECLARED_MODEL_LABEL
+    });
+  }
+  return React.createElement(StatusBadge, {
+    status: status === "observed" ? "valid" : "unavailable",
+    label: status === "observed" ? "Observed" : "Stale"
+  });
 }

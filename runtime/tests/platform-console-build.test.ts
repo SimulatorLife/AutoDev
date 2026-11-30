@@ -195,7 +195,7 @@ test("Next must emit a BUILD_ID before the staged artifact can replace productio
     );
   }));
 
-test("Console build normalizes tsconfig.json, cleans dead staging dirs, and seeds incremental caches", () =>
+test("Console build leaves project configuration unchanged, cleans dead staging dirs, and seeds caches", () =>
   withTemporaryRepository((repositoryRoot) => {
     const consoleRoot = createConsoleLayout(repositoryRoot);
     const current = path.join(consoleRoot, ".next");
@@ -219,23 +219,9 @@ test("Console build normalizes tsconfig.json, cleans dead staging dirs, and seed
     writeFileSync(path.join(deadStaging, "stale"), "stale\n");
 
     const tsconfigPath = path.join(consoleRoot, "tsconfig.json");
-    writeFileSync(
-      tsconfigPath,
-      JSON.stringify(
-        {
-          include: [
-            "next-env.d.ts",
-            "**/*.ts",
-            ".next/types/**/*.ts",
-            ".next-staging-99999999/types/**/*.ts"
-          ]
-        },
-        null,
-        2
-      ) + "\n"
-    );
+    const tsconfig = '{"extends":"../tsconfig.json","include":["next-env.d.ts"]}\n';
+    writeFileSync(tsconfigPath, tsconfig);
 
-    let observedPreBuildTsconfig = "";
     let isObservedSeededWebpackCache = false;
     let isObservedSeededTsbuildinfo = false;
     let isObservedSeededRscinfo = false;
@@ -244,7 +230,7 @@ test("Console build normalizes tsconfig.json, cleans dead staging dirs, and seed
       { repositoryRoot, nodeBin: "/fixture/node" },
       dependencies({
         run: (_executable, _arguments, cwd, environment) => {
-          observedPreBuildTsconfig = readFileSync(tsconfigPath, "utf8");
+          assert.equal(readFileSync(tsconfigPath, "utf8"), tsconfig);
           const staging = environment.AUTODEV_CONSOLE_BUILD_DIST_DIR ?? "";
           const stagingRoot = path.join(cwd, staging);
           isObservedSeededWebpackCache = existsSync(
@@ -258,22 +244,6 @@ test("Console build normalizes tsconfig.json, cleans dead staging dirs, and seed
           );
           mkdirSync(path.join(stagingRoot, "types"), { recursive: true });
           writeFileSync(path.join(stagingRoot, "BUILD_ID"), "new-build\n");
-          // Simulate Next appending its staging types path into tsconfig.json
-          writeFileSync(
-            tsconfigPath,
-            JSON.stringify(
-              {
-                include: [
-                  "next-env.d.ts",
-                  "**/*.ts",
-                  ".next/types/**/*.ts",
-                  `${staging}/types/**/*.ts`
-                ]
-              },
-              null,
-              2
-            ) + "\n"
-          );
         }
       })
     );
@@ -283,29 +253,17 @@ test("Console build normalizes tsconfig.json, cleans dead staging dirs, and seed
       false,
       "stale staging directory from a dead PID must be removed"
     );
-    assert.equal(
-      observedPreBuildTsconfig.includes(".next-staging-99999999"),
-      false,
-      "tsconfig.json must be cleaned of stale staging type paths before Next runs"
-    );
     assert.equal(isObservedSeededWebpackCache, true);
     assert.equal(isObservedSeededTsbuildinfo, true);
     assert.equal(isObservedSeededRscinfo, true);
-    const finalTsconfig = JSON.parse(readFileSync(tsconfigPath, "utf8")) as {
-      include: string[];
-    };
-    assert.deepEqual(finalTsconfig.include, [
-      "next-env.d.ts",
-      "**/*.ts",
-      ".next/types/**/*.ts"
-    ]);
+    assert.equal(readFileSync(tsconfigPath, "utf8"), tsconfig);
     assert.equal(
       existsSync(path.join(current, "cache", "webpack", "pack.gz")),
       true
     );
   }));
 
-test("a failed Next build restores seeded caches and tsconfig.json to the serving artifact", () =>
+test("a failed Next build restores seeded caches for the serving artifact", () =>
   withTemporaryRepository((repositoryRoot) => {
     const consoleRoot = createConsoleLayout(repositoryRoot);
     const current = path.join(consoleRoot, ".next");
@@ -320,14 +278,7 @@ test("a failed Next build restores seeded caches and tsconfig.json to the servin
       "tsbuildinfo-cache\n"
     );
     const tsconfigPath = path.join(consoleRoot, "tsconfig.json");
-    const originalTsconfig =
-      JSON.stringify(
-        {
-          include: ["next-env.d.ts", "**/*.ts", ".next/types/**/*.ts"]
-        },
-        null,
-        2
-      ) + "\n";
+    const originalTsconfig = '{"extends":"../tsconfig.json","include":["next-env.d.ts"]}\n';
     writeFileSync(tsconfigPath, originalTsconfig);
 
     assert.throws(
@@ -337,10 +288,7 @@ test("a failed Next build restores seeded caches and tsconfig.json to the servin
           dependencies({
             run: (_executable, _arguments, cwd, environment) => {
               const staging = environment.AUTODEV_CONSOLE_BUILD_DIST_DIR ?? "";
-              writeFileSync(
-                tsconfigPath,
-                JSON.stringify({ include: [`${staging}/types/**/*.ts`] })
-              );
+              assert.equal(readFileSync(tsconfigPath, "utf8"), originalTsconfig);
               mkdirSync(path.join(cwd, staging), { recursive: true });
               throw new Error("synthetic build failure");
             }
@@ -406,8 +354,16 @@ test("Console build skips Next compilation when tracked inputs and stamp are unc
     );
     assert.notEqual(readFileSync(stampPath, "utf8"), firstStamp);
 
+    writeFileSync(path.join(repositoryRoot, "tsconfig.json"), "{}\n");
+    buildConsole({ repositoryRoot }, dependencies_);
+    assert.equal(
+      buildCount,
+      3,
+      "an inherited TypeScript config change must invalidate the build stamp"
+    );
+
     buildConsole({ repositoryRoot, forceRebuild: true }, dependencies_);
-    assert.equal(buildCount, 3, "forceRebuild must bypass the build stamp");
+    assert.equal(buildCount, 4, "forceRebuild must bypass the build stamp");
   }));
 
 test("Console build clears a stale build lock from a dead process and releases the lock", () =>
@@ -484,80 +440,6 @@ test("Console build waits for an active lock and reuses the published stamp", ()
       "must skip rebuilding once the active builder publishes a matching stamp"
     );
     assert.equal(existsSync(lockDir), false);
-  }));
-
-test("Console build normalizes Next 16 dev/types staging entries in tsconfig.json", () =>
-  withTemporaryRepository((repositoryRoot) => {
-    const consoleRoot = createConsoleLayout(repositoryRoot);
-    const tsconfigPath = path.join(consoleRoot, "tsconfig.json");
-    writeFileSync(
-      tsconfigPath,
-      JSON.stringify(
-        {
-          include: [
-            ".next-dev/types/**/*.ts",
-            ".next/types/**/*.ts",
-            "src/**/*.ts",
-            ".next/dev/types/**/*.ts",
-            ".next-staging-99999999/dev/types/**/*.ts"
-          ]
-        },
-        null,
-        2
-      ) + "\n"
-    );
-
-    let preBuildInclude: string[] = [];
-    buildConsole(
-      { repositoryRoot, nodeBin: "/fixture/node" },
-      dependencies({
-        run: (_executable, _arguments, cwd, environment) => {
-          const staging = environment.AUTODEV_CONSOLE_BUILD_DIST_DIR ?? "";
-          preBuildInclude = (
-            JSON.parse(readFileSync(tsconfigPath, "utf8")) as {
-              include: string[];
-            }
-          ).include;
-          const stagingRoot = path.join(cwd, staging);
-          mkdirSync(stagingRoot, { recursive: true });
-          writeFileSync(path.join(stagingRoot, "BUILD_ID"), "new-build\n");
-          writeFileSync(
-            tsconfigPath,
-            JSON.stringify(
-              {
-                include: [
-                  ".next-dev/types/**/*.ts",
-                  `${staging}/types/**/*.ts`,
-                  "src/**/*.ts",
-                  `${staging}/dev/types/**/*.ts`
-                ]
-              },
-              null,
-              2
-            ) + "\n"
-          );
-        }
-      })
-    );
-
-    assert.ok(
-      preBuildInclude.some((entry) =>
-        /^\.next-staging-\d+\/dev\/types\/\*\*\/\*\.ts$/u.test(entry)
-      )
-    );
-    assert.equal(
-      preBuildInclude.includes(".next-staging-99999999/dev/types/**/*.ts"),
-      false
-    );
-    const finalTsconfig = JSON.parse(readFileSync(tsconfigPath, "utf8")) as {
-      include: string[];
-    };
-    assert.deepEqual(finalTsconfig.include, [
-      ".next-dev/types/**/*.ts",
-      ".next/types/**/*.ts",
-      "src/**/*.ts",
-      ".next/dev/types/**/*.ts"
-    ]);
   }));
 
 test("console package build routes through the staged runtime builder unless a custom distDir is set", () => {

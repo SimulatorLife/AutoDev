@@ -1104,6 +1104,26 @@ test("a KeepAlive service that exits immediately with code 0 fails fast instead 
   );
 });
 
+test("a bootstrapped Router reconciles the publication once its control socket answers", async () => {
+  const fake = dependencies();
+  let attempts = 0;
+  const [status, stderr] = await captureStderr(() =>
+    restartServices(options(), {
+      ...fake,
+      tryActivateRouterGeneration: async () => {
+        assert.ok(fake.state.loaded.has(LABEL_MODEL_ROUTER));
+        attempts += 1;
+        return attempts === 1 ? "unavailable" : "activated";
+      }
+    })
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(attempts, 2);
+  assert.equal(fake.calls.filter((call) =>
+    call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
+  ).length, 1);
+});
+
 test("zero-downtime Router generation activation skips launchd restart when ingress succeeds", async () => {
   // Activation applies only to a Router job that is already loaded.
   const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });

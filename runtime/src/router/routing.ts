@@ -19,6 +19,8 @@ import {
   ANTIGRAVITY_PROVIDER_PATTERNS,
   CLAUDE_MODEL_PATTERN,
   CODEX_MODEL_PATTERN,
+  COPILOT_DECLARED_MODEL_IDS,
+  COPILOT_DEFAULT_MODEL,
   MINIMAX_MODEL_PATTERN,
   OPENCLI_CHATGPT_MODEL_PATTERN,
   OPENCLI_GEMINI_MODEL_PATTERN
@@ -392,12 +394,28 @@ function validateProviderModelRoutes(
         throw new Error(
           `Routing config provider ${provider} ${tier} model must be a non-empty string.`
         );
-      if (!pattern.test(model.trim()))
+      if (!canRouteModel(provider, pattern, model.trim()))
         throw new Error(
           `Routing config provider ${provider} ${tier} model "${model}" does not match its provider route.`
         );
     }
   }
+}
+
+function canRouteModel(
+  provider: string,
+  pattern: RegExp,
+  model: string
+): boolean {
+  // Named Copilot models run over ACP. The route's bare alias identifies
+  // its provider-default selection.
+  if (provider === "copilot") {
+    return (
+      COPILOT_DECLARED_MODEL_IDS.has(model) ||
+      (model === COPILOT_DEFAULT_MODEL && pattern.test(model))
+    );
+  }
+  return pattern.test(model);
 }
 
 const PROVIDER_LINK_KINDS = ["usage", "documentation"] as const;
@@ -1059,7 +1077,7 @@ export class RoutingPolicy {
   }
 
   /**
-  Replace one provider's volatile, source-confirmed model snapshot.
+  Replace a provider's model snapshot, including published declarations.
   */
   setDiscoveredProviderModels(
     provider: unknown,
@@ -1067,25 +1085,30 @@ export class RoutingPolicy {
   ): void {
     if (typeof provider !== "string" || !provider.trim()) return;
     const key = this.providerKey(provider);
-    const route = this.routes.find((candidate) => candidate.provider === key);
     const discovered = new Map<string, DiscoveredProviderModel>();
     for (const model of models) {
       if (typeof model.id !== "string" || model.id.trim() !== model.id)
         continue;
-      const routeMatches = route?.pattern.test(model.id) ?? false;
       const routeability =
-        routeMatches && model.routeability.status === "supported"
+        model.routeability.status === "unsupported"
           ? model.routeability
-          : {
-              status: "unsupported" as const,
-              reason:
-                model.routeability.status === "unsupported"
-                  ? model.routeability.reason
-                  : "Runtime has no route for this model ID."
-            };
+          : this.modelRouteability(key, model.id);
       discovered.set(model.id, { ...model, routeability, provider: key });
     }
     this.discoveredProviderModels.set(key, discovered);
+  }
+
+  modelRouteability(
+    provider: string,
+    modelId: string
+  ): ControlApiDiscoveredProviderModel["routeability"] {
+    const route = this.providerRoute(provider);
+    return route && canRouteModel(route.provider, route.pattern, modelId)
+      ? { status: "supported" }
+      : {
+          status: "unsupported",
+          reason: "Runtime has no route for this model ID."
+        };
   }
 
   /**

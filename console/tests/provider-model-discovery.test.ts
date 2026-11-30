@@ -3,7 +3,8 @@ import test from "node:test";
 
 import {
   type ControlApiModelRecord,
-  LOCAL_CONTROL_API_ACTOR
+  LOCAL_CONTROL_API_ACTOR,
+  providerModelDiscoverySchema
 } from "@simulatorlife/autodev-core";
 
 import {
@@ -24,7 +25,7 @@ const config = {
 
 function response(discovery: unknown): Response {
   return Response.json({
-    schema: "autodev-control-provider-model-discovery-v1",
+    schema: "autodev-control-provider-model-discovery-v2",
     source: "runtime-provider-discovery",
     providers: [
       { provider: "antigravity-gemini", discovery },
@@ -178,11 +179,36 @@ test("provider discovery rejects malformed states and duplicate IDs as one inval
   }
 });
 
+test("declared model evidence requires an HTTPS source and no account observation", () => {
+  const declaration = {
+    status: "declared",
+    source: "https://docs.github.com/example#models",
+    models: [
+      {
+        id: "gpt-5.3-codex",
+        displayName: null,
+        routeability: { status: "supported" }
+      }
+    ]
+  };
+  assert.deepEqual(
+    providerModelDiscoverySchema.parse(declaration),
+    declaration
+  );
+  for (const invalid of [
+    { ...declaration, source: "javascript:alert(1)" },
+    { ...declaration, models: [] },
+    { ...declaration, observedAt: "2026-11-29T12:00:00.000Z" }
+  ]) {
+    assert.equal(providerModelDiscoverySchema.safeParse(invalid).success, false);
+  }
+});
+
 test("provider availability keeps observed, stale, unsupported, and unavailable distinct", () => {
   const discovery: ProviderModelDiscoveryState = {
     status: "available",
     data: {
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {
@@ -308,7 +334,7 @@ test("provider availability keeps observed, stale, unsupported, and unavailable 
       {
         status: "available",
         data: {
-          schema: "autodev-control-provider-model-discovery-v1",
+          schema: "autodev-control-provider-model-discovery-v2",
           source: "runtime-provider-discovery",
           providers: [
             {
@@ -354,7 +380,7 @@ test("model rows keep routing assignment separate from provider availability", (
   const discovery: ProviderModelDiscoveryState = {
     status: "available",
     data: {
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {

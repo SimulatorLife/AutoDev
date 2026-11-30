@@ -255,6 +255,7 @@ export {
   type ControlApiProviderModelsResponse,
   controlApiProviderModelsResponseSchema,
   discoveredProviderModelSchema,
+  isSelectableProviderModelDiscovery,
   PROVIDER_MODEL_ID_PATTERN,
   providerModelDiscoveryEntrySchema,
   providerModelDiscoverySchema

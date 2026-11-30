@@ -126,6 +126,7 @@ test("lease diagnostics inspect the CLI and actual gateway state roots", () => {
       assert.equal(backend.list().length, 1);
       assert.ok(backend.list()[0]!.includes(gateway!));
       assert.match(backend.list()[0]!, /test-workspace {2}held/u);
+      assert.match(backend.list()[0]!, /supervisor not recorded/u);
       assert.equal(backend.release("test-workspace", true).released, false);
 
       // A duplicate recovery guard is not permission to select one at random.

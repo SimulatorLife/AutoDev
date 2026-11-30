@@ -33,9 +33,12 @@ import {
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { orchestrationCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import {
+  AcpSessionCleanupFailure,
   AcpTurnFailure,
   renderRoleSystemPrompt,
+  type SessionTurnResult,
   validateDelegatedRole,
   validateDelegatedWorkspace,
   type XacpxSessionManager
@@ -88,6 +91,17 @@ export interface XacpxTaskRecord {
   eventSeq: number;
   events: XacpxTaskEventRecord[];
 }
+
+interface DelegatedExecution {
+  readonly controller: AbortController;
+  readonly finished: Promise<void>;
+  cancellation?: Promise<{ readonly error: unknown } | undefined>;
+  isFinishing: boolean;
+}
+
+type DelegatedTurnOutcome =
+  | { readonly result: SessionTurnResult }
+  | { readonly error: unknown };
 
 interface RegisteredCoordinator {
   readonly coordinatorSession: string;
@@ -224,9 +238,9 @@ export async function startXacpxOrchestrationIpcServer(
   const coordinators = new Map<string, RegisteredCoordinator>();
   const tasks = new Map<string, XacpxTaskRecord>();
   const groups = new Map<string, OrchestrationGroupRecord>();
-  const abortControllers = new Map<string, AbortController>();
+  const executions = new Map<string, DelegatedExecution>();
   const waiters = new Map<string, Set<() => void>>();
-  const workerBusy = new Set<string>();
+  const workerOperations = new Map<string, number>();
   const workerToCoordinator = new Map<string, string>();
   const sockets = new Set<Socket>();
 
@@ -252,6 +266,57 @@ export async function startXacpxOrchestrationIpcServer(
     notifyWaiters(task.taskId);
   };
 
+  const finishDelegatedTurn = async (
+    task: XacpxTaskRecord,
+    execution: DelegatedExecution,
+    outcome: DelegatedTurnOutcome
+  ): Promise<void> => {
+    execution.isFinishing = true;
+    let message: string | undefined;
+    try {
+      if (execution.cancellation) {
+        const failure = await execution.cancellation;
+        if (failure) throw failure.error;
+      } else if (task.ephemeralWorkerSession) {
+        await manager.closeSession(task.workerSession);
+      }
+
+      if ("result" in outcome) {
+        task.status = "completed";
+        task.resultText = outcome.result.outputText;
+        task.summary = `${task.role} completed (${outcome.result.session.provider}/${outcome.result.session.model})`;
+      } else if (outcome.error instanceof AcpSessionCleanupFailure) {
+        throw outcome.error;
+      } else if (execution.controller.signal.aborted) {
+        task.status = "cancelled";
+        if (task.cancelRequestedAt) {
+          task.cancelCompletedAt = new Date().toISOString();
+        }
+        task.summary = "Delegated task cancelled";
+      } else {
+        task.status = "failed";
+        message = errorMessage(outcome.error);
+        // Partial provider output stays in the owner-scoped task result.
+        task.resultText =
+          outcome.error instanceof AcpTurnFailure && outcome.error.partialOutput.trim()
+            ? `${outcome.error.partialOutput}\n\n[Incomplete: ${message}]`
+            : message;
+        task.summary = `Delegated ${task.role} task failed: ${message}`;
+      }
+    } catch (error) {
+      task.status = "failed";
+      if ("result" in outcome) task.resultText = outcome.result.outputText;
+      task.summary = "Delegated session cleanup failed";
+      message = errorMessage(error);
+    }
+    appendEvent(task, {
+      type: "status_changed",
+      status: task.status,
+      summary: task.summary,
+      ...(message && { message })
+    });
+  };
+
   const activeChildCount = (coordinatorSession: string): number => {
     let count = 0;
     for (const task of tasks.values()) {
@@ -263,6 +328,22 @@ export async function startXacpxOrchestrationIpcServer(
       }
     }
     return count;
+  };
+
+  const beginWorkerOperation = (
+    workerSession: string,
+    coordinatorSession: string
+  ) => {
+    workerToCoordinator.set(workerSession, coordinatorSession);
+    workerOperations.set(
+      workerSession,
+      (workerOperations.get(workerSession) ?? 0) + 1
+    );
+    return () => {
+      const remaining = (workerOperations.get(workerSession) ?? 1) - 1;
+      if (remaining === 0) workerOperations.delete(workerSession);
+      else workerOperations.set(workerSession, remaining);
+    };
   };
 
   const resolveBoundWorkspaceRoot = (
@@ -290,11 +371,12 @@ export async function startXacpxOrchestrationIpcServer(
         "The XACPX discovery coordinator cannot execute agent operations."
       );
     }
+    const coordinatorSession = orchestrationCoordinatorSession(
+      method,
+      parameters
+    );
     switch (method) {
       case "coordinator.register_external": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
@@ -338,13 +420,20 @@ export async function startXacpxOrchestrationIpcServer(
 
       case "coordinator.close":
       case "coordinator.unregister_external": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession ?? parameters.sourceHandle
-        );
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
             "coordinatorSession is required"
+          );
+        }
+        if (
+          workerOperations.keys().some(
+            (worker) => workerToCoordinator.get(worker) === coordinatorSession
+          )
+        ) {
+          throw new OrchestrationRpcError(
+            "ORCHESTRATION_COORDINATOR_BUSY",
+            "Wait for the coordinator's active work to finish before closing it."
           );
         }
         const existed = coordinators.delete(coordinatorSession);
@@ -355,9 +444,6 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "group.new": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         const title = nonEmptyString(parameters.title) ?? "Delegated batch";
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
@@ -378,7 +464,7 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "delegate.request": {
-        const sourceHandle = nonEmptyString(parameters.sourceHandle);
+        const sourceHandle = coordinatorSession;
         const targetAgent = nonEmptyString(parameters.targetAgent);
         const taskPrompt = nonEmptyString(parameters.task);
         const requestedRole =
@@ -408,7 +494,6 @@ export async function startXacpxOrchestrationIpcServer(
             "sourceHandle, targetAgent, and task are required"
           );
         }
-        const coordinatorSession = sourceHandle;
         let validatedRole: string;
         try {
           validatedRole = validateDelegatedRole(requestedRole);
@@ -486,16 +571,23 @@ export async function startXacpxOrchestrationIpcServer(
           ]
         };
 
-        const controller = new AbortController();
-        tasks.set(taskId, taskRecord);
-        abortControllers.set(taskId, controller);
-        workerToCoordinator.set(workerSession, coordinatorSession);
-        workerBusy.add(workerSession);
-
         const systemPrompt = renderRoleSystemPrompt(
           validatedRole,
           repositoryRoot
         );
+        const controller = new AbortController();
+        const finishOperation = beginWorkerOperation(
+          workerSession,
+          coordinatorSession
+        );
+        const completion = Promise.withResolvers<void>();
+        const execution: DelegatedExecution = {
+          controller,
+          finished: completion.promise,
+          isFinishing: false
+        };
+        tasks.set(taskId, taskRecord);
+        executions.set(taskId, execution);
 
         void manager
           .executeTurn(
@@ -513,52 +605,14 @@ export async function startXacpxOrchestrationIpcServer(
             environment,
             controller.signal
           )
-          .then((result) => {
-            if (isTerminal(taskRecord.status)) return;
-            taskRecord.status = "completed";
-            taskRecord.resultText = result.outputText;
-            taskRecord.summary = `${validatedRole} completed (${result.session.provider}/${result.session.model})`;
-            appendEvent(taskRecord, {
-              type: "status_changed",
-              status: "completed",
-              summary: taskRecord.summary
-            });
-          })
-          .catch((error: unknown) => {
-            if (isTerminal(taskRecord.status)) return;
-            const detail = errorMessage(error);
-            if (controller.signal.aborted) {
-              taskRecord.status = "cancelled";
-              taskRecord.cancelCompletedAt = new Date().toISOString();
-              taskRecord.summary = "Delegated task cancelled";
-              appendEvent(taskRecord, {
-                type: "status_changed",
-                status: "cancelled",
-                summary: taskRecord.summary
-              });
-              return;
-            }
-            taskRecord.status = "failed";
-            // Keep partial work visible to its authorized owner without
-            // putting it in the failure summary, event or cooldown detail.
-            taskRecord.resultText =
-              error instanceof AcpTurnFailure && error.partialOutput.trim()
-                ? `${error.partialOutput}\n\n[Incomplete: ${detail}]`
-                : detail;
-            taskRecord.summary = `Delegated ${validatedRole} task failed: ${detail}`;
-            appendEvent(taskRecord, {
-              type: "status_changed",
-              status: "failed",
-              summary: taskRecord.summary,
-              message: detail
-            });
-          })
+          .then(
+            (result) => finishDelegatedTurn(taskRecord, execution, { result }),
+            (error: unknown) => finishDelegatedTurn(taskRecord, execution, { error })
+          )
           .finally(() => {
-            workerBusy.delete(workerSession);
-            abortControllers.delete(taskId);
-            if (isParallel) {
-              void manager.closeSession(workerSession).catch(() => undefined);
-            }
+            executions.delete(taskId);
+            finishOperation();
+            completion.resolve();
           });
 
         return {
@@ -569,9 +623,6 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.get": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -590,7 +641,6 @@ export async function startXacpxOrchestrationIpcServer(
         const filter = isRecord(parameters.filter)
           ? parameters.filter
           : parameters;
-        const coordinatorSession = nonEmptyString(filter.coordinatorSession);
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
@@ -610,9 +660,6 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.watch": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -711,9 +758,6 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.approve": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -732,9 +776,6 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "task.cancel": {
-        const coordinatorSession =
-          nonEmptyString(parameters.coordinatorSession) ??
-          nonEmptyString(parameters.sourceHandle);
         const taskId = nonEmptyString(parameters.taskId);
         if (!coordinatorSession || !taskId) {
           throw new OrchestrationRpcError(
@@ -749,32 +790,29 @@ export async function startXacpxOrchestrationIpcServer(
             `Task '${taskId}' not found for coordinator session`
           );
         }
-        if (!isTerminal(task.status)) {
-          const now = new Date().toISOString();
-          task.cancelRequestedAt = now;
-          task.status = "cancelled";
-          task.cancelCompletedAt = now;
-          task.summary = "Delegated task cancelled by coordinator";
-          abortControllers.get(taskId)?.abort();
-          abortControllers.delete(taskId);
-          await manager
-            .cancelSession(task.workerSession)
-            .catch(() => undefined);
-          await manager.closeSession(task.workerSession).catch(() => undefined);
-          workerBusy.delete(task.workerSession);
+        const execution = executions.get(taskId);
+        if (!execution) return task;
+        if (!execution.isFinishing && !execution.cancellation) {
+          task.cancelRequestedAt = new Date().toISOString();
+          task.summary = "Delegated task cancellation requested";
+          const cleanup = Promise.withResolvers<{ error: unknown } | undefined>();
+          execution.cancellation = cleanup.promise;
           appendEvent(task, {
-            type: "status_changed",
-            status: "cancelled",
+            type: "cancel_requested",
+            status: task.status,
             summary: task.summary
           });
+          execution.controller.abort();
+          void manager.closeSession(task.workerSession).then(
+            () => cleanup.resolve(undefined),
+            (error: unknown) => cleanup.resolve({ error })
+          );
         }
+        await execution.finished;
         return task;
       }
 
       case "agent.list": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         if (!coordinatorSession) {
           throw new OrchestrationRpcError(
             "ORCHESTRATION_INVALID_REQUEST",
@@ -792,9 +830,9 @@ export async function startXacpxOrchestrationIpcServer(
           workspace: path.basename(session.cwd),
           displayName: `${session.role} (${session.provider}/${session.model})`,
           sessionAlias: session.sessionId,
-          state: workerBusy.has(session.sessionId) ? "running" : "idle",
+          state: workerOperations.has(session.sessionId) ? "running" : "idle",
           activity: {
-            status: workerBusy.has(session.sessionId) ? "working" : "idle"
+            status: workerOperations.has(session.sessionId) ? "working" : "idle"
           },
           capabilities: {
             receive: true,
@@ -809,9 +847,6 @@ export async function startXacpxOrchestrationIpcServer(
       }
 
       case "agent.send": {
-        const coordinatorSession = nonEmptyString(
-          parameters.coordinatorSession
-        );
         const content =
           nonEmptyString(parameters.message) ??
           nonEmptyString(parameters.content);
@@ -857,15 +892,21 @@ export async function startXacpxOrchestrationIpcServer(
 
         const messageId = `msg-${randomUUID().slice(0, 10)}`;
         const mode = nonEmptyString(parameters.mode) ?? "queue";
-        if (mode === "interrupt" && workerBusy.has(target.sessionId)) {
-          await manager.cancelSession(target.sessionId).catch(() => undefined);
+        const shouldInterrupt =
+          mode === "interrupt" && workerOperations.has(target.sessionId);
+        const finishOperation = beginWorkerOperation(
+          target.sessionId,
+          coordinatorSession
+        );
+        let result: Awaited<ReturnType<XacpxSessionManager["promptSession"]>>;
+        try {
+          if (shouldInterrupt) {
+            await manager.cancelSession(target.sessionId).catch(() => undefined);
+          }
+          result = await manager.promptSession(target.sessionId, content, environment);
+        } finally {
+          finishOperation();
         }
-        workerBusy.add(target.sessionId);
-        const result = await manager
-          .promptSession(target.sessionId, content, environment)
-          .finally(() => {
-            workerBusy.delete(target.sessionId);
-          });
         // Record the latest follow-up output on the matching task if present.
         for (const task of tasks.values()) {
           if (task.workerSession !== target.sessionId) {
@@ -985,10 +1026,9 @@ export async function startXacpxOrchestrationIpcServer(
     async close(): Promise<void> {
       if (isClosed) return;
       isClosed = true;
-      for (const controller of abortControllers.values()) {
-        controller.abort();
+      for (const execution of executions.values()) {
+        execution.controller.abort();
       }
-      abortControllers.clear();
       for (const taskId of waiters.keys()) {
         notifyWaiters(taskId);
       }

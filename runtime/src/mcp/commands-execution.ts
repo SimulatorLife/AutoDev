@@ -11,41 +11,29 @@ A fixed command allowlist is not a sandbox. `pnpm test` runs repository
 code and `pnpm install` runs package lifecycle scripts, so every descendant
 is constrained independently of the command's own text.
 */
-import { execFileSync } from "node:child_process";
+import { execFileSync, fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { isPathWithin, pathsOverlap } from "@simulatorlife/autodev-data/files";
 import {
   findExecutable,
   findPnpmGlobalBinary
 } from "@simulatorlife/autodev-runtime/shared/executables";
-import { execa } from "execa";
 
-import { CommandProcessTree } from "./command-process-tree.ts";
+import type { SupervisedCommandStart } from "./command-supervisor.ts";
 import {
   type CommandDefinition,
   commandExecutableNameSchema,
+  commandResultSchema,
   type CommandResult
 } from "./commands-catalogue.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
-/**
-The most output a single command may return, in either stream.
-*/
-const OUTPUT_LIMIT_BYTES = 256 * 1024;
-/**
-How often the command's live descendant identities are recorded. A new
-process group is valid during execution; cleanup belongs to the command's
-lifetime, not its process group.
-*/
-const PROCESS_OBSERVATION_INTERVAL_MS = 250;
-/**
-After process cleanup, bound the remaining wait for inherited output pipes.
-A child not seen by the observer may still hold those descriptors open.
-*/
-const OUTPUT_SETTLEMENT_GRACE_MS = 1000;
+/** Upper bound for detached supervisor startup and cleanup response. */
+const SUPERVISOR_GRACE_MS = 30_000;
 
 /**
 The stable key one workspace's command scope is named by.
@@ -621,9 +609,10 @@ The observer retains known descendants across reparenting; an independent
 process group does not itself imply an escape. The Seatbelt profile remains
 inherited by every descendant.
 
-`onStarted` receives the command's process id once it exists. The workspace
-lease records it for diagnostics. `onCleanupUncertain` tells the admission
-owner to retain its lease rather than claim the workspace is idle.
+`onStarted` receives the independent supervisor PID before command launch.
+The workspace lease records it for recovery. The optional inherited
+descriptor is the original protected recovery inode. `onCleanupUncertain`
+tells admission to retain the guard rather than claim the workspace is idle.
 */
 export async function runApprovedCommand(
   commandId: string,
@@ -632,9 +621,15 @@ export async function runApprovedCommand(
   scope: ApprovedCommandScope,
   signal: AbortSignal,
   onStarted?: (pid: number) => void,
-  onCleanupUncertain?: () => void
+  onCleanupUncertain?: () => void,
+  recoveryDescriptor?: number
 ): Promise<CommandResult> {
   const started = performance.now();
+  // A recovery-enabled supervisor may never launch without the durable
+  // PID registration callback. Otherwise a prepared-only guard could be
+  // misinterpreted as proof that no mutation ran.
+  if (recoveryDescriptor !== undefined && !onStarted)
+    throw new Error("Command recovery requires supervisor registration.");
   if (signal.aborted) {
     return {
       commandId,
@@ -661,148 +656,133 @@ export async function runApprovedCommand(
       outputTruncated: false
     };
   }
-  const child = execa(prepared.executable, prepared.args, {
-    cwd: prepared.cwd,
-    env: prepared.env,
-    extendEnv: false,
-    shell: false,
-    stdin: "ignore",
-    reject: false,
-    maxBuffer: OUTPUT_LIMIT_BYTES,
-    killDescendants: true
-  });
-  const tree = new CommandProcessTree(child.pid);
-  let termination: "cancelled" | "timed_out" | null = null;
-  let cleanupFailed = false;
-  let recordingFailed = false;
-  let rootExited = false;
-  let observing = false;
-  let cleanup: Promise<void> | undefined;
-  let settlementTimer: ReturnType<typeof setTimeout> | undefined;
-  const unsettled = Promise.withResolvers<undefined>();
-  const killUnsettledRoot = (): void => {
-    if (rootExited || child.pid === undefined) return;
-    try {
-      child.nodeChildProcess.kill("SIGKILL");
-    } catch {
-      // The caller retains its lease if cleanup remains uncertain.
+  if (recoveryDescriptor !== undefined && !onStarted)
+    throw new Error("Recovery descriptor requires supervisor registration.");
+  // The supervisor has a separate session and only private IPC; no agent
+  // credentials, Node preload options, or workspace-controlled entrypoint.
+  // Its command cannot inherit the recovery descriptor or IPC channel.
+  const supervisor = fork(
+    fileURLToPath(new URL("./command-supervisor.ts", import.meta.url)),
+    recoveryDescriptor === undefined ? [] : ["--recovery"],
+    {
+      detached: true,
+      execArgv: [],
+      cwd: path.dirname(fileURLToPath(import.meta.url)),
+      env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
+      stdio: ["ignore", "ignore", "ignore", "ipc", recoveryDescriptor ?? "ignore"]
     }
-  };
-  const terminate = (): Promise<void> => {
-    cleanup ??= tree
-      .terminate()
-      .catch(() => {
-        cleanupFailed = true;
-        // A failed host process inspection must not leave the root running.
-        killUnsettledRoot();
-      })
-      .then(() => {
-        settlementTimer = setTimeout(() => {
-          cleanupFailed = true;
-          // Stop waiting on descriptors whose writers may have escaped
-          // observation. Do not claim successful cleanup or release the lease.
-          unsettled.resolve(undefined);
-          killUnsettledRoot();
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-        }, OUTPUT_SETTLEMENT_GRACE_MS);
-      });
-    return cleanup;
-  };
-  const requestTermination = (reason: "cancelled" | "timed_out"): void => {
-    if (termination !== null || rootExited) return;
-    termination = reason;
-    void terminate();
-  };
-  const observe = (): void => {
-    if (cleanup || observing || child.pid === undefined) return;
-    observing = true;
-    void tree
-      .observe()
-      .catch(() => {
-        cleanupFailed = true;
-        void terminate();
-      })
-      .finally(() => {
-        observing = false;
-      });
-  };
-  // The exit event precedes stream settlement. Reap known descendants
-  // immediately, including those holding the command's output pipes open.
-  child.nodeChildProcess.once("exit", () => {
-    rootExited = true;
-    tree.markRootExited();
-    void terminate();
-  });
-  observe();
-  const deadline = setTimeout(() => {
-    requestTermination("timed_out");
-  }, definition.timeoutMs);
-  const onAbort = (): void => {
-    requestTermination("cancelled");
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) onAbort();
-  const observations = setInterval(observe, PROCESS_OBSERVATION_INTERVAL_MS);
-  observations.unref();
-  let result: Awaited<typeof child> | undefined;
-  try {
-    try {
-      if (onStarted && child.pid !== undefined) onStarted(child.pid);
-    } catch {
-      // Admission bookkeeping is part of execution. Never leave a spawned
-      // command running when the workspace lease could not record it.
-      recordingFailed = true;
-      void terminate();
-    }
-    result = await Promise.race([child, unsettled.promise]);
-  } finally {
-    clearTimeout(deadline);
-    clearInterval(observations);
-    signal.removeEventListener("abort", onAbort);
-    // The exit listener, not promise settlement, proves root exit.
-    await terminate();
-    clearTimeout(settlementTimer);
-    if (child.pid !== undefined && !rootExited) cleanupFailed = true;
-    if (cleanupFailed) onCleanupUncertain?.();
-  }
-  if (!result) {
-    return {
-      commandId,
-      status: "infrastructure_error",
-      exitCode: child.nodeChildProcess.exitCode,
+  );
+  return new Promise<CommandResult>((resolve) => {
+    let finished = false;
+    let startedCommand = false;
+    let recordingFailed = false;
+    let reply: { result: CommandResult; cleanupVerified: boolean } | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const failure = (stderr: string): CommandResult => ({
+      commandId, status: "infrastructure_error", exitCode: null,
       durationMs: Math.round(performance.now() - started),
-      stdout: "",
-      stderr: "Command output did not settle after process cleanup; workspace lease retained.",
-      outputTruncated: true
+      stdout: "", stderr, outputTruncated: false
+    });
+    const finish = (result: CommandResult, verified: boolean): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      if (!verified) onCleanupUncertain?.();
+      resolve(result);
     };
-  }
-  const status: CommandResult["status"] = cleanupFailed || recordingFailed
-    ? "infrastructure_error"
-    : result.isMaxBuffer
-      ? "output_limit"
-      : termination === "timed_out"
-        ? "timed_out"
-        : termination === "cancelled"
-          ? "cancelled"
-          : result.exitCode === 0 && !result.failed
-            ? "succeeded"
-            : result.exitCode === undefined
-              ? "infrastructure_error"
-              : "failed";
-  return {
-    commandId,
-    status,
-    exitCode: result.exitCode ?? null,
-    durationMs: Math.round(performance.now() - started),
-    stdout: (result.stdout ?? "").slice(0, OUTPUT_LIMIT_BYTES),
-    stderr: (
-      cleanupFailed
-        ? "Command descendant cleanup could not be verified."
-        : recordingFailed
-          ? "Command process could not be recorded in the workspace lease."
-          : (result.stderr ?? "")
-    ).slice(0, OUTPUT_LIMIT_BYTES),
-    outputTruncated: result.isMaxBuffer
-  };
+    const disconnect = (): void => {
+      if (supervisor.connected) {
+        try { supervisor.disconnect(); } catch { /* exit handler settles */ }
+      }
+    };
+    const arm = (milliseconds: number): void => {
+      if (finished) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        disconnect();
+        // Never kill a supervisor that may still be settling descendants.
+        supervisor.unref();
+        finish(failure("Independent command supervision did not settle."), !startedCommand);
+      }, milliseconds);
+    };
+    const cancel = (): void => {
+      // A live broker needs the supervisor's actual cancellation result.
+      // Disconnect only if delivery fails (or no command was submitted).
+      if (startedCommand && supervisor.connected) {
+        try {
+          supervisor.send({ type: "cancel" }, (error) => {
+            if (error) disconnect();
+          });
+        } catch {
+          disconnect();
+        }
+      } else {
+        disconnect();
+      }
+      arm(SUPERVISOR_GRACE_MS);
+    };
+    supervisor.on("error", () => {
+      disconnect();
+      if (!startedCommand) finish(failure("Independent command supervisor failed to start."), true);
+      else arm(SUPERVISOR_GRACE_MS);
+    });
+    supervisor.on("message", (message: unknown) => {
+      if (typeof message !== "object" || message === null || !("type" in message) ||
+          message.type !== "result" || !("result" in message) ||
+          !("cleanupVerified" in message) || typeof message.cleanupVerified !== "boolean" ||
+          reply) return;
+      const parsed = commandResultSchema.safeParse(message.result);
+      if (parsed.success && parsed.data.commandId === commandId)
+        reply = { result: parsed.data, cleanupVerified: message.cleanupVerified };
+    });
+    supervisor.once("close", (code) => {
+      if (code === 0 && reply) {
+        finish(reply.result, reply.cleanupVerified);
+      } else if (!startedCommand) {
+        finish(
+          recordingFailed
+            ? failure("Command supervisor could not be recorded in the workspace lease.")
+            : signal.aborted
+              ? { ...failure(""), status: "cancelled" }
+              : failure("Independent command supervisor failed before launch."),
+          true
+        );
+      } else {
+        finish(failure("Independent command supervisor exited without verified settlement."), false);
+      }
+    });
+    signal.addEventListener("abort", cancel, { once: true });
+    arm(definition.timeoutMs + SUPERVISOR_GRACE_MS);
+    try {
+      if (supervisor.pid === undefined) return;
+      // No start message can be sent until the recovery record is durable.
+      onStarted?.(supervisor.pid);
+    } catch {
+      recordingFailed = true;
+      disconnect();
+      arm(SUPERVISOR_GRACE_MS);
+      return;
+    }
+    if (signal.aborted) {
+      cancel();
+      return;
+    }
+    const message: SupervisedCommandStart = {
+      type: "start", commandId, prepared, timeoutMs: definition.timeoutMs,
+      recovery: recoveryDescriptor !== undefined
+    };
+    startedCommand = true;
+    try {
+      supervisor.send(message, (error) => {
+        if (error) {
+          disconnect();
+          arm(SUPERVISOR_GRACE_MS);
+        }
+      });
+    } catch {
+      disconnect();
+      arm(SUPERVISOR_GRACE_MS);
+    }
+  });
 }

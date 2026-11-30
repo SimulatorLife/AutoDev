@@ -101,6 +101,14 @@ async function handleSessionsCollection(
   }
   try {
     const body = await readJsonObject(request);
+    if (Object.hasOwn(body, "sessionId")) {
+      writeJson(response, 400, {
+        error: "Use the x-autodev-session-id header for a caller-assigned ACP session ID."
+      });
+      return;
+    }
+    const rawSessionId = request.headers["x-autodev-session-id"];
+    const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
     const role = optionalTrimmedField(body, "role") ?? "";
     const cwd = optionalTrimmedField(body, "cwd") ?? "";
     const promptOrTask =
@@ -118,7 +126,7 @@ async function handleSessionsCollection(
     const repository = optionalTrimmedField(body, "repository");
     const parentSessionId = optionalTrimmedField(body, "parentSessionId");
     const planRequest: PlanSessionRequest = {
-      sessionId: optionalTrimmedField(body, "sessionId") ?? randomUUID(),
+      sessionId: sessionId || randomUUID(),
       role,
       cwd,
       systemPrompt:

@@ -211,15 +211,17 @@ that changes group and is fully orphaned between observations.
 */
 export class CommandProcessTree {
   private readonly rootPid: number | undefined;
+  private readonly host: CommandProcessTreeHost;
   private readonly ledger = new CommandProcessLedger();
   private rootExited = false;
   private pending: Promise<CommandProcessNode[]> | undefined;
 
   constructor(
     rootPid: number | undefined,
-    private readonly host: CommandProcessTreeHost = defaultProcessTreeHost
+    host: CommandProcessTreeHost = defaultProcessTreeHost
   ) {
     this.rootPid = rootPid;
+    this.host = host;
   }
 
   markRootExited(): void {

@@ -5,22 +5,52 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import {
+  ensureIngressControlSecret,
+  ingressControlTokenFile,
+  ingressSocketDirectory
+} from "@simulatorlife/autodev-runtime/platform/install-state";
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
+const releaseId = "src-0123456789abcdef";
+const launcher = join(repositoryRoot, "scripts/run-autodev-model-router.sh");
 
-test("OpenLIT ingress launcher supplies protected OTLP and control-only listener settings", () => {
+function writeRelease(codexHome: string, id: string): void {
+  const router = join(codexHome, `.${id}`, "router");
+  mkdirSync(router, { recursive: true });
+  writeFileSync(join(router, "server.ts"), "// worker\n");
+  writeFileSync(join(router, "ingress-main.ts"), "// ingress\n");
+}
+
+async function installRelease(codexHome: string): Promise<void> {
+  writeRelease(codexHome, releaseId);
+  symlinkSync(`.${releaseId}`, join(codexHome, "src"));
+  await ensureIngressControlSecret(codexHome);
+}
+
+function removeLauncherFixture(directory: string): void {
+  rmSync(ingressSocketDirectory(join(directory, "codex-home")), {
+    recursive: true,
+    force: true
+  });
+  rmSync(directory, { recursive: true, force: true });
+}
+
+test("OpenLIT ingress launcher supplies protected OTLP and control-only listener settings", async () => {
   const directory = mkdtempSync(join(tmpdir(), "autodev-openlit-launcher-"));
   try {
     const codexHome = join(directory, "codex-home");
     const fakeNode = join(directory, "node");
-    mkdirSync(codexHome, { recursive: true });
+    await installRelease(codexHome);
     const otlpToken = "a".repeat(64);
     const controlToken = "b".repeat(64);
     writeFileSync(
@@ -45,7 +75,7 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
     chmodSync(fakeNode, 0o700);
     const result = spawnSync(
       "bash",
-      [join(repositoryRoot, "scripts/run-autodev-model-router.sh")],
+      [launcher],
       {
         encoding: "utf8",
         env: {
@@ -70,16 +100,16 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
       "playtester"
     ]);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeLauncherFixture(directory);
   }
 });
 
-test("model router launcher preserves explicit MINIMAX_API_KEY over .env and falls back to macOS Keychain", () => {
+test("model router launcher preserves explicit MINIMAX_API_KEY over .env and falls back to macOS Keychain", async () => {
   const directory = mkdtempSync(join(tmpdir(), "autodev-router-minimax-"));
   try {
     const codexHome = join(directory, "codex-home");
     const fakeNode = join(directory, "node");
-    mkdirSync(codexHome, { recursive: true });
+    await installRelease(codexHome);
     writeFileSync(
       join(codexHome, "openlit-secrets.env"),
       `OPENLIT_OTLP_API_KEY=${"a".repeat(64)}\n`,
@@ -110,7 +140,7 @@ test("model router launcher preserves explicit MINIMAX_API_KEY over .env and fal
       if (!("MINIMAX_API_KEY" in extraEnvironment)) delete environment.MINIMAX_API_KEY;
       return spawnSync(
         "bash",
-        [join(repositoryRoot, "scripts/run-autodev-model-router.sh")],
+        [launcher],
         { encoding: "utf8", env: environment }
       );
     };
@@ -161,19 +191,23 @@ test("model router launcher preserves explicit MINIMAX_API_KEY over .env and fal
       assert.equal(keychainOverridden.stdout, "minimax-explicit-over-keychain");
     }
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeLauncherFixture(directory);
   }
 });
 
-test("model router launcher provisions ingress secret directory and boots ingress-main inside .src-* releases", () => {
+test("the managed launcher pins ingress and initial worker to one published release", async () => {
   const directory = mkdtempSync(join(tmpdir(), "autodev-ingress-launcher-"));
   try {
     const codexHome = join(directory, "codex-home");
-    const releaseDir = join(codexHome, ".src-abc12345");
-    mkdirSync(join(releaseDir, "router"), { recursive: true });
-    writeFileSync(join(releaseDir, "router", "server.ts"), "// worker\n");
-    writeFileSync(join(releaseDir, "router", "ingress-main.ts"), "// ingress\n");
-    execFileSync("ln", ["-s", ".src-abc12345", join(codexHome, "src")]);
+    await installRelease(codexHome);
+    const successorId = "src-abcdef0123456789";
+    writeRelease(codexHome, successorId);
+    // Repoint the publication while the launcher is starting.
+    writeFileSync(
+      join(codexHome, ".env"),
+      `ln -sfn '.${successorId}' "$CODEX_HOME/src"\n`,
+      { mode: 0o600 }
+    );
 
     writeFileSync(
       join(codexHome, "openlit-secrets.env"),
@@ -188,8 +222,7 @@ test("model router launcher provisions ingress secret directory and boots ingres
       fakeNode,
       [
         "#!/usr/bin/env bash",
-        // Plain string: `${#...}` is Bash's length expansion, not a template slot.
-        'printf "%s\\n" "$1" "$AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET" "$AUTODEV_ROUTER_RELEASES_DIRECTORY" "$AUTODEV_ROUTER_INITIAL_GENERATION_ID" "$AUTODEV_ROUTER_INITIAL_WORKER_ENTRY" "${#AUTODEV_ROUTER_INGRESS_CONTROL_TOKEN}"',
+        'printf "%s\\n" "$1" "$AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET" "$AUTODEV_ROUTER_RELEASES_DIRECTORY" "$AUTODEV_ROUTER_INITIAL_GENERATION_ID" "$AUTODEV_ROUTER_INITIAL_WORKER_ENTRY" "${AUTODEV_ROUTER_INGRESS_CONTROL_TOKEN-unset}"',
         ""
       ].join("\n"),
       { mode: 0o700 }
@@ -197,7 +230,7 @@ test("model router launcher provisions ingress secret directory and boots ingres
     chmodSync(fakeNode, 0o700);
     const result = spawnSync(
       "bash",
-      [join(repositoryRoot, "scripts/run-autodev-model-router.sh")],
+      [launcher],
       {
         encoding: "utf8",
         env: {
@@ -212,13 +245,59 @@ test("model router launcher provisions ingress secret directory and boots ingres
     );
     assert.equal(result.status, 0, result.stderr);
     const lines = result.stdout.trim().split("\n");
-    assert.ok(lines[0]?.endsWith("/src/router/ingress-main.ts"));
+    assert.ok(lines[0]?.endsWith(`/.${releaseId}/router/ingress-main.ts`));
     assert.ok(lines[1]?.endsWith("/control.sock"));
     assert.match(lines[2] ?? "", /codex-home$/u);
-    assert.equal(lines[3], "src-abc12345");
-    assert.ok(lines[4]?.endsWith("/.src-abc12345/router/server.ts"));
-    assert.ok(Number(lines[5]) >= 64);
+    assert.equal(lines[3], releaseId);
+    assert.ok(lines[4]?.endsWith(`/.${releaseId}/router/server.ts`));
+    assert.equal(lines[5], "unset");
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeLauncherFixture(directory);
+  }
+});
+
+test("the launcher requires the control secret provisioned by the installer", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "autodev-ingress-launcher-"));
+  try {
+    const codexHome = join(directory, "codex-home");
+    await installRelease(codexHome);
+    const tokenFile = ingressControlTokenFile(codexHome);
+    unlinkSync(tokenFile);
+    const result = spawnSync("bash", [launcher], {
+      encoding: "utf8",
+      env: { HOME: directory, CODEX_HOME: codexHome, PATH: process.env.PATH }
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /installer-provisioned Router control secret/u);
+    assert.throws(() => unlinkSync(tokenFile), { code: "ENOENT" });
+  } finally {
+    removeLauncherFixture(directory);
+  }
+});
+
+test("the managed Router requires a complete published release inside CODEX_HOME", () => {
+  const directory = mkdtempSync(join(tmpdir(), "autodev-ingress-launcher-"));
+  try {
+    const codexHome = join(directory, "codex-home");
+    mkdirSync(codexHome);
+    const runLauncher = () =>
+      spawnSync("bash", [launcher], {
+        encoding: "utf8",
+        env: {
+          HOME: directory,
+          CODEX_HOME: codexHome,
+          PATH: process.env.PATH
+        }
+      });
+    assert.match(runLauncher().stderr, /no complete published Runtime release/u);
+
+    writeRelease(directory, releaseId);
+    symlinkSync(join(directory, `.${releaseId}`), join(codexHome, "src"));
+    const result = runLauncher();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no complete published Runtime release/u);
+    assert.equal(result.stdout, "");
+  } finally {
+    removeLauncherFixture(directory);
   }
 });

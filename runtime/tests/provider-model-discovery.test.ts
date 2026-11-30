@@ -440,7 +440,7 @@ test("discovery snapshots distinguish observed-empty, unavailable, and unsupport
     discover: async () => [{ id: "MiniMax-M3", displayName: null }]
   };
   const service = new ProviderModelDiscoveryService({
-    providerIds: () => ["antigravity-gemini", "claude", "minimax", "copilot"],
+    providerIds: () => ["antigravity-gemini", "claude", "minimax", "codex"],
     adapters: {
       "antigravity-gemini": observedAdapter,
       claude: emptyAdapter,
@@ -500,7 +500,7 @@ test("discovery snapshots distinguish observed-empty, unavailable, and unsupport
     }
   ]);
   assert.equal(
-    afterRefresh.providers.find((entry) => entry.provider === "copilot")
+    afterRefresh.providers.find((entry) => entry.provider === "codex")
       ?.discovery.status,
     "unavailable"
   );
@@ -779,7 +779,7 @@ test("an invalid persisted model snapshot is discarded and remains unavailable",
   );
 });
 
-test("Copilot drops a persisted placeholder when no provider-owned listing is configured", () => {
+test("Copilot declares documented models without probing or persisting a listing", async () => {
   const previousPersistence = providerModelDiscoveryPersistenceSnapshot();
   const previousDiscovered = ROUTING_POLICY.discoveredModels()
     .filter((model) => model.provider === "copilot")
@@ -805,18 +805,42 @@ test("Copilot drops a persisted placeholder when no provider-owned listing is co
     true
   );
   const service = new ProviderModelDiscoveryService({
-    providerIds: () => ["copilot"]
+    providerIds: () => ["copilot"],
+    adapters: {
+      copilot: {
+        source: "unexpected listing",
+        discover: async () => assert.fail("Copilot declaration must not probe")
+      }
+    }
   });
 
   try {
     const discovery = service.snapshot().providers[0]?.discovery;
-    assert.deepEqual(discovery, {
-      status: "unavailable",
-      source: null,
-      lastAttemptAt: null,
-      reason:
-        "No machine-readable model discovery adapter is configured for this provider."
-    });
+    assert.ok(discovery?.status === "declared");
+    assert.match(
+      discovery.source,
+      /^https:\/\/docs\.github\.com\/.*#supported-models$/u
+    );
+    assert.deepEqual(
+      new Set(Object.keys(discovery)),
+      new Set(["models", "source", "status"])
+    );
+    assert.ok(
+      discovery.models.some(
+        ({ id, routeability }) =>
+          id === "gpt-5.3-codex" && routeability.status === "supported"
+      )
+    );
+    assert.equal(
+      ROUTING_POLICY.isModelAvailableForProvider("copilot", "gpt-5.3-codex"),
+      true
+    );
+    assert.equal(
+      ROUTING_POLICY.isModelAvailableForProvider("copilot", "gpt-not-declared"),
+      false
+    );
+    await service.refresh();
+    assert.deepEqual(await service.refreshProvider("copilot"), discovery);
     assert.equal(
       (
         providerModelDiscoveryPersistenceSnapshot() as {

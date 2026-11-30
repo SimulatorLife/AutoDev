@@ -12,6 +12,7 @@ import {
   resolveRuntimeSourceRoot
 } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import {
   CHATGPT_TUNNEL_API_KEY_ENV,
   type ChatgptTunnelMode
@@ -86,6 +87,10 @@ function parseFlags(arguments_: readonly string[]): InstallFlags {
   }
   if (flags.materializeOnly && flags.chatgptTunnel !== "reconcile")
     throw new ConfigError("ChatGPT tunnel setup requires a normal install");
+  if (flags.rotateIngressSecret && flags.chatgptTunnel === "disable")
+    throw new ConfigError(
+      "Router ingress secret rotation cannot be combined with ChatGPT tunnel disable"
+    );
   return flags;
 }
 
@@ -107,16 +112,17 @@ function runNodeModule(
 /**
 Typed normal-install coordinator; `autodev install --check` is owned by the typed install-check boundary.
 */
-export function runInstallCommand(
+export async function runInstallCommand(
   arguments_: readonly string[] = [],
   overrides: InstallCommandOptions = {}
-): number {
+): Promise<number> {
   const flags = parseFlags(arguments_);
   const repositoryRoot = path.resolve(
     overrides.repositoryRoot ??
       process.env.AUTODEV_REPO_ROOT ??
       resolveRuntimeSourceRoot(import.meta.dirname)
   );
+  requireSupportedNodeRuntime(repositoryRoot);
   const home = overrides.home ?? (process.env.HOME?.trim() || homedir());
   const codexHome =
     overrides.codexHome ??
@@ -126,6 +132,11 @@ export function runInstallCommand(
     CODEX_HOME: codexHome,
     HOME: home
   };
+  if (flags.chatgptTunnel !== "disable") {
+    await ensureIngressControlSecret(codexHome, {
+      rotate: flags.rotateIngressSecret
+    });
+  }
   // Credentials belong only to the components that consume or provision them,
   // never ordinary package managers, materializers, or unrelated restarts.
   const isolatedSecrets = Object.fromEntries(
@@ -151,13 +162,8 @@ export function runInstallCommand(
       );
       return 0;
     }
-    const codexEnvironmentFile =
-      process.env.CODEX_ENV_FILE?.trim() || path.join(codexHome, ".env");
     projection = createCodexMcpSource(repositoryRoot);
     ensureBridgeRouterAuth(path.join(codexHome, ".env"));
-    ensureIngressControlSecret(codexHome, {
-      rotate: flags.rotateIngressSecret
-    });
     if (!flags.materializeOnly) {
       const missingSecrets = checkRequiredKeychainSecrets(
         REQUIRED_INSTALL_KEYCHAIN_SECRETS,

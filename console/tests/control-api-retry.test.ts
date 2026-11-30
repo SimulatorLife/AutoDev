@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import {
   fetchControlApi,
@@ -74,25 +75,31 @@ test("the default is two retries, three attempts in total", async () => {
   assert.equal(times.length, 3);
 });
 
-test("retry delay grows linearly with the retry number", async () => {
-  const failures = Array.from({ length: 3 }, () =>
-    transportError("ECONNRESET")
+test("retry delay grows linearly with the retry number", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const retryDelays = [40, 80, 120];
+  const { fetchImpl, times } = scripted(
+    retryDelays.map(() => transportError("ECONNRESET"))
   );
-  const { fetchImpl, times } = scripted(failures);
-  await fetchControlApi<unknown>("/control/agents", CONFIG, {
+  const result = fetchControlApi<unknown>("/control/agents", CONFIG, {
     fetchImpl,
-    maxRetries: 3,
+    maxRetries: retryDelays.length,
     retryDelayMs: 40
   });
-  assert.equal(times.length, 4);
-  const [first, second, third] = [
-    times[1]! - times[0]!,
-    times[2]! - times[1]!,
-    times[3]! - times[2]!
-  ];
-  assert.ok(first >= 35 && first < 75, "first delay ~40ms: " + first);
-  assert.ok(second >= 75 && second < 115, "second delay ~80ms: " + second);
-  assert.ok(third >= 115 && third < 160, "third delay ~120ms: " + third);
+  await setImmediate();
+  assert.deepEqual(times, [0]);
+
+  for (const [index, delay] of retryDelays.entries()) {
+    t.mock.timers.tick(delay - 1);
+    await setImmediate();
+    assert.equal(times.length, index + 1);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    assert.equal(times.length, index + 2);
+  }
+
+  assert.deepEqual(times, [0, 40, 120, 240]);
+  assert.equal((await result).kind, "ok");
 });
 
 test("a failure that is not a retryable transport code is not retried", async () => {

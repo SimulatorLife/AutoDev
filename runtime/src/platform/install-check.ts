@@ -30,6 +30,11 @@ import {
 import { keychainAvailable } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
+import {
+  runtimeSourceGenerationName,
+  type RuntimeSourceTree
+} from "../shared/runtime-source-release.ts";
 import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
 import {
   antigravitySkillsStatus,
@@ -98,9 +103,7 @@ import {
 import { stalePaths } from "./runtime-reconciliation.ts";
 import {
   currentRuntimeSourceGeneration,
-  RUNTIME_SOURCE_LINK,
-  runtimeSourceGenerationName,
-  type RuntimeSourceTree
+  RUNTIME_SOURCE_LINK
 } from "./runtime-source-generation.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
 
@@ -463,7 +466,7 @@ function checkRouterGenerations(
     currentGeneration = null;
   }
 
-  let active = currentGeneration;
+  let active: string | null = null;
   let retiring = "none";
   let rollback = "none";
   const stateFile = ingressGenerationsStateFile(paths.codexHome);
@@ -471,14 +474,14 @@ function checkRouterGenerations(
     try {
       const state = JSON.parse(readFileSync(stateFile, "utf8")) as {
         activeGenerationId?: unknown;
-        rollbackGenerationId?: unknown;
+        rollback?: { id?: unknown } | null;
         retiringGenerationIds?: unknown;
       };
       if (typeof state.activeGenerationId === "string") {
         active = state.activeGenerationId;
       }
-      if (typeof state.rollbackGenerationId === "string") {
-        rollback = state.rollbackGenerationId;
+      if (typeof state.rollback?.id === "string") {
+        rollback = state.rollback.id;
       }
       if (
         Array.isArray(state.retiringGenerationIds) &&
@@ -495,7 +498,7 @@ function checkRouterGenerations(
     .filter((name) => name.startsWith(".src-") && !name.includes(".tmp-"))
     .sort();
   writeErrorLine(
-    `info router generations: active=${active ?? "none"} retiring=${retiring} rollback=${rollback} retained=[${retained.join(",")}]`
+    `info router generations: published=${currentGeneration ?? "none"} active=${active ?? "none"} retiring=${retiring} rollback=${rollback} retained=[${retained.join(",")}]`
   );
 }
 
@@ -1182,6 +1185,7 @@ function checkLaunchAgents(
 export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
   trackedFilesCache.clear();
   const paths = resolveRunInstallPaths(overrides);
+  requireSupportedNodeRuntime(paths.repositoryRoot);
   const failures = { value: 0 };
   const projection = createCodexMcpSource(paths.repositoryRoot);
   const permissionsProjection = createCodexPermissionsSource(

@@ -113,12 +113,14 @@ lets a later server tell an abandoned lease from a live one instead of
 refusing every command in that workspace forever.
 */
 export interface CommandWorkspaceLease {
+  /** Protected inherited recovery inode; never passed to workspace code. */
+  readonly supervisorDescriptor?: number;
   /**
-  Record the command the lease was taken for.
+  Record the independent supervisor before the command can start.
 
-  A command's process id exists only once it has started, so the lease
-  carries it after the fact. A missing PID is not proof of settlement;
-  only verified cleanup (or a command that never started) permits release.
+  The supervisor is created before the command is launched. A missing PID
+  is not proof of settlement; only verified cleanup (or a command that
+  never started) permits release.
   */
   noteCommand(pid: number): void;
   /**
@@ -377,7 +379,8 @@ export function createCommandsMcpServer(
                           grant.scope,
                           signal,
                           (pid) => lease.noteCommand(pid),
-                          cleanupUncertain
+                          cleanupUncertain,
+                          lease.supervisorDescriptor
                         ),
                       extra._meta,
                       admittedContext

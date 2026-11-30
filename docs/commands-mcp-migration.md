@@ -1165,6 +1165,53 @@ the previous successful lease suites are historical evidence, not proof
 of this revision. Snapshot observation still has the residual described
 under Descendant termination.
 
+### Independent command supervision (2026-11-29; source implemented)
+
+The gateway remains the single admission, scheduling, and subscriber owner.
+Actual execution, output capture, timeouts, and descendant cleanup now live
+in a private per-execution Node supervisor in a separate process session,
+started from the serving physical Runtime generation. The supervisor
+receives a minimal environment, a private IPC channel, and (for mutations)
+the original protected recovery inode. The broker prepares the exact
+approved Seatbelt invocation and durably registers the supervisor before
+sending start. Registration rechecks the state-directory and guard
+identity. The supervisor does not resolve commands, open or unlink guards
+by path, or expose another agent-facing protocol.
+
+The prepared marker proves that a dead broker without a registered
+supervisor never sent start. Loss of IPC before accepting start records
+explicit non-start evidence, including disconnect before initialization.
+Loss of IPC during execution triggers bounded cancellation and descendant
+cleanup, including tracked detached descendants. The supervisor appends
+and syncs verified settlement on the inherited descriptor; both writers
+use exclusive creation and append-only synchronized transitions. Independent
+proof remains valid after a broker reply timeout. The confined command's
+stdio explicitly excludes both private descriptors. Automatic reclaim
+requires valid proof and that the relevant recorded processes are gone.
+Legacy, unreadable, and unverified records remain fail-closed. Normal
+cancellation uses IPC so a live broker receives the actual outcome; a
+missing response is not success. The operator listing distinguishes the
+supervisor PID from a prior-format command PID.
+
+The installation materializer includes both the supervisor and shared
+record writer. Regression fixtures cover a real broker SIGKILL with
+ordinary and detached Seatbelt-confined descendants, verified automatic
+reclaim, descriptor isolation, refusal to start after failed registration,
+prepared-but-abandoned guards, pre-launch IPC disconnect, late settlement
+in both record orders, legacy/ambiguous denial and replacement protection.
+Existing unrecorded guards predate this protocol and cannot be certified
+retroactively. Live typecheck remains blocked by one such guard; source
+diagnostics are not executed acceptance.
+
+This is independent supervision, not a kernel-enforced lossless descendant
+container. A forced kill of the supervisor itself, incomplete acquisition
+record, unobservable fully escaped descendants or invalid record may still
+require operator reconciliation. Do not kill the supervisor merely because
+the broker is gone: it owns cleanup. Never signal reused PIDs or remove a
+guard by age alone. File fsync does not establish power-loss durability of
+directory entries. Actual macOS crash, confinement, launchd generation
+transition, and full-suite acceptance remain required before deployment.
+
 ### Lease recovery diagnostics and serialization
 
 **2026-11-27 follow-up (source implemented; installed acceptance pending).**

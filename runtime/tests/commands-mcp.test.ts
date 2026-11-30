@@ -1275,7 +1275,7 @@ test("a command's environment carries no operator credentials and no host paths"
   }
 });
 
-test("the commit identity the Runtime supplies reaches the command", () => {
+test("only a Git workspace mutation receives the Runtime commit identity", () => {
   const root = mkdtempSync(path.join(tmpdir(), "autodev-command-identity-"));
   try {
     const scope = scopeFixture(root);
@@ -1285,12 +1285,32 @@ test("the commit identity the Runtime supplies reaches the command", () => {
       GIT_COMMITTER_NAME: "AutoDev Agent (worker)",
       GIT_COMMITTER_EMAIL: "autodev-worker-other@agents.autodev.local"
     };
-    const prepared = prepareCommand(
-      { ...scope, commitIdentityEnv: identity },
-      fixture
-    );
+    const git = resolveTrustedExecutables(["git"]);
+    const commitScope = {
+      ...scope,
+      commitIdentityEnv: identity,
+      executables: { ...scope.executables, ...git.executables },
+      toolchainRoots: [
+        ...new Set([...scope.toolchainRoots, ...git.toolchainRoots])
+      ]
+    };
+    const mutation = prepareCommand(commitScope, {
+      ...fixture,
+      executable: "git",
+      args: ["commit", "-m", "Fixture commit"],
+      executionClass: "workspace_mutation"
+    });
+    const inspection = prepareCommand(commitScope, {
+      ...fixture,
+      executable: "git",
+      args: ["status", "--short"],
+      concurrency: "read_only"
+    });
+    const validation = prepareCommand(commitScope, fixture);
     for (const [name, value] of Object.entries(identity)) {
-      assert.equal(prepared.env[name], value);
+      assert.equal(mutation.env[name], value);
+      assert.equal(inspection.env[name], undefined);
+      assert.equal(validation.env[name], undefined);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

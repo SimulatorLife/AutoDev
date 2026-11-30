@@ -6,7 +6,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 export interface InstallCommandBackend {
-  install(arguments_?: readonly string[]): number;
+  install(arguments_?: readonly string[]): number | Promise<number>;
 }
 
 const defaultInstaller: InstallCommandBackend = {
@@ -19,13 +19,13 @@ const defaultInstaller: InstallCommandBackend = {
 export function dispatchInstallCommand(
   backend: InstallCommandBackend = defaultInstaller,
   arguments_: readonly string[] = []
-): number {
+): number | Promise<number> {
   return backend.install(arguments_);
 }
 
 if (isEntryPoint(import.meta.url)) {
   try {
-    process.exitCode = dispatchInstallCommand(undefined, process.argv.slice(2));
+    process.exitCode = await dispatchInstallCommand(undefined, process.argv.slice(2));
   } catch (error) {
     writeErrorLine(
       `autodev install: ${error instanceof Error ? error.message : String(error)}`

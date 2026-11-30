@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   unlinkSync,
   writeFileSync
@@ -39,6 +41,8 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import {
   updateAntigravityPermissions,
   updateAntigravitySkills
@@ -91,10 +95,7 @@ import {
 } from "./runtime-mirror-package.ts";
 import { runtimeManifestGaps } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
-import {
-  materializeRuntimeSourceGeneration,
-  type RuntimeSourceTree
-} from "./runtime-source-generation.ts";
+import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
@@ -181,6 +182,12 @@ export const RUNTIME_MODULES = [
   "runtime/src/shared/shell-tokenize.ts",
   "runtime/src/shared/skill-reads.ts",
   "runtime/src/shared/service-lifecycle.ts",
+  "runtime/src/shared/runtime-source-release.ts",
+  "runtime/src/shared/runtime-directory-lease.ts",
+  "runtime/src/shared/router-ingress-client.ts",
+  "runtime/src/shared/router-ingress-secret.ts",
+  "runtime/src/shared/unix-socket-ownership.ts",
+  "runtime/src/shared/xacpx-coordinator-session.ts",
   "runtime/vendor/jev-playtest-lab/src/core.js",
   "runtime/src/control-api/request-handler.ts",
   "runtime/src/control-api/github.ts",
@@ -191,8 +198,8 @@ export const RUNTIME_MODULES = [
   "runtime/src/router/http.ts",
   "runtime/src/router/server.ts",
   "runtime/src/router/ingress.ts",
+  "runtime/src/router/session-affinity-history.ts",
   "runtime/src/router/ingress-control.ts",
-  "runtime/src/router/ingress-client.ts",
   "runtime/src/router/ingress-main.ts",
   "runtime/src/router/shared-state-ipc.ts",
   "runtime/src/router/xacpx-ipc-proxy.ts",
@@ -234,6 +241,8 @@ export const RUNTIME_MODULES = [
   "runtime/src/providers/opencli-role.ts",
   "runtime/src/mcp/commands-catalogue.ts",
   "runtime/src/mcp/command-process-tree.ts",
+  "runtime/src/mcp/command-recovery-record.ts",
+  "runtime/src/mcp/command-supervisor.ts",
   "runtime/src/mcp/command-input-revision.ts",
   "runtime/src/mcp/command-scheduler.ts",
   "runtime/src/mcp/command-task-store.ts",
@@ -273,6 +282,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/platform/macos/launchd.ts",
   "runtime/src/platform/index.ts",
   "runtime/src/platform/host-arch.ts",
+  "runtime/src/config/node-runtime.ts",
   "runtime/src/platform/macos/launchagent.ts",
   "runtime/src/platform/router-ensure.ts",
   "runtime/src/platform/opencli-ensure.ts",
@@ -1274,20 +1284,35 @@ function materializeRuntimeTree(
   ];
   for (const filePath of files)
     materializeRuntimeFile(source(filePath), target(filePath), 0o644);
-  const { nodeModules } = materializeRuntimeDependencyClosure(
-    repositoryRoot,
-    codexHome,
-    undefined,
-    seedClosureFromHome
+  // Another installer must not collect the closure before this publication
+  // creates its source generation and links the two together.
+  const installLease = tryAcquireRuntimeDirectoryLease(
+    realpathSync(codexHome),
+    "exclusive"
   );
-  materializeRuntimeSourceGeneration(
-    codexHome,
-    runtimeSourceTree(repositoryRoot, codexHome, nodeModules)
-  );
-  collectRuntimeDependencyClosures(
-    codexHome,
-    referencedRuntimeDependencyClosures(codexHome)
-  );
+  if (installLease === null) {
+    throw new Error(
+      "Another installer is publishing the Runtime tree at " + codexHome
+    );
+  }
+  try {
+    const { nodeModules } = materializeRuntimeDependencyClosure(
+      repositoryRoot,
+      codexHome,
+      undefined,
+      seedClosureFromHome
+    );
+    materializeRuntimeSourceGeneration(
+      codexHome,
+      runtimeSourceTree(repositoryRoot, codexHome, nodeModules)
+    );
+    collectRuntimeDependencyClosures(
+      codexHome,
+      referencedRuntimeDependencyClosures(codexHome)
+    );
+  } finally {
+    closeSync(installLease);
+  }
 }
 
 /**

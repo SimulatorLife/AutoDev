@@ -18,7 +18,7 @@ import {
 import {
   generationIdForRelease,
   uniqueGenerationId
-} from "@simulatorlife/autodev-runtime/router/ingress-client";
+} from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 const TOKEN = "t".repeat(48);
 
@@ -112,6 +112,7 @@ test("router rollback reactivates the retained release through the authenticated
     {
       ready: true,
       activeGenerationId: "src-new",
+      activeReleaseName: ".src-new",
       rollbackGenerationId: "src-old",
       generations: [
         { id: "src-old", state: "retired", inFlight: 0 },
@@ -148,6 +149,7 @@ test("router rollback refuses when the ingress retains no prior generation", asy
     {
       ready: true,
       activeGenerationId: "src-new",
+      activeReleaseName: ".src-new",
       rollbackGenerationId: null,
       generations: [{ id: "src-new", state: "active", inFlight: 0 }]
     },
@@ -184,6 +186,7 @@ test("generation ids stay within the ingress grammar and unique among live gener
   const status = {
     ready: true,
     activeGenerationId: "src-a",
+    activeReleaseName: ".src-a",
     rollbackGenerationId: null,
     generations: [
       { id: "src-a", state: "active" as const, inFlight: 0 },

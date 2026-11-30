@@ -1,16 +1,29 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import path from "node:path";
+import { mkdirSync } from "node:fs";
 import {
   connect as connectUnixSocket,
   createServer,
-  type Server,
   type Socket
 } from "node:net";
+import { homedir } from "node:os";
+import path from "node:path";
+
+import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import { orchestrationCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
+import {
+  type GenerationRequestAdmission,
+  SESSION_AFFINITY_UNAVAILABLE,
+  type SessionAffinityFailure,
+  SESSION_GENERATION_LOST
+} from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
 const UNIX_SOCKET_MAX_BYTES = 96;
+
+type AdmitXacpxRequest = (
+  coordinatorSession: string | null,
+  isClosingSession: boolean
+) => GenerationRequestAdmission | SessionAffinityFailure | null;
 
 interface RpcEnvelope {
   id: string;
@@ -46,28 +59,6 @@ export function resolvePublicXacpxSocketPath(
   return path.join("/tmp", `autodev-xacpx-${digest}.sock`);
 }
 
-function nonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
-}
-
-function extractCoordinatorSession(envelope: RpcEnvelope): string | null {
-  const parameters = envelope.params;
-  if (!parameters || typeof parameters !== "object") return null;
-  const direct =
-    nonEmptyString(parameters.coordinatorSession) ??
-    nonEmptyString(parameters.sourceHandle);
-  if (direct) return direct;
-  const filter = parameters.filter;
-  if (filter && typeof filter === "object") {
-    return nonEmptyString(
-      (filter as Record<string, unknown>).coordinatorSession
-    );
-  }
-  return null;
-}
-
 function writeRpcError(
   socket: Socket,
   id: string,
@@ -84,30 +75,28 @@ function writeRpcError(
 Single-owner Unix socket router for XACPX orchestration IPC (`xacpx-orchestration.sock`).
 Keeps one public socket open across worker generation cutovers while pinning
 each `coordinatorSession` to the worker generation that holds its in-memory
-coordinator/task/session state until that generation exits cleanly or crashes.
+coordinator/task/session state.
 */
 export class XacpxOrchestrationSocketRouter {
+  private closeSocket: (() => Promise<void>) | null = null;
   readonly socketPath: string;
-  private server: Server | null = null;
   private readonly workerSockets = new Map<string, string>();
-  private readonly resolveGeneration: (
-    coordinatorSession: string | null,
-    endsSession?: boolean
-  ) => string | null;
+  private readonly upstreamSockets = new Set<Socket>();
+  private readonly admitRequest: AdmitXacpxRequest;
   private readonly onCoordinatorClosed:
-    | ((coordinatorSession: string) => void)
+    | ((coordinatorSession: string, generationId: string) => void)
     | undefined;
 
   constructor(
     socketPath: string,
-    resolveGeneration: (
-      coordinatorSession: string | null,
-      endsSession?: boolean
-    ) => string | null,
-    onCoordinatorClosed?: (coordinatorSession: string) => void
+    admitRequest: AdmitXacpxRequest,
+    onCoordinatorClosed?: (
+      coordinatorSession: string,
+      generationId: string
+    ) => void
   ) {
     this.socketPath = socketPath;
-    this.resolveGeneration = resolveGeneration;
+    this.admitRequest = admitRequest;
     this.onCoordinatorClosed = onCoordinatorClosed;
   }
 
@@ -117,17 +106,6 @@ export class XacpxOrchestrationSocketRouter {
 
   unregisterGeneration(generationId: string): void {
     this.workerSockets.delete(generationId);
-  }
-
-  private resolveWorkerSocket(
-    coordinatorSession: string | null,
-    endsSession: boolean
-  ): string | null {
-    const generationId = this.resolveGeneration(
-      coordinatorSession,
-      endsSession
-    );
-    return generationId ? (this.workerSockets.get(generationId) ?? null) : null;
   }
 
   private forwardLine(line: string, clientSocket: Socket): void {
@@ -146,15 +124,35 @@ export class XacpxOrchestrationSocketRouter {
       return;
     }
 
-    const coordinatorSession = extractCoordinatorSession(parsed);
+    const coordinatorSession = orchestrationCoordinatorSession(
+      parsed.method,
+      parsed.params
+    );
     const isCloseMethod =
       parsed.method === "coordinator.close" ||
       parsed.method === "coordinator.unregister_external";
-    const workerSocket = this.resolveWorkerSocket(
-      coordinatorSession,
-      isCloseMethod
-    );
-    if (!workerSocket) {
+    const admission = this.admitRequest(coordinatorSession, isCloseMethod);
+    if (admission === SESSION_GENERATION_LOST) {
+      writeRpcError(
+        clientSocket,
+        parsed.id,
+        "ORCHESTRATION_SESSION_GENERATION_LOST",
+        "The Router worker that owned this XACPX coordinator is gone."
+      );
+      return;
+    }
+    if (admission === SESSION_AFFINITY_UNAVAILABLE) {
+      writeRpcError(
+        clientSocket,
+        parsed.id,
+        "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
+        "The Router could not record the coordinator's session ownership."
+      );
+      return;
+    }
+    const workerSocket = admission && this.workerSockets.get(admission.generationId);
+    if (!admission || !workerSocket) {
+      admission?.finish();
       writeRpcError(
         clientSocket,
         parsed.id,
@@ -165,68 +163,89 @@ export class XacpxOrchestrationSocketRouter {
     }
 
     const upstream = connectUnixSocket(workerSocket);
-    let settled = false;
+    this.upstreamSockets.add(upstream);
+    let hasSettled = false;
+    let wasForwarded = false;
     let buffer = "";
 
-    const fail = (message: string) => {
-      if (settled) return;
-      settled = true;
+    const finish = () => {
+      hasSettled = true;
+      admission.signal.removeEventListener("abort", fail);
+      this.upstreamSockets.delete(upstream);
       upstream.destroy();
+      admission.finish();
+    };
+
+    const fail = () => {
+      if (hasSettled) return;
+      finish();
       writeRpcError(
         clientSocket,
         parsed.id,
-        "ORCHESTRATION_UNAVAILABLE",
-        message
+        wasForwarded
+          ? "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN"
+          : "ORCHESTRATION_UNAVAILABLE",
+        wasForwarded
+          ? "The XACPX worker did not reply. The request may have executed."
+          : "The XACPX worker was unavailable before the request was sent."
       );
     };
 
+    admission.signal.addEventListener("abort", fail, { once: true });
     upstream.once("connect", () => {
+      wasForwarded = true;
       upstream.write(`${line}\n`);
     });
     upstream.on("data", (chunk: Buffer) => {
+      if (hasSettled) return;
       buffer += chunk.toString("utf8");
       const newlineIndex = buffer.indexOf("\n");
       if (newlineIndex === -1) return;
       const responseLine = buffer.slice(0, newlineIndex).trim();
-      if (!settled) {
-        settled = true;
-        if (responseLine && !clientSocket.destroyed) {
-          clientSocket.write(`${responseLine}\n`);
+      if (!responseLine) {
+        fail();
+        return;
+      }
+      if (isCloseMethod && coordinatorSession) {
+        let acknowledged = false;
+        try {
+          const reply = JSON.parse(responseLine) as {
+            id?: unknown;
+            ok?: unknown;
+          };
+          acknowledged = reply?.id === parsed.id && reply.ok === true;
+        } catch {
+          // Leave pin intact if response was malformed.
         }
-        if (isCloseMethod && coordinatorSession && responseLine) {
+        if (acknowledged) {
           try {
-            const reply = JSON.parse(responseLine) as { ok?: unknown };
-            if (reply.ok === true) {
-              this.onCoordinatorClosed?.(coordinatorSession);
-            }
+            this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
           } catch {
-            // Leave pin intact if response was malformed.
+            finish();
+            writeRpcError(
+              clientSocket,
+              parsed.id,
+              "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
+              "The Router could not record the coordinator's close."
+            );
+            return;
           }
         }
-        upstream.end();
       }
-    });
-    upstream.once("error", (error: Error) => {
-      fail(error.message || "XACPX worker IPC connection failed.");
-    });
-    upstream.once("close", () => {
-      if (!settled) {
-        fail("XACPX worker IPC connection closed before replying.");
+      if (!clientSocket.destroyed) {
+        clientSocket.write(`${responseLine}\n`);
       }
+      finish();
     });
+    // A client disconnect cannot determine whether its request ran.
+    // Retain the worker admission until the upstream settles or expires.
+    upstream.once("error", fail);
+    upstream.once("close", fail);
   }
 
   async listen(): Promise<void> {
-    if (this.server) return;
-    const directory = path.dirname(this.socketPath);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    try {
-      if (statSync(this.socketPath).isSocket()) {
-        rmSync(this.socketPath, { force: true });
-      }
-    } catch {
-      /* absent */
-    }
+    if (this.closeSocket) return;
+    mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
     const server = createServer((socket) => {
       let buffer = "";
       socket.on("data", (chunk: Buffer) => {
@@ -247,32 +266,15 @@ export class XacpxOrchestrationSocketRouter {
         }
       });
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(this.socketPath, () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
-    chmodSync(this.socketPath, 0o600);
-    this.server = server;
+    this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
   }
 
   async close(): Promise<void> {
-    if (this.server) {
-      const server = this.server;
-      this.server = null;
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      });
-    }
+    const closeSocket = this.closeSocket;
+    if (!closeSocket) return;
+    this.closeSocket = null;
     this.workerSockets.clear();
-    try {
-      if (statSync(this.socketPath).isSocket()) {
-        rmSync(this.socketPath, { force: true });
-      }
-    } catch {
-      /* ignore cleanup errors */
-    }
+    for (const upstream of this.upstreamSockets) upstream.destroy();
+    await closeSocket();
   }
 }

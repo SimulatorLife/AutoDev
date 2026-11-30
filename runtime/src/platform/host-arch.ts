@@ -1,6 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, openSync, readSync } from "node:fs";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync
+} from "node:fs";
 import path from "node:path";
+
+import { readNodeRuntimeRange } from "../config/node-runtime.ts";
 
 export type HostArch = "arm64" | "amd64";
 export type ExecutableArch = HostArch | "universal";
@@ -23,8 +33,8 @@ export function hostArch(
   arch: string = process.arch,
   appleSilicon: () => boolean = sysctlReportsArm64
 ): HostArch {
-  if (platform === "darwin" && appleSilicon()) return "arm64";
-  if (arch === "arm64") return "arm64";
+  if (arch === "arm64" || (platform === "darwin" && appleSilicon()))
+    return "arm64";
   if (arch === "x64") return "amd64";
   throw new Error(`unsupported host architecture: ${platform}/${arch}`);
 }
@@ -82,36 +92,95 @@ export function runsNatively(
 function isExecutable(filePath: string): boolean {
   try {
     accessSync(filePath, constants.X_OK);
-    return true;
+    return statSync(filePath).isFile();
   } catch {
     return false;
   }
 }
 
+interface ServiceNodeOptions {
+  readonly repositoryRoot: string;
+  readonly home: string;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly host?: HostArch;
+  readonly candidates?: readonly string[];
+}
+
+const NODE_IDENTITY_PROBE =
+  "process.stdout.write(JSON.stringify({ executable: process.execPath, version: process.versions.node }))";
+
+function probeNode(
+  candidate: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv
+): { executable: string; version: string } | null {
+  try {
+    const identity: unknown =
+      candidate === process.execPath
+        ? { executable: process.execPath, version: process.versions.node }
+        : JSON.parse(
+            execFileSync(candidate, ["--eval", NODE_IDENTITY_PROBE], {
+              cwd,
+              env: environment,
+              encoding: "utf8",
+              stdio: ["ignore", "pipe", "ignore"],
+              timeout: 5000,
+              maxBuffer: 4096
+            })
+          );
+    if (
+      identity === null ||
+      typeof identity !== "object" ||
+      !("executable" in identity) ||
+      !("version" in identity) ||
+      typeof identity.executable !== "string" ||
+      !path.isAbsolute(identity.executable) ||
+      typeof identity.version !== "string" ||
+      !isExecutable(identity.executable)
+    ) {
+      return null;
+    }
+    return {
+      executable: realpathSync(identity.executable),
+      version: identity.version
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
-The Node binary launchd services should run on: the first native one among
-pnpm's managed Node and the installer's own Node. This avoids relying on
-a login-shell version manager or an unrelated Node on launchd's PATH.
+Pin the actual supported Node binary to the LaunchAgent. The pnpm shim
+resolves its runtime in the repository before launchd takes over.
 */
-export function resolveServiceNode(
-  home: string,
-  host: HostArch = hostArch(),
-  candidates: readonly (string | null)[] = [
-    path.join(
-      process.env.PNPM_HOME?.trim() || path.join(home, "Library", "pnpm"),
-      "bin",
-      "node"
-    ),
-    process.execPath
-  ]
-): string {
-  const usable = candidates.filter(
-    (candidate): candidate is string =>
-      candidate !== null && isExecutable(candidate)
-  );
-  return (
-    usable.find((candidate) => runsNatively(candidate, host)) ??
-    usable[0] ??
-    process.execPath
+export function resolveServiceNode({
+  repositoryRoot,
+  home,
+  environment = process.env,
+  host = hostArch(),
+  candidates
+}: ServiceNodeOptions): string {
+  const range = readNodeRuntimeRange(repositoryRoot);
+  const pnpmHome =
+    environment.PNPM_HOME?.trim() || path.join(home, "Library", "pnpm");
+  const probeEnvironment = {
+    HOME: home,
+    PATH: environment.PATH,
+    PNPM_HOME: pnpmHome
+  };
+  const binaries = candidates ?? [
+    process.execPath,
+    path.join(pnpmHome, "bin", "node")
+  ];
+  let fallback: string | null = null;
+  for (const candidate of binaries) {
+    const identity = probeNode(candidate, repositoryRoot, probeEnvironment);
+    if (!identity || !range.test(identity.version)) continue;
+    if (runsNatively(identity.executable, host)) return identity.executable;
+    fallback ??= identity.executable;
+  }
+  if (fallback !== null) return fallback;
+  throw new Error(
+    `No service Node.js binary satisfies ${range.raw} (package.json engines.node). Provision the repository's pnpm-managed Node and rerun install.`
   );
 }

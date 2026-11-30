@@ -26,8 +26,7 @@ import {
 } from "../../components/status/observed-count.ts";
 import {
   NOT_OBSERVED_LABEL,
-  NOT_OBSERVED_STATUS,
-  StatusBadge
+  NOT_OBSERVED_STATUS
 } from "../../components/status/StatusBadge.ts";
 import {
   DataTable,
@@ -58,7 +57,10 @@ import {
   unsupportedProviderModels
 } from "./provider-model-discovery.ts";
 import { resolveProviderStatus } from "./provider-status.ts";
-import { ProviderModelDiscoveryBadge } from "./ProviderModelAvailabilityBadge.ts";
+import {
+  ProviderModelDiscoveryBadge,
+  ProviderModelSourceBadge
+} from "./ProviderModelAvailabilityBadge.ts";
 import { providerQuotaView } from "./ProviderQuota.ts";
 import { ProviderResetDialog } from "./ProviderResetDialog.ts";
 import {
@@ -431,7 +433,7 @@ function ModelsTab({
           React.createElement(
             "h2",
             { className: SECTION_HEADING_CLASS },
-            "Discovered but not routeable"
+            "Models without a Runtime route"
           ),
           React.createElement<DataTableProperties<UnsupportedProviderModel>>(
             DataTable,
@@ -467,15 +469,8 @@ function ModelsTab({
                   id: "discovery",
                   header: "Discovery",
                   cell: ({ row: { original: model } }) =>
-                    React.createElement(StatusBadge, {
-                      status:
-                        model.discoveryStatus === "observed"
-                          ? "valid"
-                          : "unavailable",
-                      label:
-                        model.discoveryStatus === "observed"
-                          ? "Observed"
-                          : "Stale"
+                    React.createElement(ProviderModelSourceBadge, {
+                      status: model.discoveryStatus
                     })
                 },
                 {

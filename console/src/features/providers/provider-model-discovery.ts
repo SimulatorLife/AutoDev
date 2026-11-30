@@ -1,8 +1,9 @@
-import type {
-  ControlApiDiscoveredProviderModel,
-  ControlApiModelRecord,
-  ControlApiProviderModelDiscovery,
-  ControlApiProviderModelsResponse
+import {
+  type ControlApiDiscoveredProviderModel,
+  type ControlApiModelRecord,
+  type ControlApiProviderModelDiscovery,
+  type ControlApiProviderModelsResponse,
+  isSelectableProviderModelDiscovery
 } from "@simulatorlife/autodev-core";
 
 import { NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
@@ -17,29 +18,24 @@ export type ProviderModelDiscoveryState =
   | { readonly status: "unavailable"; readonly message: string };
 
 export type ProviderModelDiscoveryView =
-  | {
-      readonly status: "observed";
-      readonly source: string;
-      readonly observedAt: string;
-      readonly models: readonly ControlApiDiscoveredProviderModel[];
-    }
-  | {
-      readonly status: "stale";
-      readonly source: string;
-      readonly observedAt: string;
-      readonly reason: string;
-      readonly models: readonly ControlApiDiscoveredProviderModel[];
-    }
+  | Exclude<ControlApiProviderModelDiscovery, { status: "unavailable" }>
   | { readonly status: "unavailable"; readonly reason: string }
   | { readonly status: typeof NOT_OBSERVED_STATUS; readonly reason: string };
 
+type ModelDiscoveryStatus = Exclude<
+  ControlApiProviderModelDiscovery["status"],
+  "unavailable"
+>;
+
+export const DECLARED_MODEL_LABEL = "Declared, not discovered";
+
 export type ProviderModelAvailability =
-  | { readonly status: "observed"; readonly source: string }
+  | { readonly status: "observed" | "declared"; readonly source: string }
   | { readonly status: "stale"; readonly reason: string }
   | {
       readonly status: "unsupported";
       readonly reason: string;
-      readonly discoveryStatus: "observed" | "stale";
+      readonly discoveryStatus: ModelDiscoveryStatus;
     }
   | { readonly status: "not-listed"; readonly reason: string }
   | { readonly status: "unavailable"; readonly reason: string }
@@ -50,7 +46,7 @@ export interface UnsupportedProviderModel {
   readonly id: string;
   readonly displayName: string | null;
   readonly reason: string;
-  readonly discoveryStatus: "observed" | "stale";
+  readonly discoveryStatus: ModelDiscoveryStatus;
 }
 
 export interface ProviderModelRow {
@@ -85,7 +81,10 @@ export function providerModelDiscoveryView(
       reason: "Runtime did not report model-discovery state for this provider."
     };
   }
-  return discoveryView(entry.discovery);
+  const { discovery } = entry;
+  return discovery.status === "unavailable"
+    ? { status: "unavailable", reason: discovery.reason }
+    : discovery;
 }
 
 export function providerModelChoices(
@@ -93,7 +92,7 @@ export function providerModelChoices(
   provider: string
 ): readonly ControlApiDiscoveredProviderModel[] {
   const discovery = providerModelDiscoveryView(state, provider);
-  if (discovery.status !== "observed") return [];
+  if (!isSelectableProviderModelDiscovery(discovery)) return [];
   return discovery.models.filter(
     (model) => model.routeability.status === "supported"
   );
@@ -121,10 +120,13 @@ export function providerModelAvailability(
   if (reported === undefined) {
     return {
       status: "not-listed",
-      reason: "The current provider listing does not include this model."
+      reason:
+        discovery.status === "declared"
+          ? "The provider documentation does not declare this model."
+          : "The current provider listing does not include this model."
     };
   }
-  return { status: "observed", source: discovery.source };
+  return { status: discovery.status, source: discovery.source };
 }
 
 export function providerModelAvailabilityLabel(
@@ -133,6 +135,9 @@ export function providerModelAvailabilityLabel(
   switch (availability.status) {
     case "observed": {
       return "Observed";
+    }
+    case "declared": {
+      return DECLARED_MODEL_LABEL;
     }
     case "stale": {
       return "Stale";
@@ -250,34 +255,4 @@ export function providerDiscoverySummaries(
 
 function modelKey(provider: string, model: string): string {
   return `${provider}\0${model}`;
-}
-
-function discoveryView(
-  discovery: ControlApiProviderModelDiscovery
-): ProviderModelDiscoveryView {
-  switch (discovery.status) {
-    case "observed": {
-      return {
-        status: "observed",
-        source: discovery.source,
-        observedAt: discovery.observedAt,
-        models: discovery.models
-      };
-    }
-    case "stale": {
-      return {
-        status: "stale",
-        source: discovery.source,
-        observedAt: discovery.observedAt,
-        reason: discovery.reason,
-        models: discovery.models
-      };
-    }
-    case "unavailable": {
-      return { status: "unavailable", reason: discovery.reason };
-    }
-    default: {
-      throw new TypeError("Provider model discovery state is invalid.");
-    }
-  }
 }

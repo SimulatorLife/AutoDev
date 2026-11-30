@@ -80,6 +80,34 @@ export const CODEX_MODEL_PATTERN =
   /^(gpt-(?!oss-)[A-Za-z0-9][A-Za-z0-9.-]*|o[1-9][A-Za-z0-9.-]*|codex-[A-Za-z0-9][A-Za-z0-9.-]*)$/;
 
 /**
+AutoDev's route alias for Copilot's native default selection.
+*/
+export const COPILOT_DEFAULT_MODEL = "copilot";
+
+/**
+GitHub's documented --model IDs, excluding the automatic selector.
+*/
+export const COPILOT_MODEL_DECLARATION_SOURCE =
+  "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models";
+export const COPILOT_DECLARED_MODEL_IDS: ReadonlySet<string> = new Set([
+  "claude-sonnet-5.5",
+  "gpt-5.4",
+  "gpt-6.2-sol",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6.2-astra",
+  "gpt-6-astra",
+  "gpt-6-luna",
+  "claude-opus-5.5",
+  "claude-haiku-5.5",
+  "claude-haiku-4.5",
+  "gpt-5.3-codex",
+  "gemini-3.7-flash",
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen"
+]);
+
+/**
 Claude family aliases and Anthropic's lowercase, hyphen-separated ids --
 never `claude-opus-5.5`, and never an agy effort-suffixed id.
 */

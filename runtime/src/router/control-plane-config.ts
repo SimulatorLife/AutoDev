@@ -4,6 +4,10 @@ Used identically by the standalone Router process (`server.ts`) and the
 long-lived ingress supervisor (`ingress-main.ts`) so `:4101` obeys one policy.
 */
 
+export function isControlApiPath(pathname: string): boolean {
+  return pathname.startsWith("/control/");
+}
+
 export interface ControlApiListenerConfig {
   readonly host: string;
   readonly port: number;

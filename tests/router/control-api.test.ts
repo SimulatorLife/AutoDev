@@ -20,6 +20,7 @@ import {
   controlApiModelsResponseSchema,
   type ControlApiProviderHealth,
   type ControlApiProviderModelDiscovery,
+  controlApiProviderModelsResponseSchema,
   type ControlApiProvidersResponse,
   LOCAL_CONTROL_API_ACTOR,
   PROVIDER_ROLES,
@@ -43,6 +44,10 @@ import {
 } from "@simulatorlife/autodev-runtime/control-api";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import {
+  getDefaultExecutionContract,
+  setExecutionContractForTests
+} from "@simulatorlife/autodev-runtime/router/execution-contract";
+import {
   type RouterPersistence,
   setDefaultPersistenceManager
 } from "@simulatorlife/autodev-runtime/router/persistence";
@@ -51,16 +56,13 @@ import {
   ROUTING_POLICY
 } from "@simulatorlife/autodev-runtime/router/routing";
 import {
-  getDefaultExecutionContract,
-  setExecutionContractForTests
-} from "@simulatorlife/autodev-runtime/router/execution-contract";
-import {
   getFinishedSpans,
   resetTelemetryExporter,
   setTelemetryExporter
 } from "@simulatorlife/autodev-runtime/router/telemetry";
 import type { ExecutionContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
+import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
 // Disabling a role is a priority, not a boolean: `disabled` is a member of
@@ -312,7 +314,7 @@ test("provider model discovery is an authenticated read-only snapshot, separate 
   try {
     configure();
     setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {
@@ -358,7 +360,7 @@ test("provider model discovery is an authenticated read-only snapshot, separate 
     assert.equal(result.response.statusCode, 200);
     assert.equal(
       result.body.schema,
-      "autodev-control-provider-model-discovery-v1"
+      "autodev-control-provider-model-discovery-v2"
     );
     assert.equal(result.body.providers[0].discovery.status, "observed");
     assert.deepEqual(
@@ -1879,7 +1881,7 @@ test("model enablement becomes mutable only for an observed routeable provider m
   try {
     configure();
     setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {
@@ -1949,7 +1951,7 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
   try {
     configure();
     setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {
@@ -2074,29 +2076,22 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
   }
 });
 
-test("shared model IDs have independent provider enablement and audit state", async (t) => {
+test("Copilot declared models support assignment and independent enablement for shared IDs", async () => {
   const saved = saveEnvironment();
   const savedPolicy = ROUTING_POLICY.runtimeState();
-  const providers = ["codex", "copilot"];
-  const model = "gpt-duplicate-fixture";
-  const route = ROUTES.find(({ provider }) => provider === "copilot");
-  assert.ok(route);
-  const testPattern = route.pattern.test.bind(route.pattern);
-  t.mock.method(
-    route.pattern,
-    "test",
-    (id: string) => id === model || testPattern(id)
-  );
-
   const priorDiscovery = ROUTING_POLICY.discoveredModels();
-  const modelsFor = (provider: string) => [
-    {
-      id: model,
-      displayName: `${provider} fixture model`,
-      routeability: { status: "supported" as const }
-    }
-  ];
-  let isCopilotStale = false;
+  const service = new ProviderModelDiscoveryService({
+    providerIds: () => ["copilot"],
+    adapters: {}
+  });
+  const providers = ["codex", "copilot"];
+  const model = "gpt-5.3-codex";
+  const codexModels = [model, "gpt-codex-only-fixture"].map((id) => ({
+    id,
+    displayName: "Codex fixture model",
+    routeability: { status: "supported" as const }
+  }));
+  let isCodexStale = false;
   let isFailPersist = false;
   const originalPersistence = setDefaultPersistenceManager({
     async persistNow() {
@@ -2110,28 +2105,60 @@ test("shared model IDs have independent provider enablement and audit state", as
   const path = `${CONTROL_API_PATHS.models}/copilot/${model}`;
   try {
     configure();
-    for (const provider of providers) {
-      ROUTING_POLICY.setDiscoveredProviderModels(provider, modelsFor(provider));
-    }
-    setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
-      source: "runtime-provider-discovery",
-      providers: providers.map((provider) => {
-        const evidence = {
-          source: "fixture listing",
-          observedAt: "2026-10-14T12:00:00.000Z",
-          lastAttemptAt: "2026-10-14T12:00:00.000Z",
-          models: modelsFor(provider)
-        };
-        return {
-          provider,
-          discovery:
-            provider === "copilot" && isCopilotStale
+    ROUTING_POLICY.setDiscoveredProviderModels("codex", codexModels);
+    setControlApiProviderModelDiscoverySource(() => {
+      const snapshot = service.snapshot();
+      const evidence = {
+        source: "fixture Codex listing",
+        observedAt: "2026-10-14T12:00:00.000Z",
+        lastAttemptAt: "2026-10-14T12:00:00.000Z",
+        models: codexModels
+      };
+      return {
+        ...snapshot,
+        providers: [
+          ...snapshot.providers,
+          {
+            provider: "codex",
+            discovery: isCodexStale
               ? { ...evidence, status: "stale", reason: "Listing failed." }
               : { ...evidence, status: "observed" }
-        };
-      })
-    }));
+          }
+        ]
+      };
+    });
+    const discoveryRead = await call("GET", "/control/provider-models", {
+      actor: "viewer-a"
+    });
+    const { providers: reported } = controlApiProviderModelsResponseSchema.parse(
+      discoveryRead.body
+    );
+    assert.equal(reported[0]?.discovery.status, "declared");
+
+    const rolePath = `${CONTROL_API_PATHS.providers}/copilot/roles/subagent`;
+    const unlisted = await call("PATCH", rolePath, {
+      actor: "operator-a",
+      body: { priority: 1, model: "gpt-codex-only-fixture" }
+    });
+    assert.equal(unlisted.response.statusCode, 400);
+    const assigned = await call("PATCH", rolePath, {
+      actor: "operator-a",
+      body: { priority: 1, model }
+    });
+    assert.equal(assigned.response.statusCode, 200);
+    assert.equal(assigned.body.model, model);
+    assert.equal(
+      ROUTING_POLICY.roleCandidates("worker").find(({ provider }) => provider === "copilot")
+        ?.model,
+      model
+    );
+    const agent = await call(
+      "PATCH",
+      `${CONTROL_API_PATHS.providers}/copilot/agents/worker`,
+      { actor: "operator-a", body: { model } }
+    );
+    assert.equal(agent.response.statusCode, 200);
+    assert.equal(agent.body.model, model);
 
     const changed = await call("PATCH", path, {
       actor: "operator-a",
@@ -2143,7 +2170,7 @@ test("shared model IDs have independent provider enablement and audit state", as
       `copilot/${model}`
     ]);
 
-    isCopilotStale = true;
+    isCodexStale = true;
     const result = await call("GET", CONTROL_API_PATHS.models, {
       actor: "viewer-a"
     });
@@ -2158,17 +2185,19 @@ test("shared model IDs have independent provider enablement and audit state", as
         row.enablement.convergence.convergence
       ]),
       [
-        ["codex", "codex fixture model", true, true, "not-observed"],
-        ["copilot", "copilot fixture model", false, false, "converged"]
+        ["codex", "Codex fixture model", true, false, "not-observed"],
+        ["copilot", null, false, true, "converged"]
       ]
     );
-    const stale = await call("PATCH", path, {
+    const stale = await call("PATCH", `${CONTROL_API_PATHS.models}/codex/${model}`, {
       actor: "operator-a",
-      body: { enabled: true }
+      body: { enabled: false }
     });
     assert.equal(stale.response.statusCode, 409);
-
-    isCopilotStale = false;
+    assert.equal(
+      ROUTING_POLICY.roleCandidates("worker").some(({ provider }) => provider === "copilot"),
+      false
+    );
     isFailPersist = true;
     const failed = await call("PATCH", path, {
       actor: "operator-a",
@@ -2181,6 +2210,7 @@ test("shared model IDs have independent provider enablement and audit state", as
   } finally {
     setDefaultPersistenceManager(originalPersistence);
     setControlApiProviderModelDiscoverySource(null);
+    service.stop();
     for (const provider of providers) {
       ROUTING_POLICY.setDiscoveredProviderModels(
         provider,
@@ -2212,7 +2242,7 @@ test("operator cannot change model enablement without current routeable availabi
   try {
     configure();
     setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {
@@ -2280,7 +2310,7 @@ test("provider role edits preserve an unavailable current model but accept new m
   } as unknown as RouterPersistence);
   const publishDiscovery = (discovery: ControlApiProviderModelDiscovery) =>
     setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [{ provider, discovery }]
     }));
@@ -4847,7 +4877,7 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
   try {
     configure();
     setControlApiProviderModelDiscoverySource(() => ({
-      schema: "autodev-control-provider-model-discovery-v1",
+      schema: "autodev-control-provider-model-discovery-v2",
       source: "runtime-provider-discovery",
       providers: [
         {

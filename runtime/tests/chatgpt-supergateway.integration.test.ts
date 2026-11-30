@@ -1273,7 +1273,6 @@ function serviceFixture(root: string) {
   const gatewayDependencies: McpGatewayDependencies = {
     platform: "darwin",
     launchd: () => launchd,
-    node: () => process.execPath,
     supergateway: () => "/fixture/supergateway",
     backend: () => ({ command: "/fixture/filesystem", args: [] }),
     hasSecret: (name) => name === "CONTEXT7_API_KEY",
@@ -1520,6 +1519,17 @@ test(
       assert.ok(first.grants.xacpx!.includes("delegate_request"));
       assert.match(first.policyFile, /\.rulesync\/permissions\.jsonc$/u);
       assert.equal(await checkMcpGateway(paths, gatewayDeps), true);
+      assert.equal(
+        await checkMcpGateway(paths, {
+          ...gatewayDeps,
+          launchValues: () => ({
+            ...gatewayDeps.launchValues(paths),
+            nodeBin: path.join(root, "new-supported-node")
+          })
+        }),
+        false,
+        "a healthy gateway still has drift when its pinned Node changes"
+      );
 
       // A second reconcile with an unchanged policy restarts nothing.
       const count = events.length;
@@ -2186,6 +2196,17 @@ test(
         /- channel: explorer\n\s+url: "http:\/\/127\.0\.0\.1:3312\/explorer\/mcp"/u
       );
       assert.equal(await checkChatgptTunnel(paths, dependencies), true);
+      assert.equal(
+        await checkChatgptTunnel(paths, {
+          ...dependencies,
+          launchValues: () => ({
+            ...dependencies.launchValues(paths),
+            nodeBin: path.join(paths.home, "different-node")
+          })
+        }),
+        false,
+        "a healthy tunnel still has drift when its pinned Node changes"
+      );
 
       await assert.rejects(
         ensureChatgptTunnel(
@@ -4333,6 +4354,9 @@ test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
     ["xacpx daemon orchestration IPC is unavailable; run xacpx start", "Router XACPX orchestration IPC is unavailable"],
     ["connect EPERM /private/socket", "Router XACPX IPC connection was denied"],
     ['workspace "/private/workspace" is not configured', "XACPX coordinator workspace configuration was rejected"],
+    ["ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN", "The XACPX worker did not confirm the coordinator request"],
+    ["ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE", "The Router could not record XACPX coordinator ownership"],
+    ["ORCHESTRATION_SESSION_GENERATION_LOST", "The Router worker that owned this XACPX coordinator is gone"],
     ["unrecognized startup error", "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"]
   ] as const) {
     assert.equal(classifyXacpxStartupFailure(stderr + "\n" + secret), expected);

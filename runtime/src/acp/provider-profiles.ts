@@ -25,6 +25,10 @@ import {
   findRuntimePackageBin
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import {
+  COPILOT_DECLARED_MODEL_IDS,
+  COPILOT_DEFAULT_MODEL
+} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 import { issueLaunchGrant } from "../mcp/gateway-admission.ts";
@@ -408,6 +412,14 @@ export function buildAcpProviderLaunchSpec(
         "--excluded-tools",
         COPILOT_EXCLUDED_NATIVE_TOOLS.join(",")
       ];
+      if (options.model !== COPILOT_DEFAULT_MODEL) {
+        if (!COPILOT_DECLARED_MODEL_IDS.has(options.model)) {
+          throw new Error(
+            "Copilot ACP model ID is outside the documented declaration."
+          );
+        }
+        cliArguments.push("--model", options.model);
+      }
       if (options.reasoningEffort) {
         cliArguments.push("--reasoning-effort", options.reasoningEffort);
       }

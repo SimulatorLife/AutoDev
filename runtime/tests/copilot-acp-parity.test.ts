@@ -33,6 +33,7 @@ import {
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const COPILOT_MODEL = "gpt-5.3-codex";
 ensureLocalAdmission(process.env.CODEX_HOME!);
 
 interface RpcReply {
@@ -78,13 +79,20 @@ function copilotOnlyPolicy(): RoutingPolicy {
       });
     }
   }
+  policy.setDiscoveredProviderModels("copilot", [
+    {
+      id: COPILOT_MODEL,
+      displayName: null,
+      routeability: { status: "supported" }
+    }
+  ]);
   for (const tier of ["orchestrator", "subagent"] as const) {
     policy.setProviderAssignment("copilot", tier, {
       priority: 1,
-      model: "copilot"
+      model: COPILOT_MODEL
     });
   }
-  COOLDOWNS.clearAfterSuccess("copilot", "copilot");
+  COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
   return policy;
 }
 
@@ -106,7 +114,7 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
     const spec = buildAcpProviderLaunchSpec({
       provider: "copilot",
       role,
-      model: "copilot",
+      model: COPILOT_MODEL,
       cwd: REPO_ROOT,
       systemPrompt: `Prompt for ${role}`,
       sessionId: `copilot-spec-${role}`,
@@ -118,6 +126,10 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
     assert.equal(spec.command, "copilot");
     assert.ok(spec.args.includes("--acp"));
     assert.ok(spec.args.includes("--stdio"));
+    assert.equal(
+      spec.args[spec.args.indexOf("--model") + 1],
+      COPILOT_MODEL
+    );
     assert.ok(spec.args.includes("--no-custom-instructions"));
     assert.ok(spec.args.includes("--disable-builtin-mcps"));
     assert.ok(spec.args.includes("--excluded-tools"));
@@ -176,6 +188,23 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
   }
 });
 
+test("Copilot uses its native default and refuses undeclared model arguments", () => {
+  const options = {
+    provider: "copilot",
+    role: "worker",
+    cwd: REPO_ROOT,
+    systemPrompt: "",
+    sessionId: "copilot-model-args"
+  } as const;
+
+  const spec = buildAcpProviderLaunchSpec({ ...options, model: "copilot" });
+  assert.equal(spec.args.includes("--model"), false);
+  assert.throws(
+    () => buildAcpProviderLaunchSpec({ ...options, model: "gpt-undeclared" }),
+    /outside the documented declaration/u
+  );
+});
+
 test("ACP permission boundary enforces exclusive XACPX delegation and role contracts uniformly", () => {
   const options = [
     { optionId: "allow", name: "Allow", kind: "allow_once" as const },
@@ -228,7 +257,60 @@ test("ACP permission boundary enforces exclusive XACPX delegation and role contr
   }
 });
 
-test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host visibility, cancellation, and typed failure", async () => {
+test("Copilot pins enforce enablement for the pinned model after a role assignment changes", () => {
+  const policy = copilotOnlyPolicy();
+  const replacement = "gpt-5.4";
+  policy.setDiscoveredProviderModels(
+    "copilot",
+    [COPILOT_MODEL, replacement].map((id) => ({
+      id,
+      displayName: null,
+      routeability: { status: "supported" }
+    }))
+  );
+  const manager = new XacpxSessionManager({ policy });
+  const request = {
+    sessionId: "copilot-model-pin",
+    role: "worker",
+    cwd: REPO_ROOT,
+    systemPrompt: "",
+    promptOrTask: "Offline model pin fixture"
+  };
+
+  assert.equal(manager.planDispatch(request).session.model, COPILOT_MODEL);
+  policy.setProviderAssignment("copilot", "subagent", {
+    priority: 1,
+    model: replacement
+  });
+  assert.equal(
+    manager.selectCandidateForSession("new-copilot-session", "worker").model,
+    replacement
+  );
+
+  const restorePinnedModel = policy.setModelEnabled(
+    "copilot",
+    COPILOT_MODEL,
+    false
+  );
+  assert.ok(restorePinnedModel);
+  assert.throws(
+    () => manager.planDispatch(request),
+    /pinned model .* disabled/iu
+  );
+  assert.equal(manager.getPinnedSession(request.sessionId)?.model, COPILOT_MODEL);
+
+  restorePinnedModel();
+  assert.ok(policy.setModelEnabled("copilot", replacement, false));
+  assert.equal(manager.planDispatch(request).session.model, COPILOT_MODEL);
+
+  policy.setProviderEnabled("copilot", false);
+  assert.throws(
+    () => manager.planDispatch(request),
+    /pinned provider .* no longer eligible/iu
+  );
+});
+
+test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host visibility, cancellation, and typed failure", { timeout: 15_000 }, async () => {
   const root = mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-"));
   const workspace = path.join(root, "workspace");
   const outside = path.join(root, "outside");
@@ -240,6 +322,7 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
     readonly provider: string;
     readonly role: string;
     readonly mcpServers: readonly string[];
+    readonly modelArg: string | undefined;
   }> = [];
   const observedPermissionDecisions: Array<{
     readonly role: string;
@@ -249,6 +332,11 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
   let createdAcpSessions = 0;
   let cancelledAcpSessions = 0;
 
+  const followUpStarted = Promise.withResolvers<void>();
+  const releaseFollowUp = Promise.withResolvers<void>();
+  const cancelCleanupStarted = Promise.withResolvers<void>();
+  const releaseCancelCleanup = Promise.withResolvers<void>();
+  let isCancelCleanupHeld = false;
   let releaseHangingTurn: (() => void) | null = null;
   let notifyHangingTurnStarted: (() => void) | null = null;
   const hangingTurnStarted = new Promise<void>((resolve) => {
@@ -261,7 +349,8 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
       observedLaunches.push({
         provider: launch.provider,
         role: launch.role,
-        mcpServers: launch.acpMcpServers.map((server) => server.name)
+        mcpServers: launch.acpMcpServers.map((server) => server.name),
+        modelArg: launch.args[launch.args.indexOf("--model") + 1]
       });
       return {
         target: new AgentApp({ name: `mock-copilot-${launch.role}` })
@@ -282,6 +371,11 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
 
               if (promptText.includes("TRIGGER_FAILURE")) {
                 throw new Error("simulated copilot acp turn error");
+              }
+
+              if (promptText.includes("WAIT_FOR_FOLLOW_UP")) {
+                followUpStarted.resolve();
+                await releaseFollowUp.promise;
               }
 
               if (promptText.includes("WAIT_FOR_CANCEL")) {
@@ -345,7 +439,13 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
             cancelledAcpSessions += 1;
             releaseHangingTurn?.();
           })
-          .onRequest(AGENT_METHODS.session_close, async () => ({}))
+          .onRequest(AGENT_METHODS.session_close, async () => {
+            if (isCancelCleanupHeld && launch.role === "explorer") {
+              cancelCleanupStarted.resolve();
+              await releaseCancelCleanup.promise;
+            }
+            return {};
+          })
       };
     }
   });
@@ -386,6 +486,7 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
     });
     assert.equal(rootTurn.kind, "acp");
     assert.equal(rootTurn.session.provider, "copilot");
+    assert.equal(rootTurn.session.model, COPILOT_MODEL);
     assert.equal(rootTurn.outputText, "[copilot:orchestrator] completed");
 
     // 2. Register coordinator & delegate a worker child via XACPX IPC.
@@ -439,12 +540,23 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
 
     // 3. Follow-up message reuses the exact pinned Copilot ACP session (no second session/new).
     const sessionsBeforeFollowUp = createdAcpSessions;
-    const followUp = await sendIpcRequest(socketPath, "agent.send", {
+    const followUp = sendIpcRequest(socketPath, "agent.send", {
       coordinatorSession: "copilot-root-1",
       to: workerSession,
-      message: "Follow-up instruction"
+      message: "WAIT_FOR_FOLLOW_UP"
     });
-    assert.equal(followUp.error, undefined);
+    try {
+      await followUpStarted.promise;
+      const closingDuringFollowUp = await sendIpcRequest(
+        socketPath,
+        "coordinator.close",
+        { coordinatorSession: "copilot-root-1" }
+      );
+      assert.equal(closingDuringFollowUp.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
+    } finally {
+      releaseFollowUp.resolve();
+    }
+    assert.equal((await followUp).error, undefined);
     assert.equal(createdAcpSessions, sessionsBeforeFollowUp);
 
     // 4. In-host visibility via agent.list, task.list, and GET /v1/acp/sessions.
@@ -504,20 +616,67 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
     });
     const cancelTaskId = (cancelTask.result as { taskId: string }).taskId;
     await hangingTurnStarted;
-    const cancelReply = await sendIpcRequest(socketPath, "task.cancel", {
+
+    const closingActiveCoordinator = await sendIpcRequest(
+      socketPath, "coordinator.close", { coordinatorSession: "copilot-root-1" }
+    );
+    assert.equal(closingActiveCoordinator.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
+    const retainedTask = await sendIpcRequest(socketPath, "task.get", {
       coordinatorSession: "copilot-root-1",
       taskId: cancelTaskId
     });
-    assert.equal(cancelReply.error, undefined);
+    assert.equal((retainedTask.result as { status: string }).status, "running");
+
+    isCancelCleanupHeld = true;
+    const cancellation = sendIpcRequest(socketPath, "task.cancel", {
+      coordinatorSession: "copilot-root-1",
+      taskId: cancelTaskId
+    });
+    try {
+      await cancelCleanupStarted.promise;
+      const duringCleanup = await sendIpcRequest(socketPath, "task.watch", {
+        coordinatorSession: "copilot-root-1",
+        taskId: cancelTaskId,
+        mode: "next_event",
+        afterSeq: 1,
+        timeoutMs: 0
+      });
+      const pending = duringCleanup.result as {
+        status: string;
+        task: { status: string; cancelRequestedAt?: string; cancelCompletedAt?: string };
+        events: Array<{ type: string }>;
+      };
+      assert.equal(pending.status, "event");
+      assert.equal(pending.task.status, "running");
+      assert.ok(pending.task.cancelRequestedAt);
+      assert.equal(pending.task.cancelCompletedAt, undefined);
+      assert.deepEqual(pending.events.map(({ type }) => type), ["cancel_requested"]);
+
+      const unregisterDuringCleanup = await sendIpcRequest(
+        socketPath, "coordinator.unregister_external", { coordinatorSession: "copilot-root-1" }
+      );
+      assert.equal(unregisterDuringCleanup.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
+    } finally {
+      isCancelCleanupHeld = false;
+      releaseCancelCleanup.resolve();
+    }
+    assert.equal((await cancellation).error, undefined);
     assert.ok(cancelledAcpSessions >= 1);
     const cancelledState = await sendIpcRequest(socketPath, "task.get", {
       coordinatorSession: "copilot-root-1",
       taskId: cancelTaskId
     });
-    assert.equal(
-      (cancelledState.result as { status: string }).status,
-      "cancelled"
-    );
+    const cancelled = cancelledState.result as {
+      status: string;
+      cancelRequestedAt: string;
+      cancelCompletedAt: string;
+      events: Array<{ type: string }>;
+    };
+    assert.equal(cancelled.status, "cancelled");
+    assert.ok(cancelled.cancelCompletedAt >= cancelled.cancelRequestedAt);
+    assert.deepEqual(cancelled.events.map(({ type }) => type), [
+      "created", "cancel_requested", "status_changed"
+    ]);
 
     // 6. Typed failures: role escalation, workspace escape, unknown role, and ACP turn error.
     const escalation = await sendIpcRequest(socketPath, "delegate.request", {
@@ -573,6 +732,14 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
       /Delegated worker task failed:/iu
     );
 
+    const closed = await sendIpcRequest(
+      socketPath, "coordinator.close", { coordinatorSession: "copilot-root-1" }
+    );
+    assert.deepEqual(closed.result, {
+      coordinatorSession: "copilot-root-1",
+      closed: true
+    });
+
     // Verify permission decisions across both root orchestrator and worker turns.
     assert.deepEqual(
       observedPermissionDecisions.filter((d) => d.tool === "task"),
@@ -589,13 +756,108 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
       )
     );
     assert.ok(
-      observedLaunches.every((launch) => launch.provider === "copilot")
+      observedLaunches.every(
+        (launch) =>
+          launch.provider === "copilot" && launch.modelArg === COPILOT_MODEL
+      )
     );
   } finally {
     httpServer.close();
     await ipc.close();
     await manager.closeAllSessions();
-    COOLDOWNS.clearAfterSuccess("copilot", "copilot");
+    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const failCleanup of [false, true]) {
+  test(`cancelling during ACP startup reports ${failCleanup ? "failed cleanup" : "completed cancellation"} without dispatching the prompt`, { timeout: 10_000 }, async () => {
+    const startupEntered = Promise.withResolvers<void>();
+    const releaseStartup = Promise.withResolvers<void>();
+    let promptCount = 0;
+    let transportCloseCount = 0;
+    const manager = new XacpxSessionManager({
+      policy: copilotOnlyPolicy(),
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "cancelled-startup-fixture" })
+          .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            agentCapabilities: { loadSession: false }
+          }))
+          .onRequest(AGENT_METHODS.session_new, async () => {
+            startupEntered.resolve();
+            await releaseStartup.promise;
+            return { sessionId: "cancelled-startup-acp" };
+          })
+          .onRequest(AGENT_METHODS.session_prompt, async () => {
+            promptCount += 1;
+            return { stopReason: "end_turn" };
+          })
+          .onRequest(AGENT_METHODS.session_close, async () => ({})),
+        close: () => {
+          transportCloseCount += 1;
+          if (failCleanup) throw new Error("Fixture transport cleanup failed");
+        }
+      })
+    });
+    const root = mkdtempSync("/tmp/ad-acp-cancel-");
+    const socketPath = path.join(root, "ipc.sock");
+    const server = await startXacpxOrchestrationIpcServer({
+      socketPath,
+      manager,
+      authorizedWorkspaceRoot: root,
+      repositoryRoot: REPO_ROOT
+    });
+    try {
+      const coordinatorSession = "starting-child";
+      const register = await sendIpcRequest(socketPath, "coordinator.register_external", {
+        coordinatorSession,
+        workspace: root
+      });
+      assert.equal(register.error, undefined);
+      const delegated = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: coordinatorSession,
+        targetAgent: "worker",
+        cwd: root,
+        task: "Fixture prompt"
+      });
+      assert.equal(delegated.error, undefined);
+      const { taskId } = delegated.result as { taskId: string };
+      await startupEntered.promise;
+
+      const identity = { coordinatorSession, taskId };
+      const cancellation = sendIpcRequest(socketPath, "task.cancel", identity);
+      const repeatedCancellation = sendIpcRequest(socketPath, "task.cancel", identity);
+      const pending = await sendIpcRequest(socketPath, "task.watch", {
+        ...identity,
+        mode: "next_event",
+        afterSeq: 1,
+        timeoutMs: 2000
+      });
+      assert.equal((pending.result as { status: string }).status, "event");
+      releaseStartup.resolve();
+
+      const [first, second] = await Promise.all([cancellation, repeatedCancellation]);
+      assert.equal(first.error, undefined);
+      assert.deepEqual(second.result, first.result);
+      const task = first.result as {
+        status: string;
+        cancelCompletedAt?: string;
+        events: Array<{ type: string }>;
+      };
+      assert.equal(task.status, failCleanup ? "failed" : "cancelled");
+      assert.equal(Boolean(task.cancelCompletedAt), !failCleanup);
+      assert.deepEqual(task.events.map(({ type }) => type), [
+        "created", "cancel_requested", "status_changed"
+      ]);
+      assert.equal(promptCount, 0);
+      assert.equal(transportCloseCount, 1);
+    } finally {
+      releaseStartup.resolve();
+      await server.close();
+      await manager.closeAllSessions();
+      COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

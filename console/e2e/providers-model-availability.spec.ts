@@ -18,7 +18,7 @@ const NOT_OBSERVED = "Not observed";
 const PROVIDERS_TAB_URL = "/providers?tab=providers";
 const PROVIDER_DETAIL_URL_PATTERN = /\/providers\/[A-Za-z0-9._-]+$/u;
 
-test("Providers distinguishes live, stale, unavailable, and unsupported models", async ({
+test("Providers distinguishes observed, stale, declared, and unsupported models", async ({
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -39,9 +39,18 @@ test("Providers distinguishes live, stale, unavailable, and unsupported models",
   await expect(page.locator('[data-provider-discovery="codex"]')).toContainText(
     "Stale · 1 last-known models"
   );
+  const copilot = page.locator('[data-provider-discovery="copilot"]');
+  await expect(copilot).toHaveAttribute("data-discovery-status", "declared");
   await expect(
-    page.locator('[data-provider-discovery="copilot"]')
-  ).toContainText("Unavailable");
+    copilot.getByRole("link", { name: "Declared, not discovered" })
+  ).toHaveAttribute(
+    "href",
+    "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models"
+  );
+  const copilotModel = page
+    .getByRole("row")
+    .filter({ hasText: "gpt-5.3-codex" });
+  await expect(copilotModel).toContainText("Declared, not discovered");
   await expect(
     page.locator(`[data-unsupported-model="${UNSUPPORTED_MODEL_ID}"]`)
   ).toBeVisible();
@@ -63,6 +72,14 @@ test("Providers distinguishes live, stale, unavailable, and unsupported models",
     );
   expect(currentOptions).toEqual(["", "sonnet"]);
   expect(currentOptions).not.toContain(UNSUPPORTED_MODEL_ID);
+
+  const declaredModel = page.locator(
+    '[data-select="role-model-copilot-orchestrator"]'
+  );
+  await expect(declaredModel).toBeEnabled();
+  await expect(
+    declaredModel.locator('option[value="gpt-5.3-codex"]')
+  ).toHaveText("gpt-5.3-codex — Declared, not discovered");
 
   const staleModel = page.locator(
     '[data-select="role-model-codex-orchestrator"]'

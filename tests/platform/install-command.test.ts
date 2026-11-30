@@ -35,57 +35,80 @@ test("global MCP projection targets follow installed CLI harnesses", () => {
   );
 });
 
-test("typed install command rejects check mode until diagnostic ownership migrates", () => {
-  assert.throws(
+test("typed install command rejects check mode until diagnostic ownership migrates", async () => {
+  await assert.rejects(
     () => runInstallCommand(["--check"]),
     /installer check boundary/
   );
 });
 
-test("typed install command rejects the removed Collector mode and the removed OpenLIT ingress flags", () => {
-  assert.throws(
+test("typed install command rejects the removed Collector mode and the removed OpenLIT ingress flags", async () => {
+  await assert.rejects(
     () => runInstallCommand(["--enable-otel-collector"]),
     /unsupported install option/
   );
-  assert.throws(
+  await assert.rejects(
     () => runInstallCommand(["--disable-otel-collector"]),
     /unsupported install option/
   );
   // The ingress mode is gone: the agents export to OpenLIT and the portable
   // configuration says so, so there is nothing left to select.
-  assert.throws(
+  await assert.rejects(
     () => runInstallCommand(["--enable-openlit-ingress"]),
     /unsupported install option/
   );
-  assert.throws(
+  await assert.rejects(
     () => runInstallCommand(["--disable-openlit-ingress"]),
     /unsupported install option/
   );
 });
 
-test("typed install command rejects unknown options", () => {
-  assert.throws(
+test("typed install command rejects unknown options", async () => {
+  await assert.rejects(
     () => runInstallCommand(["--unknown"]),
     /unsupported install option/
   );
 });
 
-test("tunnel install flags cannot be combined with materialize-only or each other", () => {
-  assert.throws(
-    () => runInstallCommand(["--materialize-only", "--enable-chatgpt-tunnel"]),
-    /requires a normal install/
+test("scripts/install.sh loads the real CLI with native Node type stripping", () => {
+  const result = spawnSync(
+    "bash",
+    [installerScriptPath, "--enable-chatgpt-tunnel", "--materialize-only"],
+    {
+      cwd: repositoryRoot,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+        PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
+      },
+      encoding: "utf8",
+      timeout: 30_000
+    }
   );
-  assert.throws(
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(
+    result.stderr,
+    /ChatGPT tunnel setup requires a normal install/u
+  );
+});
+
+test("tunnel disable rejects options that require installation", async () => {
+  await assert.rejects(
     () => runInstallCommand(["--materialize-only", "--disable-chatgpt-tunnel"]),
     /requires a normal install/
   );
-  assert.throws(
+  await assert.rejects(
     () =>
       runInstallCommand([
         "--enable-chatgpt-tunnel",
         "--disable-chatgpt-tunnel"
       ]),
     /Choose only one/
+  );
+  await assert.rejects(
+    () => runInstallCommand(["--rotate-ingress-secret", "--disable-chatgpt-tunnel"]),
+    /Router ingress secret rotation cannot be combined/
   );
 });
 
@@ -216,7 +239,7 @@ test("scripts/install.sh loads repository-root .env via --env-file-if-exists and
   });
 });
 
-test("normal install checks required Keychain API keys without migrating or overwriting Keychain", () => {
+test("normal install checks required Keychain API keys without migrating or overwriting Keychain", async () => {
   const root = realpathSync(
     mkdtempSync(path.join(tmpdir(), "autodev-install-keychain-check-"))
   );
@@ -251,7 +274,7 @@ test("normal install checks required Keychain API keys without migrating or over
         throw new Error("not found");
       }
     };
-    assert.throws(
+    await assert.rejects(
       () =>
         runInstallCommand([], {
           repositoryRoot: path.resolve(path.dirname(installerScriptPath), ".."),

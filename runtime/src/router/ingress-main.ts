@@ -27,12 +27,9 @@ export async function startRouterIngressProcess(
   environment: NodeJS.ProcessEnv = process.env
 ): Promise<RouterIngressProcessHandle> {
   const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
-  const controlToken = environment.AUTODEV_ROUTER_INGRESS_CONTROL_TOKEN;
   const releasesDirectory = environment.AUTODEV_ROUTER_RELEASES_DIRECTORY;
-  if (!controlSocket || !controlToken || !releasesDirectory) {
-    throw new Error(
-      "Ingress requires CONTROL_SOCKET, CONTROL_TOKEN and RELEASES_DIRECTORY"
-    );
+  if (!controlSocket || !releasesDirectory) {
+    throw new Error("Ingress requires CONTROL_SOCKET and RELEASES_DIRECTORY");
   }
   const port = Number(environment.CODEX_MODEL_ROUTER_PORT ?? "4100");
   const host = environment.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
@@ -60,7 +57,6 @@ export async function startRouterIngressProcess(
   const supervisor = new RouterIngressSupervisor({
     ingress,
     controlSocket,
-    controlToken,
     releasesDirectory,
     xacpxSocketPath,
     ...(workerShutdownTimeout !== undefined && {
@@ -74,7 +70,7 @@ export async function startRouterIngressProcess(
     await ingress.listen(port, host);
     if (controlListener) {
       const boundControlApiServer = createServer((request, response) =>
-        ingress.forwardActiveOnly(request, response)
+        ingress.forwardControlRequest(request, response)
       );
       boundControlApiServer.keepAliveTimeout = 65_000;
       boundControlApiServer.headersTimeout = 66_000;
@@ -138,13 +134,17 @@ export async function startRouterIngressProcess(
     environment.AUTODEV_ROUTER_INITIAL_GENERATION_ID?.trim();
   const initialWorkerEntry =
     environment.AUTODEV_ROUTER_INITIAL_WORKER_ENTRY?.trim();
-  if (initialGenerationId && initialWorkerEntry) {
+  try {
+    await supervisor.startInitialWorker(initialGenerationId && initialWorkerEntry
+      ? { id: initialGenerationId, entry: initialWorkerEntry }
+      : null);
+  } catch (error) {
     try {
-      await supervisor.activate(initialGenerationId, initialWorkerEntry);
-    } catch (error) {
-      await close().catch(() => undefined);
-      throw error;
+      await close();
+    } catch {
+      // Preserve the startup error if cleanup also fails.
     }
+    throw error;
   }
 
   return { ingress, supervisor, controlApiServer, close };

@@ -22,8 +22,8 @@ A replaced generation is kept for {@link GENERATION_RETENTION_MS} after it
 stops being current: long-lived Codex sessions and the MCP servers they
 started still import from it.
 */
-import { createHash } from "node:crypto";
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -38,16 +38,18 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import {
+  RUNTIME_SOURCE_GENERATION_PREFIX,
+  runtimeSourceGenerationName,
+  type RuntimeSourceTree
+} from "../shared/runtime-source-release.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
 
 /**
 The `$CODEX_HOME` entry every launcher, hook and service imports through.
 */
 export const RUNTIME_SOURCE_LINK = "src";
-/**
-Every generation's directory name starts with this.
-*/
-const GENERATION_PREFIX = ".src-";
 /**
 In-progress builds: `.src-<hash>.tmp-<pid>`.
 */
@@ -60,17 +62,6 @@ const SWAP_PREFIX = `${RUNTIME_SOURCE_LINK}.swap-`;
 How long a replaced generation outlives its replacement.
 */
 export const GENERATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-
-export interface RuntimeSourceTree {
-  /**
-  Tree-relative path (`router/server.ts`, `package.json`) to its content.
-  */
-  readonly files: ReadonlyMap<string, string | Buffer>;
-  /**
-  The `node_modules` directory the tree's own `node_modules` links to.
-  */
-  readonly nodeModules: string;
-}
 
 export interface RuntimeSourceGenerationResult {
   /**
@@ -85,20 +76,6 @@ export interface RuntimeSourceGenerationResult {
   Generations and abandoned build artifacts this call removed.
   */
   readonly collected: readonly string[];
-}
-
-/**
-The directory name a tree is published under: its content hash.
-*/
-export function runtimeSourceGenerationName(tree: RuntimeSourceTree): string {
-  const hash = createHash("sha256");
-  for (const relativePath of [...tree.files.keys()].sort()) {
-    const content = Buffer.from(tree.files.get(relativePath)!);
-    hash.update(`${relativePath}\0${content.length}\0`);
-    hash.update(content);
-  }
-  hash.update(`node_modules\0${tree.nodeModules}`);
-  return `${GENERATION_PREFIX}${hash.digest("hex").slice(0, 16)}`;
 }
 
 /**
@@ -118,8 +95,9 @@ export function currentRuntimeSourceGeneration(
 
 /**
 Publish `tree` as a generation, make it current, and collect generations
-past their retention while never collecting protected live or rollback
-generations. Idempotent: an install whose tree is already current changes nothing.
+past their retention while never collecting releases protected by the live
+ingress, its workers, or rollback. Reinstalling an already current tree leaves
+the publication link in place.
 */
 export function materializeRuntimeSourceGeneration(
   codexHome: string,
@@ -134,8 +112,19 @@ export function materializeRuntimeSourceGeneration(
   let isSwapped = false;
   if (previous !== generation) {
     publishGeneration(codexHome, generation, tree);
-    swapCurrentGeneration(codexHome, generation, now);
-    isSwapped = true;
+    const lease = tryAcquireRuntimeDirectoryLease(
+      path.join(codexHome, generation),
+      "shared"
+    );
+    if (lease === null) {
+      throw new Error("Runtime release is unavailable for publication: " + generation);
+    }
+    try {
+      swapCurrentGeneration(codexHome, generation, now);
+      isSwapped = true;
+    } finally {
+      closeSync(lease);
+    }
   }
   return {
     generation,
@@ -150,9 +139,8 @@ export function materializeRuntimeSourceGeneration(
 }
 
 /**
-Read live active/retiring/rollback release directory names recorded by the
-Router ingress supervisor so garbage collection never deletes them or their
-dependency closures.
+Read the release names pinned by the Router ingress supervisor for itself,
+its workers, and rollback. Keeping a release also retains its dependency closure.
 */
 export function resolveProtectedRuntimeGenerations(
   codexHome: string
@@ -168,7 +156,7 @@ export function resolveProtectedRuntimeGenerations(
     };
     if (Array.isArray(parsed.protectedReleases)) {
       for (const item of parsed.protectedReleases) {
-        if (typeof item === "string" && item.startsWith(GENERATION_PREFIX)) {
+        if (typeof item === "string" && item.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX)) {
           protectedSet.add(item);
         }
       }
@@ -224,7 +212,7 @@ function swapCurrentGeneration(
   const link = path.join(codexHome, RUNTIME_SOURCE_LINK);
   const previous = currentRuntimeSourceGeneration(codexHome);
   if (previous === null && exists(link)) {
-    const retired = `${GENERATION_PREFIX}directory-${now}`;
+    const retired = `${RUNTIME_SOURCE_GENERATION_PREFIX}directory-${now}`;
     renameSync(link, path.join(codexHome, retired));
     markReplaced(path.join(codexHome, retired), now);
   }
@@ -258,22 +246,45 @@ function collectGenerations(
   for (const name of readdirSync(codexHome)) {
     const entry = path.join(codexHome, name);
     const abandoned =
-      (name.startsWith(GENERATION_PREFIX) && name.includes(BUILD_MARKER)) ||
+      (name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) && name.includes(BUILD_MARKER)) ||
       name.startsWith(SWAP_PREFIX);
     if (abandoned) {
       if (processAlive(Number(name.slice(name.lastIndexOf("-") + 1)))) continue;
+      rmSync(entry, { recursive: true, force: true });
     } else if (
-      !name.startsWith(GENERATION_PREFIX) ||
+      !name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) ||
       name === current ||
       protectedGenerations.has(name) ||
-      now - lstatSync(entry).mtimeMs < GENERATION_RETENTION_MS
+      !didCollectExpiredGeneration(codexHome, name, now)
     ) {
       continue;
     }
-    rmSync(entry, { recursive: true, force: true });
     collected.push(name);
   }
   return collected;
+}
+
+function didCollectExpiredGeneration(
+  codexHome: string,
+  name: string,
+  now: number
+): boolean {
+  const directory = path.join(codexHome, name);
+  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return false;
+  const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+  if (lease === null) return false;
+  try {
+    if (
+      now - lstatSync(directory).mtimeMs < GENERATION_RETENTION_MS ||
+      resolveProtectedRuntimeGenerations(codexHome).has(name)
+    ) {
+      return false;
+    }
+    rmSync(directory, { recursive: true, force: true });
+    return true;
+  } finally {
+    closeSync(lease);
+  }
 }
 
 function processAlive(pid: number): boolean {

@@ -7,7 +7,6 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { httpHealthProbe } from "./health-probe.ts";
-import { resolveServiceNode } from "./host-arch.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
 import { waitForProbe } from "./wait-for-probe.ts";
@@ -69,7 +68,7 @@ export function resolveConsoleEnsureOptions(
       `${LABEL_AUTODEV_CONSOLE}.plist`
     ),
     launcher: path.join(codexHome, "hooks", "run-autodev-console.sh"),
-    nodeBin: resolveServiceNode(home),
+    nodeBin: process.execPath,
     readyTimeoutMs:
       Number.parseInt(environment.AUTODEV_CONSOLE_READY_TIMEOUT_MS ?? "5000") ||
       DEFAULT_READY_TIMEOUT_MS,

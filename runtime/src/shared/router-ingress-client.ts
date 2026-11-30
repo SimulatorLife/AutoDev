@@ -4,6 +4,7 @@ import path from "node:path";
 export interface IngressStatusResponse {
   readonly ready: boolean;
   readonly activeGenerationId: string | null;
+  readonly activeReleaseName: string | null;
   readonly rollbackGenerationId: string | null;
   readonly generations: ReadonlyArray<{
     readonly id: string;
@@ -97,6 +98,24 @@ export async function queryIngressStatus(
   }
 }
 
+export async function rotateIngressControlSecret(
+  controlSocket: string,
+  controlToken: string
+): Promise<void> {
+  const result = await controlRequest<{ rotated?: boolean }>({
+    controlSocket,
+    controlToken,
+    method: "POST",
+    pathname: "/v1/control-secret/rotate",
+    timeoutMs: 3000
+  });
+  if (result.status !== 200 || result.body?.rotated !== true) {
+    throw new Error(
+      `Router ingress refused control-secret rotation (HTTP ${result.status})`
+    );
+  }
+}
+
 export async function activateIngressGeneration(
   controlSocket: string,
   controlToken: string,
@@ -164,6 +183,7 @@ export function uniqueGenerationId(
 ): string {
   const candidate = GENERATION_ID_PATTERN.test(base) ? base : "release";
   const used = new Set(status?.generations.map((item) => item.id));
+  if (status?.rollbackGenerationId) used.add(status.rollbackGenerationId);
   if (!used.has(candidate)) return candidate;
   let counter = 2;
   while (used.has(`${candidate}.${counter}`)) counter += 1;

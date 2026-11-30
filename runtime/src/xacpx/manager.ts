@@ -30,6 +30,7 @@ import {
   type RequestPermissionResponse,
   type Stream
 } from "@agentclientprotocol/sdk";
+import type { ProviderRole } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import {
   type AcpProviderId,
@@ -230,6 +231,13 @@ agent prose, quoted errors and partial results are not CLI diagnostics.
 */
 const ANTIGRAVITY_QUOTA_BANNER =
   /^⚠\uFE0F? Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d{1,6}[hms])+\.)?$/u;
+
+export class AcpSessionCleanupFailure extends Error {
+  constructor(cause: unknown) {
+    super("ACP session cleanup failed.", { cause });
+    this.name = "AcpSessionCleanupFailure";
+  }
+}
 
 export class AcpTurnFailure extends Error {
   readonly limit: ProviderLimit | null;
@@ -626,6 +634,19 @@ async function connectLiveAcpSession(
   }
 }
 
+async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
+  try {
+    await live.connection.agent.request(AGENT_METHODS.session_close, {
+      sessionId: live.acpSessionId
+    });
+  } catch {
+    // Agent may already have closed the session or not implement session/close.
+  }
+  live.activeSession.dispose();
+  live.connection.close();
+  await live.transport.close?.();
+}
+
 /**
 In-memory registry pinning each session to its chosen provider and enforcing
 role/provider eligibility boundaries.
@@ -662,6 +683,84 @@ export class XacpxSessionManager {
     this.pinLedger = options?.pinLedger ?? null;
   }
 
+  private selectPinnedCandidate(
+    pinned: PinnedSessionRecord,
+    role: string,
+    tier: string | null,
+    scope: ProviderRole
+  ): Candidate {
+    const { sessionId, provider, model, reasoningEffort } = pinned;
+    if (pinned.role !== role) {
+      throw new Error(
+        `Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`
+      );
+    }
+    const disabledReason = this.policy.routeDisabledReason(pinned, scope);
+    if (disabledReason === "model_disabled") {
+      throw new Error(
+        `Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`
+      );
+    }
+    const route = this.policy.providerRoute(provider);
+    const isRanked =
+      tier !== null &&
+      this.policy
+        .effectiveProviderGroups(tier, scope)
+        .some((group) => group.includes(provider));
+    if (
+      !route ||
+      disabledReason !== null ||
+      !isRanked ||
+      !this.policy.providerReachesRoleMcp(provider, role)
+    ) {
+      throw new Error(
+        `Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`
+      );
+    }
+    if (COOLDOWNS.isCooling(provider, Date.now(), model)) {
+      throw new Error(
+        `Pinned provider '${provider}' is cooling down; start a new session instead of hopping mid-session.`
+      );
+    }
+    return { ...route, model, reasoningEffort };
+  }
+
+  private unavailableCandidateDetails(
+    tier: string,
+    scope: ProviderRole,
+    role: string
+  ): string {
+    const blockers = this.policy.tierServingBlockers(tier, scope);
+    const excluded = this.policy.excludedProviders(tier, scope);
+    const reasons = new Map(
+      excluded.map(({ provider, reason }) => [provider, reason])
+    );
+    for (const provider of blockers.disabled) {
+      if (!reasons.has(provider)) reasons.set(provider, "disabled");
+    }
+    for (const provider of blockers.cannotDelegate) {
+      reasons.set(provider, "delegation unavailable");
+    }
+    const genericReason = "no eligible model or execution transport";
+    for (const provider of blockers.servable) {
+      if (!reasons.has(provider)) reasons.set(provider, genericReason);
+    }
+    const tierProviders = this.policy.effectiveProviderGroups(tier, scope).flat();
+    for (const provider of tierProviders) {
+      const known = reasons.get(provider);
+      if (known !== undefined && known !== genericReason) continue;
+      if (this.policy.providerReachesRoleMcp(provider, role)) continue;
+      reasons.set(
+        provider,
+        `its transport cannot reach the MCP surface of role '${role}'`
+      );
+    }
+    return Array.from(
+      reasons,
+      ([provider, reason]) => `${provider}: ${reason}`
+    ).join("; ");
+  }
+
   getPinnedSession(sessionId: string): PinnedSessionRecord | null {
     return this.pins.get(sessionId) ?? null;
   }
@@ -693,101 +792,39 @@ export class XacpxSessionManager {
   */
   selectCandidateForSession(sessionId: string, role: string): Candidate {
     const pinned = this.pins.get(sessionId);
+    const scope = role === "orchestrator" ? "orchestrator" : "subagent";
+    const tier =
+      scope === "orchestrator"
+        ? this.policy.config.orchestrator.tier
+        : this.policy.tierForRole(role);
+
+    if (pinned) return this.selectPinnedCandidate(pinned, role, tier, scope);
+
     const rawCandidates =
-      role === "orchestrator"
+      scope === "orchestrator"
         ? this.policy.orchestratorCandidates()
         : this.policy.roleCandidates(role);
-
     const eligible = rawCandidates.filter((candidate) =>
       this.policy.providerReachesRoleMcp(candidate.provider, role)
     );
-
-    if (pinned) {
-      if (pinned.role !== role) {
-        throw new Error(
-          `Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`
-        );
-      }
-      const matching = eligible.find(
-        (candidate) => candidate.provider === pinned.provider
-      );
-      if (!matching) {
-        throw new Error(
-          `Pinned provider '${pinned.provider}' is no longer eligible for session ${sessionId} (${role}).`
-        );
-      }
-      if (COOLDOWNS.isCooling(pinned.provider, Date.now(), pinned.model)) {
-        throw new Error(
-          `Pinned provider '${matching.provider}' is cooling down; start a new session instead of hopping mid-session.`
-        );
-      }
-      return {
-        ...matching,
-        model: pinned.model,
-        reasoningEffort: pinned.reasoningEffort
-      };
-    }
-
     const now = Date.now();
     const healthy = eligible.find(
       (candidate) =>
         !COOLDOWNS.isCooling(candidate.provider, now, candidate.model)
     );
-    if (!healthy && eligible.length > 0) {
+    if (healthy) return healthy;
+    if (eligible.length > 0) {
       throw new Error(
         `All eligible provider candidates for role '${role}' are cooling down: ${eligible.map((candidate) => candidate.provider).join(", ")}.`
       );
     }
-    const chosen = healthy;
-    if (!chosen) {
-      const tier =
-        role === "orchestrator"
-          ? this.policy.config.orchestrator.tier
-          : this.policy.tierForRole(role);
-      const scope = role === "orchestrator" ? "orchestrator" : "subagent";
-      const blockers = tier
-        ? this.policy.tierServingBlockers(tier, scope)
-        : null;
-      const excluded = tier ? this.policy.excludedProviders(tier, scope) : [];
-      const reasons = new Map(
-        excluded.map(({ provider, reason }) => [provider, reason])
-      );
-      for (const provider of blockers?.disabled ?? []) {
-        if (!reasons.has(provider)) reasons.set(provider, "disabled");
-      }
-      for (const provider of blockers?.cannotDelegate ?? []) {
-        reasons.set(provider, "delegation unavailable");
-      }
-      for (const provider of blockers?.servable ?? []) {
-        if (!reasons.has(provider)) {
-          reasons.set(provider, "no eligible model or execution transport");
-        }
-      }
-      // A provider that is ranked and enabled but whose transport cannot reach
-      // this role's MCP surface is named with the reason, so the refusal says
-      // what the operator has to change rather than that nothing is enabled.
-      const genericReason = "no eligible model or execution transport";
-      const tierProviders = tier
-        ? this.policy.effectiveProviderGroups(tier, scope).flat()
-        : [];
-      for (const provider of tierProviders) {
-        const known = reasons.get(provider);
-        if (known !== undefined && known !== genericReason) continue;
-        if (this.policy.providerReachesRoleMcp(provider, role)) continue;
-        reasons.set(
-          provider,
-          `its transport cannot reach the MCP surface of role '${role}'`
-        );
-      }
-      const details = Array.from(
-        reasons,
-        ([provider, reason]) => `${provider}: ${reason}`
-      ).join("; ");
-      throw new Error(
-        `No eligible provider candidate found for role '${role}'.${details ? ` ${details}.` : ""}`
-      );
-    }
-    return chosen;
+
+    const details = tier
+      ? this.unavailableCandidateDetails(tier, scope, role)
+      : "";
+    throw new Error(
+      `No eligible provider candidate found for role '${role}'.${details ? ` ${details}.` : ""}`
+    );
   }
 
   /**
@@ -987,6 +1024,7 @@ export class XacpxSessionManager {
       this.opencliSessions.set(request.sessionId, opencli);
     }
     try {
+      signal?.throwIfAborted();
       if (plan.kind === "opencli" && opencli) {
         const controller = new AbortController();
         const { promise: settled, resolve: settle } =
@@ -1049,6 +1087,14 @@ export class XacpxSessionManager {
           plan.launch,
           this.acpTransportFactory
         );
+        if (signal?.aborted) {
+          try {
+            await closeLiveAcpSession(handle);
+          } catch (error) {
+            throw new AcpSessionCleanupFailure(error);
+          }
+          signal.throwIfAborted();
+        }
         this.liveSessions.set(request.sessionId, handle);
         this.pinLedger?.recordAcpSession(
           request.sessionId,
@@ -1058,6 +1104,7 @@ export class XacpxSessionManager {
       executorStarted = true;
       recordLaunch("started", plan.session);
 
+      signal?.throwIfAborted();
       const onAbort = (): void => {
         void this.cancelSession(request.sessionId).catch(() => undefined);
       };
@@ -1193,16 +1240,7 @@ export class XacpxSessionManager {
     this.liveSessions.delete(sessionId);
     const hadPin = this.clearPinnedSession(sessionId);
     if (!live) return hadPin;
-    try {
-      await live.connection.agent.request(AGENT_METHODS.session_close, {
-        sessionId: live.acpSessionId
-      });
-    } catch {
-      // Agent may already have closed the session or not implement session/close.
-    }
-    live.activeSession.dispose();
-    live.connection.close();
-    await live.transport.close?.();
+    await closeLiveAcpSession(live);
     return true;
   }
 

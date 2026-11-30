@@ -52,6 +52,21 @@ test("Disabling a provider's orchestrator role reaches the Runtime and stays sho
   await expect(page.locator(PRIORITY_SELECT)).toHaveValue("disabled");
 });
 
+test("A documented Copilot model reaches the Runtime and survives reload", async ({
+  page,
+  request
+}) => {
+  await page.goto(PROVIDERS_URL);
+  const model = page.locator('[data-select="role-model-copilot-orchestrator"]');
+  await expect(model).toHaveValue("");
+  await model.selectOption("gpt-5.3-codex");
+  await expect
+    .poll(async () => (await roleWrites(request))["copilot:orchestrator"])
+    .toMatchObject({ model: "gpt-5.3-codex" });
+  await page.reload();
+  await expect(model).toHaveValue("gpt-5.3-codex");
+});
+
 test("A refused role change does not keep showing the refused choice", async ({
   page,
   request

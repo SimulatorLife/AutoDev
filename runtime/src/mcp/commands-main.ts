@@ -12,7 +12,6 @@ import {
   closeSync,
   constants,
   fstatSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -21,8 +20,7 @@ import {
   realpathSync,
   rmdirSync,
   statSync,
-  unlinkSync,
-  writeSync
+  unlinkSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -39,6 +37,11 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
+import {
+  recordLeaseTransition,
+  SUPERVISED_NOT_STARTED_KEY,
+  SUPERVISED_SETTLED_KEY
+} from "./command-recovery-record.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import {
   type CommandCatalogue,
@@ -318,13 +321,15 @@ function sameDirectory(
 /**
 Who holds a lease, and which command it was taken for.
 
-The holder is the server process that took the lease; the command is the
-root process recorded after launch. Only an explicit settlement record
-establishes that the executor finished its descendant cleanup.
+The holder is the server process that took the lease; the command PID
+names the independent supervisor registered before launch (older records
+may name the command root). Only explicit settlement evidence establishes
+that the executor finished its descendant cleanup.
 */
 interface CommandLeaseRecord {
   readonly holder: number;
   readonly command: number | null;
+  readonly prepared: boolean;
   readonly settled: boolean;
   readonly cleanupUncertain: boolean;
 }
@@ -350,6 +355,9 @@ const LEASE_FILE_PREFIX = "command-";
 const LEASE_FILE_SUFFIX = ".lock";
 const LEASE_HOLDER_KEY = "holder";
 const LEASE_COMMAND_KEY = "command";
+// This marker is written only by the gated supervisor protocol. The
+// supervisor PID must be durably registered before the start message.
+const LEASE_PREPARED_KEY = "prepared";
 const LEASE_SETTLED_KEY = "settled";
 const LEASE_UNCERTAIN_KEY = "uncertain";
 const LEASE_WORKSPACE_KEY = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -391,7 +399,10 @@ whose provenance is unknown is never reclaimed.
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
   let holder: number | null = null;
   let command: number | null = null;
+  let prepared = false;
   let settled = false;
+  let supervisedSettled = false;
+  let supervisedNotStarted = false;
   let cleanupUncertain = false;
   // A partial write is not a settlement record.
   if (!content.endsWith("\n")) return null;
@@ -401,28 +412,51 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
     if (separator <= 0) return null;
     const key = line.slice(0, separator);
     const value = line.slice(separator + 1);
+    // A detached supervisor can finish after the broker has given up
+    // waiting for its reply. Its independently verified evidence remains
+    // valid even when the broker already recorded uncertainty.
+    if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) {
+      if (
+        value !== "1" || holder === null || supervisedSettled || supervisedNotStarted ||
+        (key === SUPERVISED_SETTLED_KEY && command === null) ||
+        (key === SUPERVISED_NOT_STARTED_KEY && !prepared)
+      ) return null;
+      supervisedSettled = key === SUPERVISED_SETTLED_KEY;
+      supervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
+      continue;
+    }
     if (settled || cleanupUncertain) return null;
+    if (key === LEASE_PREPARED_KEY) {
+      if (value !== "1" || holder === null || prepared || command !== null || supervisedSettled)
+        return null;
+      prepared = true;
+      continue;
+    }
     if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) {
       if (value !== "1" || holder === null) return null;
       settled = key === LEASE_SETTLED_KEY;
       cleanupUncertain = key === LEASE_UNCERTAIN_KEY;
       continue;
     }
-    if (!LEASE_PROCESS_ID.test(value)) return null;
+    if (supervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
     const pid = Number(value);
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
     if (key === LEASE_HOLDER_KEY) {
       if (holder !== null) return null;
       holder = pid;
     } else if (key === LEASE_COMMAND_KEY) {
-      if (command !== null) return null;
+      if (holder === null || command !== null) return null;
       command = pid;
     } else {
       return null;
     }
   }
   if (holder === null) return null;
-  return { holder, command, settled, cleanupUncertain };
+  return {
+    holder, command, prepared,
+    settled: settled || supervisedSettled || supervisedNotStarted,
+    cleanupUncertain: cleanupUncertain && !supervisedSettled && !supervisedNotStarted
+  };
 }
 
 /**
@@ -484,11 +518,17 @@ What a lease's record says about the workspace it protects.
 */
 interface CommandLeaseAssessment {
   readonly state: CommandLeaseState;
+  readonly supervised: boolean;
   readonly holder: number | null;
   readonly command: number | null;
   readonly isHolderAlive: boolean;
   readonly isCommandAlive: boolean;
-  readonly settlement: "settled" | "uncertain" | "unrecorded" | "unreadable";
+  readonly settlement:
+    | "not_started"
+    | "settled"
+    | "uncertain"
+    | "unrecorded"
+    | "unreadable";
 }
 
 /**
@@ -500,6 +540,7 @@ function assessLease(
   if (!record) {
     return {
       state: "unverifiable",
+      supervised: false,
       holder: null,
       command: null,
       isHolderAlive: false,
@@ -510,12 +551,19 @@ function assessLease(
   const isHolderAlive = isProcessAlive(record.holder);
   const isCommandAlive =
     record.command !== null && isProcessAlive(record.command);
+  // A complete prepared record with no registered supervisor proves
+  // that the new protocol never sent a start message. A legacy record
+  // with a missing PID cannot establish the same fact.
+  const notStarted =
+    record.prepared && record.command === null &&
+    !record.settled && !record.cleanupUncertain;
   return {
     state: isHolderAlive
       ? "held"
-      : record.settled && !isCommandAlive
+      : (record.settled || notStarted) && !isCommandAlive
         ? "abandoned"
         : "unverifiable",
+    supervised: record.prepared,
     holder: record.holder,
     command: record.command,
     isHolderAlive,
@@ -524,7 +572,9 @@ function assessLease(
       ? "settled"
       : record.cleanupUncertain
         ? "uncertain"
-        : "unrecorded"
+        : notStarted
+          ? "not_started"
+          : "unrecorded"
   };
 }
 
@@ -543,23 +593,16 @@ function commandWorkspaceLeasePath(
   );
 }
 
-/** Persist each recovery transition before the next execution step. */
-function recordLeaseTransition(descriptor: number, entry: string): void {
-  const bytes = Buffer.from(entry, "utf8");
-  if (writeSync(descriptor, bytes) !== bytes.length)
-    throw new Error("Command recovery guard record was incomplete.");
-  fsyncSync(descriptor);
-}
-
 /**
 Open the lease file, or report that it is already held.
 
-`wx` creates the file only when it does not exist, so exactly one server can
-take the lease for a workspace.
+`ax` creates the file only when it does not exist, so exactly one server can
+take the lease for a workspace. Append mode also protects the independent
+supervisor's evidence from overwriting a concurrent broker transition.
 */
 function openLease(lockPath: string): number | null {
   try {
-    return openSync(lockPath, "wx", 0o600);
+    return openSync(lockPath, "ax", 0o600);
   } catch {
     return null;
   }
@@ -651,10 +694,12 @@ export function createWorkspaceLease(
       if (assessment.settlement === "uncertain")
         return "Workspace command cleanup is uncertain; inspect the retained lease with autodev lease list.";
       const recoveryHint = "Inspect the guard with autodev lease list.";
-      if (assessment.isCommandAlive)
+      if (assessment.isCommandAlive) {
+        const processName = assessment.supervised ? "supervisor" : "command";
         return assessment.isHolderAlive
-          ? `Workspace already has an active command (recorded command PID is live). ${recoveryHint}`
-          : `Workspace recovery guard names a running command whose broker is gone. ${recoveryHint} Do not release until cleanup is verified.`;
+          ? `Workspace already has an active command (recorded ${processName} PID is live). ${recoveryHint}`
+          : `Workspace recovery guard names a running ${processName} whose broker is gone. ${recoveryHint} Do not release until cleanup is verified.`;
+      }
       if (assessment.isHolderAlive)
         return assessment.settlement === "settled"
           ? `Workspace recovery guard records verified settlement but its holder is still live. ${recoveryHint}`
@@ -675,18 +720,29 @@ export function createWorkspaceLease(
       let identity: ReturnType<typeof fstatSync>;
       try {
         identity = fstatSync(descriptor);
-        recordLeaseTransition(descriptor, `${LEASE_HOLDER_KEY}=${process.pid}\n`);
+        recordLeaseTransition(
+          descriptor,
+          `${LEASE_HOLDER_KEY}=${process.pid}\n${LEASE_PREPARED_KEY}=1\n`
+        );
       } catch {
         closeSync(descriptor);
         // Preserve the lease on an uncertain acquisition failure.
         return null;
       }
       let isReleased = false;
+      let commandRecorded = false;
       return {
+        supervisorDescriptor: descriptor,
         noteCommand(pid: number): void {
-          if (isReleased || !Number.isSafeInteger(pid) || pid <= 0)
+          if (isReleased || commandRecorded || !Number.isSafeInteger(pid) || pid <= 0)
             throw new Error("Cannot record the command process.");
+          // Refuse launch if the guard was replaced while preparing inputs.
+          const current = lstatSync(lockPath);
+          if (!sameDirectory(physicalRun, runIdentity) ||
+              current.dev !== identity.dev || current.ino !== identity.ino)
+            throw new Error("Command recovery guard identity changed before launch.");
           recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n`);
+          commandRecorded = true;
         },
         release(cleanupVerified = true): void {
           if (isReleased) return;
@@ -808,7 +864,9 @@ export function releaseCommandLease(
     released: true,
     reason:
       assessment.state === "abandoned"
-        ? "the lease was settled and its holder and command are gone"
+        ? assessment.settlement === "not_started"
+          ? "the broker exited before registering a command supervisor"
+          : "the lease was settled and its holder and command are gone"
         : "the lease was released on the operator's authority"
   };
 }

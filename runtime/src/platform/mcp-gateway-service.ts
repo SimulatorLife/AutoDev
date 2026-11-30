@@ -120,7 +120,6 @@ import {
   installedCommandCatalogueDigest
 } from "./command-catalogue-approval.ts";
 import { httpHealthProbe } from "./health-probe.ts";
-import { resolveServiceNode } from "./host-arch.ts";
 import {
   launchAgentMatches,
   type LaunchAgentValues,
@@ -560,7 +559,6 @@ type ServiceLaunchd = Pick<
 export interface McpGatewayDependencies {
   platform: NodeJS.Platform;
   launchd(): ServiceLaunchd;
-  node(home: string): string;
   supergateway(sourceRoot: string): string;
   backend: typeof externalMcpBackend;
   hasSecret?(name: string, environment: NodeJS.ProcessEnv): boolean;
@@ -1164,7 +1162,6 @@ export function defaultMcpGatewayDependencies(): McpGatewayDependencies {
   return {
     platform: process.platform,
     launchd: () => new LaunchdClient(),
-    node: resolveServiceNode,
     supergateway: resolveSupergateway,
     backend: externalMcpBackend,
     launchValues: resolveLaunchAgentValues,
@@ -1395,6 +1392,8 @@ export async function checkMcpGateway(
   try {
     const state = readMcpGatewayState(paths.codexHome);
     if (!state) return false;
+    const launchValues = dependencies.launchValues(paths);
+    if (state.node !== launchValues.nodeBin) return false;
     const directory = mcpGatewayDirectory(paths.codexHome);
     const generation = generationPath(directory, state.generation);
     const supergatewayRaw = privateRead(
@@ -1449,7 +1448,7 @@ export async function checkMcpGateway(
       launchAgentMatches(
         serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
         serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL),
-        gatewayLaunchValues(paths, state, dependencies.launchValues(paths))
+        gatewayLaunchValues(paths, state, launchValues)
       ) &&
       (await dependencies.ready(
         dependencies.launchd(),
@@ -1515,7 +1514,8 @@ async function reconcileGateway(
       prior?.roles.filter((published) => published !== prior.role)
   );
   const role = roles[0]!;
-  const node = dependencies.node(paths.home);
+  const launchValues = dependencies.launchValues(paths);
+  const node = launchValues.nodeBin;
   const catalogue = readBridgeMcpCatalogue(paths.codexHome);
   const supergateway = dependencies.supergateway(installedRuntimeSource(paths));
   const mcpPort = servicePort(
@@ -1709,7 +1709,7 @@ async function reconcileGateway(
     renderLaunchAgent(
       serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
       candidatePlist,
-      gatewayLaunchValues(paths, state, dependencies.launchValues(paths))
+      gatewayLaunchValues(paths, state, launchValues)
     );
 
     stage = "launchd stop";

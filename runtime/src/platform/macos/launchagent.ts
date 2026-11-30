@@ -74,7 +74,11 @@ export function resolveLaunchAgentValues(
     codexHome: paths.codexHome,
     home: paths.home,
     repositoryRoot: paths.repositoryRoot,
-    nodeBin: resolveServiceNode(paths.home),
+    nodeBin: resolveServiceNode({
+      repositoryRoot: paths.repositoryRoot,
+      home: paths.home,
+      environment
+    }),
     codexBin: findCodexBinary(environment, paths.home) ?? "",
     consolePort: String(resolveConsolePort(environment.AUTODEV_CONSOLE_PORT))
   };

@@ -164,11 +164,13 @@ v43: the MCP runtime read (v2) publishes the gateway snapshot timestamp and
 a nullable bounded in-flight RPC projection, independent of completed calls.
 v44: the MCP runtime read (v3) adds nullable gateway-wide native Task pin
 counts, separate from RPCs and historical call evidence.
+v45: provider model discovery (v2) distinguishes documented declarations
+from account observations, including when assigning or enabling a model.
 */
 export const CONTROL_API_CONTRACT = {
   path: "/control/contracts",
   schema: "autodev-control-api-contract-v1",
-  version: 44
+  version: 45
 } as const;
 
 export const controlApiContractResponseSchema = z

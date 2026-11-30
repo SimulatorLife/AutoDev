@@ -5657,7 +5657,7 @@ const server = createServer(
     }
     if (url.pathname === "/control/provider-models") {
       sendJson(response, {
-        schema: "autodev-control-provider-model-discovery-v1",
+        schema: "autodev-control-provider-model-discovery-v2",
         source: "runtime-provider-discovery",
         providers: [
           {
@@ -5704,10 +5704,16 @@ const server = createServer(
           {
             provider: "copilot",
             discovery: {
-              status: "unavailable",
-              source: null,
-              lastAttemptAt: null,
-              reason: "The fixture has no Copilot model listing adapter."
+              status: "declared",
+              source:
+                "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models",
+              models: [
+                {
+                  id: "gpt-5.3-codex",
+                  displayName: null,
+                  routeability: { status: "supported" }
+                }
+              ]
             }
           }
         ]

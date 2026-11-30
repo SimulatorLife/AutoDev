@@ -15,6 +15,8 @@ import {
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
   ANTIGRAVITY_PROVIDER_PATTERNS,
+  COPILOT_DECLARED_MODEL_IDS,
+  COPILOT_MODEL_DECLARATION_SOURCE,
   OPENCLI_PROVIDERS,
   type OpencliProvider
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
@@ -814,19 +816,6 @@ function defaultAdapters(): Readonly<
   };
 }
 
-function routeability(
-  provider: string,
-  modelId: string
-): ControlApiDiscoveredProviderModel["routeability"] {
-  const route = ROUTES.find((candidate) => candidate.provider === provider);
-  return route?.pattern.test(modelId)
-    ? { status: "supported" }
-    : {
-        status: "unsupported",
-        reason: "Runtime has no route for this model ID."
-      };
-}
-
 function unavailable(
   source: string | null,
   lastAttemptAt: string | null,
@@ -865,6 +854,21 @@ export class ProviderModelDiscoveryService {
     this.onSnapshotChanged = options.onSnapshotChanged;
     this.onSignIn = options.onSignIn;
     for (const provider of this.providerIds()) {
+      if (provider === "copilot") {
+        const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
+          id,
+          displayName: null,
+          routeability: ROUTING_POLICY.modelRouteability(provider, id)
+        }));
+        persistedProviderModels.delete(provider);
+        ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+        this.states.set(provider, {
+          status: "declared",
+          source: COPILOT_MODEL_DECLARATION_SOURCE,
+          models
+        });
+        continue;
+      }
       const adapter = this.adapters[provider];
       if (!adapter) {
         persistedProviderModels.delete(provider);
@@ -885,7 +889,7 @@ export class ProviderModelDiscoveryService {
           (model) =>
             ({
               ...model,
-              routeability: routeability(provider, model.id)
+              routeability: ROUTING_POLICY.modelRouteability(provider, model.id)
             }) satisfies ControlApiDiscoveredProviderModel
         );
         const reason = persisted.reason
@@ -1003,13 +1007,16 @@ export class ProviderModelDiscoveryService {
 
   /**
   Re-read one provider's listing now, as an operator's provider check does,
-  and return its discovery state afterwards; null for a provider with no
-  listing adapter. It does not wait for, or disturb, the periodic refresh.
+  and return its discovery state afterwards. A declaration needs no probe.
+  A provider with no listing or declaration returns null.
   */
   async refreshProvider(
     provider: string
   ): Promise<ControlApiProviderModelDiscovery | null> {
-    if (this.stopped || !this.adapters[provider]) return null;
+    if (this.stopped) return null;
+    const state = this.states.get(provider);
+    if (state?.status === "declared") return state;
+    if (!Object.hasOwn(this.adapters, provider)) return null;
     await this.refreshProviders(
       AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS * 2),
       [provider]
@@ -1028,9 +1035,9 @@ export class ProviderModelDiscoveryService {
     await Promise.all(
       providers.map(async (provider) => {
         const adapter = this.adapters[provider];
-        if (!adapter) return;
-        const attemptedAt = this.now().toISOString();
         const previous = this.states.get(provider);
+        if (!adapter || previous?.status === "declared") return;
+        const attemptedAt = this.now().toISOString();
         try {
           const discovered = await adapter.discover(signal);
           if (this.stopped || signal.aborted) return;
@@ -1045,7 +1052,7 @@ export class ProviderModelDiscoveryService {
             return {
               id: model.id,
               displayName: model.displayName,
-              routeability: routeability(provider, model.id)
+              routeability: ROUTING_POLICY.modelRouteability(provider, model.id)
             } satisfies ControlApiDiscoveredProviderModel;
           });
           if (models.length > MAX_DISCOVERED_MODELS) {
@@ -1150,7 +1157,7 @@ export class ProviderModelDiscoveryService {
 
   private persistCurrentState(provider: string): void {
     const state = this.states.get(provider);
-    if (!state || state.status === "unavailable") return;
+    if (state?.status !== "observed" && state?.status !== "stale") return;
     persistedProviderModels.set(provider, {
       source: state.source,
       observedAt: state.observedAt,

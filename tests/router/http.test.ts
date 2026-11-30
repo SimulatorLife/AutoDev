@@ -10,7 +10,10 @@ import {
   requestSession,
   workspaceContextFromRequest
 } from "@simulatorlife/autodev-runtime/router/http";
-import type { RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  ROUTING_POLICY,
+  RoutingPolicy
+} from "@simulatorlife/autodev-runtime/router/routing";
 import { didHandleAcpRoute } from "@simulatorlife/autodev-runtime/xacpx/http";
 import { XacpxSessionManager } from "@simulatorlife/autodev-runtime/xacpx/manager";
 
@@ -238,14 +241,19 @@ test(
   async () => {
     COOLDOWNS.clearAll();
     let calls = 0;
+    const policy = new RoutingPolicy(
+      {
+        ...ROUTING_POLICY.config,
+        providerGroups: {
+          ...ROUTING_POLICY.config.providerGroups,
+          default: [["claude"]]
+        }
+      },
+      ROUTING_POLICY.configFile,
+      {}
+    );
     const manager = new XacpxSessionManager({
-      policy: {
-        roleCandidates: () => [
-          { provider: "claude", model: "sonnet", reasoningEffort: null }
-        ],
-        orchestratorCandidates: () => [],
-        providerReachesRoleMcp: () => true
-      } as unknown as RoutingPolicy,
+      policy,
       acpTransportFactory: async () => {
         calls += 1;
         throw new Error("should not launch ACP while provider is cooling down");
@@ -265,14 +273,25 @@ test(
         resetsAt,
         structured: true
       });
+      const bodyIdentityResponse = responseRecorder();
+      await didHandleAcpRoute(
+        new FakeRequest("POST", "/v1/acp/sessions", { sessionId: "cooled-session-1" }) as any,
+        bodyIdentityResponse,
+        "/v1/acp/sessions",
+        manager
+      );
+      assert.equal(bodyIdentityResponse.statusCode, 400);
+      assert.match(JSON.parse(bodyIdentityResponse.body).error, /x-autodev-session-id/u);
+
       const response = responseRecorder();
+      const request = new FakeRequest("POST", "/v1/acp/sessions", {
+        role: "worker",
+        cwd: process.cwd(),
+        promptOrTask: "follow-up"
+      });
+      request.headers["x-autodev-session-id"] = "cooled-session-1";
       const handled = await didHandleAcpRoute(
-        new FakeRequest("POST", "/v1/acp/sessions", {
-          sessionId: "cooled-session-1",
-          role: "worker",
-          cwd: process.cwd(),
-          promptOrTask: "follow-up"
-        }) as any,
+        request as any,
         response,
         "/v1/acp/sessions",
         manager

@@ -7,18 +7,18 @@ import {
   ingressControlSocketPath,
   readIngressControlSecret
 } from "@simulatorlife/autodev-runtime/platform";
-import {
-  type IngressActivationResponse,
-  queryIngressStatus,
-  rollbackIngressGeneration,
-  uniqueGenerationId
-} from "@simulatorlife/autodev-runtime/router/ingress-client";
 import { startRouterServer } from "@simulatorlife/autodev-runtime/router/server";
 import type { RouterRuntimeStatus } from "@simulatorlife/autodev-runtime/router/status";
 import {
   writeErrorLine,
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
+import {
+  type IngressActivationResponse,
+  queryIngressStatus,
+  rollbackIngressGeneration,
+  uniqueGenerationId
+} from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 import { fetchRouterStatus } from "./router-status-client.ts";

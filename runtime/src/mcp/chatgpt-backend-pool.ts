@@ -154,6 +154,12 @@ export function classifyXacpxStartupFailure(stderr: string): string {
     return "XACPX coordinator workspace configuration was rejected";
   if (/conflicts with an existing logical session|already bound to workspace/u.test(stderr))
     return "XACPX coordinator identity conflicts with its registered workspace";
+  if (/ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u.test(stderr))
+    return "The XACPX worker did not confirm the coordinator request";
+  if (/ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE/u.test(stderr))
+    return "The Router could not record XACPX coordinator ownership";
+  if (/ORCHESTRATION_SESSION_GENERATION_LOST/u.test(stderr))
+    return "The Router worker that owned this XACPX coordinator is gone";
   if (/ORCHESTRATION_UNAVAILABLE/u.test(stderr))
     return "Router XACPX orchestration is unavailable";
   if (/\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u.test(stderr))

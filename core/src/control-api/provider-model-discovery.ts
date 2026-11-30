@@ -1,19 +1,6 @@
 /**
-The provider model discovery contract, as one schema.
-
-The Runtime produces this response, the Console reads it, and the Console's
-startup preflight checks that the Runtime it is about to talk to speaks the
-same contract. Those three places used to spell the contract between them:
-two hand-written validators that did not agree with each other, and a set of
-types that described a shape nobody validated against. One schema, owned
-here, is now the only statement of it -- the producers name its schema id,
-the readers validate against it, and the types are read out of it.
-
-The shape itself is unchanged. What this fixes is that the two validators
-disagreed: the preflight required a provider id to match the routing id
-pattern, and the Console did not, while the Console required a provider id to
-be at most 128 characters and the preflight did not. One spelling of the
-contract is one answer.
+Shared provider model discovery schema for the Runtime, Console and
+Console startup preflight.
 */
 import { z } from "zod";
 
@@ -32,7 +19,7 @@ export const PROVIDER_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u;
 The contract revision the Runtime and the Console must agree on.
 */
 export const CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID =
-  "autodev-control-provider-model-discovery-v1" as const;
+  "autodev-control-provider-model-discovery-v2" as const;
 
 /**
 A text that says something: not empty, and not only whitespace.
@@ -85,9 +72,9 @@ export const discoveredProviderModelSchema = z.object({
 /**
 Provider-owned model availability, kept separate from operator routing.
 
-`observed` is a listing the provider itself gave. `stale` is a listing this
-Runtime still holds but can no longer vouch for. `unavailable` is no listing
-at all, and says why.
+`observed` is a current account listing. `declared` is a static list from
+provider documentation. `stale` is a last-known account listing.
+`unavailable` explains why there is no listing.
 */
 export const providerModelDiscoverySchema = z.discriminatedUnion("status", [
   z.object({
@@ -96,6 +83,11 @@ export const providerModelDiscoverySchema = z.discriminatedUnion("status", [
     observedAt: canonicalTimestampSchema,
     lastAttemptAt: canonicalTimestampSchema,
     models: z.array(discoveredProviderModelSchema)
+  }),
+  z.strictObject({
+    status: z.literal("declared"),
+    source: z.url({ protocol: /^https$/u }),
+    models: z.array(discoveredProviderModelSchema).min(1)
   }),
   z.object({
     status: z.literal("stale"),
@@ -163,6 +155,17 @@ export type ControlApiDiscoveredProviderModel = z.infer<
 export type ControlApiProviderModelDiscovery = z.infer<
   typeof providerModelDiscoverySchema
 >;
+/**
+Model selection additionally requires supported routeability.
+*/
+export function isSelectableProviderModelDiscovery<
+  T extends { readonly status: string }
+>(
+  discovery: T | null | undefined
+): discovery is T & { readonly status: "observed" | "declared" } {
+  return discovery?.status === "observed" || discovery?.status === "declared";
+}
+
 export type ControlApiProviderModelDiscoveryEntry = z.infer<
   typeof providerModelDiscoveryEntrySchema
 >;

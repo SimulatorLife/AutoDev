@@ -23,16 +23,20 @@ import { checkRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/pla
 import {
   ensureIngressControlSecret,
   ingressGenerationsStateFile,
+  ingressSocketDirectory,
   readIngressControlSecret
 } from "@simulatorlife/autodev-runtime/platform/install-state";
 import {
   currentRuntimeSourceGeneration,
   GENERATION_RETENTION_MS,
   materializeRuntimeSourceGeneration,
-  resolveProtectedRuntimeGenerations,
+  resolveProtectedRuntimeGenerations
+} from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
+
+import {
   runtimeSourceGenerationName,
   type RuntimeSourceTree
-} from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
+} from "../../runtime/src/shared/runtime-source-release.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -391,7 +395,8 @@ test("protected live and rollback generations are never garbage-collected regard
     const later = materializeRuntimeSourceGeneration(
       home,
       thirdTree,
-      3000 + GENERATION_RETENTION_MS * 4
+      3000 + GENERATION_RETENTION_MS * 4,
+      new Set() // An install may have read its initial protection snapshot before cutover.
     );
     assert.deepEqual(later.collected, [second.generation]);
     assert.ok(readdirSync(home).includes(oldest.generation));
@@ -400,27 +405,50 @@ test("protected live and rollback generations are never garbage-collected regard
   }
 });
 
-test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supports rotation", () => {
+test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supports rotation", async () => {
   const home = codexHome();
   try {
-    const first = ensureIngressControlSecret(home);
+    const first = await ensureIngressControlSecret(home);
     assert.equal(first.created, true);
     assert.equal(first.rotated, false);
     assert.ok(first.token.length >= 64);
     assert.equal(readIngressControlSecret(home), first.token);
 
-    const idempotent = ensureIngressControlSecret(home);
+    const idempotent = await ensureIngressControlSecret(home);
     assert.equal(idempotent.created, false);
     assert.equal(idempotent.rotated, false);
     assert.equal(idempotent.token, first.token);
 
-    const rotated = ensureIngressControlSecret(home, { rotate: true });
+    const rotated = await ensureIngressControlSecret(home, { rotate: true });
     assert.equal(rotated.rotated, true);
     assert.notEqual(rotated.token, first.token);
     assert.equal(readIngressControlSecret(home), rotated.token);
     assert.equal(lstatSync(path.dirname(rotated.tokenFile)).mode & 0o777, 0o700);
     assert.equal(lstatSync(rotated.tokenFile).mode & 0o777, 0o600);
   } finally {
+    rmSync(ingressSocketDirectory(home), { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("ingress credential reads and rotation refuse a linked token file", async () => {
+  const home = codexHome();
+  try {
+    const { token, tokenFile } = await ensureIngressControlSecret(home);
+    const external = path.join(home, "external-token");
+    writeFileSync(external, token, { mode: 0o600 });
+    unlinkSync(tokenFile);
+    symlinkSync(external, tokenFile);
+
+    assert.equal(readIngressControlSecret(home), null);
+    await assert.rejects(
+      ensureIngressControlSecret(home, { rotate: true }),
+      /private regular file/u
+    );
+    assert.equal(readFileSync(external, "utf8"), token);
+    assert.equal(readlinkSync(tokenFile), external);
+  } finally {
+    rmSync(ingressSocketDirectory(home), { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });

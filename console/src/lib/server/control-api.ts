@@ -1138,7 +1138,7 @@ export async function fetchProviderModelDiscovery(
     kind: INVALID_RESPONSE_KIND,
     code: "autodev_control_api_invalid_provider_model_discovery_response",
     message:
-      "AutoDev Control API returned an incompatible provider-model discovery response; the Console requires the v1 observed/stale/unavailable contract."
+      "AutoDev Control API returned an incompatible provider-model discovery response; the Console requires the v2 observed, declared, stale, or unavailable contract."
   };
 }
 

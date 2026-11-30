@@ -55,6 +55,7 @@ test("resolver derives the Console LaunchAgent and runtime paths", () => {
     AUTODEV_CONSOLE_PORT: "4400"
   });
   assert.equal(result.port, 4400);
+  assert.equal(result.nodeBin, process.execPath);
   assert.equal(
     result.plist,
     "/home/test/Library/LaunchAgents/com.codex.autodev-console.plist"

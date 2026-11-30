@@ -5,23 +5,28 @@ import {
   openSync,
   readFileSync,
   readSync,
-  realpathSync,
   statSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {
-  activateIngressGeneration,
-  generationIdForRelease,
-  queryIngressStatus
-} from "@simulatorlife/autodev-runtime/router/ingress-client";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
+import {
+  activateIngressGeneration,
+  generationIdForRelease,
+  queryIngressStatus
+} from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
+import {
+  resolveRuntimeWorkerRelease,
+  RUNTIME_WORKER_ENTRY,
+  type RuntimeWorkerRelease,
+  verifyRuntimeWorkerRelease
+} from "../shared/runtime-source-release.ts";
 import { buildConsole } from "./console-build.ts";
 import {
   LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL,
@@ -32,6 +37,7 @@ import {
   readIngressControlSecret
 } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
+import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { ensureUsageStack } from "./usage-stack.ts";
 
@@ -428,32 +434,23 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       if (!status) return "unavailable";
       const workerEntryLink = path.join(
         restartOptions.codexHome,
-        "src",
-        "router",
-        "server.ts"
+        RUNTIME_SOURCE_LINK,
+        RUNTIME_WORKER_ENTRY
       );
-      if (!existsSync(workerEntryLink)) return "unavailable";
-      let workerEntry: string;
-      let resolvedCodexHome: string;
+      let release: RuntimeWorkerRelease;
       try {
-        workerEntry = realpathSync(workerEntryLink);
-        resolvedCodexHome = realpathSync(restartOptions.codexHome);
-      } catch {
-        return "unavailable";
+        release = await resolveRuntimeWorkerRelease(
+          restartOptions.codexHome,
+          workerEntryLink
+        );
+        await verifyRuntimeWorkerRelease(release);
+      } catch (error) {
+        writeErrorLine(
+          `Invalid published Router release; keeping the running ingress: ${errorText(error)}`
+        );
+        return "failed";
       }
-      const releaseDir = path.basename(path.dirname(path.dirname(workerEntry)));
-      if (
-        !workerEntry.startsWith(`${resolvedCodexHome}${path.sep}.src-`) ||
-        !releaseDir.startsWith(".src-")
-      ) {
-        return "unavailable";
-      }
-      const releaseBaseId = releaseDir.replace(/^\.+/u, "");
-      if (
-        status.activeGenerationId &&
-        (status.activeGenerationId === releaseBaseId ||
-          status.activeGenerationId.startsWith(`${releaseBaseId}.`))
-      ) {
+      if (status.ready && status.activeReleaseName === release.name) {
         writeErrorLine(
           `Router generation ${status.activeGenerationId} already active on zero-downtime ingress.`
         );
@@ -462,7 +459,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       let currentStatus = status;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const nextGenerationId = generationIdForRelease(
-          workerEntry,
+          release.entry,
           currentStatus
         );
         try {
@@ -470,7 +467,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
             controlSocket,
             token,
             nextGenerationId,
-            workerEntry
+            release.entry
           );
           writeErrorLine(
             `Activated Router generation ${result.activeGenerationId} via zero-downtime ingress (retiring: ${result.retiringGenerationId ?? "none"}).`
@@ -884,11 +881,13 @@ function readLaunchdJobDump(
   return "";
 }
 
+const ACTIVATION_FAILED = "activation-failed";
+
 type ReloadResult =
   | "ok"
   | "no-plist"
   | "failed"
-  | "activation-failed"
+  | typeof ACTIVATION_FAILED
   | "blocked"
   | "build-failed";
 
@@ -952,6 +951,27 @@ function consolePortIsSafeToPublish(
   return true;
 }
 
+async function reconcileBootstrappedRouter(
+  dependencies: ServiceRestartDeps,
+  options: ServiceRestartOptions
+): Promise<ReloadResult> {
+  const activate = dependencies.tryActivateRouterGeneration;
+  if (!activate) return "ok";
+  const attempts = Math.max(1, options.readyAttempts);
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    // eslint-disable-next-line no-await-in-loop -- only one cutover request may be in flight.
+    const result = await activate(options);
+    if (result === "activated") return "ok";
+    if (result === "failed") return ACTIVATION_FAILED;
+    if (attempt + 1 < attempts) {
+      // eslint-disable-next-line no-await-in-loop -- wait between control-socket probes.
+      await dependencies.sleep(options.readyDelayMs);
+    }
+  }
+  writeErrorLine("The Router ingress control socket did not become ready for activation.");
+  return ACTIVATION_FAILED;
+}
+
 /**
 Replace a label's job: unload the old one, clear stray listeners, then
 bootstrap. Every managed plist sets RunAtLoad, so bootstrap starts the
@@ -974,7 +994,7 @@ async function reloadOneLabel(
     const activationOutcome =
       await dependencies.tryActivateRouterGeneration(options);
     if (activationOutcome === "activated") return "ok";
-    if (activationOutcome === "failed") return "activation-failed";
+    if (activationOutcome === "failed") return ACTIVATION_FAILED;
   }
   try {
     dependencies.launchd.bootout(label);
@@ -993,11 +1013,13 @@ async function reloadOneLabel(
   try {
     dependencies.launchd.enable(label);
     dependencies.launchd.bootstrap(plist);
-    return "ok";
   } catch (error) {
     writeErrorLine(`could not load ${label}: ${errorText(error)}`);
     return "failed";
   }
+  return label === LABEL_MODEL_ROUTER
+    ? reconcileBootstrappedRouter(dependencies, options)
+    : "ok";
 }
 
 /**
@@ -1170,7 +1192,7 @@ export async function restartServices(
   }
   const logOffsets = new Map<ManagedServiceLabel, number>();
   const results = await reloadLabels(dependencies, options, 0, [], logOffsets);
-  if (results.includes("build-failed") || results.includes("activation-failed"))
+  if (results.includes("build-failed") || results.includes(ACTIVATION_FAILED))
     return 1;
   const blockedLabels = MANAGED_SERVICE_LABELS.filter(
     (_label, index) => results[index] === "blocked"

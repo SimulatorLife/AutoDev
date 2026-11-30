@@ -18,6 +18,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { runDiagnosticsCommand } from "./diagnostics.ts";
 import {
@@ -77,33 +78,13 @@ const defaults = {
   contract: path.join(repositoryRoot, "config/execution-contract.json")
 };
 
-function parseVersionParts(value: string): number[] {
-  return value
-    .split(".")
-    .slice(0, 3)
-    .map((part) => Number.parseInt(part) || 0);
-}
-
-function versionAtLeast(actual: string, minimum: string): boolean {
-  const [aMajor = 0, aMinor = 0, aPatch = 0] = parseVersionParts(actual);
-  const [mMajor = 0, mMinor = 0, mPatch = 0] = parseVersionParts(minimum);
-  return (
-    aMajor > mMajor ||
-    (aMajor === mMajor &&
-      (aMinor > mMinor || (aMinor === mMinor && aPatch >= mPatch)))
-  );
-}
-
 function assertPath(target: string, label: string): void {
   if (!existsSync(target))
     throw new ConfigError(`${label} is missing: ${target}`);
 }
 
 function checkRepository(): number {
-  if (!versionAtLeast(process.versions.node, "24.12.0"))
-    throw new ConfigError(
-      `Node 24.12.0 or newer is required; found ${process.versions.node}`
-    );
+  requireSupportedNodeRuntime(repositoryRoot);
   for (const [label, target] of [
     ["agent sources", defaults.agents],
     ["prompt sources", defaults.prompts],
