@@ -164,6 +164,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/shared/error-message.ts",
   "runtime/src/shared/executable-path.ts",
   "runtime/src/shared/executables.ts",
+  "runtime/src/shared/code-graph-workspace.ts",
   "runtime/src/shared/runtime-secrets.ts",
   "runtime/src/shared/private-service-files.ts",
   "runtime/src/shared/runtime-source-root.ts",
