@@ -3,7 +3,12 @@ import test from "node:test";
 
 import { listPaginatedMcpTools } from "../src/mcp/tool-discovery.ts";
 import { REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
-import { compareGatewayToolInventory } from "../src/platform/mcp-gateway-task-listing.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
+import {
+  compareGatewayToolInventory,
+  requireGatewayXacpxReady,
+  type GatewayXacpxReport
+} from "../src/platform/mcp-gateway-task-listing.ts";
 
 const role = "orchestrator";
 const filesystem = "filesystem__read_text_file";
@@ -30,6 +35,44 @@ test("live inventory distinguishes stale gateway grants from unavailable delegat
   assert.deepEqual(unexpected.unexpectedTools, ["unknown__tool"]);
   assert.equal(compareGatewayToolInventory(role, servers, tools, [], "initialize-failed").status, "initialize-failed");
   assert.equal(compareGatewayToolInventory("explorer", ["filesystem"], [filesystem], [filesystem]).status, "ok");
+});
+
+test("Router and gateway share the same deterministic public socket resolution", () => {
+  const home = "/private/autodev-fixture";
+  assert.equal(
+    resolveXacpxOrchestrationSocketPath(home, {}),
+    resolveXacpxOrchestrationSocketPath(undefined, { CODEX_HOME: home })
+  );
+  const longHome = home + "/" + "long-directory".repeat(10);
+  const socket = resolveXacpxOrchestrationSocketPath(longHome, {});
+  assert.match(socket, /^\/tmp\/autodev-xacpx-[a-f0-9]{16}\.sock$/u);
+  assert.equal(socket, resolveXacpxOrchestrationSocketPath(undefined, { CODEX_HOME: longHome }));
+  assert.notEqual(socket, resolveXacpxOrchestrationSocketPath(longHome + "2", {}));
+  assert.equal(
+    resolveXacpxOrchestrationSocketPath(home, { XACPX_ORCHESTRATION_SOCKET: "/tmp/isolated-probe.sock" }),
+    "/tmp/isolated-probe.sock"
+  );
+});
+
+test("installation requires successful live XACPX admission, not only a reviewed catalogue", async () => {
+  const roles = (status: GatewayXacpxReport["status"]): GatewayXacpxReport[] => [
+    { role: "orchestrator", status }
+  ];
+  await requireGatewayXacpxReady("/private/fixture", "/private/home", async (codexHome, home) => {
+    assert.equal(codexHome, "/private/fixture");
+    assert.equal(home, "/private/home");
+    return roles("ok");
+  });
+  for (const status of ["router-ipc-unavailable", "scoped-call-failed", "admission-failed", "initialize-failed", "unexpected-task-list"] as const) {
+    await assert.rejects(
+      requireGatewayXacpxReady("/private/fixture", "/private/home", async () => roles(status)),
+      new RegExp("Live XACPX admission failed.*" + status, "u")
+    );
+  }
+  await assert.rejects(
+    requireGatewayXacpxReady("/private/fixture", "/private/home", async () => []),
+    /no role reports/u
+  );
 });
 
 test("MCP discovery follows every page and fails on repeated cursors", async () => {

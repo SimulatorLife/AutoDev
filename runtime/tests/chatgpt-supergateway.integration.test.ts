@@ -92,10 +92,8 @@ import {
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
-import {
-  resolveXacpxOrchestrationSocketPath,
-  startXacpxOrchestrationIpcServer
-} from "../src/xacpx/orchestration-ipc.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
+import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 

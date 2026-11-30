@@ -118,7 +118,9 @@ function watchFixtureTask(
   };
 }
 
-function workerHarnessSource(): string {
+function workerHarnessSource(
+  options: { xacpxAnnouncement?: "missing" | "wrong" | "unbound" } = {}
+): string {
   const concurrencyUrl = JSON.stringify(
     new URL("../src/router/concurrency/index.ts", import.meta.url).href
   );
@@ -169,7 +171,7 @@ function workerHarnessSource(): string {
     "  });",
     "}",
     "const xacpxSocket = process.env.AUTODEV_WORKER_XACPX_SOCKET;",
-    "if (xacpxSocket) {",
+    options.xacpxAnnouncement === "unbound" ? "if (false) {" : "if (xacpxSocket) {",
     "  const sessions = new Set();",
     "  const ipc = createUnixServer((sock) => {",
     "    let buf = '';",
@@ -248,7 +250,11 @@ function workerHarnessSource(): string {
     "  res.end(JSON.stringify({ worker: id }));",
     "});",
     "http.listen(0, '127.0.0.1', () => {",
-    "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, ...(xacpxSocket && { xacpxSocket }) });",
+    options.xacpxAnnouncement === "missing"
+      ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port });"
+      : options.xacpxAnnouncement === "wrong"
+        ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, xacpxSocket: xacpxSocket + '.other' });"
+        : "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, ...(xacpxSocket && { xacpxSocket }) });",
     "});"
   ].join("\n");
 }
@@ -543,6 +549,57 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     if (prevStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
     else process.env.CODEX_ROUTER_STATE_FILE = prevStateFile;
     await handle.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(socketDir, { recursive: true, force: true });
+  }
+});
+
+test("a worker without its assigned listening XACPX endpoint cannot replace a healthy generation", { timeout: 30_000 }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "autodev-xacpx-readiness-"));
+  const socketDir = await mkdtemp("/tmp/adxr-");
+  const controlSocket = path.join(socketDir, "control.sock");
+  const xacpxSocket = path.join(socketDir, "xacpx.sock");
+  const releases = path.join(root, "releases");
+  const token = "xacpx-readiness-fixture-0123456789abcdef";
+  const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+  process.env.CODEX_ROUTER_STATE_FILE = path.join(root, "router-state.json");
+  let handle: Awaited<ReturnType<typeof startRouterIngressProcess>> | undefined;
+  try {
+    await chmod(socketDir, 0o700);
+    await mkdir(releases, { recursive: true });
+    await writeFile(path.join(socketDir, "control-token"), token, { mode: 0o600 });
+    const healthy = publishRouterWorker(releases, workerHarnessSource());
+    handle = await startRouterIngressProcess({
+      AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+      AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+      AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
+      AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
+      AUTODEV_CONTROL_API_DISABLED: "1",
+      CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+      CODEX_MODEL_ROUTER_PORT: "0"
+    });
+    const activate = (id: string, entry: string) =>
+      controlCall(controlSocket, token, "POST", "/v1/generations", { id, entry });
+    assert.equal((await activate("healthy", healthy)).status, 200);
+
+    for (const mode of ["missing", "wrong", "unbound"] as const) {
+      const candidate = publishRouterWorker(releases, workerHarnessSource({ xacpxAnnouncement: mode }));
+      const rejected = await activate(mode, candidate);
+      assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
+      assert.match(String(rejected.body.message),
+        mode === "unbound" ? /XACPX socket is not listening/u : /assigned XACPX socket/u);
+      const status = await controlCall(controlSocket, token, "GET", "/v1/status");
+      assert.equal(status.body.activeGenerationId, "healthy");
+      const reply = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
+        coordinatorSession: "readiness-" + mode
+      });
+      assert.equal(reply.ok, true);
+      assert.equal((reply.result as { generationId: string }).generationId, "healthy");
+    }
+  } finally {
+    await handle?.close();
+    if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+    else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await rm(root, { recursive: true, force: true });
     await rm(socketDir, { recursive: true, force: true });
   }

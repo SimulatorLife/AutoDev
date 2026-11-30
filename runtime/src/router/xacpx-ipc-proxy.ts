@@ -1,11 +1,9 @@
-import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import {
   connect as connectUnixSocket,
   createServer,
   type Socket
 } from "node:net";
-import { homedir } from "node:os";
 import path from "node:path";
 
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
@@ -18,7 +16,6 @@ import {
 } from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
-const UNIX_SOCKET_MAX_BYTES = 96;
 
 type AdmitXacpxRequest = (
   coordinatorSession: string | null,
@@ -31,33 +28,7 @@ interface RpcEnvelope {
   params?: Record<string, unknown>;
 }
 
-/**
-Resolve the public XACPX orchestration Unix socket path without importing
-heavy XACPX session manager modules into the lightweight ingress supervisor.
-*/
-export function resolvePublicXacpxSocketPath(
-  codexHome?: string,
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const explicit =
-    environment.XACPX_ORCHESTRATION_SOCKET?.trim() ||
-    environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET?.trim();
-  if (explicit) return explicit;
-  const home = environment.HOME?.trim() || homedir();
-  const base =
-    codexHome?.trim() ||
-    environment.CODEX_HOME?.trim() ||
-    path.join(home, ".codex");
-  const preferred = path.join(base, "run", "xacpx-orchestration.sock");
-  if (Buffer.byteLength(preferred, "utf8") <= UNIX_SOCKET_MAX_BYTES) {
-    return preferred;
-  }
-  const digest = createHash("sha256")
-    .update(preferred)
-    .digest("hex")
-    .slice(0, 16);
-  return path.join("/tmp", `autodev-xacpx-${digest}.sock`);
-}
+
 
 function writeRpcError(
   socket: Socket,

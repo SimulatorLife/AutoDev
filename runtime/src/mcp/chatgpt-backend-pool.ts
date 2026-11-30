@@ -35,14 +35,12 @@ import {
   timingSafeEqual
 } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import {
   createServer,
   type IncomingMessage,
   type Server,
   type ServerResponse
 } from "node:http";
-import { createConnection } from "node:net";
 import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
@@ -78,6 +76,7 @@ import {
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import type {
   McpToolCallCorrelation,
@@ -493,30 +492,7 @@ async function stopProcessTree(
   ]);
 }
 
-/**
-Check whether a live host CocoIndex daemon is already listening on its Unix socket.
-*/
-async function isUnixSocketListening(
-  socketPath: string,
-  timeoutMs = 250
-): Promise<boolean> {
-  if (!existsSync(socketPath)) return false;
-  return new Promise<boolean>((resolve) => {
-    let isSettled = false;
-    const finish = (ok: boolean): void => {
-      if (isSettled) return;
-      isSettled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(ok);
-    };
-    const socket = createConnection({ path: socketPath });
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    timer.unref();
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-  });
-}
+
 
 let sharedTelemetryPromise: Promise<
   typeof import("./mcp-telemetry.ts")

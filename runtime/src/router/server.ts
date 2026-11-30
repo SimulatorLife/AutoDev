@@ -43,8 +43,8 @@ import { createProviderModelDiscoveryService } from "../providers/model-discover
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import {
-  resolveXacpxOrchestrationSocketPath,
   startXacpxOrchestrationIpcServer,
   type XacpxOrchestrationIpcHandle
 } from "../xacpx/orchestration-ipc.ts";

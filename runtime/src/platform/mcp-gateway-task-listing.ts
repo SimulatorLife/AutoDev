@@ -24,6 +24,9 @@ import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { writeLine } from "../shared/output.ts";
+import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import {
   generationPath,
   mcpGatewayAuthPaths,
@@ -288,6 +291,7 @@ export interface GatewayXacpxReport {
     | "ok"
     | "admission-failed"
     | "initialize-failed"
+    | "router-ipc-unavailable"
     | "scoped-call-failed"
     | "unexpected-task-list";
 }
@@ -321,6 +325,18 @@ export async function checkGatewayXacpx(
   const transport = new StreamableHTTPClientTransport(connection.url, {
     requestInit: { headers: { Authorization: `Bearer ${connection.key}` } }
   });
+  const callFailure = async (): Promise<GatewayXacpxReport[]> => {
+    // The managed gateway derives its public Router socket from CODEX_HOME,
+    // without inheriting a caller's environment. Check that exact listener
+    // only to distinguish a missing Router endpoint from a scoped-call
+    // failure. A successful connection alone cannot prove MCP readiness.
+    const socket = resolveXacpxOrchestrationSocketPath(codexHome, {});
+    const listening = await isUnixSocketListening(socket, 1000);
+    return [{
+      role,
+      status: listening ? "scoped-call-failed" : "router-ipc-unavailable"
+    }];
+  };
   try {
     try {
       await client.connect(transport, { timeout: 20_000 });
@@ -337,7 +353,7 @@ export async function checkGatewayXacpx(
         undefined,
         { timeout: 40_000 }
       );
-      if (result.isError) return [{ role, status: "scoped-call-failed" }];
+      if (result.isError) return await callFailure();
       const content = result.structuredContent;
       return [{
         role,
@@ -346,9 +362,25 @@ export async function checkGatewayXacpx(
           : "unexpected-task-list"
       }];
     } catch {
-      return [{ role, status: "scoped-call-failed" }];
+      return await callFailure();
     }
   } finally {
     await closeToolDiscoverySession(client, transport);
   }
+}
+
+/** Normal install must qualify actual admission, not only catalogue discovery. */
+export async function requireGatewayXacpxReady(
+  codexHome: string,
+  home: string,
+  check: typeof checkGatewayXacpx = checkGatewayXacpx
+): Promise<void> {
+  const reports = await check(codexHome, home);
+  if (reports.length === 0 || reports.some((report) => report.status !== "ok")) {
+    const failures = reports.map((report) => `${report.role}: ${report.status}`).join(", ");
+    throw new Error(
+      `Live XACPX admission failed (${failures || "no role reports"}). Run pnpm autodev -- router status and pnpm autodev -- gateway check-xacpx. Discovery alone does not qualify delegation.`
+    );
+  }
+  writeLine("AutoDev live XACPX coordinator admission and task listing verified.");
 }

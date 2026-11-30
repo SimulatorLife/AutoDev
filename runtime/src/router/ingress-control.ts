@@ -29,7 +29,10 @@ import {
   type RuntimeWorkerRelease,
   verifyRuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
-import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import {
+  isUnixSocketListening,
+  listenOnOwnedUnixSocket
+} from "../shared/unix-socket-ownership.ts";
 import {
   createSerialQueue,
   type RouterGenerationEndpoint,
@@ -428,9 +431,8 @@ export class RouterIngressSupervisor {
         ...(this.sharedStateServer && {
           AUTODEV_ROUTER_SHARED_STATE_SOCKET: this.sharedStateServer.socketPath
         }),
-        ...(workerXacpxSocket && {
-          AUTODEV_WORKER_XACPX_SOCKET: workerXacpxSocket
-        })
+        // Do not inherit another generation's private worker endpoint.
+        AUTODEV_WORKER_XACPX_SOCKET: workerXacpxSocket ?? ""
       };
       const child = spawn(process.execPath, [entry], {
         env: environment,
@@ -449,6 +451,19 @@ export class RouterIngressSupervisor {
         child.off("error", onError);
         child.off("exit", onExit);
         child.off("message", onMessage);
+        // HTTP readiness alone is insufficient when this ingress owns
+        // XACPX. Accept only the exact assigned socket and a live listener.
+        // A candidate must not cut over to a missing or unrelated endpoint.
+        if (!error && reportedXacpxSocket !== workerXacpxSocket) {
+          error = new Error("Worker did not announce its assigned XACPX socket");
+        }
+        if (!error && workerXacpxSocket &&
+            !(await isUnixSocketListening(workerXacpxSocket, 1000))) {
+          error = new Error("Worker XACPX socket is not listening");
+        }
+        if (!error && (child.exitCode !== null || child.signalCode !== null)) {
+          error = new Error("Worker exited before readiness");
+        }
         if (error || port === undefined) {
           await this.stopWorker(child);
           reject(error ?? new Error("Worker did not announce its listener"));

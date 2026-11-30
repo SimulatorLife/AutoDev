@@ -14,7 +14,7 @@ import { configuredControlApiListener } from "./control-plane-config.ts";
 import { RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
-import { resolvePublicXacpxSocketPath } from "./xacpx-ipc-proxy.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 
 export interface RouterIngressProcessHandle {
   ingress: RouterIngress;
@@ -47,7 +47,7 @@ export async function startRouterIngressProcess(
   const xacpxSocketPath =
     configuredXacpx === "none"
       ? null
-      : resolvePublicXacpxSocketPath(undefined, environment);
+      : resolveXacpxOrchestrationSocketPath(undefined, environment);
   const ingress = new RouterIngress({
     onEvent: recordRouterIngressEvent,
     ...(drainTimeout !== undefined && {

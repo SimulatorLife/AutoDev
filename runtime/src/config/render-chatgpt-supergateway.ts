@@ -19,7 +19,7 @@ import {
   MCP_FILESYSTEM_READ_ONLY_ENV,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../xacpx/orchestration-ipc.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 
 /**
 The variable carrying the XACPX delegation coordinator identity to `xacpx

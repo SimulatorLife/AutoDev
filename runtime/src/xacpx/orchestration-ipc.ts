@@ -19,10 +19,9 @@ Security invariants enforced at this boundary:
   role-specific prompt, and ACP permission enforcement.
 */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { homedir } from "node:os";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
@@ -177,33 +176,7 @@ const MAX_WATCH_TIMEOUT_MS = 60_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_CONCURRENT_CHILDREN = 4;
 
-const UNIX_SOCKET_MAX_BYTES = 96;
 
-export function resolveXacpxOrchestrationSocketPath(
-  codexHome?: string,
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const explicit =
-    environment.XACPX_ORCHESTRATION_SOCKET?.trim() ||
-    environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET?.trim();
-  if (explicit) return explicit;
-  const home = environment.HOME?.trim() || homedir();
-  const base =
-    codexHome?.trim() ||
-    environment.CODEX_HOME?.trim() ||
-    path.join(home, ".codex");
-  const preferred = path.join(base, "run", "xacpx-orchestration.sock");
-  if (Buffer.byteLength(preferred, "utf8") <= UNIX_SOCKET_MAX_BYTES) {
-    return preferred;
-  }
-  // macOS sockaddr_un.sun_path is limited to 104 bytes; fall back to a
-  // deterministic short socket path in /tmp so long CODEX_HOME paths work.
-  const digest = createHash("sha256")
-    .update(preferred)
-    .digest("hex")
-    .slice(0, 16);
-  return path.join("/tmp", `autodev-xacpx-${digest}.sock`);
-}
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0

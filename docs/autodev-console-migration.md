@@ -303,6 +303,34 @@ The canonical [zero-downtime Router generation deployment target](autodev-consol
 
 ## Live delegation and command validation blockers — source repairs pending acceptance
 
+**Live XACPX admission follow-up (2026-11-29):** ChatGPT discovered all
+98 tools across the six orchestrator servers, but real `task_list` and
+`delegate_request` failed before worker creation with
+`Router XACPX orchestration IPC is unavailable` (backend exit 2).
+The installed Commands backend still refused validation on an unrecorded
+recovery guard. Source review found two independently actionable defects:
+normal install qualified discovery before Router reconciliation and never
+required real scoped XACPX admission, and Router cutover accepted a worker
+announcement without validating its assigned IPC listener. The installer
+now runs the existing real local admission probe after service reconciliation
+and before tunnel reconciliation; a failure exits nonzero with a bounded
+diagnostic. The probe distinguishes a failed scoped call with a reachable
+managed Router socket from a missing listener, but cannot establish actual
+child execution. The public socket resolver is shared and the managed
+launcher preserves the installed home rather than allowing inherited
+discovery/dotenv overrides to redirect the endpoint. Candidate worker
+activation refuses missing, wrong or non-listening IPC endpoints before
+publishing the generation. Isolated tests cover endpoint equivalence,
+installation qualification and a failed candidate preserving an existing
+healthy generation. All changed TypeScript files report zero error
+diagnostics; full tests/typecheck and the actual installed delegation path
+remain blocked. The running ingress's private socket and logs were not
+observable, so its exact failure cause is not established. A worker-only
+reconciliation does not replace an older ingress binary; if that is the
+failure, arrange an operator-controlled ingress restart after drain. No
+guard release or permission change was performed.
+
+
 **Observed from ChatGPT (2026-11-27):** XACPX batch creation and terminal watches worked, but the explorer and validator tasks failed before starting with Antigravity's `--app-data-dir` absolute-path rejection. The generated XACPX catalogue advertised provider names `claude` and `codex` even though they are not delegated roles. `task_get` and `task_list` returned `Unknown tool` through the connected app; both names exist in the installed checkout dependency's XACPX 0.24.10 MCP registry and in Runtime IPC handling. The failing live boundary has not been localized, so do not introduce duplicate task tools or relax grants. Commands Git reads worked, but repeated `typecheck`, `test` and `lint` calls were terminated by SIGKILL (429/362/292 ms on the follow-up run). The root test also reported `no other instruction copies exist` before termination. The precise macOS process/confinement cause is not established; investigate the installed broker, executable and descendant profiles and OS denial logs without weakening confinement.
 
 **Source repairs (2026-11-27):** `buildAcpProviderLaunchSpec` supplies a stable opaque relative Antigravity app-data name derived from the Runtime home and session ID, avoiding traversal and the observed absolute-path error. The managed XACPX launch config derives its agents exclusively from the declared child roles; stale provider aliases and retired roles no longer survive regeneration. Provider selection stays in Runtime, not the XACPX driver placeholder. The Router uses a shared ingress affinity registry for XACPX coordinator and HTTP sessions, so completing an HTTP stream does not retire a worker with a pinned coordinator. Release protection retains all live workers and pending recovery, not just active and rollback mappings; a three-generation fixture covers protection through process exit. Added regression coverage in `xacpx-acp-architecture.test.ts`, `router-ingress-control.test.ts`, and `router-ingress-shared-state.test.ts`. Language-server error diagnostics are clean across the nine changed TypeScript files; the executed suite, installed Antigravity handshake, actual app tool-list/call parity and live command acceptance remain unverified. No service restart or permission relaxation was performed.

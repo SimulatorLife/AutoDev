@@ -32,7 +32,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../xacpx/orchestration-ipc.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 
 /**
 The Runtime source directory this launcher module belongs to.

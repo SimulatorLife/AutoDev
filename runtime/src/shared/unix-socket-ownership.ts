@@ -11,6 +11,27 @@ import { createConnection, type Server, type Socket } from "node:net";
 
 import { flockSync } from "fs-ext";
 
+/** Bounded connect-only observation; never sends an RPC or claims ownership. */
+export async function isUnixSocketListening(
+  socketPath: string,
+  timeoutMs = 250
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const socket = createConnection({ path: socketPath });
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
 export function tryLockRouterSocket(socketPath: string): number | null {
   // Keep the lock file's inode stable across restarts. The kernel releases
   // ownership when the descriptor closes, including on abrupt process exit.

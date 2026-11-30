@@ -32,6 +32,7 @@ import {
   ensureIngressControlSecret,
   REQUIRED_INSTALL_KEYCHAIN_SECRETS
 } from "./install-state.ts";
+import { requireGatewayXacpxReady } from "./mcp-gateway-task-listing.ts";
 import { installOpencliBrowser } from "./opencli-browser-install.ts";
 
 export interface InstallCommandOptions {
@@ -207,6 +208,15 @@ export async function runInstallCommand(
         ["reconcile", repositoryRoot, home, codexHome],
         environment
       );
+      // Discovery uses an isolated coordinator, not the real Router.
+      // Qualify the live admitted backend after service reconciliation and
+      // before treating the installation as operational.
+      runNodeModule(
+        resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"),
+        [],
+        environment
+      );
+      await requireGatewayXacpxReady(codexHome, home);
       runNodeModule(
         resolveRuntimeSourcePath(
           repositoryRoot,
@@ -219,11 +229,6 @@ export async function runInstallCommand(
           [CHATGPT_TUNNEL_API_KEY_ENV]:
             isolatedSecrets[CHATGPT_TUNNEL_API_KEY_ENV]
         }
-      );
-      runNodeModule(
-        resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"),
-        [],
-        environment
       );
     }
     return 0;

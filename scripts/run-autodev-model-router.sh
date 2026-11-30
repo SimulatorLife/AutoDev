@@ -144,6 +144,11 @@ if [[ -z "${NODE_BIN:-}" ]]; then
   exit 127
 fi
 
+# The managed gateway derives the public XACPX socket from the installed
+# CODEX_HOME. Do not let sourced dotenv or inherited test/discovery overrides
+# silently move or disable the Router endpoint independently of the gateway.
+export CODEX_HOME="$codex_home"
+unset XACPX_ORCHESTRATION_SOCKET AUTODEV_XACPX_ORCHESTRATION_SOCKET
 export AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET="$ingress_dir/control.sock"
 export AUTODEV_ROUTER_RELEASES_DIRECTORY="$resolved_codex_home"
 export AUTODEV_ROUTER_INITIAL_GENERATION_ID="${generation_dir#.}"
