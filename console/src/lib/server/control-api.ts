@@ -20,7 +20,10 @@ import nodePath from "node:path";
 import {
   CHATGPT_TUNNEL_CONTROL_PATH,
   type ChatgptTunnelStatus,
-  chatgptTunnelStatusSchema
+  chatgptTunnelStatusSchema,
+  EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+  type ExternalWorkspaceAdmissionsStatus,
+  externalWorkspaceAdmissionsStatusSchema
 } from "@simulatorlife/autodev-core";
 import {
   CONTROL_API_REVISION_PATTERN,
@@ -2010,6 +2013,26 @@ export async function fetchChatgptTunnel(
   const parsed = chatgptTunnelStatusSchema.safeParse(result.data);
   if (!parsed.success) {
     return invalidResponse("ChatgptTunnel", "autodev-chatgpt-tunnel-v2");
+  }
+  return { kind: "ok", data: parsed.data };
+}
+
+export async function fetchExternalWorkspaceAdmissions(
+  config: ControlApiConfig,
+  options?: FetchControlApiOptions
+): Promise<ControlApiResult<ExternalWorkspaceAdmissionsStatus>> {
+  const result = await fetchControlApi<unknown>(
+    EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+    config,
+    options
+  );
+  if (result.kind !== "ok") return result;
+  const parsed = externalWorkspaceAdmissionsStatusSchema.safeParse(result.data);
+  if (!parsed.success) {
+    return invalidResponse(
+      "ExternalWorkspaceAdmissions",
+      "autodev-external-workspace-admissions-v1"
+    );
   }
   return { kind: "ok", data: parsed.data };
 }

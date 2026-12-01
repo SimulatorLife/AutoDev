@@ -1,0 +1,358 @@
+import type {
+  ExternalWorkspaceAdmissionsStatus,
+  ExternalWorkspaceBindingView,
+  PendingExternalWorkspaceRequest
+} from "@simulatorlife/autodev-core";
+import React from "react";
+
+import { Button } from "../../components/forms/Button.ts";
+import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
+import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
+import {
+  NOT_OBSERVED_LABEL,
+  NOT_OBSERVED_STATUS,
+  StatusBadge,
+  type StatusBadgeStatus
+} from "../../components/status/StatusBadge.ts";
+import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+
+/**
+Operator controls for concurrent external (ChatGPT) workspace admission.
+
+External conversations can discover tools and initiate pending requests, but
+never gain workspace execution authority until an operator explicitly binds
+the conversation digest and role to an authorized workspace directory.
+*/
+export interface ExternalWorkspaceAdmissionsPanelProps {
+  readonly admissions: ExternalWorkspaceAdmissionsStatus | null;
+  readonly roles: readonly string[];
+}
+
+const ACTION = "/api/mcp-gateway/external-workspaces";
+const FIELD_CLASS = "block w-full rounded border border-border p-2 font-mono text-sm";
+
+function admissionsStatus(
+  admissions: ExternalWorkspaceAdmissionsStatus | null
+): {
+  readonly status: StatusBadgeStatus;
+  readonly label: string;
+} {
+  if (admissions === null)
+    return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
+  if (admissions.bindings.length > 0) {
+    return {
+      status: "ready",
+      label: `${String(admissions.bindings.length)} active`
+    };
+  }
+  if (admissions.pending.length > 0) {
+    return {
+      status: "warning",
+      label: `${String(admissions.pending.length)} pending`
+    };
+  }
+  return { status: "ready", label: "No active bindings" };
+}
+
+function bindingCard(
+  binding: ExternalWorkspaceBindingView,
+  revision: string
+): React.ReactElement {
+  return React.createElement(
+    "div",
+    {
+      key: binding.bindingId,
+      className: "flex flex-col gap-3 rounded border border-border p-3",
+      "data-external-binding": `${binding.role}:${binding.conversationKey}`
+    },
+    React.createElement(
+      DetailGrid,
+      { columns: 3 },
+      React.createElement(
+        DetailValue,
+        { label: "Conversation" },
+        React.createElement("span", { className: "font-mono text-sm" }, binding.conversationKey)
+      ),
+      React.createElement(DetailValue, { label: "Role" }, binding.role),
+      React.createElement(
+        DetailValue,
+        { label: "Admitted by" },
+        binding.admittedBy
+      ),
+      React.createElement(
+        DetailValue,
+        { label: "Workspace", rowClassName: "sm:col-span-2" },
+        React.createElement(
+          "span",
+          { className: "break-all font-mono text-sm" },
+          binding.workspace
+        )
+      ),
+      React.createElement(
+        DetailValue,
+        { label: "Expires" },
+        binding.expiresAt
+      )
+    ),
+    React.createElement(
+      "form",
+      { method: "POST", action: ACTION, className: "flex justify-end" },
+      React.createElement("input", {
+        type: "hidden",
+        name: "action",
+        value: "revoke"
+      }),
+      React.createElement("input", {
+        type: "hidden",
+        name: "expectedRevision",
+        value: revision
+      }),
+      React.createElement("input", {
+        type: "hidden",
+        name: "conversationKey",
+        value: binding.conversationKey
+      }),
+      React.createElement("input", {
+        type: "hidden",
+        name: "role",
+        value: binding.role
+      }),
+      React.createElement(
+        Button,
+        { type: "submit", variant: "destructive" },
+        "Revoke"
+      )
+    )
+  );
+}
+
+function hiddenField(name: string, value: string): React.ReactElement {
+  return React.createElement("input", { type: "hidden", name, value });
+}
+
+function pendingApprovalForm(
+  request: PendingExternalWorkspaceRequest,
+  revision: string
+): React.ReactElement {
+  const workspaceField = React.createElement("input", {
+    name: "workspace",
+    type: "text",
+    required: true,
+    placeholder: "Absolute path to workspace directory",
+    className: FIELD_CLASS
+  });
+  const workspaceLabel = React.createElement(
+    "label",
+    { className: "flex flex-col gap-1 text-sm flex-1" },
+    "Workspace directory (absolute path)",
+    workspaceField
+  );
+  return React.createElement(
+    "form",
+    { method: "POST", action: ACTION, className: "flex flex-wrap items-end gap-3" },
+    hiddenField("action", "admit"),
+    hiddenField("expectedRevision", revision),
+    hiddenField("conversationKey", request.conversationKey),
+    hiddenField("role", request.role),
+    workspaceLabel,
+    React.createElement(Button, { type: "submit", variant: "secondary" }, "Authorize workspace")
+  );
+}
+
+function pendingCard(
+  request: PendingExternalWorkspaceRequest,
+  revision: string
+): React.ReactElement {
+  return React.createElement(
+    "div",
+    {
+      key: `${request.role}:${request.conversationKey}`,
+      className: "flex flex-col gap-3 rounded border border-border p-3",
+      "data-external-pending": `${request.role}:${request.conversationKey}`
+    },
+    React.createElement(
+      DetailGrid,
+      { columns: 3 },
+      React.createElement(
+        DetailValue,
+        { label: "Pending conversation" },
+        React.createElement("span", { className: "font-mono text-sm" }, request.conversationKey)
+      ),
+      React.createElement(DetailValue, { label: "Role" }, request.role),
+      React.createElement(
+        DetailValue,
+        { label: "Last seen" },
+        request.lastSeenAt
+      )
+    ),
+    pendingApprovalForm(request, revision)
+  );
+}
+
+export function ExternalWorkspaceAdmissionsPanel({
+  admissions,
+  roles
+}: ExternalWorkspaceAdmissionsPanelProps): React.JSX.Element {
+  const verdict = admissionsStatus(admissions);
+  const selectableRoles = roles.length > 0 ? roles : ["orchestrator"];
+  return React.createElement(
+    "section",
+    {
+      className: `${DETAIL_PANEL_CLASS} flex flex-col gap-4`,
+      "aria-labelledby": "external-workspace-admissions-heading",
+      "data-external-workspace-admissions-status": verdict.label
+    },
+    React.createElement(
+      "div",
+      { className: "flex flex-wrap items-center justify-between gap-3" },
+      React.createElement(
+        "h2",
+        {
+          id: "external-workspace-admissions-heading",
+          className: SECTION_HEADING_CLASS
+        },
+        "External Workspace Admissions"
+      ),
+      React.createElement(StatusBadge, verdict)
+    ),
+    React.createElement(
+      "p",
+      { className: MUTED_BODY_CLASS },
+      "Unbound external conversations can discover tools but cannot execute workspace-dependent MCP calls until an operator authorizes a workspace directory here or via `autodev gateway external admit`. Rebinding mints a fresh scope and never moves existing tasks."
+    ),
+    admissions === null
+      ? React.createElement(
+          "p",
+          { className: MUTED_BODY_CLASS },
+          "External workspace admission state is unavailable."
+        )
+      : React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(
+            "div",
+            { className: "flex flex-col gap-2" },
+            React.createElement(
+              "h3",
+              { className: SECTION_HEADING_CLASS },
+              "Active conversation bindings"
+            ),
+            admissions.bindings.length === 0
+              ? React.createElement(
+                  "p",
+                  { className: MUTED_BODY_CLASS },
+                  "No external conversations are currently bound to a workspace."
+                )
+              : React.createElement(
+                  "div",
+                  { className: "flex flex-col gap-3" },
+                  ...admissions.bindings.map((binding) =>
+                    bindingCard(binding, admissions.revision)
+                  )
+                )
+          ),
+          admissions.pending.length > 0
+            ? React.createElement(
+                "div",
+                { className: "flex flex-col gap-2" },
+                React.createElement(
+                  "h3",
+                  { className: SECTION_HEADING_CLASS },
+                  "Pending unbound conversations"
+                ),
+                React.createElement(
+                  "div",
+                  { className: "flex flex-col gap-2" },
+                  ...admissions.pending.map((request) =>
+                    pendingCard(request, admissions.revision)
+                  )
+                )
+              )
+            : null,
+          React.createElement(
+            "form",
+            {
+              method: "POST",
+              action: ACTION,
+              className: "flex flex-col gap-3 rounded border border-border p-3"
+            },
+            React.createElement(
+              "h3",
+              { className: SECTION_HEADING_CLASS },
+              "Admit conversation to workspace"
+            ),
+            React.createElement("input", {
+              type: "hidden",
+              name: "action",
+              value: "admit"
+            }),
+            React.createElement("input", {
+              type: "hidden",
+              name: "expectedRevision",
+              value: admissions.revision
+            }),
+            React.createElement(
+              "div",
+              { className: "grid gap-3 sm:grid-cols-3" },
+              React.createElement(
+                "label",
+                { className: "flex flex-col gap-1 text-sm" },
+                "Conversation digest (24 hex chars)",
+                React.createElement("input", {
+                  name: "conversationKey",
+                  type: "text",
+                  required: true,
+                  pattern: "[0-9a-f]{24}",
+                  placeholder: "0123456789abcdef01234567",
+                  className: FIELD_CLASS
+                })
+              ),
+              React.createElement(
+                "label",
+                { className: "flex flex-col gap-1 text-sm" },
+                "Role",
+                React.createElement(
+                  "select",
+                  { name: "role", className: FIELD_CLASS, defaultValue: selectableRoles[0] },
+                  ...selectableRoles.map((role) =>
+                    React.createElement("option", { key: role, value: role }, role)
+                  )
+                )
+              ),
+              React.createElement(
+                "label",
+                { className: "flex flex-col gap-1 text-sm" },
+                "Workspace directory (absolute path)",
+                React.createElement("input", {
+                  name: "workspace",
+                  type: "text",
+                  required: true,
+                  placeholder: "Absolute path to project directory",
+                  className: FIELD_CLASS
+                })
+              )
+            ),
+            React.createElement(
+              "div",
+              { className: "flex flex-wrap items-center justify-between gap-3" },
+              React.createElement(
+                "label",
+                { className: "flex items-center gap-2 text-sm" },
+                React.createElement("input", {
+                  name: "rebind",
+                  type: "checkbox",
+                  value: "1"
+                }),
+                "Rebind if already authorized (creates new scope; never moves tasks)"
+              ),
+              React.createElement(
+                Button,
+                { type: "submit", variant: "secondary" },
+                "Admit workspace"
+              )
+            )
+          )
+        )
+  );
+}

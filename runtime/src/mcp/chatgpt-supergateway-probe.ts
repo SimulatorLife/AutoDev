@@ -14,6 +14,7 @@ import {
   qualifiedToolNames,
   supergatewayConfigSchema
 } from "../config/render-chatgpt-supergateway.ts";
+import { stopChild } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
@@ -383,17 +384,7 @@ async function probeConfiguredSupergateway(
       )
     );
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-      const exited = await Promise.race([
-        once(child, "exit").then(() => true),
-        delay(3000).then(() => false)
-      ]);
-      if (!exited && child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-        await once(child, "exit").catch(() => {});
-      }
-    }
+    await stopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
     await pool.close().catch(() => {});
   }
 }

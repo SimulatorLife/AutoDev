@@ -128,6 +128,7 @@ import {
 
 import type { PlaytestingReadRepository } from "../control-api/playtesting.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
+import { settledWithin } from "../shared/bounded-wait.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import type {
@@ -6714,18 +6715,7 @@ export function createPlaytestRunControl(
         );
       }
       if (active && waitMs > 0) {
-        let timeout: NodeJS.Timeout | undefined;
-        try {
-          await Promise.race([
-            active.completion,
-            new Promise<void>((resolve) => {
-              timeout = setTimeout(resolve, waitMs);
-              timeout.unref();
-            })
-          ]);
-        } finally {
-          if (timeout) clearTimeout(timeout);
-        }
+        await settledWithin(active.completion, waitMs);
       }
       const terminal = completedRuns.get(batchId);
       if (terminal) return terminal.status;
@@ -6743,20 +6733,13 @@ export function createPlaytestRunControl(
       for (const run of active) cancelActiveRun(run, "cancelled");
       for (const analysis of activeAnalysts) analysis.process.terminate();
       if (active.length === 0 && activeAnalysts.length === 0) return;
-      let timeout: NodeJS.Timeout | undefined;
-      try {
-        await Promise.race([
-          Promise.allSettled([
-            ...active.map((run) => run.completion),
-            ...activeAnalysts.map((analysis) => analysis.process.completion)
-          ]),
-          new Promise<void>((resolve) => {
-            timeout = setTimeout(resolve, RUN_SHUTDOWN_GRACE_MS);
-          })
-        ]);
-      } finally {
-        if (timeout) clearTimeout(timeout);
-      }
+      await settledWithin(
+        Promise.allSettled([
+          ...active.map((run) => run.completion),
+          ...activeAnalysts.map((analysis) => analysis.process.completion)
+        ]),
+        RUN_SHUTDOWN_GRACE_MS
+      );
     },
     dispatchCrossSessionReview(session, workspaceId, episodeIds, request) {
       assertPlaytestToolRole(

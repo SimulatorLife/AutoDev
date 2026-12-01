@@ -16,6 +16,8 @@ export const CONTROL_API_MCP_APPLIED_SCHEMA_ID =
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID =
   "autodev-control-mcp-server-patch-v2" as const;
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
+export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID =
+  "autodev-external-workspace-admissions-v1" as const;
 
 const finiteNumberSchema = z.number().refine(Number.isFinite);
 const agentRoleSchema = z.custom<AgentRole>(
@@ -418,6 +420,67 @@ export const chatgptTunnelStatusSchema = z
     tunnelId: z.string().nullable()
   })
   .readonly();
+
+const externalConversationDigestSchema = z.string().regex(/^[0-9a-f]{24}$/u);
+const externalRoleSchema = z.string().regex(/^[a-z0-9-]+$/u);
+
+export const externalWorkspaceBindingViewSchema = z
+  .object({
+    bindingId: z.string().min(1),
+    conversationKey: externalConversationDigestSchema,
+    role: externalRoleSchema,
+    workspace: z.string().min(1),
+    workspaceLabel: z.string().min(1),
+    session: z.string().min(1),
+    admittedAt: z.string().min(1),
+    expiresAt: z.string().min(1),
+    admittedBy: z.string().min(1)
+  })
+  .readonly();
+
+export const pendingExternalWorkspaceRequestSchema = z
+  .object({
+    conversationKey: externalConversationDigestSchema,
+    role: externalRoleSchema,
+    firstSeenAt: z.string().min(1),
+    lastSeenAt: z.string().min(1),
+    expiresAt: z.string().min(1),
+    nominatedProject: z.string().min(1).exactOptional()
+  })
+  .readonly();
+
+export const externalWorkspaceAdmissionsStatusSchema = z
+  .object({
+    schema: z.literal(EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID),
+    revision: controlApiRevisionSchema,
+    bindings: z.array(externalWorkspaceBindingViewSchema).readonly(),
+    pending: z.array(pendingExternalWorkspaceRequestSchema).readonly()
+  })
+  .readonly();
+
+export const externalWorkspaceAdmissionMutationSchema = z.discriminatedUnion(
+  "action",
+  [
+    z
+      .object({
+        action: z.literal("admit"),
+        expectedRevision: controlApiRevisionSchema,
+        conversationKey: externalConversationDigestSchema,
+        role: externalRoleSchema,
+        workspace: z.string().min(1).max(4096),
+        rebind: z.boolean().optional()
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal("revoke"),
+        expectedRevision: controlApiRevisionSchema,
+        conversationKey: externalConversationDigestSchema,
+        role: externalRoleSchema
+      })
+      .strict()
+  ]
+);
 
 export type ControlApiMcpGatewaySurface = z.infer<
   typeof controlApiMcpGatewaySurfaceSchema

@@ -28,6 +28,10 @@ import {
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import {
+  recordPendingExternalAdmission,
+  resolveExternalWorkspaceGrant
+} from "./external-workspace-admission.ts";
+import {
   admitWorkspace,
   issueSessionGrant,
   newGrantSession
@@ -224,7 +228,21 @@ export function createGatewayAdmission(
   return {
     secret: admission.secret,
     catalogueWorkspace: context.catalogueWorkspace,
-    provision(server, role, workspace, session) {
+    resolveExternal(conversationKey, role) {
+      return (
+        resolveExternalWorkspaceGrant(context.codexHome, admission.secret, {
+          conversationKey,
+          role
+        })?.claims ?? null
+      );
+    },
+    recordPendingExternal(conversationKey, role) {
+      recordPendingExternalAdmission(context.codexHome, {
+        conversationKey,
+        role
+      });
+    },
+    provision(server, role, workspace, session, surface = "local") {
       const isReadOnly = roleContract(role).readOnly === true;
       const backend = (context.backend ?? externalMcpBackend)(
         server,
@@ -235,6 +253,7 @@ export function createGatewayAdmission(
         context.codexHome,
         { role, readOnly: isReadOnly, runtimeSource }
       );
+      const coordinatorNamespace = surface === "external" ? "chatgpt" : "local";
       return {
         server,
         command: backend.command,
@@ -246,7 +265,7 @@ export function createGatewayAdmission(
           AUTODEV_XACPX_WORKSPACE: workspace,
           ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
           ...(server === MCP_SERVER_XACPX && {
-            AUTODEV_XACPX_COORDINATOR_SESSION: `local:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`
+            AUTODEV_XACPX_COORDINATOR_SESSION: `${coordinatorNamespace}:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`
           })
         }
       };

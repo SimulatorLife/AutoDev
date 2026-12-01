@@ -82,6 +82,11 @@ import {
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import {
+  settledWithin,
+  signalChild,
+  stopChild
+} from "../shared/bounded-wait.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
@@ -104,7 +109,11 @@ import {
   nativeTaskCounts,
   mergeNativeTaskCounts
 } from "./gateway-observations.ts";
-import { SESSION_GRANT_META_KEY, verifySessionGrant } from "./session-grant.ts";
+import {
+  SESSION_GRANT_META_KEY,
+  type SessionGrantClaims,
+  verifySessionGrant
+} from "./session-grant.ts";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRpcId = string | number;
@@ -256,6 +265,25 @@ const admittedBackendSchema = z
   .strict();
 type AdmittedBackendSpec = z.infer<typeof admittedBackendSchema>;
 
+/**
+A role's workspace-dependent server for external (ChatGPT) conversations.
+It has no static execution workspace: each conversation must be independently
+authorized for a workspace through trusted Runtime/operator context before
+executing tools or tasks. Discovery (`initialize`, `tools/list`) still runs
+through the separate catalogue controller.
+*/
+const externalAdmittedBackendSchema = z
+  .object({
+    kind: z.literal("external-admitted"),
+    role: z.string().regex(/^[a-z0-9-]+$/u),
+    server: z.string().min(1),
+    tools: z.array(toolIdentifier).min(1)
+  })
+  .strict();
+type ExternalAdmittedBackendSpec = z.infer<
+  typeof externalAdmittedBackendSchema
+>;
+
 export const chatgptBackendPoolConfigSchema = z
   .object({
     version: z.literal(1),
@@ -264,7 +292,8 @@ export const chatgptBackendPoolConfigSchema = z
       z.discriminatedUnion("kind", [
         pooledLocalBackendSchema,
         pooledRemoteBackendSchema,
-        admittedBackendSchema
+        admittedBackendSchema,
+        externalAdmittedBackendSchema
       ])
     )
   })
@@ -272,7 +301,7 @@ export const chatgptBackendPoolConfigSchema = z
 
 export type PooledBackendSpec = Exclude<
   z.infer<typeof chatgptBackendPoolConfigSchema>["servers"][string],
-  AdmittedBackendSpec
+  AdmittedBackendSpec | ExternalAdmittedBackendSpec
 >;
 export type ChatgptBackendPoolConfig = z.infer<
   typeof chatgptBackendPoolConfigSchema
@@ -337,14 +366,30 @@ export interface GatewayAdmission {
   */
   readonly catalogueWorkspace: string;
   /**
+  Resolve and cryptographically verify an operator-authorized workspace grant
+  for an external conversation digest and role. Returns null when unbound,
+  revoked, expired, or forged.
+  */
+  resolveExternal?(
+    conversationKey: string,
+    role: string
+  ): SessionGrantClaims | null;
+  /**
+  Record an unbound external conversation's pending admission request so an
+  operator can authorize a workspace. Never grants execution authority.
+  */
+  recordPendingExternal?(conversationKey: string, role: string): void;
+  /**
   The confined launch of one role's server in an admitted workspace. A
-  delegation backend also receives the session it acts for.
+  delegation backend also receives the session it acts for and which surface
+  (`local` or `external`) initiated it.
   */
   provision(
     server: string,
     role: string,
     workspace: string,
-    session?: string
+    session?: string,
+    surface?: "local" | "external"
   ): {
     server: string;
     command: string;
@@ -453,59 +498,6 @@ function timingSafeBearerMatch(
   if (actualBuffer.length !== expectedBuffer.length) return false;
   return timingSafeEqual(actualBuffer, expectedBuffer);
 }
-
-/**
-Terminate a spawned process and its entire POSIX process group so wrappers never orphan children.
-*/
-function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform !== "win32" && typeof child.pid === "number") {
-    try {
-      process.kill(-child.pid, signal);
-      return;
-    } catch {
-      /*
-      Fall back to direct child signal if group already exited or differs.
-      */
-    }
-  }
-  try {
-    child.kill(signal);
-  } catch {
-    /*
-    Already exited.
-    */
-  }
-}
-
-async function stopProcessTree(
-  child: ChildProcess,
-  graceMs = PROCESS_KILL_GRACE_MS
-): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  signalProcessTree(child, "SIGTERM");
-  const exited = await Promise.race([
-    once(child, "exit").then(() => true),
-    new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), graceMs);
-      timer.unref();
-    })
-  ]);
-  if (exited || child.exitCode !== null || child.signalCode !== null) {
-    return;
-  }
-
-  signalProcessTree(child, "SIGKILL");
-  await Promise.race([
-    once(child, "exit").catch(() => {}),
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 1000);
-      timer.unref();
-    })
-  ]);
-}
-
-
 
 let sharedTelemetryPromise: Promise<
   typeof import("./mcp-telemetry.ts")
@@ -1250,10 +1242,7 @@ class PooledBackendController {
         close: async () => {
           if (isClosed) return;
           isClosed = true;
-          await Promise.race([
-            transport.terminateSession().catch(() => {}),
-            new Promise((resolve) => setTimeout(resolve, 300).unref())
-          ]);
+          await settledWithin(transport.terminateSession(), 300);
           await transport.close().catch(() => {});
         },
         kill: () => {
@@ -1352,13 +1341,17 @@ class PooledBackendController {
         if (isClosed) return;
         isClosed = true;
         lines.close();
-        await stopProcessTree(child);
+        await stopChild(child, {
+          termGraceMs: PROCESS_KILL_GRACE_MS,
+          killGraceMs: 1000,
+          group: true
+        });
       },
       kill: () => {
         if (isClosed) return;
         isClosed = true;
         lines.close();
-        signalProcessTree(child, "SIGKILL");
+        signalChild(child, "SIGKILL", true);
       }
     };
     lines.on("line", (line) => {
@@ -1875,7 +1868,10 @@ class PooledBackendController {
         ? chatgptConversationKey(parameters?._meta)
         : null;
       const observed = conversation
-        ? this.chatgptSessions?.begin(conversation)
+        ? this.chatgptSessions?.begin(
+            conversation,
+            correlation?.workspace ?? null
+          )
         : undefined;
       if (observed) {
         correlation = { ...correlation, sessionId: observed.sessionId };
@@ -2126,6 +2122,10 @@ as the backend should see it. A string is the refusal sent instead.
 type ScopeResolution =
   | string
   | {
+      readonly refusal: string;
+      readonly code?: number;
+    }
+  | {
       readonly key: string;
       readonly spec: () => PooledBackendSpec;
       readonly owner?: string;
@@ -2239,7 +2239,12 @@ class ScopedController {
       // A cancellation never provisions a new backend or searches unrelated
       // scopes. Missing/expired grants and ambiguous identities fail closed.
       const resolution = this.resolve(message);
-      if (!sessionId || typeof resolution === "string") return null;
+      if (
+        !sessionId ||
+        typeof resolution === "string" ||
+        "refusal" in resolution
+      )
+        return null;
       const owner =
         resolution.owner ?? taskOwner(resolution.message.params, sessionId);
       if (owner === null) return null;
@@ -2263,6 +2268,10 @@ class ScopedController {
     const resolution = this.resolve(message);
     if (typeof resolution === "string")
       return id === null ? null : errorResponse(id, resolution);
+    if ("refusal" in resolution)
+      return id === null
+        ? null
+        : errorResponse(id, resolution.refusal, resolution.code);
     const controller = this.scope(resolution.key, resolution.spec);
     if (!controller)
       return id === null
@@ -2355,59 +2364,78 @@ function conversationScoped(
   );
 }
 
-// One backend per admitted workspace -- and, for delegation, per session --
-// started in that workspace from the grant every request carries.
+// One backend per admitted workspace and, for delegation, per binding session.
+// Local grants travel in request metadata; external grants are resolved from
+// the operator-authorized conversation binding. Both use the same provisioning,
+// ownership, and correlation path after verification.
 function admitted(
   name: string,
-  spec: AdmittedBackendSpec,
+  spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
   options: ChatgptBackendPoolOptions,
   discoveryCache: CatalogueDiscoveryCache
 ): ScopedController {
   const admission = options.admission;
   if (!admission)
     throw new Error(`${name} needs gateway admission, which is not configured`);
+  const external = spec.kind === "external-admitted";
   const provisioned = (
     workspace: string,
     session?: string
   ): PooledBackendSpec => ({
     kind: "stdio",
     tools: spec.tools,
-    ...admission.provision(spec.server, spec.role, workspace, session)
+    ...admission.provision(
+      spec.server,
+      spec.role,
+      workspace,
+      session,
+      external ? "external" : "local"
+    )
   });
+  const refuse = (refusal: string): ScopeResolution =>
+    external ? { refusal, code: -32_000 } : refusal;
   return new ScopedController(
     name,
     provisioned(admission.catalogueWorkspace),
     (message) => {
       const parameters = isRecord(message.params) ? message.params : {};
       const meta = isRecord(parameters._meta) ? parameters._meta : {};
-      const claims = verifySessionGrant(
-        admission.secret,
-        meta[SESSION_GRANT_META_KEY]
-      );
-      if (!claims)
-        return `${name} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`;
+      let claims: SessionGrantClaims | null;
+      let conversationKey: string | null = null;
+      if (external) {
+        conversationKey = chatgptConversationKey(meta);
+        if (!conversationKey)
+          return refuse(`${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`);
+        claims = admission.resolveExternal?.(conversationKey, spec.role) ?? null;
+        if (!claims) {
+          if (message.method === "tools/call")
+            admission.recordPendingExternal?.(conversationKey, spec.role);
+          return refuse(`External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Approve a workspace in AutoDev Console (MCPs) or run: pnpm autodev -- gateway external admit --conversation ${conversationKey} --role ${spec.role} --workspace <path>`);
+        }
+      } else {
+        claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
+        if (!claims)
+          return refuse(`${name} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`);
+      }
       if (claims.role !== spec.role)
-        return `This session's grant is for the ${claims.role} role, not ${spec.role}.`;
-      // The grant never reaches the backend.
+        return refuse(`This session's grant is for the ${claims.role} role, not ${spec.role}.`);
+      // Neither a local signed grant nor any caller-supplied grant on an
+      // external route is forwarded to the backend.
       const { [SESSION_GRANT_META_KEY]: _grant, ...forwardedMeta } = meta;
-      const isPerSession = spec.server === MCP_SERVER_XACPX;
+      const { workspace, session, role, runtimeSession } = claims;
+      const coordinator = spec.server === MCP_SERVER_XACPX ? session : undefined;
       return {
-        key: JSON.stringify([
-          claims.workspace,
-          isPerSession ? claims.session : null
-        ]),
-        spec: () =>
-          provisioned(
-            claims.workspace,
-            isPerSession ? claims.session : undefined
-          ),
-        owner: `grant:${claims.session}`,
+        key: JSON.stringify([workspace, coordinator ?? null]),
+        spec: () => provisioned(workspace, coordinator),
+        owner: external
+          ? `external:${conversationKey}:${session}`
+          : `grant:${session}`,
         correlation: {
           server: spec.server,
-          role: claims.role,
+          role,
           // A bounded label, never the workspace path.
-          workspace: path.basename(claims.workspace),
-          sessionId: claims.runtimeSession ? claims.session : null
+          workspace: path.basename(workspace) || "workspace",
+          sessionId: !external && runtimeSession ? session : null
         },
         message: { ...message, params: { ...parameters, _meta: forwardedMeta } }
       };
@@ -2421,11 +2449,11 @@ type BackendRoute = PooledBackendController | ScopedController;
 
 function backendRoute(
   name: string,
-  spec: PooledBackendSpec | AdmittedBackendSpec,
+  spec: PooledBackendSpec | AdmittedBackendSpec | ExternalAdmittedBackendSpec,
   options: ChatgptBackendPoolOptions,
   discoveryCache: CatalogueDiscoveryCache
 ): BackendRoute {
-  if (spec.kind === "admitted")
+  if (spec.kind === "admitted" || spec.kind === "external-admitted")
     return admitted(name, spec, options, discoveryCache);
   return spec.kind === "stdio" && spec.conversationScopedEnv !== undefined
     ? conversationScoped(name, spec as ConversationScopedSpec, options)
@@ -2648,6 +2676,10 @@ export async function startChatgptBackendPool(
     });
   });
 
+  // Approved commands such as full regression or build suites can exceed
+  // Node's default 300s HTTP request timeout. Per-request deadlines are
+  // enforced explicitly by sendRawRequest / commandRequestTimeout.
+  server.requestTimeout = 0;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -2681,15 +2713,15 @@ export async function startChatgptBackendPool(
         Array.from(controllers.values(), (controller) => controller.close())
       );
       if (sharedTelemetryPromise) {
-        await Promise.race([
+        await settledWithin(
           sharedTelemetryPromise.then(
             // The pool does not own the process's telemetry: deliver its
             // spans, leaving the provider to whatever outlives the pool.
             (module_) => module_.flushTelemetry(),
             () => {}
           ),
-          new Promise<void>((resolve) => setTimeout(resolve, 400).unref())
-        ]);
+          400
+        );
       }
     }
   };

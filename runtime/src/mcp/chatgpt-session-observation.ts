@@ -13,12 +13,16 @@ type PostObservation = (observation: NativeSessionObservation) => Promise<void>;
 
 interface ConversationActivity {
   count: number;
+  workspace: string | null;
   queue: Promise<void>;
   heartbeat?: NodeJS.Timeout;
 }
 
 export interface ChatgptSessionObserver {
-  begin(key: string): { sessionId: string; finish(): void } | undefined;
+  begin(
+    key: string,
+    workspace?: string | null
+  ): { sessionId: string; finish(): void } | undefined;
 }
 
 const MAX_ACTIVE_CONVERSATIONS = 1024;
@@ -29,7 +33,7 @@ export function createChatgptSessionObserver(
 ): ChatgptSessionObserver {
   const active = new Map<string, ConversationActivity>();
   return {
-    begin(key) {
+    begin(key, workspace = null) {
       if (!isChatgptConversationDigest(key)) return undefined;
       const sessionId = nativeSessionIdentity({
         client: "chatgpt",
@@ -39,8 +43,10 @@ export function createChatgptSessionObserver(
       let activity = active.get(key);
       if (!activity) {
         if (active.size >= MAX_ACTIVE_CONVERSATIONS) return undefined;
-        activity = { count: 0, queue: Promise.resolve() };
+        activity = { count: 0, workspace, queue: Promise.resolve() };
         active.set(key, activity);
+      } else if (workspace !== null) {
+        activity.workspace = workspace;
       }
       const entry = activity;
       // Preserve ordering across backends and concurrent calls. Observation
@@ -52,7 +58,7 @@ export function createChatgptSessionObserver(
             sessionId: key,
             event,
             model: null,
-            workspace: null
+            workspace: entry.workspace
           }))
           .catch(() => {
             // The observation endpoint is best effort.

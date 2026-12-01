@@ -9,7 +9,7 @@
     "dev:next": "next dev -p ${AUTODEV_CONSOLE_PORT:-3300}",
     "build": "node ../runtime/src/platform/console-build.ts",
     "start": "next start -p ${AUTODEV_CONSOLE_PORT:-3300}",
-    "test": "node --test",
+    "test": "node --import ../runtime/tests/support/isolate-autodev-state.ts --test",
     "test:playtesting:browser": "playwright test --config=playwright.config.ts",
     "typecheck": "next typegen && tsc --noEmit"
   },

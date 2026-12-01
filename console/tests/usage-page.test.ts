@@ -553,7 +553,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
       identitiesObserved: [
         {
           sessionId: "sess-live-1122334455",
-          state: "running",
+          state: "active",
           provider: "claude",
           model: "claude-opus-5-5",
           role: "orchestrator",

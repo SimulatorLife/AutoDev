@@ -36,6 +36,7 @@ import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runt
 
 import { issueLaunchGrant } from "../mcp/gateway-admission.ts";
 import { MCP_GRANT_ENV } from "../mcp/gateway-client.ts";
+import { claudeAcpAuthEnvironment } from "../providers/claude-credential.ts";
 
 export const ACP_PROVIDER_IDS = [
   "claude",
@@ -341,10 +342,7 @@ export function buildAcpProviderLaunchSpec(
   switch (options.provider) {
     case "claude": {
       const binary = findClaudeBinary(options.env ?? process.env);
-      const claudeOauthToken = resolveManagedSecret(
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        options.env
-      );
+      const claudeAuthEnv = claudeAcpAuthEnvironment(options.env);
       const cliArguments = [
         "--tools",
         "",
@@ -367,9 +365,7 @@ export function buildAcpProviderLaunchSpec(
         env: {
           ...baseEnvironment,
           ...(binary && { CLAUDE_CODE_EXECUTABLE: binary }),
-          ...(claudeOauthToken && {
-            CLAUDE_CODE_OAUTH_TOKEN: claudeOauthToken
-          }),
+          ...claudeAuthEnv,
           CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1"
         },
         isolation: {

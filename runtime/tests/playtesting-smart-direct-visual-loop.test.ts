@@ -92,7 +92,7 @@ test("a Smart-direct response drives one admitted action through the isolated vi
 
     const policyRequests: string[] = [];
     const policy = new SmartDirectVisualPolicy(target, {
-      model: "fixture-smart-model",
+      model: "gpt-6-sol",
       // The decision turn runs in a private, source-empty directory.
       workspacePath: policyWorkspace,
       runDecision: async (request) => {

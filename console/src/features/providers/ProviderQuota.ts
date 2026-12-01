@@ -21,13 +21,6 @@ export interface ProviderQuotaWindowBar {
   readonly resetAt: string | null;
 }
 
-export {
-  exhaustedQuotaByProvider,
-  quotaExhaustionEvidence,
-  type ProviderQuotaExhaustion,
-  type QuotaExhaustionEvidence
-} from "@simulatorlife/autodev-core";
-
 /**
 Clamps a reported percentage into 0-100 for bar geometry and ARIA only.
 */

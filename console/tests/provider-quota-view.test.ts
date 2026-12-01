@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type {
-  ControlApiProviderRecord,
-  ControlApiProvidersResponse
+import {
+  type ControlApiProviderRecord,
+  type ControlApiProvidersResponse,
+  exhaustedQuotaByProvider
 } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
 import { ProviderDetailView } from "../src/features/providers/ProviderDetailView.ts";
-import {
-  exhaustedQuotaByProvider,
-  providerQuotaView
-} from "../src/features/providers/ProviderQuota.ts";
+import { providerQuotaView } from "../src/features/providers/ProviderQuota.ts";
 import { ProvidersView } from "../src/features/providers/ProvidersView.ts";
 import { fetchProviders } from "../src/lib/server/control-api.ts";
 

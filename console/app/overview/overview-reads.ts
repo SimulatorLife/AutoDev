@@ -8,10 +8,12 @@ exhaustion come from the same projections the Providers page uses; nothing
 here derives readiness from raw health values.
 */
 
-import type {
-  ControlApiProvidersResponse,
-  UsageFilterSelection,
-  UsageMetricsData
+import {
+  type ControlApiProvidersResponse,
+  exhaustedQuotaByProvider,
+  quotaExhaustionEvidence,
+  type UsageFilterSelection,
+  type UsageMetricsData
 } from "@simulatorlife/autodev-core";
 
 import type {
@@ -22,10 +24,6 @@ import type {
   OverviewRead
 } from "../../src/features/overview/overview-types.ts";
 import { resolveProviderStatus } from "../../src/features/providers/provider-status.ts";
-import {
-  exhaustedQuotaByProvider,
-  quotaExhaustionEvidence
-} from "../../src/features/providers/ProviderQuota.ts";
 import {
   type ControlApiConfig,
   controlApiFailureCode,

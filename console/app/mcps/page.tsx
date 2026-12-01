@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import React from "react";
 
 import { ChatgptTunnelPanel } from "../../src/features/mcps/ChatgptTunnelPanel.ts";
+import { ExternalWorkspaceAdmissionsPanel } from "../../src/features/mcps/ExternalWorkspaceAdmissionsPanel.ts";
 import { McpGatewayPanel } from "../../src/features/mcps/McpGatewayPanel.ts";
 import { McpsView } from "../../src/features/mcps/McpsView.ts";
 import {
   controlApiFailureCode,
   fetchChatgptTunnel,
+  fetchExternalWorkspaceAdmissions,
   fetchMcpRuntime,
   fetchMcps
 } from "../../src/lib/server/control-api.ts";
@@ -26,9 +28,14 @@ export const metadata: Metadata = {
 export default async function McpsPage({
   searchParams
 }: {
-  searchParams?: Promise<{ tunnel?: string | string[] }>;
+  searchParams?: Promise<{
+    tunnel?: string | string[];
+    external?: string | string[];
+  }>;
 } = {}): Promise<React.JSX.Element> {
-  const tunnelOutcome = (await searchParams)?.tunnel;
+  const resolvedParams = await searchParams;
+  const tunnelOutcome = resolvedParams?.tunnel;
+  const externalOutcome = resolvedParams?.external;
   const { section, config } = readNodeContext("/mcps");
   if (!config) {
     return React.createElement(
@@ -37,14 +44,15 @@ export default async function McpsPage({
       controlApiCredentialUnavailable("MCP server configuration")
     );
   }
-  // Two reads, fetched together. The catalog is the configuration read and
-  // the runtime read is the observation; the page composes them, and neither
-  // read has to carry the other's claim.
-  const [result, runtimeResult, tunnelResult] = await Promise.all([
-    fetchMcps(config),
-    fetchMcpRuntime(config),
-    fetchChatgptTunnel(config)
-  ]);
+  // Reads fetched together: catalog, runtime evidence, tunnel status, and
+  // external workspace admissions each keep their own authority.
+  const [result, runtimeResult, tunnelResult, externalResult] =
+    await Promise.all([
+      fetchMcps(config),
+      fetchMcpRuntime(config),
+      fetchChatgptTunnel(config),
+      fetchExternalWorkspaceAdmissions(config)
+    ]);
   if (result.kind !== "ok") {
     return React.createElement(
       ConsolePageShell,
@@ -75,9 +83,22 @@ export default async function McpsPage({
             : "ChatGPT tunnel update failed; review status and installer diagnostics."
         )
       : null,
+    externalOutcome === "ok" || externalOutcome === "failed"
+      ? React.createElement(
+          "p",
+          { role: "status" },
+          externalOutcome === "ok"
+            ? "External workspace admission updated."
+            : "External workspace admission update failed; verify the conversation digest, role, workspace path, and revision."
+        )
+      : null,
     // Gateway health comes first and stands alone: the optional ChatGPT tunnel
     // is a client of the gateway, and losing it never disables local MCP access.
     React.createElement(McpGatewayPanel, { gateway: result.data.gateway }),
+    React.createElement(ExternalWorkspaceAdmissionsPanel, {
+      admissions: externalResult.kind === "ok" ? externalResult.data : null,
+      roles: result.data.gateway.roles
+    }),
     React.createElement(ChatgptTunnelPanel, {
       status: tunnelResult.kind === "ok" ? tunnelResult.data : null
     }),

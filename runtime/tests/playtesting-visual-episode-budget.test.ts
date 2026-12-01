@@ -337,7 +337,6 @@ async function runVisualEpisode(options: {
       openVisualDriver,
       createVisualPolicy: ({ target, workspacePath }) =>
         new SmartDirectVisualPolicy(target, {
-          model: "fixture-smart-model",
           workspacePath,
           runDecision: decisions.runDecision
         })

@@ -141,7 +141,7 @@ export function McpGatewayPanel({
             ),
             React.createElement(
               DetailValue,
-              { label: "Workspace", rowClassName: "sm:col-span-2" },
+              { label: "Catalogue workspace", rowClassName: "sm:col-span-2" },
               gateway.workspace ?? NOT_OBSERVED_LABEL
             )
           ),

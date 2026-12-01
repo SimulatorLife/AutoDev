@@ -326,7 +326,6 @@ test(
       readWorkspaceCatalog: workspaceCatalog,
       createVisualPolicy: ({ target: policyTarget, workspacePath }) =>
         new SmartDirectVisualPolicy(policyTarget, {
-          model: "fixture-smart-model",
           workspacePath,
           runDecision
         })

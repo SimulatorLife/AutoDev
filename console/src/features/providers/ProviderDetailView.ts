@@ -3,7 +3,8 @@ import type {
   ControlApiProviderHealth,
   ControlApiProviderRecord,
   ControlApiProvidersResponse,
-  ControlApiRuntimeResponse
+  ControlApiRuntimeResponse,
+  ProviderQuotaExhaustion
 } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
@@ -60,7 +61,6 @@ import {
   ProviderModelDiscoveryBadge,
   ProviderModelSourceBadge
 } from "./ProviderModelAvailabilityBadge.ts";
-import type { ProviderQuotaExhaustion } from "./ProviderQuota.ts";
 import { ProviderRoleControls } from "./ProviderRoleControls.ts";
 import {
   modelActiveAgentsColumn,

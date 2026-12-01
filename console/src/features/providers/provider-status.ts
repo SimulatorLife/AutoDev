@@ -1,6 +1,7 @@
 import {
   type ControlApiProviderRecord,
   providerHealthReadiness,
+  type ProviderQuotaExhaustion,
   providerSignInRequired,
   SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
@@ -13,7 +14,6 @@ import {
   StatusBadge,
   type StatusBadgeVariant
 } from "../../components/status/StatusBadge.ts";
-import type { ProviderQuotaExhaustion } from "./ProviderQuota.ts";
 
 /**
 One provider's overall usability, as a single verdict.

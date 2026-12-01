@@ -21,6 +21,9 @@ import {
   type CodexDecisionResult,
   type CodexDecisionRunner
 } from "../src/playtesting/codex-decision.ts";
+import { COOLDOWNS } from "../src/router/cooldown/index.ts";
+import { QUOTA_POLL } from "../src/router/quota-poll.ts";
+import { ROUTING_POLICY, RoutingPolicy } from "../src/router/routing.ts";
 import {
   isSmartDirectVisualPolicyAvailable,
   SmartDirectPolicyError,
@@ -187,7 +190,7 @@ function createPolicy(options: {
       }
     }),
     {
-      model: "fixture-smart-model",
+      model: "gpt-6-sol",
       runDecision: options.runDecision,
       workspacePath:
         options.workspacePath === undefined
@@ -243,11 +246,11 @@ test("Smart-direct sends only the redacted observation to its Codex turn and bin
     kind: "activate-control",
     controlId: "control-start"
   });
-  assert.equal(decision.modelId, "fixture-smart-model");
+  assert.equal(decision.modelId, "gpt-6-sol");
   assert.equal(decision.totalTokens, 340);
   assert.equal(requests.length, 1);
   const request = requests[0]!;
-  assert.equal(request.model, "fixture-smart-model");
+  assert.equal(request.model, "gpt-6-sol");
   assert.equal(request.workspacePath, POLICY_WORKSPACE);
   assert.match(request.prompt, /\[redacted\]/u);
   assert.doesNotMatch(request.prompt, /race@example\.test/u);
@@ -776,5 +779,88 @@ test("Smart-direct is available only with the Codex CLI and the operator's Codex
       else process.env[name] = value;
     }
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity decisions", async () => {
+  const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  routingPolicy.setProviderAssignment("codex", "subagent", {
+    priority: 1, model: "gpt-6-sol", reasoningEffort: "high"
+  });
+  routingPolicy.setProviderLimits("codex", { acrossSessions: 1, perSession: null });
+  const requests: CodexDecisionRequest[] = [];
+  const makePolicy = (model?: string) => new SmartDirectVisualPolicy(target(), {
+    routingPolicy,
+    ...(model !== undefined && { model }),
+    workspacePath: POLICY_WORKSPACE,
+    runDecision: async (request) => {
+      requests.push(request);
+      return response(actDecision());
+    }
+  });
+  const input = {
+    target: target(), observation: observation(), frameBytes: FRAME_BYTES,
+    areasOfFocus: null, history: [], candidates: [],
+    deadlineMonotonicMs: performance.now() + 60_000, progress: progressReading()
+  };
+  const denied = async (policy: SmartDirectVisualPolicy, reason: RegExp) => {
+    await assert.rejects(policy.decide(input), (error: unknown) =>
+      error instanceof SmartDirectPolicyError && error.code === "codex-unavailable" &&
+      reason.test(error.message));
+    assert.equal(policy.usage().providerAttempts, 0);
+    assert.equal(policy.usage().tokenUsageComplete, true);
+    assert.equal(requests.length, 0);
+  };
+  COOLDOWNS.clear("codex");
+  const originalQuota = QUOTA_POLL.persistenceSnapshot();
+  QUOTA_POLL.restore(null);
+  try {
+    routingPolicy.setProviderEnabled("codex", false);
+    await denied(makePolicy(), /execution constraints/u);
+    routingPolicy.setProviderEnabled("codex", true);
+    routingPolicy.setModelEnabled("codex", "gpt-6-sol", false);
+    await denied(makePolicy(), /execution constraints/u);
+    routingPolicy.setModelEnabled("codex", "gpt-6-sol", true);
+    await denied(makePolicy("gpt-6-luna"), /execution constraints/u);
+    const now = Date.now();
+    QUOTA_POLL.accept({
+      schemaVersion: 5,
+      generatedAt: new Date(now).toISOString(),
+      providers: [{
+        provider: "codex",
+        accountKeys: ["codex-home"],
+        windows: [{ id: "weekly", label: "Weekly", kind: "weekly",
+          resetsAt: new Date(now + 60_000).toISOString() }],
+        state: { status: "fresh", stale: false },
+        quotaSemantics: { status: "known", effectiveAvailability: [{
+          scope: "all_models", status: "known", boundedBy: ["weekly"],
+          runway: { status: "exhausted_now", limitingWindowId: "weekly" }
+        }] }
+      }]
+    }, { providers: null, deferred: new Set() }, now);
+    await denied(makePolicy(), /quota exhausted/u);
+    QUOTA_POLL.restore(null);
+    COOLDOWNS.cooldownProvider("codex", { failureClass: "quota_exhausted" });
+    await denied(makePolicy(), /cooling down/u);
+    COOLDOWNS.clear("codex");
+    const release = await routingPolicy.reserveManagedTurn(
+      { provider: "codex", model: "gpt-6-sol" }, "existing-turn", "another-episode"
+    );
+    try {
+      await denied(makePolicy(), /agent_limit_across_sessions/u);
+    } finally {
+      await release();
+    }
+    const decision = await makePolicy().decide(input);
+    assert.equal(decision.modelId, "gpt-6-sol");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.reasoningEffort, "high");
+    // A completed tool-less decision releases the same provider slot.
+    await (await routingPolicy.reserveManagedTurn(
+      { provider: "codex", model: "gpt-6-sol" }, "next-turn", "another-episode"
+    ))();
+  } finally {
+    QUOTA_POLL.restore(originalQuota);
+    COOLDOWNS.clear("codex");
   }
 });

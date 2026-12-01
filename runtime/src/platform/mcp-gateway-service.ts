@@ -1433,6 +1433,11 @@ export async function checkMcpGateway(
       return false;
     const pool = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
     const config = supergatewayConfigSchema.parse(JSON.parse(supergatewayRaw));
+    // Every external workspace-dependent server must use dynamic external
+    // admission; static install-time stdio routes are retired at cutover.
+    for (const [key, spec] of Object.entries(pool.servers)) {
+      if (!key.startsWith("local.") && spec.kind === "stdio") return false;
+    }
     // Every delegation-owning role has a required local XACPX route even
     // when the operator narrows the combined external tool selection.
     for (const role of declaredRoleNames()) {

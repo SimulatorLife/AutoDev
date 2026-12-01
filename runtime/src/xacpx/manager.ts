@@ -69,6 +69,7 @@ import {
   recordAgentLaunchStage
 } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { settledWithin } from "../shared/bounded-wait.ts";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -962,21 +963,14 @@ async function connectLiveAcpSession(
 }
 
 async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      live.connection.agent.request(AGENT_METHODS.session_close, {
-        sessionId: live.acpSessionId
-      }),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, 2000);
-      })
-    ]);
-  } catch {
-    // Agent may already have closed the session or not implement session/close.
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  // Agent may already have closed the session or not implement session/close;
+  // a rejection or a missed deadline both proceed to local disposal.
+  await settledWithin(
+    live.connection.agent.request(AGENT_METHODS.session_close, {
+      sessionId: live.acpSessionId
+    }),
+    2000
+  );
   try {
     live.activeSession.dispose();
     live.connection.close();

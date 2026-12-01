@@ -5,6 +5,7 @@ import {
   spawn,
   spawnSync
 } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   cpSync,
@@ -46,6 +47,7 @@ import {
   CHATGPT_MCP_POOL_PORT_ENV,
   CHATGPT_MCP_POOL_TOKEN_ENV,
   classifyXacpxStartupFailure,
+  type GatewayAdmission,
   startChatgptBackendPool
 } from "../src/mcp/chatgpt-backend-pool.ts";
 import {
@@ -54,6 +56,12 @@ import {
 } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
+import {
+  createGatewayAdmission,
+  ensureLocalAdmission,
+  localAdmissionPaths
+} from "../src/mcp/gateway-admission.ts";
 import {
   assertTunnelScope,
   chatgptTunnelChannels,
@@ -90,9 +98,9 @@ import {
   resolveCommandOnPath
 } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
@@ -123,6 +131,50 @@ async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
   await once(proc, "exit").catch(() => {});
 }
 
+function conversationDigest(conversationId: string): string {
+  return createHash("sha256")
+    .update(conversationId.trim())
+    .digest("hex")
+    .slice(0, 24);
+}
+
+function admitExternalConversation(options: {
+  readonly home: string;
+  readonly codexHome: string;
+  readonly workspace: string;
+  readonly role: string;
+  readonly conversationId: string;
+}): void {
+  ensureLocalAdmission(options.codexHome);
+  admitExternalWorkspace({
+    codexHome: options.codexHome,
+    env: { HOME: options.home, CODEX_HOME: options.codexHome },
+    conversationKey: conversationDigest(options.conversationId),
+    role: options.role,
+    workspace: options.workspace,
+    admittedBy: "integration-test"
+  });
+}
+
+function inConversation(client: Client, conversationId: string) {
+  return (
+    parameters: Parameters<Client["callTool"]>[0],
+    resultSchema?: Parameters<Client["callTool"]>[1],
+    options?: Parameters<Client["callTool"]>[2]
+  ) =>
+    client.callTool(
+      {
+        ...parameters,
+        _meta: {
+          ...(parameters._meta as Record<string, unknown> | undefined),
+          "openai/session": conversationId
+        }
+      },
+      resultSchema,
+      options
+    );
+}
+
 /*
 Render a gateway the way the installer does: the Supergateway config and its
 sibling backend-pool manifest, which every member routes through.
@@ -133,7 +185,8 @@ function renderGatewayConfig(
   surfaces: Parameters<typeof renderChatgptSupergatewayConfig>[1],
   workspace: string,
   http: Parameters<typeof renderChatgptSupergatewayConfig>[3],
-  confinedBackend?: Parameters<typeof renderChatgptSupergatewayConfig>[4]
+  confinedBackend?: Parameters<typeof renderChatgptSupergatewayConfig>[4],
+  local?: Parameters<typeof renderChatgptSupergatewayConfig>[5]
 ): string {
   writeFileSync(
     path.join(directory, "backend-pool.json"),
@@ -141,7 +194,8 @@ function renderGatewayConfig(
       catalogue,
       surfaces,
       workspace,
-      confinedBackend
+      confinedBackend,
+      local
     ),
     { mode: 0o600 }
   );
@@ -150,7 +204,8 @@ function renderGatewayConfig(
     surfaces,
     workspace,
     http,
-    confinedBackend
+    confinedBackend,
+    local
   );
 }
 
@@ -165,7 +220,10 @@ async function startSupergatewayServer(
   cwd: string,
   environment: Record<string, string>,
   port: number,
-  xacpxCatalogueSocket?: string
+  options?: {
+    readonly xacpxCatalogueSocket?: string;
+    readonly admission?: GatewayAdmission;
+  }
 ): Promise<ChildProcess> {
   let logs = "";
   const pool = environment[CHATGPT_MCP_POOL_PORT_ENV]
@@ -180,7 +238,10 @@ async function startSupergatewayServer(
         {
           gatewayEnv: environment,
           secretEnv: environment,
-          ...(xacpxCatalogueSocket && { xacpxCatalogueSocket })
+          ...(options?.xacpxCatalogueSocket && {
+            xacpxCatalogueSocket: options.xacpxCatalogueSocket
+          }),
+          ...(options?.admission && { admission: options.admission })
         }
       );
   const child = spawn(
@@ -255,6 +316,7 @@ test(
     const root = realpathSync(
       mkdtempSync(path.join(tmpdir(), "autodev-supergateway-"))
     );
+    const codexHome = path.join(root, ".codex");
     const workspace = path.join(root, "workspace");
     const client = new Client({
       name: "autodev-supergateway-test",
@@ -267,7 +329,7 @@ test(
     const environment = chatgptSupergatewayEnvironment(
       {
         home: root,
-        codexHome: path.join(root, ".codex"),
+        codexHome,
         repositoryRoot: repository
       },
       workspace,
@@ -278,6 +340,7 @@ test(
     let gateway: ChildProcess | undefined;
     try {
       mkdirSync(workspace);
+      mkdirSync(codexHome, { recursive: true });
       const inside = path.join(workspace, "inside.txt");
       const outside = path.join(root, "outside.txt");
       const secretEnvironment = path.join(workspace, ".env");
@@ -287,6 +350,13 @@ test(
       writeFileSync(secretEnvironment, "OPENAI_ADMIN_KEY=super-secret-value\n");
       writeFileSync(exampleEnvironment, "OPENAI_ADMIN_KEY=\n");
       symlinkSync(outside, path.join(workspace, "escape.txt"));
+      admitExternalConversation({
+        home: root,
+        codexHome,
+        workspace,
+        role: "explorer",
+        conversationId: "supergateway-fs-conv"
+      });
       const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
       const config = path.join(root, "supergateway.json");
       const keyFile = path.join(root, "supergateway.key");
@@ -302,12 +372,16 @@ test(
       const policy = {
         filesystem: ["read_text_file", "list_allowed_directories"]
       };
+      const local = {
+        roles: [{ role: "explorer", grants: policy, reviewed: policy }],
+        apiKeyFile: localAdmissionPaths(codexHome).keyFile
+      };
       writeFileSync(
         config,
         renderGatewayConfig(
           path.dirname(config),
           catalogue,
-          [{ role: "orchestrator", grants: policy, reviewed: policy }],
+          [{ role: "explorer", grants: policy, reviewed: policy }],
           workspace,
           { port: mcpPort, apiKeyFile: keyFile },
           (server) =>
@@ -317,19 +391,29 @@ test(
               workspace,
               process.execPath,
               root,
-              path.join(root, ".codex"),
+              codexHome,
               { role: "explorer", readOnly: true }
-            )
+            ),
+          local
         )
       );
+      const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home: root,
+        codexHome,
+        catalogueWorkspace: workspace,
+        runtimeSource: path.join(repository, "runtime", "src")
+      });
       gateway = await startSupergatewayServer(
         executable,
         config,
         workspace,
         environment,
-        mcpPort
+        mcpPort,
+        { admission }
       );
-      const endpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
+      const endpoint = new URL(`http://127.0.0.1:${mcpPort}/explorer/mcp`);
       const unauth = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -355,6 +439,9 @@ test(
       assert.ok(transportB.sessionId);
       assert.notEqual(transportA.sessionId, transportB.sessionId);
 
+      const callFirst = inConversation(client, "supergateway-fs-conv");
+      const callSecond = inConversation(secondClient, "supergateway-fs-conv");
+
       const tools = await client.listTools();
       assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
         "filesystem__list_allowed_directories",
@@ -368,18 +455,18 @@ test(
         )
       );
       const [read, readSecond] = await Promise.all([
-        client.callTool({
+        callFirst({
           name: "filesystem__read_text_file",
           arguments: { path: inside }
         }),
-        secondClient.callTool({
+        callSecond({
           name: "filesystem__read_text_file",
           arguments: { path: inside }
         })
       ]);
       assert.match(JSON.stringify(read), /expected-value/);
       assert.match(JSON.stringify(readSecond), /expected-value/);
-      const readExample = await client.callTool({
+      const readExample = await callFirst({
         name: "filesystem__read_text_file",
         arguments: { path: exampleEnvironment }
       });
@@ -389,7 +476,7 @@ test(
         path.join(workspace, "escape.txt"),
         secretEnvironment
       ]) {
-        const response = await client.callTool({
+        const response = await callFirst({
           name: "filesystem__read_text_file",
           arguments: { path: target }
         });
@@ -400,7 +487,7 @@ test(
         );
       }
       await assert.rejects(async () => {
-        const result = await client.callTool({
+        const result = await callFirst({
           name: "filesystem__write_file",
           arguments: { path: inside, content: "modified" }
         });
@@ -893,9 +980,21 @@ test(
     const root = realpathSync(
       mkdtempSync(path.join(tmpdir(), "external-mcp-fixtures-"))
     );
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(root, "workspace");
+    mkdirSync(codexHome, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
     const fixture = path.join(root, "fixture.mjs");
     const marker = path.join(root, "backend-marker");
     writeFileSync(fixture, fixtureSource);
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "combined-protocol-conv"
+    });
     const clients: Client[] = [];
     let gateway: ChildProcess | undefined;
     try {
@@ -925,23 +1024,36 @@ test(
           path.dirname(config),
           catalogue,
           [{ role: "orchestrator", grants: grants, reviewed: grants }],
-          root,
+          workspace,
           {
             port: mcpPort,
             apiKeyFile: keyFile
           }
         )
       );
+      const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: workspace,
+        runtimeSource: path.join(repository, "runtime", "src"),
+        backend: (server) => ({
+          command: process.execPath,
+          args: [fixture, server, marker]
+        })
+      });
       gateway = await startSupergatewayServer(
         executable,
         config,
-        root,
+        workspace,
         {
-          HOME: root,
+          HOME: home,
           PATH: process.env.PATH ?? "/usr/bin:/bin",
-          CODEX_HOME: root
+          CODEX_HOME: codexHome
         },
-        mcpPort
+        mcpPort,
+        { admission }
       );
       const endpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
       const connect = async () => {
@@ -959,6 +1071,7 @@ test(
         return client;
       };
       const client = await connect();
+      const callClient = inConversation(client, "combined-protocol-conv");
       const names = async (current: Client) =>
         (await current.listTools({}, { timeout: 20_000 })).tools
           .map((tool) => tool.name)
@@ -971,7 +1084,7 @@ test(
       const capabilities = client.getServerCapabilities();
       assert.equal(capabilities?.resources, undefined);
       assert.equal(capabilities?.prompts, undefined);
-      const image = await client.callTool({
+      const image = await callClient({
         name: "stable__image",
         arguments: {}
       });
@@ -980,14 +1093,14 @@ test(
       ]);
       assert.deepEqual(image.structuredContent, { value: 42 });
       await assert.rejects(async () => {
-        const result = await client.callTool({
+        const result = await callClient({
           name: "stable__unapproved",
           arguments: {}
         });
         if (result.isError) throw new Error("tool denied");
       });
       const controller = new AbortController();
-      const call = client.callTool(
+      const call = callClient(
         { name: "stable__slow", arguments: {} },
         undefined,
         { signal: controller.signal }
@@ -1001,7 +1114,7 @@ test(
       assert.match(readFileSync(marker, "utf8"), /cancelled/);
       assert.match(
         JSON.stringify(
-          await client.callTool({ name: "stable__read", arguments: {} })
+          await callClient({ name: "stable__read", arguments: {} })
         ),
         /stable/
       );
@@ -1015,7 +1128,7 @@ test(
           notify();
         }
       );
-      await client.callTool({
+      await callClient({
         name: "stable__read",
         arguments: { change: true }
       });
@@ -1031,6 +1144,7 @@ test(
       // tool list; the formerly unavailable backend now recovers for it, while
       // the original session's membership is unchanged.
       const recovered = await connect();
+      const callRecovered = inConversation(recovered, "combined-protocol-conv");
       assert.deepEqual(await names(recovered), [
         "conditional__read",
         "stable__changed",
@@ -1039,7 +1153,7 @@ test(
         "stable__slow"
       ]);
       assert.ok(!(await names(client)).includes("conditional__read"));
-      await recovered.callTool({
+      await callRecovered({
         name: "stable__read",
         arguments: { exit: true }
       });
@@ -1057,13 +1171,13 @@ test(
       ]);
       assert.match(
         JSON.stringify(
-          await recovered.callTool({ name: "stable__read", arguments: {} })
+          await callRecovered({ name: "stable__read", arguments: {} })
         ),
         /stable/
       );
       assert.match(
         JSON.stringify(
-          await recovered.callTool({ name: "conditional__read", arguments: {} })
+          await callRecovered({ name: "conditional__read", arguments: {} })
         ),
         /conditional/
       );
@@ -2285,10 +2399,20 @@ test(
     const root = realpathSync(
       mkdtempSync(path.join(tmpdir(), "autodev-multi-mcp-"))
     );
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
     const workspace = path.join(root, "workspace");
+    mkdirSync(codexHome, { recursive: true });
     mkdirSync(workspace);
     const inside = path.join(workspace, "readme.txt");
     writeFileSync(inside, "multi-server-ok");
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "multi-mcp-conv"
+    });
     const environmentSpyPath = path.join(root, "local-env-keys.json");
     const environmentSpyScript = path.join(root, "local-code-tool.mjs");
     writeFileSync(
@@ -2433,7 +2557,7 @@ test(
       );
       const environment = {
         ...chatgptSupergatewayEnvironment(
-          { home: root, codexHome: root, repositoryRoot: repository },
+          { home, codexHome, repositoryRoot: repository },
           workspace,
           process.execPath,
           process.env.PATH ?? "/usr/bin:/bin"
@@ -2441,12 +2565,25 @@ test(
         CONTEXT7_API_KEY: "remote-context7-token",
         GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY: "remote-gdev-token"
       };
+      const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: workspace,
+        runtimeSource: path.join(repository, "runtime", "src"),
+        backend: (server, repositoryRoot, ws, node, h, ch, options) =>
+          server === "filesystem"
+            ? externalMcpBackend(server, repositoryRoot, ws, node, h, ch, options)
+            : catalogue[server as "lsp"]
+      });
       gateway = await startSupergatewayServer(
         executable,
         config,
         workspace,
         environment,
-        mcpPort
+        mcpPort,
+        { admission }
       );
       await client.connect(
         new StreamableHTTPClientTransport(
@@ -2456,6 +2593,7 @@ test(
           }
         )
       );
+      const callClient = inConversation(client, "multi-mcp-conv");
       const caps = client.getServerCapabilities();
       assert.equal(caps?.prompts, undefined);
       assert.equal(caps?.resources, undefined);
@@ -2476,19 +2614,19 @@ test(
       assert.equal(localTool?.annotations?.openWorldHint, false);
 
       const [fsRes, lspRes, c7Res, gdevRes] = await Promise.all([
-        client.callTool({
+        callClient({
           name: "filesystem__read_text_file",
           arguments: { path: inside }
         }),
-        client.callTool({
+        callClient({
           name: "lsp__find_symbol",
           arguments: { name: "Chatgpt" }
         }),
-        client.callTool({
+        callClient({
           name: "context7__query-docs",
           arguments: { q: "supergateway" }
         }),
-        client.callTool({
+        callClient({
           name: "googleDeveloperKnowledge__query-docs",
           arguments: { q: "gdev" }
         })
@@ -2504,14 +2642,53 @@ test(
       assert.ok(!localEnvironmentKeys.includes("GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY"));
 
       await assert.rejects(async () => {
-        const denied = await client.callTool({
+        const denied = await callClient({
           name: "context7__hidden-admin",
           arguments: {}
         });
         if (denied.isError) throw new Error("denied");
       });
-      // Probe must confirm exact multi-server aggregation without capability leaks.
-      await probeSupergateway(executable, config, environment);
+      // Probe must confirm exact multi-server aggregation without capability leaks
+      // using real confined local + authenticated remote backends.
+      const probeDirectory = path.join(root, "probe");
+      mkdirSync(probeDirectory);
+      const probeConfig = path.join(probeDirectory, "supergateway.json");
+      const probeCatalogue = {
+        filesystem: catalogue.filesystem,
+        context7: catalogue.context7,
+        googleDeveloperKnowledge: catalogue.googleDeveloperKnowledge
+      };
+      const probePolicy = {
+        filesystem: ["read_text_file"],
+        context7: ["query-docs"],
+        googleDeveloperKnowledge: ["query-docs"]
+      };
+      writeFileSync(
+        probeConfig,
+        renderGatewayConfig(
+          probeDirectory,
+          probeCatalogue,
+          [{ role: "orchestrator", grants: probePolicy, reviewed: probePolicy }],
+          workspace,
+          { port: await allocateLoopbackPort(), apiKeyFile: keyFile },
+          (server) =>
+            externalMcpBackend(
+              server,
+              repository,
+              workspace,
+              process.execPath,
+              home,
+              codexHome
+            ),
+          {
+            roles: [
+              { role: "orchestrator", grants: probePolicy, reviewed: probePolicy }
+            ],
+            apiKeyFile: localAdmissionPaths(codexHome).keyFile
+          }
+        )
+      );
+      await probeSupergateway(executable, probeConfig, environment);
     } finally {
       await client.close().catch(() => {});
       await stopProcess(gateway);
@@ -2545,6 +2722,13 @@ test(
     writeFileSync(inside, "tunnel-roundtrip-ok");
     writeFileSync(outside, "forbidden-secret");
     symlinkSync(outside, path.join(workspace, "escape.txt"));
+    admitExternalConversation({
+      home: root,
+      codexHome,
+      workspace,
+      role: "explorer",
+      conversationId: "tunnel-e2e-conv"
+    });
 
     const supergateway = resolveSupergateway(path.join(repository, "runtime", "src"));
     const config = path.join(root, "supergateway.json");
@@ -2568,7 +2752,7 @@ test(
       renderGatewayConfig(
         path.dirname(config),
         catalogue,
-        [{ role: "orchestrator", grants: policy, reviewed: policy }],
+        [{ role: "explorer", grants: policy, reviewed: policy }],
         workspace,
         { port: mcpPort, apiKeyFile: keyFile },
         (server) =>
@@ -2587,14 +2771,24 @@ test(
       { home: root, codexHome, repositoryRoot: repository },
       workspace,
       process.execPath,
-      process.env.PATH ?? "/usr/bin:/bin"
+      process.env.PATH ?? "/usr/bin:/bin",
+      { role: "explorer" }
     );
+    const admission = createGatewayAdmission({
+      repositoryRoot: repository,
+      node: process.execPath,
+      home: root,
+      codexHome,
+      catalogueWorkspace: workspace,
+      runtimeSource: path.join(repository, "runtime", "src")
+    });
     let gateway: ChildProcess | undefined = await startSupergatewayServer(
       supergateway,
       config,
       workspace,
       gatewayEnvironment,
-      mcpPort
+      mcpPort,
+      { admission }
     );
     const proxy = spawn(
       resolveCommandOnPath("tunnel-client")!,
@@ -2602,7 +2796,7 @@ test(
         "dev",
         "proxy",
         "--mcp-server-url",
-        `http://127.0.0.1:${mcpPort}/orchestrator/mcp`,
+        `http://127.0.0.1:${mcpPort}/explorer/mcp`,
         "--url-file",
         urlFile,
         "--health-url-file",
@@ -2633,7 +2827,11 @@ test(
         new URL(proxyInfo!.mcp_url!)
       );
       await client.connect(transport, { timeout: 45_000 });
-      return { client, transport };
+      return {
+        client,
+        transport,
+        call: inConversation(client, "tunnel-e2e-conv")
+      };
     };
     let proxyInfo: { mcp_url?: string } | null = null;
     try {
@@ -2661,8 +2859,11 @@ test(
       assert.match((await readyz.text()).trim(), /^ready/);
 
       // 1. Discovery followed by invocation, plus sandbox confinement.
-      const { client: primary, transport: primaryTransport } =
-        await connectClient("autodev-tunnel-primary");
+      const {
+        client: primary,
+        transport: primaryTransport,
+        call: callPrimary
+      } = await connectClient("autodev-tunnel-primary");
       assert.ok(primaryTransport.sessionId);
       const capabilities = primary.getServerCapabilities();
       assert.equal(capabilities?.resources, undefined);
@@ -2672,13 +2873,13 @@ test(
         "filesystem__list_allowed_directories",
         "filesystem__read_text_file"
       ]);
-      const read = await primary.callTool({
+      const read = await callPrimary({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
       });
       assert.match(JSON.stringify(read), /tunnel-roundtrip-ok/);
       for (const target of [outside, path.join(workspace, "escape.txt")]) {
-        const denied = await primary.callTool({
+        const denied = await callPrimary({
           name: "filesystem__read_text_file",
           arguments: { path: target }
         });
@@ -2686,7 +2887,7 @@ test(
         assert.doesNotMatch(JSON.stringify(denied), /forbidden-secret/);
       }
       await assert.rejects(async () => {
-        const result = await primary.callTool({
+        const result = await callPrimary({
           name: "filesystem__write_file",
           arguments: { path: inside, content: "mutated" }
         });
@@ -2704,15 +2905,15 @@ test(
       assert.notEqual(primaryTransport.sessionId, second.transport.sessionId);
       assert.notEqual(second.transport.sessionId, third.transport.sessionId);
       const [r1, r2, r3] = await Promise.all([
-        primary.callTool({
+        callPrimary({
           name: "filesystem__read_text_file",
           arguments: { path: inside }
         }),
-        second.client.callTool({
+        second.call({
           name: "filesystem__read_text_file",
           arguments: { path: inside }
         }),
-        third.client.callTool({
+        third.call({
           name: "filesystem__list_allowed_directories",
           arguments: {}
         })
@@ -2736,7 +2937,7 @@ test(
         { timeout: 45_000 }
       );
       assert.equal(reconnectedTools.tools.length, 2);
-      const reconnectedRead = await reconnected.client.callTool({
+      const reconnectedRead = await reconnected.call({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
       });
@@ -2750,11 +2951,12 @@ test(
         config,
         workspace,
         gatewayEnvironment,
-        mcpPort
+        mcpPort,
+        { admission }
       );
       await assert.rejects(
         () =>
-          primary.callTool({
+          callPrimary({
             name: "filesystem__read_text_file",
             arguments: { path: inside }
           }),
@@ -2766,7 +2968,7 @@ test(
         { timeout: 45_000 }
       );
       assert.equal(postRestartTools.tools.length, 2);
-      const postRestartRead = await postRestart.client.callTool({
+      const postRestartRead = await postRestart.call({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
       });
@@ -2915,6 +3117,21 @@ test(
       process.execPath,
       servicePath
     );
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "code-tools-e2e-conv"
+    });
+    const admission = createGatewayAdmission({
+      repositoryRoot: repository,
+      node: process.execPath,
+      home,
+      codexHome,
+      catalogueWorkspace: workspace,
+      runtimeSource: path.join(repository, "runtime", "src")
+    });
 
     let gateway: ChildProcess | undefined;
     let proxy: ChildProcess | undefined;
@@ -2928,7 +3145,8 @@ test(
         config,
         workspace,
         gatewayEnvironment,
-        mcpPort
+        mcpPort,
+        { admission }
       );
 
       let mcpEndpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
@@ -2984,6 +3202,7 @@ test(
         new StreamableHTTPClientTransport(mcpEndpoint, { requestInit }),
         { timeout: 45_000 }
       );
+      const callClient = inConversation(client, "code-tools-e2e-conv");
 
       const firstText = (result: unknown): string => {
         const content =
@@ -2997,20 +3216,20 @@ test(
       };
 
       // 1. LSP lazy startup is initially empty, then initializes and survives >4s (past the 3s watchdog).
-      const initialStatus = await client.callTool({
+      const initialStatus = await callClient({
         name: "lsp__lsp_server_status",
         arguments: {}
       });
       assert.deepEqual(JSON.parse(firstText(initialStatus)), { servers: [] });
 
-      const readRes = await client.callTool({
+      const readRes = await callClient({
         name: "filesystem__read_text_file",
         arguments: { path: greeterFile }
       });
       assert.equal(readRes.isError, undefined);
       assert.match(firstText(readRes), /formatGreeting/);
 
-      const symbols = await client.callTool({
+      const symbols = await callClient({
         name: "lsp__lsp_document_symbols",
         arguments: { file_path: mainFile }
       });
@@ -3029,7 +3248,11 @@ test(
           new StreamableHTTPClientTransport(mcpEndpoint, { requestInit }),
           { timeout: 45_000 }
         );
-        const isolatedStatus = await isolatedClient.callTool({
+        const callIsolated = inConversation(
+          isolatedClient,
+          "code-tools-e2e-conv"
+        );
+        const isolatedStatus = await callIsolated({
           name: "lsp__lsp_server_status",
           arguments: {}
         });
@@ -3045,21 +3268,21 @@ test(
       // Wait past typescript-language-server's 3-second watchDog (`process.kill(parentPid, 0)`).
       await delay(4200);
 
-      const hover = await client.callTool({
+      const hover = await callClient({
         name: "lsp__lsp_hover",
         arguments: { file_path: mainFile, line: 2, column: 14 }
       });
       assert.equal(hover.isError, undefined);
       assert.match(JSON.stringify(hover), /banner/);
 
-      const definition = await client.callTool({
+      const definition = await callClient({
         name: "lsp__lsp_goto_definition",
         arguments: { file_path: mainFile, line: 2, column: 23 }
       });
       assert.equal(definition.isError, undefined);
       assert.match(JSON.stringify(definition), /greeter\.ts/);
 
-      const references = await client.callTool({
+      const references = await callClient({
         name: "lsp__lsp_find_references",
         arguments: { file_path: greeterFile, line: 1, column: 17 }
       });
@@ -3068,7 +3291,7 @@ test(
 
       const diagnostics = JSON.parse(
         firstText(
-          await client.callTool({
+          await callClient({
             name: "lsp__lsp_diagnostics",
             arguments: { file_path: brokenFile }
           })
@@ -3082,7 +3305,7 @@ test(
         diagnostics.diagnostics.some((entry) => entry.severity === "error")
       );
 
-      const workspaceSymbols = await client.callTool({
+      const workspaceSymbols = await callClient({
         name: "lsp__lsp_workspace_symbols",
         arguments: { query: "formatGreeting" }
       });
@@ -3091,7 +3314,7 @@ test(
 
       const activeStatus = JSON.parse(
         firstText(
-          await client.callTool({
+          await callClient({
             name: "lsp__lsp_server_status",
             arguments: {}
           })
@@ -3103,7 +3326,7 @@ test(
 
       // 2. CocoIndex cold-starts daemon inside Seatbelt, initializes env, indexes, and searches.
       if (isIncludeCocoindex) {
-        const searchResult = await client.callTool(
+        const searchResult = await callClient(
           {
             name: "cocoindex_code__search",
             arguments: { query: "formatGreeting", limit: 3 }
@@ -3232,6 +3455,26 @@ test(
       process.env.PATH ?? "/usr/bin:/bin",
       { role: "orchestrator" }
     );
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "chatgpt-rw-e2e-conv"
+    });
+    const admission = createGatewayAdmission({
+      repositoryRoot: repository,
+      node: process.execPath,
+      home,
+      codexHome,
+      catalogueWorkspace: workspace,
+      runtimeSource: path.join(repository, "runtime", "src"),
+      backend: (server, repositoryRoot, ws, node, h, ch, options) =>
+        externalMcpBackend(server, repositoryRoot, ws, node, h, ch, {
+          ...options,
+          skillRoots: [skillRoot]
+        })
+    });
     let gateway: ChildProcess | undefined;
     const client = new Client({ name: "chatgpt-rw-e2e", version: "1.0.0" });
     try {
@@ -3240,7 +3483,8 @@ test(
         config,
         workspace,
         environment,
-        mcpPort
+        mcpPort,
+        { admission }
       );
       await client.connect(
         new StreamableHTTPClientTransport(
@@ -3250,6 +3494,7 @@ test(
           }
         )
       );
+      const callClient = inConversation(client, "chatgpt-rw-e2e-conv");
 
       // 1. Truthful tool annotations: write_file must NOT carry a forged readOnlyHint: true.
       const listed = await client.listTools();
@@ -3260,20 +3505,20 @@ test(
       assert.notEqual(writeTool.annotations?.readOnlyHint, true);
 
       // 2. Authorized mutations inside workspace succeed.
-      const mkdirRes = await client.callTool({
+      const mkdirRes = await callClient({
         name: "filesystem__create_directory",
         arguments: { path: path.join(workspace, "sub") }
       });
       assert.equal(mkdirRes.isError, undefined);
 
-      const writeRes = await client.callTool({
+      const writeRes = await callClient({
         name: "filesystem__write_file",
         arguments: { path: createdFile, content: "written-by-chatgpt\n" }
       });
       assert.equal(writeRes.isError, undefined);
       assert.equal(readFileSync(createdFile, "utf8"), "written-by-chatgpt\n");
 
-      const editRes = await client.callTool({
+      const editRes = await callClient({
         name: "filesystem__edit_file",
         arguments: {
           path: insideFile,
@@ -3284,14 +3529,14 @@ test(
       assert.equal(readFileSync(insideFile, "utf8"), "edited-by-chatgpt\n");
 
       // 3. Mounted skill root is readable but read-only (cannot be mutated).
-      const skillRead = await client.callTool({
+      const skillRead = await callClient({
         name: "filesystem__read_text_file",
         arguments: { path: skillFile }
       });
       assert.equal(skillRead.isError, undefined);
       assert.match(JSON.stringify(skillRead), /Demo Skill/);
 
-      const skillWrite = await client.callTool({
+      const skillWrite = await callClient({
         name: "filesystem__write_file",
         arguments: { path: skillFile, content: "tampered" }
       });
@@ -3304,7 +3549,7 @@ test(
         path.join(workspace, "escape-link.txt"),
         secretEnvironment
       ]) {
-        const readBlocked = await client.callTool({
+        const readBlocked = await callClient({
           name: "filesystem__read_text_file",
           arguments: { path: blockedPath }
         });
@@ -3314,7 +3559,7 @@ test(
           /outside-secret|never-leak/
         );
 
-        const writeBlocked = await client.callTool({
+        const writeBlocked = await callClient({
           name: "filesystem__write_file",
           arguments: { path: blockedPath, content: "pwned" }
         });
@@ -3526,15 +3771,30 @@ test(
     let proxyA: ChildProcess | undefined;
     const clientA = new Client({ name: "chatgpt-orch-a", version: "1.0.0" });
     const clientB = new Client({ name: "chatgpt-orch-b", version: "1.0.0" });
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "conversation-a"
+    });
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "conversation-b"
+    });
+    const admission = createGatewayAdmission({
+      repositoryRoot: repository,
+      node: process.execPath,
+      home,
+      codexHome,
+      catalogueWorkspace: workspace,
+      runtimeSource: path.join(repository, "runtime", "src")
+    });
     // ChatGPT names the conversation on every tool call; delegation acts for
     // that conversation alone.
-    const inConversation =
-      (client: Client, conversation: string) =>
-      (parameters: Parameters<Client["callTool"]>[0]) =>
-        client.callTool({
-          ...parameters,
-          _meta: { "openai/session": conversation }
-        });
     const callA = inConversation(clientA, "conversation-a");
     const callB = inConversation(clientB, "conversation-b");
     try {
@@ -3543,8 +3803,14 @@ test(
       discovery = await startXacpxDiscoveryProbe(workspace, repository);
       assert.equal(existsSync(socketPath), false);
       [gatewayA, gatewayB] = await Promise.all([
-        startSupergatewayServer(executable, configA, workspace, environmentA, portA, discovery.socketPath),
-        startSupergatewayServer(executable, configB, workspace, environmentB, portB, discovery.socketPath)
+        startSupergatewayServer(executable, configA, workspace, environmentA, portA, {
+          xacpxCatalogueSocket: discovery.socketPath,
+          admission
+        }),
+        startSupergatewayServer(executable, configB, workspace, environmentB, portB, {
+          xacpxCatalogueSocket: discovery.socketPath,
+          admission
+        })
       ]);
 
       // Route coordinator A through real tunnel-client dev proxy when installed.
@@ -4242,7 +4508,10 @@ test(
     const root = realpathSync(
       mkdtempSync(path.join(tmpdir(), "autodev-supergateway-pooled-"))
     );
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
     const workspace = path.join(root, "workspace");
+    mkdirSync(codexHome, { recursive: true });
     mkdirSync(workspace);
     const spawnLog = path.join(root, "spawns.log");
     const backendScript = path.join(root, "pooled-mcp.mjs");
@@ -4267,6 +4536,13 @@ lines.on("line", (line) => {
       { mode: 0o600 }
     );
 
+    admitExternalConversation({
+      home,
+      codexHome,
+      workspace,
+      role: "orchestrator",
+      conversationId: "pooled-burst-conv"
+    });
     const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
     const configPath = path.join(root, "supergateway.json");
     const poolConfigPath = path.join(root, "backend-pool.json");
@@ -4298,19 +4574,69 @@ lines.on("line", (line) => {
         }
       )
     );
-    const baseEnvironment = {
-      HOME: root,
-      CODEX_HOME: root,
-      PATH: process.env.PATH ?? "/usr/bin:/bin"
-    };
+    const baseEnvironment = chatgptSupergatewayEnvironment(
+      { home, codexHome, repositoryRoot: repository },
+      workspace,
+      process.execPath,
+      process.env.PATH ?? "/usr/bin:/bin"
+    );
 
-    // 1. Installer probe passes end-to-end against pooled config + sibling backend-pool.json.
-    await probeSupergateway(executable, configPath, baseEnvironment);
+    // 1. Installer probe passes end-to-end against real external-admitted + local config.
+    const probeDirectory = path.join(root, "probe");
+    mkdirSync(probeDirectory);
+    const probeConfigPath = path.join(probeDirectory, "supergateway.json");
+    const probeCatalogue = {
+      filesystem: {
+        command: process.execPath,
+        args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+      }
+    };
+    const probeGrants = { filesystem: ["read_text_file"] };
+    writeFileSync(
+      probeConfigPath,
+      renderGatewayConfig(
+        probeDirectory,
+        probeCatalogue,
+        [{ role: "orchestrator", grants: probeGrants, reviewed: probeGrants }],
+        workspace,
+        {
+          port: await allocateLoopbackPort(),
+          apiKeyFile: keyFile,
+          sessionTimeout: DEFAULT_CHATGPT_SESSION_TIMEOUT_MS
+        },
+        (server) =>
+          externalMcpBackend(
+            server,
+            repository,
+            workspace,
+            process.execPath,
+            home,
+            codexHome
+          ),
+        {
+          roles: [
+            { role: "orchestrator", grants: probeGrants, reviewed: probeGrants }
+          ],
+          apiKeyFile: localAdmissionPaths(codexHome).keyFile
+        }
+      )
+    );
+    await probeSupergateway(executable, probeConfigPath, baseEnvironment);
 
     // Clear spawn log after probe to measure steady-state one-shot session bursts.
     writeFileSync(spawnLog, "");
+    const admission = createGatewayAdmission({
+      repositoryRoot: repository,
+      node: process.execPath,
+      home,
+      codexHome,
+      catalogueWorkspace: workspace,
+      runtimeSource: path.join(repository, "runtime", "src"),
+      backend: () => ({ command: process.execPath, args: [backendScript] })
+    });
     const pool = await startChatgptBackendPool(JSON.parse(poolJson), {
-      gatewayEnv: baseEnvironment
+      gatewayEnv: baseEnvironment,
+      admission
     });
     let gateway: ChildProcess | undefined;
     try {
@@ -4343,7 +4669,7 @@ lines.on("line", (line) => {
             listed.tools.map((t) => t.name),
             ["demo__ping_tool"]
           );
-          const res = await client.callTool({
+          const res = await inConversation(client, "pooled-burst-conv")({
             name: "demo__ping_tool",
             arguments: { i: index }
           });
@@ -4356,11 +4682,14 @@ lines.on("line", (line) => {
         .trim()
         .split("\n")
         .filter(Boolean);
+      // External-admitted routes keep discovery (1 catalogue process) separate
+      // from workspace execution (1 coalesced workspace process across all 15 sessions).
       assert.equal(
         spawns.length,
-        1,
-        `Expected 1 coalesced backend spawn across 15 sessions, saw ${spawns.length}`
+        2,
+        `Expected 1 catalogue + 1 coalesced execution backend spawn across 15 sessions, saw ${spawns.length}`
       );
+      assert.equal(pool.stats()["orchestrator.demo"]?.conversations, 1);
     } finally {
       await stopProcess(gateway);
       await pool.close();
@@ -4480,11 +4809,27 @@ test(
         { home, codexHome, repositoryRoot: repository },
         workspace, process.execPath, process.env.PATH ?? "/usr/bin:/bin"
       );
+      admitExternalConversation({
+        home,
+        codexHome,
+        workspace,
+        role: "orchestrator",
+        conversationId: "command-deadline-conv"
+      });
+      const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: workspace,
+        runtimeSource: path.join(repository, "runtime", "src")
+      });
       pool = await startChatgptBackendPool(
         JSON.parse(readFileSync(path.join(root, "backend-pool.json"), "utf8")),
         {
           gatewayEnv: environment,
           commandsScheduler: new CommandScheduler(),
+          admission,
           // A real test invocation lasts longer than this generic RPC deadline.
           toolCallTimeoutMs: 500
         }
@@ -4509,14 +4854,16 @@ test(
         return client;
       };
       const [primary, inspector] = await Promise.all([connect(), connect()]);
+      const callPrimary = inConversation(primary, "command-deadline-conv");
+      const callInspector = inConversation(inspector, "command-deadline-conv");
       const start = performance.now();
-      const execution = primary.callTool(
+      const execution = callPrimary(
         { name: "commands__test", arguments: {} },
         undefined,
         { timeout: 30_000 }
       );
       void execution.catch(() => undefined);
-      const status = await inspector.callTool({
+      const status = await callInspector({
         name: "commands__git_status", arguments: {}
       });
       assert.equal(status.isError, false, JSON.stringify(status));
@@ -4525,7 +4872,7 @@ test(
       assert.match(JSON.stringify(result), /approved-command-completed/u);
       assert.ok(performance.now() - start >= 1500);
       // The actual mutation guard must settle, not merely allow inspection.
-      const followup = await primary.callTool(
+      const followup = await callPrimary(
         { name: "commands__test", arguments: {} },
         undefined,
         { timeout: 30_000 }

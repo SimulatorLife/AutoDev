@@ -1908,7 +1908,8 @@ export class RoutingPolicy {
   selectSessionCandidate(
     role: string,
     pinned: SessionSelectionPin | null = null,
-    excluded: ReadonlySet<string> = new Set()
+    excluded: ReadonlySet<string> = new Set(),
+    constraints: { readonly provider?: string; readonly model?: string } = {}
   ): Candidate {
     const scope = role === "orchestrator" ? "orchestrator" : "subagent";
     const tier =
@@ -1918,14 +1919,21 @@ export class RoutingPolicy {
 
     if (this.isAgentEnabled(role) === false)
       throw new AllocationUnavailableError(`Agent role '${role}' is disabled.`);
-    if (pinned) return this.selectPinnedCandidate(pinned, role, tier, scope);
+    const matchesIntent = (candidate: Pick<Candidate, "provider" | "model">): boolean =>
+      (constraints.provider === undefined || candidate.provider === constraints.provider) &&
+      (constraints.model === undefined || candidate.model === constraints.model);
+    if (pinned) {
+      if (!matchesIntent(pinned))
+        throw new AllocationUnavailableError("Requested execution constraints conflict with the established session pin.");
+      return this.selectPinnedCandidate(pinned, role, tier, scope);
+    }
 
     const rawCandidates =
       scope === "orchestrator"
         ? this.orchestratorCandidates()
         : this.roleCandidates(role);
     const eligible = rawCandidates.filter((candidate) =>
-      this.providerReachesRoleMcp(candidate.provider, role)
+      matchesIntent(candidate) && this.providerReachesRoleMcp(candidate.provider, role)
     );
     const rejected: string[] = [];
     const now = Date.now();
@@ -1942,6 +1950,12 @@ export class RoutingPolicy {
       );
     }
 
+    const constrained = constraints.provider !== undefined || constraints.model !== undefined;
+    if (constrained) {
+      throw new AllocationUnavailableError(
+        `No eligible provider candidate for role '${role}' matches execution constraints (provider: ${constraints.provider ?? "any"}, model: ${constraints.model ?? "any"}).`
+      );
+    }
     const details = tier
       ? this.unavailableCandidateDetails(tier, scope, role)
       : "";

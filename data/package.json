@@ -27,7 +27,7 @@
   "scripts": {
     "openlit:sync-models": "node src/openlit/sync-model-catalogue.ts",
     "openlit:sync-workspaces": "node src/openlit/sync-workspace-catalogue.ts",
-    "test": "node --test",
+    "test": "node --import ../runtime/tests/support/isolate-autodev-state.ts --test",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

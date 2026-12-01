@@ -1291,7 +1291,7 @@ async function capabilitiesForLaunchRequest(input: {
               code: "smart-direct-policy-unavailable",
               label: "Smart-direct unavailable",
               message:
-                "Smart-direct decides on the operator's Codex account: install the Codex CLI, run `codex login`, and configure a Codex smart model on the Providers page.",
+                "Smart-direct requires an eligible Codex Smart allocation: install and sign in to Codex, enable the role and model on Providers, and check quota and cooldown availability.",
               severity: UNAVAILABLE_STATUS
             }
           }),

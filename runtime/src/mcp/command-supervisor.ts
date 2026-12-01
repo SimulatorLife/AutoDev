@@ -17,9 +17,93 @@ import type { CommandResult } from "./commands-catalogue.ts";
 import type { PreparedCommand } from "./commands-execution.ts";
 
 const OUTPUT_LIMIT_BYTES = 256 * 1024;
+const OUTPUT_HEAD_BYTES = 64 * 1024;
+const OUTPUT_TRUNCATION_MARKER = "\n...[output truncated; preserving head and tail]...\n";
+const OUTPUT_TAIL_BYTES =
+  OUTPUT_LIMIT_BYTES - OUTPUT_HEAD_BYTES - Buffer.byteLength(OUTPUT_TRUNCATION_MARKER, "utf8");
+// Commands that emit bounded multi-hundred-KB validation logs (e.g. full test
+// or lint suites) should complete and report their real exit status with head+tail
+// truncation, while runaway/infinite output floods (e.g. `yes`) are terminated.
+const RUNAWAY_OUTPUT_BYTES = 4 * 1024 * 1024;
 const PROCESS_OBSERVATION_INTERVAL_MS = 250;
 const OUTPUT_SETTLEMENT_GRACE_MS = 1000;
 const STARTUP_TIMEOUT_MS = 10_000;
+
+class BoundedOutputCollector {
+  private headChunks: Buffer[] = [];
+  private headBytes = 0;
+  private tailChunks: Buffer[] = [];
+  private tailBytes = 0;
+  private totalBytes = 0;
+  private overflowed = false;
+  private runawayTriggered = false;
+  private readonly onRunaway: () => void;
+
+  constructor(onRunaway: () => void) {
+    this.onRunaway = onRunaway;
+  }
+
+  get truncated(): boolean {
+    return this.overflowed;
+  }
+
+  append(raw: Buffer | string): void {
+    const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw, "utf8");
+    if (chunk.length === 0) return;
+    this.totalBytes += chunk.length;
+    if (this.totalBytes > RUNAWAY_OUTPUT_BYTES && !this.runawayTriggered) {
+      this.runawayTriggered = true;
+      this.overflowed = true;
+      this.onRunaway();
+    }
+    if (!this.overflowed && this.totalBytes <= OUTPUT_LIMIT_BYTES) {
+      this.headChunks.push(chunk);
+      this.headBytes += chunk.length;
+      return;
+    }
+    if (!this.overflowed) {
+      this.overflowed = true;
+      const combined = Buffer.concat([...this.headChunks, chunk]);
+      const head = combined.subarray(0, OUTPUT_HEAD_BYTES);
+      this.headChunks = [Buffer.from(head)];
+      this.headBytes = head.length;
+      const remainder = combined.subarray(OUTPUT_HEAD_BYTES);
+      this.pushTail(remainder);
+      return;
+    }
+    this.pushTail(chunk);
+  }
+
+  private pushTail(chunk: Buffer): void {
+    if (chunk.length >= OUTPUT_TAIL_BYTES) {
+      this.tailChunks = [Buffer.from(chunk.subarray(chunk.length - OUTPUT_TAIL_BYTES))];
+      this.tailBytes = OUTPUT_TAIL_BYTES;
+      return;
+    }
+    this.tailChunks.push(chunk);
+    this.tailBytes += chunk.length;
+    while (this.tailBytes > OUTPUT_TAIL_BYTES && this.tailChunks.length > 0) {
+      const excess = this.tailBytes - OUTPUT_TAIL_BYTES;
+      const first = this.tailChunks[0]!;
+      if (first.length <= excess) {
+        this.tailChunks.shift();
+        this.tailBytes -= first.length;
+      } else {
+        this.tailChunks[0] = first.subarray(excess);
+        this.tailBytes -= excess;
+      }
+    }
+  }
+
+  toString(): string {
+    if (!this.overflowed) {
+      return Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
+    }
+    const head = Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
+    const tail = Buffer.concat(this.tailChunks, this.tailBytes).toString("utf8");
+    return `${head}${OUTPUT_TRUNCATION_MARKER}${tail}`.slice(0, OUTPUT_LIMIT_BYTES);
+  }
+}
 
 export interface SupervisedCommandStart {
   readonly type: "start";
@@ -51,12 +135,12 @@ async function executePreparedCommand(
     // Explicitly replace both private supervisor descriptors. Never let
     // the confined command inherit IPC or the recovery inode.
     stdio: ["ignore", "pipe", "pipe", "ignore", "ignore"],
+    buffer: false,
     reject: false,
-    maxBuffer: OUTPUT_LIMIT_BYTES,
     killDescendants: true
   });
   const tree = new CommandProcessTree(child.pid);
-  let termination: "cancelled" | "timed_out" | null = null;
+  let termination: "cancelled" | "timed_out" | "output_limit" | null = null;
   let cleanupFailed = false;
   let rootExited = false;
   let observing = false;
@@ -92,11 +176,23 @@ async function executePreparedCommand(
       });
     return cleanup;
   };
-  const requestTermination = (reason: "cancelled" | "timed_out"): void => {
+  const requestTermination = (reason: "cancelled" | "timed_out" | "output_limit"): void => {
     if (termination !== null || rootExited) return;
     termination = reason;
     void terminate();
   };
+  const stdoutCollector = new BoundedOutputCollector(() =>
+    requestTermination("output_limit")
+  );
+  const stderrCollector = new BoundedOutputCollector(() =>
+    requestTermination("output_limit")
+  );
+  child.stdout?.on("data", (chunk: Buffer | string) => {
+    stdoutCollector.append(chunk);
+  });
+  child.stderr?.on("data", (chunk: Buffer | string) => {
+    stderrCollector.append(chunk);
+  });
   const observe = (): void => {
     if (cleanup || observing || child.pid === undefined) return;
     observing = true;
@@ -154,7 +250,7 @@ async function executePreparedCommand(
   }
   const status: CommandResult["status"] = cleanupFailed
     ? "infrastructure_error"
-    : result.isMaxBuffer
+    : termination === "output_limit"
       ? "output_limit"
       : termination === "timed_out"
         ? "timed_out"
@@ -165,18 +261,19 @@ async function executePreparedCommand(
             : result.exitCode === undefined
               ? "infrastructure_error"
               : "failed";
+  const outputTruncated = stdoutCollector.truncated || stderrCollector.truncated;
   return {
     commandId,
     status,
     exitCode: result.exitCode ?? null,
     durationMs: Math.round(performance.now() - started),
-    stdout: (result.stdout ?? "").slice(0, OUTPUT_LIMIT_BYTES),
+    stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
     stderr: (
       cleanupFailed
         ? "Command descendant cleanup could not be verified."
-        : (result.stderr ?? "")
+        : stderrCollector.toString()
     ).slice(0, OUTPUT_LIMIT_BYTES),
-    outputTruncated: result.isMaxBuffer
+    outputTruncated
   };
 }
 

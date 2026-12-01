@@ -40,6 +40,7 @@ import {
   type PlaytestArtifactStore,
   PLAYTESTS_ARTIFACT_MAX_BYTES
 } from "./artifact-store.ts";
+import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import { withoutControlCharacters } from "./control-character-sanitization.ts";
 
 function resolveChromiumExecutablePath(
@@ -53,7 +54,6 @@ function resolveChromiumExecutablePath(
   }
   const cacheRoots = [
     path.join(homedir(), "Library", "Caches", "ms-playwright"),
-    "/Users/henrykirk/Library/Caches/ms-playwright",
     path.join(homedir(), ".cache", "ms-playwright")
   ];
   for (const root of cacheRoots) {
@@ -421,20 +421,12 @@ async function closeWithinDeadline(
     (closeable): closeable is { close(): Promise<unknown> } => closeable != null
   );
   if (pending.length === 0) return;
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([
-      Promise.all(
-        pending.map((closeable) => closeable.close().catch(() => undefined))
-      ),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, BROWSER_CLOSE_TIMEOUT_MS);
-        timer.unref?.();
-      })
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  await settledWithin(
+    Promise.all(
+      pending.map((closeable) => closeable.close().catch(() => undefined))
+    ),
+    BROWSER_CLOSE_TIMEOUT_MS
+  );
 }
 
 /**
@@ -458,25 +450,15 @@ async function withinOpenBudget<T>(
       "The approved episode budget was spent before the visual browser opened."
     );
   }
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(
-            new PlaytestVisualBrowserDriverError(
-              "browser-open-timeout",
-              "The approved episode budget was spent before the visual browser opened."
-            )
-          );
-        }, remainingMs);
-        timer.unref?.();
-      })
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  return rejectAfter(
+    operation,
+    remainingMs,
+    () =>
+      new PlaytestVisualBrowserDriverError(
+        "browser-open-timeout",
+        "The approved episode budget was spent before the visual browser opened."
+      )
+  );
 }
 
 function safeOrigin(value: string): string | null {

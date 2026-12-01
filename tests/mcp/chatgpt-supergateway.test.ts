@@ -450,7 +450,7 @@ test("local grants may narrow but not expand authorized role permissions", () =>
   );
 });
 
-test("canonical shell expressions reach the pool verbatim and key paths survive Supergateway interpolation", () => {
+test("key paths survive Supergateway interpolation and external stdio backends require dynamic admission", () => {
   const shellCatalogue = {
     filesystem: {
       command: "bash",
@@ -477,16 +477,17 @@ test("canonical shell expressions reach the pool verbatim and key paths survive 
     result.mcpServers.orchestrator.apiKeyFile,
     "/a$$b/supergateway.key"
   );
-  // The pool manifest is never interpolated, so it keeps the literal shell
-  // expression and workspace.
+  // External workspace-dependent servers never bake the install-time workspace
+  // or static stdio command into the pool manifest.
   const entry = JSON.parse(
     renderChatgptBackendPoolConfig(shellCatalogue, surfaces, "/a$b")
   ).servers["orchestrator.filesystem"];
-  assert.equal(
-    entry.args[1],
-    'exec "${CODEX_HOME:-$HOME/.codex}/hooks/run-autodev-mcp.sh" filesystem'
-  );
-  assert.equal(entry.cwd, "/a$b");
+  assert.deepEqual(entry, {
+    kind: "external-admitted",
+    role: "orchestrator",
+    server: "filesystem",
+    tools: ["read_text_file"]
+  });
 });
 
 test("missing or malformed reviewed policy fails closed", () => {
@@ -617,15 +618,9 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
     version: 1,
     servers: {
       "orchestrator.filesystem": {
-        kind: "stdio",
+        kind: "external-admitted",
+        role: "orchestrator",
         server: "filesystem",
-        env: {
-          AUTODEV_AGENT_ROLE: "orchestrator",
-          AUTODEV_XACPX_COORDINATOR_SESSION: "chatgpt:orchestrator:project"
-        },
-        command: "example-fs",
-        args: ["--read-only"],
-        cwd: "/project",
         tools: ["read_text_file"]
       },
       "orchestrator.context7": {

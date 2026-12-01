@@ -133,11 +133,11 @@ test("CI runs the pinned official Claude Code package", () => {
 test("ACP executors locate their official CLIs safely", () => {
   assert.match(
     texts["runtime/src/shared/executables.ts"]!,
-    /export function resolveCopilotBinary/
+    /export function findCopilotBinary/
   );
   assert.match(
     texts["runtime/src/shared/executables.ts"]!,
-    /findExecutable\("copilot", environment\.PATH/
+    /managedAgentBinary\("@github\/copilot", "copilot", environment\.COPILOT_BIN, environment\)/
   );
   assert.match(
     texts["runtime/src/shared/executables.ts"]!,

@@ -12,14 +12,51 @@ import {
 } from "@simulatorlife/autodev-runtime/platform";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import {
+  admitExternalWorkspace,
+  type ExternalWorkspaceBindingView,
+  type PendingExternalWorkspaceRequest,
+  readExternalWorkspaceState,
+  revokeExternalWorkspace,
+  toBindingView
+} from "../mcp/external-workspace-admission.ts";
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 
-export const GATEWAY_COMMANDS = ["check-tasks", "check-tools", "check-xacpx"] as const;
+export const GATEWAY_COMMANDS = [
+  "check-tasks",
+  "check-tools",
+  "check-xacpx",
+  "external"
+] as const;
+
+const EXTERNAL_SUBCOMMANDS = ["list", "admit", "revoke"] as const;
 
 export interface GatewayCommandBackend {
   checkTasks(): Promise<readonly GatewayTaskListingReport[]>;
   checkTools(): Promise<readonly GatewayToolListingReport[]>;
   checkXacpx(): Promise<readonly GatewayXacpxReport[]>;
+  externalList?(): {
+    readonly revision: string;
+    readonly bindings: readonly ExternalWorkspaceBindingView[];
+    readonly pending: readonly PendingExternalWorkspaceRequest[];
+  };
+  externalAdmit?(options: {
+    readonly conversationKey: string;
+    readonly role: string;
+    readonly workspace: string;
+    readonly rebind: boolean;
+  }): {
+    readonly revision: string;
+    readonly binding: ExternalWorkspaceBindingView;
+    readonly rebound: boolean;
+  };
+  externalRevoke?(options: {
+    readonly conversationKey: string;
+    readonly role: string;
+  }): {
+    readonly revision: string;
+    readonly revoked: boolean;
+  };
 }
 
 function runtimeHome(): string {
@@ -30,8 +67,131 @@ function runtimeHome(): string {
 const defaultGatewayBackend: GatewayCommandBackend = {
   checkTasks: () => checkGatewayTaskListing(runtimeHome()),
   checkTools: () => checkGatewayTools(runtimeHome()),
-  checkXacpx: () => checkGatewayXacpx(runtimeHome(), process.env.HOME?.trim() || homedir())
+  checkXacpx: () =>
+    checkGatewayXacpx(runtimeHome(), process.env.HOME?.trim() || homedir()),
+  externalList: () => {
+    const state = readExternalWorkspaceState(runtimeHome());
+    return {
+      revision: state.revision,
+      bindings: state.bindings.map(toBindingView),
+      pending: state.pending
+    };
+  },
+  externalAdmit: (options) =>
+    admitExternalWorkspace({
+      codexHome: runtimeHome(),
+      conversationKey: options.conversationKey,
+      role: options.role,
+      workspace: options.workspace,
+      admittedBy: "cli",
+      rebind: options.rebind
+    }),
+  externalRevoke: (options) =>
+    revokeExternalWorkspace({
+      codexHome: runtimeHome(),
+      conversationKey: options.conversationKey,
+      role: options.role
+    })
 };
+
+function parseExternalFlags(arguments_: readonly string[]): {
+  conversation?: string;
+  role?: string;
+  workspace?: string;
+  rebind: boolean;
+} {
+  const parsed: {
+    conversation?: string;
+    role?: string;
+    workspace?: string;
+    rebind: boolean;
+  } = { rebind: false };
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const token = arguments_[index];
+    if (token === "--rebind") {
+      parsed.rebind = true;
+      continue;
+    }
+    const next = arguments_[index + 1];
+    if (token === "--conversation" && next !== undefined) {
+      parsed.conversation = next;
+      index += 1;
+      continue;
+    }
+    if (token === "--role" && next !== undefined) {
+      parsed.role = next;
+      index += 1;
+      continue;
+    }
+    if (token === "--workspace" && next !== undefined) {
+      parsed.workspace = next;
+      index += 1;
+      continue;
+    }
+    throw new ConfigError(
+      `Unsupported or incomplete flag for gateway external: ${token ?? ""}`
+    );
+  }
+  return parsed;
+}
+
+function dispatchExternalCommand(
+  arguments_: readonly string[],
+  backend: GatewayCommandBackend
+): number {
+  const [subcommand, ...rest] = arguments_;
+  if (!subcommand || !isChoice(subcommand, EXTERNAL_SUBCOMMANDS)) {
+    throw unsupportedChoice(
+      "gateway external subcommand",
+      subcommand ?? "",
+      EXTERNAL_SUBCOMMANDS
+    );
+  }
+  if (subcommand === "list") {
+    if (rest.length > 0) {
+      throw new ConfigError("gateway external list does not accept arguments");
+    }
+    const result = (backend.externalList ?? defaultGatewayBackend.externalList!)();
+    writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
+    return 0;
+  }
+  const flags = parseExternalFlags(rest);
+  if (!flags.conversation || !flags.role) {
+    throw new ConfigError(
+      `gateway external ${subcommand} requires --conversation <digest> and --role <role>`
+    );
+  }
+  if (subcommand === "admit") {
+    if (!flags.workspace) {
+      throw new ConfigError(
+        "gateway external admit requires --workspace <absolute-path>"
+      );
+    }
+    const result = (
+      backend.externalAdmit ?? defaultGatewayBackend.externalAdmit!
+    )({
+      conversationKey: flags.conversation,
+      role: flags.role,
+      workspace: flags.workspace,
+      rebind: flags.rebind
+    });
+    writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
+    return 0;
+  }
+  if (flags.workspace || flags.rebind) {
+    throw new ConfigError(
+      "gateway external revoke only accepts --conversation and --role"
+    );
+  }
+  const result = (
+    backend.externalRevoke ?? defaultGatewayBackend.externalRevoke!
+  )({
+    conversationKey: flags.conversation,
+    role: flags.role
+  });
+  writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
+  return 0;
+}
 
 export function dispatchGatewayCommand(
   command: string,
@@ -40,6 +200,9 @@ export function dispatchGatewayCommand(
 ): Promise<number> {
   if (!isChoice(command, GATEWAY_COMMANDS))
     throw unsupportedChoice("gateway command", command, GATEWAY_COMMANDS);
+  if (command === "external") {
+    return Promise.resolve(dispatchExternalCommand(arguments_, backend));
+  }
   if (arguments_.length > 0)
     throw new ConfigError("gateway commands do not accept positional arguments");
   return printGatewayReport(
@@ -52,7 +215,13 @@ export function dispatchGatewayCommand(
 }
 
 async function printGatewayReport(
-  report: Promise<readonly (GatewayTaskListingReport | GatewayToolListingReport | GatewayXacpxReport)[]>
+  report: Promise<
+    readonly (
+      | GatewayTaskListingReport
+      | GatewayToolListingReport
+      | GatewayXacpxReport
+    )[]
+  >
 ): Promise<number> {
   const roles = await report;
   const ok = roles.length > 0 && roles.every((role) => role.status === "ok");

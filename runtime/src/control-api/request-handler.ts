@@ -8,6 +8,10 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import {
   buildReconciliationView,
   CHATGPT_TUNNEL_CONTROL_PATH,
+  EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+  EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
+  externalWorkspaceAdmissionMutationSchema,
+  type ExternalWorkspaceAdmissionsStatus,
   CONTROL_API_CONTRACT,
   CONTROL_API_EVALUATIONS_SCHEMA_ID,
   CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
@@ -134,6 +138,13 @@ import {
   readMcpGatewayState,
   tunnelMutationSchema
 } from "@simulatorlife/autodev-runtime/platform";
+import {
+  admitExternalWorkspace,
+  ExternalWorkspaceAdmissionError,
+  readExternalWorkspaceState,
+  revokeExternalWorkspace,
+  toBindingView
+} from "../mcp/external-workspace-admission.ts";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
@@ -7229,6 +7240,150 @@ async function chatgptTunnelRoute(
   return true;
 }
 
+function externalWorkspaceAdmissionsView(
+  codexHome: string
+): ExternalWorkspaceAdmissionsStatus {
+  const state = readExternalWorkspaceState(codexHome);
+  return {
+    schema: EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
+    revision: state.revision,
+    bindings: state.bindings.map(toBindingView),
+    pending: state.pending
+  };
+}
+
+async function externalWorkspaceAdmissionsRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  actor: ControlApiActor,
+  method: string,
+  options: ControlApiRequestOptions
+): Promise<boolean> {
+  const home = process.env.HOME?.trim() || homedir();
+  const codexHome =
+    options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
+  const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
+    auditMutation({
+      actor: actor.actor,
+      actorVerified: true,
+      role: actor.role,
+      action: "update_external_workspace_admissions",
+      resource: EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+      outcome,
+      changes: null,
+      ...(reason && { reason })
+    });
+  if (method === "GET") {
+    try {
+      sendJson(response, 200, externalWorkspaceAdmissionsView(codexHome), {
+        "cache-control": "no-store",
+        vary: CONTROL_VARY_HEADER
+      });
+    } catch {
+      sendControlError(
+        response,
+        503,
+        "autodev_external_workspace_admissions_unavailable",
+        "External workspace admission state is unavailable or invalid."
+      );
+    }
+    return true;
+  }
+  if (method !== "POST") {
+    response.setHeader("allow", "GET, POST");
+    sendControlError(
+      response,
+      405,
+      "autodev_control_api_method_not_allowed",
+      "External workspace admission controls require POST."
+    );
+    return true;
+  }
+  if (actor.role !== "operator") {
+    audit("denied", "operator_required");
+    sendControlError(
+      response,
+      403,
+      "autodev_control_api_forbidden",
+      "External workspace admission controls require an operator."
+    );
+    return true;
+  }
+  const parsed = await readControlApiJsonObject(request, 32_768);
+  if (!parsed.ok) {
+    audit("error", parsed.code);
+    sendControlError(response, parsed.status, parsed.code, parsed.message);
+    return true;
+  }
+  const mutation = externalWorkspaceAdmissionMutationSchema.safeParse(
+    parsed.body
+  );
+  if (!mutation.success) {
+    audit("error", "invalid_body");
+    sendControlError(
+      response,
+      400,
+      "autodev_control_api_invalid_body",
+      "Invalid external workspace admission mutation."
+    );
+    return true;
+  }
+  try {
+    if (mutation.data.action === "admit") {
+      admitExternalWorkspace({
+        codexHome,
+        conversationKey: mutation.data.conversationKey,
+        role: mutation.data.role,
+        workspace: mutation.data.workspace,
+        admittedBy: actor.actor,
+        ...(mutation.data.rebind !== undefined && {
+          rebind: mutation.data.rebind
+        }),
+        expectedRevision: mutation.data.expectedRevision
+      });
+    } else {
+      revokeExternalWorkspace({
+        codexHome,
+        conversationKey: mutation.data.conversationKey,
+        role: mutation.data.role,
+        expectedRevision: mutation.data.expectedRevision
+      });
+    }
+    audit("ok");
+    sendJson(response, 200, externalWorkspaceAdmissionsView(codexHome), {
+      "cache-control": "no-store",
+      vary: CONTROL_VARY_HEADER
+    });
+  } catch (error) {
+    if (error instanceof ExternalWorkspaceAdmissionError) {
+      audit("error", error.code);
+      const status =
+        error.code === "invalid_input" || error.code === "workspace_refused"
+          ? 400
+          : error.code === "already_bound" ||
+              error.code === "revision_mismatch" ||
+              error.code === "capacity_exceeded"
+            ? 409
+            : 503;
+      sendControlError(
+        response,
+        status,
+        `autodev_external_workspace_${error.code}`,
+        error.message
+      );
+      return true;
+    }
+    audit("error", "admission_apply_failed");
+    sendControlError(
+      response,
+      500,
+      "autodev_external_workspace_admission_failed",
+      "External workspace admission update failed."
+    );
+  }
+  return true;
+}
+
 export async function handleControlApiRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -7241,6 +7396,14 @@ export async function handleControlApiRequest(
   if (!actor) return true;
   if (pathname === CHATGPT_TUNNEL_CONTROL_PATH)
     return chatgptTunnelRoute(request, response, actor, method, options);
+  if (pathname === EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH)
+    return externalWorkspaceAdmissionsRoute(
+      request,
+      response,
+      actor,
+      method,
+      options
+    );
   if (
     (await workspaceVisualPlaytestTargetsRoute(
       request,

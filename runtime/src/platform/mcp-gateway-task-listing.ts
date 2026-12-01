@@ -64,7 +64,8 @@ tasks. Distinguish a missing method from a generic transport failure.
 export async function probeNativeTaskListing(
   endpoint: URL,
   key: string,
-  grant?: () => string
+  grant?: () => string,
+  options?: { readonly expectUnboundRefusal?: boolean }
 ): Promise<NativeTaskListingReport> {
   const client = new Client({
     name: "autodev-task-listing-check",
@@ -93,6 +94,9 @@ export async function probeNativeTaskListing(
         ListTasksResultSchema,
         timeout
       );
+      if (options?.expectUnboundRefusal) {
+        return { ...protocol, status: "unexpected-tasks" };
+      }
       return {
         ...protocol,
         status:
@@ -103,12 +107,14 @@ export async function probeNativeTaskListing(
               : "ok"
       };
     } catch (error) {
+      if (error instanceof McpError && error.code === ErrorCode.MethodNotFound)
+        return { ...protocol, status: "method-not-found" };
+      if (options?.expectUnboundRefusal && error instanceof McpError) {
+        return { ...protocol, status: "ok" };
+      }
       return {
         ...protocol,
-        status:
-          error instanceof McpError && error.code === ErrorCode.MethodNotFound
-            ? "method-not-found"
-            : "listing-failed"
+        status: "listing-failed"
       };
     }
   } finally {
@@ -160,11 +166,15 @@ export async function checkGatewayTaskListing(
       const endpoint = new URL(
         `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
       );
-      probes.push(probeNativeTaskListing(endpoint, key).then((report) => ({
-        role: name,
-        surface: "combined",
-        ...report
-      })));
+      probes.push(
+        probeNativeTaskListing(endpoint, key, undefined, {
+          expectUnboundRefusal: true
+        }).then((report) => ({
+          role: name,
+          surface: "combined",
+          ...report
+        }))
+      );
       continue;
     }
     const role = /^\/local\/([a-z0-9-]+)\/commands$/u.exec(surface.path)?.[1];

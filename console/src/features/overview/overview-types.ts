@@ -1,10 +1,9 @@
 import type {
   ControlApiLiveAgentCounts,
+  QuotaExhaustionEvidence,
   UsageActiveSessions,
   UsageMetricsData
 } from "@simulatorlife/autodev-core";
-
-import type { QuotaExhaustionEvidence } from "../providers/ProviderQuota.ts";
 
 /**
 One source's outcome. Only `ok` carries data; the others carry why not.

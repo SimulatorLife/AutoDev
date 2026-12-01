@@ -1988,6 +1988,40 @@ test(
   }
 );
 
+test(
+  "multi-hundred-KB validation output completes with its real exit status and preserves head and tail",
+  {
+    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+  },
+  async (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-head-tail-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const scope = scopeFixture(root);
+    const definition = {
+      ...fixture,
+      executable: "sh",
+      args: [
+        "-c",
+        "echo HEAD_MARKER; i=0; while [ $i -lt 12000 ]; do echo '0123456789abcdefghijklmnopqrstuvwxyz'; i=$((i+1)); done; echo TAIL_SUMMARY_PASS"
+      ],
+      timeoutMs: 20_000
+    } satisfies CommandDefinition;
+    const result = await runApprovedCommand(
+      "noisy_bounded",
+      definition,
+      definition.args,
+      scope,
+      AbortSignal.timeout(20_000)
+    );
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.outputTruncated, true);
+    assert.ok(result.stdout.length <= 256 * 1024);
+    assert.match(result.stdout, /HEAD_MARKER/u);
+    assert.match(result.stdout, /TAIL_SUMMARY_PASS/u);
+  }
+);
+
 test("the installed catalogue is a valid, generic catalogue", () => {
   const cataloguePath = path.join(
     import.meta.dirname,

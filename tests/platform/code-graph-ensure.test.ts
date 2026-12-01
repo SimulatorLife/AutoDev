@@ -601,7 +601,7 @@ test("patchCodeGraphContextFalkorDb drops FalkorDB occurrence_index range indexe
   const patched = readFileSync(schemaPath, "utf8");
   assert.match(
     patched,
-    /DROP INDEX FOR \(\{_var\}:\{_label\}\)"\n\s+f"ON \(\{_var\}\.occurrence_index\)"/u
+    /DROP INDEX FOR \(\{_var\}:\{_label\}\) "\n\s+f"ON \(\{_var\}\.occurrence_index\)"/u
   );
   assert.match(
     patched,

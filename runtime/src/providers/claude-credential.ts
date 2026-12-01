@@ -40,3 +40,14 @@ export function claudeQuotaAxiEnvironment(
     CLAUDE_CODE_OAUTH_TOKEN: token
   };
 }
+
+/**
+Return the Claude Code subscription OAuth token environment entry for the
+official Claude Code ACP adapter, or an empty record when unavailable.
+*/
+export function claudeAcpAuthEnvironment(
+  baseEnvironment: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const token = readClaudeOAuthToken(baseEnvironment);
+  return token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
+}

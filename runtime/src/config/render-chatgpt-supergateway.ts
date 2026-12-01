@@ -394,7 +394,18 @@ export function renderChatgptBackendPoolConfig(
       surface.role
     );
     for (const entry of resolved) {
-      servers[chatgptPoolServerKey(surface.role, entry.name)] = entry.poolSpec;
+      // Every workspace-dependent external backend is provisioned dynamically
+      // from an operator-authorized conversation grant, never from the static
+      // install-time workspace. Remote servers have no workspace and stay shared.
+      servers[chatgptPoolServerKey(surface.role, entry.name)] =
+        entry.poolSpec.kind === "stdio"
+          ? {
+              kind: "external-admitted",
+              role: surface.role,
+              server: entry.name,
+              tools: entry.tools
+            }
+          : entry.poolSpec;
     }
   }
   const manifest: ChatgptBackendPoolConfig =
@@ -408,7 +419,7 @@ export function renderChatgptBackendPoolConfig(
 /**
 The pooled backend key that carries one role's instance of one MCP server.
 */
-function chatgptPoolServerKey(role: string, server: string): string {
+export function chatgptPoolServerKey(role: string, server: string): string {
   return `${role}.${server}`;
 }
 
