@@ -1,0 +1,146 @@
+/**
+ * Canonical XACPX orchestration record and IPC contracts.
+ *
+ * Three owners produce the same shapes: the orchestration IPC server creates
+ * task, event, and group records, the peer-delegation controller owns peer
+ * request records, and the coordinator journal persists all of them. Each of
+ * those owners used to declare the shapes independently, so the persisted
+ * journal format and the live server types could drift apart.
+ *
+ * These zod schemas are the single owner. The runtime types are inferred from
+ * them, and the coordinator journal validates every persisted checkpoint
+ * against them, so a producer that violates the contract fails at the
+ * persistence boundary instead of silently writing an unreadable journal.
+*/
+
+import { z } from "zod";
+
+export const xacpxTaskStatusSchema = z.enum([
+  "needs_confirmation",
+  "queued",
+  "running",
+  "blocked",
+  "waiting_for_human",
+  "completed",
+  "failed",
+  "cancelled"
+]);
+export type XacpxTaskStatus = z.infer<typeof xacpxTaskStatusSchema>;
+
+export const xacpxTaskEventTypeSchema = z.enum([
+  "created",
+  "progress",
+  "status_changed",
+  "attention_required",
+  "cancel_requested"
+]);
+
+export const xacpxTaskEventSchema = z.object({
+  seq: z.number().int().positive(),
+  at: z.string(),
+  type: xacpxTaskEventTypeSchema,
+  status: xacpxTaskStatusSchema.optional(),
+  summary: z.string().optional(),
+  message: z.string().optional()
+}).strict();
+export type XacpxTaskEventRecord = Readonly<z.infer<typeof xacpxTaskEventSchema>>;
+
+export const xacpxTaskRecordSchema = z.object({
+  taskId: z.string().min(1),
+  sourceHandle: z.string(),
+  sourceKind: z.literal("coordinator"),
+  coordinatorSession: z.string(),
+  workerSession: z.string(),
+  workspace: z.string(),
+  cwd: z.string(),
+  targetAgent: z.string(),
+  role: z.string(),
+  task: z.string(),
+  status: xacpxTaskStatusSchema,
+  summary: z.string(),
+  resultText: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  cancelRequestedAt: z.string().optional(),
+  cancelCompletedAt: z.string().optional(),
+  groupId: z.string().optional(),
+  ephemeralWorkerSession: z.boolean().optional(),
+  eventSeq: z.number().int().positive(),
+  events: z.array(xacpxTaskEventSchema)
+}).strict();
+export type XacpxTaskRecord = z.infer<typeof xacpxTaskRecordSchema>;
+
+export const xacpxGroupRecordSchema = z.object({
+  groupId: z.string().min(1),
+  coordinatorSession: z.string(),
+  title: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+}).strict();
+export type XacpxGroupRecord = Readonly<z.infer<typeof xacpxGroupRecordSchema>>;
+
+export const xacpxPeerRequestStatusSchema = z.enum([
+  "needs_confirmation",
+  "running",
+  "completed",
+  "failed",
+  "delivered",
+  "cancelled"
+]);
+export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;
+
+export const xacpxPeerEndpointRefSchema = z.object({
+  alias: z.string(),
+  workspace: z.string().optional()
+}).strict();
+export type XacpxPeerEndpointRef = Readonly<z.infer<typeof xacpxPeerEndpointRefSchema>>;
+
+export const xacpxPeerRequestRecordSchema = z.object({
+  requestId: z.string().min(1),
+  originator: xacpxPeerEndpointRefSchema,
+  target: z.object({ alias: z.string(), workspace: z.string() }).strict(),
+  coordinator: z.string(),
+  task: z.string(),
+  status: xacpxPeerRequestStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  approvedAt: z.string().optional(),
+  approvedBy: z.string().optional(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  deliveredAt: z.string().optional(),
+  cancelledAt: z.string().optional(),
+  targetTransportSession: z.string().optional(),
+  result: z.string().optional(),
+  resultTruncated: z.boolean().optional(),
+  error: z.string().optional()
+}).strict();
+export type XacpxPeerRequestRecord = Readonly<z.infer<typeof xacpxPeerRequestRecordSchema>>;
+
+export const xacpxPeerWatchResultSchema = z.object({
+  status: z.enum(["terminal", "timeout"]),
+  request: xacpxPeerRequestRecordSchema
+}).strict();
+export type XacpxPeerWatchResult = Readonly<z.infer<typeof xacpxPeerWatchResultSchema>>;
+
+/**
+ * The Unix-domain-socket JSON-lines envelope. Unknown envelope keys are
+ * ignored and a non-object `params` degrades to an empty object, which is the
+ * leniency the official `xacpx mcp-stdio` frontend relies on.
+*/
+export const xacpxRpcRequestSchema = z.object({
+  id: z.string(),
+  method: z.string(),
+  params: z.record(z.string(), z.unknown()).catch({})
+});
+export type XacpxRpcRequest = z.infer<typeof xacpxRpcRequestSchema>;
+
+export const xacpxRpcResponseSchema = z.discriminatedUnion("ok", [
+  z.object({ id: z.string(), ok: z.literal(true), result: z.unknown() }),
+  z.object({
+    id: z.string(),
+    ok: z.literal(false),
+    error: z.object({ code: z.string(), message: z.string() })
+  })
+]);
+export type XacpxRpcResponse = z.infer<typeof xacpxRpcResponseSchema>;

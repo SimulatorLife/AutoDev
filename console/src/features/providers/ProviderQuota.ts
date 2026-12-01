@@ -1,5 +1,6 @@
 import {
   ANTIGRAVITY_PROVIDERS,
+  antigravityRouteWindows,
   type ControlApiProvidersResponse,
   exhaustedQuotaByProvider,
   type ProviderQuotaExhaustion
@@ -54,38 +55,47 @@ function isModelWindow(window: QuotaAxiWindow): boolean {
   return kind === "model" || id.startsWith("model:");
 }
 
-function agyWindowMatchesProvider(
-  window: QuotaAxiWindow,
-  providerId: string
-): boolean {
-  const id = (window.id ?? "").trim().toLowerCase();
-  if (id.startsWith("gemini_argon") || id.includes("argon")) {
-    return providerId === "antigravity-argon";
-  }
-  if (id.startsWith("gemini_") || id.startsWith("model:gemini")) {
-    return providerId === "antigravity-gemini";
-  }
-  if (
-    id.startsWith("claude_gpt") ||
-    id.startsWith("claude") ||
-    id.startsWith("gpt") ||
-    id.startsWith("model:claude") ||
-    id.startsWith("model:gpt")
-  ) {
-    return providerId === "antigravity-claude-gpt";
-  }
-  return true;
+/**
+The windows quota-axi bound to each Antigravity route.
+
+quota-axi interprets the shared Antigravity service as three separate quota
+scopes and names the windows that bound each one, so the route a window
+belongs to is read from the report rather than reconstructed from a window
+id's spelling. A report that carries no scopes for the service contributes
+no windows to any route.
+*/
+function antigravityWindowsByRoute(
+  entry: QuotaAxiProvider
+): ReadonlyMap<string, ReadonlySet<string>> {
+  return antigravityRouteWindows(entry);
 }
 
 const GEMINI_ARGON_PREFIX_RE = /^gemini\s+argon\s+/iu;
 const GEMINI_PREFIX_RE = /^gemini\s+/iu;
 const CLAUDE_GPT_PREFIX_RE = /^claude\/gpt\s+/iu;
 
+/**
+The short period label for a window.
+
+quota-axi names the window's period class in `kind`, so the class decides
+the label: a session window is the five-hour window and a weekly window is
+the seven-day one. A window whose class names something more specific than
+its period -- Copilot's monthly premium-interaction allowance -- keeps that
+name, because it says more than the period it resets on.
+*/
 function shortQuotaWindowLabel(window: QuotaAxiWindow): string {
   const id = (window.id ?? "").trim().toLowerCase();
   const rawLabel = (window.label ?? "").trim();
   const lowerLabel = rawLabel.toLowerCase();
   const kind: string = (window.kind ?? "").trim().toLowerCase();
+  if (kind === "session") return "5h";
+  if (kind === "weekly") return "7d";
+  if (
+    kind === "monthly" &&
+    (lowerLabel.length === 0 || lowerLabel === "monthly")
+  ) {
+    return "Monthly";
+  }
   if (
     id === "5h" ||
     id === "five_hour" ||
@@ -94,8 +104,7 @@ function shortQuotaWindowLabel(window: QuotaAxiWindow): string {
     id.endsWith(":5h") ||
     lowerLabel.includes("5h") ||
     lowerLabel.includes("5-hour") ||
-    lowerLabel.includes("5 hour") ||
-    kind === "rolling"
+    lowerLabel.includes("5 hour")
   ) {
     return "5h";
   }
@@ -108,8 +117,7 @@ function shortQuotaWindowLabel(window: QuotaAxiWindow): string {
     lowerLabel.includes("weekly") ||
     lowerLabel.includes("7d") ||
     lowerLabel.includes("7-day") ||
-    lowerLabel.includes("7 day") ||
-    kind === "weekly"
+    lowerLabel.includes("7 day")
   ) {
     return "7d";
   }
@@ -119,17 +127,11 @@ function shortQuotaWindowLabel(window: QuotaAxiWindow): string {
     id.endsWith("_daily") ||
     id.endsWith(":24h") ||
     lowerLabel.includes("daily") ||
-    lowerLabel.includes("24h") ||
-    kind === "daily"
+    lowerLabel.includes("24h")
   ) {
     return "24h";
   }
-  if (
-    id === "monthly" ||
-    lowerLabel === "monthly" ||
-    (kind === "monthly" &&
-      (lowerLabel.length === 0 || lowerLabel === "monthly"))
-  ) {
+  if (id === "monthly" || lowerLabel === "monthly") {
     return "Monthly";
   }
   const base = rawLabel || window.id || window.kind || "Quota";
@@ -163,10 +165,12 @@ function quotaBarsForProviderEntry(
   entry: QuotaAxiProvider,
   providerId: string
 ): ProviderQuotaWindowBar[] {
+  const routeWindowIds = antigravityWindowsByRoute(entry);
   const routeWindows = entry.windows.filter(
     (window) =>
       window.shareOf === undefined &&
-      (entry.provider !== "agy" || agyWindowMatchesProvider(window, providerId))
+      (entry.provider !== "agy" ||
+        routeWindowIds.get(providerId)?.has(window.id) === true)
   );
   const hasAggregate = routeWindows.some((window) => !isModelWindow(window));
   const selectedWindows = hasAggregate

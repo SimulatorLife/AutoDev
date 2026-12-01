@@ -1,7 +1,8 @@
-import type { ControlApiProvidersResponse } from "../control-api/providers.ts";
-
-type QuotaAxiSnapshot = NonNullable<ControlApiProvidersResponse["quotaAxi"]>;
-type QuotaAxiProvider = QuotaAxiSnapshot["providers"][number];
+import type {
+  QuotaAxiAvailability,
+  QuotaAxiProvider,
+  QuotaAxiReport
+} from "./quota-report-schema.ts";
 
 /**
 A fresh, authoritative quota scope that quota-axi says is exhausted now.
@@ -11,7 +12,7 @@ export interface ProviderQuotaExhaustion {
   readonly limitingWindowId: string;
 }
 
-export type QuotaAvailability = NonNullable<QuotaAxiProvider["quotaSemantics"]>["effectiveAvailability"][number];
+export type QuotaAvailability = QuotaAxiAvailability;
 
 /** Both exhaustion and recovery require known, trusted bounding windows. */
 export function authoritativeQuotaScope(
@@ -50,30 +51,46 @@ export function authoritativeExhaustion(
   return { scope: availability.scope, limitingWindowId };
 }
 
-export function antigravityRouteForExhaustion(
-  scope: string,
-  limitingWindowId: string
-): string | null {
-  if (
-    scope === "gemini" &&
-    (limitingWindowId === "gemini_5h" || limitingWindowId === "gemini_weekly")
-  ) {
-    return "antigravity-gemini";
+/**
+The AutoDev route each Antigravity quota scope belongs to.
+
+quota-axi interprets Antigravity's Gemini, Claude/GPT and Gemini Argon quotas
+as three separate scopes and names the windows that bound each one. Which
+AutoDev route a scope serves is AutoDev's own routing vocabulary, so that
+mapping stays here; the window ids that bound a scope do not, because quota-axi
+already publishes them as the scope's `boundedBy`.
+*/
+const ANTIGRAVITY_SCOPE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
+  gemini: "antigravity-gemini",
+  claude_gpt: "antigravity-claude-gpt",
+  gemini_argon: "antigravity-argon"
+});
+
+export function antigravityRouteForScope(scope: string): string | null {
+  return ANTIGRAVITY_SCOPE_ROUTES[scope] ?? null;
+}
+
+/**
+The window ids each Antigravity route is bounded by, as quota-axi published
+them.
+
+The report's scopes name the windows that bound them, so the route-to-window
+binding is read from the report rather than reconstructed from a window id's
+spelling. A scope quota-axi did not publish contributes no windows, so an
+unfamiliar group is shown under no route instead of under a guessed one.
+*/
+export function antigravityRouteWindows(
+  entry: QuotaAxiProvider
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const routes = new Map<string, Set<string>>();
+  for (const availability of entry.quotaSemantics?.effectiveAvailability ?? []) {
+    const route = antigravityRouteForScope(availability.scope);
+    if (!route) continue;
+    const windows = routes.get(route) ?? new Set<string>();
+    for (const windowId of availability.boundedBy) windows.add(windowId);
+    routes.set(route, windows);
   }
-  if (
-    scope === "claude_gpt" &&
-    (limitingWindowId === "claude_gpt_5h" ||
-      limitingWindowId === "claude_gpt_weekly")
-  ) {
-    return "antigravity-claude-gpt";
-  }
-  if (
-    scope === "gemini_argon" &&
-    (limitingWindowId === "gemini_argon_5h" || limitingWindowId === "gemini_argon_weekly")
-  ) {
-    return "antigravity-argon";
-  }
-  return null;
+  return routes;
 }
 
 export function isProviderWideRoutingScope(scope: string): boolean {
@@ -136,16 +153,13 @@ function antigravityExhaustions(
     []) {
     const candidate = authoritativeExhaustion(entry, availability);
     if (candidate === null) continue;
-    const route = antigravityRouteForExhaustion(
-      candidate.scope,
-      candidate.limitingWindowId
-    );
+    const route = antigravityRouteForScope(candidate.scope);
     if (route !== null) routes.push([route, candidate]);
   }
   return routes;
 }
 
-function hasValidGeneratedAt(report: QuotaAxiSnapshot): boolean {
+function hasValidGeneratedAt(report: QuotaAxiReport): boolean {
   return Number.isFinite(Date.parse(report.generatedAt));
 }
 
@@ -165,7 +179,7 @@ export type QuotaExhaustionEvidence =
   "fresh" | "partial" | "stale" | "invalid" | "missing";
 
 export function quotaExhaustionEvidence(
-  report: QuotaAxiSnapshot | null
+  report: QuotaAxiReport | null
 ): QuotaExhaustionEvidence {
   if (report === null) return "missing";
   if (!hasValidGeneratedAt(report)) return "invalid";
@@ -184,7 +198,7 @@ live provider-wide scope, stale readings, and raw percentages do not mark a
 usable provider unavailable.
 */
 export function exhaustedQuotaByProvider(
-  report: QuotaAxiSnapshot | null
+  report: QuotaAxiReport | null
 ): ReadonlyMap<string, ProviderQuotaExhaustion> {
   const exhausted = new Map<string, ProviderQuotaExhaustion>();
   if (report === null || !hasValidGeneratedAt(report)) return exhausted;
@@ -216,7 +230,7 @@ export interface CandidateQuotaExclusion extends ProviderQuotaExhaustion {
  * require explicit identity binding before they can exclude a candidate.
  */
 export function quotaEntryForCandidate(
-  report: QuotaAxiSnapshot | null,
+  report: QuotaAxiReport | null,
   provider: string
 ): QuotaAxiProvider | null {
   if (!report || !Array.isArray(report.providers)) return null;
@@ -238,9 +252,9 @@ function scopeCoversCandidate(
   model: string,
   exhaustion: ProviderQuotaExhaustion
 ): boolean {
-  const { scope, limitingWindowId } = exhaustion;
+  const { scope } = exhaustion;
   if (provider.startsWith("antigravity-"))
-    return antigravityRouteForExhaustion(scope, limitingWindowId) === provider;
+    return antigravityRouteForScope(scope) === provider;
   if (isProviderWideRoutingScope(scope)) return true;
   const normalized = model.toLowerCase();
   if (provider === "claude") {

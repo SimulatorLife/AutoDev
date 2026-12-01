@@ -966,6 +966,34 @@ test("agy quota windows map only to their matching Antigravity route rows", () =
               kind: "unknown"
             }
           ],
+          // quota-axi interprets the shared service as three quota scopes and
+          // names the windows that bound each one, so the route a window
+          // belongs to is read from the report rather than from its id.
+          quotaSemantics: {
+            status: "partial",
+            effectiveAvailability: [
+              {
+                scope: "gemini",
+                status: "known",
+                boundedBy: ["gemini_5h", "gemini_weekly"]
+              },
+              {
+                scope: "claude_gpt",
+                status: "known",
+                boundedBy: ["claude_gpt_5h", "claude_gpt_weekly"]
+              },
+              {
+                scope: "gemini_argon",
+                status: "known",
+                boundedBy: ["gemini_argon_5h", "gemini_argon_weekly"]
+              }
+            ],
+            unresolvedWindowIds: [
+              "model:gemini-pro:5h",
+              "model:claude-opus:weekly",
+              "gemini_unmeasured"
+            ]
+          },
           state: { status: "fresh", stale: false }
         }
       ]
@@ -1014,8 +1042,8 @@ test("provider rows omit verbose quota debug metadata and raw ISO timestamps", (
           provider: "agy",
           windows: [
             {
-              id: "session",
-              label: "Session",
+              id: "gemini_5h",
+              label: "Gemini 5-hour",
               kind: "session",
               percentRemaining: 80,
               resetsAt,
@@ -1024,12 +1052,42 @@ test("provider rows omit verbose quota debug metadata and raw ISO timestamps", (
                 reservePercentPoints: -10,
                 burnMultiple: 1.5
               }
+            },
+            {
+              id: "claude_gpt_5h",
+              label: "Claude/GPT 5-hour",
+              kind: "session",
+              percentRemaining: 80,
+              resetsAt
+            },
+            {
+              id: "gemini_argon_5h",
+              label: "Gemini Argon 5-hour",
+              kind: "session",
+              percentRemaining: 80,
+              resetsAt
             }
           ],
+          // The shared service is read as three quota scopes, each bound to
+          // its own windows, so every route row shows that scope's usage.
           quotaSemantics: {
             status: "unknown",
             effectiveAvailability: [
-              { scope: "account", status: "unknown", boundedBy: ["session"] }
+              {
+                scope: "gemini",
+                status: "unknown",
+                boundedBy: ["gemini_5h"]
+              },
+              {
+                scope: "claude_gpt",
+                status: "unknown",
+                boundedBy: ["claude_gpt_5h"]
+              },
+              {
+                scope: "gemini_argon",
+                status: "unknown",
+                boundedBy: ["gemini_argon_5h"]
+              }
             ]
           },
           state: {

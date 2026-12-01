@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { execFile } from "node:child_process";
 import {
   createServer,
   type IncomingMessage,
@@ -20,8 +19,8 @@ import {
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import type { QuotaAxiResponse } from "quota-axi";
-import { isRecord } from "@simulatorlife/autodev-core";
+import { execa } from "execa";
+import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
 import { operatorRecoveryRequestSchema } from "../xacpx/coordinator-journal.ts";
 
 import {
@@ -223,12 +222,14 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         resolve();
         return;
       }
-      execFile(
-        quotaAxiExecutable,
-        quotaAxiArguments(plan),
-        {
+      void (async () => {
+        // quota-axi returns 1 when every provider failed, but still emits its
+        // authoritative report. Preserve that report instead of interpreting
+        // the exit status as a replacement availability model.
+        const result = await execa(quotaAxiExecutable, quotaAxiArguments(plan), {
           cwd: runtimePackageRoot,
           encoding: "utf8",
+          reject: false,
           signal: quotaAxiAbort.signal,
           env: claudeQuotaAxiEnvironment({
             ...process.env,
@@ -241,28 +242,23 @@ export function startRouterServer(port = PORT, host = HOST): Server {
               .filter(Boolean)
               .join(path.delimiter)
           })
-        },
-        (error, stdout) => {
-          // quota-axi returns 1 when every provider failed, but still emits its
-          // authoritative report. Preserve that report instead of interpreting
-          // the exit status as a replacement availability model.
-          if (error && error.code !== 1) {
-            reject(error);
-            return;
-          }
-          try {
-            QUOTA_POLL.accept(
-              JSON.parse(stdout) as QuotaAxiResponse,
-              plan,
-              Date.now()
-            );
-            scheduleRouterStatePersist();
-            resolve();
-          } catch (parseError) {
-            reject(parseError);
-          }
+        });
+        if (result.exitCode !== 0 && result.exitCode !== 1) {
+          reject(result.failed ?? new Error("quota-axi could not be read."));
+          return;
         }
-      );
+        try {
+          QUOTA_POLL.accept(
+            JSON.parse(result.stdout) as QuotaAxiReport,
+            plan,
+            Date.now()
+          );
+          scheduleRouterStatePersist();
+          resolve();
+        } catch (parseError) {
+          reject(parseError);
+        }
+      })().catch(reject);
     }).finally(() => {
       quotaAxiRefresh = null;
     });

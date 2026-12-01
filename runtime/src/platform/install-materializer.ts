@@ -339,6 +339,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/xacpx/http.ts",
   "runtime/src/xacpx/manager.ts",
   "runtime/src/xacpx/mcp-launch-environment.ts",
+  "runtime/src/xacpx/orchestration-contracts.ts",
   "runtime/src/xacpx/orchestration-ipc.ts",
   "runtime/src/xacpx/peer-delegation.ts",
   "runtime/src/xacpx/pin-ledger.ts",

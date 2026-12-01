@@ -17,6 +17,7 @@ export * from "./reconciliation/index.ts";
 export * from "./routing/admission.ts";
 export * from "./routing/antigravity.ts";
 export * from "./routing/quota-availability.ts";
+export * from "./routing/quota-report-schema.ts";
 export * from "./routing/types.ts";
 export * from "./shared/control-characters.ts";
 export * from "./shared/object-guards.ts";

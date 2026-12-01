@@ -27,11 +27,13 @@ import {
   candidateQuotaExclusion,
   type CandidateQuotaExclusion,
   isFreshQuotaEntry,
-  quotaEntryForCandidate
+  isQuotaAxiReport,
+  quotaEntryForCandidate,
+  type QuotaAxiProvider,
+  type QuotaAxiReport
 } from "@simulatorlife/autodev-core";
-import type { QuotaAxiResponse } from "quota-axi";
 
-type QuotaAxiEntry = QuotaAxiResponse["providers"][number];
+type QuotaAxiEntry = QuotaAxiProvider;
 
 /**
 The shortest time between two vendor reads of one provider, for vendors
@@ -83,7 +85,7 @@ export function quotaAxiArgs(plan: QuotaPollPlan): string[] {
 The persisted form of the poll's record.
 */
 export interface QuotaPollPersistence {
-  readonly report: QuotaAxiResponse | null;
+  readonly report: QuotaAxiReport | null;
   readonly readAt: Readonly<Record<string, number>>;
   readonly routingEvidence?: Readonly<Record<string, readonly RoutingQuotaObservation[]>>;
 }
@@ -105,26 +107,8 @@ function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
   return Number.isFinite(retryAt) && retryAt > nowMs;
 }
 
-function isQuotaAxiReport(value: unknown): value is QuotaAxiResponse {
-  if (value === null || typeof value !== "object") return false;
-  const report = value as Partial<QuotaAxiResponse>;
-  return (
-    typeof report.generatedAt === "string" &&
-    Array.isArray(report.providers) &&
-    report.providers.every(
-      (entry) =>
-        entry !== null &&
-        typeof entry === "object" &&
-        typeof entry.provider === "string" &&
-        Array.isArray(entry.windows) &&
-        entry.state !== null &&
-        typeof entry.state === "object"
-    )
-  );
-}
-
 export class QuotaPoll {
-  private current: QuotaAxiResponse | null = null;
+  private current: QuotaAxiReport | null = null;
   private readonly readAt = new Map<string, number>();
   private readonly routingEvidence = new Map<string, readonly RoutingQuotaObservation[]>();
   private readonly intervals: Readonly<Record<string, number>>;
@@ -138,7 +122,7 @@ export class QuotaPoll {
   /**
   The report as last read, with waiting providers' entries carried.
   */
-  get report(): QuotaAxiResponse | null {
+  get report(): QuotaAxiReport | null {
     return this.current;
   }
 
@@ -177,7 +161,7 @@ export class QuotaPoll {
   Take the report a plan's read produced: the providers that were read, plus
   the carried entries of the ones that were deferred.
   */
-  accept(next: QuotaAxiResponse, plan: QuotaPollPlan, nowMs: number): void {
+  accept(next: QuotaAxiReport, plan: QuotaPollPlan, nowMs: number): void {
     if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
     const reportTime = Date.parse(next.generatedAt);
     for (const provider of new Set(next.providers.map((entry) => entry.provider))) {

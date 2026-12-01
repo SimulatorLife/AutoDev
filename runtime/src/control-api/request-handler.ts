@@ -78,6 +78,7 @@ import {
   providerHealthReadiness,
   type ProviderRole,
   type ProviderRoleAssignment,
+  type QuotaAxiReport,
   type ReconciliationDiff,
   type ReconciliationEvidence,
   type ReconciliationStatus,
@@ -164,7 +165,7 @@ import {
   WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 import { execa } from "execa";
-import type { QuotaAxiResponse } from "quota-axi";
+
 
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
@@ -847,7 +848,7 @@ export type ControlApiLiveSessionsSource = (
 
 let providerHealthSource: ControlApiProviderHealthSource | null = null;
 let providerCheckSource: ControlApiProviderCheckSource | null = null;
-let providerQuotaAxiSource: (() => QuotaAxiResponse | null) | null = null;
+let providerQuotaAxiSource: (() => QuotaAxiReport | null) | null = null;
 
 /**
 The router registers its provider check here; a standalone Control API has none.
@@ -877,7 +878,7 @@ export function setControlApiProviderHealthSource(
 Publish quota-axi's report without reshaping its provider-owned fields.
 */
 export function setControlApiProviderQuotaAxiSource(
-  source: (() => QuotaAxiResponse | null) | null
+  source: (() => QuotaAxiReport | null) | null
 ): void {
   providerQuotaAxiSource = source;
 }

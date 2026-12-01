@@ -8,37 +8,15 @@ import { z } from "zod";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { sameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
-import type { XacpxTaskRecord } from "./orchestration-ipc.ts";
-import type { XacpxPeerRequestRecord } from "./peer-delegation.ts";
+import {
+  type XacpxGroupRecord,
+  type XacpxPeerRequestRecord,
+  type XacpxTaskRecord,
+  xacpxGroupRecordSchema,
+  xacpxPeerRequestRecordSchema,
+  xacpxTaskRecordSchema
+} from "./orchestration-contracts.ts";
 
-const eventSchema = z.object({
-  seq: z.number().int().positive(), at: z.string(), type: z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]),
-  status: z.enum(["needs_confirmation", "queued", "running", "blocked", "waiting_for_human", "completed", "failed", "cancelled"]).optional(),
-  summary: z.string().optional(), message: z.string().optional()
-}).strict();
-const taskSchema = z.object({
-  taskId: z.string().min(1), sourceHandle: z.string(), sourceKind: z.literal("coordinator"),
-  coordinatorSession: z.string(), workerSession: z.string(), workspace: z.string(), cwd: z.string(),
-  targetAgent: z.string(), role: z.string(), task: z.string(),
-  status: z.enum(["needs_confirmation", "queued", "running", "blocked", "waiting_for_human", "completed", "failed", "cancelled"]),
-  summary: z.string(), resultText: z.string(), createdAt: z.string(), updatedAt: z.string(),
-  cancelRequestedAt: z.string().optional(), cancelCompletedAt: z.string().optional(),
-  groupId: z.string().optional(), ephemeralWorkerSession: z.boolean().optional(),
-  eventSeq: z.number().int().positive(), events: z.array(eventSchema)
-}).strict();
-const groupSchema = z.object({
-  groupId: z.string().min(1), coordinatorSession: z.string(), title: z.string(),
-  createdAt: z.string(), updatedAt: z.string()
-}).strict();
-const peerSchema = z.object({
-  requestId: z.string().min(1), originator: z.object({ alias: z.string(), workspace: z.string().optional() }).strict(),
-  target: z.object({ alias: z.string(), workspace: z.string() }).strict(),
-  coordinator: z.string(), task: z.string(), status: z.enum(["needs_confirmation", "running", "completed", "failed", "delivered", "cancelled"]),
-  createdAt: z.string(), updatedAt: z.string(), approvedAt: z.string().optional(), approvedBy: z.string().optional(),
-  startedAt: z.string().optional(), completedAt: z.string().optional(), deliveredAt: z.string().optional(),
-  cancelledAt: z.string().optional(), targetTransportSession: z.string().optional(),
-  result: z.string().optional(), resultTruncated: z.boolean().optional(), error: z.string().optional()
-}).strict();
 const snapshotSchema = z.object({
   version: z.literal(1),
   coordinatorSession: z.string().min(1),
@@ -50,12 +28,11 @@ const snapshotSchema = z.object({
   // Absent means legacy dirty history, for which no receipts can prove
   // settlement. Present means every executor launch was ticketed.
   recoveryTickets: z.array(z.string().uuid()).optional(),
-  tasks: z.array(taskSchema),
-  groups: z.array(groupSchema),
-  peers: z.array(peerSchema)
+  tasks: z.array(xacpxTaskRecordSchema),
+  groups: z.array(xacpxGroupRecordSchema),
+  peers: z.array(xacpxPeerRequestRecordSchema)
 }).strict();
 
-type XacpxJournalGroup = z.infer<typeof groupSchema>;
 export interface XacpxCoordinatorCheckpoint {
   version: 1;
   coordinatorSession: string;
@@ -64,7 +41,7 @@ export interface XacpxCoordinatorCheckpoint {
   mayHaveExecuted: boolean;
   recoveryTickets?: string[];
   tasks: XacpxTaskRecord[];
-  groups: XacpxJournalGroup[];
+  groups: XacpxGroupRecord[];
   peers: XacpxPeerRequestRecord[];
 }
 
