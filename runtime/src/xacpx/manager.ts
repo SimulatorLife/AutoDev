@@ -70,7 +70,7 @@ import {
   recordAgentLaunchStage
 } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { settledWithin } from "../shared/bounded-wait.ts";
+import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -95,6 +95,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import {
+  ACP_EXECUTOR_FAILURE_REASONS,
   ACP_EXECUTOR_SETTLED,
   ExecutorStartFailure,
   startExecutor
@@ -663,6 +664,15 @@ async function defaultAcpTransportFactory(
   });
   const exited = Promise.withResolvers<number | null>();
   const startup = Promise.withResolvers<{ started: boolean; notStarted?: boolean; message?: string }>();
+  let cleanupReason: string | undefined;
+  const disconnect = () => {
+    if (child.connected) child.disconnect();
+  };
+  const waitForSupervisorExit = () => rejectAfter(
+    exited.promise,
+    20_000,
+    () => new Error("Independent ACP executor cleanup acknowledgement deadline elapsed.")
+  ).finally(disconnect);
   child.once("exit", (code) => {
     exited.resolve(code);
     startup.resolve({ started: false, message: "ACP supervisor exited before startup acknowledgement." });
@@ -674,6 +684,11 @@ async function defaultAcpTransportFactory(
   child.on("message", (message: unknown) => {
     if (!message || typeof message !== "object") return;
     if ("type" in message && message.type === "started") startup.resolve({ started: true });
+    if ("type" in message && message.type === "cleanup_failed" && "reason" in message &&
+        typeof message.reason === "string" &&
+        ACP_EXECUTOR_FAILURE_REASONS.some((reason) => reason === message.reason)) {
+      cleanupReason = message.reason;
+    }
     if ("type" in message && message.type === "startup_failed") {
       startup.resolve({
         started: false,
@@ -684,18 +699,25 @@ async function defaultAcpTransportFactory(
   });
   await once(child, "spawn");
   const target = executorStream(child);
+  let acknowledgement: Awaited<typeof startup.promise>;
   try {
-    await new Promise<void>((resolve, reject) => {
+    await rejectAfter(new Promise<void>((resolve, reject) => {
       child.send({ type: "start", launch }, (error) => error ? reject(error) : resolve());
-    });
+    }), 10_000, () => new Error("ACP supervisor start message deadline elapsed."));
+    acknowledgement = await rejectAfter(startup.promise, 20_000,
+      () => new Error("ACP supervisor startup acknowledgement deadline elapsed."));
   } catch (error) {
-    if (child.connected) child.disconnect();
+    disconnect();
+    // Keep the detached supervisor's recovery receipt intact; no launch
+    // retry is safe without definitive pre-work rejection.
+    await waitForSupervisorExit().catch(() => undefined);
     throw new AcpSessionCleanupFailure(error);
   }
-  const acknowledgement = await startup.promise;
   if (!acknowledgement.started) {
-    if (child.connected) child.disconnect();
-    const code = await exited.promise;
+    disconnect();
+    const code = await waitForSupervisorExit().catch((error: unknown) => {
+      throw new AcpSessionCleanupFailure(error);
+    });
     const message = acknowledgement.message ?? "ACP executor startup failed.";
     if (acknowledgement.notStarted && code === 0) {
       throw new ExecutorStartFailure(message);
@@ -707,9 +729,17 @@ async function defaultAcpTransportFactory(
     target,
     isAlive: () => child.exitCode === null && child.signalCode === null && !closing,
     close: () => closing ??= (async () => {
-      if (child.connected) child.disconnect();
-      const code = await exited.promise;
-      if (code !== 0) throw new Error("Independent ACP executor cleanup could not be verified.");
+      // Keep IPC connected for the supervisor's fixed diagnostic. A lost
+      // IPC channel still closes its launch gate and starts cleanup.
+      if (child.connected) {
+        try {
+          child.send({ type: "close" }, (error) => { if (error) disconnect(); });
+        } catch { disconnect(); }
+      }
+      const code = await waitForSupervisorExit();
+      if (code !== 0) throw new Error(
+        `Independent ACP executor cleanup could not be verified (${cleanupReason ?? "supervisor_exit_unknown"}).`
+      );
     })()
   };
 }

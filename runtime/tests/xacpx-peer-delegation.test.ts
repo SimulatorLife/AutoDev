@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -34,7 +34,12 @@ import {
   orchestrationPeerRequestId
 } from "../src/shared/xacpx-coordinator-session.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
-import { hasXacpxCoordinatorCheckpoint, openXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion } from "../src/xacpx/coordinator-journal.ts";
+import {
+  hasXacpxCoordinatorCheckpoint,
+  inspectCoordinatorCheckpoint,
+  openXacpxCoordinatorJournal,
+  xacpxCheckpointRequiredVersion
+} from "../src/xacpx/coordinator-journal.ts";
 import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
 import {
   startXacpxOrchestrationIpcServer,
@@ -1509,6 +1514,125 @@ test("sequential delegation reuses only an idle persistent worker in the same co
     gate.resolve();
     await ipc.close();
     await manager.closeAllSessions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("recovered receipt-aware coordinator requires exact trusted attestation and retains receipt evidence", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-ticket-recovery-"));
+  const journalRoot = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const coordinatorSession = "ticket-recovery";
+  let prompts = 0;
+  const start = () => startXacpxOrchestrationIpcServer({
+    socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
+    manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
+  });
+  let ipc = await start();
+  let descriptor: number | undefined;
+  const scope = { coordinatorSession, workspace: root };
+  const register = () => rpcOk(socketPath, "coordinator.register_external", scope);
+  try {
+    await register();
+    const original = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    await ipc.close();
+    const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    let ticketId = "";
+    try {
+      const previous = journal.previous;
+      assert.ok(previous);
+      descriptor = journal.createTicket((id) => {
+        ticketId = id;
+        journal.save({ ...previous, mayHaveExecuted: true, recoveryTickets: [id] });
+      });
+    } finally {
+      journal.close();
+    }
+    ipc = await start();
+    await register();
+    const delegate = () => sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root, task: "new work"
+    });
+    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    type Report = {
+      checkpointDigest: string; quarantined: boolean; settledTickets: number;
+      executorReceipts: Array<{ ticketId: string; state: string; reason?: string }>
+    };
+    const inspect = () => ipc.operatorRecovery({ action: "inspect", ...scope }) as Report;
+    const initial = inspect();
+    assert.equal(initial.quarantined, true);
+    assert.equal(initial.settledTickets, 0);
+    assert.equal(initial.executorReceipts[0]?.state, "unrecorded");
+    // The previous supervisor can still write on its original inode.
+    writeSync(descriptor, "failed=observation_failed\n");
+    closeSync(descriptor);
+    descriptor = undefined;
+    const failed = inspect();
+    assert.notEqual(failed.checkpointDigest, initial.checkpointDigest);
+    assert.equal(failed.executorReceipts[0]?.reason, "observation_failed");
+    assert.equal(failed.settledTickets, 0);
+    assert.throws(() => ipc.operatorRecovery({
+      action: "reconcile", ...scope, checkpointDigest: initial.checkpointDigest,
+      evidence: "fixture verified predecessor settlement"
+    }), /exact inspected/u);
+    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    const denied = await sendIpc(socketPath, "coordinator.operator_recovery", {
+      action: "reconcile", ...scope, checkpointDigest: failed.checkpointDigest,
+      evidence: "ordinary tool caller"
+    });
+    assert.equal(denied.ok, false);
+    assert.deepEqual(ipc.operatorRecovery({
+      action: "reconcile", ...scope, checkpointDigest: failed.checkpointDigest,
+      evidence: "fixture independently verified predecessor settlement"
+    }), { reconciled: true, coordinatorSession });
+    const [directory] = readdirSync(journalRoot);
+    const journalDirectory = path.join(journalRoot, directory!);
+    assert.equal(readFileSync(path.join(journalDirectory, `executor-${ticketId}.receipt`), "utf8").trim(), "failed=observation_failed");
+    const auditFile = readdirSync(journalDirectory).find((file) => file.startsWith("operator-reconciliation-"));
+    assert.ok(auditFile);
+    const audit = JSON.parse(readFileSync(path.join(journalDirectory, auditFile), "utf8"));
+    assert.equal(audit.executorReceipts[0].ticketId, ticketId);
+    assert.equal(audit.executorReceipts[0].state, "failed");
+    const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
+    assert.equal(restored.resultText, "RESULT_1");
+    const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    assert.notEqual(fresh.workerSession, original.workerSession);
+    assert.equal(prompts, 2, "no historical work is replayed");
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+    await ipc.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("offline operator recovery refuses malformed receipts without modifying the checkpoint", () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-invalid-receipt-"));
+  const journalRoot = path.join(root, "journal");
+  const coordinatorSession = "invalid-receipt";
+  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+  try {
+    const descriptor = journal.createTicket((id) => journal.save({
+      version: 1, coordinatorSession, workspaceRoot: root,
+      createdAt: new Date().toISOString(), mayHaveExecuted: true,
+      recoveryTickets: [id], tasks: [], groups: [], peers: []
+    }));
+    try { writeSync(descriptor, "settled=1\ninvalid\n"); }
+    finally { closeSync(descriptor); }
+    const snapshot = journal.readCurrent();
+    assert.ok(snapshot);
+    const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets));
+    assert.equal(report.executorReceipts?.[0]?.state, "invalid");
+    assert.equal(report.settledTickets, 0);
+    journal.close();
+    assert.throws(() => dispatchXacpxRecoveryCommand("reconcile", [
+      coordinatorSession, root, report.checkpointDigest, "fixture evidence"
+    ], journalRoot), /readable receipt evidence/u);
+    const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    try { assert.deepEqual(reopened.previous, snapshot); }
+    finally { reopened.close(); }
+  } finally {
+    journal.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

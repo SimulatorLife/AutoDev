@@ -167,3 +167,52 @@ test("a failed emergency snapshot retains uncertainty without signaling stale PI
   ]);
   assert.equal(fixture.snapshots(), 2);
 });
+
+
+test("cleanup verifies a slow-to-exit process beyond the initial freeze rounds", async () => {
+  const root = process.pid + 100;
+  const unrelated = root + 1;
+  const processes = new Map<number, ProcessRecord>([
+    [process.pid, { parent: 1, group: process.pid, state: "S", started: "broker" }],
+    [root, { parent: process.pid, group: root, state: "S", started: "root" }],
+    [unrelated, { parent: 1, group: unrelated, state: "S", started: "unrelated" }]
+  ]);
+  let time = 0;
+  let killAt: number | undefined;
+  const tree = new CommandProcessTree(root, {
+    snapshot: async () => new Map(processes),
+    signal: (pid, signal) => {
+      assert.equal(pid, root);
+      if (signal === "SIGKILL") killAt ??= time;
+    },
+    now: () => time,
+    pause: async (milliseconds) => {
+      time += milliseconds;
+      if (killAt !== undefined && time - killAt >= 500) processes.delete(root);
+    }
+  });
+  await tree.terminate();
+  assert.equal(tree.hasObservedRoot, true);
+  assert.equal(processes.has(root), false);
+  assert.equal(processes.has(unrelated), true);
+  assert.ok(time >= 500 && time < 5_000);
+});
+
+test("in-flight snapshot preserves root ownership evidence after child exit", async () => {
+  const root = process.pid + 100;
+  const pending = Promise.withResolvers<Map<number, ProcessRecord>>();
+  const tree = new CommandProcessTree(root, {
+    snapshot: () => pending.promise,
+    signal: () => assert.fail("observation must not signal"),
+    now: () => 0,
+    pause: async () => {}
+  });
+  const observing = tree.observe();
+  tree.markRootExited();
+  pending.resolve(new Map([
+    [process.pid, { parent: 1, group: process.pid, state: "S", started: "broker" }],
+    [root, { parent: process.pid, group: root, state: "Z", started: "root" }]
+  ]));
+  assert.deepEqual(await observing, []);
+  assert.equal(tree.hasObservedRoot, true);
+});

@@ -17,8 +17,22 @@ export interface ExecutorLaunch {
 }
 
 export const ACP_EXECUTOR_SETTLED = "settled=1\n";
+export const ACP_EXECUTOR_FAILURE_REASONS = [
+  "root_not_observed", "observation_failed", "termination_failed",
+  "root_exit_timeout", "startup_unverified", "receipt_write_failed"
+] as const;
+type ExecutorFailureReason = typeof ACP_EXECUTOR_FAILURE_REASONS[number];
 
 export class ExecutorStartFailure extends Error {}
+
+class ExecutorCleanupFailure extends Error {
+  readonly reason: ExecutorFailureReason;
+
+  constructor(reason: ExecutorFailureReason) {
+    super(`ACP executor cleanup could not be verified (${reason}).`);
+    this.reason = reason;
+  }
+}
 
 async function startedExecutor(
   launch: ExecutorLaunch
@@ -70,19 +84,16 @@ export async function startExecutor(
   const tree = new CommandProcessTree(child.pid);
   const exited = Promise.withResolvers<void>();
   let rootExited = child.exitCode !== null || child.signalCode !== null;
-  let observedRoot = false;
-  let observationFailed = false;
+  let failure: ExecutorFailureReason | undefined;
   let observing: Promise<void> | undefined;
   let cleanup: Promise<void> | undefined;
   const observe = () => {
     if (observing || cleanup) return;
     observing = tree
       .observe()
-      .then((nodes) => {
-        if (nodes.some((node) => node.pid === child.pid)) observedRoot = true;
-      })
+      .then(() => undefined)
       .catch(() => {
-        observationFailed = true;
+        failure ??= "observation_failed";
       })
       .finally(() => {
         observing = undefined;
@@ -98,7 +109,7 @@ export async function startExecutor(
       try {
         await tree.terminate();
       } catch {
-        observationFailed = true;
+        failure ??= "termination_failed";
         if (!rootExited) child.kill("SIGKILL");
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -108,7 +119,7 @@ export async function startExecutor(
           new Promise<void>((_resolve, reject) => {
             timer = setTimeout(() => {
               if (!rootExited) child.kill("SIGKILL");
-              reject(new Error("ACP executor did not exit during cleanup."));
+              reject(new ExecutorCleanupFailure("root_exit_timeout"));
             }, 5000);
           })
         ]);
@@ -117,10 +128,8 @@ export async function startExecutor(
         child.stdout?.destroy();
         child.stderr?.destroy();
       }
-      if (!observedRoot || observationFailed)
-        throw new Error(
-          "ACP executor descendant cleanup could not be verified."
-        );
+      if (failure) throw new ExecutorCleanupFailure(failure);
+      if (!tree.hasObservedRoot) throw new ExecutorCleanupFailure("root_not_observed");
     })();
     return cleanup;
   };
@@ -144,30 +153,40 @@ function supervise(): void {
   let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
   let settlement: Promise<void> | undefined;
   let finished = false;
-  const finish = (verified: boolean): void => {
+  const finish = (failure?: ExecutorFailureReason): void => {
     if (finished) return;
     finished = true;
-    if (verified && hasReceipt) {
+    if (hasReceipt) {
       try {
-        recordLeaseTransition(4, ACP_EXECUTOR_SETTLED);
+        recordLeaseTransition(4, failure ? `failed=${failure}\n` : ACP_EXECUTOR_SETTLED);
       } catch {
-        verified = false;
+        failure = "receipt_write_failed";
       }
     }
-    process.exitCode = verified ? 0 : 2;
-    if (process.connected) process.disconnect?.();
-    process.stdin.destroy();
+    process.exitCode = failure ? 2 : 0;
+    const disconnect = () => {
+      if (process.connected) process.disconnect?.();
+      process.stdin.destroy();
+    };
+    // A disconnected Router still gets the durable diagnostic on its
+    // original receipt inode. A live Router also receives a fixed reason.
+    if (failure && process.connected && process.send) {
+      try {
+        process.send({ type: "cleanup_failed", reason: failure }, disconnect);
+      } catch { disconnect(); }
+    } else disconnect();
   };
   const stop = (): void => {
     stopping = true;
     if (!started) {
       clearTimeout(startup);
       started = true; // permanently close the launch gate
-      finish(true);
+      finish();
     } else if (executor) {
       settlement ??= executor.close().then(
-        () => finish(true),
-        () => finish(false)
+        () => finish(),
+        (error: unknown) => finish(error instanceof ExecutorCleanupFailure
+          ? error.reason : "termination_failed")
       );
     }
   };
@@ -216,7 +235,7 @@ function supervise(): void {
             }, () => resolve());
           });
         }
-        finish(notStarted);
+        finish(notStarted ? undefined : "startup_unverified");
       }
     })();
   });

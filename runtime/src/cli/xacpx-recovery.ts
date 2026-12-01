@@ -17,13 +17,13 @@ import {
   inspectCoordinatorCheckpoint,
   openXacpxCoordinatorJournal,
   operatorRecoveryRequestSchema,
-  reconcileLegacyCoordinatorCheckpoint
+  reconcileCoordinatorCheckpoint
 } from "../xacpx/coordinator-journal.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 
 export const XACPX_RECOVERY_COMMANDS = ["inspect", "reconcile", "inspect-live", "reconcile-live"] as const;
 
-const RECONCILED = "Legacy coordinator reconciled by recorded operator attestation; no task replayed.";
+const RECONCILED = "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
 
 export function dispatchXacpxRecoveryCommand(
   command: string, args: readonly string[], root = path.join(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex"), "run", "xacpx-coordinators")
@@ -62,10 +62,10 @@ export function dispatchXacpxRecoveryCommand(
     const snapshot = journal.previous;
     if (!snapshot) throw new ConfigError("No coordinator checkpoint.");
     if (inspect) {
-      writeLine(JSON.stringify(inspectCoordinatorCheckpoint(snapshot), null, 2));
+      writeLine(JSON.stringify(inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets)), null, 2));
       return 0;
     }
-    reconcileLegacyCoordinatorCheckpoint(journal, snapshot, digest!, evidence!);
+    reconcileCoordinatorCheckpoint(journal, snapshot, digest!, evidence!);
     writeLine(RECONCILED);
     return 0;
   } finally {

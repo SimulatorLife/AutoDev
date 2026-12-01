@@ -16,6 +16,7 @@ import {
   type XacpxTaskRecord,
   xacpxTaskRecordSchema
 } from "./orchestration-contracts.ts";
+import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED } from "./executor-supervisor.ts";
 
 const snapshotSchema = z.object({
   version: z.literal(1),
@@ -61,32 +62,61 @@ export const operatorRecoveryRequestSchema = z.discriminatedUnion("action", [
 ]);
 export type XacpxOperatorRecoveryRequest = z.infer<typeof operatorRecoveryRequestSchema>;
 
-export function inspectCoordinatorCheckpoint(snapshot: XacpxCoordinatorCheckpoint) {
+interface ExecutorReceiptEvidence {
+  readonly ticketId: string;
+  readonly state: "settled" | "unrecorded" | "failed" | "invalid" | "unreadable";
+  readonly reason?: string;
+  readonly recordDigest?: string;
+}
+
+export function inspectCoordinatorCheckpoint(
+  snapshot: XacpxCoordinatorCheckpoint,
+  receipts: readonly ExecutorReceiptEvidence[] | null = null
+) {
+  if (snapshot.recoveryTickets !== undefined &&
+      (receipts === null || receipts.length !== snapshot.recoveryTickets.length ||
+        receipts.some((receipt, index) => receipt.ticketId !== snapshot.recoveryTickets?.[index]))) {
+    throw new Error("Receipt-aware inspection requires current executor evidence.");
+  }
+  // Preserve legacy digests; receipt-aware attestations bind both the exact
+  // checkpoint and the current private receipt observations.
+  const digestInput = receipts === null ? snapshot : { snapshot, receipts };
   return {
     coordinatorSession: snapshot.coordinatorSession,
     workspace: snapshot.workspaceRoot,
-    checkpointDigest: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"),
+    checkpointDigest: createHash("sha256").update(JSON.stringify(digestInput)).digest("hex"),
     legacyDirty: snapshot.mayHaveExecuted && snapshot.recoveryTickets === undefined,
     terminal: snapshot.tasks.every((task) => ["completed", "failed", "cancelled"].includes(task.status)) &&
       snapshot.peers.every((peer) => !["running", "needs_confirmation"].includes(peer.status)),
     recoveryTickets: snapshot.recoveryTickets?.length ?? null,
+    settledTickets: receipts?.filter((receipt) => receipt.state === "settled").length ?? null,
+    executorReceipts: receipts,
     tasks: snapshot.tasks.map(({ taskId, status, workerSession }) => ({ taskId, status, workerSession }))
   };
 }
 
 /** Only the current exclusive journal owner can publish an attestation. */
-export function reconcileLegacyCoordinatorCheckpoint(
+export function reconcileCoordinatorCheckpoint(
   journal: ReturnType<typeof openXacpxCoordinatorJournal>,
   snapshot: XacpxCoordinatorCheckpoint,
   digest: string,
   evidence: string
 ): void {
-  const report = inspectCoordinatorCheckpoint(snapshot);
-  if (!report.legacyDirty || !report.terminal || digest !== report.checkpointDigest || !evidence.trim())
-    throw new Error("Only the exact inspected, terminal, legacy dirty checkpoint can be reconciled by operator attestation.");
-  // Terminal task records are not cleanup proof. This records independent
-  // operator verification, never fabricates a machine settlement receipt.
-  journal.recordOperatorReconciliation(digest, evidence);
+  const current = journal.readCurrent();
+  if (!current || JSON.stringify(current) !== JSON.stringify(snapshot))
+    throw new Error("Only the exact inspected checkpoint can be reconciled.");
+  const receipts = journal.inspectTickets(snapshot.recoveryTickets);
+  const report = inspectCoordinatorCheckpoint(snapshot, receipts);
+  if (!snapshot.mayHaveExecuted || !report.terminal ||
+      digest !== report.checkpointDigest || !evidence.trim() ||
+      (receipts && (new Set(receipts.map((receipt) => receipt.ticketId)).size !== receipts.length ||
+        receipts.some((receipt) => receipt.state === "invalid" || receipt.state === "unreadable"))))
+    throw new Error("Only the exact inspected, terminal, dirty checkpoint with readable receipt evidence can be reconciled by operator attestation.");
+  // Missing or failed machine evidence is not settlement proof. A trusted
+  // operator must independently verify every prior executor and remote turn.
+  // Preserve the original receipts and record their observations in the audit;
+  // never fabricate a machine settlement receipt or replay prior work.
+  journal.recordOperatorReconciliation(digest, evidence, receipts);
   journal.save({ ...snapshot, mayHaveExecuted: false, recoveryTickets: [] });
 }
 
@@ -150,8 +180,9 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
   save(checkpoint: XacpxCoordinatorCheckpoint): void;
   createTicket(record: (id: string) => void): number;
   ticketsSettled(ids: readonly string[]): boolean;
+  inspectTickets(ids: readonly string[] | undefined): ExecutorReceiptEvidence[] | null;
   discardTickets(ids: readonly string[]): void;
-  recordOperatorReconciliation(digest: string, evidence: string): void;
+  recordOperatorReconciliation(digest: string, evidence: string, receipts: readonly ExecutorReceiptEvidence[] | null): void;
   close(): void;
 } {
   ensurePrivateDirectory(root);
@@ -167,6 +198,20 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
     const ticketFile = (id: string): string => {
       if (!z.string().uuid().safeParse(id).success) throw new Error("Invalid executor ticket.");
       return path.join(dir, `executor-${id}.receipt`);
+    };
+    const inspectTicket = (ticketId: string): ExecutorReceiptEvidence => {
+      try {
+        const raw = privateRead(ticketFile(ticketId));
+        const recordDigest = createHash("sha256").update(raw).digest("hex");
+        if (raw === ACP_EXECUTOR_SETTLED.trim()) return { ticketId, state: "settled", recordDigest };
+        if (!raw) return { ticketId, state: "unrecorded", recordDigest };
+        const reason = ACP_EXECUTOR_FAILURE_REASONS.find((candidate) => raw === `failed=${candidate}`);
+        return reason
+          ? { ticketId, state: "failed", reason, recordDigest }
+          : { ticketId, state: "invalid", recordDigest };
+      } catch {
+        return { ticketId, state: "unreadable" };
+      }
     };
     return {
       previous,
@@ -195,11 +240,11 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
       },
       ticketsSettled(ids) {
         if (closed || new Set(ids).size !== ids.length) return false;
-        try {
-          return ids.every((id) => privateRead(ticketFile(id)) === "settled=1");
-        } catch {
-          return false;
-        }
+        return ids.every((id) => inspectTicket(id).state === "settled");
+      },
+      inspectTickets(ids) {
+        if (closed) throw new Error("XACPX coordinator journal is closed.");
+        return ids?.map(inspectTicket) ?? null;
       },
       discardTickets(ids) {
         if (closed) return;
@@ -207,11 +252,12 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
           try { rmSync(ticketFile(id), { force: true }); } catch { /* retained evidence is harmless */ }
         }
       },
-      recordOperatorReconciliation(digest, evidence) {
+      recordOperatorReconciliation(digest, evidence, receipts) {
         if (closed) throw new Error("XACPX coordinator journal is closed.");
         privateWrite(path.join(dir, `operator-reconciliation-${randomUUID()}.json`), JSON.stringify({
           coordinatorSession: session, workspaceRoot: physicalPath(workspace),
-          checkpointDigest: digest, evidence, recordedAt: new Date().toISOString()
+          checkpointDigest: digest, evidence, executorReceipts: receipts,
+          recordedAt: new Date().toISOString()
         }));
       },
       close() {

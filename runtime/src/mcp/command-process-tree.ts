@@ -108,6 +108,10 @@ export class CommandProcessLedger {
   private rootStarted: string | undefined;
   private rootGroup: number | undefined;
 
+  get hasObservedRoot(): boolean {
+    return this.rootStarted !== undefined;
+  }
+
   observe(
     processes: ReadonlyMap<number, ProcessRecord>,
     rootPid: number | undefined,
@@ -228,6 +232,12 @@ export class CommandProcessTree {
     this.rootExited = true;
   }
 
+  /** Root ownership may have been established in a snapshot that completed
+   * after the direct child exited and was excluded from the signal targets. */
+  get hasObservedRoot(): boolean {
+    return this.ledger.hasObservedRoot;
+  }
+
   observe(): Promise<CommandProcessNode[]> {
     if (!this.pending) {
       // A snapshot already in flight at root exit may still contain its
@@ -295,11 +305,10 @@ export class CommandProcessTree {
     } catch (error) {
       failure = error;
     }
-    for (
-      let round = 0;
-      round < FREEZE_ROUNDS && this.host.now() < deadline;
-      round++
-    ) {
+    // Freeze rounds are bounded separately. Verification must use the full
+    // cleanup budget: a heavily loaded host can take more than eight short
+    // polls to reap an already-signalled process.
+    while (this.host.now() < deadline) {
       try {
         const live = await inspect();
         if (live.length === 0) {
@@ -309,6 +318,7 @@ export class CommandProcessTree {
         killObserved(live);
       } catch (error) {
         failure ??= error;
+        break;
       }
       await this.host.pause(FREEZE_INTERVAL_MS);
     }

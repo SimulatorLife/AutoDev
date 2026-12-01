@@ -42,7 +42,7 @@ import {
 import {
   inspectCoordinatorCheckpoint,
   openXacpxCoordinatorJournal,
-  reconcileLegacyCoordinatorCheckpoint,
+  reconcileCoordinatorCheckpoint,
   XACPX_COORDINATOR_JOURNAL_ENV,
   type XacpxCoordinatorCheckpoint,
   type XacpxOperatorRecoveryRequest
@@ -1343,10 +1343,8 @@ export async function startXacpxOrchestrationIpcServer(
       throw new Error("Coordinator is shutting down; retry inspection after ownership settles.");
     const snapshot = journal.readCurrent();
     if (!snapshot) throw new Error("No coordinator checkpoint.");
-    const report = inspectCoordinatorCheckpoint(snapshot);
+    const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets));
     if (request.action === "inspect") {
-      const tickets = snapshot.recoveryTickets;
-      const settledTickets = tickets?.filter((id) => journal.ticketsSettled([id])).length ?? null;
       const recoveryReason = persistenceFailures.has(session) ? "checkpoint_unavailable"
         : manager.hasUncertainCoordinatorCleanup(session) ? "cleanup_uncertain"
         : receiptRecovery.has(session) ? "awaiting_executor_receipts"
@@ -1354,21 +1352,22 @@ export async function startXacpxOrchestrationIpcServer(
         : snapshot.mayHaveExecuted ? "active_or_persistent_executor"
         : "none";
       return { ...report, liveOwner: true, quarantined: quarantined.has(session),
-        recoveryReason, settledTickets };
+        recoveryReason };
     }
     // Unlike offline reconciliation, the owner already holds the lease.
-    // Only a recovered legacy quarantine with no live operations is eligible;
-    // never attest away current-generation uncertainty or pending receipts.
-    if (!quarantined.has(session) || receiptRecovery.has(session) ||
+    // Only a recovered quarantine with no live operations is eligible.
+    // The trusted operator may attest prior settlement, never current work.
+    if (!quarantined.has(session) ||
         persistenceFailures.has(session) || manager.hasUncertainCoordinatorCleanup(session) ||
         listCoordinatorWorkers(session).length > 0 ||
         workerOperations.keys().some((worker) => workerToCoordinator.get(worker) === session) ||
         tasks.values().some((task) => task.coordinatorSession === session && !isTerminal(task.status)) ||
         peerController.snapshot(session).some((peer) => peer.status === "running"))
-      throw new Error("Live coordinator is not an idle, recovered legacy quarantine.");
-    reconcileLegacyCoordinatorCheckpoint(journal, snapshot, request.checkpointDigest, request.evidence);
+      throw new Error("Live coordinator is not an idle, recovered quarantine.");
+    reconcileCoordinatorCheckpoint(journal, snapshot, request.checkpointDigest, request.evidence);
     mayHaveExecuted.delete(session);
     recoveryTickets.set(session, []);
+    receiptRecovery.delete(session);
     quarantined.delete(session);
     return { reconciled: true, coordinatorSession: session };
   }
