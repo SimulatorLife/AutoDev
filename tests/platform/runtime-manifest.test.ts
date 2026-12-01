@@ -14,6 +14,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  assertRuntimeManifestClosed,
   LAUNCH_LABELS,
   OBSOLETE_DASHBOARD,
   OBSOLETE_LAUNCH,
@@ -201,6 +202,57 @@ test("the installer refuses a Runtime tree whose manifest misses an imported mod
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+The manifest names every module the installed tree holds, so a module it
+omits is absent from the installed tree and the Runtime fails to load when a
+service imports it. The closure is a property of the checkout's own sources,
+so the install refuses it before it changes the machine.
+*/
+test("the installer refuses a manifest that is not closed under its imports", () => {
+  const root = mkdtempSync(join(tmpdir(), "autodev-manifest-refusal-"));
+  try {
+    mkdirSync(join(root, "runtime/src/xacpx"), { recursive: true });
+    writeFileSync(
+      join(root, "runtime/src/xacpx/http.ts"),
+      'import { probe } from "./discovery-probe.ts";\nexport const run = probe;\n'
+    );
+    writeFileSync(
+      join(root, "runtime/src/xacpx/discovery-probe.ts"),
+      "export const probe = 1;\n"
+    );
+    assert.throws(
+      () => assertRuntimeManifestClosed(root, ["runtime/src/xacpx/http.ts"]),
+      /RUNTIME_MODULES is not closed under its imports[\s\S]*runtime\/src\/xacpx\/discovery-probe\.ts \(imported by runtime\/src\/xacpx\/http\.ts\)/u
+    );
+    assert.doesNotThrow(() =>
+      assertRuntimeManifestClosed(root, [
+        "runtime/src/xacpx/http.ts",
+        "runtime/src/xacpx/discovery-probe.ts"
+      ])
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+Every module the installed tree imports has to be in the manifest, and the
+manifest is maintained by hand. A new shared module that its importers reach
+but the manifest omits fails the install, so the closure is asserted against
+the real manifest rather than only against a fixture.
+*/
+test("the real manifest names every module the shared Runtime imports", () => {
+  const sharedModules = readdirSync(join(repositoryRoot, "runtime/src/shared"))
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => `runtime/src/shared/${name}`);
+  for (const modulePath of sharedModules) {
+    assert.ok(
+      (RUNTIME_MODULES as readonly string[]).includes(modulePath),
+      `${modulePath} is a shared Runtime module and must be in RUNTIME_MODULES`
+    );
   }
 });
 

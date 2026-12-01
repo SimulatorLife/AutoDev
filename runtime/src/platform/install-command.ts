@@ -26,7 +26,10 @@ import {
   installPythonLanguageServer,
   resolveDependencyOptions
 } from "./dependencies.ts";
-import { materializeInstallation } from "./install-materializer.ts";
+import {
+  assertRuntimeManifestClosed,
+  materializeInstallation
+} from "./install-materializer.ts";
 import {
   checkRequiredKeychainSecrets,
   ensureBridgeRouterAuth,
@@ -126,6 +129,11 @@ export async function runInstallCommand(
       resolveRuntimeSourceRoot(import.meta.dirname)
   );
   requireSupportedNodeRuntime(repositoryRoot);
+  // The manifest closure is a property of the checkout's own sources: it
+  // needs no network, no credential and no installation state to decide. So
+  // it is decided before the install provisions a secret or installs a
+  // dependency, rather than after the machine has already been changed.
+  assertRuntimeManifestClosed(repositoryRoot);
   const home = overrides.home ?? (process.env.HOME?.trim() || homedir());
   const codexHome =
     overrides.codexHome ??

@@ -158,6 +158,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/playtesting/statistics/python_script/analysis.py",
   "runtime/src/playtesting/statistics/python_script/library_versions.py",
   "runtime/src/shared/map-concurrent-ordered.ts",
+  "runtime/src/shared/bounded-wait.ts",
   "runtime/src/shared/bundled-plugins.ts",
   "runtime/src/shared/codex-login.ts",
   "runtime/src/shared/provider-model-ids.ts",
@@ -1288,6 +1289,27 @@ The prefix of every manifest entry installed into the source generation.
 const RUNTIME_SOURCE_PREFIX = "runtime/src/";
 
 /**
+The Runtime manifest must list every module the installed tree imports.
+
+The installer copies exactly the modules `RUNTIME_MODULES` lists, so a module
+the list omits is absent from the installed tree, and nothing notices until a
+service imports it at startup. The manifest is a property of the checkout
+alone, so the install refuses the gap before it provisions a secret or
+installs a dependency, and the tree builder refuses it again before it
+publishes.
+*/
+export function assertRuntimeManifestClosed(
+  repositoryRoot: string,
+  modules: readonly string[] = RUNTIME_MODULES
+): void {
+  const gaps = runtimeManifestGaps(repositoryRoot, modules);
+  if (gaps.length > 0)
+    throw new Error(
+      `RUNTIME_MODULES is not closed under its imports, so the installed Runtime would fail to load; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
+    );
+}
+
+/**
 The installed Runtime source tree: every `runtime/src` manifest module at
 its path under `$CODEX_HOME/src`, the mirror package manifest, and the
 protected dependency closure the tree resolves Runtime's own dependencies
@@ -1298,11 +1320,7 @@ export function runtimeSourceTree(
   codexHome: string,
   nodeModules: string = runtimeDependencyClosure(repositoryRoot, codexHome)
 ): RuntimeSourceTree {
-  const gaps = runtimeManifestGaps(repositoryRoot, RUNTIME_MODULES);
-  if (gaps.length > 0)
-    throw new Error(
-      `RUNTIME_MODULES is not closed under its imports, so the installed Runtime would fail to load; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
-    );
+  assertRuntimeManifestClosed(repositoryRoot);
   const files = new Map<string, string | Buffer>();
   for (const filePath of RUNTIME_MODULES)
     if (filePath.startsWith(RUNTIME_SOURCE_PREFIX))

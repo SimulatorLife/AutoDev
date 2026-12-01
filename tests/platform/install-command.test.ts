@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,7 +16,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
-import { installedGlobalMcpTargets } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import {
+  installedGlobalMcpTargets,
+  RUNTIME_MODULES
+} from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const installerScriptPath = path.join(repositoryRoot, "scripts", "install.sh");
@@ -354,4 +358,58 @@ test("scripts/install.sh continues cleanly when repository-root .env is absent",
     assert.equal(loaded.env.AUTODEV_REPO_ROOT, repoRoot);
     assert.equal(loaded.env.CODEX_HOME, null);
   });
+});
+
+/**
+The manifest closure is a property of the checkout's own sources: it is
+decided by reading them, so it needs no network, no credential and no
+installation state. The install therefore decides it before it provisions the
+Router's control secret or installs a dependency, so a manifest gap costs a
+refusal rather than a half-changed machine.
+*/
+test("the install refuses a manifest gap before it touches installation state", async () => {
+  const root = mkdtempSync(
+    path.join(tmpdir(), "autodev-install-manifest-gap-")
+  );
+  const checkout = path.join(root, "repo");
+  const home = path.join(root, "home");
+  const codexHome = path.join(home, ".codex");
+  try {
+    // A checkout whose manifest omits a module one of its modules imports.
+    // The sources are the repository's own, so only the manifest differs.
+    mkdirSync(path.join(checkout, "runtime/src"), { recursive: true });
+    writeFileSync(
+      path.join(checkout, "package.json"),
+      JSON.stringify({ engines: { node: ">=26.13.1 <27" } })
+    );
+    for (const modulePath of RUNTIME_MODULES) {
+      if (!modulePath.endsWith(".ts")) continue;
+      const target = path.join(checkout, modulePath);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, "");
+    }
+    writeFileSync(
+      path.join(checkout, "runtime/src/shared/output.ts"),
+      'import "./omitted-module.ts";\n'
+    );
+    writeFileSync(
+      path.join(checkout, "runtime/src/shared/omitted-module.ts"),
+      "export const omitted = 1;\n"
+    );
+    const install = () =>
+      runInstallCommand(["--materialize-only"], {
+        repositoryRoot: checkout,
+        home,
+        codexHome
+      });
+    await assert.rejects(
+      install,
+      /RUNTIME_MODULES is not closed under its imports/u
+    );
+    // Nothing was installed: the refusal came before the state was touched.
+    assert.equal(existsSync(codexHome), false);
+    assert.equal(existsSync(home), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
