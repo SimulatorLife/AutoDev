@@ -16,6 +16,14 @@ const catalogue = {
   filesystem: { command: "bash", args: ["-lc", "exec launcher filesystem"] }
 };
 const http = { port: 3312, apiKeyFile: "/var/run/autodev/supergateway.key" };
+const workspaceTools = ["list_workspaces", "get_workspace", "set_workspace", "change_workspace"];
+const workspaceMember = {
+  url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.workspace",
+  type: "streamableHttp",
+  oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
+  toolPrefix: "workspace__",
+  tools: workspaceTools
+};
 
 test("Supergateway config is generated from the canonical catalogue with loopback stateful Streamable HTTP", () => {
   const result = JSON.parse(
@@ -65,7 +73,8 @@ test("Supergateway config is generated from the canonical catalogue with loopbac
             oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
             toolPrefix: "filesystem__",
             tools: ["read_text_file"]
-          }
+          },
+          workspace: workspaceMember
         }
       }
     }
@@ -604,7 +613,8 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
       oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
       toolPrefix: "context7__",
       tools: ["query-docs"]
-    }
+    },
+    workspace: workspaceMember
   });
 
   const poolManifest = JSON.parse(
@@ -628,6 +638,12 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
         url: "https://mcp.context7.com/mcp",
         bearer_token_env_var: "CONTEXT7_API_KEY",
         tools: ["query-docs"]
+      },
+      "orchestrator.workspace": {
+        kind: "workspace-control",
+        server: "workspace",
+        role: "orchestrator",
+        tools: workspaceTools
       }
     }
   });
