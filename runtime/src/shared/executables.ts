@@ -2,9 +2,8 @@
 Executable lookup shared by the MCP launcher and platform lifecycle code.
 This entry point exposes filesystem path checks and provider binary discovery.
 
-The Codex CLI follows one rule here, because a machine usually holds more
-than one copy of it: an explicit `CODEX_BIN` wins, and otherwise the
-newest CLI installed is the one every surface runs.
+Agent CLIs follow the Runtime's pinned dependency closure unless an
+operator explicitly overrides the binary.
 */
 
 import { execFileSync } from "node:child_process";
@@ -20,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
-import { findExecutable, isExecutable } from "./executable-path.ts";
+import { findExecutable, isExecutable, resolveCommandOnPath } from "./executable-path.ts";
 
 export {
   findExecutable,
@@ -30,6 +29,11 @@ export {
 
 const NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 const OPENCLI_PACKAGE = "@jackwener/opencli";
+
+/** Node-based vendor entry points use the same Node as the Runtime. */
+export function runtimeNodePath(environment: NodeJS.ProcessEnv): string {
+  return [...new Set([path.dirname(process.execPath), ...(environment.PATH ?? "").split(path.delimiter).filter(Boolean)])].join(path.delimiter);
+}
 
 /**
 Find a CLI installed globally by pnpm even under launchd's minimal PATH.
@@ -71,7 +75,8 @@ function defaultCodexVersionRunner(
   return execFileSync(file, [...arguments_], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
-    timeout: 5000
+    timeout: 5000,
+    env: { ...process.env, PATH: runtimeNodePath(process.env) }
   });
 }
 
@@ -128,141 +133,47 @@ export function codexCliVersion(
 }
 
 /**
-Order two Codex versions, newest first.
-
-A version that could not be read is the oldest one: a CLI that does not say
-which release it is cannot claim to be newer than one that does.
-*/
-function compareCodexVersions(
-  left: string | null,
-  right: string | null
-): number {
-  if (left === null) return right === null ? 0 : 1;
-  if (right === null) return -1;
-  const leftParts = left.split(".").map(Number);
-  const rightParts = right.split(".").map(Number);
-  for (let index = 0; index < 3; index += 1) {
-    const difference = (rightParts[index] ?? 0) - (leftParts[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-
-/**
-The Codex CLI installs this machine has.
-
-Three places hold one: the standalone install under the local bin
-directory, the first `codex` on PATH, and pnpm's global bin directory,
-which is the one a launchd service's minimal PATH still names.
-*/
-function codexCandidates(environment: NodeJS.ProcessEnv, home: string): string[] {
-  return [
-    ...new Set(
-      [
-        path.join(home, ".local", "bin", "codex"),
-        findExecutable("codex", environment.PATH ?? ""),
-        findPnpmGlobalBinary("codex", home, environment)
-      ].filter(
-        (candidate): candidate is string =>
-          candidate !== null && isExecutable(candidate)
-      )
-    )
-  ];
-}
-
-/**
-The Codex CLI to use: the operator's explicit setting, else the newest CLI
-this machine has.
-
-The newest CLI wins because the first one on PATH is often the wrong one:
-a stale install under the system bin directory predates the subcommands the
-role bridge and the command rules depend on, and a CLI that rejects them
-breaks both at once. An explicit `CODEX_BIN` is the operator's decision
-and always wins.
-
-The answer is null when this machine has no Codex CLI at all. A
-`CODEX_BIN` that names something unusable is a misconfiguration rather
-than an absence, and is reported as one instead of being quietly ignored.
-*/
-export function findCodexBinary(
-  environment: NodeJS.ProcessEnv = process.env,
-  home = environment.HOME?.trim() || homedir()
+ * An agent CLI is resolved from this Runtime generation's production
+ * dependency closure, never from a checkout, login-shell PATH or global
+ * installation. Only an explicit operator override may select another copy.
+ *
+ * Use the installed package's executable entry point, not a package-manager
+ * shim that could select a different Node via the caller's PATH.
+ */
+function managedAgentBinary(
+  packageName: string,
+  binName: string,
+  configured: string | undefined,
+  environment: NodeJS.ProcessEnv
 ): string | null {
-  const configured = environment.CODEX_BIN?.trim();
-  if (configured) {
-    const resolved = configured.includes(path.sep)
-      ? configured
-      : findExecutable(configured, environment.PATH ?? "");
-    if (resolved && isExecutable(resolved)) return resolved;
-    throw new Error(`Codex CLI is not executable: ${configured}`);
+  if (configured?.trim()) {
+    const resolved = resolveCommandOnPath(configured.trim(), environment);
+    if (resolved) return path.resolve(resolved);
+    throw new Error(`${binName} CLI is not executable: ${configured}`);
   }
-  const candidates = codexCandidates(environment, home);
-  if (candidates.length === 0) return null;
-  const ranked = candidates
-    .map((candidate) => ({ candidate, version: codexCliVersion(candidate) }))
-    .sort((left, right) => compareCodexVersions(left.version, right.version));
-  return ranked[0]?.candidate ?? null;
+  const entry = findRuntimePackageBin(packageName, binName);
+  return entry ? resolveCommandOnPath(entry, environment) : null;
 }
 
-/**
-The same lookup, reported as a failure: where the Codex CLI is, or why it
-is not usable.
-*/
+export function findCodexBinary(
+  environment: NodeJS.ProcessEnv = process.env
+): string | null {
+  return managedAgentBinary("@openai/codex", "codex", environment.CODEX_BIN, environment);
+}
+
 export function resolveCodexBinary(
-  environment: NodeJS.ProcessEnv = process.env,
-  home = environment.HOME?.trim() || homedir()
+  environment: NodeJS.ProcessEnv = process.env
 ): string {
-  const binary = findCodexBinary(environment, home);
+  const binary = findCodexBinary(environment);
   if (binary) return binary;
-  throw new Error(
-    "Codex CLI not found; set CODEX_BIN to the current codex executable."
-  );
+  throw new Error("Codex CLI not found in the Runtime dependency closure; reinstall AutoDev.");
 }
 
-/**
-The Copilot CLI: `COPILOT_BIN` as given, else the first executable on PATH,
-else the pnpm global bin directory.
-
-A launchd bridge may lack PNPM_HOME in PATH, so the pnpm-managed global
-executable is checked explicitly after the requested PATH.
-*/
-export function resolveCopilotBinary(
-  environment: NodeJS.ProcessEnv = process.env,
-  home = environment.HOME?.trim() || homedir()
-): string {
-  const configured = environment.COPILOT_BIN?.trim();
-  if (configured) {
-    // `COPILOT_BIN` named a command, not only a path, so a bare name is
-    // still resolved against PATH before it is called missing.
-    const resolved = configured.includes(path.sep)
-      ? configured
-      : findExecutable(configured, environment.PATH ?? "");
-    if (resolved && isExecutable(resolved)) return resolved;
-    throw new Error(`Copilot CLI is not executable: ${configured}`);
-  }
-  const fromPath = findExecutable("copilot", environment.PATH ?? "");
-  if (fromPath) return fromPath;
-
-  const fromPnpm = findPnpmGlobalBinary("copilot", home, environment);
-  if (fromPnpm) return fromPnpm;
-  const local = path.join(home, ".local", "bin", "copilot");
-  if (isExecutable(local)) return local;
-  throw new Error(
-    "Copilot CLI not found; set COPILOT_BIN to the current copilot executable."
-  );
-}
-
-/**
-The same lookup without the failure: where the Copilot CLI is, or null when
-it is not installed. The callers that only need to know whether it exists
-ask this, so "is the Copilot CLI installed" has one answer everywhere.
-*/
 export function findCopilotBinary(
-  environment: NodeJS.ProcessEnv = process.env,
-  home = environment.HOME?.trim() || homedir()
+  environment: NodeJS.ProcessEnv = process.env
 ): string | null {
   try {
-    return resolveCopilotBinary(environment, home);
+    return managedAgentBinary("@github/copilot", "copilot", environment.COPILOT_BIN, environment);
   } catch {
     return null;
   }
@@ -460,31 +371,15 @@ export interface CodexAppMcpServer {
   readonly cwd: string;
 }
 
-/**
-The Claude Code CLI: `CLAUDE_BIN` as given, else the install under
-`~/.local/bin`.
-
-The bridge that spawns it and the Runtime's reading of its version must
-name the same file, so both resolve it here. A version read from a
-different installation than the one serving turns would be a number the
-operator cannot act on.
-*/
-export function resolveClaudeBinary(
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const configured = environment.CLAUDE_BIN?.trim();
-  if (configured) return configured;
-  return path.join(environment.HOME ?? homedir(), ".local", "bin", "claude");
-}
-
-/**
-The same lookup without the failure: where the CLI is, or null when it is not there.
-*/
+/** The CLI version probe and ACP adapter share this package resolution. */
 export function findClaudeBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {
-  const resolved = resolveClaudeBinary(environment);
-  return isExecutable(resolved) ? resolved : null;
+  try {
+    return managedAgentBinary("@anthropic-ai/claude-code", "claude", environment.CLAUDE_BIN, environment);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -510,39 +405,20 @@ export function findAgyBinary(
   return isExecutable(resolved) ? resolved : null;
 }
 
-/**
-The MiniMax CLI (`mmx`): the first executable on PATH, else the install
-under `~/.local/bin`. The CLI version check uses this to inspect the same
-executable a login shell would find, including the local-bin fallback.
-
-Every branch reads the environment it was handed, and the lookup answers
-about *that* environment: a caller that asks about a machine with no CLI
-installed must not be handed a path on this one. The last branch is the
-one that could break that rule -- the Node that runs this process keeps its
-own bin directory, and `mmx` installed beside it is found there -- so it is
-consulted only for this machine's home, and never for another one.
-*/
+/** MiniMax Code is a Runtime dependency, not a global installation. */
 export function findMcodeBinary(
-  environment: NodeJS.ProcessEnv = process.env,
-  home = environment.HOME?.trim() || homedir()
+  environment: NodeJS.ProcessEnv = process.env
 ): string | null {
-  const configured = environment.MCODE_BIN?.trim() || environment.MINIMAX_BIN?.trim();
-  if (configured) {
-    const resolved = configured.includes(path.sep)
-      ? configured
-      : findExecutable(configured, environment.PATH ?? "");
-    if (resolved && isExecutable(resolved)) return resolved;
+  try {
+    return managedAgentBinary(
+      "@minimax-ai/code",
+      "mcode",
+      environment.MCODE_BIN?.trim() || environment.MINIMAX_BIN,
+      environment
+    );
+  } catch {
+    return null;
   }
-  const fromPath = findExecutable("mcode", environment.PATH ?? "");
-  if (fromPath) return fromPath;
-  const fromPnpm = findPnpmGlobalBinary("mcode", home, environment);
-  if (fromPnpm) return fromPnpm;
-  if (home === homedir()) {
-    const nodeDirCandidate = path.join(path.dirname(process.execPath), "mcode");
-    if (isExecutable(nodeDirCandidate)) return nodeDirCandidate;
-  }
-  const local = path.join(home, ".local", "bin", "mcode");
-  return isExecutable(local) ? local : null;
 }
 
 /**

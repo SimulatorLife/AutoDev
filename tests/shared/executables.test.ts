@@ -17,13 +17,8 @@ import { pathToFileURL } from "node:url";
 
 import {
   codexCliVersion,
-  findCodexBinary,
-  findCopilotBinary,
-  findMcodeBinary,
   findPnpmGlobalBinary,
-  resolveCodexBinary,
-  resolveCommandOnPath,
-  resolveCopilotBinary
+  resolveCommandOnPath
 } from "@simulatorlife/autodev-runtime/shared/executables";
 
 /**
@@ -199,173 +194,63 @@ test("OPENCLI_BIN still wins over the package", async (t) => {
   );
 });
 
-test("an explicit Copilot CLI is used when it is executable", (t) => {
-  const fixture = homeFixture();
+const managedClis = [
+  { name: "codex", packageName: "@openai/codex", override: "CODEX_BIN", lookup: "findCodexBinary" },
+  { name: "claude", packageName: "@anthropic-ai/claude-code", override: "CLAUDE_BIN", lookup: "findClaudeBinary" },
+  { name: "copilot", packageName: "@github/copilot", override: "COPILOT_BIN", lookup: "findCopilotBinary" },
+  { name: "mcode", packageName: "@minimax-ai/code", override: "MCODE_BIN", lookup: "findMcodeBinary" }
+] as const;
+
+test("agent CLIs resolve only their Runtime package, with explicit overrides", async (t) => {
+  const fixture = runtimeFixture();
   t.after(fixture.cleanup);
-  const binary = installExecutable(join(fixture.home, "bin", "copilot"));
-  assert.equal(
-    resolveCopilotBinary({ COPILOT_BIN: binary, PATH: "" }, fixture.home),
-    binary
-  );
+  const runtime = await fixture.load();
+  const external = join(fixture.root, "external-bin");
+  const pnpmHome = join(fixture.root, "global");
+  const home = join(fixture.root, "home");
+  const environment = { PATH: external, HOME: home, PNPM_HOME: pnpmHome };
+
+  for (const cli of managedClis) {
+    const lookup = runtime[cli.lookup];
+    const global = installExecutable(join(external, cli.name));
+    installExecutable(join(pnpmHome, "bin", cli.name));
+    installExecutable(join(home, ".local", "bin", cli.name));
+    assert.equal(lookup(environment), null, `${cli.name} must not fall back to global executables`);
+
+    const directory = join(fixture.root, "runtime", "node_modules", cli.packageName);
+    const entry = installExecutable(join(directory, "bin", cli.name));
+    writeFileSync(join(directory, "package.json"), JSON.stringify({
+      name: cli.packageName,
+      bin: { [cli.name]: `bin/${cli.name}` }
+    }));
+    assert.equal(lookup(environment), realpathSync(entry));
+    assert.equal(lookup({ PATH: "", HOME: home }), realpathSync(entry));
+    assert.equal(lookup({ ...environment, [cli.override]: global }), global);
+    assert.equal(lookup({ ...environment, [cli.override]: cli.name }), global);
+
+    rmSync(entry);
+    assert.equal(lookup(environment), null, "missing package entry is not installed");
+  }
 });
 
-test("an explicit Copilot CLI that is not executable is reported, not used", (t) => {
-  const fixture = homeFixture();
+test("an invalid explicit agent CLI never falls back to another installation", async (t) => {
+  const fixture = runtimeFixture();
   t.after(fixture.cleanup);
-  const missing = join(fixture.home, "bin", "copilot");
-  assert.throws(
-    () =>
-      resolveCopilotBinary({ COPILOT_BIN: missing, PATH: "" }, fixture.home),
-    /Copilot CLI is not executable/
-  );
-  assert.equal(
-    findCopilotBinary({ COPILOT_BIN: missing, PATH: "" }, fixture.home),
-    null
-  );
+  const runtime = await fixture.load();
+  const missing = join(fixture.root, "missing");
+  assert.throws(() => runtime.findCodexBinary({ CODEX_BIN: missing }), /codex CLI is not executable/);
+  assert.throws(() => runtime.resolveCodexBinary({ PATH: "" }), /Codex CLI not found/);
+  assert.equal(runtime.findClaudeBinary({ CLAUDE_BIN: missing }), null);
+  assert.equal(runtime.findCopilotBinary({ COPILOT_BIN: missing }), null);
+  assert.equal(runtime.findMcodeBinary({ MCODE_BIN: missing }), null);
 });
 
-test("an explicit Copilot CLI named as a command is resolved on PATH", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const directory = join(fixture.home, "bin");
-  const binary = installExecutable(join(directory, "copilot"));
-  assert.equal(
-    resolveCopilotBinary(
-      { COPILOT_BIN: "copilot", PATH: directory },
-      fixture.home
-    ),
-    binary
-  );
-});
-
-test("the first Copilot CLI on PATH is used", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const directory = join(fixture.home, "bin");
-  const binary = installExecutable(join(directory, "copilot"));
-  assert.equal(resolveCopilotBinary({ PATH: directory }, fixture.home), binary);
-});
-
-test("a pnpm-global Copilot CLI is found without a login-shell PATH", (t) => {
+test("pnpm global lookup is available for separately managed development tools", (t) => {
   const fixture = homeFixture();
   t.after(fixture.cleanup);
   const pnpmHome = join(fixture.home, "pnpm-home");
-  const binary = installExecutable(join(pnpmHome, "bin", "copilot"));
-  const legacy = installExecutable(
-    join(fixture.home, ".nvm", "versions", "node", "v25.0.0", "bin", "copilot")
-  );
-  assert.equal(
-    resolveCopilotBinary({ PATH: "", PNPM_HOME: pnpmHome }, fixture.home),
-    binary
-  );
-  assert.notEqual(binary, legacy);
-});
-
-test("a Copilot CLI in ~/.local/bin is found when nothing else is installed", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const binary = installExecutable(
-    join(fixture.home, ".local", "bin", "copilot")
-  );
-  assert.equal(resolveCopilotBinary({ PATH: "" }, fixture.home), binary);
-});
-
-test("a missing Copilot CLI is reported as absent rather than guessed", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  assert.equal(findCopilotBinary({ PATH: "" }, fixture.home), null);
-  assert.throws(
-    () => resolveCopilotBinary({ PATH: "" }, fixture.home),
-    /Copilot CLI not found/
-  );
-});
-
-test("an explicit Codex CLI named as a command is resolved on PATH", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const directory = join(fixture.home, "bin");
-  const binary = installExecutable(join(directory, "codex"));
-  assert.equal(
-    resolveCodexBinary({ CODEX_BIN: "codex", PATH: directory }, fixture.home),
-    binary
-  );
-  assert.equal(
-    findCodexBinary({ CODEX_BIN: "codex", PATH: directory }, fixture.home),
-    binary
-  );
-});
-
-test("a pnpm-global Codex CLI is found without a login-shell PATH", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const pnpmHome = join(fixture.home, "pnpm-home");
-  const binary = installExecutable(join(pnpmHome, "bin", "codex"));
-  assert.equal(
-    resolveCodexBinary({ PATH: "", PNPM_HOME: pnpmHome }, fixture.home),
-    binary
-  );
-  assert.equal(
-    findCodexBinary({ PATH: "", PNPM_HOME: pnpmHome }, fixture.home),
-    binary
-  );
-  assert.equal(
-    findPnpmGlobalBinary("codex", fixture.home, { PNPM_HOME: pnpmHome }),
-    binary
-  );
-});
-
-test("a missing Codex CLI is reported as absent rather than guessed", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  assert.equal(findCodexBinary({ PATH: "" }, fixture.home), null);
-  assert.throws(
-    () => resolveCodexBinary({ PATH: "" }, fixture.home),
-    /Codex CLI not found/
-  );
-});
-
-test("the newest Codex CLI wins over a stale one on PATH", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const current = installCodex(
-    join(fixture.home, ".local", "bin", "codex"),
-    "0.154.0"
-  );
-  const staleDirectory = join(fixture.home, "usr-local-bin");
-  installCodex(join(staleDirectory, "codex"), "0.42.0");
-  assert.equal(
-    resolveCodexBinary({ PATH: staleDirectory }, fixture.home),
-    current,
-    "a stale CLI on the default PATH must not shadow the current one"
-  );
-});
-
-test("an explicit Codex CLI wins over the newest one installed", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  installCodex(join(fixture.home, ".local", "bin", "codex"), "0.154.0");
-  const chosen = installCodex(join(fixture.home, "chosen", "codex"), "0.42.0");
-  assert.equal(
-    resolveCodexBinary({ CODEX_BIN: chosen, PATH: "" }, fixture.home),
-    chosen,
-    "an explicitly configured CLI is the operator's decision and wins"
-  );
-});
-
-test("a Codex CLI that reports no version does not outrank one that does", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const versioned = installCodex(
-    join(fixture.home, ".local", "bin", "codex"),
-    "0.154.0"
-  );
-  const silentDirectory = join(fixture.home, "silent-bin");
-  installCodex(join(silentDirectory, "codex"), null);
-  assert.equal(
-    resolveCodexBinary({ PATH: silentDirectory }, fixture.home),
-    versioned,
-    "a CLI that does not say which release it is cannot claim to be newer"
-  );
+  const binary = installExecutable(join(pnpmHome, "bin", "pnpm"));
+  assert.equal(findPnpmGlobalBinary("pnpm", fixture.home, { PNPM_HOME: pnpmHome }), binary);
 });
 
 test("the Codex CLI version is read from the binary itself", (t) => {
@@ -374,44 +259,4 @@ test("the Codex CLI version is read from the binary itself", (t) => {
   const binary = installCodex(join(fixture.home, "codex"), "0.154.0");
   assert.equal(codexCliVersion(binary), "0.154.0");
   assert.equal(codexCliVersion(join(fixture.home, "missing")), null);
-});
-
-test("a CODEX_BIN that names nothing usable is reported as a misconfiguration", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const missing = join(fixture.home, "bin", "codex");
-  assert.throws(
-    () => findCodexBinary({ CODEX_BIN: missing, PATH: "" }, fixture.home),
-    /Codex CLI is not executable/
-  );
-});
-
-test("the MiniMax CLI is looked for in the environment it was handed", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  // A machine with no mcode CLI installed: an empty PATH and a home with
-  // nothing in it. The lookup must answer about that machine, so it must not
-  // fall back on the Node this process happens to run under.
-  assert.equal(
-    findMcodeBinary({ PATH: "", HOME: fixture.home }, fixture.home),
-    null
-  );
-});
-
-test("a MiniMax CLI is found in the home it was asked about", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const binary = installExecutable(
-    join(fixture.home, ".local", "bin", "mcode")
-  );
-  assert.equal(
-    findMcodeBinary({ PATH: "", HOME: fixture.home }, fixture.home),
-    binary
-  );
-  const pnpmHome = join(fixture.home, "pnpm-home");
-  const versionManaged = installExecutable(join(pnpmHome, "bin", "mcode"));
-  assert.equal(
-    findMcodeBinary({ PATH: "", PNPM_HOME: pnpmHome }, fixture.home),
-    versionManaged
-  );
 });

@@ -1,6 +1,7 @@
 /** Detached ACP relay: retains process-tree ownership after Router death. */
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import path from "node:path";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { CommandProcessTree } from "../mcp/command-process-tree.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
@@ -22,6 +23,11 @@ class ExecutorStartFailure extends Error {}
 async function startedExecutor(
   launch: ExecutorLaunch
 ): Promise<ChildProcess> {
+  if (!path.isAbsolute(launch.program)) {
+    throw new ExecutorStartFailure(
+      `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
+    );
+  }
   const child: ChildProcess = spawn(
     launch.program,
     [...launch.programArgs, ...launch.args],

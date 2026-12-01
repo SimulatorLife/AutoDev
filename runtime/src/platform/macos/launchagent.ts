@@ -28,7 +28,7 @@ export interface LaunchAgentValues {
   */
   readonly nodeBin: string;
   /**
-  The Codex CLI services run on; see findCodexBinary.
+  Explicit operator override only; the Runtime resolves its own managed CLI.
   */
   readonly codexBin: string;
   /**
@@ -80,7 +80,7 @@ export function resolveLaunchAgentValues(
       home: paths.home,
       environment
     }),
-    codexBin: findCodexBinary(environment, paths.home) ?? "",
+    codexBin: environment.CODEX_BIN?.trim() ? (findCodexBinary(environment) ?? "") : "",
     consolePort: String(resolveConsolePort(environment.AUTODEV_CONSOLE_PORT))
   };
 }
@@ -170,7 +170,7 @@ function parseLaunchAgentValues(argv: string[]): LaunchAgentValues {
     !home ||
     !repositoryRoot ||
     !nodeBin ||
-    !codexBin ||
+    codexBin === undefined ||
     !consolePort
   )
     throw new Error(USAGE);

@@ -500,8 +500,8 @@ test("a vendor ACP executor is spawned from where it is installed, with only the
     assert.equal(spec.command, "agy");
     assert.equal(spec.program, executor);
     assert.deepEqual(spec.programArgs, []);
-    // The executor's own directory leads PATH, then the Runtime's search path.
-    assert.equal(spec.env.PATH, [bin, "/usr/bin", "/bin"].join(path.delimiter));
+    // Runtime Node precedes the executor directory and the remaining search path.
+    assert.equal(spec.env.PATH, [...new Set([path.dirname(process.execPath), bin, "/usr/bin", "/bin"])].join(path.delimiter));
     assert.equal(spec.env.HOME, homedir());
     assert.equal(spec.env.USER, "operator");
     assert.equal(spec.env.LANG, "en_US.UTF-8");
@@ -1489,7 +1489,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
   // Documentation servers are reached through the gateway, which alone holds
   // their credentials.
   assert.equal(documentationResearcher.env.CONTEXT7_API_KEY, undefined);
-  assert.equal(findMcodeBinary({ PATH: "", HOME: "/nonexistent-home" }), null);
+  assert.equal(findMcodeBinary({ PATH: "", HOME: "/nonexistent-home", MCODE_BIN: "/nonexistent-home/mcode" }), null);
 });
 
 test("XACPX role permissions, anti-escalation, workspace confinement, and orchestration IPC enforce canonical contracts", async () => {

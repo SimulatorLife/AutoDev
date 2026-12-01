@@ -8,7 +8,7 @@ catalog:
   "@types/node": ^26.6.11
 
 allowBuilds:
-  "@anthropic-ai/claude-code": false
+  "@anthropic-ai/claude-code": true
   "@jackwener/opencli": true
   "@minimax-ai/code": true
   better-sqlite3: true

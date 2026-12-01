@@ -1738,7 +1738,12 @@ concurrency limits/slots, active requests, and disk persistence are shared.
 export async function initializeWorkerSharedState(): Promise<SharedRouterStateClient | null> {
   const socketPath = process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET?.trim();
   const generationId = process.env.AUTODEV_ROUTER_WORKER_GENERATION?.trim();
-  if (!socketPath || !generationId) return null;
+  if (!generationId) return null;
+  if (!socketPath) {
+    throw new Error(
+      "Managed Router worker requires AUTODEV_ROUTER_SHARED_STATE_SOCKET; refusing to bypass global admission."
+    );
+  }
 
   let isInitialApplied = false;
   const client = new SharedRouterStateClient({

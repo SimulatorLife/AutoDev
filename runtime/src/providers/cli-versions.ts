@@ -26,7 +26,8 @@ import {
   findCodexBinary,
   findCopilotBinary,
   findMcodeBinary,
-  findOpencliCommand
+  findOpencliCommand,
+  runtimeNodePath
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { execa } from "execa";
 
@@ -281,10 +282,8 @@ export async function captureCliVersion(
       timeout: timeoutMs,
       forceKillAfterDelay: 250,
       reject: false,
-      ...(environment !== undefined && {
-        env: environment,
-        extendEnv: false
-      })
+      env: { ...(environment ?? process.env), PATH: runtimeNodePath(environment ?? process.env) },
+      extendEnv: false
     });
     // Execa applies maxBuffer to stdout and stderr separately. Preserve the
     // existing combined bound when a CLI splits its output across both.

@@ -5,6 +5,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   statSync
 } from "node:fs";
 import { homedir } from "node:os";
@@ -21,7 +22,8 @@ import {
   queryIngressStatus,
   ROUTER_INGRESS_CONTRACT_VERSION,
   routerSharedStateSocketPath,
-  SHARED_ROUTER_STATE_CONTRACT_VERSION
+  SHARED_ROUTER_STATE_CONTRACT_VERSION,
+  SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
@@ -542,6 +544,15 @@ export async function assessRouterIngress(
     return "newer-contract";
   if (version !== ROUTER_INGRESS_CONTRACT_VERSION ||
       sharedVersion !== SHARED_ROUTER_STATE_CONTRACT_VERSION) return "older-contract";
+  const advertisedCapabilities = Array.isArray(status.sharedStateCapabilities)
+    ? new Set(status.sharedStateCapabilities)
+    : null;
+  if (
+    !advertisedCapabilities ||
+    SHARED_ROUTER_STATE_RPC_ACTIONS.some((action) => !advertisedCapabilities.has(action))
+  ) {
+    return "older-contract";
+  }
   if (status.xacpxSocketPath !== expectedSocket ||
       status.sharedStateSocketPath !== expectedSharedStateSocket) return "socket-mismatch";
   const probes = await Promise.all([

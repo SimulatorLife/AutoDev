@@ -687,6 +687,15 @@ export class RoutingPolicy {
     subject: string,
     sessionId: string
   ): Promise<() => Promise<void>> {
+    if (
+      !this.isProviderEnabled(candidate.provider) ||
+      !this.isModelEnabled(candidate.provider, candidate.model)
+    ) {
+      throw new AllocationAttemptRejected(
+        candidate,
+        new Error(`Candidate '${candidate.provider}/${candidate.model}' is disabled.`)
+      );
+    }
     const blocker = this.allocationBlocker(candidate);
     if (blocker) throw new AllocationAttemptRejected(candidate, new Error(blocker));
     const reservation: ManagedTurnReservation = {

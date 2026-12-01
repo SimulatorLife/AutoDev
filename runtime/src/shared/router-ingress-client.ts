@@ -5,11 +5,36 @@ import type { XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 8;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 9;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 1;
+// Version 2 advertises and enforces the full required RPC capability list.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 2;
+
+/**
+Single authoritative catalogue of shared-state RPC actions supported by the
+ingress owner and required by workers. Both worker negotiation and installer
+qualification check this set so adding an RPC cannot drift behind the ingress.
+*/
+export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
+  "hello",
+  "set_concurrency_limit",
+  "record_concurrency_denial",
+  "reset_concurrency_telemetry",
+  "reserve_managed_turn",
+  "release_managed_turn",
+  "try_acquire_subagent_slot",
+  "set_generation_subagent_slots",
+  "release_subagent_slot",
+  "patch_routing_policy",
+  "update_cooldowns",
+  "update_active_provider_requests",
+  "report_persisted_sections"
+] as const;
+
+export type SharedRouterStateAction =
+  (typeof SHARED_ROUTER_STATE_RPC_ACTIONS)[number];
 
 export function routerSharedStateSocketPath(controlSocket: string): string {
   return path.join(path.dirname(controlSocket), "shared-state.sock");
@@ -21,6 +46,7 @@ export interface IngressStatusResponse {
   readonly xacpxSocketPath?: string | null;
   readonly sharedStateSocketPath?: string | null;
   readonly sharedStateContractVersion?: number | null;
+  readonly sharedStateCapabilities?: readonly string[] | null;
   readonly ready: boolean;
   readonly activeGenerationId: string | null;
   readonly activeReleaseName: string | null;

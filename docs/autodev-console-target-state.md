@@ -281,11 +281,13 @@ in first-party install, build, test, provider bootstrap, or validation paths.
 
 Launchd and hook subprocesses must resolve the installer's explicit
 `AUTODEV_NODE_BIN` or the pnpm-managed `PNPM_HOME/bin/node` even under a
-minimal PATH. Global CLIs may be found under `PNPM_HOME/bin`. The Codex CLI
-is resolved by one lookup owned by the Runtime
-(`runtime/src/shared/executables.ts`): an explicit `CODEX_BIN` wins, and
-otherwise the newest CLI installed wins over a stale one on the default
-`PATH`, so no surface runs a different CLI than another. Missing pnpm
+minimal PATH. Codex, Claude Code, Copilot and MiniMax Code are pinned direct
+Runtime production dependencies. The shared executable resolver uses their
+package-owned entry points in the Runtime dependency closure, not global
+installations. Explicit `CODEX_BIN`, `CLAUDE_BIN`, `COPILOT_BIN` and
+`MCODE_BIN` overrides are supported and invalid overrides fail closed.
+Antigravity remains a native executable (`AGY_CLI_PATH` or the vendor's
+`~/.local/bin/agy`); it has no verified npm distribution. Missing pnpm
 tooling is a visible prerequisite failure, never an implicit switch to a
 different package or runtime manager. Installation must not create or rewrite
 the operator's `.zprofile` to select Node. JavaScript target repositories

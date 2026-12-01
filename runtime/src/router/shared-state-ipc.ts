@@ -19,9 +19,17 @@ import {
   RouterPersistence
 } from "@simulatorlife/autodev-runtime/router/persistence";
 
-import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
+import {
+  SHARED_ROUTER_STATE_CONTRACT_VERSION,
+  SHARED_ROUTER_STATE_RPC_ACTIONS,
+  type SharedRouterStateAction
+} from "../shared/router-ingress-client.ts";
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
+
+const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(
+  SHARED_ROUTER_STATE_RPC_ACTIONS
+);
 
 export interface CooldownSyncSnapshot {
   cooldowns: Record<string, CooldownEntry>;
@@ -181,6 +189,7 @@ export class SharedRouterStateServer {
   >();
   private subagentSlotSeq = 0;
   private readonly managedTurns = new ManagedTurnReservations();
+  private readonly quotaPoll = new QuotaPoll();
 
   constructor(options: { socketPath: string; stateFile?: () => string }) {
     this.socketPath = options.socketPath;
@@ -275,6 +284,9 @@ export class SharedRouterStateServer {
       return;
     }
 
+    if (section === "quotaPoll") {
+      this.quotaPoll.restore(value);
+    }
     this.persistedSections[section] = value;
   }
 
@@ -370,10 +382,31 @@ export class SharedRouterStateServer {
               required < 1 || required > SHARED_ROUTER_STATE_CONTRACT_VERSION)) {
           throw new Error(`Incompatible Router shared-state contract: worker requires ${String(required)}, ingress provides ${SHARED_ROUTER_STATE_CONTRACT_VERSION}. Restart the ingress with a compatible Runtime.`);
         }
+        const requiredCapabilities = payload.requiredCapabilities;
+        if (requiredCapabilities !== undefined) {
+          if (
+            !Array.isArray(requiredCapabilities) ||
+            !requiredCapabilities.every((item): item is string => typeof item === "string")
+          ) {
+            throw new Error("Invalid requiredCapabilities in shared-state hello.");
+          }
+          const unsupported = requiredCapabilities.filter(
+            (capability) => !SUPPORTED_RPC_ACTION_SET.has(capability)
+          );
+          if (unsupported.length > 0) {
+            throw new Error(
+              `Incompatible Router shared-state capabilities: ingress lacks ${unsupported.join(", ")}. Restart the ingress with a compatible Runtime.`
+            );
+          }
+        }
         const generationId =
           typeof payload.generationId === "string" ? payload.generationId : null;
         this.clients.set(socket, { generationId });
-        return { ...this.snapshot(), sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION };
+        return {
+          ...this.snapshot(),
+          sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+          sharedStateCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
+        };
       }
 
       case "set_concurrency_limit": {
@@ -453,11 +486,19 @@ export class SharedRouterStateServer {
         )) throw new Error("Invalid managed turn reservation.");
         const candidate = { provider: provider as string, model: model as string };
         const now = Date.now();
-        const quota = new QuotaPoll();
-        quota.restore(this.persistedSections.quotaPoll);
+        const disabledProviders = Array.isArray(this.persistedSections.disabledProviders)
+          ? this.persistedSections.disabledProviders
+          : [];
+        const disabledModels = Array.isArray(this.persistedSections.disabledModels)
+          ? this.persistedSections.disabledModels
+          : [];
+        const providerKey = candidate.provider.toLowerCase().trim();
+        const modelKey = `${providerKey}/${candidate.model}`;
         const cooldown = this.cooldowns.cooldowns[candidate.provider];
         const modelCooldown = this.cooldowns.modelCooldowns[`${candidate.provider}\0${candidate.model}`];
-        if (quota.exclusion(candidate, now) ||
+        if (disabledProviders.includes(providerKey) ||
+            disabledModels.includes(modelKey) ||
+            this.quotaPoll.exclusion(candidate, now) ||
             (cooldown && cooldown.until > now) ||
             (modelCooldown && modelCooldown.until > now)) {
           return { reason: "candidate_unavailable" };

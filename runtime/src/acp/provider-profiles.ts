@@ -20,9 +20,12 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import {
   findAgyBinary,
+  findClaudeBinary,
+  findCodexBinary,
   findCopilotBinary,
   findMcodeBinary,
-  findRuntimePackageBin
+  findRuntimePackageBin,
+  runtimeNodePath
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import {
@@ -169,9 +172,8 @@ interface AcpExecutor {
 How to start each provider's ACP executor, or null when it is not
 installed. A Runtime-shipped adapter is read from the Runtime's own
 dependency tree and run with the Runtime's Node, so neither a shell PATH
-nor a package-manager shim chooses what runs. A vendor CLI is looked up the
-way a login shell would find it, because launchd starts the Runtime with a
-minimal PATH.
+nor a package-manager shim chooses what runs. Package-managed vendor CLIs
+resolve through the same protected dependency closure.
 */
 function findAcpExecutor(
   provider: AcpProviderId,
@@ -188,15 +190,16 @@ function findAcpExecutor(
   };
   const vendorCli = (program: string | null): AcpExecutor | null =>
     program ? { program, programArgs: [] } : null;
-  const home = environment.HOME?.trim() || homedir();
   // The adapters pin the versions XACPX's adapter catalog names; the
   // Runtime package manifest owns them.
   const lookups: Record<AcpProviderId, () => AcpExecutor | null> = {
-    claude: () => runtimeAdapter("@agentclientprotocol/claude-agent-acp"),
-    codex: () => runtimeAdapter("@agentclientprotocol/codex-acp"),
+    claude: () => findClaudeBinary(environment)
+      ? runtimeAdapter("@agentclientprotocol/claude-agent-acp") : null,
+    codex: () => findCodexBinary(environment)
+      ? runtimeAdapter("@agentclientprotocol/codex-acp") : null,
     antigravity: () => vendorCli(findAgyBinary(environment)),
-    copilot: () => vendorCli(findCopilotBinary(environment, home)),
-    mcode: () => vendorCli(findMcodeBinary(environment, home))
+    copilot: () => vendorCli(findCopilotBinary(environment)),
+    mcode: () => vendorCli(findMcodeBinary(environment))
   };
   return lookups[provider]();
 }
@@ -217,16 +220,17 @@ function executorHostEnvironment(
     const value = environment[name];
     if (value) host[name] = value;
   }
-  const searchPath = (environment.PATH ?? "")
+  const searchPath = runtimeNodePath(environment)
     .split(path.delimiter)
     .filter(Boolean);
   const programDirectory = path.isAbsolute(program)
     ? path.dirname(program)
     : null;
-  host.PATH = [
+  host.PATH = [...new Set([
+    ...searchPath.slice(0, 1),
     ...(programDirectory ? [programDirectory] : []),
-    ...searchPath.filter((directory) => directory !== programDirectory)
-  ].join(path.delimiter);
+    ...searchPath.slice(1)
+  ])].join(path.delimiter);
   return host;
 }
 
@@ -336,6 +340,7 @@ export function buildAcpProviderLaunchSpec(
 
   switch (options.provider) {
     case "claude": {
+      const binary = findClaudeBinary(options.env ?? process.env);
       const cliArguments = [
         "--tools",
         "",
@@ -357,6 +362,7 @@ export function buildAcpProviderLaunchSpec(
         args: cliArguments,
         env: {
           ...baseEnvironment,
+          ...(binary && { CLAUDE_CODE_EXECUTABLE: binary }),
           CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1"
         },
         isolation: {
@@ -477,6 +483,7 @@ export function buildAcpProviderLaunchSpec(
       };
     }
     case "codex": {
+      const binary = findCodexBinary(options.env ?? process.env);
       return {
         ...sharedFields,
         provider: "codex",
@@ -485,6 +492,7 @@ export function buildAcpProviderLaunchSpec(
         // override. AUTODEV_MODEL alone is diagnostic, not a model selector.
         env: {
           ...baseEnvironment,
+          ...(binary && { CODEX_PATH: binary }),
           CODEX_CONFIG: JSON.stringify({
             model: options.model,
             ...(options.reasoningEffort && { model_reasoning_effort: options.reasoningEffort })

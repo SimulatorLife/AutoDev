@@ -22,7 +22,7 @@ import {
   linkCodexLogin,
   operatorCodexHome
 } from "@simulatorlife/autodev-runtime/shared/codex-login";
-import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
 
 const CATALOG_FILE = "decision-model-catalog.json";
 const KILL_GRACE_MS = 2000;
@@ -266,7 +266,7 @@ function runCodexProcess(
     }
     const child = spawn(binary, arguments_, {
       cwd: request.workspacePath,
-      env: environment,
+      env: { ...environment, PATH: runtimeNodePath(environment) },
       stdio: ["pipe", "pipe", "ignore"]
     });
     const chunks: Buffer[] = [];

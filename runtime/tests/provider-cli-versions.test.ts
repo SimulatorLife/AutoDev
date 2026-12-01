@@ -71,7 +71,10 @@ test("a CLI that is not installed has no command to run", () => {
   // An empty PATH and a home with no install: the CLI is not on this machine.
   const environment = {
     PATH: "",
-    HOME: "/nonexistent-home"
+    HOME: "/nonexistent-home",
+    CLAUDE_BIN: "/nonexistent-home/claude",
+    MCODE_BIN: "/nonexistent-home/mcode",
+    COPILOT_BIN: "/nonexistent-home/copilot"
   } as NodeJS.ProcessEnv;
   assert.equal(providerCliCommand("claude", environment), null);
   assert.equal(providerCliCommand("antigravity-gemini", environment), null);

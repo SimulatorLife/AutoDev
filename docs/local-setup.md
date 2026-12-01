@@ -1159,24 +1159,18 @@ node_modules/.bin/rulesync generate --config rulesync.jsonc --check
 
 Copilot execution now uses its native ACP CLI rather than a separate Responses proxy. Do not provision or reload the removed Copilot bridge as a prerequisite; confirm the current executable, provider authentication and ACP session readiness.
 
-The Codex CLI is found by one lookup in `runtime/src/shared/executables.ts`,
-and every surface that runs it uses that lookup: an explicit `CODEX_BIN` wins,
-and otherwise the newest CLI installed wins over a stale one on the default
-`PATH`. The candidates are `~/.local/bin/codex`, the first `codex` on `PATH`,
-and the pnpm-global `PNPM_HOME/bin/codex`. A machine usually holds more than
-one copy -- a stale one in the system bin directory is common -- and the stale
-one rejects the flags the role integration and command rules depend on, so the
-newest one is the one that runs. A `CODEX_BIN` that names something unusable
-is reported as the misconfiguration it is, and a machine with no Codex CLI at
-all reports that none is installed rather than guessing at one.
-
-The Copilot CLI itself is found the way the Codex CLI is found, by one lookup
-in `runtime/src/shared/executables.ts`: `COPILOT_BIN` when it is set, then the
-first `copilot` on `PATH`, then `PNPM_HOME/bin/copilot`, then
-`~/.local/bin/copilot`. The installer and execution integration should reuse that lookup. The explicit pnpm-global fallback works
-under launchd even when its minimal `PATH` omits pnpm's bin directory. The Copilot CLI's launcher is a
-`#!/usr/bin/env node` script, so the execution integration must supply the pinned Node on the
-CLI's `PATH` and the CLI runs natively rather than through Rosetta.
+Codex (`@openai/codex`), Claude Code (`@anthropic-ai/claude-code`),
+Copilot (`@github/copilot`) and MiniMax Code (`@minimax-ai/code`) are exact-version
+production dependencies in `runtime/package.json` and `pnpm-lock.yaml`.
+The installer deploys them with the Runtime dependency closure. Their package-owned
+executables are resolved by `runtime/src/shared/executables.ts`, which is shared
+by provider launchers and version probes. The Runtime Node is supplied on `PATH`
+for JavaScript entry points. Global installations do not take precedence or act
+as fallback. Explicit `CODEX_BIN`, `CLAUDE_BIN`, `COPILOT_BIN` and `MCODE_BIN`
+overrides remain available; an invalid override is not silently ignored.
+The workspace build allowlist permits Claude Code's native executable installation
+and MiniMax Code's native SQLite installation. Antigravity is a separate native
+vendor prerequisite; use `AGY_CLI_PATH` or the vendor's `~/.local/bin/agy`.
 
 The installer provisions `CODEX_ROUTER_OPENCLI_API_KEY` the same way for the
 opencli bridge (`com.codex.opencli-proxy`, `127.0.0.1:4004`), which the Router

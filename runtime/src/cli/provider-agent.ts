@@ -20,7 +20,7 @@ import {
 } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   declaredRoleNames,
   hasRoleContract,
@@ -352,7 +352,7 @@ export function parseProviderAgentArgs(
     checkOnly: isCheckOnly,
     repositoryRoot: environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot,
     codexHome,
-    codexBinary: resolveCodexBinary(environment, sourceHome),
+    codexBinary: resolveCodexBinary(environment),
     roleFile
   };
 }
@@ -697,6 +697,7 @@ function providerCodexEnvironment(
           executionEnvironment
         )
       };
+  providerEnvironment.PATH = runtimeNodePath(providerEnvironment);
   // Control credentials and unrelated provider/tunnel
   // keys are never sent to the model process: roles run on Codex's own
   // account. Playtest MCP reads its dedicated runner token directly from the

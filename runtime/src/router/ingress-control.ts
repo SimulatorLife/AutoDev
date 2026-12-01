@@ -19,7 +19,8 @@ import { hasXacpxCoordinatorJournal, operatorRecoveryRequestSchema, xacpxCheckpo
 import {
   ROUTER_INGRESS_CONTRACT_VERSION,
   routerSharedStateSocketPath,
-  SHARED_ROUTER_STATE_CONTRACT_VERSION
+  SHARED_ROUTER_STATE_CONTRACT_VERSION,
+  SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
 import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
 import { privateRead } from "../shared/private-service-files.ts";
@@ -591,6 +592,7 @@ export class RouterIngressSupervisor {
     xacpxSocketPath: string | null;
     sharedStateSocketPath: string | null;
     sharedStateContractVersion: number | null;
+    sharedStateCapabilities: readonly string[] | null;
   } {
     const status = this.ingress.getStatus();
     return {
@@ -601,6 +603,9 @@ export class RouterIngressSupervisor {
       sharedStateSocketPath: this.sharedStateServer?.socketPath ?? null,
       sharedStateContractVersion: this.sharedStateServer
         ? SHARED_ROUTER_STATE_CONTRACT_VERSION
+        : null,
+      sharedStateCapabilities: this.sharedStateServer
+        ? [...SHARED_ROUTER_STATE_RPC_ACTIONS]
         : null,
       activeReleaseName: status.activeGenerationId
         ? this.releases.get(status.activeGenerationId)?.name ?? null
