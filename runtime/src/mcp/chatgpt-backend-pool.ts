@@ -2500,7 +2500,11 @@ function admitted(
           }
         }
         if (!claims) {
-          return refuse("This conversation is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.");
+          // Retain pending observation for exceptional operator intervention,
+          // not as a prerequisite to ordinary in-policy assignment.
+          if (message.method === "tools/call")
+            admission.recordPendingExternal?.(conversationKey, spec.role);
+          return refuse(`External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`);
         }
       } else {
         claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
