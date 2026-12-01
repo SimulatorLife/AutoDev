@@ -2,9 +2,19 @@
 Gateway-owned workspace lifecycle. No workspace backend, shell execution, or
 caller-supplied identity is needed to discover or select an eligible project.
 */
+import path from "node:path";
+
+import { isRecord } from "@simulatorlife/autodev-core";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+
+import {
+  MCP_SERVER_CODEGRAPHCONTEXT,
+  MCP_SERVER_FILESYSTEM,
+  MCP_SERVER_LSP,
+  MCP_SERVER_XACPX
+} from "../shared/tool-names.ts";
 
 export const WORKSPACE_CONTROL_SERVER = "workspace";
 export const WORKSPACE_CONTROL_TOOLS = [
@@ -82,4 +92,39 @@ export function createWorkspaceControlServer(options: {
     }));
   }
   return server;
+}
+
+/** Only declared workspace-bearing inputs may nominate a first scope.
+Never scan arbitrary tool arguments or message text for host paths. */
+const FILESYSTEM_PATH_TOOLS = new Set([
+  "read_file", "read_text_file", "read_media_file", "write_file", "append_file",
+  "edit_file", "create_directory", "list_directory", "list_directory_with_sizes",
+  "directory_tree", "search_files", "get_file_info"
+]);
+const LSP_FILE_TOOLS = new Set([
+  "lsp_document_symbols", "lsp_goto_definition", "lsp_hover", "lsp_diagnostics",
+  "lsp_file_exports", "lsp_file_imports", "lsp_find_references"
+]);
+
+export function nominatedWorkspacePaths(server: string, tool: string, arguments_: unknown): string[] {
+  if (!isRecord(arguments_)) return [];
+  let values: unknown[];
+  if (server === MCP_SERVER_FILESYSTEM && FILESYSTEM_PATH_TOOLS.has(tool)) {
+    values = [arguments_.path];
+  } else if (server === MCP_SERVER_FILESYSTEM && tool === "read_multiple_files") {
+    values = Array.isArray(arguments_.paths) ? arguments_.paths : [];
+  } else if (server === MCP_SERVER_LSP && LSP_FILE_TOOLS.has(tool)) {
+    values = [arguments_.file_path];
+  } else if (server === MCP_SERVER_CODEGRAPHCONTEXT &&
+      ["get_repository_stats", "find_code", "analyze_code_relationships"].includes(tool)) {
+    values = [arguments_.repo_path];
+  } else if (server === MCP_SERVER_XACPX && tool === "delegate_request") {
+    values = [arguments_.workingDirectory];
+  } else {
+    return [];
+  }
+  if (values.length === 0 || values.length > 64 ||
+      !values.every((value): value is string =>
+        typeof value === "string" && value.length <= 4096 && path.isAbsolute(value))) return [];
+  return values;
 }
