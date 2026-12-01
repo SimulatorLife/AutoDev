@@ -20,6 +20,7 @@ import {
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import { APPROVE_COMMAND_CATALOGUE_FLAG } from "./command-catalogue-approval.ts";
 import {
+  installAntigravity,
   installCocoIndex,
   installCodeGraphContext,
   installPythonLanguageServer,
@@ -182,6 +183,7 @@ export async function runInstallCommand(
         installCocoIndex(dependencyOptions) !== 0 ||
         installCodeGraphContext(dependencyOptions) !== 0 ||
         installPythonLanguageServer(dependencyOptions) !== 0 ||
+        installAntigravity(dependencyOptions, undefined, { ...process.env, HOME: home }) !== 0 ||
         installOpencliBrowser({ repositoryRoot, codexHome }) !== 0
       )
         return 1;

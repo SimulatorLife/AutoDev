@@ -198,19 +198,29 @@ function supervise(): void {
     return;
   }
   const controller = new AbortController();
+  const cleanupSignals = (): void => {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+  };
   const closeChannel = (): void => {
+    cleanupSignals();
     if (process.connected && typeof process.disconnect === "function") {
       process.disconnect();
     }
   };
   let started = false;
+  let recordedNoStart = false;
   const disconnect = (): void => {
     controller.abort();
     if (!started) {
       clearTimeout(startup);
+      cleanupSignals();
       // The start gate is closed permanently. Persist proof even when
       // the broker died between PID registration and sending start.
-      recordNoStart();
+      if (!recordedNoStart) {
+        recordedNoStart = true;
+        recordNoStart();
+      }
     }
   };
   const stop = (): void => {

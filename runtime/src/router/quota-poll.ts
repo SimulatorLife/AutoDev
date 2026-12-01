@@ -98,7 +98,7 @@ function observationScope(observation: RoutingQuotaObservation): string {
 }
 
 // No-reset evidence must be requalified; Claude is read every five minutes.
-export const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
+const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
 
 function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
   const retryAt = Date.parse(entry.state?.retryAfter ?? "");

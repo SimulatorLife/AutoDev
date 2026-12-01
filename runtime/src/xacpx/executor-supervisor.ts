@@ -18,7 +18,7 @@ export interface ExecutorLaunch {
 
 export const ACP_EXECUTOR_SETTLED = "settled=1\n";
 
-class ExecutorStartFailure extends Error {}
+export class ExecutorStartFailure extends Error {}
 
 async function startedExecutor(
   launch: ExecutorLaunch
@@ -143,7 +143,10 @@ function supervise(): void {
   let stopping = false;
   let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
   let settlement: Promise<void> | undefined;
+  let finished = false;
   const finish = (verified: boolean): void => {
+    if (finished) return;
+    finished = true;
     if (verified && hasReceipt) {
       try {
         recordLeaseTransition(4, ACP_EXECUTOR_SETTLED);

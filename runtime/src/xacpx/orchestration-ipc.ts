@@ -901,7 +901,11 @@ export async function startXacpxOrchestrationIpcServer(
           persistCoordinator(coordinatorSession);
         } catch (error) {
           tasks.delete(taskId);
-          latestTaskByWorker.delete(workerSession);
+          if (reusableWorker) {
+            latestTaskByWorker.set(workerSession, reusableWorker);
+          } else {
+            latestTaskByWorker.delete(workerSession);
+          }
           executions.delete(taskId);
           finishOperation();
           completion.resolve();
@@ -1179,9 +1183,7 @@ export async function startXacpxOrchestrationIpcServer(
         const selector = isRecord(parameters.selector)
           ? parameters.selector
           : null;
-        const owned = manager
-          .listPinnedSessions()
-          .filter((session) => session.parentSessionId === coordinatorSession);
+        const owned = listCoordinatorWorkers(coordinatorSession);
         const target = targetHandle
           ? owned.find((session) => session.sessionId === targetHandle)
           : selector

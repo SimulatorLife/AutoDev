@@ -68,6 +68,7 @@ import {
   type AgentLaunchStage,
   recordAgentLaunchStage
 } from "@simulatorlife/autodev-runtime/router/telemetry";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -81,6 +82,7 @@ import {
   LIMIT_SOURCE_REPORTED,
   type ProviderLimit
 } from "@simulatorlife/autodev-runtime/shared/provider-limits";
+import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { composeRoleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-prompts";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import {
@@ -90,7 +92,11 @@ import {
   normalizeToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { startExecutor, ACP_EXECUTOR_SETTLED } from "./executor-supervisor.ts";
+import {
+  ACP_EXECUTOR_SETTLED,
+  ExecutorStartFailure,
+  startExecutor
+} from "./executor-supervisor.ts";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import {
   buildOpencliRoleTaskSpec,
@@ -307,11 +313,32 @@ function acpAuthenticationFailure(text: string): boolean {
   return /^Authentication required\.?$/iu.test(text.trim());
 }
 
+/**
+Extract the most specific diagnostic message from an ACP error.
+`@agentclientprotocol/sdk` wraps uncaught handler errors as JSON-RPC
+`-32603 Internal error` with the underlying text in `data.details` (or
+parsed JSON error payload in `data`).
+*/
+function acpErrorDetail(error: unknown): string {
+  if (error instanceof RequestError) {
+    if (isRecord(error.data)) {
+      if (typeof error.data.details === "string" && error.data.details.trim())
+        return error.data.details;
+      if (error.data.type === "error") return JSON.stringify(error.data);
+      if (typeof error.data.message === "string" && error.data.message.trim())
+        return error.data.message;
+    } else if (typeof error.data === "string" && error.data.trim()) {
+      return error.data;
+    }
+  }
+  return errorMessage(error);
+}
+
 function classifyAcpError(provider: string, error: unknown): AcpTurnFailure | null {
   if (error instanceof AcpTurnFailure) return error;
   if (error instanceof RequestError && error.code === RequestError.authRequired().code)
     return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-  return classifyAcpDiagnostic(provider, error instanceof Error ? error.message : String(error));
+  return classifyAcpDiagnostic(provider, acpErrorDetail(error));
 }
 
 function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
@@ -444,7 +471,7 @@ export function validateDelegatedWorkspace(
   }
   if (authorizedWorkspaceRoot?.trim()) {
     const resolvedRoot = realpathSync(authorizedWorkspaceRoot.trim());
-    if (!isPathWithin(resolvedCwd, resolvedRoot)) {
+    if (!isPathWithin(resolvedRoot, resolvedCwd)) {
       throw new Error(
         `Workspace confinement violation: '${trimmed}' is outside authorized workspace '${resolvedRoot}'.`
       );
@@ -610,9 +637,11 @@ async function defaultAcpTransportFactory(
   if (!acknowledgement.started) {
     if (child.connected) child.disconnect();
     const code = await exited.promise;
-    const error = new Error(acknowledgement.message ?? "ACP executor startup failed.");
-    if (acknowledgement.notStarted && code === 0) throw error;
-    throw new AcpSessionCleanupFailure(error);
+    const message = acknowledgement.message ?? "ACP executor startup failed.";
+    if (acknowledgement.notStarted && code === 0) {
+      throw new ExecutorStartFailure(message);
+    }
+    throw new AcpSessionCleanupFailure(new Error(message));
   }
   let closing: Promise<void> | undefined;
   return {
@@ -690,43 +719,152 @@ function connectStreamTarget(
 }
 
 /**
-Confirm Codex's negotiated session settings before any task is sent. The
-launch override prevents inheritance of a stale global model; the ACP
-selector catches an adapter that substitutes another model.
+Confirm the ACP adapter's negotiated session model and reasoning effort before
+any task is sent. The launch override prevents inheritance of a stale global
+model; the ACP selector catches an adapter that substitutes another model.
 */
-async function confirmCodexSessionAllocation(
+async function confirmAcpSessionAllocation(
   connection: ClientConnection,
   activeSession: ActiveSession,
   launch: AcpProviderLaunchSpec
 ): Promise<void> {
-  if (launch.provider !== "codex") return;
   let options = activeSession.newSessionResponse.configOptions;
   // Older transports may omit config options; the documented launch
   // override remains the model input in that case.
   if (!options) return;
-  const confirm = async (id: string, desired: string): Promise<void> => {
-    const option = options?.find((candidate) => candidate.id === id);
+  const findModelOption = (
+    list: readonly SessionConfigOption[] | null | undefined
+  ) =>
+    list?.find(
+      (candidate) => candidate.id === "model" || candidate.category === "model"
+    );
+  const findEffortOption = (
+    list: readonly SessionConfigOption[] | null | undefined
+  ) =>
+    list?.find(
+      (candidate) =>
+        candidate.id === "reasoning_effort" ||
+        candidate.id === "effort" ||
+        candidate.category === "thought_level"
+    );
+  const optionHasValue = (
+    candidate: SessionConfigOption | undefined,
+    value: string
+  ): boolean =>
+    candidate?.type === "select" &&
+    candidate.options.some((entry) =>
+      "value" in entry
+        ? entry.value === value
+        : entry.options.some((nested) => nested.value === value)
+    );
+  const requireModelOption = launch.provider === "codex";
+  const initialModelOption = findModelOption(options);
+  const initialEffortOption = findEffortOption(options);
+
+  let desiredModel = launch.model;
+  let desiredEffort = launch.reasoningEffort;
+  if (
+    initialModelOption?.type === "select" &&
+    !optionHasValue(initialModelOption, desiredModel)
+  ) {
+    // Some ACP adapters (e.g. Antigravity) separate compound Router model ids
+    // like `gemini-4-hydrogen-medium` into a base `model` option plus a
+    // `thought_level` option.
+    const lastDash = desiredModel.lastIndexOf("-");
+    if (lastDash > 0 && lastDash < desiredModel.length - 1) {
+      const baseModel = desiredModel.slice(0, lastDash);
+      const effortSuffix = desiredModel.slice(lastDash + 1);
+      if (
+        optionHasValue(initialModelOption, baseModel) &&
+        optionHasValue(initialEffortOption, effortSuffix) &&
+        (!desiredEffort || desiredEffort === effortSuffix)
+      ) {
+        desiredModel = baseModel;
+        desiredEffort = effortSuffix;
+      }
+    }
+    // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
+    // full versioned model ids in its `model` select option.
+    if (
+      launch.provider === "claude" &&
+      !optionHasValue(initialModelOption, desiredModel)
+    ) {
+      const familyMatch = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(
+        desiredModel
+      );
+      const alias = familyMatch?.[1];
+      if (alias && optionHasValue(initialModelOption, alias)) {
+        desiredModel = alias;
+      }
+    }
+  }
+
+  const shouldCheckModel =
+    requireModelOption ||
+    (initialModelOption?.type === "select" &&
+      !(launch.provider === "copilot" && launch.model === COPILOT_DEFAULT_MODEL));
+  const shouldCheckEffort = Boolean(
+    desiredEffort &&
+      (requireModelOption || initialEffortOption?.type === "select")
+  );
+  if (!shouldCheckModel && !shouldCheckEffort) return;
+
+  const confirm = async (
+    label: string,
+    findOption: (
+      list: readonly SessionConfigOption[] | null | undefined
+    ) => SessionConfigOption | undefined,
+    desired: string
+  ): Promise<void> => {
+    const option = findOption(options);
     const matches = (candidate: SessionConfigOption | undefined): boolean =>
       candidate?.type === "select" && candidate.currentValue === desired;
     if (matches(option)) return;
-    const available = option?.type === "select" && option.options.some((value) =>
-      "value" in value ? value.value === desired : value.options.some((entry) => entry.value === desired)
+    if (!option || !optionHasValue(option, desired)) {
+      throw new AcpTurnFailure(
+        `${launch.provider} ACP cannot select allocated ${label} '${desired}'.`,
+        null,
+        "",
+        "invalid_model"
+      );
+    }
+    const response = await connection.agent.request(
+      AGENT_METHODS.session_set_config_option,
+      {
+        sessionId: activeSession.sessionId,
+        configId: option.id,
+        value: desired
+      }
     );
-    if (!available)
-      throw new AcpTurnFailure(`Codex ACP cannot select allocated ${id} '${desired}'.`, null, "", "invalid_model");
-    const response = await connection.agent.request(AGENT_METHODS.session_set_config_option, {
-      sessionId: activeSession.sessionId, configId: id, value: desired
-    });
     options = response.configOptions;
-    if (!matches(options.find((candidate) => candidate.id === id)))
-      throw new AcpTurnFailure(`Codex ACP did not confirm allocated ${id} '${desired}'.`, null, "", "invalid_model");
+    if (!matches(findOption(options))) {
+      throw new AcpTurnFailure(
+        `${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`,
+        null,
+        "",
+        "invalid_model"
+      );
+    }
   };
-  await confirm("model", launch.model);
-  if (launch.reasoningEffort) await confirm("reasoning_effort", launch.reasoningEffort);
+
+  if (shouldCheckModel) {
+    await confirm("model", findModelOption, desiredModel);
+  }
+  if (shouldCheckEffort && desiredEffort) {
+    await confirm("reasoning_effort", findEffortOption, desiredEffort);
+  }
   // Changing effort must not silently change the model.
-  const model = options.find((candidate) => candidate.id === "model");
-  if (model?.type !== "select" || model.currentValue !== launch.model)
-    throw new AcpTurnFailure("Codex ACP changed the allocated model during configuration.", null, "", "invalid_model");
+  if (shouldCheckModel) {
+    const model = findModelOption(options);
+    if (model?.type !== "select" || model.currentValue !== desiredModel) {
+      throw new AcpTurnFailure(
+        `${launch.provider} ACP changed the allocated model during configuration.`,
+        null,
+        "",
+        "invalid_model"
+      );
+    }
+  }
 }
 
 /** Read-only ACP auth capability. An explicit unauthenticated verdict is
@@ -761,7 +899,15 @@ async function connectLiveAcpSession(
   acpTransportFactory: AcpTransportFactory,
   receipt?: number
 ): Promise<LiveAcpSessionHandle> {
-  const transport = await acpTransportFactory(launch, receipt);
+  let transport: AcpTransportConnection;
+  try {
+    transport = await acpTransportFactory(launch, receipt);
+  } catch (error) {
+    if (error instanceof ExecutorStartFailure) {
+      throw new AcpStartupRejected(error.message, null, "", "unavailable");
+    }
+    throw error;
+  }
   let connection: ClientConnection | undefined;
   try {
     const client = new ClientApp({
@@ -783,7 +929,7 @@ async function connectLiveAcpSession(
         mcpServers: [...launch.acpMcpServers]
       })
       .start();
-    await confirmCodexSessionAllocation(connection, activeSession, launch);
+    await confirmAcpSessionAllocation(connection, activeSession, launch);
     return {
       transport,
       connection,
@@ -806,7 +952,7 @@ async function connectLiveAcpSession(
     }
     // The task has not been submitted. Only definitive provider/config
     // rejection is retryable, and only after the transport close succeeded.
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = acpErrorDetail(error);
     const diagnostic = classifyAcpError(launch.provider, error);
     if (diagnostic && (diagnostic.failureClass || diagnostic.limit)) {
       throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
@@ -1496,12 +1642,23 @@ export class XacpxSessionManager {
         if (plan.session.parentSessionId)
           this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
       }
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = acpErrorDetail(error);
       const cancelled = signal?.aborted === true || isOpencliCancelled;
-      const diagnostic = classifyAcpError(plan.session.provider, error);
-      const limit = diagnostic ? diagnostic.limit : classifyCliLimit(detail);
-      const failureClass = diagnostic ? diagnostic.failureClass : "upstream_error";
-      if (!cancelled && (failureClass || limit) &&
+      const isCleanupFailure = error instanceof AcpSessionCleanupFailure;
+      const diagnostic = isCleanupFailure
+        ? null
+        : classifyAcpError(plan.session.provider, error);
+      const limit = isCleanupFailure
+        ? null
+        : diagnostic
+          ? diagnostic.limit
+          : classifyCliLimit(detail);
+      const failureClass = isCleanupFailure
+        ? null
+        : diagnostic
+          ? diagnostic.failureClass
+          : "upstream_error";
+      if (!cancelled && !isCleanupFailure && (failureClass || limit) &&
           failureClass !== "unsupported_request" && failureClass !== "request_error") {
         COOLDOWNS.cooldownProvider(plan.session.provider, {
           failureClass: failureClass === "invalid_model" || failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS || failureClass === "authentication"
@@ -1535,7 +1692,7 @@ export class XacpxSessionManager {
       });
       // Retire a provider-failed ACP executor at the transport owner, not
       // only at delegate.request: peer and direct ACP turns share this path.
-      if (!cancelled && plan.kind === "acp" && (failureClass || limit)) {
+      if (!cancelled && !isCleanupFailure && plan.kind === "acp" && (failureClass || limit)) {
         try {
           // Internal failure cleanup must not wait for its own turn to settle.
           await this.closeSessionOnce(plan.session.sessionId);
@@ -1546,6 +1703,13 @@ export class XacpxSessionManager {
       if (provisional && !cancelled && !executorStarted &&
           error instanceof AcpStartupRejected && !this.pins.has(request.sessionId)) {
         throw new AllocationAttemptRejected(plan.session, error);
+      }
+      if (
+        error instanceof RequestError &&
+        error.code === -32603 &&
+        detail !== error.message
+      ) {
+        throw new Error(detail, { cause: error });
       }
       throw error;
     }

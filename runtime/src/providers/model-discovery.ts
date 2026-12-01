@@ -1,8 +1,7 @@
 /**
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
-import { homedir } from "node:os";
-import path from "node:path";
+import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 
 import {
   type AntigravityProvider,
@@ -265,13 +264,6 @@ export function parseAntigravityModelList(
   return models;
 }
 
-function agyExecutable(environment: NodeJS.ProcessEnv): string {
-  return (
-    environment.AGY_CLI_PATH?.trim() ||
-    path.join(environment.HOME?.trim() || homedir(), ".local", "bin", "agy")
-  );
-}
-
 /**
 One model-discovery adapter per Antigravity provider, all answered by one
 `agy models` listing.
@@ -330,7 +322,7 @@ async function listAgyModels(
   const cancelled = (): Error =>
     new Error("provider model discovery was cancelled");
   if (signal.aborted) throw cancelled();
-  const result = await execa(agyExecutable(environment), ["models"], {
+  const result = await execa(resolveAgyBinary(environment), ["models"], {
     cwd: environment.AUTODEV_REPO_ROOT?.trim() || process.cwd(),
     env: environment,
     extendEnv: false,

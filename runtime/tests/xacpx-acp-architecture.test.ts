@@ -1505,13 +1505,27 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
   assert.throws(() => validateDelegatedRole("orchestrator"), /escalation/i);
   assert.throws(() => validateDelegatedRole("nonexistent"), /Unknown/i);
 
-  // Workspace confinement.
+  // Workspace confinement: exact root and nested subdirectories pass; siblings and ancestors fail.
+  const nested = path.join(workspace, "packages", "sub");
+  mkdirSync(nested, { recursive: true });
   assert.equal(
     validateDelegatedWorkspace(workspace, workspace),
     realpathSync(workspace)
   );
+  assert.equal(
+    validateDelegatedWorkspace(nested, workspace),
+    realpathSync(nested)
+  );
   assert.throws(
     () => validateDelegatedWorkspace(outside, workspace),
+    /confinement/i
+  );
+  assert.throws(
+    () => validateDelegatedWorkspace(root, workspace),
+    /confinement/i
+  );
+  assert.throws(
+    () => validateDelegatedWorkspace("/", workspace),
     /confinement/i
   );
 
@@ -1958,5 +1972,384 @@ test("managed session reservation survives cancellation until the executor settl
     settle.resolve();
     await manager.closeAllSessions();
     COOLDOWNS.clear(provider);
+  }
+});
+
+test("generalized ACP allocation confirmation selects model and effort across non-Codex adapters", { timeout: 15_000 }, async () => {
+  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  for (const candidate of policy.providerIds()) {
+    policy.setProviderAssignment(candidate, "subagent", {
+      priority: candidate === "claude" ? 1 : "disabled",
+      model: candidate === "claude" ? "claude-opus-5-5" : null,
+      ...(candidate === "claude" && { reasoningEffort: "high" })
+    });
+  }
+  COOLDOWNS.clear("claude");
+  let currentModel = "default";
+  let currentEffort = "medium";
+  const applied: Array<{ configId: string; value: unknown }> = [];
+  const configOptions = () => [
+    {
+      id: "model",
+      name: "Model",
+      category: "model" as const,
+      type: "select" as const,
+      currentValue: currentModel,
+      options: [
+        { value: "default", name: "Default" },
+        { value: "claude-opus-5-5", name: "Opus" }
+      ]
+    },
+    {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level" as const,
+      type: "select" as const,
+      currentValue: currentEffort,
+      options: [
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" }
+      ]
+    }
+  ];
+  const manager = new XacpxSessionManager({
+    policy,
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "claude-config-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: false }
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({
+          sessionId: "claude-config-1",
+          configOptions: configOptions()
+        }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+          applied.push({ configId: params.configId, value: params.value });
+          if (params.configId === "model") currentModel = String(params.value);
+          if (params.configId === "effort") currentEffort = String(params.value);
+          return { configOptions: configOptions() };
+        })
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          assert.equal(currentModel, "claude-opus-5-5");
+          assert.equal(currentEffort, "high");
+          await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "PONG" }
+            }
+          });
+          return { stopReason: "end_turn" };
+        })
+        .onRequest(AGENT_METHODS.session_close, async () => ({}))
+    })
+  });
+  try {
+    const result = await manager.executeTurn({
+      sessionId: "claude-config-session",
+      role: "worker",
+      cwd: REPO_ROOT,
+      systemPrompt: "Worker",
+      promptOrTask: "PONG"
+    });
+    assert.equal(result.outputText, "PONG");
+    assert.deepEqual(applied, [
+      { configId: "model", value: "claude-opus-5-5" },
+      { configId: "effort", value: "high" }
+    ]);
+  } finally {
+    await manager.closeAllSessions();
+    COOLDOWNS.clear("claude");
+  }
+});
+
+test("missing ACP executor cools that provider and falls back to the next installed candidate", { timeout: 15_000 }, async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-fallback-"));
+  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  for (const candidate of policy.providerIds()) {
+    policy.setProviderAssignment(candidate, "subagent", {
+      priority: candidate === "antigravity-gemini" ? 1 : candidate === "claude" ? 2 : "disabled",
+      model: null
+    });
+  }
+  COOLDOWNS.clear("antigravity-gemini");
+  COOLDOWNS.clear("claude");
+  const attempted: string[] = [];
+  const manager = new XacpxSessionManager({
+    policy,
+    acpTransportFactory: async (launch, receipt) => {
+      attempted.push(launch.provider);
+      if (launch.provider === "antigravity") {
+        // Trigger the real missing-executor start path (program is bare command name).
+        const { startExecutor } = await import("../src/xacpx/executor-supervisor.ts");
+        await startExecutor({ ...launch, program: "agy" });
+      }
+      assert.equal(receipt, undefined);
+      return {
+        target: new AgentApp({ name: "fallback-claude-fixture" })
+          .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            agentCapabilities: { loadSession: false }
+          }))
+          .onRequest(AGENT_METHODS.session_new, async () => ({
+            sessionId: "fallback-claude-1"
+          }))
+          .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+            await client.notify("session/update", {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "PONG" }
+              }
+            });
+            return { stopReason: "end_turn" };
+          })
+          .onRequest(AGENT_METHODS.session_close, async () => ({}))
+      };
+    }
+  });
+  try {
+    const result = await manager.executeTurn(
+      {
+        sessionId: "missing-executor-fallback",
+        role: "worker",
+        cwd: REPO_ROOT,
+        systemPrompt: "Worker",
+        promptOrTask: "PONG"
+      },
+      { PATH: home, HOME: home, CODEX_HOME: process.env.CODEX_HOME! }
+    );
+    assert.deepEqual(attempted, ["antigravity", "claude"]);
+    assert.equal(result.session.provider, "claude");
+    assert.equal(result.outputText, "PONG");
+    assert.equal(COOLDOWNS.isCooling("antigravity-gemini", Date.now()), true);
+  } finally {
+    await manager.closeAllSessions();
+    COOLDOWNS.clear("antigravity-gemini");
+    COOLDOWNS.clear("claude");
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("ACP session cleanup failure marks coordinator cleanup uncertain without cooling down the provider", { timeout: 15_000 }, async () => {
+  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  for (const candidate of policy.providerIds()) {
+    policy.setProviderAssignment(candidate, "subagent", {
+      priority: candidate === "codex" ? 1 : "disabled",
+      model: null
+    });
+  }
+  COOLDOWNS.clear("codex");
+  const manager = new XacpxSessionManager({
+    policy,
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "cleanup-fail-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => {
+          throw RequestError.authRequired();
+        }),
+      close: async () => {
+        throw new Error("descendant did not exit");
+      }
+    })
+  });
+  try {
+    await assert.rejects(
+      manager.executeTurn({
+        sessionId: "cleanup-uncertain-child",
+        parentSessionId: "coord-cleanup-uncertain",
+        role: "worker",
+        cwd: REPO_ROOT,
+        systemPrompt: "Worker",
+        promptOrTask: "PONG"
+      }),
+      /ACP session cleanup failed/u
+    );
+    assert.equal(manager.hasUncertainCoordinatorCleanup("coord-cleanup-uncertain"), true);
+    assert.equal(COOLDOWNS.isCooling("codex", Date.now()), false);
+  } finally {
+    await manager.closeAllSessions();
+    COOLDOWNS.clear("codex");
+  }
+});
+
+test("confirmAcpSessionAllocation decomposes Antigravity compound models and maps Claude family aliases", { timeout: 15_000 }, async () => {
+  // 1. Antigravity compound model id (`gemini-4-hydrogen-medium`) splits into
+  //    base `model="gemini-4-hydrogen"` + `thought_level="medium"`.
+  const agPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  for (const candidate of agPolicy.providerIds()) {
+    agPolicy.setProviderAssignment(candidate, "subagent", {
+      priority: candidate === "antigravity-gemini" ? 1 : "disabled",
+      model: null
+    });
+  }
+  const agCandidateModel = agPolicy.selectSessionCandidate("explorer").model;
+  assert.match(agCandidateModel, /-(low|medium|high|xhigh)$/u);
+  const agDash = agCandidateModel.lastIndexOf("-");
+  const expectedAgBase = agCandidateModel.slice(0, agDash);
+  const expectedAgEffort = agCandidateModel.slice(agDash + 1);
+  COOLDOWNS.clear("antigravity-gemini");
+  let agModel = "other-default-model";
+  let agThought = expectedAgEffort === "high" ? "low" : "high";
+  const agConfigSets: Array<[string, string]> = [];
+  const agConfigOptions = () => [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select" as const,
+      currentValue: agModel,
+      options: [
+        { value: "other-default-model", name: "Other Default" },
+        { value: expectedAgBase, name: expectedAgBase }
+      ]
+    },
+    {
+      id: "thought_level",
+      name: "Thought Level",
+      category: "thought_level",
+      type: "select" as const,
+      currentValue: agThought,
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+        { value: "xhigh", name: "XHigh" }
+      ]
+    }
+  ];
+  const agManager = new XacpxSessionManager({
+    policy: agPolicy,
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "ag-compound-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({
+          sessionId: "ag-compound-session",
+          configOptions: agConfigOptions()
+        }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+          agConfigSets.push([params.configId, String(params.value)]);
+          if (params.configId === "model") agModel = String(params.value);
+          if (params.configId === "thought_level") agThought = String(params.value);
+          return { configOptions: agConfigOptions() };
+        })
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "PONG" }
+            }
+          });
+          return { stopReason: "end_turn" as const };
+        }),
+      close: async () => {}
+    })
+  });
+  try {
+    const res = await agManager.executeTurn({
+      sessionId: "ag-compound-child",
+      role: "explorer",
+      cwd: REPO_ROOT,
+      systemPrompt: "Explorer",
+      promptOrTask: "PONG"
+    });
+    assert.equal(res.outputText, "PONG");
+    assert.deepEqual(agConfigSets, [
+      ["model", expectedAgBase],
+      ["thought_level", expectedAgEffort]
+    ]);
+  } finally {
+    await agManager.closeAllSessions();
+    COOLDOWNS.clear("antigravity-gemini");
+  }
+
+  // 2. Claude family alias (`claude-sonnet-5-5` -> `"sonnet"`) + OAuth token forwarding
+  const claudeSpec = buildAcpProviderLaunchSpec({
+    provider: "claude",
+    role: "explorer",
+    model: "claude-sonnet-5-5",
+    cwd: REPO_ROOT,
+    systemPrompt: "Explorer",
+    sessionId: "sess-claude-oauth",
+    env: {
+      ...process.env,
+      CLAUDE_CODE_OAUTH_TOKEN: "claude-oauth-fixture-token"
+    }
+  });
+  assert.equal(claudeSpec.env.CLAUDE_CODE_OAUTH_TOKEN, "claude-oauth-fixture-token");
+
+  const claudePolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  for (const candidate of claudePolicy.providerIds()) {
+    claudePolicy.setProviderAssignment(candidate, "subagent", {
+      priority: candidate === "claude" ? 1 : "disabled",
+      model: null
+    });
+  }
+  const claudeCandidateModel = claudePolicy.selectSessionCandidate("smart").model;
+  const expectedClaudeAlias = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(claudeCandidateModel)?.[1];
+  assert.ok(expectedClaudeAlias);
+  COOLDOWNS.clear("claude");
+  let claudeModel = "default";
+  const claudeConfigSets: Array<[string, string]> = [];
+  const claudeConfigOptions = () => [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select" as const,
+      currentValue: claudeModel,
+      options: [
+        { value: "default", name: "Default" },
+        { value: "opus", name: "Opus" },
+        { value: "sonnet", name: "Sonnet" },
+        { value: "haiku", name: "Haiku" }
+      ]
+    }
+  ];
+  const claudeManager = new XacpxSessionManager({
+    policy: claudePolicy,
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "claude-alias-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({
+          sessionId: "claude-alias-session",
+          configOptions: claudeConfigOptions()
+        }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+          claudeConfigSets.push([params.configId, String(params.value)]);
+          if (params.configId === "model") claudeModel = String(params.value);
+          return { configOptions: claudeConfigOptions() };
+        })
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "PONG" }
+            }
+          });
+          return { stopReason: "end_turn" as const };
+        }),
+      close: async () => {}
+    })
+  });
+  try {
+    const res = await claudeManager.executeTurn({
+      sessionId: "claude-alias-child",
+      role: "smart",
+      cwd: REPO_ROOT,
+      systemPrompt: "Smart",
+      promptOrTask: "PONG"
+    });
+    assert.equal(res.outputText, "PONG");
+    assert.deepEqual(claudeConfigSets, [["model", expectedClaudeAlias]]);
+  } finally {
+    await claudeManager.closeAllSessions();
+    COOLDOWNS.clear("claude");
   }
 });

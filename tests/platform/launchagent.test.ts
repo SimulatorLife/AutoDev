@@ -41,6 +41,21 @@ test("launchagent rendering replaces placeholders without replacement-string int
     assert.equal(launchAgentMatches(template, target, values), true);
   }));
 
+test("router LaunchAgent carries an explicit Antigravity override with XML escaping", () =>
+  withTempDir((directory) => {
+    const template = join(directory, "template.plist");
+    const target = join(directory, "service.plist");
+    writeFileSync(template, "<key>AGY_CLI_PATH</key><string>__AGY_CLI_PATH__</string>");
+    const values = {
+      codexHome: "/codex", home: "/home", repositoryRoot: "/repo",
+      nodeBin: "/node", codexBin: "", consolePort: "3300", agyBin: "/custom/a&b/agy"
+    };
+    renderLaunchAgent(template, target, values);
+    assert.equal(readFileSync(target, "utf8"), "<key>AGY_CLI_PATH</key><string>/custom/a&amp;b/agy</string>");
+    assert.equal(launchAgentMatches(template, target, values), true);
+    assert.equal(launchAgentMatches(template, target, { ...values, agyBin: "" }), false);
+  }));
+
 test("launchagent drift check detects changed rendered output", () =>
   withTempDir((directory) => {
     const template = join(directory, "template.plist");

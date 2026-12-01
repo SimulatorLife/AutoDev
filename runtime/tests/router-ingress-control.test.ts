@@ -259,6 +259,7 @@ test(
       AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
       AUTODEV_ROUTER_INGRESS_DRAIN_MS: "750",
       AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
+      AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
       CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
       CODEX_MODEL_ROUTER_PORT: "0"
     });
@@ -760,6 +761,7 @@ test("control socket refuses to bind in a directory others can reach", async () 
           "control.sock"
         ),
         AUTODEV_ROUTER_RELEASES_DIRECTORY: directory,
+        AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
         CODEX_MODEL_ROUTER_PORT: "0"
       }),
       /private \(0700\) directory/

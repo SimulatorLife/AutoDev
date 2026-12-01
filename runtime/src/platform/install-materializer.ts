@@ -32,6 +32,7 @@ import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtim
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
+  findAgyBinary,
   findCopilotBinary,
   resolveCommandOnPath
 } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -596,7 +597,7 @@ export function installedGlobalMcpTargets(
   isInstalled: (command: string) => boolean = (command) =>
     command === "copilot"
       ? findCopilotBinary() !== null
-      : commandAvailable(command)
+      : command === "agy" ? findAgyBinary() !== null : commandAvailable(command)
 ): string[] {
   return (
     [
@@ -2119,7 +2120,7 @@ function applyAntigravityIfInstalled(
 ): void {
   if (
     options.materializeOnly ||
-    !commandAvailable("agy") ||
+    !findAgyBinary({ ...process.env, HOME: options.home }) ||
     process.env.AUTODEV_SKIP_AGY_MCP === "1"
   )
     return;

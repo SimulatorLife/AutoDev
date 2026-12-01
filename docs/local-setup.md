@@ -1177,8 +1177,15 @@ for JavaScript entry points. Global installations do not take precedence or act
 as fallback. Explicit `CODEX_BIN`, `CLAUDE_BIN`, `COPILOT_BIN` and `MCODE_BIN`
 overrides remain available; an invalid override is not silently ignored.
 The workspace build allowlist permits Claude Code's native executable installation
-and MiniMax Code's native SQLite installation. Antigravity is a separate native
-vendor prerequisite; use `AGY_CLI_PATH` or the vendor's `~/.local/bin/agy`.
+and MiniMax Code's native SQLite installation. The same AutoDev installer
+bootstraps Antigravity (`agy`) via Google's official HTTPS installer when absent
+or unreadable, then verifies `--version`. Healthy installations at `~/.local/bin/agy`
+are reused; `AUTODEV_UPDATE_AGY=1 pnpm run install:autodev` invokes the vendor's
+latest-release updater (stop active Antigravity sessions first). Google does not
+document an exact-version installation flag; this native dependency is not lockfile-pinned.
+`AGY_CLI_PATH` selects an operator-owned executable that AutoDev validates but never updates.
+`AUTODEV_SKIP_AGY_INSTALL=1` opts out of installation and dependency checks. The vendor
+installer may configure the shell PATH; AutoDev itself resolves the absolute path.
 
 The installer provisions `CODEX_ROUTER_OPENCLI_API_KEY` the same way for the
 opencli bridge (`com.codex.opencli-proxy`, `127.0.0.1:4004`), which the Router

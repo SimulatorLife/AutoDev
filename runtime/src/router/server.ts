@@ -10,6 +10,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import {
   loadRouterState,
@@ -52,7 +53,6 @@ import {
 } from "../xacpx/orchestration-ipc.ts";
 import { configuredControlApiListener, isControlApiPath } from "./control-plane-config.ts";
 import {
-  agentActivity,
   checkProvider,
   getRouterStatus,
   handle,
@@ -568,19 +568,21 @@ if (IS_MAIN) {
 export { providerCapabilities } from "./execution-contract.ts";
 export {
   AGENT_ACTIVITY_TTL_MS,
-  agentActivity,
+  agentActivity
+} from "@simulatorlife/autodev-runtime/agents";
+export {
   agentsStatus,
   getRouterStatus,
   handle,
   handleRequest,
   limitsStatus,
-  requestClientSurface,
   requestSession,
   resetRouterTelemetry,
   resolveTurnMetadataHeader,
   routingStatus,
   workspaceContextFromRequest
 } from "./http.ts";
+export { requestClientSurface } from "./client-surface.ts";
 export {
   activeProviderRequests,
   declaredLimit,

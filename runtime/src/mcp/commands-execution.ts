@@ -736,7 +736,7 @@ export async function runApprovedCommand(
       if (parsed.success && parsed.data.commandId === commandId)
         reply = { result: parsed.data, cleanupVerified: message.cleanupVerified };
     });
-    supervisor.once("close", (code) => {
+    supervisor.once("exit", (code) => {
       if (code === 0 && reply) {
         finish(reply.result, reply.cleanupVerified);
       } else if (!startedCommand) {

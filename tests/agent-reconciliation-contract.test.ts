@@ -6,12 +6,12 @@ import { describe, test } from "node:test";
 
 import {
   AGENT_ACTIVITY_KINDS,
-  AGENT_ACTIVITY_STATES
+  AGENT_ACTIVITY_STATES,
+  agentActivity
 } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import {
-  agentActivity,
   agentsStatus,
   resetRouterTelemetry
 } from "@simulatorlife/autodev-runtime/router/http";

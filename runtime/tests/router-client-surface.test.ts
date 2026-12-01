@@ -11,7 +11,8 @@ import { ATTR_AUTODEV_CLIENT_SURFACE } from "@simulatorlife/autodev-core";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { RouterEventRecorder } from "../src/router/events.ts";
-import { requestClientSurface, requestSession } from "../src/router/http.ts";
+import { requestClientSurface } from "../src/router/client-surface.ts";
+import { requestSession } from "../src/router/http.ts";
 import {
   endAttemptSpan,
   endLogicalRequestSpan,

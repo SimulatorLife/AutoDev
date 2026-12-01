@@ -14,7 +14,11 @@ import {
   type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
 
-import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
+import {
+  ROUTER_INGRESS_CONTRACT_VERSION,
+  SHARED_ROUTER_STATE_CONTRACT_VERSION,
+  SHARED_ROUTER_STATE_RPC_ACTIONS
+} from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 const PORTS: Record<ManagedServiceLabel, number> = {
   [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -1164,7 +1168,8 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
     ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
     xacpxSocketPath: socket,
     sharedStateSocketPath: sharedSocket,
-    sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION
+    sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+    sharedStateCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
   };
   const probes: string[] = [];
   const listening = async (endpoint: string) => {
@@ -1180,6 +1185,17 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
   assert.equal(await assess(oldStatus), "older-contract");
   const { sharedStateContractVersion: _sharedVersion, ...unversionedState } = status;
   assert.equal(await assess(unversionedState), "older-contract");
+  const { sharedStateCapabilities: _caps, ...missingCapabilities } = status;
+  assert.equal(await assess(missingCapabilities), "older-contract");
+  assert.equal(
+    await assess({
+      ...status,
+      sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.filter(
+        (action) => action !== "reserve_managed_turn"
+      )
+    }),
+    "older-contract"
+  );
   assert.equal(await assess({ ...status, ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION + 1 }), "newer-contract");
   assert.equal(await assess({ ...status, sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1 }), "newer-contract");
   assert.equal(await assess({ ...status, xacpxSocketPath: null }), "socket-mismatch");
@@ -1191,6 +1207,43 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
     assert.equal(await assessRouterIngress(status, socket, sharedSocket,
       async (endpoint) => endpoint !== unavailable), "socket-unavailable");
   }
+});
+
+test("service ownership recognizes content-addressed Router ingress releases during replacement", async () => {
+  const opts = options();
+  const staleIngressPid = 42_424;
+  let reaped = false;
+  const base = dependencies(
+    {},
+    {
+      loaded: new Set([LABEL_MODEL_ROUTER]),
+      strays: new Map([[PORTS[LABEL_MODEL_ROUTER], staleIngressPid]])
+    }
+  );
+  let activations = 0;
+  const [status, stderr] = await captureStderr(() =>
+    restartServices(opts, {
+      ...base,
+      commandLine: (pid) =>
+        pid === staleIngressPid
+          ? `/usr/local/bin/node ${opts.codexHome}/.src-e1b91713c062767b/router/ingress-main.ts`
+          : null,
+      kill: (pid, signal) => {
+        base.kill(pid, signal);
+        if (pid === staleIngressPid && signal === "SIGTERM") {
+          reaped = true;
+          base.state.strays.delete(PORTS[LABEL_MODEL_ROUTER]);
+        }
+      },
+      tryActivateRouterGeneration: async () => {
+        activations += 1;
+        return activations === 1 ? "restart-required" : "activated";
+      }
+    })
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(reaped, true);
+  assert.match(stderr, /reaping unmanaged com\.codex\.model-router on port 4100/u);
 });
 
 test("required ingress maintenance automatically replaces the managed Router once", async () => {

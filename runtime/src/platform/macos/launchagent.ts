@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findCodexBinary, resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
@@ -31,6 +31,7 @@ export interface LaunchAgentValues {
   Explicit operator override only; the Runtime resolves its own managed CLI.
   */
   readonly codexBin: string;
+  readonly agyBin?: string;
   /**
   The loopback port the Console binds; see resolveConsolePort.
   */
@@ -81,6 +82,7 @@ export function resolveLaunchAgentValues(
       environment
     }),
     codexBin: environment.CODEX_BIN?.trim() ? (findCodexBinary(environment) ?? "") : "",
+    agyBin: environment.AGY_CLI_PATH?.trim() ? resolveAgyBinary(environment) : "",
     consolePort: String(resolveConsolePort(environment.AUTODEV_CONSOLE_PORT))
   };
 }
@@ -103,6 +105,7 @@ function renderedTemplate(
     .replaceAll("__AUTODEV_REPO_ROOT__", () => values.repositoryRoot)
     .replaceAll("__AUTODEV_NODE_BIN__", () => values.nodeBin)
     .replaceAll("__CODEX_BIN__", () => values.codexBin)
+    .replaceAll("__AGY_CLI_PATH__", () => escapeXml(values.agyBin ?? ""))
     .replaceAll("__AUTODEV_CONSOLE_PORT__", () => values.consolePort)
     .replaceAll("__AUTODEV_ROUTER_EXIT_TIMEOUT__", String(ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS))
     .replaceAll("__SERVICE_HOME__", () => escapeXml(values.home))
@@ -180,6 +183,7 @@ function parseLaunchAgentValues(argv: string[]): LaunchAgentValues {
     repositoryRoot,
     nodeBin,
     codexBin,
+    agyBin: process.env.AGY_CLI_PATH?.trim() ? resolveAgyBinary(process.env) : "",
     consolePort: String(resolveConsolePort(consolePort))
   };
 }

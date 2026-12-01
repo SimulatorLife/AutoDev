@@ -17,7 +17,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
-import { SHARED_ROUTER_STATE_CONTRACT_VERSION, SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
@@ -895,6 +896,57 @@ test("workers reject unversioned shared state before applying a snapshot or admi
   }
 });
 
+test("workers reject shared-state ingress missing any required RPC capability even when version matches", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "autodev-missing-cap-"));
+  const socketPath = path.join(directory, "state.sock");
+  const legacy = new SharedRouterStateServer({
+    socketPath: path.join(directory, "unused.sock"),
+    stateFile: () => path.join(directory, "state.json")
+  });
+  const snapshot = legacy.snapshot();
+  const server = createUnixServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      const message = JSON.parse(buffer.slice(0, end));
+      socket.write(
+        JSON.stringify({
+          type: "rpc_result",
+          id: message.id,
+          ok: true,
+          result: {
+            ...snapshot,
+            sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+            sharedStateCapabilities: ["hello"]
+          }
+        }) + "\n"
+      );
+      buffer = buffer.slice(end + 1);
+    });
+  });
+  const client = new SharedRouterStateClient({
+    socketPath,
+    generationId: "cap-check-worker",
+    onSync: () => {}
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, resolve);
+    });
+    await assert.rejects(
+      client.connectAndSync(),
+      /Incompatible Router shared-state capabilities.*reserve_managed_turn/u
+    );
+  } finally {
+    client.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("managed turn admission is atomic across generations and owner-scoped", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "autodev-admission-"));
   const socketPath = path.join(directory, "state.sock");
@@ -917,6 +969,9 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     await assert.rejects(a.call("hello", {
       generationId: "a", minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
     }), /Incompatible Router shared-state contract/u);
+    await assert.rejects(a.call("hello", {
+      generationId: "a", requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
+    }), /Incompatible Router shared-state capabilities/u);
     await a.call("patch_routing_policy", {
       routingPolicy: { providerLimits: { claude: { perSession: 1, acrossSessions: 2 } } }
     });
@@ -952,6 +1007,36 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     } });
     assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), { reason: "candidate_unavailable" });
     assert.deepEqual(await reserve(loser, "unrelated", "fresh-child", "parent", "codex"), { reason: null });
+
+    // Disabled providers and disabled models are rejected atomically by reserve_managed_turn.
+    await loser.call("patch_routing_policy", {
+      routingPolicy: { disabledProviders: ["codex"] }
+    });
+    assert.deepEqual(await reserve(loser, "disabled-provider", "child-disabled-p", "parent", "codex"), {
+      reason: "candidate_unavailable"
+    });
+    await loser.call("patch_routing_policy", {
+      routingPolicy: { disabledProviders: [], disabledModels: ["codex/sonnet"] }
+    });
+    assert.deepEqual(await reserve(loser, "disabled-model", "child-disabled-m", "parent", "codex"), {
+      reason: "candidate_unavailable"
+    });
+    await loser.call("patch_routing_policy", {
+      routingPolicy: { disabledProviders: [], disabledModels: [] }
+    });
+
+    // Disconnecting a worker immediately purges its owned managed-turn reservations.
+    const crashClient = new SharedRouterStateClient({ socketPath, generationId: "crashed-gen", onSync: () => {} });
+    await crashClient.connectAndSync();
+    assert.deepEqual(await reserve(crashClient, "crash-turn", "crash-subject", "parent", "codex"), { reason: null });
+    assert.deepEqual(await reserve(loser, "dup-crash", "crash-subject", "parent", "codex"), {
+      reason: "session_turn_in_progress"
+    });
+    crashClient.close();
+    await delay(50);
+    assert.deepEqual(await reserve(loser, "after-crash", "crash-subject", "parent", "codex"), { reason: null });
+    assert.deepEqual(await loser.call("release_managed_turn", { id: "after-crash" }), { ok: true });
+    assert.deepEqual(await loser.call("release_managed_turn", { id: "unrelated" }), { ok: true });
   } finally {
     a.close();
     b.close();

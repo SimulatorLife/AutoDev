@@ -598,9 +598,42 @@ interface ServiceOwnership {
   */
   readonly commandLinePaths: readonly string[];
   /**
+  Matchers for content-addressed release paths (`$CODEX_HOME/.src-<hash>/...`)
+  that `run-autodev-model-router.sh` resolves via `realpath` before `exec`.
+  */
+  readonly commandLinePatterns: readonly RegExp[];
+  /**
   The directory the service runs in, when it pins one.
   */
   readonly workingDirectory: string | null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function releasePathPatterns(
+  codexHome: string,
+  executables: readonly (readonly string[])[]
+): RegExp[] {
+  const roots = new Set<string>([codexHome]);
+  try {
+    roots.add(realpathSync(codexHome));
+  } catch {
+    // Tests and unmaterialized homes may not exist on disk.
+  }
+  const patterns: RegExp[] = [];
+  for (const executable of executables) {
+    if (executable[0] !== RUNTIME_SOURCE_LINK || executable.length < 2) continue;
+    const relative = executable.slice(1).join(path.sep);
+    for (const root of roots) {
+      const prefix = escapeRegExp(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
+      patterns.push(
+        new RegExp(`${prefix}\\.src-[0-9a-f]{16}${escapeRegExp(`${path.sep}${relative}`)}(?:\\s|$)`, "u")
+      );
+    }
+  }
+  return patterns;
 }
 
 /**
@@ -622,16 +655,26 @@ function serviceOwnership(
       commandLinePaths: [
         path.join(options.repositoryRoot, "console", "node_modules") + path.sep
       ],
+      commandLinePatterns: [],
       // The Console runs from the repository's console directory whether its
       // launchd job started it or a dev session did.
       workingDirectory: path.join(options.repositoryRoot, "console")
     };
+  const service = SERVICE_PATHS[label] as ManagedServicePaths;
   const resolvedPaths = servicePaths(options, label);
+  const executables = [
+    service.executable,
+    ...(service.legacyExecutable ? [service.legacyExecutable] : [])
+  ];
   return {
     commandLinePaths: [
       resolvedPaths.hook,
       ...(resolvedPaths.legacyHook ? [resolvedPaths.legacyHook] : [])
     ],
+    commandLinePatterns:
+      service.root === "codex"
+        ? releasePathPatterns(options.codexHome, executables)
+        : [],
     workingDirectory: null
   };
 }
@@ -654,9 +697,12 @@ function isOwnedServiceProcess(
   const commandLine = dependencies.commandLine(pid);
   if (
     commandLine &&
-    ownership.commandLinePaths.some((ownedPath) =>
+    (ownership.commandLinePaths.some((ownedPath) =>
       commandLine.includes(ownedPath)
-    )
+    ) ||
+      ownership.commandLinePatterns.some((pattern) =>
+        pattern.test(commandLine)
+      ))
   )
     return true;
   if (ownership.workingDirectory === null) return false;

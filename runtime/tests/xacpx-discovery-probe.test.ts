@@ -186,8 +186,17 @@ test(
               arguments: { requestId: "missing-fixture-peer" }
             });
             assert.equal(missingPeer.isError, true);
+            const missingPeerText = Array.isArray(missingPeer.content)
+              ? missingPeer.content
+                  .map((item) =>
+                    item && typeof item === "object" && "text" in item && typeof item.text === "string"
+                      ? item.text
+                      : ""
+                  )
+                  .join("\n")
+              : JSON.stringify(missingPeer);
             assert.match(
-              JSON.stringify(missingPeer),
+              missingPeerText,
               /peer request "missing-fixture-peer" not found/u
             );
             const deniedPeer = await client.callTool({

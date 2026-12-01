@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
@@ -55,7 +55,7 @@ const snapshotSchema = z.object({
   peers: z.array(peerSchema)
 }).strict();
 
-export type XacpxJournalGroup = z.infer<typeof groupSchema>;
+type XacpxJournalGroup = z.infer<typeof groupSchema>;
 export interface XacpxCoordinatorCheckpoint {
   version: 1;
   coordinatorSession: string;
@@ -124,10 +124,9 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
   if (parsed.coordinatorSession !== session || parsed.workspaceRoot !== root)
     throw new Error("XACPX coordinator checkpoint workspace or identity mismatch.");
   for (const task of parsed.tasks) {
-    const relative = path.relative(root, physicalPath(task.cwd));
     if (task.coordinatorSession !== session || task.sourceHandle !== session ||
-        !path.isAbsolute(task.cwd) || relative === ".." || relative.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relative) || ids.has(task.taskId))
+        !path.isAbsolute(task.cwd) || !isPathWithin(root, physicalPath(task.cwd)) ||
+        ids.has(task.taskId))
       throw new Error("XACPX coordinator checkpoint contains invalid task ownership.");
     ids.add(task.taskId);
   }

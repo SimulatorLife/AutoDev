@@ -672,26 +672,8 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     });
     assert.equal(confirmed.status, "delivered");
 
-    // Failure sanitizes stack lines; large output truncates cleanly on UTF-8 boundary.
-    await rpcOk(socketPath, "peer.delegate", {
-      originatorAlias: "coord-a",
-      targetAlias: workerB.workerSession,
-      task: "FAIL_PEER_TASK",
-      requestId: "req-fail",
-      coordinatorSession: "coord-a"
-    });
-    await rpcOk(socketPath, "peer.approve", {
-      requestId: "req-fail",
-      approverAlias: "coord-a",
-      coordinatorSession: "coord-a"
-    });
-    const failedWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
-      requestId: "req-fail",
-      timeoutMs: 5_000
-    });
-    assert.equal(failedWatch.request.status, "failed");
-    assert.equal(failedWatch.request.error, "Boom line 1 Boom line 2");
-
+    // Large output truncates cleanly on UTF-8 boundary; failure sanitizes stack lines
+    // and retires the provider-failed worker transport so it cannot be reused.
     await rpcOk(socketPath, "peer.delegate", {
       originatorAlias: "coord-a",
       targetAlias: workerB.workerSession,
@@ -712,6 +694,34 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     assert.equal(largeWatch.request.resultTruncated, true);
     assert.ok(Buffer.byteLength(largeWatch.request.result!, "utf8") <= 16 * 1024);
     assert.ok(largeWatch.request.result!.endsWith("\n[xacpx: result truncated]"));
+
+    await rpcOk(socketPath, "peer.delegate", {
+      originatorAlias: "coord-a",
+      targetAlias: workerB.workerSession,
+      task: "FAIL_PEER_TASK",
+      requestId: "req-fail",
+      coordinatorSession: "coord-a"
+    });
+    await rpcOk(socketPath, "peer.approve", {
+      requestId: "req-fail",
+      approverAlias: "coord-a",
+      coordinatorSession: "coord-a"
+    });
+    const failedWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
+      requestId: "req-fail",
+      timeoutMs: 5_000
+    });
+    assert.equal(failedWatch.request.status, "failed");
+    assert.equal(failedWatch.request.error, "Boom line 1 Boom line 2");
+    assert.equal(manager.getPinnedSession(workerB.workerSession), null);
+    const reuseFailedWorker = await sendIpc(socketPath, "peer.delegate", {
+      originatorAlias: "coord-a",
+      targetAlias: workerB.workerSession,
+      task: "AFTER_RETIRE",
+      requestId: "req-after-retire",
+      coordinatorSession: "coord-a"
+    });
+    assert.equal(reuseFailedWorker.ok, false);
 
     assert.equal(sanitizePeerCompletionError(""), "Peer turn failed");
     assert.equal(boundPeerResult("short"), "short");

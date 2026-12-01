@@ -22,7 +22,7 @@ import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home"
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
   writeLine
@@ -52,6 +52,7 @@ import {
   pendingCommandCatalogueMessage
 } from "./command-catalogue-approval.ts";
 import {
+  checkAntigravity,
   checkCocoIndex,
   checkCodeGraphContext,
   checkPythonLanguageServer,
@@ -891,7 +892,7 @@ function checkAntigravityCli(
   paths: RunInstallPaths,
   failures: { value: number }
 ): void {
-  if (!commandAvailable("agy") || process.env.AUTODEV_SKIP_AGY_MCP === "1")
+  if (!findAgyBinary({ ...process.env, HOME: paths.home }) || process.env.AUTODEV_SKIP_AGY_MCP === "1")
     return;
   const home = paths.home;
   const settingsPath = path.join(
@@ -1149,6 +1150,7 @@ function checkDependencies(
   if (checkCocoIndex(options) !== 0) failures.value = 1;
   if (checkCodeGraphContext(options) !== 0) failures.value = 1;
   if (checkPythonLanguageServer(options) !== 0) failures.value = 1;
+  if (checkAntigravity(options, undefined, { ...process.env, HOME: paths.home }) !== 0) failures.value = 1;
   // The graph database is the other half of the CodeGraphContext dependency:
   // the executable being installed says nothing about whether the server can
   // reach the graph it answers queries from. Without this the only symptom is

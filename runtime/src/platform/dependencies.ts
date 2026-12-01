@@ -3,12 +3,16 @@ import {
   accessSync,
   constants as fsConstants,
   existsSync,
+  mkdtempSync,
+  rmSync,
   statSync
 } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
+  resolveAgyBinary,
   resolveCocoIndexBinary,
   resolveCodeGraphContextBinary,
   resolveCommandOnPath
@@ -27,15 +31,18 @@ export interface DependencyOptions {
   readonly skipLanguageServer: boolean;
   readonly codegraphcontextBin?: string | undefined;
   readonly skipPipx: boolean;
+  readonly skipAntigravity: boolean;
+  readonly updateAntigravity: boolean;
 }
 
 export interface DependencyDeps {
   readonly commandPath: (command: string) => string | null;
-  readonly capture: (command: string, arguments_: readonly string[]) => string | null;
+  readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
   readonly run: (
     command: string,
     arguments_: readonly string[],
-    environment?: NodeJS.ProcessEnv
+    environment?: NodeJS.ProcessEnv,
+    timeoutMs?: number
   ) => number;
   readonly fileExists: (filePath: string) => boolean;
   readonly platform: NodeJS.Platform;
@@ -44,24 +51,31 @@ export interface DependencyDeps {
 const DEFAULT_COCOINDEX_PACKAGE = "cocoindex-code[full]==0.2.41";
 const DEFAULT_CODEGRAPHCONTEXT_PACKAGE = "codegraphcontext==0.6.13";
 const DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE = "python-lsp-server==1.15.0";
+const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
+const AGY_INSTALL_TIMEOUT_MS = 180_000;
+const AGY_VERSION_PATTERN = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/u;
 
 function defaultDependencies(): DependencyDeps {
   return {
     commandPath: (command) => resolveCommandOnPath(command),
-    capture: (command, arguments_) => {
+    capture: (command, arguments_, environment) => {
       try {
         return execFileSync(command, [...arguments_], {
           encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"]
+          stdio: ["ignore", "pipe", "ignore"],
+          env: { ...process.env, ...environment },
+          timeout: 15_000,
+          maxBuffer: 64 * 1024
         }).trim();
       } catch {
         return null;
       }
     },
-    run: (command, arguments_, environment) =>
+    run: (command, arguments_, environment, timeoutMs) =>
       spawnSync(command, [...arguments_], {
         env: { ...process.env, ...environment },
-        stdio: "inherit"
+        stdio: "inherit",
+        timeout: timeoutMs
       }).status ?? 1,
     fileExists: (filePath) => {
       try {
@@ -86,7 +100,9 @@ export function resolveDependencyOptions(
     skipCodeGraphContext: environment.AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL === "1",
     skipLanguageServer: environment.AUTODEV_SKIP_LSP_INSTALL === "1",
     codegraphcontextBin: environment.AUTODEV_CODEGRAPHCONTEXT_BIN,
-    skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1"
+    skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
+    skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
+    updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1"
   };
 }
 
@@ -273,6 +289,92 @@ export function installPythonLanguageServer(
   return dependencies.run(pipx, ["install", options.pythonLanguageServerPackage]);
 }
 
+/** Probe the resolved native executable without starting its background updater. */
+function agyVersion(binary: string, dependencies: DependencyDeps, environment: NodeJS.ProcessEnv): string | null {
+  if (!dependencies.fileExists(binary)) return null;
+  return AGY_VERSION_PATTERN.exec(dependencies.capture(binary, ["--version"], {
+    ...environment,
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+  }) ?? "")?.[0] ?? null;
+}
+
+/**
+ * Google distributes agy outside pnpm. Adopt the existing vendor installation
+ * or bootstrap it from the official HTTPS installer. An explicit override is
+ * operator-owned and is never installed over or upgraded by AutoDev.
+ */
+export function installAntigravity(
+  options = resolveDependencyOptions(),
+  dependencies = defaultDependencies(),
+  environment: NodeJS.ProcessEnv = process.env
+): number {
+  if (options.skipAntigravity) {
+    writeErrorLine("skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)");
+    return 0;
+  }
+  const binary = resolveAgyBinary(environment);
+  const version = agyVersion(binary, dependencies, environment);
+  if (environment.AGY_CLI_PATH?.trim()) {
+    if (!version) fail(`Antigravity CLI override is not runnable: ${binary}`);
+    writeErrorLine(`ok Antigravity CLI ${version} (${binary}; operator override)`);
+    return 0;
+  }
+  if (version && !options.updateAntigravity) {
+    writeErrorLine(`ok Antigravity CLI ${version} (${binary})`);
+    return 0;
+  }
+  if (version) {
+    writeErrorLine(`updating Antigravity CLI (${version})`);
+    if (dependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0)
+      fail("Antigravity CLI update failed");
+  } else {
+    if (dependencies.platform !== "darwin" && dependencies.platform !== "linux")
+      fail("automatic Antigravity CLI installation supports macOS and Linux");
+    const curl = dependencies.commandPath("curl");
+    const bash = dependencies.commandPath("bash");
+    if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
+    try {
+      const script = path.join(directory, "install.sh");
+      writeErrorLine("installing Antigravity CLI from Google's official installer");
+      if (dependencies.run(curl, [
+        "--fail", "--silent", "--show-error", "--location",
+        "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "15", "--max-time", "60",
+        "--output", script, AGY_INSTALLER_URL
+      ], environment, 65_000) !== 0)
+        fail("Antigravity CLI installer download failed");
+      if (dependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0)
+        fail("Antigravity CLI installation failed");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  const installed = agyVersion(binary, dependencies, environment);
+  if (!installed) fail(`Antigravity CLI installation did not produce a runnable executable: ${binary}`);
+  writeErrorLine(`ok Antigravity CLI ${installed} (${binary})`);
+  return 0;
+}
+
+export function checkAntigravity(
+  options = resolveDependencyOptions(),
+  dependencies = defaultDependencies(),
+  environment: NodeJS.ProcessEnv = process.env
+): number {
+  if (options.skipAntigravity) {
+    writeLine("skipping Antigravity CLI check (AUTODEV_SKIP_AGY_INSTALL=1)");
+    return 0;
+  }
+  const binary = resolveAgyBinary(environment);
+  const version = agyVersion(binary, dependencies, environment);
+  if (!version) {
+    writeLine(`missing or unreadable Antigravity CLI at ${binary}; run the AutoDev installer`);
+    return 1;
+  }
+  writeLine(`ok Antigravity CLI ${version} (${binary})`);
+  return 0;
+}
+
 export function checkCocoIndex(
   options = resolveDependencyOptions(),
   environment: NodeJS.ProcessEnv = process.env
@@ -360,6 +462,10 @@ export function checkPythonLanguageServer(
 
 function cli(argv: string[]): number {
   const options = resolveDependencyOptions();
+  if (argv[0] === "install-antigravity" && argv.length === 1)
+    return installAntigravity(options);
+  if (argv[0] === "check-antigravity" && argv.length === 1)
+    return checkAntigravity(options);
   if (argv[0] === "install-cocoindex" && argv.length === 1)
     return installCocoIndex(options);
   if (argv[0] === "install-codegraphcontext" && argv.length === 1)
@@ -373,7 +479,7 @@ function cli(argv: string[]): number {
   if (argv[0] === "check-pylsp" && argv.length === 1)
     return checkPythonLanguageServer(options);
   throw new Error(
-    "usage: dependencies install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
+    "usage: dependencies install-antigravity|check-antigravity|install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
   );
 }
 

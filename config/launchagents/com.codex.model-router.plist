@@ -48,6 +48,9 @@
          resolve Codex inside its protected dependency closure. -->
     <key>CODEX_BIN</key>
     <string>__CODEX_BIN__</string>
+    <!-- Empty means use the official installer location under HOME. -->
+    <key>AGY_CLI_PATH</key>
+    <string>__AGY_CLI_PATH__</string>
     <key>CODEX_HOME</key>
     <string>__CODEX_HOME__</string>
     <key>HOME</key>

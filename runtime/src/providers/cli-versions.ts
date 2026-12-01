@@ -282,7 +282,11 @@ export async function captureCliVersion(
       timeout: timeoutMs,
       forceKillAfterDelay: 250,
       reject: false,
-      env: { ...(environment ?? process.env), PATH: runtimeNodePath(environment ?? process.env) },
+      env: {
+        ...(environment ?? process.env),
+        PATH: runtimeNodePath(environment ?? process.env),
+        ...(command.command === "agy" && { AGY_CLI_DISABLE_AUTO_UPDATE: "true" })
+      },
       extendEnv: false
     });
     // Execa applies maxBuffer to stdout and stderr separately. Preserve the

@@ -391,8 +391,13 @@ spawns it and the reading of its version have to name the same file.
 */
 export function resolveAgyBinary(environment: NodeJS.ProcessEnv = process.env): string {
   const configured = environment.AGY_CLI_PATH?.trim();
-  if (configured) return configured;
-  return `${environment.HOME ?? process.cwd()}/.local/bin/agy`;
+  if (configured) {
+    const resolved = resolveCommandOnPath(configured, environment);
+    if (resolved) return path.resolve(resolved);
+    if (path.isAbsolute(configured)) return configured;
+    throw new Error(`AGY_CLI_PATH is not an executable path: ${configured}`);
+  }
+  return path.join(environment.HOME?.trim() || homedir(), ".local", "bin", "agy");
 }
 
 /**
@@ -401,8 +406,11 @@ The same lookup without the failure: where the CLI is, or null when it is not th
 export function findAgyBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {
-  const resolved = resolveAgyBinary(environment);
-  return isExecutable(resolved) ? resolved : null;
+  try {
+    return resolveCommandOnPath(resolveAgyBinary(environment), environment);
+  } catch {
+    return null;
+  }
 }
 
 /** MiniMax Code is a Runtime dependency, not a global installation. */

@@ -25,7 +25,7 @@ Implementation history that is no longer relevant to the current state belongs i
 
 Build a **single-user AutoDev control and observability console** as a deliberately reduced product built on useful OpenLIT infrastructure.
 
-The final product is **AutoDev Console**, implemented by the root console/ Next.js application. OpenLIT remains an implementation foundation for OTLP ingestion, ClickHouse storage/querying, and selected reusable capabilities/components. It is not a second user-facing application in the target state.
+The final product is **AutoDev Console**, implemented by the root `console/` Next.js application with PatternFly 6 as its design system. OpenLIT remains infrastructure for OTLP ingestion, ClickHouse storage/querying and telemetry capabilities, not a second user-facing application or UI design authority.
 
 The product should look and behave like a small purpose-built AutoDev operator console that happens to reuse OpenLIT infrastructure, **not** like a customized general-purpose OpenLIT installation.
 
@@ -75,46 +75,15 @@ AutoDev Console is an operator console, not a general AI platform, generic obser
 
 ### One application and one design system
 
-- Use one React/Next.js shell and one shared TypeScript/TSX design system.
-- All AutoDev-owned Console application/control code is TypeScript/TSX.
-- Do not iframe, embed, or visually stitch together OpenLIT, LiteLLM, MCPJam, LangWatch/Langfuse, Unleash, or other dashboards.
-- Reuse/adapt useful TypeScript components and interaction patterns into the shared AutoDev system instead of preserving foreign application shells.
-- One resource should look and behave consistently regardless of whether its data originates in RuleSync, the Control API, OpenTelemetry/OpenLIT, GitHub, or evaluation storage. Future memory integration is postponed.
-- Non-TypeScript infrastructure may remain underneath the product (for example ClickHouse and the OTel receiver), but no second AutoDev-facing application/runtime should be introduced.
+- Keep one TypeScript/React/Next.js application and use [PatternFly 6](https://www.patternfly.org/) as the sole upstream design system. Use its maintained application shell, navigation, layouts, controls, tables, status, icons and overlays through public APIs; use its charts when justified.
+- Install pinned, compatible `@patternfly/react-core`, `@patternfly/react-table`, `@patternfly/react-icons` and required upstream styles (`@patternfly/patternfly`) as direct pnpm Console dependencies. Add `@patternfly/react-charts` only where needed. Follow the [official Next.js starter](https://github.com/patternfly/patternfly-nextjs-seed) as an integration reference, not a fork.
+- Prefer direct upstream imports, native HTML where appropriate and supported tokens/layout utilities. Accept upstream appearance and interaction patterns; do not recreate the old UI pixel-for-pixel, copy component source, patch packages, or build generic wrappers that duplicate their APIs. Shared AutoDev components should express domain semantics or genuinely reusable composition only.
+- Retire Tailwind CSS/PostCSS, custom token/class vocabularies, generic components and SVG icons after their consumers migrate. Retire Ariakit where upstream components cover its behavior; retain TanStack Table only for necessary headless behavior not supplied by PatternFly. Any residual dependency must have an explicit use and justification, not a parallel design system.
+- Keep server-first rendering, URL-addressable routes, typed Data/Control API boundaries, source-owned state, native navigation/form semantics where applicable and server-side authorization. No foreign application shells, iframes, duplicate data/control layers or additional application runtime.
 
 ### Dark-only visual system
 
-The AutoDev Console has **one dark visual theme**.
-
-Do not ship a theme feature:
-
-- no light theme;
-- no Light/Dark/System selector;
-- no theme toggle;
-- no prefers-color-scheme product behavior;
-- no product-level theme persistence;
-- no parallel light chart palette or page-specific light styling.
-
-Use a small semantic dark token set for background, elevated surface, input/card surface, hover/selected surface, border, primary/secondary text, accent, success, warning, error, and chart series.
-
-The background/surface hierarchy (background, surface, surface-raised, input, hover, selected) is **black/neutral-charcoal, like OpenLIT's dark surfaces**: each token's red, green, and blue channels stay within a narrow tolerance of each other so the surface reads as true near-black gray, not a purple- or blue-tinted dark gray. The separate `border` and `border-strong` tokens use full-opacity brighter neutral grays so component, menu, and control edges remain distinguishable against every dark surface at **>= 3:1 non-text contrast**; do not attenuate neutral outline tokens with opacity modifiers. Status-colored borders retain their hues but also maintain >= 3:1 contrast at their rendered opacity. Accent, success, warning, error, and the chart-series tokens keep their own distinct semantic hues; the neutral border change must not desaturate or collapse those roles into each other. WCAG 2.1 AA thresholds (>= 4.5:1 for text and >= 3:1 for UI component boundaries) remain enforced by the contrast assertions in [`tests/autodev-console-target-state.test.ts`](../tests/autodev-console-target-state.test.ts).
-
-Prefer adapting OpenLIT's useful dark styling/components where they fit. Remove dead light-theme assets/tokens after dependency verification. A third-party primitive may internally carry unused theme code, but AutoDev must not expose or maintain light mode as a product capability.
-
-### One styling vocabulary, checked against the stylesheet it produces
-
-A Tailwind utility is a claim about the theme: it says "this element takes the Console's accent", and the theme answers by emitting a rule for it. Four such claims fail silently -- the page still renders, it just renders differently from what the source says -- so each is checked against what the Console actually writes rather than against a list of class names:
-
-- **Every utility names a token the theme defines.** A utility the theme has never heard of emits no rule at all: the element wears no background, no colour and no hover state, and nothing in the page says so.
-- **No class string writes two utilities for the same property.** The stylesheet decides the winner by its own order, not by the order they were written in, so one of them is dead and the author never learns which -- a muted colour written beside a status colour loses, and the status the operator is supposed to read never reaches the page.
-- **No utility names a raw Tailwind palette value**, including the directional forms (`border-l-amber-500` is the same palette entry as `border-amber-500`).
-- **No class string carries a literal interpolation.** An interpolation written inside a string that is not a template literal renders as the literal text `${...}`, so the element wears the classes around it and none of the ones the shared constant held.
-
-The first three are checked against the compiled stylesheet, so a utility the theme does know about is never reported and one it does not know about always is.
-
-The Console's source is checked for all four in [`console/tests/style-vocabulary.test.ts`](../console/tests/style-vocabulary.test.ts), and the absence of raw palette utilities is checked against the source as well in [`tests/autodev-console-target-state.test.ts`](../tests/autodev-console-target-state.test.ts).
-
-A role has **one spelling**, owned by the shared vocabulary under `console/src/components/ui/` and `console/src/components/forms/`: the control chrome (button, select, text field, checkbox), the text treatments, the status tones, the link treatments, the callouts and the headings. A feature view consumes those owners instead of restating them, and a role that needs a size or a weight of its own composes the shared treatment rather than copying it -- the section heading is the shared section label with a margin and a weight, and the action link is the shared link treatment with the caller's size.
+Use PatternFly's supported dark theme exclusively. Do not expose light/system modes, theme switching or theme persistence. Prefer upstream tokens and component variants; use minimal centralized supported overrides only to meet accessibility or essential product behavior. WCAG 2.1 AA text (4.5:1 for normal text) and applicable non-text contrast (3:1), visible keyboard focus, meaningful status labels and responsive layout remain acceptance requirements. Verify rendered components rather than requiring the old Tailwind palette, exact colors or stylesheet vocabulary.
 
 ### Page structure and density
 
@@ -129,17 +98,11 @@ Prefer dense tables, compact status summaries, tabs, drawers/sheets, and inline 
 
 Advanced diagnostics belong in secondary tabs/drawers unless they are the page's primary purpose. Charts belong primarily on Usage/history/observability surfaces; inventory/configuration pages should not become mini dashboards merely because telemetry exists.
 
-Shared primitives must cover at least navigation, page headers, breadcrumbs/context where needed, filters, tables, tabs, stat summaries, charts, status badges, forms, dialogs/drawers, empty/loading/error/unavailable states, permission matrices, activity/history, and read-only code/config viewers. A shared primitive covers a control _role_, not a single control: buttons, selects, text fields, and checkboxes each have one chrome, one size, and one accent for the whole product, and a feature view does not spell a control's chrome itself.
+Use upstream primitives for navigation, page headers, breadcrumbs, filters, tables, tabs, statistics, charts, status, forms, dialogs/drawers, empty/loading/error states and code/config inspection. Compose domain-specific permission matrices, activity/history, source views and operational controls from those primitives. Preserve accessible names, focus and keyboard behavior, truthful loading/disabled states and appropriate pointer affordances.
 
-A control's chrome has to say what the control does. The pointer is the primary signal that a thing is clickable, so every control that opens a list, toggles a value or applies an action shows it; a control that takes text shows the caret instead. The shared control chrome therefore carries no cursor of its own, and each role names its own. A button never wears a form input's chrome, and a form input never wears a button's chrome: the input chrome reserves space for a select chevron that a button does not draw, so a button wearing it is neither a button nor an input. A select that wears the shared chrome draws the shared chevron, so the space the chrome reserves for the indicator is never an empty gap, and a select never declares its own focus treatment -- the product has one canonical focus ring, defined once in `app/globals.css`.
+Responsive navigation must keep content usable at 390px and wider, without obscuring content at first paint or requiring hydration to correct layout. Adopt upstream responsive behavior rather than mandating a bespoke rail width or overlay implementation. Preserve real links, modified-click behavior, URL selection and server-confirmed form results.
 
-At narrow widths, navigation defaults to the compact rail; expanding it overlays rather than compresses page content. Selecting a destination or pressing Escape collapses the expanded navigation, while modified link-open gestures leave the current view state unchanged.
-
-**A viewport-dependent default is a stylesheet decision, not a post-hydration one.** The server-rendered page is the first thing an operator sees, and it is all a client without JavaScript ever sees, so a default that only JavaScript can settle is a default that is wrong until it is right. The narrow-width rail is settled by `app/globals.css` at first paint, and the component carries only the operator's explicit choice (`data-nav-preference`: `auto`, `collapsed` or `expanded`). The navigation must never cover the page it navigates: on a 390px viewport the rail is 56px beside the content, and the expanded overlay is reachable only by the operator asking for it.
-
-**Table implementation:** Use `@tanstack/react-table` as the shared headless engine for column/row models and applicable sorting, filtering and pagination. The Console owns accessible markup, compact styling, responsive layout and server/URL navigation; remove superseded custom table behavior rather than keeping parallel systems.
-
-Table columns declare a relative width weight, never an absolute CSS length. The shared table resolves weights to percentages of its own width, so a table fills its container instead of overflowing the page. The table keeps a minimum width equal to the widest declared weight total: below it the table region scrolls horizontally rather than shrinking columns under the budget their content was measured for. Column headers wrap at word boundaries rather than truncating, and a single-word header that still cannot fit breaks rather than hiding which column it labels. A column's weight must be large enough for its own header: a header that renders as an ellipsis is a layout defect, not acceptable truncation. Discrete cell content (chips, badges, model ids, environment variable names) stays atomic and wraps between items, never mid-token; flowing prose wraps on word boundaries and is clamped; single-value cells truncate with the full value reachable on hover.
+**Tables:** PatternFly owns table rendering, styling and responsive layout. Retain TanStack's headless models only where they provide necessary generic behavior; use server/URL-owned filtering, sorting and pagination where appropriate. Keep headers and identifiers legible, full values accessible and overflow confined to the table region. Do not require the old custom relative-width algorithm or duplicate table engines.
 
 ### One canonical owner and read-only configuration views
 
@@ -286,8 +249,12 @@ Runtime production dependencies. The shared executable resolver uses their
 package-owned entry points in the Runtime dependency closure, not global
 installations. Explicit `CODEX_BIN`, `CLAUDE_BIN`, `COPILOT_BIN` and
 `MCODE_BIN` overrides are supported and invalid overrides fail closed.
-Antigravity remains a native executable (`AGY_CLI_PATH` or the vendor's
-`~/.local/bin/agy`); it has no verified npm distribution. Missing pnpm
+Antigravity is managed by the same installer dependency lifecycle via Google's
+native installer, not an npm wrapper. It adopts a healthy `~/.local/bin/agy`,
+bootstraps missing or broken installations, supports an explicit latest-release
+update policy (`AUTODEV_UPDATE_AGY=1`), and verifies the executable and actual
+version read-only. `AGY_CLI_PATH` is an operator-owned override; the vendor does
+not document exact-version pinning. Missing pnpm
 tooling is a visible prerequisite failure, never an implicit switch to a
 different package or runtime manager. Installation must not create or rewrite
 the operator's `.zprofile` to select Node. JavaScript target repositories
@@ -361,7 +328,7 @@ console ──> core, data         # data: exported server-only read projections
 - `console/` may import exported, read-only `data/` query/projection interfaces on the server, but never query databases through private modules, mutate canonical/runtime state or carry storage credentials in browser code. **console/ never bypasses the Control API** to mutate state; all writes, approval actions and live state changes use authenticated Control API routes.
 - core/ remains infrastructure-independent. It owns portable Control API contracts; Runtime and Console independently validate and authorize their boundaries. `data/` adapts sources without becoming another source of truth. `runtime/` owns mutation/reconciliation and composition.
 - **One contract per API response, stated as a schema.** A Control API response is stated once, in core/ as a Zod schema, and the Runtime and the Console read that schema rather than each spelling the shape. The schema is the source of truth for the expected structure and types; the types are read out of it, so a type and the response it describes cannot drift apart. A producer names the contract revision the schema declares, and every reader validates against the same schema -- a reader may not accept a response another reader would refuse, and two readers may not disagree about which providers answered, which model ids are valid, or what a timestamp is. A response that no schema states is a gap to close in core/, not a shape for each side to guess at. Each side still authorizes its own boundary: sharing the shape is not sharing the authority.
-- Inside `console/`, **keep navigation resources as feature folders**. **Do not create agents/, skills/, mcps/, prompts/, etc. as separate packages** merely because they appear in navigation. The Console owns its shared UI library **until a real second UI consumer exists**.
+- Inside `console/`, **keep navigation resources as feature folders**. **Do not create agents/, skills/, mcps/, prompts/, etc. as separate packages** merely because they appear in navigation. The Console owns only shared domain-specific UI composition **until a real second UI consumer exists**; PatternFly owns the generic design system.
 - Shared producer telemetry belongs under `runtime/src/telemetry/` until another independent producer justifies an extracted package. `.rulesync/`, `config/`, `.github/` and `docs/` remain root-owned configuration, not code workspaces. **all four code workspaces share root formatting/lint/test/TypeScript policy**; any additional workspace must use the same standards.
 
 **Verifiable independence**
@@ -593,6 +560,8 @@ Provider authentication, subscription allowances, reset windows and model discov
   - **Dynamic session admission.** The Runtime resolves the workspace from trusted launch/session context (the client's launch directory, realpath'd), never from an agent-supplied MCP argument or header, applies the operator's default role and workspace policy (protected directories, hard denies, role restrictions, approval requirements), and issues an invocation/session-scoped gateway grant. The gateway binds every admitted request to that grant's workspace, role and session and refuses forged, expired or revoked grants. No manual registration, installer run or gateway restart is needed to work in a new directory, and opening one never writes persistent configuration.
   - **Lazy provisioning.** The gateway keeps no permanent endpoint per workspace/role combination and no service per project. Workspace-confined backend instances are started lazily when a session first needs them and reclaimed when idle: the filesystem confined to the authorized directory and approved shared roots; LSP, CocoIndex and CodeGraphContext initialized for that project; commands executed inside it; `xacpx` children inheriting its workspace and role constraints; memory, GitHub and Playwright under their existing scope and isolation policy. Global capabilities stay discoverable everywhere. Run-scoped servers are not workspace servers: the Playtesting server serves exactly one Runtime-launched run, bound by the run context the Runtime gives its process, and is never a gateway surface.
   - **Local versus external clients.** Local clients (Codex, Claude Code, ACP providers) obtain the workspace binding from an authorized local launch or supported native integration; a client limited to static global MCP registration uses a qualified gateway-facing adapter, and static registration itself never confers workspace authority. Remote clients (ChatGPT, Gemini) require independently authorized workspace selection and trusted session binding and never gain host filesystem access by naming a directory. This is a difference in authentication and admission, not a separate permission model.
+  - **Concurrent external workspaces (P0).** One installed ChatGPT app/gateway serves concurrent conversations in different registered or ad hoc projects, with no per-project installation, plugin, tunnel, endpoint, persistent registration, environment change or gateway restart. A user can nominate a project in a conversation; resolve and authorize that selection through trusted Runtime/operator context before issuing the existing canonical session grant. The platform conversation identity is a correlation key, not a workspace authorization credential. Unbound external conversations may discover capabilities and initiate admission but must not silently execute in AutoDev or another default project. Bind all workspace-dependent MCP invocations, commands, indexes, XACPX children, task ownership and telemetry to the same authorized workspace/role/session; never accept agent-supplied paths as authority or infer scope from a different conversation. Reuse canonical workspace resolution, grant verification and lazy backend provisioning. Rebinding requires explicit authorization and a new scope; never move existing tasks or grants to another workspace.
+  - **External workspace cutover gate (P0).** Through the same live ChatGPT app, admit two distinct conversations to AutoDev and a non-AutoDev project (including an unregistered project), concurrently exercise filesystem, Git/validation commands, LSP, CocoIndex, CodeGraphContext and XACPX delegation in each, verify correct source/results, workspace attribution and child/task isolation, reject unauthorized cross-project paths and unknown/forged/revoked bindings, and verify reconnect/restart preserves or safely re-establishes authorization. No global workspace switch or installer invocation may be needed between conversations. Retire the install-time external workspace as an execution authority at cutover; catalogue discovery must not imply execution authorization.
   - **No blanket access.** Never admit the user's home directory or AutoDev configuration as a workspace, introduce a second workspace registry, or fall back to direct MCP launches.
   - **Cutover gate (P0).** The current user-level MCP integrations stay until their gateway replacement supports ordinary ad hoc local use; verify actual native client behavior in both registered and previously unknown directories before removing them.
 - **One operator surface and observability.** The Console MCPs resource owns gateway health, discovery, effective role access, enrolled-client role/workspace bindings, read-only effective grants, and supported MCP lifecycle enable/disable controls through the existing authenticated Control API and revision-aware reconciliation. Reuse OpenLIT/OpenTelemetry MCP observations; correlate provider/client surface/role/workspace/session and tool outcome without logging arguments, results or secrets or duplicating spans/metrics.
@@ -711,7 +680,8 @@ An ACP change's mapping and test evidence must pass contract, unit, and lifecycl
 | [`write-file-atomic`](https://github.com/npm/write-file-atomic)                     | Atomic file replacement mechanics (unique temporary file, fsync, mode, rename, cleanup), reached only through the Data-owned `atomicWrite`/`atomicWriteSync` helpers; no handwritten temp-then-rename writers. Directory moves, lock claims and failure-evidence-preserving stores keep their own renames. |
 | [`p-queue`](https://github.com/sindresorhus/p-queue)                                | Queue/concurrency primitives only if one existing component cannot meet cross-provider scheduling needs; no duplicate queues.                                                                                                                                                                              |
 | [`quota-axi`](https://github.com/kunchenguid/quota-axi)                             | Subscription quota collection and report semantics via the supported pinned npm CLI; Runtime publishes its result unchanged, and Console shows usage bars plus a scoped yellow status for explicit fresh exhaustion without changing Runtime routing/health or historical OTel usage.                      |
-| [`@tanstack/react-table`](https://github.com/TanStack/table)                        | Shared headless Console table column/row models and generic table behavior; AutoDev retains accessible HTML, layout, styling and URL navigation.                                                                                                                                                           |
+| [PatternFly 6](https://www.patternfly.org/) | Sole Console design system: upstream styled components, layouts, navigation, tables, controls, icons and optional charts. AutoDev owns domain composition and control/data semantics. |
+| [`@tanstack/react-table`](https://github.com/TanStack/table) | Optional headless table models/behavior only where necessary beyond PatternFly; no competing rendering or styling system. |
 | `@jackwener/opencli`                                                                | Browser-backed model bridge, site/session serialization and accepted-turn idempotency.                                                                                                                                                                                                                     |
 | `@opentelemetry/*`                                                                  | **Instrumenting producers:** standard trace/span context, metrics, logs, GenAI/MCP semantics and authenticated OTLP export. AutoDev-owned spans identify logical tasks, physical attempts, tools and subagents without duplicating usage.                                                                  |
 | OpenLIT + ClickHouse                                                                | **Historical telemetry:** authenticated OTLP receiver, durable time-series/trace storage and fixed, privacy-filtered queries. Not live agent state, configuration writes, a second Console, or another router.                                                                                             |
@@ -830,7 +800,7 @@ AutoDev discovers user-level agents, skills and MCPs plus trusted workspace-loca
 
 ## 7. OpenLIT fork boundary
 
-OpenLIT is retained as infrastructure and a source of useful components/patterns. Do not preserve generic OpenLIT product features merely because they already exist. The retained OpenLIT server renders URL-filtered telemetry pages at request time; its image build must not statically prerender routes that consume search state.
+OpenLIT is retained as infrastructure and a reference for useful telemetry/domain interaction patterns, not a Console component or styling system. Do not preserve generic OpenLIT product features merely because they already exist. The retained OpenLIT server renders URL-filtered telemetry pages at request time; its image build must not statically prerender routes that consume search state.
 
 ### Keep/adapt
 
@@ -840,7 +810,7 @@ Retain or adapt:
 - ClickHouse telemetry storage and generic query plumbing;
 - trace, metric, and log querying/exploration;
 - GenAI usage/cost foundations;
-- time-range, chart, widget, trace, table, filter, status, form, dialog, and detail primitives that fit the AutoDev design system;
+- time-range, chart, trace, filter and detail interaction patterns, realized using the Console's upstream design system;
 - telemetry query/source abstractions;
 - Mem0 connector/domain capabilities are postponed for a future iteration; the custom PostgreSQL/pgvector memory engine and any temporary OpenLIT Memory bridge have been removed;
 - Evaluation definitions/results/history capabilities that remain independent of removed product concepts;
@@ -897,20 +867,12 @@ Do not create one OpenLIT account, organization, project, or environment per Aut
 
 ## 8. Component reuse and reference projects
 
-Reuse should reduce custom UI code without importing foreign product structure.
+Reuse should reduce custom UI code without importing foreign product structure. Prefer PatternFly's package-managed public components and native HTML, then existing maintained dependencies for genuinely uncovered behavior, then small AutoDev domain-specific composition. Other projects are references for domain semantics and proven interactions, not sources of copied components, styling systems or application shells. Qualify dependencies under the shared package-first contract; do not vendor or patch generic UI code.
 
-Prefer in this order:
-
-1. adapt an existing OpenLIT component that cleanly fits the AutoDev design system;
-2. reuse/adapt a small compatible component from another permissively reusable source;
-3. reproduce a proven interaction pattern in AutoDev components;
-4. write new bespoke UI only when the domain requires it.
-
-Before copying third-party code, verify the source revision, license/attribution requirements, dependency cost, and compatibility. Normalize reused components to AutoDev tokens, status vocabulary, accessibility, and APIs. Do not vendor an entire frontend framework/application to obtain a few controls.
 
 | Reference            | Reuse/adapt                                                                                                                              | Do not inherit                                                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| **OpenLIT**          | dark styling where useful; tables, filters, time range, charts/widgets, trace/detail patterns, Memory/Evaluation/Prompt/Agent components | generic product shell, Otter, docs/community chrome, auth/tenancy, generic dashboards, light theme, onboarding, removed modules |
+| **OpenLIT** | Time ranges, telemetry/trace detail, evaluation and source-inspection interaction patterns | Product shell, styling/components, Otter, docs/community chrome, auth/tenancy, generic dashboards, light theme, onboarding, removed modules |
 | **Langfuse**         | dense list/detail UX, trace inspection, filters, prompt version/diff interaction, compact observability patterns                         | organization/project/account SaaS hierarchy                                                                                     |
 | **LangWatch**        | composing configuration, runtime evidence, usage, failures, latency, and recent traces on one resource surface                           | a separate embedded observability application                                                                                   |
 | **Helicone**         | semantic visual tokens, consistent typography/layout, compact request/log detail patterns                                                | gateway/business-account product model                                                                                          |

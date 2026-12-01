@@ -147,10 +147,6 @@ export const HOST = process.env.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
 export const PORT = Number.parseInt(
   process.env.CODEX_MODEL_ROUTER_PORT ?? "4100"
 );
-export {
-  AGENT_ACTIVITY_TTL_MS,
-  agentActivity
-} from "@simulatorlife/autodev-runtime/agents";
 getDefaultUsageTracker().setActivityTracker(agentActivity);
 const CODEX_HOME =
   process.env.CODEX_HOME ?? `${process.env.HOME ?? process.cwd()}/.codex`;
@@ -1135,7 +1131,6 @@ Resolve the client surface that originated an HTTP request from Codex's
 `originator` header, falling back to the product token of `User-Agent`.
 Returns `null` when neither header carries an observable originator.
 */
-export { requestClientSurface } from "./client-surface.ts";
 
 /**
 Who is asking: the session (a Codex root thread and its whole agent tree

@@ -54,10 +54,10 @@ export interface SharedSubagentSlotRecord {
 }
 
 // This is the wire contract, not the mutable snapshot revision below.
-// Version 1 requires atomic managed-turn reservation and release.
-// Older workers may omit negotiation during an explicitly retained rollback;
-// new workers must receive a compatible acknowledgement before readiness.
-export { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
+// Version 2 requires atomic managed-turn reservation, release, and explicit
+// RPC capability negotiation. Older workers may omit negotiation during an
+// explicitly retained rollback; new workers must receive a compatible
+// acknowledgement before readiness.
 
 export interface SharedRouterStateSnapshot {
   version: number;
@@ -691,6 +691,7 @@ export class SharedRouterStateServer {
               const merged = mergeQuotaPollPersistence(this.persistedSections[key], payload.sections[key]);
               if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {
                 this.persistedSections[key] = merged;
+                this.quotaPoll.restore(merged);
                 quotaChanged = true;
               }
             } else {
@@ -768,7 +769,15 @@ export class SharedRouterStateServer {
       // instead of taking the supervisor down as an uncaught EPIPE.
       socket.on("error", () => undefined);
       socket.once("close", () => {
+        const closedClient = this.clients.get(socket);
         this.clients.delete(socket);
+        const owner = closedClient?.generationId;
+        if (
+          owner &&
+          ![...this.clients.values()].some((client) => client.generationId === owner)
+        ) {
+          this.managedTurns.purgeOwner(owner);
+        }
       });
     });
     this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
@@ -892,12 +901,24 @@ export class SharedRouterStateClient {
     try {
       const reply = await this.call("hello", {
         generationId: this.generationId,
-        minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION
+        minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+        requiredCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
       });
       if (!isRecord(reply) || typeof reply.sharedStateContractVersion !== "number" ||
           !Number.isSafeInteger(reply.sharedStateContractVersion) ||
           reply.sharedStateContractVersion < SHARED_ROUTER_STATE_CONTRACT_VERSION) {
         throw new Error(`Incompatible Router shared-state contract: worker requires ${SHARED_ROUTER_STATE_CONTRACT_VERSION}, ingress provides ${isRecord(reply) ? String(reply.sharedStateContractVersion ?? "legacy (unversioned)") : "invalid response"}. Restart the ingress with a compatible Runtime.`);
+      }
+      const advertisedCapabilities = Array.isArray(reply.sharedStateCapabilities)
+        ? new Set(reply.sharedStateCapabilities)
+        : null;
+      const missingCapabilities = SHARED_ROUTER_STATE_RPC_ACTIONS.filter(
+        (action) => !advertisedCapabilities?.has(action)
+      );
+      if (missingCapabilities.length > 0) {
+        throw new Error(
+          `Incompatible Router shared-state capabilities: ingress lacks ${missingCapabilities.join(", ")}. Restart the ingress with a compatible Runtime.`
+        );
       }
       const initial = reply as unknown as SharedRouterStateSnapshot;
       // A compatible server may broadcast a newer revision in the same
@@ -914,7 +935,7 @@ export class SharedRouterStateClient {
     }
   }
 
-  async call(action: string, payload: Record<string, unknown>): Promise<unknown> {
+  async call(action: SharedRouterStateAction, payload: Record<string, unknown>): Promise<unknown> {
     if (this.isClosed || !this.socket || this.socket.destroyed) {
       throw new Error("Shared state client is not connected");
     }
@@ -937,7 +958,7 @@ export class SharedRouterStateClient {
     }
   }
 
-  notify(action: string, payload: Record<string, unknown>): void {
+  notify(action: SharedRouterStateAction, payload: Record<string, unknown>): void {
     if (this.isClosed || !this.socket || this.socket.destroyed) return;
     void this.call(action, payload).catch(() => undefined);
   }
