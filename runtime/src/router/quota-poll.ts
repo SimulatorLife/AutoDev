@@ -27,6 +27,7 @@ import {
   candidateQuotaExclusion,
   type CandidateQuotaExclusion,
   isFreshQuotaEntry,
+  isQuotaAxiProvider,
   isQuotaAxiReport,
   quotaEntryForCandidate,
   type QuotaAxiProvider,
@@ -252,7 +253,7 @@ export class QuotaPoll {
           if (!observation || typeof observation !== "object" ||
               !Number.isFinite(observation.observedAt) ||
               observation.entry?.provider !== provider ||
-              !isQuotaAxiReport({ generatedAt: report.generatedAt, providers: [observation.entry] }) ||
+              !isQuotaAxiProvider(observation.entry) ||
               !isFreshQuotaEntry(observation.entry)) return false;
           const scopes = observation.entry.quotaSemantics?.effectiveAvailability;
           return Array.isArray(scopes) && scopes.length === 1 &&

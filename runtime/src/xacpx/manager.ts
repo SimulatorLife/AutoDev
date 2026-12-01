@@ -30,6 +30,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
+  type SendRequestOptions,
   type Stream
 } from "@agentclientprotocol/sdk";
 import {
@@ -190,6 +191,63 @@ export type XacpxTurnEvent = {
 
 export interface XacpxTurnEventSink {
   emit(event: XacpxTurnEvent): void;
+}
+
+/** Content-free progress from the actual turn owner, not a synthetic heartbeat. */
+export interface XacpxTurnProgress {
+  readonly at: string;
+  readonly summary: string;
+}
+
+export const XACPX_STUCK_AFTER_MS = 5 * 60_000;
+const PROGRESS_REPORT_INTERVAL_MS = 5_000;
+const ACP_CANCEL_GRACE_MS = 5_000;
+const ACP_STARTUP_TIMEOUT_MS = 60_000;
+
+type TurnProgressObserver = (progress: XacpxTurnProgress) => void;
+
+interface ActiveTurn {
+  readonly controller: AbortController;
+  readonly settled: Promise<void>;
+  readonly onProgress: TurnProgressObserver | undefined;
+  progress: XacpxTurnProgress | null;
+  lastReportedAt: number;
+  observedProviderUpdate: boolean;
+}
+
+/** Keep the SDK's single update consumer; retain text exactly as readText did,
+ * while projecting only bounded, content-free execution milestones. */
+async function readAcpTurnText(
+  session: ActiveSession,
+  observe: (summary: string) => void
+): Promise<string> {
+  let output = "";
+  for (;;) {
+    const message = await session.nextUpdate();
+    if (message.kind === "stop") return output;
+    const update = message.update;
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk":
+        if (update.content.type === "text") output += update.content.text;
+        observe("Provider producing response");
+        break;
+      case "agent_thought_chunk":
+        observe("Provider reasoning");
+        break;
+      case "tool_call":
+        observe("Provider reported a tool call");
+        break;
+      case "tool_call_update":
+        observe("Provider reported a tool update");
+        break;
+      case "plan":
+        observe("Provider updated its plan");
+        break;
+      default:
+        // Configuration and presentation notifications are not evidence of work.
+        break;
+    }
+  }
 }
 
 function reportedTokenCount(value: unknown): number | null {
@@ -727,7 +785,8 @@ model; the ACP selector catches an adapter that substitutes another model.
 async function confirmAcpSessionAllocation(
   connection: ClientConnection,
   activeSession: ActiveSession,
-  launch: AcpProviderLaunchSpec
+  launch: AcpProviderLaunchSpec,
+  optionsForRequest?: SendRequestOptions
 ): Promise<void> {
   let options = activeSession.newSessionResponse.configOptions;
   // Older transports may omit config options; the documented launch
@@ -835,7 +894,8 @@ async function confirmAcpSessionAllocation(
         sessionId: activeSession.sessionId,
         configId: option.id,
         value: desired
-      }
+      },
+      optionsForRequest
     );
     options = response.configOptions;
     if (!matches(findOption(options))) {
@@ -874,17 +934,19 @@ async function confirmAcpSessionAllocation(
  */
 async function verifyAcpAuthentication(
   connection: ClientConnection,
-  capabilities: unknown
+  capabilities: unknown,
+  startupSignal: AbortSignal
 ): Promise<void> {
   if (!isRecord(capabilities) || !isRecord(capabilities.auth) ||
       !isRecord(capabilities.auth.status)) return;
   let status: unknown;
   try {
     status = await connection.agent.request("auth/status", {}, {
-      cancellationSignal: AbortSignal.timeout(7_000),
+      cancellationSignal: AbortSignal.any([startupSignal, AbortSignal.timeout(7_000)]),
       stopWaitingOnCancel: true
     });
   } catch (error) {
+    startupSignal.throwIfAborted();
     if (error instanceof RequestError && error.code === RequestError.authRequired().code)
       throw error;
     // A failed status probe is not evidence that the user is logged out.
@@ -898,7 +960,8 @@ async function connectLiveAcpSession(
   request: PlanSessionRequest,
   launch: AcpProviderLaunchSpec,
   acpTransportFactory: AcpTransportFactory,
-  receipt?: number
+  receipt?: number,
+  signal?: AbortSignal
 ): Promise<LiveAcpSessionHandle> {
   let transport: AcpTransportConnection;
   try {
@@ -910,6 +973,22 @@ async function connectLiveAcpSession(
     throw error;
   }
   let connection: ClientConnection | undefined;
+  // Keep cooperative cancellation during negotiation, but stop waiting for
+  // an adapter that never answers. Closing the transport below is still
+  // required; the SDK cancellation is not evidence of executor settlement.
+  const cancellation = new AbortController();
+  let cancelDeadline: NodeJS.Timeout | undefined;
+  const onAbort = () => {
+    cancelDeadline = setTimeout(() => cancellation.abort(signal?.reason), ACP_CANCEL_GRACE_MS);
+    cancelDeadline.unref();
+  };
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+  const startupSignal = AbortSignal.any([
+    cancellation.signal,
+    AbortSignal.timeout(ACP_STARTUP_TIMEOUT_MS)
+  ]);
+  const optionsForRequest = { cancellationSignal: startupSignal, stopWaitingOnCancel: true };
   try {
     const client = new ClientApp({
       name: `autodev-xacpx-${launch.provider}`
@@ -922,15 +1001,17 @@ async function connectLiveAcpSession(
     const initialized = await connection.agent.request(AGENT_METHODS.initialize, {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {}
-    });
-    await verifyAcpAuthentication(connection, initialized.agentCapabilities);
+    }, optionsForRequest);
+    await verifyAcpAuthentication(connection, initialized.agentCapabilities, startupSignal);
+    startupSignal.throwIfAborted();
     const activeSession = await connection.agent
       .buildSession({
         cwd: launch.cwd,
         mcpServers: [...launch.acpMcpServers]
       })
-      .start();
-    await confirmAcpSessionAllocation(connection, activeSession, launch);
+      .start(optionsForRequest);
+    await confirmAcpSessionAllocation(connection, activeSession, launch, optionsForRequest);
+    startupSignal.throwIfAborted();
     return {
       transport,
       connection,
@@ -959,6 +1040,9 @@ async function connectLiveAcpSession(
       throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
     }
     throw error;
+  } finally {
+    clearTimeout(cancelDeadline);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -1000,10 +1084,7 @@ export class XacpxSessionManager {
   private readonly opencliRunner: OpencliRunner;
   private readonly pinLedger: AcpPinLedgerPublisher | null;
   private readonly closingSessions = new Map<string, Promise<boolean>>();
-  private readonly activeTurns = new Map<string, {
-    controller: AbortController;
-    settled: Promise<void>;
-  }>();
+  private readonly activeTurns = new Map<string, ActiveTurn>();
   private readonly uncertainCoordinatorCleanup = new Set<string>();
   private readonly recoveryTicketFactories = new Map<string, () => number>();
 
@@ -1055,6 +1136,52 @@ export class XacpxSessionManager {
     return this.liveSessions.has(sessionId);
   }
 
+  getSessionProgress(sessionId: string): XacpxTurnProgress | null {
+    return this.activeTurns.get(sessionId)?.progress ?? null;
+  }
+
+  /** Wire-compatible XACPX activity view. Outstanding work is not liveness. */
+  describeSessionActivity(sessionId: string): {
+    state: "idle" | "running" | "unreachable";
+    activity: { status: "idle" | "working" | "waiting"; summary?: string };
+  } {
+    const turn = this.activeTurns.get(sessionId);
+    const live = this.liveSessions.get(sessionId);
+    if (live && (live.connection.signal.aborted || live.transport.isAlive?.() === false)) {
+      return { state: "unreachable", activity: { status: "waiting", summary: "ACP transport is closed or its executor has exited" } };
+    }
+    if (!turn) return { state: "idle", activity: { status: "idle" } };
+    const progress = turn.progress;
+    const age = progress ? Date.now() - Date.parse(progress.at) : Infinity;
+    const working = turn.observedProviderUpdate && age < XACPX_STUCK_AFTER_MS;
+    return {
+      state: "running",
+      activity: {
+        status: working ? "working" : "waiting",
+        summary: progress
+          ? `${progress.summary}; last observed ${progress.at}${age >= XACPX_STUCK_AFTER_MS ? " (no recent progress)" : ""}`
+          : "Turn outstanding; no progress observed"
+      }
+    };
+  }
+
+  private reportTurnProgress(sessionId: string, summary: string, providerUpdate = false): void {
+    const turn = this.activeTurns.get(sessionId);
+    if (!turn) return;
+    const now = Date.now();
+    const progress = { at: new Date(now).toISOString(), summary };
+    turn.progress = progress;
+    const firstProviderUpdate = providerUpdate && !turn.observedProviderUpdate;
+    turn.observedProviderUpdate = providerUpdate;
+    if (providerUpdate) this.activityTracker.touch(sessionId, { timestamp: now });
+    // Stream chunks can be numerous: keep latest evidence in memory but
+    // checkpoint only bounded samples; phase transitions are always recorded.
+    if (providerUpdate && !firstProviderUpdate &&
+        now - turn.lastReportedAt < PROGRESS_REPORT_INTERVAL_MS) return;
+    turn.lastReportedAt = now;
+    turn.onProgress?.(progress);
+  }
+
   /**
    * A new delegation may continue an existing idle executor only while its
    * provider/model pin is still eligible. A pin without an executor is not a
@@ -1070,7 +1197,8 @@ export class XacpxSessionManager {
       this.startsExecutor(sessionId) ||
       opencli?.active ||
       opencli?.uncertain ||
-      this.liveSessions.get(sessionId)?.transport.isAlive?.() === false
+      this.liveSessions.get(sessionId)?.transport.isAlive?.() === false ||
+      this.liveSessions.get(sessionId)?.connection.signal.aborted === true
     )
       return false;
     try {
@@ -1361,7 +1489,8 @@ export class XacpxSessionManager {
   async executeTurn(
     request: PlanSessionRequest,
     environment: NodeJS.ProcessEnv = process.env,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onProgress?: TurnProgressObserver
   ): Promise<SessionTurnResult> {
     if (this.closingSessions.has(request.sessionId))
       throw new Error("XACPX session is closing.");
@@ -1369,11 +1498,15 @@ export class XacpxSessionManager {
       throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
     const controller = new AbortController();
     const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
-    this.activeTurns.set(request.sessionId, { controller, settled });
+    this.activeTurns.set(request.sessionId, {
+      controller, settled, onProgress, progress: null,
+      lastReportedAt: 0, observedProviderUpdate: false
+    });
     const turnSignal = signal
       ? AbortSignal.any([signal, controller.signal])
       : controller.signal;
     try {
+      this.reportTurnProgress(request.sessionId, "Selecting provider and admitting turn");
       if (this.pins.has(request.sessionId))
         return await this.executeTurnOnce(request, environment, turnSignal, new Set(), false);
       return await this.policy.executeWithAllocationFallback(
@@ -1467,6 +1600,7 @@ export class XacpxSessionManager {
     recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void
   ): Promise<SessionTurnResult> {
     recordLaunch("admitted", plan.session);
+    this.reportTurnProgress(request.sessionId, "Turn admitted; preparing executor");
     const clientSurface = this.resolveClientSurface(
       plan.session.sessionId,
       plan.session.parentSessionId,
@@ -1516,7 +1650,9 @@ export class XacpxSessionManager {
         recordLaunch("started", plan.session);
         try {
           receipt = this.recoveryTicket(plan.session.parentSessionId);
+          this.reportTurnProgress(request.sessionId, "OpenCLI request submitted; awaiting provider");
           result = await this.opencliRunner(plan.task, controller.signal);
+          this.reportTurnProgress(request.sessionId, "OpenCLI response received; settling turn");
           if (controller.signal.aborted) {
             throw new Error("OpenCLI turn cancelled.");
           }
@@ -1565,9 +1701,10 @@ export class XacpxSessionManager {
 
       let handle = this.liveSessions.get(request.sessionId);
       if (!handle) {
+        this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");
         const receipt = this.recoveryTicket(plan.session.parentSessionId);
         try {
-          handle = await connectLiveAcpSession(request, plan.launch, this.acpTransportFactory, receipt);
+          handle = await connectLiveAcpSession(request, plan.launch, this.acpTransportFactory, receipt, signal);
         } finally {
           if (receipt !== undefined) closeSync(receipt);
         }
@@ -1589,8 +1726,18 @@ export class XacpxSessionManager {
       recordLaunch("started", plan.session);
 
       signal?.throwIfAborted();
+      const activeHandle = handle;
+      let cancelDeadline: NodeJS.Timeout | undefined;
       const onAbort = (): void => {
+        this.reportTurnProgress(request.sessionId, "Cancellation requested; awaiting executor settlement");
         void this.cancelTransport(request.sessionId).catch(() => undefined);
+        // Cooperative ACP cancellation is preferred. If the provider never
+        // acknowledges it, close the SDK connection to reject pending reads
+        // and let the existing supervised cleanup verify executor settlement.
+        cancelDeadline = setTimeout(() => {
+          activeHandle.connection.close(new Error("ACP cancellation acknowledgement deadline elapsed."));
+        }, ACP_CANCEL_GRACE_MS);
+        cancelDeadline.unref();
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
@@ -1603,11 +1750,16 @@ export class XacpxSessionManager {
           : request.promptOrTask;
       handle.promptSent = true;
       try {
+        this.reportTurnProgress(request.sessionId, "ACP prompt submitted; awaiting provider");
         [promptResponse, outputText] = await Promise.all([
           handle.activeSession.prompt(turnPrompt),
-          handle.activeSession.readText()
+          readAcpTurnText(handle.activeSession, (summary) => {
+            if (!signal?.aborted) this.reportTurnProgress(request.sessionId, summary, true);
+          })
         ]);
+        this.reportTurnProgress(request.sessionId, "ACP response received; settling turn");
       } finally {
+        clearTimeout(cancelDeadline);
         signal?.removeEventListener("abort", onAbort);
       }
       verifyAcpTurnCompletion(
@@ -1686,7 +1838,9 @@ export class XacpxSessionManager {
       });
       // Retire a provider-failed ACP executor at the transport owner, not
       // only at delegate.request: peer and direct ACP turns share this path.
-      if (!cancelled && !isCleanupFailure && plan.kind === "acp" && (failureClass || limit)) {
+      if (!isCleanupFailure && plan.kind === "acp" &&
+          ((!cancelled && (failureClass || limit)) ||
+            (cancelled && this.liveSessions.get(request.sessionId)?.connection.signal.aborted))) {
         try {
           // Internal failure cleanup must not wait for its own turn to settle.
           await this.closeSessionOnce(plan.session.sessionId);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -18,6 +18,7 @@ import {
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import {
   parseEnvironmentFileToken,
@@ -50,7 +51,7 @@ export function ensureConsoleSecrets(root = repoRoot): void {
 
   if (!existsSync(canonicalSecrets) || !existsSync(consoleEnvironment)) {
     writeLine("[dev] Initializing console secrets (console/.env.local)...");
-    const result = spawnSync("bash", [script], {
+    const result = runCommandSync("bash", [script], {
       stdio: "inherit",
       cwd: root
     });
@@ -101,7 +102,7 @@ export function ensureConsoleSecrets(root = repoRoot): void {
     writeLine(
       "[dev] Synchronizing console/.env.local with active OpenLIT secrets..."
     );
-    const result = spawnSync("bash", [script], {
+    const result = runCommandSync("bash", [script], {
       stdio: "inherit",
       cwd: root
     });
@@ -188,10 +189,10 @@ function runDevelopmentCommand(
   arguments_: readonly string[],
   options: DevCommandOptions
 ): DevCommandResult {
-  const result = spawnSync(command, [...arguments_], {
+  const result = runCommandSync(command, [...arguments_], {
     cwd: options.cwd,
     stdio: options.stdio,
-    timeout: options.timeoutMs,
+    timeoutMs: options.timeoutMs,
     env: options.env
   });
   return { status: result.status, error: result.error };

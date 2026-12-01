@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 
 import {
   codexCliVersion,
@@ -76,14 +76,26 @@ function runtimeFixture(): {
   for (const file of [
     "bundled-plugins.ts",
     "executable-path.ts",
-    "executables.ts"
+    "executables.ts",
+    "subprocess.ts"
   ]) {
     copyFileSync(
       new URL(`../../runtime/src/shared/${file}`, import.meta.url),
       join(moduleDir, file)
     );
   }
-  const scope = join(root, "runtime", "node_modules", "@jackwener");
+  // The copied resolver reads a CLI's version through the Runtime's own
+  // command runner, so the fixture needs the dependency that runner imports --
+  // the way an installed Runtime's dependency closure has it.
+  const modulesDirectory = join(root, "runtime", "node_modules");
+  mkdirSync(modulesDirectory, { recursive: true });
+  symlinkSync(
+    realpathSync(
+      fileURLToPath(new URL("../../runtime/node_modules/execa", import.meta.url))
+    ),
+    join(modulesDirectory, "execa")
+  );
+  const scope = join(modulesDirectory, "@jackwener");
   return {
     root,
     load: () => import(pathToFileURL(modulePath).href),

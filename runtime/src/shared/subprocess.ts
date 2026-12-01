@@ -16,6 +16,23 @@ was cancelled -- is an *error*, because there is no exit code to report.
 
 import { execa, execaSync } from "execa";
 
+/**
+Where a command's output goes.
+
+One value applies to every stream; an array names each stream separately, so a
+command can keep its diagnostics on the terminal while its ordinary output
+stays out of the way.
+*/
+export type CommandStdio =
+  | "ignore"
+  | "pipe"
+  | "inherit"
+  | readonly [
+      "ignore" | "pipe" | "inherit",
+      "ignore" | "pipe" | "inherit",
+      "ignore" | "pipe" | "inherit"
+    ];
+
 export interface CommandOptions {
   /**
   The directory the command runs in.
@@ -30,7 +47,7 @@ export interface CommandOptions {
   /**
   Where the command's output goes.
   */
-  readonly stdio?: "ignore" | "pipe" | "inherit" | undefined;
+  readonly stdio?: CommandStdio | undefined;
   /**
   How long the command may run before it is killed.
   */

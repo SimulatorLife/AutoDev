@@ -208,6 +208,26 @@ test("a restarted router keeps the retry moment and the read interval", () => {
   assert.deepEqual(after.plan(NOW + 10 * MINUTE)?.providers, ["minimax"]);
 });
 
+test("a report that is not quota-axi's own is refused and the last report is kept", () => {
+  // The poll publishes quota-axi's report, not something shaped like it. A
+  // read that produced anything else leaves the poll with the report it
+  // already had rather than with a half-parsed one.
+  const poll = pollAfterRead([provider("claude")]);
+  assert.throws(
+    () =>
+      poll.accept(
+        { generatedAt: "not a time", providers: [] } as never,
+        FULL_READ,
+        NOW + MINUTE
+      ),
+    /Invalid quota-axi report/u
+  );
+  assert.deepEqual(
+    poll.report?.providers.map((entry) => entry.provider),
+    ["claude"]
+  );
+});
+
 test("a malformed persisted record is discarded and the poll reads everything", () => {
   for (const value of [
     null,

@@ -40,7 +40,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { execaSync } from "execa";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 /**
 A fixed order for the hashed inputs; a different order (a new ICU) only names
@@ -157,7 +157,7 @@ export const deployWithPnpm: DeployRuntimeClosure = (
   repositoryRoot,
   target
 ) => {
-  execaSync(
+  const result = runCommandSync(
     "pnpm",
     [
       "--filter",
@@ -170,6 +170,13 @@ export const deployWithPnpm: DeployRuntimeClosure = (
     ],
     { cwd: repositoryRoot, stdio: ["ignore", "ignore", "inherit"] }
   );
+  if (result.status !== 0)
+    throw (
+      result.error ??
+      new Error(
+        `pnpm deploy of ${RUNTIME_PACKAGE} failed with exit status ${String(result.status)}.`
+      )
+    );
 };
 
 export interface RuntimeDependencyClosureResult {
@@ -189,16 +196,17 @@ function cloneSeededClosure(seedTarget: string, build: string): boolean {
     !doesExist(path.join(seedTarget, "node_modules"))
   )
     return false;
-  try {
-    // APFS copy-on-write clone preserves relative symlinks and allocates
-    // distinct inodes (never hard links), so the cloned closure keeps full
-    // filesystem isolation while skipping a second `pnpm deploy`.
-    execaSync("/bin/cp", ["-cRp", seedTarget, build], { stdio: "ignore" });
-    return doesExist(path.join(build, "node_modules"));
-  } catch {
+  // APFS copy-on-write clone preserves relative symlinks and allocates
+  // distinct inodes (never hard links), so the cloned closure keeps full
+  // filesystem isolation while skipping a second `pnpm deploy`.
+  const clone = runCommandSync("/bin/cp", ["-cRp", seedTarget, build], {
+    stdio: "ignore"
+  });
+  if (clone.status !== 0) {
     rmSync(build, { recursive: true, force: true });
     return false;
   }
+  return doesExist(path.join(build, "node_modules"));
 }
 
 /**

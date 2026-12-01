@@ -6,6 +6,7 @@ import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 
 import {
   nativeSessionIdentity,
+  OBSERVED_WORKSPACE,
   type NativeSessionObservation
 } from "../shared/native-session-observation.ts";
 
@@ -40,25 +41,29 @@ export function createChatgptSessionObserver(
         sessionId: key
       });
       if (!sessionId) return undefined;
+      const label = workspace !== null && OBSERVED_WORKSPACE.test(workspace)
+        ? workspace
+        : null;
       let activity = active.get(key);
       if (!activity) {
         if (active.size >= MAX_ACTIVE_CONVERSATIONS) return undefined;
-        activity = { count: 0, workspace, queue: Promise.resolve() };
+        activity = { count: 0, workspace: label, queue: Promise.resolve() };
         active.set(key, activity);
-      } else if (workspace !== null) {
-        activity.workspace = workspace;
       }
       const entry = activity;
+      const workspaceChanged = label !== null && entry.workspace !== label;
+      if (workspaceChanged) entry.workspace = label;
       // Preserve ordering across backends and concurrent calls. Observation
       // failure never changes the tool result or blocks backend execution.
       const enqueue = (event: "tool_start" | "tool_stop") => {
+        const observedWorkspace = entry.workspace;
         entry.queue = entry.queue
           .then(() => post({
             client: "chatgpt",
             sessionId: key,
             event,
             model: null,
-            workspace: entry.workspace
+            workspace: observedWorkspace
           }))
           .catch(() => {
             // The observation endpoint is best effort.
@@ -69,6 +74,10 @@ export function createChatgptSessionObserver(
         enqueue("tool_start");
         entry.heartbeat = setInterval(() => enqueue("tool_start"), HEARTBEAT_MS);
         entry.heartbeat.unref();
+      } else if (workspaceChanged) {
+        // A newly admitted call can enrich an overlapping unbound control
+        // observation. Publish the verified label without waiting for heartbeat.
+        enqueue("tool_start");
       }
       let finished = false;
       return {

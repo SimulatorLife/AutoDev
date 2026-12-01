@@ -19,8 +19,9 @@ import {
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { execa } from "execa";
+import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
+import { settledWithin } from "../shared/bounded-wait.ts";
 import { operatorRecoveryRequestSchema } from "../xacpx/coordinator-journal.ts";
 
 import {
@@ -70,6 +71,12 @@ import { ROUTING_POLICY } from "./routing.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
+
+/**
+How long the router waits for a cancelled quota read to settle before it
+stops waiting and exits anyway.
+*/
+const QUOTA_READ_SETTLE_MS = 2000;
 
 let fatalExitPromise: Promise<void> | null = null;
 
@@ -226,39 +233,48 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         // quota-axi returns 1 when every provider failed, but still emits its
         // authoritative report. Preserve that report instead of interpreting
         // the exit status as a replacement availability model.
-        const result = await execa(quotaAxiExecutable, quotaAxiArguments(plan), {
-          cwd: runtimePackageRoot,
-          encoding: "utf8",
-          reject: false,
-          signal: quotaAxiAbort.signal,
-          env: claudeQuotaAxiEnvironment({
-            ...process.env,
-            PATH: [
-              runtimeBinDirectory,
-              path.dirname(process.execPath),
-              ...cliDirectories,
-              process.env.PATH
-            ]
-              .filter(Boolean)
-              .join(path.delimiter)
-          })
-        });
-        if (result.exitCode !== 0 && result.exitCode !== 1) {
-          reject(result.failed ?? new Error("quota-axi could not be read."));
-          return;
-        }
-        try {
-          QUOTA_POLL.accept(
-            JSON.parse(result.stdout) as QuotaAxiReport,
-            plan,
-            Date.now()
+        const outcome = await runCommand(
+          quotaAxiExecutable,
+          quotaAxiArguments(plan),
+          {
+            cwd: runtimePackageRoot,
+            env: claudeQuotaAxiEnvironment({
+              ...process.env,
+              PATH: [
+                runtimeBinDirectory,
+                path.dirname(process.execPath),
+                ...cliDirectories,
+                process.env.PATH
+              ]
+                .filter(Boolean)
+                .join(path.delimiter)
+            }),
+            signal: quotaAxiAbort.signal
+          }
+        );
+        // A read that never produced a status could not be run at all; a status
+        // outside the two quota-axi uses means the report it printed is not one
+        // this poll can trust.
+        if (outcome.status === null)
+          throw outcome.error ?? new Error("quota-axi could not be read.");
+        if (outcome.status !== 0 && outcome.status !== 1)
+          throw new Error(`quota-axi exited with status ${outcome.status}.`);
+        QUOTA_POLL.accept(
+          JSON.parse(outcome.stdout) as QuotaAxiReport,
+          plan,
+          Date.now()
+        );
+        scheduleRouterStatePersist();
+      })()
+        .then(() => resolve())
+        .catch((error: unknown) => {
+          // A read that failed leaves the poll without a report. Say so: the
+          // Console shows no quota, and only this line says why.
+          writeErrorLine(
+            `AutoDev quota-axi read failed: ${error instanceof Error ? error.message : String(error)}`
           );
-          scheduleRouterStatePersist();
-          resolve();
-        } catch (parseError) {
-          reject(parseError);
-        }
-      })().catch(reject);
+          reject(error);
+        });
     }).finally(() => {
       quotaAxiRefresh = null;
     });
@@ -316,6 +332,20 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     return xacpxShutdown;
   };
 
+  /**
+   *Wait for the quota read that is still running to settle.
+
+   The read is cancelled on the way out, but a cancelled read is only settled
+   once its process is gone. Waiting for it keeps the quota-axi process from
+   outliving the router and still writing its cache into the home the router
+   was reading.
+   */
+  const settleQuotaRead = async (): Promise<void> => {
+    const inFlight = quotaAxiRefresh;
+    if (!inFlight) return;
+    await settledWithin(inFlight, QUOTA_READ_SETTLE_MS);
+  };
+
   const sigtermHandler = (signal: string) => {
     if (processShutdown) return;
     processShutdown = (async () => {
@@ -327,6 +357,11 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         closeXacpxIpcSafely()
       ]);
       cleanup();
+      // The quota read was cancelled by the cleanup; wait for it to settle so
+      // its process is gone before this process exits. The provider CLI probes
+      // were cancelled the same way, and a CLI that is still installing itself
+      // must not outlive the Runtime that asked it for a version.
+      await Promise.all([settleQuotaRead(), cliVersions?.settled() ?? Promise.resolve()]);
       // Direct HTTP ACP sessions may be part of the HTTP drain. Close them
       // only after that drain and coordinator-owned cleanup have settled.
       await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);

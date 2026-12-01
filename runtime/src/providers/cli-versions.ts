@@ -31,6 +31,8 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { execa } from "execa";
 
+import { settledWithin } from "../shared/bounded-wait.ts";
+
 /**
 How long a CLI gets to answer `--version`.
 
@@ -53,6 +55,10 @@ upgraded CLI is visible within a working session and long enough that the
 refresh costs six process starts an hour.
 */
 const CLI_VERSION_REFRESH_INTERVAL_MS = 10 * 60_000;
+/**
+How long a stopped service waits for its cancelled probe to settle.
+*/
+const CLI_VERSION_SETTLE_MS = 2000;
 /**
 A version, as the CLIs that serve providers print them.
 
@@ -268,7 +274,8 @@ this function only translates its result into the provider-version contract.
 export async function captureCliVersion(
   command: ProviderCliCommand,
   timeoutMs: number = CLI_VERSION_TIMEOUT_MS,
-  environment?: NodeJS.ProcessEnv
+  environment?: NodeJS.ProcessEnv,
+  signal?: AbortSignal
 ): Promise<CliVersionCapture> {
   let outputBytes = 0;
   let isExceededOutputBound = false;
@@ -282,6 +289,7 @@ export async function captureCliVersion(
       timeout: timeoutMs,
       forceKillAfterDelay: 250,
       reject: false,
+      ...(signal !== undefined && { cancelSignal: signal }),
       env: {
         ...(environment ?? process.env),
         PATH: runtimeNodePath(environment ?? process.env),
@@ -308,6 +316,12 @@ export async function captureCliVersion(
     };
   }
 
+  if (result.isCanceled) {
+    return {
+      ok: false,
+      reason: `Reading the ${command.command} CLI's version was cancelled.`
+    };
+  }
   if (result.timedOut) {
     return {
       ok: false,
@@ -393,6 +407,14 @@ export class ProviderCliVersionService {
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private refreshInFlight: Promise<void> | null = null;
   private stopped = false;
+  /**
+  The signal that stops a probe still running.
+
+  A CLI that is asked for its version may still be installing itself or its
+  own assets when the Runtime stops. Stopping the probe keeps that work from
+  outliving the Runtime and writing into a home the Runtime is leaving.
+  */
+  private readonly cancellation = new AbortController();
 
   constructor(options: ProviderCliVersionOptions = {}) {
     this.providerIds =
@@ -404,7 +426,12 @@ export class ProviderCliVersionService {
     this.capture =
       options.capture ??
       ((command, environment) =>
-        captureCliVersion(command, CLI_VERSION_TIMEOUT_MS, environment));
+        captureCliVersion(
+          command,
+          CLI_VERSION_TIMEOUT_MS,
+          environment,
+          this.cancellation.signal
+        ));
     this.locate =
       options.locate ??
       ((provider, environment) => providerCliCommand(provider, environment));
@@ -457,6 +484,22 @@ export class ProviderCliVersionService {
     this.stopped = true;
     if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
     this.refreshTimer = null;
+    // Stop the probe that is still running: the CLI it started must not
+    // outlive the Runtime that asked it a question.
+    this.cancellation.abort();
+  }
+
+  /**
+  Wait for the refresh that is still running to settle.
+
+  A stopped service has cancelled its probe, but the CLI only stops once the
+  signal reaches it, so a caller that is leaving waits for the probe to
+  settle rather than assuming the CLI is already gone.
+  */
+  async settled(): Promise<void> {
+    const inFlight = this.refreshInFlight;
+    if (!inFlight) return;
+    await settledWithin(inFlight, CLI_VERSION_SETTLE_MS);
   }
 
   /**

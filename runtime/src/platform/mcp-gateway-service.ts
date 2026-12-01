@@ -14,9 +14,7 @@ regenerations.
 */
 import {
   type ChildProcess,
-  execFileSync,
-  spawn,
-  spawnSync
+  spawn
 } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -38,14 +36,16 @@ import {
   writeErrorLine,
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { z } from "zod";
 
 import {
   CANONICAL_CHATGPT_POLICY_RELATIVE,
   CANONICAL_EXECUTION_CONTRACT_RELATIVE,
   chatgptGrantsSchema,
-  type ChatgptRoleSurface,
   chatgptRoleEnvironment,
+  type ChatgptRoleSurface,
+  type ChatgptSupergatewayConfig,
   chatgptSupergatewayEnvironment,
   DEFAULT_CHATGPT_MCP_PORT,
   DEFAULT_CHATGPT_ROLE,
@@ -56,7 +56,6 @@ import {
   localSurfaceName,
   parseRulesyncExternalMcpPermissions,
   qualifiedToolNames,
-  type ChatgptSupergatewayConfig,
   renderChatgptBackendPoolConfig,
   renderChatgptSupergatewayConfig,
   requiredRemoteSecretNames,
@@ -64,6 +63,7 @@ import {
   supergatewayConfigSchema,
   validateChatgptWorkspace
 } from "../config/render-chatgpt-supergateway.ts";
+import { postRuntimeObservation } from "../hooks/runtime-observation.ts";
 import {
   CHATGPT_MCP_POOL_PORT_ENV,
   CHATGPT_MCP_POOL_TOKEN_ENV,
@@ -71,14 +71,12 @@ import {
   type ChatgptBackendPoolHandle,
   startChatgptBackendPool
 } from "../mcp/chatgpt-backend-pool.ts";
-import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
-import { CommandScheduler } from "../mcp/command-scheduler.ts";
-import { postRuntimeObservation } from "../hooks/runtime-observation.ts";
-import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import {
   externalMcpBackend,
   hasExternalMcpProfile
 } from "../mcp/chatgpt-filesystem-sandbox.ts";
+import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
+import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { readBridgeMcpCatalogue } from "../mcp/filesystem-server.ts";
 import {
   createGatewayAdmission,
@@ -103,6 +101,7 @@ import {
   roleContract
 } from "../shared/execution-contract.ts";
 import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
+import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import {
   ensurePrivateDirectory,
   privateRead,
@@ -121,11 +120,11 @@ import {
   probeEmptyXacpxPeerList,
   withXacpxDiscoveryProbe
 } from "../xacpx/discovery-probe.ts";
+import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import {
   approvedCommandCataloguePath,
   installedCommandCatalogueDigest
 } from "./command-catalogue-approval.ts";
-import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import {
   launchAgentMatches,
@@ -1074,21 +1073,20 @@ export async function serviceReady(
     parentPid?: (pid: string) => string | null;
   } = {
     listeners: (value: number) =>
-      execFileSync(
+      runCommandSync(
         "/usr/sbin/lsof",
         ["-nP", "-tiTCP:" + value, "-sTCP:LISTEN"],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }
-      )
+        { stdio: "pipe", timeoutMs: 3000 }
+      ).stdout
         .trim()
         .split(/\s+/u),
     probe: (value: number) =>
       httpHealthProbe(`http://127.0.0.1:${value}/readyz`)(),
     parentPid: (pid: string) =>
-      execFileSync("/bin/ps", ["-o", "ppid=", "-p", pid], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 3000
-      }).trim() || null
+      runCommandSync("/bin/ps", ["-o", "ppid=", "-p", pid], {
+        stdio: "pipe",
+        timeoutMs: 3000
+      }).stdout.trim() || null
   }
 ): Promise<boolean> {
   try {
@@ -1108,12 +1106,12 @@ export async function serviceReady(
 }
 
 export function portFree(port: number): boolean {
-  const result = spawnSync(
+  const result = runCommandSync(
     "/usr/sbin/lsof",
     ["-nP", "-tiTCP:" + port, "-sTCP:LISTEN"],
-    { encoding: "utf8" }
+    { stdio: "pipe", timeoutMs: 3000 }
   );
-  return result.status === 1 && !result.stderr?.trim();
+  return result.status === 1 && !result.stderr.trim();
 }
 
 /*
@@ -1169,17 +1167,20 @@ export function runCommand(
   arguments_: string[],
   options: { env: NodeJS.ProcessEnv; cwd?: string; timeout: number }
 ): void {
-  try {
-    execFileSync(command, arguments_, {
-      ...options,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-  } catch (error) {
-    throw new Error(commandFailureReport(command, arguments_, error), {
-      cause: error
-    });
-  }
+  const result = runCommandSync(command, arguments_, {
+    cwd: options.cwd,
+    env: options.env,
+    stdio: "pipe",
+    timeoutMs: options.timeout
+  });
+  if (result.status === 0) return;
+  const summary = `Command failed (exit ${result.status ?? "unknown"}): ${command} ${arguments_.join(" ")}`;
+  const cause = Object.assign(new Error(summary), {
+    stdout: result.stdout,
+    stderr: result.stderr,
+    status: result.status
+  });
+  throw new Error(commandFailureReport(command, arguments_, result), { cause });
 }
 
 export function defaultMcpGatewayDependencies(): McpGatewayDependencies {

@@ -244,8 +244,12 @@ export function externalMcpBackend(
           workspace: physicalWorkspace,
           home: physicalHome,
           codexHome: physicalCodexHome,
+          // `ccc mcp` runs with COCOINDEX_CODE_DAEMON_SUPERVISED=1 and connects
+          // to the gateway-supervised host `ccc run-daemon` over Unix-socket IPC
+          // (which needs `allowUnixSockets`, not `file-write*` on ~/.cocoindex_code).
+          // Keep ~/.cocoindex_code non-writable so a workspace-confined client
+          // can never spawn or hijack a jailed daemon on the shared socket.
           writableSubpaths: [
-            path.join(physicalHome, ".cocoindex_code"),
             path.join(physicalWorkspace, ".cocoindex_code")
           ],
           allowUnixSockets: true,

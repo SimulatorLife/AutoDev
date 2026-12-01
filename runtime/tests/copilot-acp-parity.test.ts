@@ -626,6 +626,8 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
       taskId: cancelTaskId
     });
     assert.equal((retainedTask.result as { status: string }).status, "running");
+    const beforeCancelSeq = (retainedTask.result as { eventSeq: number }).eventSeq;
+    assert.ok(beforeCancelSeq > 1);
 
     isCancelCleanupHeld = true;
     const cancellation = sendIpcRequest(socketPath, "task.cancel", {
@@ -638,7 +640,7 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
         coordinatorSession: "copilot-root-1",
         taskId: cancelTaskId,
         mode: "next_event",
-        afterSeq: 1,
+        afterSeq: beforeCancelSeq,
         timeoutMs: 0
       });
       const pending = duringCleanup.result as {
@@ -674,7 +676,7 @@ test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host
     };
     assert.equal(cancelled.status, "cancelled");
     assert.ok(cancelled.cancelCompletedAt >= cancelled.cancelRequestedAt);
-    assert.deepEqual(cancelled.events.map(({ type }) => type), [
+    assert.deepEqual(cancelled.events.filter(({ type }) => type !== "progress").map(({ type }) => type), [
       "created", "cancel_requested", "status_changed"
     ]);
 
@@ -826,12 +828,14 @@ for (const failCleanup of [false, true]) {
       await startupEntered.promise;
 
       const identity = { coordinatorSession, taskId };
+      const beforeCancel = await sendIpcRequest(socketPath, "task.get", identity);
+      const beforeCancelSeq = (beforeCancel.result as { eventSeq: number }).eventSeq;
       const cancellation = sendIpcRequest(socketPath, "task.cancel", identity);
       const repeatedCancellation = sendIpcRequest(socketPath, "task.cancel", identity);
       const pending = await sendIpcRequest(socketPath, "task.watch", {
         ...identity,
         mode: "next_event",
-        afterSeq: 1,
+        afterSeq: beforeCancelSeq,
         timeoutMs: 2000
       });
       assert.equal((pending.result as { status: string }).status, "event");
@@ -847,7 +851,7 @@ for (const failCleanup of [false, true]) {
       };
       assert.equal(task.status, failCleanup ? "failed" : "cancelled");
       assert.equal(Boolean(task.cancelCompletedAt), !failCleanup);
-      assert.deepEqual(task.events.map(({ type }) => type), [
+      assert.deepEqual(task.events.filter(({ type }) => type !== "progress").map(({ type }) => type), [
         "created", "cancel_requested", "status_changed"
       ]);
       assert.equal(promptCount, 0);
@@ -861,3 +865,156 @@ for (const failCleanup of [false, true]) {
     }
   });
 }
+
+
+test("XACPX reports real ACP progress, distinguishes silence, and filters stuck tasks", { timeout: 15_000 }, async (t) => {
+  const root = mkdtempSync("/tmp/ad-acp-progress-");
+  const socketPath = path.join(root, "ipc.sock");
+  const entered = Promise.withResolvers<void>();
+  const releaseUpdate = Promise.withResolvers<void>();
+  const releaseTurn = Promise.withResolvers<void>();
+  const manager = new XacpxSessionManager({
+    policy: copilotOnlyPolicy(),
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "progress-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: false }
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "progress-acp" }))
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          entered.resolve();
+          await releaseUpdate.promise;
+          await client.notify(CLIENT_METHODS.session_update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "fixture-call",
+              title: "PRIVATE_TOOL_ARGUMENT",
+              status: "in_progress"
+            }
+          });
+          await releaseTurn.promise;
+          await client.notify(CLIENT_METHODS.session_update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+          });
+          return { stopReason: "end_turn" };
+        })
+        .onRequest(AGENT_METHODS.session_close, async () => ({}))
+    })
+  });
+  const server = await startXacpxOrchestrationIpcServer({
+    socketPath, manager, authorizedWorkspaceRoot: root, repositoryRoot: REPO_ROOT
+  });
+  const coordinatorSession = "progress-coordinator";
+  const call = (method: string, params: Record<string, unknown> = {}) =>
+    sendIpcRequest(socketPath, method, { coordinatorSession, ...params });
+  try {
+    assert.equal((await call("coordinator.register_external", { workspace: root })).error, undefined);
+    const delegated = await call("delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "worker", cwd: root, task: "Observe progress"
+    });
+    assert.equal(delegated.error, undefined);
+    const { taskId, workerSession } = delegated.result as { taskId: string; workerSession: string };
+    await entered.promise;
+    const initial = (await call("task.get", { taskId })).result as {
+      eventSeq: number; lastProgressAt: string; lastProgressSummary: string;
+    };
+    assert.ok(initial.eventSeq > 1);
+    assert.match(initial.lastProgressSummary, /awaiting provider/);
+    assert.equal(manager.describeSessionActivity(workerSession).activity.status, "waiting");
+    assert.deepEqual((await call("task.list", { stuck: true })).result, []);
+    const watching = call("task.watch", { taskId, afterSeq: initial.eventSeq, mode: "next_event", timeoutMs: 5000 });
+    releaseUpdate.resolve();
+    const observed = (await watching).result as {
+      status: string; nextAfterSeq: number; events: Array<{ type: string; summary: string }>;
+      task: { lastProgressSummary: string; lastProgressAt: string }
+    };
+    assert.equal(observed.status, "event");
+    assert.ok(observed.nextAfterSeq > initial.eventSeq);
+    assert.equal(observed.task.lastProgressSummary, "Provider reported a tool call");
+    assert.equal(observed.events[0]?.type, "progress");
+    assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_TOOL_ARGUMENT/);
+    assert.equal(manager.describeSessionActivity(workerSession).activity.status, "working");
+    const now = Date.now();
+    const clock = t.mock.method(Date, "now", () => now + 6 * 60_000);
+    try {
+      const stale = (await call("task.list", { stuck: true })).result as Array<{ taskId: string }>;
+      assert.deepEqual(stale.map((task) => task.taskId), [taskId]);
+      const agents = (await call("agent.list")).result as Array<{ handle: string; activity: { status: string; summary: string } }>;
+      const agent = agents.find((entry) => entry.handle === workerSession);
+      assert.equal(agent?.activity.status, "waiting");
+      assert.match(agent?.activity.summary ?? "", /no recent progress/);
+    } finally {
+      clock.mock.restore();
+    }
+    releaseTurn.resolve();
+    const terminal = (await call("task.watch", { taskId, afterSeq: observed.nextAfterSeq, timeoutMs: 5000 })).result as {
+      status: string; task: { status: string; resultText: string }
+    };
+    assert.equal(terminal.status, "terminal");
+    assert.equal(terminal.task.status, "completed");
+    assert.equal(terminal.task.resultText, "PONG");
+    assert.deepEqual((await call("task.list", { stuck: true, status: "completed" })).result, []);
+  } finally {
+    releaseUpdate.resolve();
+    releaseTurn.resolve();
+    await server.close();
+    await manager.closeAllSessions();
+    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unresponsive ACP prompt cancellation settles through transport cleanup", { timeout: 15_000 }, async () => {
+  const root = mkdtempSync("/tmp/ad-acp-no-cancel-");
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let closed = 0;
+  const manager = new XacpxSessionManager({
+    policy: copilotOnlyPolicy(),
+    acpTransportFactory: () => ({
+      target: new AgentApp({ name: "unresponsive-cancel-fixture" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: false }
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "no-cancel-acp" }))
+        .onRequest(AGENT_METHODS.session_prompt, async () => {
+          entered.resolve();
+          await release.promise;
+          return { stopReason: "end_turn" };
+        })
+        .onNotification(AGENT_METHODS.session_cancel, () => {})
+        .onRequest(AGENT_METHODS.session_close, async () => ({})),
+      close: () => { closed += 1; }
+    })
+  });
+  const socketPath = path.join(root, "ipc.sock");
+  const server = await startXacpxOrchestrationIpcServer({
+    socketPath, manager, authorizedWorkspaceRoot: root, repositoryRoot: REPO_ROOT
+  });
+  const coordinatorSession = "cancel-unresponsive";
+  try {
+    assert.equal((await sendIpcRequest(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root })).error, undefined);
+    const delegated = await sendIpcRequest(socketPath, "delegate.request", {
+      coordinatorSession, sourceHandle: coordinatorSession, targetAgent: "worker",
+      cwd: root, task: "Never acknowledge cancellation"
+    });
+    assert.equal(delegated.error, undefined);
+    const { taskId, workerSession } = delegated.result as { taskId: string; workerSession: string };
+    await entered.promise;
+    const cancelled = await sendIpcRequest(socketPath, "task.cancel", { coordinatorSession, taskId });
+    assert.equal(cancelled.error, undefined);
+    assert.equal((cancelled.result as { status: string }).status, "cancelled");
+    assert.equal(closed, 1);
+    assert.equal(manager.getPinnedSession(workerSession), null);
+  } finally {
+    release.resolve();
+    await server.close();
+    await manager.closeAllSessions();
+    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

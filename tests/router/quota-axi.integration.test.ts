@@ -416,3 +416,103 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
     rmSync(temporaryHome, { recursive: true, force: true });
   }
 });
+
+test("a quota read that fails publishes no report and leaves the router serving", async () => {
+  // quota-axi refuses a snapshot it cannot read with a validation status of
+  // its own -- a status that is neither the clean exit nor the "every vendor
+  // failed" exit that still carries an authoritative report. The router must
+  // treat it as a failed read: no report, no crash, and a line that says why
+  // the Console is showing no quota.
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "autodev-quota-axi-failure-test-")
+  );
+  const temporaryHome = realpathSync(temporaryDirectory);
+  const unreadableSnapshot = join(temporaryHome, "no-such-snapshot.json");
+  const portReservation = createServer();
+  portReservation.listen(0, "127.0.0.1");
+  await once(portReservation, "listening");
+  const address = portReservation.address();
+  assert.ok(address && typeof address === "object");
+  await new Promise<void>((resolve, reject) => {
+    portReservation.close((error) => (error ? reject(error) : resolve()));
+  });
+
+  const child = spawn(process.execPath, [ROUTER_ENTRY], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+      CODEX_MODEL_ROUTER_PORT: "0",
+      CODEX_HOME: temporaryHome,
+      CODEX_ROUTER_STATE_FILE: join(temporaryHome, "router-state.json"),
+      AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
+      AUTODEV_CONTROL_API_LISTEN_PORT: String(address.port),
+      AUTODEV_CONTROL_API_TOKEN: CONTROL_API_TOKEN,
+      AUTODEV_CONTROL_VIEWERS: CONTROL_API_ACTOR,
+      AUTODEV_CONTROL_OPERATORS: "",
+      QUOTA_AXI_SNAPSHOT: unreadableSnapshot
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let processOutput = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    processOutput += chunk.toString();
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    processOutput += chunk.toString();
+  });
+
+  try {
+    const endpoint = `http://127.0.0.1:${address.port}/control/providers`;
+    let isFailureObserved = false;
+    let lastResponse = "no response";
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      assert.equal(
+        child.exitCode,
+        null,
+        `Router exited with ${child.exitCode}: ${processOutput}`
+      );
+      try {
+        const response = await fetch(endpoint, {
+          headers: {
+            authorization: `Bearer ${CONTROL_API_TOKEN}`,
+            "x-autodev-actor": CONTROL_API_ACTOR
+          }
+        });
+        assert.equal(response.status, 200);
+        const body = (await response.json()) as ControlApiProvidersResponse;
+        // A read that produced no report must not be papered over with one.
+        assert.equal(body.quotaAxi, null);
+        lastResponse = "200 with null quotaAxi";
+      } catch (error) {
+        // The router's HTTP listeners are started separately during boot.
+        if (error instanceof Error && error.name === "AssertionError") throw error;
+      }
+      if (processOutput.includes("quota-axi read failed")) {
+        isFailureObserved = true;
+        break;
+      }
+      await delay(100);
+    }
+
+    assert.ok(
+      isFailureObserved,
+      `the failed quota read was not reported (${lastResponse}): ${processOutput}`
+    );
+    assert.match(processOutput, /quota-axi read failed/u);
+    // The router keeps serving after a failed read.
+    const response = await fetch(endpoint, {
+      headers: {
+        authorization: `Bearer ${CONTROL_API_TOKEN}`,
+        "x-autodev-actor": CONTROL_API_ACTOR
+      }
+    });
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as ControlApiProvidersResponse;
+    assert.equal(body.quotaAxi, null);
+    assert.equal(child.exitCode, null);
+  } finally {
+    await stopRouter(child);
+    rmSync(temporaryHome, { recursive: true, force: true });
+  }
+});

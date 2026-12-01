@@ -55,6 +55,7 @@ import {
   type SessionTurnResult,
   validateDelegatedRole,
   validateDelegatedWorkspace,
+  XACPX_STUCK_AFTER_MS,
   type XacpxSessionManager
 } from "./manager.ts";
 import {
@@ -864,7 +865,17 @@ export async function startXacpxOrchestrationIpcServer(
                 })
               },
               environment,
-              controller.signal
+              controller.signal,
+              (progress) => {
+                if (execution.isFinishing || execution.cancellation || isTerminal(taskRecord.status)) return;
+                taskRecord.lastProgressAt = progress.at;
+                taskRecord.lastProgressSummary = progress.summary;
+                appendEvent(taskRecord, {
+                  type: "progress",
+                  status: taskRecord.status,
+                  summary: progress.summary
+                });
+              }
             )
             .then(
               (result) => finishDelegatedTurn(taskRecord, execution, { result }),
@@ -916,7 +927,13 @@ export async function startXacpxOrchestrationIpcServer(
           .filter(
             (task) =>
               task.coordinatorSession === coordinatorSession &&
-              (!statusFilter || task.status === statusFilter)
+              (!statusFilter || task.status === statusFilter) &&
+              (filter.stuck !== true ||
+                (ACTIVE_STATUSES.has(task.status) &&
+                  Date.now() - Date.parse(
+                    manager.getSessionProgress(task.workerSession)?.at ??
+                    task.lastProgressAt ?? task.createdAt
+                  ) >= XACPX_STUCK_AFTER_MS))
           )
           .sort((a, b) => a[sort].localeCompare(b[sort]) * order);
       }
@@ -1082,28 +1099,32 @@ export async function startXacpxOrchestrationIpcServer(
           );
         }
         const owned = listCoordinatorWorkers(coordinatorSession);
-        return owned.map((session) => ({
-          address: { nodeId: "autodev-local", endpointId: session.sessionId },
-          handle: session.sessionId,
-          node: "autodev-local",
-          agent: session.role,
-          workspace: path.basename(session.cwd),
-          displayName: formatAgentDisplayName(session),
-          sessionAlias: session.sessionId,
-          state: workerOperations.has(session.sessionId) ? "running" : "idle",
-          activity: {
-            status: workerOperations.has(session.sessionId) ? "working" : "idle"
-          },
-          capabilities: {
-            receive: true,
-            steer: false,
-            queue: true,
-            interrupt: true,
-            conversation: true,
-            completion: true
-          },
-          endpointKind: "worker" as const
-        }));
+        return owned.map((session) => {
+          const observed = manager.describeSessionActivity(session.sessionId);
+          const view = observed.state === "idle" && workerOperations.has(session.sessionId)
+            ? { state: "running" as const, activity: { status: "waiting" as const, summary: "Worker operation queued or settling" } }
+            : observed;
+          const reachable = view.state !== "unreachable";
+          return {
+            address: { nodeId: "autodev-local", endpointId: session.sessionId },
+            handle: session.sessionId,
+            node: "autodev-local",
+            agent: session.role,
+            workspace: path.basename(session.cwd),
+            displayName: formatAgentDisplayName(session),
+            sessionAlias: session.sessionId,
+            ...view,
+            capabilities: {
+              receive: reachable,
+              steer: false,
+              queue: reachable,
+              interrupt: reachable,
+              conversation: reachable,
+              completion: reachable
+            },
+            endpointKind: "worker" as const
+          };
+        });
       }
 
       case "agent.send": {

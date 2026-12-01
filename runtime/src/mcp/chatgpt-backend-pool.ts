@@ -87,7 +87,7 @@ import {
   signalChild,
   stopChild
 } from "../shared/bounded-wait.ts";
-import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import {
   createWorkspaceControlServer,
@@ -333,6 +333,8 @@ export interface ChatgptBackendPoolOptions {
   readonly ensureCodeGraphWorkspace?: (workspace: string) => void;
   /** A production graph query holds this lease until all backend reads settle. */
   readonly acquireCodeGraphReadLease?: (workspace: string) => { release(): void };
+  /** Ensure the unsandboxed host `ccc run-daemon` is listening before starting or calling a Seatbelt-confined CocoIndex backend. */
+  readonly ensureCocoIndexDaemon?: () => Promise<void>;
   /** Private discovery-only IPC; never used for a client tool or task call. */
   readonly xacpxCatalogueSocket?: string;
   /**
@@ -643,6 +645,7 @@ class PooledBackendController {
   private readonly chatgptSessions: ChatgptSessionObserver | undefined;
   private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
   private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
+  private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
 
   private live: LiveBackend | null = null;
   private starting: Promise<LiveBackend> | null = null;
@@ -692,6 +695,7 @@ class PooledBackendController {
       : options.chatgptSessions;
     this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
     this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
+    this.ensureCocoIndexDaemon = options.ensureCocoIndexDaemon;
   }
 
   /**
@@ -1197,30 +1201,27 @@ class PooledBackendController {
         ...this.spec.env
       };
     }
-    let isCocoindexSupervised = false;
     if (isSandboxed && server === MCP_SERVER_COCOINDEX) {
-      const homeDir = this.gatewayEnv.HOME;
-      if (homeDir) {
-        const daemonSock = path.join(homeDir, ".cocoindex_code", "daemon.sock");
-        // Never allow a Seatbelt-jailed `ccc mcp` to hijack or duplicate an
-        // already-running host `ccc run-daemon` (each daemon loads a ~1.4 GB
-        // embedding worker and a jailed daemon fails other workspaces with EPERM).
-        isCocoindexSupervised = await isUnixSocketListening(daemonSock);
-      }
+      // Ensure the unsandboxed host `ccc run-daemon` is listening BEFORE
+      // launching a Seatbelt-confined `ccc mcp`. A jailed `ccc mcp` must
+      // ALWAYS run with COCOINDEX_CODE_DAEMON_SUPERVISED=1 so it never spawns
+      // a workspace-jailed daemon onto the shared ~/.cocoindex_code/daemon.sock.
+      await this.ensureCocoIndexDaemon?.();
     }
     const childEnvironment: NodeJS.ProcessEnv = {
       ...(isSandboxed &&
         server === MCP_SERVER_COCOINDEX && {
           HF_HUB_OFFLINE: "1",
-          TRANSFORMERS_OFFLINE: "1",
-          ...(isCocoindexSupervised && {
-            COCOINDEX_CODE_DAEMON_SUPERVISED: "1"
-          })
+          TRANSFORMERS_OFFLINE: "1"
         }),
       ...this.gatewayEnv,
       // The role-scoped environment is applied last so one role's identity and
       // coordinator always win over the gateway's shared defaults.
-      ...this.spec.env
+      ...this.spec.env,
+      ...(isSandboxed &&
+        server === MCP_SERVER_COCOINDEX && {
+          COCOINDEX_CODE_DAEMON_SUPERVISED: "1"
+        })
     };
     for (const secretName of [
       ...KEYCHAIN_SECRET_NAMES,
@@ -1962,6 +1963,13 @@ class PooledBackendController {
             ? undefined
             : this.acquireCodeGraphReadLease?.(graphWorkspace);
           try {
+            if (
+              this.spec.kind === "stdio" &&
+              this.spec.command === "/usr/bin/sandbox-exec" &&
+              this.spec.server === MCP_SERVER_COCOINDEX
+            ) {
+              await this.ensureCocoIndexDaemon?.();
+            }
             const backend = await this.ensureStarted();
             if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
               const preflight = (name: string) => this.sendRawRequest(
@@ -2652,9 +2660,16 @@ export async function startChatgptBackendPool(
     }
   }
 
+  const cocoIndexDaemon = options.ensureCocoIndexDaemon
+    ? null
+    : createCocoIndexDaemonSupervisor(options.gatewayEnv);
+  const ensureCocoIndexDaemon =
+    options.ensureCocoIndexDaemon ?? (() => cocoIndexDaemon!.ensureRunning());
+
   for (const [name, spec] of Object.entries(config.servers)) {
     controllers.set(name, backendRoute(name, spec, {
       ...options,
+      ensureCocoIndexDaemon,
       isExternalSwitching: (key, role) => switching.has(switchKey(key, role)),
       changeExternalWorkspace
     }, discoveryCache));
@@ -2875,9 +2890,10 @@ export async function startChatgptBackendPool(
       );
       server.closeAllConnections();
       await serverClosed;
-      await Promise.all(
-        Array.from(controllers.values(), (controller) => controller.close())
-      );
+      await Promise.all([
+        ...Array.from(controllers.values(), (controller) => controller.close()),
+        cocoIndexDaemon?.close()
+      ]);
       if (sharedTelemetryPromise) {
         await settledWithin(
           sharedTelemetryPromise.then(

@@ -68,6 +68,22 @@ test("a signal stops the command", async () => {
   const result = await running;
   assert.equal(result.status, null);
   assert.ok(result.error instanceof Error);
+  // A cancelled command is reported as cancelled, not as a command that
+  // happened to end: the cancellation is the reason there is no status.
+  assert.equal(result.error?.message, "command was cancelled");
+});
+
+test("a command that was cancelled before it started never runs", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const result = await runCommand(
+    process.execPath,
+    ["-e", "process.stdout.write('should not run')"],
+    { stdio: "pipe", signal: controller.signal }
+  );
+  assert.equal(result.status, null);
+  assert.ok(result.error instanceof Error);
+  assert.equal(result.stdout, "");
 });
 
 test("the blocking form reports the same outcomes", () => {

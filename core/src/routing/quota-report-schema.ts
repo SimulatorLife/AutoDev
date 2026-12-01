@@ -200,3 +200,14 @@ read field by field until it happens to fail.
 export function isQuotaAxiReport(value: unknown): value is QuotaAxiReport {
   return quotaAxiReportSchema.safeParse(value).success;
 }
+
+/**
+Whether a value is one provider's quota row as AutoDev can read it.
+
+A boundary that carries a single row -- the routing evidence a persisted
+poll keeps for one provider -- checks the row against the row's own contract
+rather than against the whole report it came from.
+*/
+export function isQuotaAxiProvider(value: unknown): value is QuotaAxiProvider {
+  return quotaAxiProviderSchema.safeParse(value).success;
+}

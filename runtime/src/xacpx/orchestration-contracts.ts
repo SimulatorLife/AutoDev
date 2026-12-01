@@ -61,6 +61,8 @@ export const xacpxTaskRecordSchema = z.object({
   resultText: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  lastProgressAt: z.string().optional(),
+  lastProgressSummary: z.string().optional(),
   cancelRequestedAt: z.string().optional(),
   cancelCompletedAt: z.string().optional(),
   groupId: z.string().optional(),

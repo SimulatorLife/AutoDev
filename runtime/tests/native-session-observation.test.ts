@@ -187,12 +187,49 @@ test("external ChatGPT tool activity is correlated across overlapping calls, iso
   await setImmediate();
 });
 
-test("ChatGPT observations cannot claim native lifecycle, model or workspace", () => {
+test("ChatGPT workspace observations preserve ordering, enrich overlapping calls, and follow explicit switches", async () => {
+  const tracker = createAgentActivityTracker();
+  const events: Array<[string, string | null]> = [];
+  const observer = createChatgptSessionObserver(async (observation) => {
+    const validated = nativeSessionObservationSchema.parse(observation);
+    events.push([validated.event, validated.workspace]);
+    tracker.observeNativeSession(validated);
+  });
+  const key = "c".repeat(24);
+  const control = observer.begin(key)!;
+  const admitted = observer.begin(key, "AutoDev")!;
+  await setImmediate();
+  assert.equal(tracker.getRecord(admitted.sessionId)?.workspace, "AutoDev");
+  admitted.finish();
+  control.finish();
+  await setImmediate();
+  const racing = observer.begin(key, "RacingGame")!;
+  await setImmediate();
+  assert.equal(racing.sessionId, admitted.sessionId);
+  assert.equal(tracker.getRecord(racing.sessionId)?.workspace, "RacingGame");
+  racing.finish();
+  await setImmediate();
+  const invalid = observer.begin("d".repeat(24), "/private/project")!;
+  invalid.finish();
+  await setImmediate();
+  assert.deepEqual(events, [
+    ["tool_start", null],
+    ["tool_start", "AutoDev"],
+    ["tool_stop", "AutoDev"],
+    ["tool_start", "RacingGame"],
+    ["tool_stop", "RacingGame"],
+    ["tool_start", null],
+    ["tool_stop", null]
+  ]);
+});
+
+test("ChatGPT observations accept bounded workspace labels but not native lifecycle, model or raw paths", () => {
   const observation = {
     client: "chatgpt", sessionId: "a".repeat(24), event: "tool_start", model: null, workspace: null
   };
   assert.equal(nativeSessionObservationSchema.safeParse(observation).success, true);
-  for (const override of [{ event: "prompt" }, { event: "end" }, { model: "gpt-6" }, { workspace: "project" }, { sessionId: "raw" }, { client: "claude_code" }]) {
+  assert.equal(nativeSessionObservationSchema.safeParse({ ...observation, workspace: "project" }).success, true);
+  for (const override of [{ event: "prompt" }, { event: "end" }, { model: "gpt-6" }, { workspace: "/private/project" }, { workspace: "x".repeat(129) }, { sessionId: "raw" }, { client: "claude_code" }]) {
     assert.equal(nativeSessionObservationSchema.safeParse({ ...observation, ...override }).success, false);
   }
 });
