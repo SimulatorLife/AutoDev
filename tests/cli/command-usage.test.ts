@@ -106,7 +106,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["repo", "repo subcommand", "bootstrap"],
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
-    ["gateway", "gateway command", "check-tasks, check-tools, or check-xacpx"],
+    ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, or external"],
     ["xacpx", "xacpx recovery command", "inspect, reconcile, inspect-live, or reconcile-live"]
   ] as const) {
     assert.throws(
@@ -182,7 +182,7 @@ function acceptedList(command: string): string {
       return "list, or release";
     }
     case "gateway": {
-      return "check-tasks, check-tools, or check-xacpx";
+      return "check-tasks, check-tools, check-xacpx, or external";
     }
     case "xacpx": {
       return "inspect, reconcile, inspect-live, or reconcile-live";

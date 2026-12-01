@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   codexCliVersion,
@@ -89,12 +89,10 @@ function runtimeFixture(): {
   // the way an installed Runtime's dependency closure has it.
   const modulesDirectory = join(root, "runtime", "node_modules");
   mkdirSync(modulesDirectory, { recursive: true });
-  symlinkSync(
-    realpathSync(
-      fileURLToPath(new URL("../../runtime/node_modules/execa", import.meta.url))
-    ),
-    join(modulesDirectory, "execa")
+  const execaPackage = fileURLToPath(
+    new URL("../../runtime/node_modules/execa", import.meta.url)
   );
+  symlinkSync(realpathSync(execaPackage), join(modulesDirectory, "execa"));
   const scope = join(modulesDirectory, "@jackwener");
   return {
     root,

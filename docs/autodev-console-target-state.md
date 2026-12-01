@@ -76,10 +76,12 @@ AutoDev Console is an operator console, not a general AI platform, generic obser
 ### One application and one design system
 
 - Keep one TypeScript/React/Next.js application and use [PatternFly 6](https://www.patternfly.org/) as the sole upstream design system. Use its maintained application shell, navigation, layouts, controls, tables, status, icons and overlays through public APIs; use its charts when justified.
+- All AutoDev-owned Console application/control code is TypeScript/TSX: there is no second-language application and no second control surface beside the TypeScript one.
 - Install pinned, compatible `@patternfly/react-core`, `@patternfly/react-table`, `@patternfly/react-icons` and required upstream styles (`@patternfly/patternfly`) as direct pnpm Console dependencies. Add `@patternfly/react-charts` only where needed. Follow the [official Next.js starter](https://github.com/patternfly/patternfly-nextjs-seed) as an integration reference, not a fork.
 - Prefer direct upstream imports, native HTML where appropriate and supported tokens/layout utilities. Accept upstream appearance and interaction patterns; do not recreate the old UI pixel-for-pixel, copy component source, patch packages, or build generic wrappers that duplicate their APIs. Shared AutoDev components should express domain semantics or genuinely reusable composition only.
 - Retire Tailwind CSS/PostCSS, custom token/class vocabularies, generic components and SVG icons after their consumers migrate. Retire Ariakit where upstream components cover its behavior; retain TanStack Table only for necessary headless behavior not supplied by PatternFly. Any residual dependency must have an explicit use and justification, not a parallel design system.
 - Keep server-first rendering, URL-addressable routes, typed Data/Control API boundaries, source-owned state, native navigation/form semantics where applicable and server-side authorization. No foreign application shells, iframes, duplicate data/control layers or additional application runtime.
+- Do not iframe, embed, or visually stitch together foreign dashboards into the Console: a foreign surface is either a link the operator follows or a source the Runtime reads, never a panel the Console owns.
 
 ### Dark-only visual system
 
