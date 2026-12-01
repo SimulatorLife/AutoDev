@@ -21,7 +21,10 @@ the root manifest's `engines.node` range. LaunchAgents pin a supported Node
 executable after resolving the pnpm shim from the AutoDev repository, so
 their runtime selection is independent of launchd's working directory. The
 TypeScript check enforces `erasableSyntaxOnly` for the installer and managed
-services. Run these checks before installing.
+services. It runs the TypeScript 7 native compiler. The root and the Runtime
+also install TypeScript 6.0.3, because the ESLint TypeScript stack and the
+Runtime's AST import resolve `typescript` by name and need its classic
+JavaScript API. Run these checks before installing.
 
 ```bash
 pnpm run typecheck
