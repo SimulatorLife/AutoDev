@@ -10,8 +10,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
-  unlinkSync,
-  writeFileSync
+  unlinkSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -874,7 +873,7 @@ function ensureGlobalGitExcludes(options: MaterializeOptions): void {
     const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
     const header =
       "# AutoDev universal exclusions (CodeGraphContext, Repomix, and caches)\n";
-    writeFileSync(
+    atomicWriteSync(
       excludesFile,
       `${existing}${prefix}${header}${missing.join("\n")}\n`
     );
@@ -923,7 +922,7 @@ function ensureGlobalRepomixConfig(options: MaterializeOptions): void {
   parsed.ignore = ignore;
   const nextRaw = `${JSON.stringify(parsed, null, 2)}\n`;
   if (nextRaw !== existingRaw) {
-    writeFileSync(configFile, nextRaw);
+    atomicWriteSync(configFile, nextRaw);
   }
 }
 
@@ -994,7 +993,7 @@ function patchCodeGraphContextConstants(cgcDir: string): void {
       '\n    # CGC Report artifacts\n    "CGC_REPORT.md",\n    "CGC_REPORT*.md",\n    "cgc_report.md",\n    "cgc_report*.md",\n'
     );
   }
-  if (content !== original) writeFileSync(constantsFile, content, "utf8");
+  if (content !== original) atomicWriteSync(constantsFile, content);
 }
 
 function patchCodeGraphContextIgnore(cgcDir: string): void {
@@ -1004,10 +1003,9 @@ function patchCodeGraphContextIgnore(cgcDir: string): void {
   if (cgcCode.includes("find_global_cgcignore")) return;
   const buildPos = cgcCode.indexOf("def build_ignore_spec(");
   if (buildPos === -1) return;
-  writeFileSync(
+  atomicWriteSync(
     cgcignoreFile,
-    `${cgcCode.slice(0, buildPos)}${CGC_GLOBAL_HELPERS_PATCH}\n${cgcCode.slice(buildPos)}`,
-    "utf8"
+    `${cgcCode.slice(0, buildPos)}${CGC_GLOBAL_HELPERS_PATCH}\n${cgcCode.slice(buildPos)}`
   );
 }
 
@@ -1020,7 +1018,7 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
       "atexit.register(self.close_driver)"
     );
     if (updated !== original)
-      writeFileSync(databaseFalkorFile, updated, "utf8");
+      atomicWriteSync(databaseFalkorFile, updated);
   }
   const workerFile = path.join(cgcDir, "core", "falkor_worker.py");
   if (exists(workerFile)) {
@@ -1055,7 +1053,7 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
     ].join("\n");
     if (original.includes(previousPatch)) {
       const updated = original.replace(previousPatch, replacement);
-      if (updated !== original) writeFileSync(workerFile, updated, "utf8");
+      if (updated !== original) atomicWriteSync(workerFile, updated);
     } else if (
       original.includes(upstreamTarget) &&
       !original.includes("for pw in dict.fromkeys(")
@@ -1066,7 +1064,7 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
           '                f"Underlying error: {e}"\n            )\n            sys.exit(1)',
           '                    f"Underlying error: {e}"\n                )\n                sys.exit(1)'
         );
-      if (updated !== original) writeFileSync(workerFile, updated, "utf8");
+      if (updated !== original) atomicWriteSync(workerFile, updated);
     }
   }
   // FalkorDB Lite's range index loses lookups for integer 0 after an RDB
@@ -1110,7 +1108,7 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
       !original.includes("DROP INDEX FOR ({_var}:{_label})")
     ) {
       const updated = original.replace(upstreamSchemaTarget, schemaReplacement);
-      if (updated !== original) writeFileSync(schemaFile, updated, "utf8");
+      if (updated !== original) atomicWriteSync(schemaFile, updated);
     }
   }
 }
@@ -1181,7 +1179,7 @@ function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
   const lastLine = updatedLines.at(-1);
   const nextEnvironment = `${updatedLines.join("\n")}${lastLine === "" ? "" : "\n"}`;
   if (nextEnvironment !== existingEnvironment) {
-    writeFileSync(environmentFile, nextEnvironment);
+    atomicWriteSync(environmentFile, nextEnvironment);
   }
 
   const cgcIgnore = path.join(cgcDir, ".cgcignore");
@@ -1194,7 +1192,7 @@ function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
     const prefix =
       existingIgnore.length > 0 && !existingIgnore.endsWith("\n") ? "\n" : "";
     const header = "# CodeGraphContext universal ignore rules (AutoDev)\n";
-    writeFileSync(
+    atomicWriteSync(
       cgcIgnore,
       `${existingIgnore}${prefix}${header}${missing.join("\n")}\n`
     );
@@ -2185,7 +2183,7 @@ function prepareRunLogs(codexHome: string): void {
     const filePath = path.join(runDir, name);
     if (isSymlink(filePath))
       throw new Error(`refusing symlinked router log path: ${filePath}`);
-    if (!exists(filePath)) writeFileSync(filePath, "", { mode: 0o600 });
+    if (!exists(filePath)) atomicWriteSync(filePath, "", { mode: 0o600 });
     chmodSync(filePath, 0o600);
   }
 }
@@ -2356,7 +2354,7 @@ function assertCodexAppCacheVersion(
   if (isRewrotePluginCache) {
     server.enabled = true;
     server.enabled_tools = [...CODEX_APP_ENABLED_TOOLS];
-    writeFileSync(configPath, JSON.stringify(document, null, 2) + "\n", "utf8");
+    atomicWriteSync(configPath, JSON.stringify(document, null, 2) + "\n");
   }
 
   return {
@@ -2428,7 +2426,7 @@ export function ensureCodexAppMcpServerEnabled(codexHome: string): void {
   sentinel.lastAssertedAt = now;
   sentinel.lastInstallRepairedDrift = isRepairedDrift;
   mkdirSync(path.dirname(sentinelPath), { recursive: true, mode: 0o700 });
-  writeFileSync(sentinelPath, JSON.stringify(sentinel, null, 2) + "\n", "utf8");
+  atomicWriteSync(sentinelPath, JSON.stringify(sentinel, null, 2) + "\n");
 }
 
 /**

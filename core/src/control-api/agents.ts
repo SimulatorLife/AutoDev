@@ -93,11 +93,19 @@ export const controlApiAgentDetailResponseSchema = z
   })
   .readonly();
 
+/**
+The body an agent enablement write carries.
+
+An agent's enablement is a compare-and-swap on the agent record, so the body
+names the revision it was decided on alongside the flag it sets, and nothing
+else.
+*/
 export const controlApiAgentEnablementPatchRequestSchema = z
   .object({
     enabled: z.boolean(),
-    expectedRevision: z.string()
+    expectedRevision: controlApiRevisionSchema
   })
+  .strict()
   .readonly();
 
 export const controlApiAgentEnablementPatchResponseSchema = z

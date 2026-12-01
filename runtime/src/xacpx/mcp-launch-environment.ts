@@ -1,5 +1,7 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
+
+import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
 import { findRuntimePackageVersion } from "../shared/executables.ts";
 
@@ -60,7 +62,9 @@ export async function withXacpxLaunchEnvironment<T>(
     );
     // The vendor CLI uses the workspace key for coordinator registration.
     // Use the canonical absolute path, not an alias that loses confinement.
-    writeFileSync(
+    // The file lands in a directory mkdtemp just created, so it cannot exist
+    // yet; writing it atomically keeps a reader from seeing a partial JSON.
+    atomicWriteSync(
       config,
       JSON.stringify(
         {
@@ -75,7 +79,7 @@ export async function withXacpxLaunchEnvironment<T>(
         null,
         2
       ) + "\n",
-      { mode: 0o600, flag: "wx" }
+      { mode: 0o600 }
     );
     return await run({
       ...environment,

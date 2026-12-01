@@ -8,10 +8,6 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import {
   buildReconciliationView,
   CHATGPT_TUNNEL_CONTROL_PATH,
-  EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-  EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-  externalWorkspaceAdmissionMutationSchema,
-  type ExternalWorkspaceAdmissionsStatus,
   CONTROL_API_CONTRACT,
   CONTROL_API_EVALUATIONS_SCHEMA_ID,
   CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
@@ -20,9 +16,11 @@ import {
   CONTROL_API_REVISION_PATTERN,
   CONTROL_API_TOOLS_SCHEMA_ID,
   type ControlApiAgentDetailResponse,
+  controlApiAgentEnablementPatchRequestSchema,
   type ControlApiAgentEnablementPatchResponse,
   type ControlApiAgentRecord,
   type ControlApiAgentsResponse,
+  controlApiConcurrencyPatchRequestSchema,
   type ControlApiContractResponse,
   type ControlApiEvaluationsResponse,
   type ControlApiHookDeclaration,
@@ -35,8 +33,10 @@ import {
   type ControlApiMcpGateway,
   type ControlApiMcpRuntimeHealth,
   type ControlApiMcpRuntimeHealthCounts,
+  controlApiMcpServerPatchRequestSchema,
   type ControlApiMcpServerPatchResponse,
   type ControlApiMcpsResponse,
+  controlApiModelEnablementPatchRequestSchema,
   type ControlApiModelPatchResponse,
   type ControlApiModelsResponse,
   type ControlApiPermissionPolicy,
@@ -64,8 +64,13 @@ import {
   type ControlApiSkillContentResponse,
   type ControlApiSkillsResponse,
   type ControlApiToolsResponse,
+  controlApiWorkspacePatchRequestSchema,
   type ControlApiWorkspacePatchResponse,
   type ControlApiWorkspacesResponse,
+  EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+  EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
+  externalWorkspaceAdmissionMutationSchema,
+  type ExternalWorkspaceAdmissionsStatus,
   type HookAction,
   type HookEvent,
   isAntigravityProvider,
@@ -139,13 +144,6 @@ import {
   readMcpGatewayState,
   tunnelMutationSchema
 } from "@simulatorlife/autodev-runtime/platform";
-import {
-  admitExternalWorkspace,
-  ExternalWorkspaceAdmissionError,
-  readExternalWorkspaceState,
-  revokeExternalWorkspace,
-  toBindingView
-} from "../mcp/external-workspace-admission.ts";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
@@ -166,7 +164,13 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 import { execa } from "execa";
 
-
+import {
+  admitExternalWorkspace,
+  ExternalWorkspaceAdmissionError,
+  readExternalWorkspaceState,
+  revokeExternalWorkspace,
+  toBindingView
+} from "../mcp/external-workspace-admission.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import {
@@ -2382,79 +2386,6 @@ function workspacesView(repositoryRoot?: string): Record<string, unknown> {
 }
 
 /**
-The fields a workspace update may carry, and nothing else.
-*/
-const WORKSPACE_UPDATE_KEYS: ReadonlySet<string> = new Set([
-  "expectedRevision",
-  "enabled",
-  "baseBranch",
-  "agentRoles"
-]);
-
-/**
-The change a workspace write asks for, or null when the body cannot be one.
-
-The body has to name the revision the write was decided on and at least one
-field to change, and it may not carry anything else: `id` in particular is
-not a field a write may set, because a workspace's identity is what the
-catalog is indexed by.
-*/
-function workspaceUpdateFromBody(body: Record<string, unknown>): {
-  readonly expectedRevision: string;
-  readonly change: {
-    readonly enabled?: boolean | undefined;
-    readonly baseBranch?: string | undefined;
-    readonly agentRoles?: readonly string[] | null | undefined;
-  };
-} | null {
-  for (const key of Object.keys(body)) {
-    if (!WORKSPACE_UPDATE_KEYS.has(key)) return null;
-  }
-  const expectedRevision = body.expectedRevision;
-  if (
-    typeof expectedRevision !== "string" ||
-    !CONTROL_API_REVISION_PATTERN.test(expectedRevision)
-  ) {
-    return null;
-  }
-  const change: {
-    enabled?: boolean | undefined;
-    baseBranch?: string | undefined;
-    agentRoles?: readonly string[] | null | undefined;
-  } = {};
-  let fields = 0;
-  if ("enabled" in body) {
-    const enabled = body.enabled;
-    if (typeof enabled !== "boolean") return null;
-    change.enabled = enabled;
-    fields += 1;
-  }
-  if ("baseBranch" in body) {
-    const baseBranch = body.baseBranch;
-    if (typeof baseBranch !== "string") return null;
-    change.baseBranch = baseBranch;
-    fields += 1;
-  }
-  if ("agentRoles" in body) {
-    const agentRoles = body.agentRoles;
-    if (agentRoles === null) {
-      change.agentRoles = null;
-    } else {
-      if (
-        !Array.isArray(agentRoles) ||
-        agentRoles.some((role) => typeof role !== "string")
-      ) {
-        return null;
-      }
-      change.agentRoles = agentRoles as readonly string[];
-    }
-    fields += 1;
-  }
-  if (fields === 0) return null;
-  return { expectedRevision, change };
-}
-
-/**
 The refusal a write to the canonical catalog answers with.
 
 A conflict, an unknown workspace and a write that could not be expressed are
@@ -2551,8 +2482,8 @@ async function patchWorkspace(
     sendControlError(response, parsed.status, parsed.code, parsed.message);
     return;
   }
-  const update = workspaceUpdateFromBody(parsed.body);
-  if (update === null) {
+  const update = controlApiWorkspacePatchRequestSchema.safeParse(parsed.body);
+  if (!update.success) {
     auditMutation({
       actor: actor.actor,
       actorVerified: true,
@@ -2574,11 +2505,12 @@ async function patchWorkspace(
 
   let written: WorkspaceCatalogWrite;
   try {
+    const { expectedRevision, ...change } = update.data;
     written = updateWorkspaceCatalogEntry(
       new ConfigRepository(repositoryRoot).workspaceCatalogPath(),
       workspaceId,
-      update.expectedRevision,
-      update.change
+      expectedRevision,
+      change
     );
   } catch (error) {
     sendWorkspaceWriteFailure(response, actor, resource, error);
@@ -4170,6 +4102,17 @@ interface EnablementMutation {
   readonly rejection: () => EnablementRejection | null;
   readonly current: () => boolean;
   readonly currentRevision?: () => string | null;
+  /**
+  The wire contract this resource's enablement body must satisfy. A resource
+  whose enablement is a compare-and-swap names the revision it was decided on;
+  one that is not carries the flag alone.
+  */
+  readonly parseRequest: (
+    body: Record<string, unknown>
+  ) => {
+    readonly enabled: boolean;
+    readonly expectedRevision?: string | undefined;
+  } | null;
   readonly revisionConflictCode?: string;
   readonly serializeKey?: string;
   readonly apply: (isEnabled: boolean) => (() => void) | void;
@@ -4232,13 +4175,8 @@ async function patchEnablement(
   }
   const body = parsedBody.body;
   const isRevisionAware = mutation.currentRevision !== undefined;
-  if (
-    Object.keys(body).length !== (isRevisionAware ? 2 : 1) ||
-    typeof body.enabled !== "boolean" ||
-    (isRevisionAware &&
-      (typeof body.expectedRevision !== "string" ||
-        !CONTROL_API_REVISION_PATTERN.test(body.expectedRevision)))
-  ) {
+  const enablement = mutation.parseRequest(body);
+  if (enablement === null) {
     audit("error", null, "invalid_body");
     sendControlError(
       response,
@@ -4246,11 +4184,11 @@ async function patchEnablement(
       "autodev_control_api_bad_body",
       isRevisionAware
         ? `${mutation.subject.charAt(0).toUpperCase()}${mutation.subject.slice(1)} body must contain only boolean enabled and a valid expectedRevision.`
-        : `${mutation.subject.charAt(0).toUpperCase()}${mutation.subject.slice(1)} body must contain only a boolean enabled field.`
+        : `${mutation.subject.charAt(0).toUpperCase()}${mutation.subject.slice(1)} body must contain a boolean enabled field.`
     );
     return;
   }
-  const enabled = body.enabled;
+  const enabled = enablement.enabled;
 
   const applyMutation = async (): Promise<void> => {
     const rejection = mutation.rejection();
@@ -4269,7 +4207,7 @@ async function patchEnablement(
       const currentRevision = mutation.currentRevision();
       if (
         currentRevision === null ||
-        body.expectedRevision !== currentRevision
+        enablement.expectedRevision !== currentRevision
       ) {
         audit("error", { enabled }, "revision_conflict");
         sendControlError(
@@ -5318,44 +5256,26 @@ async function patchConcurrencyLimit(
   const body = parsed.body;
   const manager = getDefaultConcurrencyManager();
 
-  let nextLimit: number | null | undefined;
-  if (body.resetToConfigFile === true) {
-    nextLimit = undefined;
-  } else if ("maxConcurrentThreadsPerSession" in body) {
-    const raw = body.maxConcurrentThreadsPerSession;
-    if (
-      raw === null ||
-      (typeof raw === "number" &&
-        Number.isInteger(raw) &&
-        raw >= 0 &&
-        raw <= 999)
-    ) {
-      nextLimit = raw as number | null;
-    } else {
-      audit("error", null, "invalid_limit");
-      sendControlError(
-        response,
-        400,
-        "autodev_control_api_bad_body",
-        "maxConcurrentThreadsPerSession must be null (Unlimited) or an integer between 0 and 999."
-      );
-      return;
-    }
-  } else {
-    audit("error", null, "missing_limit");
+  const patch = controlApiConcurrencyPatchRequestSchema.safeParse(body);
+  if (!patch.success) {
+    audit("error", null, "invalid_body");
     sendControlError(
       response,
       400,
       "autodev_control_api_bad_body",
-      "Body must specify maxConcurrentThreadsPerSession or resetToConfigFile."
+      "Body must specify maxConcurrentThreadsPerSession (null for Unlimited, or an integer between 0 and 999) or resetToConfigFile: true."
     );
     return;
   }
-
-  const expectedRevision =
-    typeof body.revision === "number" && Number.isInteger(body.revision)
-      ? body.revision
-      : undefined;
+  const { maxConcurrentThreadsPerSession, resetToConfigFile, revision } =
+    patch.data;
+  // A reset returns the limit to the configuration file, which the manager
+  // spells as the absence of a stored limit.
+  const nextLimit =
+    resetToConfigFile === true
+      ? undefined
+      : (maxConcurrentThreadsPerSession ?? null);
+  const expectedRevision = revision;
 
   await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
     const previousLimit = manager.effectivePerSessionLimit();
@@ -5503,6 +5423,10 @@ function patchAgentEnablement(
               : "Unknown agent role."
           },
     current: () => ROUTING_POLICY.isAgentEnabled(role) === true,
+    parseRequest: (body) => {
+      const parsed = controlApiAgentEnablementPatchRequestSchema.safeParse(body);
+      return parsed.success ? parsed.data : null;
+    },
     currentRevision: () => {
       const current = agentEnablementView(role);
       return current.kind === "observed" ? current.revision : null;
@@ -5596,6 +5520,10 @@ function patchModel(
       };
     },
     current: () => ROUTING_POLICY.isModelEnabled(provider, model),
+    parseRequest: (body) => {
+      const parsed = controlApiModelEnablementPatchRequestSchema.safeParse(body);
+      return parsed.success ? parsed.data : null;
+    },
     serializeKey: ROUTER_STATE_MUTATION_KEY,
     apply: (enabled) => {
       const undo = ROUTING_POLICY.setModelEnabled(provider, model, enabled);
@@ -5952,114 +5880,6 @@ const PROMPT_DETAIL_ROUTE: ReadOnlyDetailRoute = {
 };
 
 /**
-The launch configuration one request sets.
-
-A key the request does not mention is left as the declaration has it; a key
-it sets to `null` is removed. The request owns the launch keys and nothing
-else: the target's enablement, approval mode and tool allowlist are not
-part of it.
-*/
-/**
-One launch key's value in a request.
-
-`absent` is a key the request does not mention, `remove` is a key the
-request takes away, and `invalid` is a value the request does not carry in
-a shape this route accepts.
-*/
-type McpLaunchBodyValue =
-  | { readonly kind: "absent" }
-  | { readonly kind: "remove" }
-  | { readonly kind: "set"; readonly value: string }
-  | { readonly kind: "invalid" };
-
-function mcpBodyTextValue(raw: unknown): McpLaunchBodyValue {
-  if (raw === undefined) return { kind: "absent" };
-  if (raw === null) return { kind: "remove" };
-  if (typeof raw !== "string" || raw.length === 0) return { kind: "invalid" };
-  return { kind: "set", value: raw };
-}
-
-function mcpBodyArgumentsValue(
-  raw: unknown
-):
-  | { readonly kind: "absent" }
-  | { readonly kind: "remove" }
-  | { readonly kind: "set"; readonly value: readonly string[] }
-  | { readonly kind: "invalid" } {
-  if (raw === undefined) return { kind: "absent" };
-  if (raw === null) return { kind: "remove" };
-  if (
-    !Array.isArray(raw) ||
-    raw.some((argument) => typeof argument !== "string")
-  )
-    return { kind: "invalid" };
-  return { kind: "set", value: raw as string[] };
-}
-
-function mcpBodyHeadersValue(
-  raw: unknown
-):
-  | { readonly kind: "absent" }
-  | { readonly kind: "remove" }
-  | { readonly kind: "set"; readonly value: Record<string, string> }
-  | { readonly kind: "invalid" } {
-  if (raw === undefined) return { kind: "absent" };
-  if (raw === null) return { kind: "remove" };
-  if (!isPlainRecord(raw)) return { kind: "invalid" };
-  const headers: Record<string, string> = {};
-  for (const [name, headerValue] of Object.entries(raw)) {
-    if (typeof headerValue !== "string") return { kind: "invalid" };
-    headers[name] = headerValue;
-  }
-  return { kind: "set", value: headers };
-}
-
-function mcpLaunchUpdateFromBody(value: unknown): {
-  command?: string | null;
-  args?: readonly string[] | null;
-  cwd?: string | null;
-  url?: string | null;
-  bearerTokenEnvVar?: string | null;
-  httpHeaders?: Record<string, string> | null;
-} | null {
-  if (!isPlainRecord(value)) return null;
-  const update: {
-    command?: string | null;
-    args?: readonly string[] | null;
-    cwd?: string | null;
-    url?: string | null;
-    bearerTokenEnvVar?: string | null;
-    httpHeaders?: Record<string, string> | null;
-  } = {};
-  const strings: readonly (readonly [
-    "command" | "cwd" | "url" | "bearerTokenEnvVar",
-    unknown
-  ])[] = [
-    ["command", value.command],
-    ["cwd", value.cwd],
-    ["url", value.url],
-    ["bearerTokenEnvVar", value.bearerTokenEnvVar]
-  ];
-  for (const [key, raw] of strings) {
-    const text = mcpBodyTextValue(raw);
-    if (text.kind === "invalid") return null;
-    if (text.kind === "absent") continue;
-    update[key] = text.kind === "remove" ? null : text.value;
-  }
-  const arguments_ = mcpBodyArgumentsValue(value.args);
-  if (arguments_.kind === "invalid") return null;
-  if (arguments_.kind !== "absent") {
-    update.args = arguments_.kind === "remove" ? null : arguments_.value;
-  }
-  const headers = mcpBodyHeadersValue(value.httpHeaders);
-  if (headers.kind === "invalid") return null;
-  if (headers.kind !== "absent") {
-    update.httpHeaders = headers.kind === "remove" ? null : headers.value;
-  }
-  return update;
-}
-
-/**
 The refusal of a canonical MCP declaration write.
 
 A conflict and a refused declaration are different facts: the first says
@@ -6149,12 +5969,8 @@ async function patchMcpServer(
     return;
   }
   const { body } = parsed;
-  const launch = mcpLaunchUpdateFromBody(body.launch);
-  if (
-    Object.keys(body).length !== 2 ||
-    typeof body.expectedRevision !== "string" ||
-    launch === null
-  ) {
+  const patch = controlApiMcpServerPatchRequestSchema.safeParse(body);
+  if (!patch.success) {
     auditMutation({
       actor: actor.actor,
       actorVerified: true,
@@ -6173,6 +5989,7 @@ async function patchMcpServer(
     );
     return;
   }
+  const { expectedRevision, launch } = patch.data;
 
   let updated;
   try {
@@ -6180,7 +5997,7 @@ async function patchMcpServer(
       name,
       target: MCP_APPLIED_TARGET,
       launch,
-      expectedRevision: body.expectedRevision
+      expectedRevision
     });
   } catch (error) {
     sendMcpWriteFailure(response, actor, resource, error);
@@ -6238,7 +6055,7 @@ async function patchMcpServer(
       name,
       target: MCP_APPLIED_TARGET,
       revision: updated.revision,
-      changed: updated.revision !== body.expectedRevision,
+      changed: updated.revision !== expectedRevision,
       launch: publicMcpLaunch({
         name,
         command: updated.launch.command ?? null,

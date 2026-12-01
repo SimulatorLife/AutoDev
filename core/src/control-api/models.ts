@@ -5,6 +5,19 @@ import {
   reconciliationViewSchema
 } from "./shared.ts";
 
+/**
+The body a model enablement write carries.
+
+A model's enablement is not a compare-and-swap on a canonical file, so the
+body is the flag alone.
+*/
+export const controlApiModelEnablementPatchRequestSchema = z
+  .object({
+    enabled: z.boolean()
+  })
+  .strict()
+  .readonly();
+
 export const CONTROL_API_MODELS_SCHEMA_ID =
   "autodev-control-models-v2" as const;
 export const CONTROL_API_MODEL_PATCH_SCHEMA_ID =

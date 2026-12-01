@@ -367,7 +367,11 @@ export const controlApiMcpAppliedResponseSchema = z
   })
   .readonly();
 
-const optionalNullableStringSchema = z.string().nullable().exactOptional();
+const optionalNullableStringSchema = z
+  .string()
+  .min(1)
+  .nullable()
+  .exactOptional();
 const optionalNullableStringArraySchema = z
   .array(z.string())
   .readonly()
@@ -390,11 +394,20 @@ const controlApiMcpServerPatchLaunchSchema = z
   })
   .readonly();
 
+/**
+The body a canonical MCP declaration write carries.
+
+The launch configuration distinguishes three states per key: a key the request
+does not mention is left as the declaration has it, and a key the request takes
+away is `null`. The body therefore carries exactly the revision and the
+launch configuration, and nothing else.
+*/
 export const controlApiMcpServerPatchRequestSchema = z
   .object({
     expectedRevision: z.string(),
     launch: controlApiMcpServerPatchLaunchSchema
   })
+  .strict()
   .readonly();
 
 export const controlApiMcpServerPatchResponseSchema = z

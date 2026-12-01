@@ -4,8 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
-  writeFileSync
+  rmSync
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -147,7 +146,7 @@ function runAntigravityPermissionsProjection(
         recursive: true,
         mode: 0o700
       });
-      writeFileSync(
+      atomicWriteSync(
         projectedSettingsPath,
         `${JSON.stringify(existingSettings, null, 2)}\n`
       );

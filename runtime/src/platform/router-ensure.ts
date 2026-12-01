@@ -7,12 +7,12 @@ import {
   readFile as readFileP,
   rename as renameP,
   rm as rmP,
-  stat as statP,
-  writeFile as writeFileP
+  stat as statP
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { atomicWrite } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -77,7 +77,11 @@ export interface RouterEnsureDeps {
   readonly lstat: (
     filePath: string
   ) => Promise<{ isSymbolicLink(): boolean } | null>;
-  readonly writeFile: (filePath: string, data: string) => Promise<void>;
+  readonly writeFile: (
+    filePath: string,
+    data: string,
+    mode?: number
+  ) => Promise<void>;
   readonly readFile: (filePath: string) => Promise<string>;
   readonly unlink: (filePath: string) => Promise<void>;
   readonly rename: (from: string, to: string) => Promise<void>;
@@ -268,8 +272,11 @@ export function createDefaultRouterEnsureDeps(
         return null;
       }
     },
-    writeFile: (filePath, data) =>
-      writeFileP(filePath, data, { encoding: "utf8" }),
+    // A pid or log file is read by another process while it is written, so it
+    // is replaced atomically and carries its final mode from the start rather
+    // than being widened by a default and narrowed afterwards.
+    writeFile: (filePath, data, mode) =>
+      atomicWrite(filePath, data, mode === undefined ? {} : { mode }),
     readFile: async (filePath) => {
       try {
         return await readFileP(filePath, { encoding: "utf8" });
@@ -383,8 +390,8 @@ async function secureLogFile(
   if (stat && stat.isSymbolicLink()) {
     throw new Error(`refusing to use symlinked log path: ${filePath}`);
   }
-  if (!stat) await dependencies.writeFile(filePath, "");
-  await dependencies.chmod(filePath, 0o600);
+  if (stat) await dependencies.chmod(filePath, 0o600);
+  else await dependencies.writeFile(filePath, "", 0o600);
 }
 
 async function acquireLock(
@@ -439,8 +446,7 @@ async function tryMakeLockDir(
     return false;
   }
   await dependencies.chmod(lockDir, 0o700);
-  await dependencies.writeFile(path.join(lockDir, "pid"), `${pid}\n`);
-  await dependencies.chmod(path.join(lockDir, "pid"), 0o600);
+  await dependencies.writeFile(path.join(lockDir, "pid"), `${pid}\n`, 0o600);
   return true;
 }
 
@@ -571,16 +577,18 @@ async function ensureViaFallback(
   if (await dependencies.probe()) return 3;
 
   await rotateLog(dependencies, options.paths.fallbackLog, options.fallbackLogMaxBytes);
-  await dependencies.writeFile(options.paths.fallbackLog, "");
-  await dependencies.chmod(options.paths.fallbackLog, 0o600);
+  await dependencies.writeFile(options.paths.fallbackLog, "", 0o600);
 
   const started = dependencies.startLauncher(
     "/bin/bash",
     [options.paths.launcher],
     options.paths.fallbackLog
   );
-  await dependencies.writeFile(options.paths.fallbackPidFile, `${started.pid}\n`);
-  await dependencies.chmod(options.paths.fallbackPidFile, 0o600);
+  await dependencies.writeFile(
+    options.paths.fallbackPidFile,
+    `${started.pid}\n`,
+    0o600
+  );
 
   if (await waitForProbe(dependencies, options)) return 0;
 

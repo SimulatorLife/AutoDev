@@ -159,9 +159,13 @@ class FakeFs {
     return { isSymbolicLink: () => false };
   }
 
-  async writeFile(path: string, data: string): Promise<void> {
+  async writeFile(path: string, data: string, mode?: number): Promise<void> {
     this.calls.push({ name: "writeFile", args: [path, data] });
     this.files.set(path, { kind: "file", data });
+    // A file the Runtime creates with its final mode carries it from the
+    // start, so the mode belongs to the write rather than to a later chmod.
+    if (mode !== undefined)
+      this.files.set(`${path}__mode`, { kind: "file", data: mode.toString(8) });
   }
 
   async readFile(path: string): Promise<string> {
@@ -273,7 +277,7 @@ function makeDependencies(
     mkdir: (path, o) => options.fs.mkdir(path, o),
     chmod: (path, mode) => options.fs.chmod(path, mode),
     lstat: (path) => options.fs.lstat(path),
-    writeFile: (path, data) => options.fs.writeFile(path, data),
+    writeFile: (path, data, mode) => options.fs.writeFile(path, data, mode),
     readFile: (path) => options.fs.readFile(path),
     unlink: (path) => options.fs.unlink(path),
     rename: (from, to) => options.fs.rename(from, to),

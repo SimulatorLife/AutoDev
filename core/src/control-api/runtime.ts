@@ -74,12 +74,36 @@ export const controlApiConcurrencyStatusSchema = z
   })
   .readonly();
 
+/**
+The body an orchestrator concurrency write carries.
+
+The limit is explicit Unlimited (`null`) or an integer the Runtime accepts, a
+reset returns the limit to the configuration file, and the revision makes the
+write a compare-and-swap on the stored limit. A body must ask for one of the
+two changes; a body that asks for neither is not a change.
+*/
 export const controlApiConcurrencyPatchRequestSchema = z
   .object({
-    maxConcurrentThreadsPerSession: z.number().nullable().exactOptional(),
+    maxConcurrentThreadsPerSession: z
+      .number()
+      .int()
+      .min(0)
+      .max(999)
+      .nullable()
+      .exactOptional(),
     resetToConfigFile: z.boolean().exactOptional(),
-    revision: z.number().exactOptional()
+    revision: z.number().int().exactOptional()
   })
+  .strict()
+  .refine(
+    (request) =>
+      request.resetToConfigFile === true ||
+      request.maxConcurrentThreadsPerSession !== undefined,
+    {
+      message:
+        "Body must specify maxConcurrentThreadsPerSession or resetToConfigFile."
+    }
+  )
   .readonly();
 
 export const controlApiConcurrencyPatchResponseSchema = z
