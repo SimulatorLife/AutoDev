@@ -14,7 +14,7 @@ import {
   type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
 
-import { ROUTER_INGRESS_CONTRACT_VERSION } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
+import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 const PORTS: Record<ManagedServiceLabel, number> = {
   [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -1152,8 +1152,9 @@ test("zero-downtime Router generation activation skips launchd restart when ingr
   );
 });
 
-test("ingress contract checks distinguish stale ingress, socket failure and worker-only updates", async () => {
+test("ingress contract checks distinguish stale ingress, either socket failure and worker-only updates", async () => {
   const socket = "/private/fixture/xacpx.sock";
+  const sharedSocket = "/private/fixture/shared-state.sock";
   const status = {
     ready: true,
     activeGenerationId: "previous-worker",
@@ -1161,35 +1162,35 @@ test("ingress contract checks distinguish stale ingress, socket failure and work
     rollbackGenerationId: null,
     generations: [],
     ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
-    xacpxSocketPath: socket
+    xacpxSocketPath: socket,
+    sharedStateSocketPath: sharedSocket,
+    sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION
   };
-  let probes = 0;
+  const probes: string[] = [];
   const listening = async (endpoint: string) => {
-    probes++;
-    assert.equal(endpoint, socket);
+    probes.push(endpoint);
     return true;
   };
-  assert.equal(await assessRouterIngress(status, socket, listening), "compatible");
-  assert.equal(await assessRouterIngress(
-    { ...status, activeReleaseName: ".src-new-worker" }, socket, listening
-  ), "compatible");
-  assert.equal(await assessRouterIngress(
-    { ...status, ingressContractVersion: 0 }, socket, listening
-  ), "older-contract");
+  const assess = (value: Parameters<typeof assessRouterIngress>[0]) =>
+    assessRouterIngress(value, socket, sharedSocket, listening);
+  assert.equal(await assess(status), "compatible");
+  assert.equal(await assess({ ...status, activeReleaseName: ".src-new-worker" }), "compatible");
+  assert.equal(await assess({ ...status, ingressContractVersion: 0 }), "older-contract");
   const { ingressContractVersion: _version, ...oldStatus } = status;
-  assert.equal(await assessRouterIngress(oldStatus, socket, listening), "older-contract");
-  assert.equal(await assessRouterIngress(
-    { ...status, ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION + 1 },
-    socket, listening
-  ), "newer-contract");
-  assert.equal(await assessRouterIngress(
-    { ...status, xacpxSocketPath: null }, socket, listening
-  ), "socket-mismatch");
-  assert.equal(await assessRouterIngress(
-    { ...status, xacpxSocketPath: "/tmp/wrong.sock" }, socket, listening
-  ), "socket-mismatch");
-  assert.equal(probes, 2);
-  assert.equal(await assessRouterIngress(status, socket, async () => false), "socket-unavailable");
+  assert.equal(await assess(oldStatus), "older-contract");
+  const { sharedStateContractVersion: _sharedVersion, ...unversionedState } = status;
+  assert.equal(await assess(unversionedState), "older-contract");
+  assert.equal(await assess({ ...status, ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION + 1 }), "newer-contract");
+  assert.equal(await assess({ ...status, sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1 }), "newer-contract");
+  assert.equal(await assess({ ...status, xacpxSocketPath: null }), "socket-mismatch");
+  assert.equal(await assess({ ...status, xacpxSocketPath: "/tmp/wrong.sock" }), "socket-mismatch");
+  assert.equal(await assess({ ...status, sharedStateSocketPath: null }), "socket-mismatch");
+  assert.equal(await assess({ ...status, sharedStateSocketPath: "/tmp/wrong-state.sock" }), "socket-mismatch");
+  assert.deepEqual(probes, [socket, sharedSocket, socket, sharedSocket]);
+  for (const unavailable of [socket, sharedSocket]) {
+    assert.equal(await assessRouterIngress(status, socket, sharedSocket,
+      async (endpoint) => endpoint !== unavailable), "socket-unavailable");
+  }
 });
 
 test("required ingress maintenance automatically replaces the managed Router once", async () => {

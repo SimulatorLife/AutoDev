@@ -9,6 +9,8 @@ catalog:
 
 allowBuilds:
   "@jackwener/opencli": true
+  "@minimax-ai/code": true
+  better-sqlite3: true
   esbuild: true
   fs-ext: true
   node-pty: true

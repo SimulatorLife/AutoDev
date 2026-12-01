@@ -10,7 +10,7 @@
     "clean": "rm -rf console/.next console/.next-dev console/.next-staging-* console/next-env.d.ts console/test-results playwright-report && find . -name .git -prune -o -name .cocoindex_code -prune -o -type d \\( -name tmp -o -name .tmp -o -name node_modules -o -name .venv -o -name .probe -o -name .playwright-mcp \\) -prune -exec node --input-type=module -e 'import { rmSync } from \"node:fs\"; for (const target of process.argv.slice(1)) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });' '{}' + && find . -name .git -prune -o -name .cocoindex_code -prune -o -type f \\( -name '*.tsbuildinfo' -o -name .eslintcache \\) -exec rm -f '{}' + && pnpm store prune",
     "test:root": "node --import ./runtime/tests/support/isolate-autodev-state.ts --test tests/*.test.ts tests/**/*.test.ts",
     "test": "pnpm run test:root; root_status=$?; pnpm --recursive --workspace-concurrency=1 --if-present test; workspace_status=$?; test \"$root_status\" -eq 0 -a \"$workspace_status\" -eq 0",
-    "typecheck:root": "tsc --noEmit",
+    "typecheck:root": "node node_modules/typescript7/lib/tsc.js --noEmit",
     "typecheck": "pnpm run typecheck:root; root_status=$?; pnpm --recursive --if-present typecheck; workspace_status=$?; test \"$root_status\" -eq 0 -a \"$workspace_status\" -eq 0",
     "validate:weights": "node tests/weights.test.ts",
     "bench:github-metrics": "node runtime/src/benchmarks/github-metrics.ts",
@@ -65,7 +65,8 @@
     "prettier": "^3.10.1",
     "rulesync": "43.17.0",
     "smol-toml": "^1.9.1",
-    "typescript": "^6.0.3",
+    "typescript": "6.0.3",
+    "typescript7": "npm:typescript@7.0.2",
     "typescript-eslint": "^8.74.0"
   }
 }

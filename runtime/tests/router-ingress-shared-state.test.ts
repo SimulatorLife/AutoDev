@@ -9,7 +9,7 @@ import {
   writeFile
 } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { connect as connectUnixSocket } from "node:net";
+import { connect as connectUnixSocket, createServer as createUnixServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,7 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
-import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import { SHARED_ROUTER_STATE_CONTRACT_VERSION, SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
@@ -585,6 +585,8 @@ test("a worker without its assigned listening XACPX endpoint cannot replace a he
     const initialStatus = await controlCall(controlSocket, token, "GET", "/v1/status");
     assert.equal(initialStatus.body.ingressContractVersion, ROUTER_INGRESS_CONTRACT_VERSION);
     assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
+    assert.equal(initialStatus.body.sharedStateSocketPath, path.join(path.dirname(controlSocket), "shared-state.sock"));
+    assert.equal(initialStatus.body.sharedStateContractVersion, SHARED_ROUTER_STATE_CONTRACT_VERSION);
 
     for (const mode of ["missing", "wrong", "unbound"] as const) {
       const candidate = publishRouterWorker(releases, workerHarnessSource({ xacpxAnnouncement: mode }));
@@ -848,6 +850,51 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
   }
 });
 
+test("workers reject unversioned shared state before applying a snapshot or admitting work", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "autodev-legacy-state-"));
+  const socketPath = path.join(directory, "state.sock");
+  const legacy = new SharedRouterStateServer({
+    socketPath,
+    stateFile: () => path.join(directory, "unused.json")
+  });
+  const snapshot = legacy.snapshot();
+  const actions: string[] = [];
+  const server = createUnixServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      const message = JSON.parse(buffer.slice(0, end));
+      actions.push(message.action);
+      // A pre-reservation ingress ignores the worker's requested version
+      // and returns a normal state snapshot. It can even broadcast first.
+      socket.write(JSON.stringify({ type: "sync", snapshot }) + "\n" +
+        JSON.stringify({ type: "rpc_result", id: message.id, ok: true, result: snapshot }) + "\n");
+      buffer = buffer.slice(end + 1);
+    });
+  });
+  let applied = 0;
+  const client = new SharedRouterStateClient({
+    socketPath, generationId: "new-worker", onSync: () => { applied++; }
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, resolve);
+    });
+    await assert.rejects(client.connectAndSync(), /Incompatible Router shared-state contract.*legacy \(unversioned\)/u);
+    assert.equal(applied, 0);
+    assert.equal(client.currentSnapshot, null);
+    await assert.rejects(client.call("reserve_managed_turn", {}), /not connected/u);
+    assert.deepEqual(actions, ["hello"]);
+  } finally {
+    client.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("managed turn admission is atomic across generations and owner-scoped", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "autodev-admission-"));
   const socketPath = path.join(directory, "state.sock");
@@ -862,6 +909,14 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
   try {
     await server.listen();
     await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+    // New ingress still accepts the older hello shape for retained workers,
+    // but refuses a worker requiring an unsupported future wire contract.
+    const legacyHello = await a.call("hello", { generationId: "a" });
+    assert.equal((legacyHello as { sharedStateContractVersion: number }).sharedStateContractVersion,
+      SHARED_ROUTER_STATE_CONTRACT_VERSION);
+    await assert.rejects(a.call("hello", {
+      generationId: "a", minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
+    }), /Incompatible Router shared-state contract/u);
     await a.call("patch_routing_policy", {
       routingPolicy: { providerLimits: { claude: { perSession: 1, acrossSessions: 2 } } }
     });

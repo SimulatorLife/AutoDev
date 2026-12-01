@@ -19,6 +19,7 @@ import {
   RouterPersistence
 } from "@simulatorlife/autodev-runtime/router/persistence";
 
+import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 
@@ -43,6 +44,12 @@ export interface SharedSubagentSlotRecord {
   sessionKey: string;
   acquiredAt: number;
 }
+
+// This is the wire contract, not the mutable snapshot revision below.
+// Version 1 requires atomic managed-turn reservation and release.
+// Older workers may omit negotiation during an explicitly retained rollback;
+// new workers must receive a compatible acknowledgement before readiness.
+export { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
 
 export interface SharedRouterStateSnapshot {
   version: number;
@@ -357,10 +364,16 @@ export class SharedRouterStateServer {
   ): Promise<unknown> {
     switch (action) {
       case "hello": {
+        const required = payload.minimumContractVersion;
+        if (required !== undefined &&
+            (typeof required !== "number" || !Number.isSafeInteger(required) ||
+              required < 1 || required > SHARED_ROUTER_STATE_CONTRACT_VERSION)) {
+          throw new Error(`Incompatible Router shared-state contract: worker requires ${String(required)}, ingress provides ${SHARED_ROUTER_STATE_CONTRACT_VERSION}. Restart the ingress with a compatible Runtime.`);
+        }
         const generationId =
           typeof payload.generationId === "string" ? payload.generationId : null;
         this.clients.set(socket, { generationId });
-        return this.snapshot();
+        return { ...this.snapshot(), sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION };
       }
 
       case "set_concurrency_limit": {
@@ -770,6 +783,8 @@ export class SharedRouterStateClient {
     }
     const socket = connectUnixSocket(this.socketPath);
     let buffer = "";
+    let negotiated = false;
+    let pendingSync: SharedRouterStateSnapshot | null = null;
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", () => {
         socket.off("error", reject);
@@ -814,8 +829,14 @@ export class SharedRouterStateClient {
           }
         } else if (parsed.type === "sync" && isRecord(parsed.snapshot)) {
           const snapshot = parsed.snapshot as unknown as SharedRouterStateSnapshot;
-          this.latestSnapshot = snapshot;
-          this.onSync(snapshot);
+          if (!negotiated) {
+            // Do not publish state from an unqualified ingress, including a
+            // broadcast arriving before its hello response has been checked.
+            pendingSync = snapshot;
+          } else {
+            this.latestSnapshot = snapshot;
+            this.onSync(snapshot);
+          }
         }
       }
     });
@@ -827,12 +848,29 @@ export class SharedRouterStateClient {
       this.socket = null;
     });
 
-    const initial = (await this.call("hello", {
-      generationId: this.generationId
-    })) as SharedRouterStateSnapshot;
-    this.latestSnapshot = initial;
-    this.onSync(initial);
-    return initial;
+    try {
+      const reply = await this.call("hello", {
+        generationId: this.generationId,
+        minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION
+      });
+      if (!isRecord(reply) || typeof reply.sharedStateContractVersion !== "number" ||
+          !Number.isSafeInteger(reply.sharedStateContractVersion) ||
+          reply.sharedStateContractVersion < SHARED_ROUTER_STATE_CONTRACT_VERSION) {
+        throw new Error(`Incompatible Router shared-state contract: worker requires ${SHARED_ROUTER_STATE_CONTRACT_VERSION}, ingress provides ${isRecord(reply) ? String(reply.sharedStateContractVersion ?? "legacy (unversioned)") : "invalid response"}. Restart the ingress with a compatible Runtime.`);
+      }
+      const initial = reply as unknown as SharedRouterStateSnapshot;
+      // A compatible server may broadcast a newer revision in the same
+      // read as hello. Apply only the newest known state after negotiation.
+      const buffered = pendingSync as SharedRouterStateSnapshot | null;
+      const snapshot = buffered && buffered.version > initial.version ? buffered : initial;
+      negotiated = true;
+      this.latestSnapshot = snapshot;
+      this.onSync(snapshot);
+      return snapshot;
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   async call(action: string, payload: Record<string, unknown>): Promise<unknown> {

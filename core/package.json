@@ -12,5 +12,8 @@
   "dependencies": {
     "quota-axi": "0.1.70",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
   }
 }

@@ -19,7 +19,9 @@ import {
   generationIdForRelease,
   type IngressStatusResponse,
   queryIngressStatus,
-  ROUTER_INGRESS_CONTRACT_VERSION
+  ROUTER_INGRESS_CONTRACT_VERSION,
+  routerSharedStateSocketPath,
+  SHARED_ROUTER_STATE_CONTRACT_VERSION
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
@@ -461,7 +463,10 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
         restartOptions.codexHome, {}
       );
       const maintenance = await assessRouterIngress(
-        status, expectedSocket, isUnixSocketListening
+        status,
+        expectedSocket,
+        routerSharedStateSocketPath(controlSocket),
+        isUnixSocketListening
       );
       if (maintenance !== "compatible") {
         writeErrorLine(
@@ -527,16 +532,23 @@ maintenance. Worker release differences alone are not a restart criterion.
 export async function assessRouterIngress(
   status: IngressStatusResponse,
   expectedSocket: string,
+  expectedSharedStateSocket: string,
   listening: (socket: string, timeoutMs: number) => Promise<boolean>
 ): Promise<"compatible" | "older-contract" | "newer-contract" | "socket-mismatch" | "socket-unavailable"> {
   const version = status.ingressContractVersion;
-  if (typeof version === "number" && version > ROUTER_INGRESS_CONTRACT_VERSION)
+  const sharedVersion = status.sharedStateContractVersion;
+  if ((typeof version === "number" && version > ROUTER_INGRESS_CONTRACT_VERSION) ||
+      (typeof sharedVersion === "number" && sharedVersion > SHARED_ROUTER_STATE_CONTRACT_VERSION))
     return "newer-contract";
-  if (version !== ROUTER_INGRESS_CONTRACT_VERSION) return "older-contract";
-  if (status.xacpxSocketPath !== expectedSocket) return "socket-mismatch";
-  return await listening(expectedSocket, 1000)
-    ? "compatible"
-    : "socket-unavailable";
+  if (version !== ROUTER_INGRESS_CONTRACT_VERSION ||
+      sharedVersion !== SHARED_ROUTER_STATE_CONTRACT_VERSION) return "older-contract";
+  if (status.xacpxSocketPath !== expectedSocket ||
+      status.sharedStateSocketPath !== expectedSharedStateSocket) return "socket-mismatch";
+  const probes = await Promise.all([
+    listening(expectedSocket, 1000),
+    listening(expectedSharedStateSocket, 1000)
+  ]);
+  return probes.every(Boolean) ? "compatible" : "socket-unavailable";
 }
 
 function plistPath(

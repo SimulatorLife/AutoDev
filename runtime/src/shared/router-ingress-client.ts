@@ -3,14 +3,24 @@ import path from "node:path";
 import type { XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
 
 // Increment when the stable ingress must be replaced to support a new
-// required ownership, listener or lifecycle contract. Worker-only changes
-// do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 6;
+// required ownership, listener, shared-state RPC or lifecycle contract.
+// Worker-only changes do not change this version.
+export const ROUTER_INGRESS_CONTRACT_VERSION = 8;
+
+// Shared-state wire version is independent of the ingress lifecycle version.
+// Both the worker handshake and installer consume this single declaration.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 1;
+
+export function routerSharedStateSocketPath(controlSocket: string): string {
+  return path.join(path.dirname(controlSocket), "shared-state.sock");
+}
 
 export interface IngressStatusResponse {
   readonly ingressContractVersion?: number;
   readonly ingressReleaseName?: string | null;
   readonly xacpxSocketPath?: string | null;
+  readonly sharedStateSocketPath?: string | null;
+  readonly sharedStateContractVersion?: number | null;
   readonly ready: boolean;
   readonly activeGenerationId: string | null;
   readonly activeReleaseName: string | null;

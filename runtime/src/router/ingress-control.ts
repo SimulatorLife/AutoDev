@@ -16,7 +16,11 @@ import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
 import { writeErrorLine } from "../shared/output.ts";
 import { hasXacpxCoordinatorJournal, operatorRecoveryRequestSchema, xacpxCheckpointRequiredVersion, XACPX_COORDINATOR_JOURNAL_ENV, type XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
-import { ROUTER_INGRESS_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
+import {
+  ROUTER_INGRESS_CONTRACT_VERSION,
+  routerSharedStateSocketPath,
+  SHARED_ROUTER_STATE_CONTRACT_VERSION
+} from "../shared/router-ingress-client.ts";
 import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import {
@@ -192,10 +196,7 @@ export class RouterIngressSupervisor {
         : new SharedRouterStateServer({
             socketPath:
               options.sharedStateSocket ??
-              path.join(
-                path.dirname(options.controlSocket),
-                "shared-state.sock"
-              )
+              routerSharedStateSocketPath(options.controlSocket)
           });
     this.xacpxSocketRouter = options.xacpxSocketPath
       ? new XacpxOrchestrationSocketRouter(
@@ -588,6 +589,8 @@ export class RouterIngressSupervisor {
     ingressContractVersion: number;
     ingressReleaseName: string | null;
     xacpxSocketPath: string | null;
+    sharedStateSocketPath: string | null;
+    sharedStateContractVersion: number | null;
   } {
     const status = this.ingress.getStatus();
     return {
@@ -595,6 +598,10 @@ export class RouterIngressSupervisor {
       ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
       ingressReleaseName: this.ingressReleaseName,
       xacpxSocketPath: this.xacpxSocketRouter?.socketPath ?? null,
+      sharedStateSocketPath: this.sharedStateServer?.socketPath ?? null,
+      sharedStateContractVersion: this.sharedStateServer
+        ? SHARED_ROUTER_STATE_CONTRACT_VERSION
+        : null,
       activeReleaseName: status.activeGenerationId
         ? this.releases.get(status.activeGenerationId)?.name ?? null
         : null,
