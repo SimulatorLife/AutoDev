@@ -86,6 +86,16 @@ test("a command that was cancelled before it started never runs", async () => {
   assert.equal(result.stdout, "");
 });
 
+test("a command reads the text the runner gives it", async () => {
+  const result = await runCommand(
+    process.execPath,
+    ["-e", "process.stdin.pipe(process.stdout)"],
+    { stdio: "pipe", input: "hello" }
+  );
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "hello");
+});
+
 test("the blocking form reports the same outcomes", () => {
   const ok = runCommandSync(
     process.execPath,

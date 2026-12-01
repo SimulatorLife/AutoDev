@@ -13,7 +13,6 @@ import {
   CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
   CONTROL_API_MODEL_PATCH_SCHEMA_ID,
   CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
-  CONTROL_API_REVISION_PATTERN,
   CONTROL_API_TOOLS_SCHEMA_ID,
   type ControlApiAgentDetailResponse,
   controlApiAgentEnablementPatchRequestSchema,
@@ -157,12 +156,12 @@ import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/us
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import {
   MCP_SERVER_COMMANDS,
   WEB_FETCH_TOOL,
   WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
-import { execa } from "execa";
 
 import {
   admitExternalWorkspace,
@@ -7023,7 +7022,7 @@ async function chatgptTunnelRoute(
   try {
     // Never use a browser-supplied command, path to executable, or admin key.
     // Run in a child so provisioning cannot block the router event loop.
-    await execa(
+    const provisioning = await runCommand(
       process.execPath,
       [
         path.join(paths.codexHome, "src/platform/chatgpt-tunnel-install.ts"),
@@ -7035,12 +7034,12 @@ async function chatgptTunnelRoute(
       {
         input: JSON.stringify(mutation.data),
         env: dependencyEnvironment(process.env),
-        extendEnv: false,
-        timeout: 240_000,
-        stdout: "ignore",
-        stderr: "ignore"
+        timeoutMs: 240_000,
+        stdio: "ignore"
       }
     );
+    if (provisioning.status !== 0)
+      throw provisioning.error ?? new Error("tunnel provisioning failed");
     audit("ok");
     sendJson(response, 200, await chatgptTunnelStatus(paths), {
       "cache-control": "no-store",

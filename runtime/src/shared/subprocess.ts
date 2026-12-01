@@ -56,6 +56,11 @@ export interface CommandOptions {
   The signal that stops the command.
   */
   readonly signal?: AbortSignal | undefined;
+  /**
+  The text the command reads on its standard input. The input is written
+  and the stream closed, so a command that reads to end-of-input sees it.
+  */
+  readonly input?: string | undefined;
 }
 
 export interface CommandOutcome {
@@ -122,6 +127,7 @@ export async function runCommand(
     ...(options.stdio !== undefined && { stdio: options.stdio }),
     ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs }),
     ...(options.signal !== undefined && { cancelSignal: options.signal }),
+    ...(options.input !== undefined && { input: options.input }),
     reject: false
   });
   return outcome(result);
