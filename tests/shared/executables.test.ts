@@ -13,10 +13,9 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import {
-  codexCliVersion,
   findPnpmGlobalBinary,
   resolveCommandOnPath
 } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -36,21 +35,6 @@ function homeFixture(): { home: string; cleanup: () => void } {
 function installExecutable(path: string): string {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  chmodSync(path, 0o755);
-  return path;
-}
-
-/**
-A Codex CLI that reports the given version, or one that reports no version
-at all when the version is null.
-*/
-function installCodex(path: string, version: string | null): string {
-  mkdirSync(join(path, ".."), { recursive: true });
-  const script =
-    version === null
-      ? `#!/bin/sh\nexit 0\n`
-      : `#!/bin/sh\necho 'codex-cli ${version}'\n`;
-  writeFileSync(path, script, { mode: 0o755 });
   chmodSync(path, 0o755);
   return path;
 }
@@ -76,24 +60,14 @@ function runtimeFixture(): {
   for (const file of [
     "bundled-plugins.ts",
     "executable-path.ts",
-    "executables.ts",
-    "subprocess.ts"
+    "executables.ts"
   ]) {
     copyFileSync(
       new URL(`../../runtime/src/shared/${file}`, import.meta.url),
       join(moduleDir, file)
     );
   }
-  // The copied resolver reads a CLI's version through the Runtime's own
-  // command runner, so the fixture needs the dependency that runner imports --
-  // the way an installed Runtime's dependency closure has it.
-  const modulesDirectory = join(root, "runtime", "node_modules");
-  mkdirSync(modulesDirectory, { recursive: true });
-  const execaPackage = fileURLToPath(
-    new URL("../../runtime/node_modules/execa", import.meta.url)
-  );
-  symlinkSync(realpathSync(execaPackage), join(modulesDirectory, "execa"));
-  const scope = join(modulesDirectory, "@jackwener");
+  const scope = join(root, "runtime", "node_modules", "@jackwener");
   return {
     root,
     load: () => import(pathToFileURL(modulePath).href),
@@ -261,12 +235,4 @@ test("pnpm global lookup is available for separately managed development tools",
   const pnpmHome = join(fixture.home, "pnpm-home");
   const binary = installExecutable(join(pnpmHome, "bin", "pnpm"));
   assert.equal(findPnpmGlobalBinary("pnpm", fixture.home, { PNPM_HOME: pnpmHome }), binary);
-});
-
-test("the Codex CLI version is read from the binary itself", (t) => {
-  const fixture = homeFixture();
-  t.after(fixture.cleanup);
-  const binary = installCodex(join(fixture.home, "codex"), "0.154.0");
-  assert.equal(codexCliVersion(binary), "0.154.0");
-  assert.equal(codexCliVersion(join(fixture.home, "missing")), null);
 });

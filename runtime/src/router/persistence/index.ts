@@ -7,6 +7,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import {
+  type ControlApiProviderCheck,
+  controlApiProviderCheckSchema
+} from "@simulatorlife/autodev-core";
 import { atomicWrite } from "@simulatorlife/autodev-data/files";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -44,26 +48,27 @@ export interface StateProviderTelemetryEntry {
   lastFailureAt: string | null;
   lastFailureClass: string | null;
   lastFailure: unknown;
-  lastCheck: unknown;
+  lastCheck: ControlApiProviderCheck | null;
 }
 
 /**
 A persisted operator check, or null when the saved value is not one.
+
+The check is Core's contract, so Core's schema decides what one is: a record
+this Runtime wrote is restored as it was, including the model listing the
+check carried. A listing that no longer parses does not cost the check
+itself -- the verdict, the failure class and the detail are the evidence an
+operator reads -- so a record whose listing has drifted is restored without
+it, and a record that is not a check at all is refused.
 */
-function readProviderCheck(value: unknown): unknown {
+function readProviderCheck(value: unknown): ControlApiProviderCheck | null {
+  const check = controlApiProviderCheckSchema.safeParse(value);
+  if (check.success) return check.data;
   if (value === null || typeof value !== "object") return null;
-  const check = value as Record<string, unknown>;
-  return typeof check.at === "string" &&
-    typeof check.ok === "boolean" &&
-    (check.failureClass === null || typeof check.failureClass === "string") &&
-    typeof check.detail === "string"
-    ? {
-        at: check.at,
-        ok: check.ok,
-        failureClass: check.failureClass,
-        detail: check.detail
-      }
-    : null;
+  const withoutListing: Record<string, unknown> = { ...value };
+  delete withoutListing.models;
+  const rest = controlApiProviderCheckSchema.safeParse(withoutListing);
+  return rest.success ? rest.data : null;
 }
 
 function lookupCurrentEntry(

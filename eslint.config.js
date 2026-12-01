@@ -310,7 +310,11 @@ const architecturePolicies = [
   allowOnly("runtime-router-concurrency", ["runtime-agents", "runtime-shared"]),
   allowOnly("runtime-router-cooldown", ["core", "runtime-shared"]),
   allowOnly("runtime-router-lifecycle", ["runtime-shared"]),
-  allowOnly("runtime-router-persistence", ["data", "runtime-shared"]),
+  // The persistence layer restores the records the router wrote, and a record
+  // is restorable only if the layer knows what shape it has. Those shapes are
+  // Core's contracts, so the layer reads them from Core rather than keeping a
+  // second, drifting copy of them.
+  allowOnly("runtime-router-persistence", ["core", "data", "runtime-shared"]),
   allowOnly("runtime-shared", ["core", "data"]),
   allowOnly("runtime-telemetry-context", []),
   allowOnly("console-app", [

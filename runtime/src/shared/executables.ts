@@ -10,8 +10,7 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
-  realpathSync,
-  statSync
+  realpathSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -19,7 +18,6 @@ import { fileURLToPath } from "node:url";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
 import { findExecutable, isExecutable, resolveCommandOnPath } from "./executable-path.ts";
-import { runCommandSync } from "./subprocess.ts";
 
 export {
   findExecutable,
@@ -52,89 +50,6 @@ export function findPnpmGlobalBinary(
     );
   const candidate = path.join(pnpmHome, "bin", name);
   return isExecutable(candidate) ? candidate : null;
-}
-
-const CODEX_VERSION_PATTERN = /(\d+)\.(\d+)\.(\d+)/u;
-
-/**
-The versions this process has read, keyed by the binary they came from.
-*/
-const codexVersionCache = new Map<
-  string,
-  {
-    readonly mtimeMs: number;
-    readonly size: number;
-    readonly version: string | null;
-  }
->();
-
-function defaultCodexVersionRunner(
-  file: string,
-  arguments_: readonly string[]
-): string {
-  const result = runCommandSync(file, arguments_, {
-    stdio: "pipe",
-    timeoutMs: 5000,
-    env: { ...process.env, PATH: runtimeNodePath(process.env) }
-  });
-  if (result.status !== 0)
-    throw (
-      result.error ??
-      new Error(`command exited with status ${String(result.status)}`)
-    );
-  return result.stdout;
-}
-
-function probeCodexCliVersion(
-  binary: string,
-  run: (file: string, arguments_: readonly string[]) => string
-): string | null {
-  let output: string;
-  try {
-    output = run(binary, ["--version"]);
-  } catch {
-    return null;
-  }
-  return CODEX_VERSION_PATTERN.exec(output)?.[0] ?? null;
-}
-
-/**
-The version a Codex CLI reports, or null when it does not report one.
-
-The reading is cached against the binary's size and modification time, so
-the cost is paid once per install rather than once per lookup.
-*/
-export function codexCliVersion(
-  binary: string,
-  run?: (file: string, arguments_: readonly string[]) => string
-): string | null {
-  if (run) return probeCodexCliVersion(binary, run);
-  let stat: { mtimeMs: number; size: number } | null = null;
-  try {
-    stat = statSync(binary);
-  } catch {
-    /*
-    unavailable
-    */
-  }
-  const cached = stat ? codexVersionCache.get(binary) : undefined;
-  if (
-    stat &&
-    cached &&
-    cached.mtimeMs === stat.mtimeMs &&
-    cached.size === stat.size
-  ) {
-    return cached.version;
-  }
-  const version = probeCodexCliVersion(binary, defaultCodexVersionRunner);
-  if (stat) {
-    codexVersionCache.set(binary, {
-      mtimeMs: stat.mtimeMs,
-      size: stat.size,
-      version
-    });
-  }
-  return version;
 }
 
 /**

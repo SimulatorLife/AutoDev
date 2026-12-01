@@ -14,10 +14,9 @@ import { fileURLToPath } from "node:url";
 
 import { createCodexPermissionsSource } from "@simulatorlife/autodev-runtime/platform";
 import { materializeCommandRules } from "@simulatorlife/autodev-runtime/platform/install-materializer";
-import {
-  codexCliVersion,
-  findCodexBinary
-} from "@simulatorlife/autodev-runtime/shared/executables";
+import { findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+
+import { parseCliVersion } from "../../runtime/src/providers/cli-versions.ts";
 
 const REPOSITORY_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -27,6 +26,19 @@ const REPOSITORY_ROOT = path.resolve(
 interface CodexLookup {
   readonly binary: string | null;
   readonly skip: string | null;
+}
+
+/**
+The version the Codex CLI reports, read by the parser the provider version
+service owns -- one owner of what a CLI's version output means.
+*/
+function codexVersion(binary: string): string | null {
+  const printed = spawnSync(binary, ["--version"], {
+    encoding: "utf8",
+    timeout: 5000
+  });
+  if (printed.status !== 0) return null;
+  return parseCliVersion(printed.stdout);
 }
 
 function locateCodex(): CodexLookup {
@@ -40,7 +52,7 @@ function locateCodex(): CodexLookup {
     };
   }
   if (!binary) return { binary: null, skip: "codex CLI not installed" };
-  const version = codexCliVersion(binary);
+  const version = codexVersion(binary);
   const judged = spawnSync(binary, ["execpolicy", "check", "--help"], {
     encoding: "utf8"
   });

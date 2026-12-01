@@ -24,6 +24,8 @@ import { runDiagnosticsCommand } from "./diagnostics.ts";
 import { dispatchXacpxRecoveryCommand, XACPX_RECOVERY_COMMANDS } from "./xacpx-recovery.ts";
 import {
   dispatchGatewayCommand,
+  EXTERNAL_SUBCOMMAND_USAGE,
+  EXTERNAL_SUBCOMMANDS,
   GATEWAY_COMMANDS,
   type GatewayCommandBackend
 } from "./gateway.ts";
@@ -260,6 +262,12 @@ function usage(): void {
       "    list",
       "    release <workspace-key> [--force]",
       "      --force releases a lease that cannot be verified as abandoned.",
+      "",
+      'Gateway arguments (after "gateway"):',
+      "    check-tasks, check-tools, check-xacpx",
+      ...EXTERNAL_SUBCOMMANDS.map(
+        (subcommand) => `    ${EXTERNAL_SUBCOMMAND_USAGE[subcommand]}`
+      ),
       "",
       'XACPX recovery (after "xacpx"):',
       "    inspect <coordinator-session> <absolute-workspace>",

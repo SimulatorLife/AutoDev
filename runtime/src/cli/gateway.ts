@@ -29,7 +29,30 @@ export const GATEWAY_COMMANDS = [
   "external"
 ] as const;
 
-const EXTERNAL_SUBCOMMANDS = ["list", "admit", "revoke"] as const;
+/**
+The external family's own subcommands.
+
+`external` is a family of its own inside the gateway family: it is a value of
+`gateway`, and each of these is a value of `external`. The list is exported so
+the help and the tests read the same vocabulary the dispatcher validates
+against, rather than a second spelling of it.
+*/
+export const EXTERNAL_SUBCOMMANDS = ["list", "admit", "revoke"] as const;
+
+/**
+The external family's subcommands, each with the arguments it takes.
+
+The help prints these, so a subcommand is documented where it is dispatched
+from rather than in a second list that could fall behind it.
+*/
+export const EXTERNAL_SUBCOMMAND_USAGE: Readonly<
+  Record<(typeof EXTERNAL_SUBCOMMANDS)[number], string>
+> = {
+  list: "external list",
+  admit:
+    "external admit --conversation <digest> --role <role> --workspace <absolute-path> [--rebind]",
+  revoke: "external revoke --conversation <digest> --role <role>"
+};
 
 export interface GatewayCommandBackend {
   checkTasks(): Promise<readonly GatewayTaskListingReport[]>;

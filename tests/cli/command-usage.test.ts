@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { runMain } from "@simulatorlife/autodev-runtime/cli";
 
+import { EXTERNAL_SUBCOMMANDS } from "../../runtime/src/cli/gateway.ts";
+
 /**
 What a caller is told when they get a command wrong.
 
@@ -91,6 +93,22 @@ const STUBS = {
   }
 };
 
+/**
+The rejection a family gives when it is invoked without a value.
+
+A family that selects on a value answers with the values it accepts, so this
+is the message a value is rejected with when the dispatcher never saw it: the
+family answered as if it had been called bare.
+*/
+function bareRejection(command: string): string {
+  try {
+    runMain([command], STUBS);
+  } catch (error: unknown) {
+    return messageOf(error);
+  }
+  throw new Error(`${command} accepted a missing subcommand`);
+}
+
 test("a command invoked without its subcommand names the values it accepts", () => {
   // The most likely mistake a caller makes, and the one the CLI answered worst.
   // Five of the six families were reachable with their subcommand omitted, and
@@ -107,7 +125,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
     ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, or external"],
-    ["xacpx", "xacpx recovery command", "inspect, reconcile, inspect-live, or reconcile-live"]
+    ["xacpx", "xacpx recovery command", "inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
   ] as const) {
     assert.throws(
       () => runMain([command], STUBS),
@@ -185,7 +203,7 @@ function acceptedList(command: string): string {
       return "check-tasks, check-tools, check-xacpx, or external";
     }
     case "xacpx": {
-      return "inspect, reconcile, inspect-live, or reconcile-live";
+      return "inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
     }
     default: {
       throw new Error(`no accepted list for ${command}`);
@@ -232,6 +250,9 @@ test("help advertises exactly what each command accepts", async () => {
   );
 
   for (const [command, choices] of rows) {
+    // The rejection the family gives when it is called bare: the values it
+    // accepts. A value that is rejected with that same message was ignored.
+    const bare = choices.length > 0 ? bareRejection(command) : null;
     for (const choice of choices) {
       let failure: unknown;
       try {
@@ -239,10 +260,25 @@ test("help advertises exactly what each command accepts", async () => {
       } catch (error: unknown) {
         failure = error;
       }
+      if (failure === undefined) continue;
+      const message = messageOf(failure);
+      // A value the help shows must be a value the family accepts: it is
+      // never an unsupported value, and it is never ignored in favour of the
+      // family's own list of values.
+      //
+      // A family inside a family -- `gateway external` -- may still ask for
+      // a further choice. That rejection names the family it belongs to, not
+      // the family it was reached through, and it is not a rejection of the
+      // value the help advertised.
       assert.doesNotMatch(
-        failure === undefined ? "" : messageOf(failure),
-        /unsupported |requires one of/u,
-        `--help advertises '${command} ${choice}' but dispatch rejects it`
+        message,
+        /unsupported /u,
+        `--help advertises '${command} ${choice}' but dispatch rejects it as unsupported`
+      );
+      assert.notEqual(
+        message,
+        bare,
+        `--help advertises '${command} ${choice}' but dispatch ignored it`
       );
     }
     // A value the help does not show is still a rejection -- but only for a
@@ -295,6 +331,25 @@ test("help discloses the provider and hook vocabularies", async () => {
   assert.match(help, / {2}hook session-start\|skill-read/u);
   assert.doesNotMatch(help, / {2}provider <name>/u);
   assert.doesNotMatch(help, / {2}hook <name>/u);
+});
+
+test("help documents the gateway's external family", async () => {
+  // `external` is a family inside the gateway family: the row names it as a
+  // value of `gateway`, and the section names what that family accepts. The
+  // row alone would leave a reader guessing which of the two levels the
+  // subcommands belong to.
+  const help = await capture(["--", "--help"]);
+  assert.match(
+    help,
+    / {2}gateway check-tasks\|check-tools\|check-xacpx\|external/u
+  );
+  for (const subcommand of EXTERNAL_SUBCOMMANDS)
+    assert.ok(
+      help.includes(`external ${subcommand}`),
+      `help omits gateway external ${subcommand}`
+    );
+  for (const flag of ["--conversation", "--role", "--workspace", "--rebind"])
+    assert.ok(help.includes(flag), `help omits ${flag}`);
 });
 
 test("gateway task check fails for absent or unqualified surfaces", async () => {

@@ -11,9 +11,28 @@ import {
   restoreProviderTelemetrySection,
   RouterPersistence,
   serializeRouterState,
-  setDefaultPersistenceManager
+  setDefaultPersistenceManager,
+  type StateProviderTelemetryEntry
 } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+
+/**
+A provider's telemetry as the router starts it: nothing observed yet.
+*/
+function emptyTelemetry(): StateProviderTelemetryEntry {
+  return {
+    attempts: 0,
+    successes: 0,
+    failures: 0,
+    skipped: 0,
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    lastFailureAt: null,
+    lastFailureClass: null,
+    lastFailure: null,
+    lastCheck: null
+  };
+}
 
 test("shared error formatting preserves Error and non-Error details", () => {
   assert.equal(errorMessage(new Error("disk failure")), "disk failure");
@@ -274,23 +293,7 @@ test("RouterPersistence schedulePersist debounces writes", async () => {
 });
 
 test("restoreProviderTelemetrySection restores telemetry maps and records", () => {
-  const currentMap = new Map([
-    [
-      "claude",
-      {
-        attempts: 0,
-        successes: 0,
-        failures: 0,
-        skipped: 0,
-        lastAttemptAt: null,
-        lastSuccessAt: null,
-        lastFailureAt: null,
-        lastFailureClass: null,
-        lastFailure: null,
-        lastCheck: null as unknown
-      }
-    ]
-  ]);
+  const currentMap = new Map([["claude", emptyTelemetry()]]);
 
   restoreProviderTelemetrySection(currentMap, {
     claude: {
@@ -329,6 +332,77 @@ test("restoreProviderTelemetrySection restores telemetry maps and records", () =
     detail: "probe answered"
   });
   assert.equal(currentMap.has("unknownProvider"), false);
+});
+
+test("a persisted operator check keeps the model listing it carried", () => {
+  // The check is Core's contract, so the listing it carried is restored with
+  // it: an operator reads the verdict and the listing as one piece of
+  // evidence, and the listing is what says which models answered.
+  const currentMap = new Map([["claude", emptyTelemetry()]]);
+  const listing = {
+    status: "observed" as const,
+    source: "bridge",
+    observedAt: "2026-09-16T10:00:59.000Z",
+    lastAttemptAt: "2026-09-16T10:00:59.000Z",
+    models: []
+  };
+
+  restoreProviderTelemetrySection(currentMap, {
+    claude: {
+      lastCheck: {
+        at: "2026-09-16T10:01:00.000Z",
+        ok: true,
+        failureClass: null,
+        detail: "probe answered",
+        models: listing
+      }
+    }
+  });
+
+  assert.deepEqual(currentMap.get("claude")?.lastCheck, {
+    at: "2026-09-16T10:01:00.000Z",
+    ok: true,
+    failureClass: null,
+    detail: "probe answered",
+    models: listing
+  });
+});
+
+test("an operator check whose listing no longer parses is restored without it", () => {
+  // A listing written by an older Runtime may no longer satisfy the current
+  // discovery contract. The verdict is the evidence that matters, so the
+  // check is restored and the listing is left out, rather than the whole
+  // record being refused.
+  const currentMap = new Map([["claude", emptyTelemetry()]]);
+
+  restoreProviderTelemetrySection(currentMap, {
+    claude: {
+      lastCheck: {
+        at: "2026-09-16T10:01:00.000Z",
+        ok: true,
+        failureClass: null,
+        detail: "probe answered",
+        models: { status: "observed", source: "bridge" }
+      }
+    }
+  });
+
+  assert.deepEqual(currentMap.get("claude")?.lastCheck, {
+    at: "2026-09-16T10:01:00.000Z",
+    ok: true,
+    failureClass: null,
+    detail: "probe answered"
+  });
+});
+
+test("a saved value that is not an operator check is refused", () => {
+  const currentMap = new Map([["claude", emptyTelemetry()]]);
+
+  restoreProviderTelemetrySection(currentMap, {
+    claude: { lastCheck: { at: "not a timestamp", ok: "yes" } }
+  });
+
+  assert.equal(currentMap.get("claude")?.lastCheck, null);
 });
 
 test("convenience functions delegate to default persistence manager", async () => {
