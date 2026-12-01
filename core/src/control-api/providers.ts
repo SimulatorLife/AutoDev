@@ -1,8 +1,7 @@
-import type { QuotaAxiResponse } from "quota-axi";
 import { z } from "zod";
 
+import { quotaAxiReportSchema } from "../routing/quota-report-schema.ts";
 import type { ProviderRole } from "../routing/types.ts";
-import { isRecord } from "../shared/object-guards.ts";
 import {
   canonicalTimestampSchema,
   providerModelDiscoverySchema
@@ -284,9 +283,7 @@ export const controlApiProvidersResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_PROVIDERS_SCHEMA_ID),
     orchestratorTier: z.string(),
-    quotaAxi: z
-      .custom<QuotaAxiResponse>((value) => isRecord(value))
-      .nullable(),
+    quotaAxi: quotaAxiReportSchema.nullable(),
     tiers: z
       .array(
         z
