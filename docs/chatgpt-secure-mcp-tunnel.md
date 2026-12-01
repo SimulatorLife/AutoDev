@@ -65,9 +65,20 @@ For the tunnel, the installer generates the official `tunnel-client` Streamable 
 
 Once installation prints the ready tunnel ID, open ChatGPT Plugins > Add custom MCP server > Tunnel. Choose the AutoDev ChatGPT tunnel (or use the printed ID), choose no MCP-level authentication for this private tunnel gateway (local loopback traffic is authenticated by `tunnel-client` with the gateway's Bearer token), and create/install the plugin. The OpenAI tunnel itself authenticates the runtime.
 
-### Conversation workspace admission
+### Conversation workspace selection
 
-After installing the new Runtime generation, use the same AutoDev app in any number of ChatGPT conversations. The first workspace-dependent tool call in an unbound conversation refuses execution and reports a conversation digest and role; discovery remains available. Approve the intended project in AutoDev Console **MCPs → External Workspace Admissions**, or use the trusted local operator CLI:
+The self-service Runtime implementation is pending the live cutover gate. Once installed and qualified, the same AutoDev app can operate in any number of independent ChatGPT conversations. A new conversation starts without an execution workspace; discovery and workspace-independent tools remain available.
+
+- `workspace__list_workspaces` lists eligible projects, not arbitrary host directories.
+- `workspace__get_workspace` reports this conversation's assignment.
+- `workspace__set_workspace` assigns an eligible project by exact name or absolute project directory. Repeating the same assignment is idempotent.
+- `workspace__change_workspace` intentionally switches to a different eligible project only after the current workspace's calls, retained native tasks and available XACPX coordinator activity have settled. The switch creates a new scope; old task and child handles never move to it.
+
+A first workspace-bound call with an absolute path in a recognized tool schema may establish the same assignment automatically. Relative paths and no-argument commands never guess a workspace. Ask the assistant to work on a project; it can select the project before the first dependent call. No project registration, per-conversation digest entry, routine operator approval, restart or reinstall is needed for subsequent eligible projects.
+
+**Standing access policy:** The Runtime's installed repository and visible project directories with recognized Git or development manifests are eligible by default. Discovery considers direct children of the home directory, and projects up to two levels below conventional development locations (Desktop, Developer, Documents, Projects, Code, GitHub and src). Home, configuration/credential roots, container directories, symlink redirects, and ambiguous names are refused. Discovery is bounded; if the result is ambiguous or incomplete, select an exact eligible absolute project path. An operator can add standing development parent roots using the private `$CODEX_HOME/mcp-gateway/external-workspace-roots.json` file, with mode 0600, schema `{"version":1,"roots":["/absolute/development/parent"]}`. This is optional deployment policy, not per-project or per-chat configuration; it is read on selection and grant revalidation. Protected roots remain denied. Only the authenticated gateway resolves a nomination and issues a signed grant.
+
+**Operator recovery and exceptions:** Existing Console and CLI inspection, explicit override and revocation remain available. Revocation persists until an operator deliberately authorizes the conversation again; expiry alone does not revoke an eligible self-service binding, which can renew in the same scope. Prior manual bindings retain their existing explicit authorization semantics. For the still-installed transitional manual-admission version, or an exceptional operator override:
 
 ```sh
 pnpm autodev -- gateway external list
@@ -75,7 +86,7 @@ pnpm autodev -- gateway external admit --conversation <digest> --role orchestrat
 pnpm autodev -- gateway external revoke --conversation <digest> --role orchestrator
 ```
 
-Repeat only the session authorization for another conversation, not the installation. Previously unregistered projects are supported. Explicit `--rebind` mints a fresh session and never transfers old tasks. Grants expire; an expired or revoked binding requires new authorization. Untrusted agent path arguments cannot authorize access. The gateway stores grants and pending requests privately, serializes writers across processes, and refuses execution during an unsettled writer lock. If a crash leaves `external-workspaces.json.lock` in the private gateway directory, stop all admission writers (gateway and Control API, and any operator CLI), verify no mutation is in flight, remove only the empty lock directory with `rmdir`, then restart and verify the admission state. Never clear it on age alone.
+The gateway stores grants and pending requests privately, serializes writers across processes, and refuses execution during an unsettled writer lock. If a crash leaves `external-workspaces.json.lock` in the private gateway directory, stop all admission writers, verify no mutation is in flight, remove only the empty lock directory, then restart and verify the state. Never clear it on age alone.
 
 ### Published roles
 
