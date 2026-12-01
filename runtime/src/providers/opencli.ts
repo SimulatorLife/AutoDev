@@ -36,10 +36,12 @@ import {
 
 import { isLoopbackAddress, routerAuthorizationValid } from "../router/auth.ts";
 import {
-  type ProviderRoute,
+  type ProviderRoute
+} from "../router/routing.ts";
+import {
   ROUTES,
   ROUTING_POLICY
-} from "../router/routing.ts";
+} from "../router/routing-state.ts";
 import {
   hasRoleContract,
   providerContract

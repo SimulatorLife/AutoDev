@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import path from "node:path";
 import type { XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
@@ -5,12 +6,12 @@ import type { XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 9;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 10;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 2 advertises and enforces the full required RPC capability list.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 2;
+// Version 3 adds standalone, allocation-only clients and atomic specialized allocation.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 3;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -23,6 +24,7 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
   "record_concurrency_denial",
   "reset_concurrency_telemetry",
   "reserve_managed_turn",
+  "reserve_specialized_turn",
   "release_managed_turn",
   "try_acquire_subagent_slot",
   "set_generation_subagent_slots",
@@ -35,6 +37,18 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
 
 export type SharedRouterStateAction =
   (typeof SHARED_ROUTER_STATE_RPC_ACTIONS)[number];
+
+/** Canonical private ingress directory, including the macOS Unix path limit. */
+export function ingressSocketDirectory(codexHome: string): string {
+  const preferred = path.join(codexHome, "run", "router-ingress");
+  if (Buffer.byteLength(preferred, "utf8") <= 76) return preferred;
+  const digest = createHash("sha256").update(preferred).digest("hex").slice(0, 16);
+  return path.join("/tmp", `autodev-router-ingress-${digest}`);
+}
+
+export function ingressControlSocketPath(codexHome: string): string {
+  return path.join(ingressSocketDirectory(codexHome), "control.sock");
+}
 
 export function routerSharedStateSocketPath(controlSocket: string): string {
   return path.join(path.dirname(controlSocket), "shared-state.sock");

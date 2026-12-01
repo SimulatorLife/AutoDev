@@ -23,7 +23,12 @@ import {
 } from "../src/playtesting/codex-decision.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { QUOTA_POLL } from "../src/router/quota-poll.ts";
-import { ROUTING_POLICY, RoutingPolicy } from "../src/router/routing.ts";
+import {
+  RoutingPolicy
+} from "../src/router/routing.ts";
+import {
+  ROUTING_POLICY
+} from "../src/router/routing-state.ts";
 import {
   isSmartDirectVisualPolicyAvailable,
   SmartDirectPolicyError,
@@ -779,6 +784,49 @@ test("Smart-direct is available only with the Codex CLI and the operator's Codex
       else process.env[name] = value;
     }
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an unspecified Router effort leaves the decision turn's own default alone", async () => {
+  const routingPolicy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
+  // The Router names the model and leaves the effort unspecified. The
+  // decision turn must then run with the model's own default: an effort
+  // chosen here would be a second policy, and one the Console cannot
+  // explain when the turn runs harder or softer than the operator set.
+  routingPolicy.setProviderAssignment("codex", "subagent", {
+    priority: 1,
+    model: "gpt-6-sol"
+  });
+  const requests: CodexDecisionRequest[] = [];
+  const policy = new SmartDirectVisualPolicy(target(), {
+    routingPolicy,
+    workspacePath: POLICY_WORKSPACE,
+    runDecision: async (request) => {
+      requests.push(request);
+      return response(actDecision());
+    }
+  });
+  COOLDOWNS.clear("codex");
+  try {
+    const decision = await policy.decide({
+      target: target(),
+      observation: observation(),
+      frameBytes: FRAME_BYTES,
+      areasOfFocus: null,
+      history: [],
+      candidates: [],
+      deadlineMonotonicMs: performance.now() + 60_000,
+      progress: progressReading()
+    });
+    assert.equal(decision.modelId, "gpt-6-sol");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.reasoningEffort, null);
+  } finally {
+    COOLDOWNS.clear("codex");
   }
 });
 

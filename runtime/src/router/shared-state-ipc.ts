@@ -10,9 +10,10 @@ import {
   type ConcurrencyDenialRecord,
   SUBAGENT_SLOT_KIND
 } from "@simulatorlife/autodev-runtime/router/concurrency";
-import type {
-  CooldownEntry,
-  PersistedCooldownEntry
+import {
+  type CooldownEntry,
+  type PersistedCooldownEntry,
+  ProviderCooldowns
 } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
   effectiveStateFile,
@@ -26,6 +27,10 @@ import {
 } from "../shared/router-ingress-client.ts";
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
+import {
+  loadRoutingConfig,
+  type RoutingConfig,
+  RoutingPolicy} from "./routing.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(
   SHARED_ROUTER_STATE_RPC_ACTIONS
@@ -166,7 +171,10 @@ state sections through this server so limits never double and writes never race.
 export class SharedRouterStateServer {
   private closeSocket: (() => Promise<void>) | null = null;
   readonly socketPath: string;
-  private readonly clients = new Map<Socket, { generationId: string | null }>();
+  private readonly clients = new Map<Socket, {
+    generationId: string | null;
+    isStandalone?: boolean;
+  }>();
   private readonly persistence: RouterPersistence;
   private version = 1;
 
@@ -200,6 +208,59 @@ export class SharedRouterStateServer {
       getSnapshot: () => this.buildDiskSnapshot(),
       restoreSection: (section, value) => this.restoreDiskSection(section, value)
     });
+  }
+
+  /**
+  The canonical policy this authority admits with.
+
+  The policy is rebuilt from the authority's own state -- the rendered routing
+  configuration, the persisted operator decisions, the provider-confirmed
+  model discovery, the quota evidence, and the request-outcome cooldowns --
+  so every admission decision is made by the one policy owner rather than by a
+  second set of key formats and rules kept beside it.
+
+  A missing routing configuration is a diagnosable refusal of the request
+  that needs it, not a dead authority: the ingress still serves worker
+  generations, and the caller is told what is missing.
+  */
+  private admissionPolicy(): RoutingPolicy {
+    let config: { file: string; config: RoutingConfig };
+    try {
+      config = loadRoutingConfig();
+    } catch (error) {
+      throw new Error(
+        "Routing configuration is unavailable: " +
+          (error instanceof Error ? error.message : String(error)),
+        { cause: error }
+      );
+    }
+    const cooldowns = new ProviderCooldowns();
+    cooldowns.restoreSyncState(this.cooldowns);
+    const policy = new RoutingPolicy(config.config, config.file, process.env, {
+      quotaExclusion: (candidate, now) => this.quotaPoll.exclusion(candidate, now),
+      isCooling: (provider, now, model) => cooldowns.isCooling(provider, now, model)
+    });
+    // The persisted discovery cache contains provider-confirmed model IDs.
+    const discovery = this.persistedSections.providerModelDiscovery;
+    if (isRecord(discovery) && Array.isArray(discovery.providers)) {
+      for (const entry of discovery.providers) {
+        if (!isRecord(entry) || typeof entry.provider !== "string" ||
+            !Array.isArray(entry.models)) continue;
+        const provider = entry.provider;
+        const discovered: DiscoveredProviderModel[] = [];
+        for (const model of entry.models) {
+          if (!isRecord(model) || typeof model.id !== "string") continue;
+          discovered.push({
+            id: model.id,
+            displayName: typeof model.displayName === "string" ? model.displayName : null,
+            routeability: policy.modelRouteability(provider, model.id)
+          });
+        }
+        policy.setDiscoveredProviderModels(provider, discovered);
+      }
+    }
+    policy.restoreRuntimeState(this.persistedSections, { fromSync: true });
+    return policy;
   }
 
   private buildDiskSnapshot(): Record<string, unknown> {
@@ -346,27 +407,31 @@ export class SharedRouterStateServer {
   */
   purgeGeneration(generationId: string): void {
     this.managedTurns.purgeOwner(generationId);
-    let changed = false;
+    let isChanged = false;
     for (const [sessionKey, slots] of this.subagentSlotsBySession) {
       const remaining = slots.filter(
         (slot) => slot.generationId !== generationId
       );
-      if (remaining.length !== slots.length) {
-        changed = true;
-        if (remaining.length === 0) {
-          this.subagentSlotsBySession.delete(sessionKey);
-        } else {
-          this.subagentSlotsBySession.set(sessionKey, remaining);
-        }
+      if (remaining.length === slots.length) {
+        continue;
+      }
+
+      isChanged = true;
+      if (remaining.length === 0) {
+        this.subagentSlotsBySession.delete(sessionKey);
+      } else {
+        this.subagentSlotsBySession.set(sessionKey, remaining);
       }
     }
     if (this.activeProviderRequestsByGeneration.delete(generationId)) {
-      changed = true;
+      isChanged = true;
     }
-    if (changed) {
-      this.version += 1;
-      this.broadcast();
+    if (!isChanged) {
+      return;
     }
+
+    this.version += 1;
+    this.broadcast();
   }
 
   private async handleRpc(
@@ -374,6 +439,12 @@ export class SharedRouterStateServer {
     action: string,
     payload: Record<string, unknown>
   ): Promise<unknown> {
+    const client = this.clients.get(socket);
+    if (client?.isStandalone &&
+        action !== "reserve_specialized_turn" &&
+        action !== "release_managed_turn") {
+      throw new Error("Standalone allocation client cannot mutate Router state.");
+    }
     switch (action) {
       case "hello": {
         const required = payload.minimumContractVersion;
@@ -399,9 +470,15 @@ export class SharedRouterStateServer {
             );
           }
         }
-        const generationId =
-          typeof payload.generationId === "string" ? payload.generationId : null;
-        this.clients.set(socket, { generationId });
+        const isStandalone = payload.clientKind === "standalone-allocation";
+        if (isStandalone && client?.generationId)
+          throw new Error("Cannot change the identity of an admitted client.");
+        const generationId = isStandalone
+          ? `standalone:${randomUUID()}`
+          : typeof payload.generationId === "string" ? payload.generationId : null;
+        if (!isStandalone && generationId?.startsWith("standalone:"))
+          throw new Error("Reserved standalone allocation identity.");
+        this.clients.set(socket, { generationId, isStandalone });
         return {
           ...this.snapshot(),
           sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
@@ -478,45 +555,73 @@ export class SharedRouterStateServer {
         return { ok: true, snapshot: this.snapshot() };
       }
 
+      case "reserve_specialized_turn": {
+        const owner = client?.generationId;
+        const { role, subject, sessionId } = payload;
+        const bounded = (value: unknown): boolean =>
+          typeof value === "string" && value.length > 0 && value.length <= 512;
+        if (
+          !bounded(role) ||
+          !bounded(subject) ||
+          !bounded(sessionId) ||
+          role === "orchestrator" ||
+          !client?.isStandalone ||
+          !owner
+        ) {
+          throw new Error("Invalid specialized allocation request.");
+        }
+        // Resolve through the canonical policy using the authority's current
+        // assignments, quota evidence, and request-outcome cooldowns. No
+        // worker snapshot or client-selected model can race the reservation.
+        const policy = this.admissionPolicy();
+        if (policy.tierForRole(role) === null)
+          throw new Error("Unknown specialized allocation role.");
+        const candidate = policy.selectSessionCandidate(role as string, null, new Set(), {
+          capability: "specialized_executor"
+        });
+        const id = randomUUID();
+        const reason = this.managedTurns.acquire({
+          id, owner, provider: candidate.provider, model: candidate.model,
+          subject: subject as string, sessionId: sessionId as string
+        }, policy.limitsFor(candidate.provider));
+        if (reason) throw new Error(`Specialized allocation denied: ${reason}`);
+        return { id, provider: candidate.provider, model: candidate.model,
+          reasoningEffort: candidate.reasoningEffort ?? null };
+      }
+
       case "reserve_managed_turn": {
         const owner = this.clients.get(socket)?.generationId;
         const { id, provider, model, subject, sessionId } = payload;
-        if (!owner || ![id, provider, model, subject, sessionId].every(
-          (value) => typeof value === "string" && value.length > 0 && value.length <= 512
-        )) throw new Error("Invalid managed turn reservation.");
+        const bounded = (value: unknown): boolean =>
+          typeof value === "string" && value.length > 0 && value.length <= 512;
+        if (
+          !bounded(id) ||
+          !bounded(provider) ||
+          !bounded(model) ||
+          !bounded(subject) ||
+          !bounded(sessionId) ||
+          !owner
+        ) {
+          throw new Error("Invalid managed turn reservation.");
+        }
         const candidate = { provider: provider as string, model: model as string };
-        const now = Date.now();
-        const disabledProviders = Array.isArray(this.persistedSections.disabledProviders)
-          ? this.persistedSections.disabledProviders
-          : [];
-        const disabledModels = Array.isArray(this.persistedSections.disabledModels)
-          ? this.persistedSections.disabledModels
-          : [];
-        const providerKey = candidate.provider.toLowerCase().trim();
-        const modelKey = `${providerKey}/${candidate.model}`;
-        const cooldown = this.cooldowns.cooldowns[candidate.provider];
-        const modelCooldown = this.cooldowns.modelCooldowns[`${candidate.provider}\0${candidate.model}`];
-        if (disabledProviders.includes(providerKey) ||
-            disabledModels.includes(modelKey) ||
-            this.quotaPoll.exclusion(candidate, now) ||
-            (cooldown && cooldown.until > now) ||
-            (modelCooldown && modelCooldown.until > now)) {
+        // The same policy the specialized allocation admits with. A second set
+        // of key formats kept beside the policy cannot see a decision the
+        // policy made, so it grants a turn the policy would refuse.
+        const policy = this.admissionPolicy();
+        if (!policy.isProviderEnabled(candidate.provider) ||
+            !policy.isModelEnabled(candidate.provider, candidate.model)) {
           return { reason: "candidate_unavailable" };
         }
-        const configured = this.persistedSections.providerLimits;
-        const limits = isRecord(configured) ? configured[candidate.provider] : undefined;
-        const limit = (value: unknown): number | null =>
-          typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+        const blocker = policy.allocationBlocker(candidate);
+        if (blocker) return { reason: "candidate_unavailable" };
         const reason = this.managedTurns.acquire({
           id: id as string,
           owner,
           ...candidate,
           subject: subject as string,
           sessionId: sessionId as string
-        }, isRecord(limits) ? {
-          perSession: limit(limits.perSession),
-          acrossSessions: limit(limits.acrossSessions)
-        } : undefined);
+        }, policy.limitsFor(candidate.provider));
         return { reason };
       }
 
@@ -683,7 +788,7 @@ export class SharedRouterStateServer {
       }
 
       case "report_persisted_sections": {
-        let quotaChanged = false;
+        let isQuotaChanged = false;
         if (isRecord(payload.sections)) {
           for (const key of PASS_THROUGH_PERSISTED_KEYS) {
             if (!(key in payload.sections)) continue;
@@ -692,14 +797,14 @@ export class SharedRouterStateServer {
               if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {
                 this.persistedSections[key] = merged;
                 this.quotaPoll.restore(merged);
-                quotaChanged = true;
+                isQuotaChanged = true;
               }
             } else {
               this.persistedSections[key] = cloneRecord(payload.sections[key]);
             }
           }
         }
-        if (quotaChanged) {
+        if (isQuotaChanged) {
           this.version += 1;
           this.broadcast();
         }
@@ -711,8 +816,9 @@ export class SharedRouterStateServer {
         return { ok: true };
       }
 
-      default:
+      default: {
         throw new Error(`Unknown shared state RPC action: ${action}`);
+      }
     }
   }
 
@@ -774,7 +880,7 @@ export class SharedRouterStateServer {
         const owner = closedClient?.generationId;
         if (
           owner &&
-          ![...this.clients.values()].some((client) => client.generationId === owner)
+          [...this.clients.values()].every((client) => client.generationId !== owner)
         ) {
           this.managedTurns.purgeOwner(owner);
         }
@@ -805,6 +911,12 @@ export class SharedRouterStateClient {
   readonly socketPath: string;
   readonly generationId: string;
   private readonly onSync: (snapshot: SharedRouterStateSnapshot) => void;
+  private readonly clientKind: "standalone-allocation" | undefined;
+  private readonly disconnected = new AbortController();
+
+  get disconnectSignal(): AbortSignal {
+    return this.disconnected.signal;
+  }
   private socket: Socket | null = null;
   private isClosed = false;
   private latestSnapshot: SharedRouterStateSnapshot | null = null;
@@ -817,10 +929,12 @@ export class SharedRouterStateClient {
     socketPath: string;
     generationId: string;
     onSync: (snapshot: SharedRouterStateSnapshot) => void;
+    clientKind?: "standalone-allocation";
   }) {
     this.socketPath = options.socketPath;
     this.generationId = options.generationId;
     this.onSync = options.onSync;
+    this.clientKind = options.clientKind;
   }
 
   get currentSnapshot(): SharedRouterStateSnapshot | null {
@@ -833,7 +947,7 @@ export class SharedRouterStateClient {
     }
     const socket = connectUnixSocket(this.socketPath);
     let buffer = "";
-    let negotiated = false;
+    let isNegotiated = false;
     let pendingSync: SharedRouterStateSnapshot | null = null;
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", () => {
@@ -879,18 +993,19 @@ export class SharedRouterStateClient {
           }
         } else if (parsed.type === "sync" && isRecord(parsed.snapshot)) {
           const snapshot = parsed.snapshot as unknown as SharedRouterStateSnapshot;
-          if (!negotiated) {
+          if (isNegotiated) {
+            this.latestSnapshot = snapshot;
+            this.onSync(snapshot);
+          } else {
             // Do not publish state from an unqualified ingress, including a
             // broadcast arriving before its hello response has been checked.
             pendingSync = snapshot;
-          } else {
-            this.latestSnapshot = snapshot;
-            this.onSync(snapshot);
           }
         }
       }
     });
     socket.once("close", () => {
+      this.disconnected.abort(new Error("Router shared-state connection closed"));
       for (const [, waiter] of this.pending) {
         waiter.reject(new Error("Shared state IPC socket closed"));
       }
@@ -901,6 +1016,7 @@ export class SharedRouterStateClient {
     try {
       const reply = await this.call("hello", {
         generationId: this.generationId,
+        ...(this.clientKind && { clientKind: this.clientKind }),
         minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
         requiredCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
       });
@@ -925,7 +1041,7 @@ export class SharedRouterStateClient {
       // read as hello. Apply only the newest known state after negotiation.
       const buffered = pendingSync as SharedRouterStateSnapshot | null;
       const snapshot = buffered && buffered.version > initial.version ? buffered : initial;
-      negotiated = true;
+      isNegotiated = true;
       this.latestSnapshot = snapshot;
       this.onSync(snapshot);
       return snapshot;

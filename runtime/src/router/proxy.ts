@@ -38,7 +38,9 @@ import {
 } from "cockatiel";
 
 import { loadCodexAuth } from "../providers/codex-auth.ts";
-import { ROUTING_POLICY } from "./routing.ts";
+import {
+  ROUTING_POLICY
+} from "./routing-state.ts";
 
 export const ROUTER_INSTANCE_ID = randomUUID();
 

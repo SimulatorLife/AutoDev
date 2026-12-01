@@ -22,7 +22,7 @@ import {
   parseOpencliOutput,
   replyFromRow
 } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
-import { ROUTES } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTES } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 test("opencli health server reports liveliness, browser errors, and discovered models without /v1/responses", async () => {
   let isBrowserReady = true;

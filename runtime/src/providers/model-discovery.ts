@@ -22,7 +22,7 @@ import {
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { execa } from "execa";
 
-import { ROUTES, ROUTING_POLICY } from "../router/routing.ts";
+import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
 

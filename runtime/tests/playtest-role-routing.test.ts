@@ -5,7 +5,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PROMPT_ROLES, ROLES } from "../src/platform/install-materializer.ts";
-import { ROLE_NAMES, ROUTING_POLICY } from "../src/router/routing.ts";
+import { ROLE_NAMES } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 

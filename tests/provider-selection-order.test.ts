@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 type JsonRecord = Record<string, any>;
 

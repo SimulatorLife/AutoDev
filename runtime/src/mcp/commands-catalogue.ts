@@ -63,8 +63,20 @@ const commandDefinitionSchema = z
     timeoutMs: z.number().int().positive().max(900_000),
     executionClass: z.enum(commandExecutionClasses),
     concurrency: z.enum(["exclusive", "read_only"]),
-    /** Opt-in only for executions whose entire readable workspace inputs can be verified. */
+    /**
+    Opt-in only for executions whose entire readable workspace inputs can be verified.
+    */
     coalescing: z.literal("verified_inputs").optional(),
+    /**
+    Whether the command needs the approved package-registry boundary.
+
+    A command that installs or resolves packages cannot finish without it: the
+    sandbox denies the network outright, and the only reachable peer is the
+    registry proxy. The need is stated per command rather than inferred from
+    the execution class, because the class says what a command may *do* to the
+    workspace and the registry is a separate capability.
+    */
+    requiresPackageRegistry: z.boolean().optional(),
     /**
     The canonical workspace ids (`owner/repository`) this command may run
     in. An entry without the key runs in every workspace its role holds the
@@ -145,6 +157,23 @@ const commandCatalogueSchema = z.strictObject({
 
 export type CommandDefinition = z.infer<typeof commandDefinitionSchema>;
 export type CommandCatalogue = z.infer<typeof commandCatalogueSchema>;
+
+/**
+Whether a command needs the approved package-registry boundary.
+
+Installing dependencies always does. A command that only resolves packages --
+a regression suite that builds a dependency closure, for instance -- declares
+it, because a command that cannot reach the registry cannot finish, and a
+command that never finishes is a command whose result the caller never sees.
+*/
+export function isPackageRegistryRequired(
+  definition: CommandDefinition
+): boolean {
+  return (
+    definition.executionClass === "dependency_install" ||
+    definition.requiresPackageRegistry === true
+  );
+}
 
 export function parseCommandCatalogue(input: unknown): CommandCatalogue {
   return commandCatalogueSchema.parse(input);
@@ -291,7 +320,9 @@ export function commandInputSchema(definition: CommandDefinition) {
   return z.strictObject(shape);
 }
 
-/** Public bounded observation failures, never a filesystem path or raw error. */
+/**
+Public bounded observation failures, never a filesystem path or raw error.
+*/
 export const commandInputObservationFailureSchema = z.enum([
   "execution_identity_unavailable",
   "execution_identity_changed",
@@ -327,7 +358,9 @@ export const commandResultSchema = z.strictObject({
   stdout: z.string(),
   stderr: z.string(),
   outputTruncated: z.boolean(),
-  /** Process status is independent of whether its input revision stayed stable. */
+  /**
+  Process status is independent of whether its input revision stayed stable.
+  */
   inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
   inputObservationFailure: commandInputObservationFailureSchema.optional()
 });

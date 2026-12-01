@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -27,7 +27,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
-import { rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
+import { ingressControlSocketPath, ingressSocketDirectory, rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
 import {
   controlTokenFileForSocket,
   readControlTokenFile,
@@ -49,28 +49,7 @@ export const BRIDGE_ROUTER_AUTH_VARIABLES = {
 } as const;
 
 const LINE_SPLIT_PATTERN = /\r?\n/u;
-const INGRESS_SOCKET_DIR_MAX_BYTES = 76;
-
-/**
-Private directory holding the Router ingress Unix sockets (`0700`, user-owned).
-Falls back to a deterministic short `/tmp` directory when `$CODEX_HOME` is too
-long for macOS's 104-byte `sun_path` limit.
-*/
-export function ingressSocketDirectory(codexHome: string): string {
-  const preferred = path.join(codexHome, "run", "router-ingress");
-  if (Buffer.byteLength(preferred, "utf8") <= INGRESS_SOCKET_DIR_MAX_BYTES) {
-    return preferred;
-  }
-  const digest = createHash("sha256")
-    .update(preferred)
-    .digest("hex")
-    .slice(0, 16);
-  return path.join("/tmp", `autodev-router-ingress-${digest}`);
-}
-
-export function ingressControlSocketPath(codexHome: string): string {
-  return path.join(ingressSocketDirectory(codexHome), "control.sock");
-}
+export { ingressControlSocketPath, ingressSocketDirectory } from "../shared/router-ingress-client.ts";
 
 export function ingressControlTokenFile(codexHome: string): string {
   return controlTokenFileForSocket(ingressControlSocketPath(codexHome));

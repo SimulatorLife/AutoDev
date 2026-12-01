@@ -18,7 +18,9 @@ import {
   restoreProviderModelDiscoveryPersistence
 } from "../src/providers/model-discovery.ts";
 import { RouterPersistence } from "../src/router/persistence/index.ts";
-import { ROUTING_POLICY } from "../src/router/routing.ts";
+import {
+  ROUTING_POLICY
+} from "../src/router/routing-state.ts";
 
 const AGY_MODELS = [
   "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",

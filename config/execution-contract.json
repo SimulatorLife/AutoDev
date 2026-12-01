@@ -662,7 +662,8 @@
     "codex": {
       "permissionMode": "native",
       "delegation": "xacpx",
-      "mcpIngress": "local"
+      "mcpIngress": "local",
+      "specializedExecutor": true
     }
   }
 }

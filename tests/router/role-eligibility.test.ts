@@ -8,7 +8,7 @@ import {
   handle,
   resetRouterTelemetry
 } from "@simulatorlife/autodev-runtime/router/http";
-import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 

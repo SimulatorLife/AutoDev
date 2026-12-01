@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -12,6 +13,7 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { isRecord } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import {
   parseTomlFile,
@@ -24,6 +26,7 @@ import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runt
 import {
   declaredRoleNames,
   hasRoleContract,
+  providerCapabilities,
   roleContract
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -36,6 +39,9 @@ import {
   resolveRuntimeSourceRoot
 } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
+
+import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
+import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 
 const repositoryRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
@@ -69,19 +75,28 @@ export interface RoleExecutionSettings {
   readonly readOnly: boolean;
 }
 
+export interface SpecializedRoleAllocation {
+  readonly model: string;
+  readonly reasoningEffort: string | null;
+  readonly signal: AbortSignal;
+  release(): Promise<void>;
+}
+
 export interface ProviderAgentDeps {
+  readonly allocate?: (role: string, codexHome: string) => Promise<SpecializedRoleAllocation>;
   readonly runCodex?: (
     binary: string,
     arguments_: string[],
     environment: NodeJS.ProcessEnv,
-    checkOnly: boolean
+    checkOnly: boolean,
+    signal?: AbortSignal
   ) => number | Promise<number>;
 }
 
 function usage(): string {
   return `Usage: run-provider-agent.sh --role ROLE [options]
 
-The role runs as an isolated \`codex exec\` on Codex's own account and models,
+The role runs as an isolated \`codex exec\` on the Router's eligible Codex allocation,
 with only the MCP servers its role declares.
 
 Options:
@@ -702,6 +717,9 @@ function providerCodexEnvironment(
   // keys are never sent to the model process: roles run on Codex's own
   // account. Playtest MCP reads its dedicated runner token directly from the
   // protected secret file.
+  delete providerEnvironment.AUTODEV_ROUTER_SHARED_STATE_SOCKET;
+  delete providerEnvironment.AUTODEV_ROUTER_WORKER_GENERATION;
+  delete providerEnvironment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
   delete providerEnvironment.AUTODEV_CONTROL_API_TOKEN;
   delete providerEnvironment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
   delete providerEnvironment.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN;
@@ -995,11 +1013,15 @@ function providerCodexArguments(
   options: ProviderAgentOptions,
   settings: RoleExecutionSettings,
   analystDispatch: boolean,
-  executionEnvironment: NodeJS.ProcessEnv
+  executionEnvironment: NodeJS.ProcessEnv,
+  allocation: SpecializedRoleAllocation
 ): string[] {
-  const arguments_ = ["--strict-config", "-C", options.workspace];
-  if (settings.reasoningEffort) {
-    arguments_.push("-c", `model_reasoning_effort=${settings.reasoningEffort}`);
+  const arguments_ = ["--strict-config", "-C", options.workspace, "--model", allocation.model];
+  // A null allocation effort means the Router leaves the native default
+  // unspecified; do not replace it with an independently selected role value.
+  const effort = allocation.reasoningEffort;
+  if (effort) {
+    arguments_.push("-c", `model_reasoning_effort=${JSON.stringify(effort)}`);
   }
   if (settings.reasoningSummary) {
     arguments_.push("-c", `model_reasoning_summary=${settings.reasoningSummary}`);
@@ -1089,8 +1111,10 @@ export function runCodex(
   binary: string,
   arguments_: string[],
   environment: NodeJS.ProcessEnv,
-  checkOnly: boolean
+  checkOnly: boolean,
+  signal?: AbortSignal
 ): Promise<number> {
+  if (signal?.aborted) return Promise.reject(new Error("Router allocation connection closed before execution."));
   if (checkOnly) {
     return Promise.resolve(
       spawnSync(binary, arguments_, {
@@ -1108,8 +1132,10 @@ export function runCodex(
     let forceKill: NodeJS.Timeout | undefined;
     let isSettled = false;
     const handlers = new Map<NodeJS.Signals, () => void>();
+    const onAbort = (): void => handlers.get("SIGTERM")?.();
     const finish = (exitCode: number | null): void => {
       if (isSettled) return;
+      signal?.removeEventListener("abort", onAbort);
       isSettled = true;
       if (forceKill) clearTimeout(forceKill);
       for (const [signal, handler] of handlers) {
@@ -1136,7 +1162,10 @@ export function runCodex(
       handlers.set(signal, handler);
       process.once(signal, handler);
     }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     child.once("error", () => {
+      signal?.removeEventListener("abort", onAbort);
       for (const [signal, handler] of handlers) {
         process.removeListener(signal, handler);
       }
@@ -1207,6 +1236,55 @@ function providerAgentRuntimeEnvironment(
   };
 }
 
+/**
+Trusted launcher connection; never forwarded to the provider process.
+*/
+export async function allocateSpecializedRole(
+  role: string,
+  codexHome: string
+): Promise<SpecializedRoleAllocation> {
+  const identity = randomUUID();
+  const client = new SharedRouterStateClient({
+    socketPath: routerSharedStateSocketPath(ingressControlSocketPath(codexHome)),
+    generationId: identity,
+    clientKind: "standalone-allocation",
+    onSync: () => {}
+  });
+  try {
+    await client.connectAndSync();
+    const allocation = await client.call("reserve_specialized_turn", {
+      role, subject: identity, sessionId: identity
+    });
+    if (!isRecord(allocation) ||
+        typeof allocation.provider !== "string" ||
+        // The turn is executed by the provider's own executable, so the
+        // allocation has to name a provider whose transport declares the
+        // capability. A provider that cannot run a specialized turn is not a
+        // provider this launcher can serve, whatever the response says.
+        providerCapabilities(allocation.provider).specializedExecutor !== true ||
+        typeof allocation.id !== "string" || typeof allocation.model !== "string" ||
+        !allocation.model.trim() ||
+        (allocation.reasoningEffort !== null && typeof allocation.reasoningEffort !== "string")) {
+      throw new Error("Invalid Router specialized allocation response.");
+    }
+    const { id, model, reasoningEffort } = allocation;
+    return {
+      model, reasoningEffort, signal: client.disconnectSignal,
+      async release() {
+        try {
+          await client.call("release_managed_turn", { id });
+        } finally {
+          client.close();
+        }
+      }
+    };
+  } catch (error) {
+    client.close();
+    throw new Error("Canonical Router allocation unavailable: " +
+      (error instanceof Error ? error.message : String(error)), { cause: error });
+  }
+}
+
 export async function runProviderAgent(
   argv: readonly string[] = process.argv.slice(2),
   environment: NodeJS.ProcessEnv = process.env,
@@ -1249,13 +1327,26 @@ export async function runProviderAgent(
     runtimeEnvironment.execution,
     runtimeEnvironment.analystDispatch
   );
-  const arguments_ = providerCodexArguments(
-    options,
-    settings,
-    runtimeEnvironment.analystDispatch,
-    runtimeEnvironment.execution
-  );
-  return execute(options.codexBinary, arguments_, providerEnvironment, false);
+  // Analyst HOME is intentionally isolated; admission belongs to the
+  // operator's installed Router, not a private second routing instance.
+  const sourceCodexHome = runtimeEnvironment.analystDispatch
+    ? runtimeEnvironment.execution.AUTODEV_PLAYTEST_ANALYST_SOURCE_CODEX_HOME?.trim()
+    : options.codexHome;
+  if (!sourceCodexHome) throw new Error("Missing operator Codex home for Router allocation.");
+  const allocation = await (dependencies.allocate ?? allocateSpecializedRole)(options.role, sourceCodexHome);
+  try {
+    allocation.signal.throwIfAborted();
+    const arguments_ = providerCodexArguments(
+      options,
+      settings,
+      runtimeEnvironment.analystDispatch,
+      runtimeEnvironment.execution,
+      allocation
+    );
+    return await execute(options.codexBinary, arguments_, providerEnvironment, false, allocation.signal);
+  } finally {
+    await allocation.release().catch(() => writeErrorLine("Specialized Router allocation release failed."));
+  }
 }
 
 if (isEntryPoint(import.meta.url)) {

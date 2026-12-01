@@ -5,12 +5,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  CONFIGURED_ORCHESTRATOR_MODEL,
-  CONFIGURED_SMART_MODEL,
-  ROUTING_POLICY,
   type RoutingConfig,
   RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  CONFIGURED_ORCHESTRATOR_MODEL,
+  CONFIGURED_SMART_MODEL,
+  ROUTING_POLICY
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 
 const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const ROUTING_CONFIG_PATH = join(REPO_ROOT, "config/model-routing.json");

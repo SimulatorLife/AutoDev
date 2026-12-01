@@ -10,6 +10,10 @@ export * from "./metric-label.ts";
 export * from "./persistence/index.ts";
 export * from "./proxy.ts";
 export * from "./routing.ts";
+export * from "./routing-state.ts";
 export * from "./status.ts";
-export * from "./execution-contract.ts";
+export {
+  doesProviderDeliverRoleMcp,
+  providerCapabilities
+} from "../shared/execution-contract.ts";
 export * from "./telemetry.ts";

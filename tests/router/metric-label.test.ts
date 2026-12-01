@@ -37,7 +37,6 @@ test("safeMetricLabel is exported by the router barrel", async () => {
 
 test("the router has one owner for safeMetricLabel", () => {
   const routerSources = [
-    "runtime/src/router/execution-contract.ts",
     "runtime/src/router/usage.ts",
     "runtime/src/router/http.ts",
     "runtime/src/router/index.ts"

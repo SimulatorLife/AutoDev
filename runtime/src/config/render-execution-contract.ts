@@ -90,6 +90,14 @@ export function validateProviderContracts(value: unknown): UnknownRecord {
         `provider '${name}' must not declare legacy roleMcpInjection; MCP exposure is gateway-governed`
       );
     }
+    if (
+      "specializedExecutor" in provider &&
+      typeof provider.specializedExecutor !== "boolean"
+    ) {
+      throw new ConfigError(
+        `provider '${name}' must declare specializedExecutor as a boolean`
+      );
+    }
   }
   return providers;
 }

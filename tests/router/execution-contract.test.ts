@@ -3,9 +3,9 @@ import test from "node:test";
 
 import {
   doesProviderDeliverRoleMcp,
+  type ExecutionContract,
   providerCapabilities
-} from "@simulatorlife/autodev-runtime/router/execution-contract";
-import type { ExecutionContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+} from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
 const contract: ExecutionContract = {
   providers: {

@@ -62,9 +62,11 @@ import {
   AllocationAttemptRejected,
   type Candidate,
   ManagedTurnAdmissionDenied,
-  ROUTING_POLICY,
   type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  ROUTING_POLICY
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 import {
   type AgentLaunchStage,
   recordAgentLaunchStage

@@ -11,7 +11,9 @@ import {
   type RouterPersistence,
   setDefaultPersistenceManager
 } from "../src/router/persistence/index.ts";
-import { ROUTING_POLICY } from "../src/router/routing.ts";
+import {
+  ROUTING_POLICY
+} from "../src/router/routing-state.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";

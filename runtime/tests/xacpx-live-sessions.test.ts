@@ -3,7 +3,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { ROUTING_POLICY, RoutingPolicy } from "../src/router/routing.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");

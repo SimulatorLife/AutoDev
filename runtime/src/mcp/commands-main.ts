@@ -45,6 +45,7 @@ import {
 import type { CommandScheduler } from "./command-scheduler.ts";
 import {
   type CommandCatalogue,
+  isPackageRegistryRequired,
   parseCommandCatalogueText
 } from "./commands-catalogue.ts";
 import {
@@ -399,11 +400,11 @@ whose provenance is unknown is never reclaimed.
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
   let holder: number | null = null;
   let command: number | null = null;
-  let prepared = false;
-  let settled = false;
-  let supervisedSettled = false;
-  let supervisedNotStarted = false;
-  let cleanupUncertain = false;
+  let isPrepared = false;
+  let isSettled = false;
+  let isSupervisedSettled = false;
+  let isSupervisedNotStarted = false;
+  let isCleanupUncertain = false;
   // A partial write is not a settlement record.
   if (!content.endsWith("\n")) return null;
   for (const line of content.split("\n")) {
@@ -417,28 +418,28 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
     // valid even when the broker already recorded uncertainty.
     if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) {
       if (
-        value !== "1" || holder === null || supervisedSettled || supervisedNotStarted ||
+        value !== "1" || holder === null || isSupervisedSettled || isSupervisedNotStarted ||
         (key === SUPERVISED_SETTLED_KEY && command === null) ||
-        (key === SUPERVISED_NOT_STARTED_KEY && !prepared)
+        (key === SUPERVISED_NOT_STARTED_KEY && !isPrepared)
       ) return null;
-      supervisedSettled = key === SUPERVISED_SETTLED_KEY;
-      supervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
+      isSupervisedSettled = key === SUPERVISED_SETTLED_KEY;
+      isSupervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
       continue;
     }
-    if (settled || cleanupUncertain) return null;
+    if (isSettled || isCleanupUncertain) return null;
     if (key === LEASE_PREPARED_KEY) {
-      if (value !== "1" || holder === null || prepared || command !== null || supervisedSettled)
+      if (value !== "1" || holder === null || isPrepared || command !== null || isSupervisedSettled)
         return null;
-      prepared = true;
+      isPrepared = true;
       continue;
     }
     if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) {
       if (value !== "1" || holder === null) return null;
-      settled = key === LEASE_SETTLED_KEY;
-      cleanupUncertain = key === LEASE_UNCERTAIN_KEY;
+      isSettled = key === LEASE_SETTLED_KEY;
+      isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
       continue;
     }
-    if (supervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
+    if (isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
     const pid = Number(value);
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
     if (key === LEASE_HOLDER_KEY) {
@@ -453,9 +454,9 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
   }
   if (holder === null) return null;
   return {
-    holder, command, prepared,
-    settled: settled || supervisedSettled || supervisedNotStarted,
-    cleanupUncertain: cleanupUncertain && !supervisedSettled && !supervisedNotStarted
+    holder, command, prepared: isPrepared,
+    settled: isSettled || isSupervisedSettled || isSupervisedNotStarted,
+    cleanupUncertain: isCleanupUncertain && !isSupervisedSettled && !isSupervisedNotStarted
   };
 }
 
@@ -730,11 +731,11 @@ export function createWorkspaceLease(
         return null;
       }
       let isReleased = false;
-      let commandRecorded = false;
+      let isCommandRecorded = false;
       return {
         supervisorDescriptor: descriptor,
         noteCommand(pid: number): void {
-          if (isReleased || commandRecorded || !Number.isSafeInteger(pid) || pid <= 0)
+          if (isReleased || isCommandRecorded || !Number.isSafeInteger(pid) || pid <= 0)
             throw new Error("Cannot record the command process.");
           // Refuse launch if the guard was replaced while preparing inputs.
           const current = lstatSync(lockPath);
@@ -742,7 +743,7 @@ export function createWorkspaceLease(
               current.dev !== identity.dev || current.ino !== identity.ino)
             throw new Error("Command recovery guard identity changed before launch.");
           recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n`);
-          commandRecorded = true;
+          isCommandRecorded = true;
         },
         release(cleanupVerified = true): void {
           if (isReleased) return;
@@ -1140,7 +1141,7 @@ export async function startCommandsServer(
     .values()
     .some(
       (definition) =>
-        definition.executionClass === "dependency_install" &&
+        isPackageRegistryRequired(definition) &&
         Object.hasOwn(resolved.scope.executables, definition.executable)
     );
   const registry = needsRegistry

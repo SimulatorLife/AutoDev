@@ -50,7 +50,12 @@ import {
 } from "../src/providers/opencli-role.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { QUOTA_POLL } from "../src/router/quota-poll.ts";
-import { ROUTING_POLICY, RoutingPolicy } from "../src/router/routing.ts";
+import {
+  RoutingPolicy
+} from "../src/router/routing.ts";
+import {
+  ROUTING_POLICY
+} from "../src/router/routing-state.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";

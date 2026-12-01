@@ -62,7 +62,7 @@ import {
   ROUTING_CONFIG as ROUTING,
   ROUTING_CONFIG_FILE,
   ROUTING_POLICY
-} from "@simulatorlife/autodev-runtime/router/routing";
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -81,6 +81,7 @@ import {
   providerModelDiscoveryPersistenceSnapshot,
   restoreProviderModelDiscoveryPersistence
 } from "../providers/model-discovery.ts";
+import { providerCapabilities } from "../shared/execution-contract.ts";
 import {
   NATIVE_SESSION_EVENT_LIMIT,
   NATIVE_SESSION_EVENTS_PATH,
@@ -96,7 +97,6 @@ import {
 } from "../shared/skill-read-observation.ts";
 import { didHandleAcpRoute } from "../xacpx/http.ts";
 import { requestClientSurface } from "./client-surface.ts";
-import { providerCapabilities } from "./execution-contract.ts";
 import {
   CHAIN_SELECTION_DEADLINE_MS,
   CONCRETE_STATUS_MAX_ATTEMPTS,

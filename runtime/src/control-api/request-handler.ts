@@ -148,10 +148,12 @@ import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { getDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import {
-  providerModelKey,
+  providerModelKey
+} from "@simulatorlife/autodev-runtime/router/routing";
+import {
   ROUTES,
   ROUTING_POLICY
-} from "@simulatorlife/autodev-runtime/router/routing";
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
@@ -172,13 +174,13 @@ import {
 } from "../mcp/external-workspace-admission.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
+import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
+import { routerTelemetryTracer } from "../router/telemetry.ts";
 import {
   executionContractFile,
   getDefaultExecutionContract,
   isExecutionContractObserved
-} from "../router/execution-contract.ts";
-import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
-import { routerTelemetryTracer } from "../router/telemetry.ts";
+} from "../shared/execution-contract.ts";
 import { githubWorkflowsView } from "./github.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
 import {

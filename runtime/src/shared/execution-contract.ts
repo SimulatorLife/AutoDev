@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -66,6 +66,18 @@ export interface ProviderContract {
   How this provider's transport reaches the role-scoped MCP surfaces.
   */
   mcpIngress?: ProviderMcpIngress;
+  /**
+  Whether this provider's transport can run a specialized executor turn: a
+  role the Runtime executes on its own, with its own reserved capacity, its
+  own isolated home, and no orchestrator in the loop.
+
+  A specialized turn is not an ordinary delegation. The Runtime launches the
+  provider's own executable for it, so only a transport whose executable the
+  Runtime can launch this way qualifies. Declaring the capability here keeps
+  that requirement in the contract instead of in the name of a provider that
+  some caller happens to prefer.
+  */
+  specializedExecutor?: boolean;
   [key: string]: unknown;
 }
 
@@ -110,20 +122,181 @@ canonical `owner/repository` key.
 */
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 
-// The contract lives with the Runtime's configuration, not with the module:
-// the installed tree at `CODEX_HOME/src` sits one level shallower than the
-// source checkout, so a path relative to this file would miss the installed
-// copy.
-const CONTRACT_PATH = path.join(
-  resolveRuntimeSourceRoot(import.meta.dirname),
-  "config",
-  "execution-contract.json"
-);
-const CONTRACT = Object.freeze(
-  JSON.parse(readFileSync(CONTRACT_PATH, "utf8")) as ExecutionContract
-);
+/**
+The Runtime's single read of the canonical execution contract.
 
-export const EXECUTION_CONTRACT = CONTRACT;
+The contract is configuration, not code: a process that imports this module
+must not require the document to exist, because the Runtime's ingress serves
+the control plane for worker generations and has to boot whether or not a
+contract has been rendered yet. The document is therefore read on demand and
+cached, and a read that fails leaves the caller with an empty contract rather
+than a crash.
+*/
+const contractRead: { contract: ExecutionContract | null; observed: boolean } =
+  {
+    contract: null,
+    observed: false
+  };
+
+/**
+Whether the execution contract was observed by the last read.
+
+True when a contract was read and parsed, and false when the read failed and
+the accessor fell back to an empty contract. A contract set for a test is
+observed: the caller was given the document, so nothing was left unread.
+*/
+export function isExecutionContractObserved(): boolean {
+  return contractRead.observed;
+}
+
+/**
+The execution-contract file a read resolves to now, or `null` when none
+exists.
+
+Exposed because a mutation has to write the file it read. Reading the contract
+through a cached accessor and writing through a separately-computed path is how
+a change lands in one file while the process keeps serving another, and the
+mutation would report success for an edit nothing reads.
+
+Resolution is repeated rather than remembered, so the path is the one this
+call would use now -- including after a reload invalidated the document.
+*/
+export function executionContractFile(): string | null {
+  const codexHome =
+    process.env.CODEX_HOME ?? `${process.env.HOME ?? process.cwd()}/.codex`;
+  // The contract lives with the Runtime's configuration, not with the module:
+  // the installed tree at `CODEX_HOME/src` sits one level shallower than the
+  // source checkout, so a path relative to this file would miss the installed
+  // copy.
+  const defaultContract = path.join(
+    resolveRuntimeSourceRoot(import.meta.dirname),
+    "config",
+    "execution-contract.json"
+  );
+  return (
+    [
+      process.env.CODEX_EXECUTION_CONTRACT_FILE,
+      defaultContract,
+      `${codexHome}/config/execution-contract.json`
+    ].find(
+      (candidate): candidate is string =>
+        typeof candidate === "string" &&
+        candidate.length > 0 &&
+        existsSync(candidate)
+    ) ?? null
+  );
+}
+
+/**
+The contract the Runtime serves.
+
+An empty contract is not the same claim as a contract that could not be read:
+the first says the contract declares no roles and no providers, the second says
+nobody read it. A count over the contract's roles is over a scope that was
+only partly read when the read failed -- the number is exactly right for the
+roles that were read and merely incomplete for the ones that were not -- so a
+caller that counts them has to be able to tell the two apart.
+*/
+export function getDefaultExecutionContract(): ExecutionContract {
+  if (contractRead.contract) {
+    contractRead.observed = true;
+    return contractRead.contract;
+  }
+  const file = executionContractFile();
+  if (file) {
+    try {
+      const contract = JSON.parse(
+        readFileSync(file, "utf8")
+      ) as ExecutionContract;
+      contractRead.contract = contract;
+      contractRead.observed = true;
+      return contract;
+    } catch {
+      /*
+      fallthrough to empty
+      */
+    }
+  }
+  contractRead.observed = false;
+  return { roles: {}, providers: {} };
+}
+
+export function setExecutionContractForTests(
+  contract: ExecutionContract | null
+): void {
+  contractRead.contract = contract;
+  // A contract handed to the runtime was observed; a null contract drops the
+  // cache so the next read goes to the file, which has not been read yet.
+  contractRead.observed = contract !== null;
+}
+
+/**
+Drop the cached contract so the next read comes from disk.
+
+Called after a successful write and nowhere else. A cache that outlives its
+own mutation is the difference between an assignment that takes effect and one
+that appears to have succeeded and then quietly does nothing.
+*/
+export function reloadExecutionContract(): void {
+  contractRead.contract = null;
+  contractRead.observed = false;
+}
+
+export interface ProviderCapabilities {
+  subagentSpawn: boolean;
+  /**
+  How this provider's transport reaches the role-scoped MCP surfaces.
+  */
+  mcpIngress: ProviderMcpIngress;
+  /**
+  Whether this provider's transport can run a specialized executor turn.
+  */
+  specializedExecutor: boolean;
+}
+
+/**
+What a provider's transport can do, according to the canonical contract.
+
+The canonical execution contract is the single source of truth for whether a
+provider can orchestrate children through the shared XACPX MCP gateway, for
+how its transport reaches the role-scoped MCP surfaces at all, and for
+whether it can run a specialized executor turn.
+*/
+export function providerCapabilities(
+  provider: string,
+  executionContract: ExecutionContract = getDefaultExecutionContract()
+): ProviderCapabilities {
+  const contract = executionContract.providers?.[provider];
+  const delegation = contract?.delegation;
+  const mcpIngress = contract?.mcpIngress ?? "local";
+  return {
+    subagentSpawn: delegation === "xacpx",
+    mcpIngress,
+    specializedExecutor: contract?.specializedExecutor === true
+  };
+}
+
+/**
+Whether a provider's transport can deliver a role's MCP surface.
+
+A `gateway` or `local` transport reaches every role's MCP surface. A
+`site-native` transport reaches only the roles whose tools the site itself
+provides. A transport with no ingress reaches no role that needs tools.
+*/
+export function doesProviderDeliverRoleMcp(
+  provider: string,
+  roleMcpServers: readonly string[],
+  executionContract: ExecutionContract = getDefaultExecutionContract()
+): boolean {
+  const ingress = providerCapabilities(provider, executionContract).mcpIngress;
+  if (ingress === "gateway" || ingress === "local") return true;
+  if (ingress === "site-native") {
+    return roleMcpServers.every((server) =>
+      SITE_NATIVE_MCP_SERVERS.includes(server)
+    );
+  }
+  return false;
+}
 
 function normalizedRoleKey(role: unknown): string | null {
   if (typeof role !== "string") return null;
@@ -164,10 +337,12 @@ export function findRoleContract(
   workspace?: string | null
 ): RoleContract | null {
   const key = normalizedRoleKey(role);
-  if (!key || !Object.hasOwn(CONTRACT.roles, key)) return null;
-  const global = CONTRACT.roles[key]!;
+  if (!key) return null;
+  const contract = getDefaultExecutionContract();
+  if (!Object.hasOwn(contract.roles, key)) return null;
+  const global = contract.roles[key]!;
   if (workspace === undefined || workspace === null) return global;
-  const workspaceSkills = contractRoleSkills(CONTRACT, key, workspace);
+  const workspaceSkills = contractRoleSkills(contract, key, workspace);
   if (workspaceSkills.length === 0) return global;
   const skills = [
     ...new Set([...skillNames(global.skills), ...workspaceSkills])
@@ -210,7 +385,7 @@ export function workspaceIdFromKey(value: unknown): string | null {
 
 export function providerContract(provider: string): ProviderContract {
   return (
-    CONTRACT.providers[provider] ?? {
+    getDefaultExecutionContract().providers[provider] ?? {
       delegation: "none",
       permissionMode: "unknown"
     }
@@ -234,14 +409,15 @@ Whether `role` names an explicit role declared in `config/execution-contract.jso
 */
 export function hasRoleContract(role: unknown): role is string {
   const key = normalizedRoleKey(role);
-  return key !== null && Object.hasOwn(CONTRACT.roles, key);
+  if (key === null) return false;
+  return Object.hasOwn(getDefaultExecutionContract().roles, key);
 }
 
 /**
 Sorted canonical role names declared in `config/execution-contract.json`.
 */
 export function declaredRoleNames(): string[] {
-  return Object.keys(CONTRACT.roles).sort();
+  return Object.keys(getDefaultExecutionContract().roles).sort();
 }
 
 /** Canonical child roles, excluding all orchestrator declarations. */

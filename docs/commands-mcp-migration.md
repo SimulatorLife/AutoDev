@@ -759,6 +759,18 @@ Source progress: the chosen strategy is explicit safe termination with a durable
 
 If native asynchronous operations are unavailable, synchronous calls may be enabled only when they fit the complete independently enforced request deadline and cleanup contract. Otherwise refuse with an actionable capability-gap diagnostic. Do not solve long commands solely by raising gateway timeouts. A provider that cannot support required operations remains a parity gap until live acceptance, not grounds for a direct connection or unsandboxed path.
 
+### Why a regression run never came back
+
+The remote Commands MCP repeatedly failed to return the regression result. The command's own budget was never the problem: `config/commands.json` gives `test` 900 000 ms, and the unconfined workspace suite finishes inside that. Three ceilings sat between the client and the result, and they compound:
+
+1. **The client's own request deadline.** The MCP SDK's default is 60 000 ms, so a synchronous `tools/call` for the regression suite is abandoned long before the command could finish, whatever the server allows.
+2. **The gateway hop's HTTP request timeout.** The backend pool's own server already sets `server.requestTimeout = 0`, because an approved command such as the full regression suite outlasts Node's 300 000 ms default. The Supergateway hop in front of it does not, so the hop is the ceiling the request actually met, and it answers `-32603` when the child goes with it.
+3. **The confined command could not resolve its packages.** The Seatbelt profile denies the network except one loopback port, the registry proxy, and only the dependency-install class was granted it. The suite's dependency-closure regression runs a real `pnpm deploy`, which needs the registry, so the command could not finish and its result could not exist.
+
+The repository's part of that is fixed: the registry boundary is now a per-command capability (`requiresPackageRegistry` in the catalogue, honoured by `commandRequiresPackageRegistry`), so the regression suite reaches the registry through the same trusted proxy the installer uses, and the `build` entry names a script the project actually has (the root `build` script builds the Console) instead of one that never existed.
+
+What remains is the client's deadline and the hop's HTTP timeout, and neither is solved by raising a timeout. The protocol-correct answer is the native task lifecycle the server already supports (`execution: { taskSupport: "optional" }`): a client that asks for a task receives a task id in milliseconds and collects `tasks/result` when the command settles. Qualifying that end to end -- negotiated support, ownership, reconnect, cancellation and restart -- needs the installed gateway and is one of the unchecked items in the definition of done.
+
 ## 8. Observability and operations
 
 Use existing MCP spans and OpenTelemetry/OpenLIT correlation. Record command ID, provider/role/workspace context where authorized, duration, terminal outcome, exit code, timeouts, cancellation, queue time and output truncation. Metrics should cover execution counts, latency, active/queued work, denials, failures and cleanup outcomes with bounded dimensions. Do not add high-cardinality task/session IDs or arbitrary paths as metric labels.

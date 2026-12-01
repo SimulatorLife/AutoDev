@@ -7,7 +7,7 @@ import {
   RouterEventRecorder
 } from "@simulatorlife/autodev-runtime/router/events";
 import { activitySubjectFor } from "@simulatorlife/autodev-runtime/router/proxy";
-import { CONFIGURED_SMART_MODEL } from "@simulatorlife/autodev-runtime/router/routing";
+import { CONFIGURED_SMART_MODEL } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { UsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 
 test("classifyProviderFailure accurately classifies status codes and error bodies", () => {

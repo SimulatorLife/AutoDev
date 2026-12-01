@@ -33,7 +33,8 @@
       "timeoutMs": 900000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "requiresPackageRegistry": true
     },
     "lint_fix": {
       "description": "Apply automated lint corrections.",

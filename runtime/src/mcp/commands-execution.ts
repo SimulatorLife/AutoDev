@@ -27,12 +27,14 @@ import type { SupervisedCommandStart } from "./command-supervisor.ts";
 import {
   type CommandDefinition,
   commandExecutableNameSchema,
+  type CommandResult,
   commandResultSchema,
-  type CommandResult
-} from "./commands-catalogue.ts";
+  isPackageRegistryRequired} from "./commands-catalogue.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
-/** Upper bound for detached supervisor startup and cleanup response. */
+/**
+Upper bound for detached supervisor startup and cleanup response.
+*/
 const SUPERVISOR_GRACE_MS = 30_000;
 
 /**
@@ -298,7 +300,7 @@ export function commandSandboxProfile(
       ")",
     "(allow file-write* " +
       [
-        ...(!options.readOnly ? [subtree(workspace), subtree(scratch), subtree(cache)] : []),
+        ...(options.readOnly ? [] : [subtree(workspace), subtree(scratch), subtree(cache)]),
         literal("/dev/null")
       ].join(" ") +
       ")",
@@ -371,10 +373,7 @@ export function prepareCommand(
     );
   }
   accessSync(SANDBOX, constants.X_OK);
-  if (
-    definition.executionClass === "dependency_install" &&
-    !scope.registryEndpoint
-  ) {
+  if (isPackageRegistryRequired(definition) && !scope.registryEndpoint) {
     throw new Error(
       "Dependency installation requires an approved package-registry boundary."
     );
@@ -437,10 +436,7 @@ export function prepareCommand(
     return path.dirname(resolved);
   });
   let registryPort: number | undefined;
-  if (
-    definition.executionClass === "dependency_install" &&
-    scope.registryEndpoint
-  ) {
+  if (isPackageRegistryRequired(definition) && scope.registryEndpoint) {
     const endpoint = new URL(scope.registryEndpoint);
     if (
       endpoint.protocol !== "http:" ||
@@ -458,7 +454,7 @@ export function prepareCommand(
     }
     registryPort = Number(endpoint.port);
   }
-  if (!registryPort && definition.executionClass === "dependency_install") {
+  if (!registryPort && isPackageRegistryRequired(definition)) {
     throw new Error(
       "Dependency installation requires an approved package-registry boundary."
     );
@@ -543,10 +539,7 @@ export function prepareCommand(
       ...packageManagerEnvironment(
         definition.executable,
         cache,
-        scope.registryEndpoint &&
-          definition.executionClass === "dependency_install"
-          ? scope.registryEndpoint
-          : undefined
+        registryPort ? scope.registryEndpoint : undefined
       )
     }
   };
@@ -662,7 +655,7 @@ export async function runApprovedCommand(
   // credentials, Node preload options, or workspace-controlled entrypoint.
   // Its command cannot inherit the recovery descriptor or IPC channel.
   const supervisor = fork(
-    fileURLToPath(new URL("./command-supervisor.ts", import.meta.url)),
+    fileURLToPath(new URL("command-supervisor.ts", import.meta.url)),
     recoveryDescriptor === undefined ? [] : ["--recovery"],
     {
       detached: true,
@@ -673,9 +666,9 @@ export async function runApprovedCommand(
     }
   );
   return new Promise<CommandResult>((resolve) => {
-    let finished = false;
-    let startedCommand = false;
-    let recordingFailed = false;
+    let isFinished = false;
+    let isStartedCommand = false;
+    let isRecordingFailed = false;
     let reply: { result: CommandResult; cleanupVerified: boolean } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const failure = (stderr: string): CommandResult => ({
@@ -684,8 +677,8 @@ export async function runApprovedCommand(
       stdout: "", stderr, outputTruncated: false
     });
     const finish = (result: CommandResult, verified: boolean): void => {
-      if (finished) return;
-      finished = true;
+      if (isFinished) return;
+      isFinished = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       if (!verified) onCleanupUncertain?.();
@@ -697,19 +690,19 @@ export async function runApprovedCommand(
       }
     };
     const arm = (milliseconds: number): void => {
-      if (finished) return;
+      if (isFinished) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
         disconnect();
         // Never kill a supervisor that may still be settling descendants.
         supervisor.unref();
-        finish(failure("Independent command supervision did not settle."), !startedCommand);
+        finish(failure("Independent command supervision did not settle."), !isStartedCommand);
       }, milliseconds);
     };
     const cancel = (): void => {
       // A live broker needs the supervisor's actual cancellation result.
       // Disconnect only if delivery fails (or no command was submitted).
-      if (startedCommand && supervisor.connected) {
+      if (isStartedCommand && supervisor.connected) {
         try {
           supervisor.send({ type: "cancel" }, (error) => {
             if (error) disconnect();
@@ -724,8 +717,8 @@ export async function runApprovedCommand(
     };
     supervisor.on("error", () => {
       disconnect();
-      if (!startedCommand) finish(failure("Independent command supervisor failed to start."), true);
-      else arm(SUPERVISOR_GRACE_MS);
+      if (isStartedCommand) {arm(SUPERVISOR_GRACE_MS);}
+      else {finish(failure("Independent command supervisor failed to start."), true);}
     });
     supervisor.on("message", (message: unknown) => {
       if (typeof message !== "object" || message === null || !("type" in message) ||
@@ -739,17 +732,17 @@ export async function runApprovedCommand(
     supervisor.once("exit", (code) => {
       if (code === 0 && reply) {
         finish(reply.result, reply.cleanupVerified);
-      } else if (!startedCommand) {
+      } else if (isStartedCommand) {
+        finish(failure("Independent command supervisor exited without verified settlement."), false);
+      } else {
         finish(
-          recordingFailed
+          isRecordingFailed
             ? failure("Command supervisor could not be recorded in the workspace lease.")
             : signal.aborted
               ? { ...failure(""), status: "cancelled" }
               : failure("Independent command supervisor failed before launch."),
           true
         );
-      } else {
-        finish(failure("Independent command supervisor exited without verified settlement."), false);
       }
     });
     signal.addEventListener("abort", cancel, { once: true });
@@ -759,7 +752,7 @@ export async function runApprovedCommand(
       // No start message can be sent until the recovery record is durable.
       onStarted?.(supervisor.pid);
     } catch {
-      recordingFailed = true;
+      isRecordingFailed = true;
       disconnect();
       arm(SUPERVISOR_GRACE_MS);
       return;
@@ -772,13 +765,15 @@ export async function runApprovedCommand(
       type: "start", commandId, prepared, timeoutMs: definition.timeoutMs,
       recovery: recoveryDescriptor !== undefined
     };
-    startedCommand = true;
+    isStartedCommand = true;
     try {
       supervisor.send(message, (error) => {
-        if (error) {
-          disconnect();
-          arm(SUPERVISOR_GRACE_MS);
+        if (!error) {
+          return;
         }
+
+        disconnect();
+        arm(SUPERVISOR_GRACE_MS);
       });
     } catch {
       disconnect();

@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  CONFIGURED_ORCHESTRATOR_MODEL,
-  ROUTING_POLICY,
   RoutingPolicy,
   type RoutingRuntime,
   validateRoutingConfig
 } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  CONFIGURED_ORCHESTRATOR_MODEL,
+  ROUTING_POLICY
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
@@ -947,4 +949,47 @@ test("minimax orchestrator candidates default to high reasoningEffort instead of
   );
   assert.ok(minimax, "minimax must be present in orchestrator candidates");
   assert.equal(minimax.reasoningEffort, "high");
+});
+
+test("a specialized executor is a capability constraint, not a provider name", () => {
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  // The constraint is stated by the execution contract, so the policy can
+  // enforce it for every managed entrypoint that needs a specialized turn.
+  assert.equal(
+    policy.providerCapabilityReason("codex", "specialized_executor"),
+    null
+  );
+  for (const provider of ["claude", "minimax", "copilot", "opencli-chatgpt"]) {
+    assert.equal(
+      policy.providerCapabilityReason(provider, "specialized_executor"),
+      "provider_cannot_serve_capability"
+    );
+  }
+  const candidate = policy.selectSessionCandidate("smart", null, new Set(), {
+    capability: "specialized_executor"
+  });
+  assert.equal(candidate.provider, "codex");
+  // A provider the contract does not qualify is not selectable, whatever the
+  // tier's provider groups say: the constraints conflict, and the policy says
+  // so instead of quietly serving another provider.
+  assert.throws(
+    () =>
+      policy.selectSessionCandidate("smart", null, new Set(), {
+        capability: "specialized_executor",
+        provider: "claude"
+      }),
+    /execution constraints/u
+  );
+  assert.throws(
+    () =>
+      policy.selectSessionCandidate("smart", null, new Set(), {
+        capability: "specialized_executor",
+        model: "no-such-model"
+      }),
+    /execution constraints/u
+  );
 });

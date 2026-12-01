@@ -19,7 +19,9 @@ import {
   type RoutingPolicyState
 } from "@simulatorlife/autodev-core";
 import {
+  doesProviderDeliverRoleMcp,
   hasRoleContract,
+  providerCapabilities,
   roleContract
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import {
@@ -37,11 +39,6 @@ import {
   resolveManagedSecret
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-
-import {
-  doesProviderDeliverRoleMcp,
-  providerCapabilities
-} from "./execution-contract.ts";
 
 import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
@@ -153,6 +150,8 @@ export interface OrchestratorCandidate extends Candidate {
 export interface RoutingRuntime {
   providerFailureStreak?: (provider: string) => number;
   liveProviderCount?: (provider: string) => number;
+  quotaExclusion?: typeof QUOTA_POLL.exclusion;
+  isCooling?: typeof COOLDOWNS.isCooling;
 }
 
 /**
@@ -181,6 +180,17 @@ export type RouteDisabledReason =
   | "model_disabled"
   | "provider_cannot_delegate"
   | "provider_cannot_reach_role_mcp";
+
+/**
+A capability a provider's transport has to offer to serve a turn.
+
+`specialized_executor`: the Runtime launches the provider's own executable for
+the turn, with its own isolated home and its own reserved capacity. A
+specialized turn is not a delegation, so the requirement is stated as a
+capability the execution contract declares rather than as the name of the
+provider that currently qualifies.
+*/
+export type ProviderCapability = "specialized_executor";
 
 /**
 Which of a provider's operator-set agent limits refuses a new agent.
@@ -802,7 +812,7 @@ export class RoutingPolicy {
 
   /**
   Whether a provider can serve a role right now: enabled for it, and able to.
-  
+
   The router's own filter and every surface that reports a provider's role
   participation read this one predicate, so "the Console shows it as
   enabled" and "the router will route to it" cannot drift apart.
@@ -812,6 +822,31 @@ export class RoutingPolicy {
       this.isProviderEnabledForRole(provider, role) &&
       this.providerRoleCapabilityReason(provider, role) === null
     );
+  }
+
+  /**
+  Why a provider cannot offer a transport capability, or null when it can.
+
+  A capability is a fact about the provider's transport, not about a role it
+  happens to be preferred for. Stating it as a capability keeps "the Runtime
+  can run this provider's own executable for an isolated turn" in the
+  execution contract, where every managed entrypoint reads it, instead of in
+  the name of a provider that one caller happens to hard-code.
+  */
+  providerCapabilityReason(
+    provider: unknown,
+    capability: ProviderCapability
+  ): "provider_cannot_serve_capability" | null {
+    if (typeof provider !== "string" || provider.trim().length === 0)
+      return "provider_cannot_serve_capability";
+    if (capability === "specialized_executor") {
+      // The same contract reading the router status reports, so the two cannot
+      // disagree, and one that honours CODEX_EXECUTION_CONTRACT_FILE and reloads.
+      return providerCapabilities(provider).specializedExecutor
+        ? null
+        : "provider_cannot_serve_capability";
+    }
+    return "provider_cannot_serve_capability";
   }
 
   /**
@@ -1815,13 +1850,16 @@ export class RoutingPolicy {
     candidate: Pick<Candidate, "provider" | "model">,
     now = Date.now()
   ): string | null {
-    const quota = QUOTA_POLL.exclusion(candidate, now);
+    const quota = this.runtime.quotaExclusion
+      ? this.runtime.quotaExclusion(candidate, now)
+      : QUOTA_POLL.exclusion(candidate, now);
     if (quota) {
       return `quota exhausted (${quota.scope}, ${quota.limitingWindowId}${quota.resetsAt ? `, resets ${quota.resetsAt}` : ""})`;
     }
-    return COOLDOWNS.isCooling(candidate.provider, now, candidate.model)
-      ? "cooling down"
-      : null;
+    const cooling = this.runtime.isCooling
+      ? this.runtime.isCooling(candidate.provider, now, candidate.model)
+      : COOLDOWNS.isCooling(candidate.provider, now, candidate.model);
+    return cooling ? "cooling down" : null;
   }
 
   private selectPinnedCandidate(
@@ -1909,7 +1947,11 @@ export class RoutingPolicy {
     role: string,
     pinned: SessionSelectionPin | null = null,
     excluded: ReadonlySet<string> = new Set(),
-    constraints: { readonly provider?: string; readonly model?: string } = {}
+    constraints: {
+      readonly provider?: string;
+      readonly model?: string;
+      readonly capability?: ProviderCapability;
+    } = {}
   ): Candidate {
     const scope = role === "orchestrator" ? "orchestrator" : "subagent";
     const tier =
@@ -1921,7 +1963,9 @@ export class RoutingPolicy {
       throw new AllocationUnavailableError(`Agent role '${role}' is disabled.`);
     const matchesIntent = (candidate: Pick<Candidate, "provider" | "model">): boolean =>
       (constraints.provider === undefined || candidate.provider === constraints.provider) &&
-      (constraints.model === undefined || candidate.model === constraints.model);
+      (constraints.model === undefined || candidate.model === constraints.model) &&
+      (constraints.capability === undefined ||
+        this.providerCapabilityReason(candidate.provider, constraints.capability) === null);
     if (pinned) {
       if (!matchesIntent(pinned))
         throw new AllocationUnavailableError("Requested execution constraints conflict with the established session pin.");
@@ -1950,10 +1994,13 @@ export class RoutingPolicy {
       );
     }
 
-    const constrained = constraints.provider !== undefined || constraints.model !== undefined;
+    const constrained =
+      constraints.provider !== undefined ||
+      constraints.model !== undefined ||
+      constraints.capability !== undefined;
     if (constrained) {
       throw new AllocationUnavailableError(
-        `No eligible provider candidate for role '${role}' matches execution constraints (provider: ${constraints.provider ?? "any"}, model: ${constraints.model ?? "any"}).`
+        `No eligible provider candidate for role '${role}' matches execution constraints (provider: ${constraints.provider ?? "any"}, model: ${constraints.model ?? "any"}, capability: ${constraints.capability ?? "any"}).`
       );
     }
     const details = tier
@@ -2104,19 +2151,3 @@ export class RoutingPolicy {
     return this.configuredModel("codex", "smart") ?? "gpt-6-sol";
   }
 }
-
-const loadedRouting = loadRoutingConfig();
-export const ROUTING_CONFIG_FILE = loadedRouting.file;
-export const ROUTING_POLICY = new RoutingPolicy(
-  loadedRouting.config,
-  loadedRouting.file
-);
-export const ROUTING_CONFIG = ROUTING_POLICY.config;
-export const ROUTES = ROUTING_POLICY.routes;
-export const ORCHESTRATOR_ALIAS = ROUTING_CONFIG.orchestrator.alias.trim();
-export const ORCHESTRATOR_TIER = ROUTING_CONFIG.orchestrator.tier;
-export const ORCHESTRATOR_REASONING_EFFORT = Object.freeze({
-  ...ROUTING_CONFIG.orchestrator.reasoningEffort
-});
-export const CONFIGURED_ORCHESTRATOR_MODEL = ROUTING_POLICY.orchestratorModel;
-export const CONFIGURED_SMART_MODEL = ROUTING_POLICY.smartModel;

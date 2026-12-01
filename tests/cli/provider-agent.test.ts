@@ -10,11 +10,10 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
-  symlinkSync,
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -23,15 +22,33 @@ import {
   parseProviderAgentArgs,
   type ProviderAgentDeps,
   readRoleExecutionSettings,
-  runProviderAgent
+  runProviderAgent as runProviderAgentImpl
 } from "@simulatorlife/autodev-runtime/cli/provider-agent";
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { parse as parseRawToml } from "smol-toml";
+
+import { SharedRouterStateClient, SharedRouterStateServer } from "../../runtime/src/router/shared-state-ipc.ts";
+import { ingressControlSocketPath, routerSharedStateSocketPath } from "../../runtime/src/shared/router-ingress-client.ts";
 
 const parseToml = (source: string): Record<string, unknown> =>
   structuredClone(parseRawToml(source)) as Record<string, unknown>;
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
+
+// Existing argument/environment fixtures stub only the native execution and
+// allocation boundaries, never the production Router connection.
+const fixtureAllocation: NonNullable<ProviderAgentDeps["allocate"]> = async () => ({
+  model: "gpt-6-sol", reasoningEffort: "high",
+  signal: new AbortController().signal,
+  release: async () => {}
+});
+function runProviderAgent(
+  argv: readonly string[],
+  environment: NodeJS.ProcessEnv,
+  dependencies: ProviderAgentDeps
+) {
+  return runProviderAgentImpl(argv, environment, { allocate: fixtureAllocation, ...dependencies });
+}
 
 const BROWSER_TESTER_TOOL_ALLOWLIST = [
   "browser_navigate",
@@ -393,12 +410,14 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
       calls[0]?.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE,
       "playtest-analyst"
     );
-    assert.deepEqual(calls[0]?.args.slice(0, 7), [
+    assert.deepEqual(calls[0]?.args.slice(0, 9), [
       "--strict-config",
       "-C",
       join(f.root, "workspace"),
+      "--model",
+      "gpt-6-sol",
       "-c",
-      "model_reasoning_effort=high",
+      'model_reasoning_effort="high"',
       "-c",
       "model_reasoning_summary=concise"
     ]);
@@ -618,7 +637,7 @@ test("playtest analyst runs natively on the operator's linked Codex login", asyn
     // A second dispatch into the same isolated home replaces the link.
     assert.equal(await runProviderAgent(arguments_, environment, dependencies), 0);
     for (const codexArguments of calls) {
-      assert.equal(codexArguments.includes("--model"), false);
+      assert.equal(codexArguments[codexArguments.indexOf("--model") + 1], "gpt-6-sol");
       assert.equal(
         codexArguments.some((argument) => argument.startsWith("autodev/")),
         false
@@ -1858,6 +1877,101 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
       assert.equal(calls[2]?.env.CONTEXT7_API_KEY, "ctx7-explicit-override");
     }
   } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("standalone role launch obtains the authoritative model and shares worker capacity", async () => {
+  const f = fixture();
+  const socketPath = routerSharedStateSocketPath(ingressControlSocketPath(f.env.CODEX_HOME!));
+  const socketDirectory = dirname(socketPath);
+  mkdirSync(socketDirectory, { recursive: true, mode: 0o700 });
+  const server = new SharedRouterStateServer({ socketPath, stateFile: () => join(f.root, "router-state.json") });
+  const worker = new SharedRouterStateClient({ socketPath, generationId: "fixture-worker", onSync: () => {} });
+  const argv = ["--role", "smart", "--cwd", join(f.root, "workspace"), "--prompt", "PONG"];
+  let calls = 0;
+  const run = () => runProviderAgentImpl(argv, {
+    ...f.env, AUTODEV_ROUTER_SHARED_STATE_SOCKET: socketPath,
+    AUTODEV_ROUTER_WORKER_GENERATION: "fixture-worker"
+  }, {
+    runCodex: async (_binary, arguments_, environment) => {
+      calls += 1;
+      assert.equal(arguments_[arguments_.indexOf("--model") + 1], "gpt-6-luna");
+      assert.ok(arguments_.includes('model_reasoning_effort="low"'));
+      assert.equal(environment.AUTODEV_ROUTER_SHARED_STATE_SOCKET, undefined);
+      assert.equal(environment.AUTODEV_ROUTER_WORKER_GENERATION, undefined);
+      assert.deepEqual(await worker.call("reserve_managed_turn", {
+        id: "during", provider: "codex", model: "gpt-6-luna", subject: "other", sessionId: "other"
+      }), { reason: "agent_limit_across_sessions" });
+      return 0;
+    }
+  });
+  try {
+    await server.listen();
+    await worker.connectAndSync();
+    await worker.call("patch_routing_policy", { routingPolicy: {
+      roleAssignments: { codex: { subagent: { priority: 1, model: "gpt-6-luna", reasoningEffort: "low" } } },
+      providerLimits: { codex: { perSession: null, acrossSessions: 1 } },
+      disabledProviders: ["codex"]
+    } });
+    await assert.rejects(run(), /Canonical Router allocation unavailable/u);
+    assert.equal(calls, 0);
+    await worker.call("patch_routing_policy", { routingPolicy: { disabledProviders: [] } });
+    assert.equal(await run(), 0);
+    assert.equal(calls, 1);
+    assert.deepEqual(await worker.call("reserve_managed_turn", {
+      id: "after", provider: "codex", model: "gpt-6-luna", subject: "other", sessionId: "other"
+    }), { reason: null });
+    await assert.rejects(run(), /agent_limit_across_sessions/u);
+    assert.equal(calls, 1);
+    await worker.call("release_managed_turn", { id: "after" });
+
+    const now = Date.now();
+    await worker.call("update_cooldowns", { cooldowns: {
+      cooldowns: { codex: { kind: "hard", failureClass: "quota_exhausted",
+        since: now, until: now + 60_000, resetsAt: new Date(now + 60_000).toISOString() } },
+      modelCooldowns: {}, failureStreaks: {}, probeStreaks: {}
+    } });
+    await assert.rejects(run(), /cooling down/u);
+    assert.equal(calls, 1);
+    await worker.call("reset_concurrency_telemetry", {});
+    const analyst = analystDispatchFixture(f);
+    let analystCalls = 0;
+    assert.equal(await runProviderAgentImpl(analyst.arguments_, analyst.environment, {
+      runCodex: (_binary, arguments_, environment) => {
+        analystCalls += 1;
+        assert.equal(arguments_[arguments_.indexOf("--model") + 1], "gpt-6-luna");
+        assert.notEqual(environment.CODEX_HOME, analyst.sourceCodexHome);
+        assert.equal(environment.AUTODEV_ROUTER_SHARED_STATE_SOCKET, undefined);
+        return 0;
+      }
+    }), 0);
+    assert.equal(analystCalls, 1);
+
+    const standalone = new SharedRouterStateClient({
+      socketPath, generationId: "fixture-standalone", clientKind: "standalone-allocation", onSync: () => {}
+    });
+    try {
+      await standalone.connectAndSync();
+      await assert.rejects(standalone.call("patch_routing_policy", { routingPolicy: { disabledProviders: ["codex"] } }),
+        /cannot mutate Router state/u);
+      await assert.rejects(standalone.call("hello", { generationId: "fixture-worker" }),
+        /cannot mutate Router state/u);
+      await assert.rejects(standalone.call("reserve_managed_turn", {
+        id: "unapproved", provider: "codex", model: "gpt-6-luna", subject: "other", sessionId: "other"
+      }), /cannot mutate Router state/u);
+      const granted = await standalone.call("reserve_specialized_turn", {
+        role: "smart", subject: "standalone", sessionId: "standalone"
+      }) as { id: string };
+      assert.deepEqual(await worker.call("release_managed_turn", { id: granted.id }), { ok: false });
+      assert.deepEqual(await standalone.call("release_managed_turn", { id: granted.id }), { ok: true });
+    } finally {
+      standalone.close();
+    }
+  } finally {
+    worker.close();
+    await server.close();
+    rmSync(socketDirectory, { recursive: true, force: true });
     rmSync(f.root, { recursive: true, force: true });
   }
 });

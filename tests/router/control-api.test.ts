@@ -44,23 +44,23 @@ import {
 } from "@simulatorlife/autodev-runtime/control-api";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import {
-  getDefaultExecutionContract,
-  setExecutionContractForTests
-} from "@simulatorlife/autodev-runtime/router/execution-contract";
-import {
   type RouterPersistence,
   setDefaultPersistenceManager
 } from "@simulatorlife/autodev-runtime/router/persistence";
 import {
   ROUTES,
   ROUTING_POLICY
-} from "@simulatorlife/autodev-runtime/router/routing";
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 import {
   getFinishedSpans,
   resetTelemetryExporter,
   setTelemetryExporter
 } from "@simulatorlife/autodev-runtime/router/telemetry";
-import type { ExecutionContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import {
+  type ExecutionContract,
+  getDefaultExecutionContract,
+  setExecutionContractForTests
+} from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
 import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";

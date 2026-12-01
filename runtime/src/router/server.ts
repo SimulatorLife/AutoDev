@@ -67,7 +67,9 @@ import {
   transportErrorInfo
 } from "./proxy.ts";
 import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
-import { ROUTING_POLICY } from "./routing.ts";
+import {
+  ROUTING_POLICY
+} from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
@@ -596,7 +598,7 @@ if (IS_MAIN) {
   startRouterServer(PORT, HOST);
 }
 
-export { providerCapabilities } from "./execution-contract.ts";
+export { providerCapabilities } from "../shared/execution-contract.ts";
 export {
   AGENT_ACTIVITY_TTL_MS,
   agentActivity

@@ -645,7 +645,6 @@ test("remaining router implementations are Runtime-owned and installed from Runt
     readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")
   ) as { exports: Record<string, string> };
   const moduleNames = [
-    "execution-contract",
     "http",
     "proxy",
     "server",
@@ -653,7 +652,6 @@ test("remaining router implementations are Runtime-owned and installed from Runt
     "usage"
   ];
   const packageExports = new Set([
-    "execution-contract",
     "http",
     "proxy",
     "server",
@@ -674,6 +672,22 @@ test("remaining router implementations are Runtime-owned and installed from Runt
         `./src/router/${name}.ts`
       );
   }
+  // The execution contract has one owner: the shared module. A second reader
+  // of the same document under the router tree is a duplicate contract, and a
+  // duplicate that reads eagerly is what stops the ingress from booting.
+  assert.equal(
+    existsSync(join(repositoryRoot, "runtime/src/router/execution-contract.ts")),
+    false
+  );
+  assert.equal(
+    runtimePackage.exports["./router/execution-contract"],
+    undefined
+  );
+  assert.equal(
+    existsSync(join(repositoryRoot, "runtime/src/shared/execution-contract.ts")),
+    true
+  );
+  assert.ok(modules.includes("runtime/src/shared/execution-contract.ts"));
   assert.equal(existsSync(join(repositoryRoot, "src/router")), false);
   assert.doesNotMatch(
     readFileSync(join(repositoryRoot, "runtime/src/router/index.ts"), "utf8"),

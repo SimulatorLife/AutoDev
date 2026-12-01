@@ -23,7 +23,12 @@ import {
 import { MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
-import { ROUTING_POLICY, RoutingPolicy } from "../src/router/routing.ts";
+import {
+  RoutingPolicy
+} from "../src/router/routing.ts";
+import {
+  ROUTING_POLICY
+} from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import {

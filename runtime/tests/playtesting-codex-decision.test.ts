@@ -195,6 +195,30 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
   }
 });
 
+test("an unspecified reasoning effort leaves the model's own default alone", async () => {
+  const f = fixture();
+  try {
+    process.env.CODEX_BIN = fakeCodex(f.root, "answer");
+    await runCodexDecision(request(f, { reasoningEffort: null }));
+    const arguments_ = f.record().arguments_ as string[];
+    // The Router declined to name an effort, so the executor names none:
+    // an effort chosen here would be a decision made outside the policy.
+    assert.equal(
+      arguments_.some((argument) => argument.startsWith("model_reasoning_effort")),
+      false
+    );
+    // A named effort is still passed through.
+    await runCodexDecision(request(f, { reasoningEffort: "high" }));
+    const named = f.record().arguments_ as string[];
+    assert.ok(
+      named.includes('model_reasoning_effort="high"'),
+      named.join(" ")
+    );
+  } finally {
+    f.restore();
+  }
+});
+
 test("a decision turn reports each way it can fail", async () => {
   const cases: ReadonlyArray<
     readonly [FakeMode, CodexDecisionError["failure"], Partial<CodexDecisionRequest>]

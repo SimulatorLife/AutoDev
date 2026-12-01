@@ -56,7 +56,15 @@ export interface CodexDecisionRequest {
   The Codex model slug that answers.
   */
   readonly model: string;
-  readonly reasoningEffort: "low" | "medium" | "high";
+  /**
+  The reasoning effort the turn runs with, or `null` when the Router left the
+  native default unspecified.
+
+  A null effort is not a missing value to fill in: the Router declined to name
+  an effort, so the executor runs with whatever the model defaults to rather
+  than with a value chosen outside the policy.
+  */
+  readonly reasoningEffort: "low" | "medium" | "high" | null;
   /**
   The whole system prompt the model sees.
   */
@@ -187,8 +195,12 @@ function codexDecisionArguments(
     request.model,
     "-c",
     `model_catalog_json=${tomlString(files.catalog)}`,
-    "-c",
-    `model_reasoning_effort=${tomlString(request.reasoningEffort)}`,
+    // An unspecified effort is left to the model: the Router declined to name
+    // one, and inventing `model_reasoning_effort` here would be a decision
+    // made outside the policy that owns it.
+    ...(request.reasoningEffort === null
+      ? []
+      : ["-c", `model_reasoning_effort=${tomlString(request.reasoningEffort)}`]),
     ...TOOL_LESS_OVERRIDES.flatMap((override) => ["-c", override]),
     "--image",
     files.image,

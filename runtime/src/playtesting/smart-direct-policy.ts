@@ -27,7 +27,13 @@ import {
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { type Candidate, ROUTING_POLICY, type RoutingPolicy } from "../router/routing.ts";
+import {
+  type Candidate,
+  type RoutingPolicy
+} from "../router/routing.ts";
+import {
+  ROUTING_POLICY
+} from "../router/routing-state.ts";
 import {
   CodexDecisionError,
   type CodexDecisionRequest,
@@ -48,12 +54,6 @@ warnings Codex reports about the turn.
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_REQUEST_BYTES = 12 * 1024 * 1024;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
-/**
-Reasoning effort for a decision. Measured on the RacingGame betting screen,
-a completed decision spent about two thousand reasoning tokens; the
-approved per-episode token budget, not this setting, is the ceiling.
-*/
-const DECISION_REASONING_EFFORT = "medium" as const;
 const MAX_HISTORY_ITEMS = 8;
 const MAX_TEXT_LENGTH = 512;
 const MAX_FOCUS_LENGTH = 2000;
@@ -285,16 +285,28 @@ logged in to Codex, and a Codex smart-tier model is configured. Reads only
 local state; it never starts a turn.
 */
 function selectSmartDirectCandidate(policy: RoutingPolicy, model?: string): Candidate {
-  // The only qualified tool-less, image + structured-output executor today
-  // is native Codex. This is a capability constraint, not a second ranking.
+  // The decision executor is the only qualified tool-less, image +
+  // structured-output executor today. Which provider can serve it is a
+  // capability the execution contract declares, not a provider name chosen
+  // here: a second place that names the provider is a second policy.
   return policy.selectSessionCandidate("smart", null, new Set(), {
-    provider: "codex",
+    capability: "specialized_executor",
     ...(model !== undefined && { model })
   });
 }
 
+/**
+The reasoning effort the decision turn runs with.
+
+The Router's allocation owns the effort. A null effort means the Router left
+the native default unspecified, and the executor then runs with the model's
+own default rather than with an effort chosen here: a second place that picks
+an effort is a second policy, and it is one the Console cannot explain when
+the turn runs harder or softer than the operator configured.
+*/
 function decisionEffort(candidate: Candidate): CodexDecisionRequest["reasoningEffort"] {
-  const effort = candidate.reasoningEffort ?? DECISION_REASONING_EFFORT;
+  const effort = candidate.reasoningEffort;
+  if (effort === null || effort === undefined) return null;
   if (effort !== "low" && effort !== "medium" && effort !== "high") {
     throw new SmartDirectPolicyError("codex-unavailable",
       "The assigned reasoning effort is not supported by the tool-less decision executor.");

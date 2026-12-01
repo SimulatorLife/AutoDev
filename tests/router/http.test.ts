@@ -11,9 +11,11 @@ import {
   workspaceContextFromRequest
 } from "@simulatorlife/autodev-runtime/router/http";
 import {
-  ROUTING_POLICY,
   RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  ROUTING_POLICY
+} from "@simulatorlife/autodev-runtime/router/routing-state";
 import { didHandleAcpRoute } from "@simulatorlife/autodev-runtime/xacpx/http";
 import { XacpxSessionManager } from "@simulatorlife/autodev-runtime/xacpx/manager";
 

@@ -13,7 +13,7 @@ import {
   loadRouterState,
   setDefaultPersistenceManager
 } from "@simulatorlife/autodev-runtime/router/persistence";
-import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 import { POST as postProviderRole } from "../../console/app/api/providers/[provider]/roles/[role]/route.ts";
 import { POST as postProviderEnabled } from "../../console/app/api/providers/[provider]/route.ts";

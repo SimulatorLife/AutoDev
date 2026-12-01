@@ -61,7 +61,7 @@ test("the owning module is still where each narrowed symbol is declared", () => 
     /export const PROCESS_FALLBACK_SESSION_KEY = "process-scope";/u
   );
   assert.match(
-    source("runtime/src/router/routing.ts"),
+    source("runtime/src/router/routing-state.ts"),
     /export const ORCHESTRATOR_ALIAS = /u
   );
   assert.match(source("runtime/src/router/http.ts"), /from "\.\/proxy\.ts";/su);

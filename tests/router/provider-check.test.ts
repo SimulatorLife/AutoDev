@@ -12,7 +12,7 @@ import {
   providerState,
   recordProviderSignIn
 } from "@simulatorlife/autodev-runtime/router/http";
-import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 /**
 An operator's provider check re-runs what routing would before using a
