@@ -29,8 +29,10 @@ import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import {
   recordPendingExternalAdmission,
-  resolveExternalWorkspaceGrant
+  resolveSelectedExternalWorkspace,
+  selectExternalWorkspace
 } from "./external-workspace-admission.ts";
+import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
   admitWorkspace,
   issueSessionGrant,
@@ -222,19 +224,36 @@ export function createGatewayAdmission(
   // Resolve once, not on each lazy provision. An installer can repoint
   // the installed src symlink while this gateway is still serving traffic.
   const runtimeSource = realpathSync(context.runtimeSource);
+  const selection = {
+    codexHome: context.codexHome,
+    home: context.home,
+    policy: createExternalProjectPolicy(context)
+  };
+  const resolveExternal = (conversationKey: string, role: string) =>
+    resolveSelectedExternalWorkspace(selection, admission.secret, { conversationKey, role });
   // The separate catalogue controller cannot execute client tool calls.
   // Reuse the reviewed policy-discovery workspace: the gateway's own
   // private directory is explicitly inaccessible to confined backends.
   return {
     secret: admission.secret,
     catalogueWorkspace: context.catalogueWorkspace,
-    resolveExternal(conversationKey, role) {
-      return (
-        resolveExternalWorkspaceGrant(context.codexHome, admission.secret, {
-          conversationKey,
-          role
-        })?.claims ?? null
-      );
+    resolveExternal,
+    workspaceControl: {
+      list: () => selection.policy.list(),
+      get: resolveExternal,
+      select(conversationKey, role, nomination, change, canChange) {
+        return selectExternalWorkspace(selection, {
+          conversationKey, role, nomination, change,
+          ...(canChange && { canChange })
+        });
+      }
+    },
+    selectExternalForPath(conversationKey, role, paths) {
+      const workspaces = new Set(paths.map((candidate) => selection.policy.resolve(candidate, true)));
+      if (workspaces.size !== 1) throw new Error("The supplied paths do not identify one eligible project.");
+      const workspace = [...workspaces][0]!;
+      selectExternalWorkspace(selection, { conversationKey, role, nomination: workspace });
+      return resolveExternal(conversationKey, role);
     },
     recordPendingExternal(conversationKey, role) {
       recordPendingExternalAdmission(context.codexHome, {
