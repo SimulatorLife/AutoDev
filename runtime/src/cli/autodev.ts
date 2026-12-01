@@ -262,9 +262,10 @@ function usage(): void {
       "      --force releases a lease that cannot be verified as abandoned.",
       "",
       'XACPX recovery (after "xacpx"):',
-      "    inspect|inspect-live <coordinator-session> <absolute-workspace>",
-      "    reconcile|reconcile-live <coordinator-session> <absolute-workspace> <checkpoint-digest> <verified-cleanup-evidence>",
-      "      Offline commands require an exclusive journal lease; live commands use the authenticated owner.",
+      "    inspect <coordinator-session> <absolute-workspace>",
+      "    reconcile <coordinator-session> <absolute-workspace> <checkpoint-digest> <verified-cleanup-evidence>",
+      "      Automatically use the exclusive offline journal lease or authenticated live owner.",
+      "      Optional -live or -offline suffix forces that recovery path.",
       "      Reconciliation requires independent operator verification.",
       ""
     ].join("\n")

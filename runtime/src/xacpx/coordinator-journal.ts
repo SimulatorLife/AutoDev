@@ -173,6 +173,13 @@ export function xacpxCheckpointRequiredVersion(root: string, session: string, wo
   }
 }
 
+/** Only lease contention is eligible for routing to the live journal owner. */
+export class XacpxJournalLeaseUnavailable extends Error {
+  constructor() {
+    super("XACPX coordinator journal still has a live owner or its lease is unavailable.");
+  }
+}
+
 /** The Router worker owns this exclusive lease until its coordinator retires. */
 export function openXacpxCoordinatorJournal(root: string, session: string, workspace: string): {
   readonly previous: XacpxCoordinatorCheckpoint | null;
@@ -189,7 +196,7 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
   const dir = directory(root, session);
   ensurePrivateDirectory(dir);
   const lease = tryAcquireRuntimeDirectoryLease(dir, "exclusive");
-  if (lease === null) throw new Error("XACPX coordinator journal still has a live owner.");
+  if (lease === null) throw new XacpxJournalLeaseUnavailable();
   const file = path.join(dir, "checkpoint.json");
   try {
     const raw = privateRead(file);

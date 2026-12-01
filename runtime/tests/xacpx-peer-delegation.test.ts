@@ -1206,6 +1206,19 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
     assert.equal(report.quarantined, true);
     assert.equal(report.liveOwner, true);
     assert.equal(report.tasks[0]?.taskId, original.taskId);
+    const ownerCalls: string[] = [];
+    const owner: NonNullable<Parameters<typeof dispatchXacpxRecoveryCommand>[3]> = async (request) => {
+      ownerCalls.push(request.action);
+      return ipc.operatorRecovery(request);
+    };
+    assert.equal(await dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, owner), 0);
+    assert.deepEqual(ownerCalls, ["inspect"]);
+    let rejectedCalls = 0;
+    await assert.rejects(async () => dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, async () => {
+      rejectedCalls++;
+      throw new Error("fixture owner response unavailable");
+    }), /fixture owner response unavailable/u);
+    assert.equal(rejectedCalls, 1, "no alternate owner or retry on ambiguous failure");
     assert.throws(() => ipc.operatorRecovery({ action: "inspect", ...scope, workspace: foreign }), /matching live coordinator/u);
     assert.throws(() => ipc.operatorRecovery({ action: "reconcile", ...scope,
       checkpointDigest: "0".repeat(64), evidence: "test evidence" }), /exact inspected/u);
@@ -1213,9 +1226,10 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
       ...scope, action: "reconcile", checkpointDigest: report.checkpointDigest, evidence: "not an operator"
     });
     assert.equal(denied.ok, false, "ordinary orchestration RPC must never expose operator recovery");
-    assert.deepEqual(ipc.operatorRecovery({ action: "reconcile", ...scope,
-      checkpointDigest: report.checkpointDigest, evidence: "fixture verified predecessor settlement" }),
-      { reconciled: true, coordinatorSession });
+    assert.equal(await dispatchXacpxRecoveryCommand("reconcile", [
+      coordinatorSession, root, report.checkpointDigest, "fixture verified predecessor settlement"
+    ], journalRoot, owner), 0);
+    assert.deepEqual(ownerCalls, ["inspect", "reconcile"]);
     const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
     assert.equal(restored.resultText, "RESULT_1");
     const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
@@ -1312,8 +1326,13 @@ test("legacy journal recovery requires an exact offline operator attestation", a
   };
   try {
     journal.save(snapshot);
-    assert.throws(() => dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot), /live owner/u);
+    assert.throws(() => dispatchXacpxRecoveryCommand("inspect-offline", [coordinatorSession, root], journalRoot), /live owner/u);
     journal.close();
+    const unexpectedLive = async () => assert.fail("exclusive offline ownership must not contact the live owner");
+    assert.equal(dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, unexpectedLive), 0);
+    assert.throws(() => dispatchXacpxRecoveryCommand("inspect", [
+      coordinatorSession, journalRoot
+    ], journalRoot, unexpectedLive), /workspace or identity mismatch/u);
     const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
     const digest = createHash("sha256").update(JSON.stringify(reopened.previous)).digest("hex");
     reopened.close();
