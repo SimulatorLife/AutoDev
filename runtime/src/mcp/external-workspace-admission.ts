@@ -30,6 +30,7 @@ import {
   privateRead,
   privateWrite
 } from "../shared/private-service-files.ts";
+import type { ExternalProjectPolicy } from "./external-project-policy.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "./gateway-admission.ts";
 import {
   admitWorkspace,
@@ -100,11 +101,18 @@ export type PendingExternalWorkspaceRequest = z.infer<
   typeof pendingExternalWorkspaceRequestSchema
 >;
 
+const SELF_SERVICE_ACTOR = "gateway:self-service";
+const revokedBindingSchema = z.object({
+  conversationKey: conversationKeySchema,
+  role: roleSchema
+}).strict();
+
 const externalWorkspacesStoreSchema = z
   .object({
     version: z.literal(1),
     bindings: z.array(externalWorkspaceBindingSchema),
-    pending: z.array(pendingExternalWorkspaceRequestSchema)
+    pending: z.array(pendingExternalWorkspaceRequestSchema),
+    revoked: z.array(revokedBindingSchema).default([])
   })
   .strict();
 
@@ -147,13 +155,15 @@ function pruneExpired(
   return {
     version: 1,
     bindings: store.bindings.filter((binding) => {
+      if (binding.admittedBy === SELF_SERVICE_ACTOR) return true;
       const expires = Date.parse(binding.expiresAt);
       return Number.isFinite(expires) && expires > now;
     }),
     pending: store.pending.filter((request) => {
       const expires = Date.parse(request.expiresAt);
       return Number.isFinite(expires) && expires > now;
-    })
+    }),
+    revoked: store.revoked
   };
 }
 
@@ -185,6 +195,7 @@ export function readExternalWorkspaceState(
   readonly revision: string;
   readonly bindings: readonly ExternalWorkspaceBinding[];
   readonly pending: readonly PendingExternalWorkspaceRequest[];
+  readonly revoked: readonly z.infer<typeof revokedBindingSchema>[];
 } {
   const directory = mcpGatewayDirectory(codexHome);
   const file = externalWorkspacesFile(codexHome);
@@ -196,7 +207,8 @@ export function readExternalWorkspaceState(
       return {
         revision: revisionDigest(""),
         bindings: [],
-        pending: []
+        pending: [],
+        revoked: []
       };
     }
     throw new ExternalWorkspaceAdmissionError(
@@ -216,7 +228,8 @@ export function readExternalWorkspaceState(
     return {
       revision: revisionDigest(""),
       bindings: [],
-      pending: []
+      pending: [],
+      revoked: []
     };
   }
   try {
@@ -225,7 +238,8 @@ export function readExternalWorkspaceState(
     return {
       revision: revisionDigest(raw),
       bindings: active.bindings,
-      pending: active.pending
+      pending: active.pending,
+      revoked: active.revoked
     };
   } catch {
     throw new ExternalWorkspaceAdmissionError(
@@ -330,6 +344,9 @@ function recordPendingExternalAdmissionLocked(
   } catch {
     return;
   }
+  // Never revive a denied conversation through an ordinary pending request.
+  if (current.revoked.some((entry) =>
+    entry.conversationKey === options.conversationKey && entry.role === options.role)) return;
   // Never add a pending entry for an already-bound conversation/role.
   if (
     current.bindings.some(
@@ -377,7 +394,8 @@ function recordPendingExternalAdmissionLocked(
     writeStore(codexHome, {
       version: 1,
       bindings: [...current.bindings],
-      pending
+      pending,
+      revoked: [...current.revoked]
     });
   } catch {
     // Best effort: observation/initiation failure must never grant authority.
@@ -533,7 +551,8 @@ function admitExternalWorkspaceLocked(
   const revision = writeStore(options.codexHome, {
     version: 1,
     bindings: nextBindings,
-    pending: nextPending
+    pending: nextPending,
+    revoked: current.revoked.filter((entry) => !(entry.conversationKey === conversationKey && entry.role === role))
   });
   return {
     revision,
@@ -599,12 +618,16 @@ function revokeExternalWorkspaceLocked(
       !(entry.conversationKey === conversationKey && entry.role === role)
   );
   const revoked = nextBindings.length !== current.bindings.length;
-  const changed = revoked || nextPending.length !== current.pending.length;
+  const alreadyRevoked = current.revoked.some(
+    (entry) => entry.conversationKey === conversationKey && entry.role === role
+  );
+  const changed = revoked || nextPending.length !== current.pending.length || !alreadyRevoked;
   const revision = changed
     ? writeStore(options.codexHome, {
         version: 1,
         bindings: nextBindings,
-        pending: nextPending
+        pending: nextPending,
+        revoked: alreadyRevoked ? [...current.revoked] : [...current.revoked, { conversationKey, role }]
       })
     : current.revision;
   return { revision, revoked };
@@ -651,6 +674,7 @@ export function resolveExternalWorkspaceGrant(
   } catch {
     return null;
   }
+  if (state.revoked.some((entry) => entry.conversationKey === options.conversationKey && entry.role === options.role)) return null;
   const binding = state.bindings.find(
     (entry) =>
       entry.conversationKey === options.conversationKey &&
@@ -682,4 +706,144 @@ export function resolveExternalWorkspaceGrant(
     binding: toBindingView(binding),
     claims
   };
+}
+
+/** Selection is not authorization. Only the gateway passes its authenticated
+conversation identity, role and standing policy to these operations. */
+export interface ExternalSelectionContext {
+  readonly codexHome: string;
+  readonly home: string;
+  readonly policy: ExternalProjectPolicy;
+}
+
+function selectionBinding(
+  state: ReturnType<typeof readExternalWorkspaceState>,
+  conversationKey: string,
+  role: string
+): ExternalWorkspaceBinding | undefined {
+  if (state.revoked.some((entry) => entry.conversationKey === conversationKey && entry.role === role)) {
+    throw new ExternalWorkspaceAdmissionError("workspace_refused", "This conversation's workspace authorization was revoked by the operator.");
+  }
+  return state.bindings.find((entry) => entry.conversationKey === conversationKey && entry.role === role);
+}
+
+function matchingGrant(
+  secret: string,
+  binding: ExternalWorkspaceBinding
+): SessionGrantClaims | null {
+  // Verify authenticity even when expired; expiry is checked separately
+  // before execution or policy-valid renewal.
+  const claims = verifySessionGrant(secret, binding.grant, 0);
+  return claims && claims.workspace === binding.workspace &&
+    claims.role === binding.role && claims.session === binding.session &&
+    claims.expiresAt === Date.parse(binding.expiresAt) ? claims : null;
+}
+
+function renewSelection(
+  context: ExternalSelectionContext,
+  state: ReturnType<typeof readExternalWorkspaceState>,
+  binding: ExternalWorkspaceBinding,
+  now: number
+): ExternalWorkspaceBinding {
+  const admission = readLocalAdmission(context.codexHome);
+  if (!admission || !matchingGrant(admission.secret, binding) ||
+      !context.policy.isEligible(binding.workspace)) {
+    throw new ExternalWorkspaceAdmissionError("workspace_refused", "Existing workspace authorization is invalid or outside the standing policy.");
+  }
+  if (Date.parse(binding.expiresAt) > now) return binding;
+  const updated = {
+    ...binding,
+    grant: issueSessionGrant(admission.secret, {
+      workspace: binding.workspace, role: binding.role, session: binding.session
+    }, now),
+    expiresAt: new Date(now + SESSION_GRANT_TTL_MS).toISOString()
+  };
+  writeStore(context.codexHome, {
+    version: 1,
+    bindings: state.bindings.map((entry) => entry.bindingId === binding.bindingId ? updated : entry),
+    pending: [...state.pending],
+    revoked: [...state.revoked]
+  });
+  return updated;
+}
+
+export function selectExternalWorkspace(
+  context: ExternalSelectionContext,
+  options: {
+    readonly conversationKey: string;
+    readonly role: string;
+    readonly nomination: string;
+    readonly change?: boolean;
+    readonly containing?: boolean;
+    readonly canChange?: (session: string) => boolean;
+    readonly now?: number;
+  }
+): ExternalWorkspaceBindingView {
+  // Resolve under the same writer lock that owns first assignment, renewal
+  // and revocation. Two competing calls cannot change one another's scope.
+  return withStoreWriteLock(context.codexHome, () => {
+    const now = options.now ?? Date.now();
+    const state = readExternalWorkspaceState(context.codexHome, now);
+    const existing = selectionBinding(state, options.conversationKey, options.role);
+    const workspace = context.policy.resolve(options.nomination, options.containing);
+    if (existing?.workspace === workspace) {
+      if (existing.admittedBy === SELF_SERVICE_ACTOR) {
+        return toBindingView(renewSelection(context, state, existing, now));
+      }
+      const admission = readLocalAdmission(context.codexHome);
+      if (!admission || !matchingGrant(admission.secret, existing)) {
+        throw new ExternalWorkspaceAdmissionError("workspace_refused", "Existing workspace authorization is invalid.");
+      }
+      return toBindingView(existing);
+    }
+    if (existing && (!options.change || options.canChange?.(existing.session) !== true)) {
+      throw new ExternalWorkspaceAdmissionError("already_bound", options.change
+        ? "The previous workspace has active or unsettled work; finish it before changing workspace."
+        : "This conversation is already bound to another workspace. Use change_workspace explicitly.");
+    }
+    return admitExternalWorkspaceLocked({
+      codexHome: context.codexHome,
+      env: { HOME: context.home, CODEX_HOME: context.codexHome },
+      conversationKey: options.conversationKey,
+      role: options.role,
+      workspace,
+      admittedBy: SELF_SERVICE_ACTOR,
+      rebind: options.change === true,
+      now
+    }).binding;
+  });
+}
+
+/** Reuse the verified binding on every invocation and transparently renew a
+self-service grant without changing its session or reviving a revoked one. */
+export function resolveSelectedExternalWorkspace(
+  context: ExternalSelectionContext,
+  secret: string,
+  options: { conversationKey: string; role: string; now?: number }
+): SessionGrantClaims | null {
+  const now = options.now ?? Date.now();
+  try {
+    const state = readExternalWorkspaceState(context.codexHome, now);
+    const binding = selectionBinding(state, options.conversationKey, options.role);
+    if (!binding) return null;
+    if (binding.admittedBy !== SELF_SERVICE_ACTOR) {
+      return resolveExternalWorkspaceGrant(context.codexHome, secret, options)?.claims ?? null;
+    }
+    if (!context.policy.isEligible(binding.workspace)) return null;
+    if (Date.parse(binding.expiresAt) <= now) {
+      withStoreWriteLock(context.codexHome, () => {
+        const latest = readExternalWorkspaceState(context.codexHome, now);
+        const current = selectionBinding(latest, options.conversationKey, options.role);
+        if (current?.bindingId === binding.bindingId) renewSelection(context, latest, current, now);
+      });
+    }
+    const resolved = resolveExternalWorkspaceGrant(context.codexHome, secret, options);
+    // The writer may have changed the binding while renewal was attempted.
+    // Never return a newer scope on the basis of an older policy check.
+    if (!resolved || resolved.binding.bindingId !== binding.bindingId ||
+        !context.policy.isEligible(resolved.claims.workspace)) return null;
+    return resolved.claims;
+  } catch {
+    return null;
+  }
 }

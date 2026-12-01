@@ -89,6 +89,13 @@ import {
 } from "../shared/bounded-wait.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
+import {
+  createWorkspaceControlServer,
+  nominatedWorkspacePaths,
+  type WorkspaceControl,
+  WORKSPACE_CONTROL_SERVER,
+  WORKSPACE_CONTROL_TOOLS
+} from "./workspace-control.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type {
   McpToolCallCorrelation,
@@ -284,6 +291,13 @@ type ExternalAdmittedBackendSpec = z.infer<
   typeof externalAdmittedBackendSchema
 >;
 
+const workspaceControlBackendSchema = z.object({
+  kind: z.literal("workspace-control"),
+  server: z.literal(WORKSPACE_CONTROL_SERVER),
+  role: z.string().regex(/^[a-z0-9-]+$/u),
+  tools: z.array(z.enum(WORKSPACE_CONTROL_TOOLS)).min(1)
+}).strict();
+
 export const chatgptBackendPoolConfigSchema = z
   .object({
     version: z.literal(1),
@@ -293,7 +307,8 @@ export const chatgptBackendPoolConfigSchema = z
         pooledLocalBackendSchema,
         pooledRemoteBackendSchema,
         admittedBackendSchema,
-        externalAdmittedBackendSchema
+        externalAdmittedBackendSchema,
+        workspaceControlBackendSchema
       ])
     )
   })
@@ -348,6 +363,9 @@ export interface ChatgptBackendPoolOptions {
   Admits locally granted sessions to `admitted` servers.
   */
   readonly admission?: GatewayAdmission;
+  /** Pool-owned switch fence and settlement verification. */
+  readonly isExternalSwitching?: (key: string, role: string) => boolean;
+  readonly changeExternalWorkspace?: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
   /**
   The gateway's ledger of the tool calls it served.
   */
@@ -379,6 +397,12 @@ export interface GatewayAdmission {
   operator can authorize a workspace. Never grants execution authority.
   */
   recordPendingExternal?(conversationKey: string, role: string): void;
+  readonly workspaceControl?: WorkspaceControl;
+  selectExternalForPath?(
+    conversationKey: string,
+    role: string,
+    paths: readonly string[]
+  ): SessionGrantClaims | null;
   /**
   The confined launch of one role's server in an admitted workspace. A
   delegation backend also receives the session it acts for and which surface
@@ -576,6 +600,7 @@ class CatalogueDiscoveryCache {
 }
 
 function discoveryCacheKey(spec: PooledBackendSpec): string | null {
+  if (spec.kind === "workspace-control") return null;
   if (spec.kind === "remote") {
     return JSON.stringify([
       "remote",
@@ -602,6 +627,8 @@ interface ControllerDiscoveryOptions {
 class PooledBackendController {
   readonly name: string;
   private readonly spec: PooledBackendSpec;
+  private readonly workspaceControl: WorkspaceControl | undefined;
+  private readonly changeExternalWorkspace: ChatgptBackendPoolOptions["changeExternalWorkspace"];
   private readonly allowed: Set<string>;
   private readonly gatewayEnv: Record<string, string>;
   private readonly commandsScheduler: CommandScheduler | undefined;
@@ -645,6 +672,8 @@ class PooledBackendController {
   ) {
     this.name = name;
     this.spec = spec;
+    this.workspaceControl = options.admission?.workspaceControl;
+    this.changeExternalWorkspace = options.changeExternalWorkspace;
     this.allowed = new Set(spec.tools);
     this.gatewayEnv = options.gatewayEnv;
     this.commandsScheduler = options.commandsScheduler;
@@ -702,6 +731,13 @@ class PooledBackendController {
       this.taskPins.size > 0 ||
       this.uncertainTaskBackend !== null
     );
+  }
+
+  busyForOwner(owner: string): boolean {
+    this.pruneTaskPins();
+    return this.uncertainTaskBackend !== null ||
+      [...this.pending.values()].some((request) => request.taskOwner === owner) ||
+      [...this.taskPins.values()].some((pin) => pin.owner === owner);
   }
 
   private canCreateTask(): boolean {
@@ -1198,8 +1234,61 @@ class PooledBackendController {
     return childEnvironment;
   }
 
+  private async inMemoryBackend(
+    client: InMemoryTransport,
+    closeServer: () => Promise<void>,
+    failureMessage: string,
+    commandTimeoutMs?: (tool: string) => number | undefined
+  ): Promise<LiveBackend> {
+    let closing: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      closing ??= closeServer().finally(() => client.close());
+      return closing;
+    };
+    const live: LiveBackend = {
+      ...(commandTimeoutMs && { commandTimeoutMs }),
+      send: (message) => {
+        if (closing) return;
+        void client.send(message as unknown as JSONRPCMessage).catch(() => {
+          this.handleBackendExit(live, failureMessage);
+          void close().catch(() => {});
+        });
+      },
+      close,
+      kill: () => { void close().catch(() => {}); }
+    };
+    client.onmessage = (message) =>
+      this.handleBackendMessage(live, message as unknown as JsonRecord);
+    client.onclose = () => {
+      if (!closing) {
+        this.handleBackendExit(live, failureMessage);
+        void close().catch(() => {});
+      }
+    };
+    try {
+      await client.start();
+      return live;
+    } catch (error) {
+      await close();
+      throw error;
+    }
+  }
+
   private async spawnLiveBackend(): Promise<LiveBackend> {
     this.spawns += 1;
+    if (this.spec.kind === "workspace-control") {
+      if (!this.workspaceControl) throw new Error("Workspace control is unavailable.");
+      const [client, transport] = InMemoryTransport.createLinkedPair();
+      const server = createWorkspaceControlServer({
+        role: this.spec.role,
+        tools: this.spec.tools,
+        control: this.workspaceControl,
+        conversationKey: chatgptConversationKey,
+        changeWorkspace: this.changeExternalWorkspace ?? (async () => { throw new Error("Workspace switching is unavailable."); })
+      });
+      await server.connect(transport);
+      return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
+    }
     if (this.spec.kind === "remote") {
       const transport = createRemoteMcpTransport(
         this.spec,
@@ -1288,41 +1377,13 @@ class PooledBackendController {
         this.commandsScheduler,
         childEnvironment
       );
-      let closing: Promise<void> | undefined;
-      const close = (): Promise<void> => {
-        closing ??= running.close().finally(() => client.close());
-        return closing;
-      };
       const registered = new Set(running.server.commandIds);
-      const live: LiveBackend = {
-        commandTimeoutMs: (tool) =>
-          registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined,
-        send: (message) => {
-          if (closing) return;
-          void client.send(message as unknown as JSONRPCMessage).catch(() => {
-            this.handleBackendExit(live, "Commands transport closed");
-            void close().catch(() => {});
-          });
-        },
-        close,
-        // Never kill the gateway process; cancel and settle its own frontend.
-        kill: () => { void close().catch(() => {}); }
-      };
-      client.onmessage = (message) =>
-        this.handleBackendMessage(live, message as unknown as JsonRecord);
-      client.onclose = () => {
-        if (!closing) {
-          this.handleBackendExit(live, "Commands transport closed");
-          void close().catch(() => {});
-        }
-      };
-      try {
-        await client.start();
-        return live;
-      } catch (error) {
-        await close();
-        throw error;
-      }
+      return this.inMemoryBackend(
+        client,
+        () => running.close(),
+        "Commands transport closed",
+        (tool) => registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined
+      );
     }
     const child = spawn(this.spec.command, this.spec.args, {
       cwd: this.spec.cwd,
@@ -1876,6 +1937,9 @@ class PooledBackendController {
       if (observed) {
         correlation = { ...correlation, sessionId: observed.sessionId };
       }
+      if (this.spec.kind === "workspace-control") {
+        correlation = { ...correlation, role: this.spec.role };
+      }
       const invocation = gatewayInvocation({
         server:
           correlation?.server ??
@@ -2150,13 +2214,14 @@ class ScopedController {
   private readonly maxScopes: number;
   private readonly catalogue: PooledBackendController;
   private readonly scopes = new Map<string, PooledBackendController>();
-  private readonly resolve: (message: JsonRecord) => ScopeResolution;
+  private readonly activeOwners = new Map<string, number>();
+  private readonly resolve: (message: JsonRecord, settlementProbe?: boolean) => ScopeResolution;
   readonly name: string;
 
   constructor(
     name: string,
     catalogueSpec: PooledBackendSpec,
-    resolve: (message: JsonRecord) => ScopeResolution,
+    resolve: (message: JsonRecord, settlementProbe?: boolean) => ScopeResolution,
     options: ChatgptBackendPoolOptions,
     catalogueDiscovery?: ControllerDiscoveryOptions
   ) {
@@ -2231,14 +2296,15 @@ class ScopedController {
   async handleRequest(
     message: JsonRecord,
     sessionId: string | null,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    settlementProbe = false
   ): Promise<JsonRecord | null> {
     const method = message.method;
     if (method === "notifications/cancelled") {
       // Resolve the same scope and owner as the original invocation.
       // A cancellation never provisions a new backend or searches unrelated
       // scopes. Missing/expired grants and ambiguous identities fail closed.
-      const resolution = this.resolve(message);
+      const resolution = this.resolve(message, settlementProbe);
       if (
         !sessionId ||
         typeof resolution === "string" ||
@@ -2265,7 +2331,7 @@ class ScopedController {
       return id === null
         ? null
         : errorResponse(id, "External MCP request cancelled");
-    const resolution = this.resolve(message);
+    const resolution = this.resolve(message, settlementProbe);
     if (typeof resolution === "string")
       return id === null ? null : errorResponse(id, resolution);
     if ("refusal" in resolution)
@@ -2280,13 +2346,28 @@ class ScopedController {
             id,
             `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`
           );
-    return controller.handleRequest(
-      resolution.message,
-      sessionId,
-      signal,
-      resolution.owner,
-      resolution.correlation
-    );
+    const owner = resolution.owner;
+    if (owner) this.activeOwners.set(owner, (this.activeOwners.get(owner) ?? 0) + 1);
+    try {
+      return await controller.handleRequest(
+        resolution.message,
+        sessionId,
+        signal,
+        owner,
+        resolution.correlation
+      );
+    } finally {
+      if (owner) {
+        const remaining = (this.activeOwners.get(owner) ?? 1) - 1;
+        if (remaining > 0) this.activeOwners.set(owner, remaining);
+        else this.activeOwners.delete(owner);
+      }
+    }
+  }
+
+  busyForOwner(owner: string): boolean {
+    return (this.activeOwners.get(owner) ?? 0) > 0 ||
+      [...this.scopes.values()].some((controller) => controller.busyForOwner(owner));
   }
 
   *taskObservations(): IterableIterator<NativeTaskObservation> {
@@ -2397,7 +2478,7 @@ function admitted(
   return new ScopedController(
     name,
     provisioned(admission.catalogueWorkspace),
-    (message) => {
+    (message, settlementProbe) => {
       const parameters = isRecord(message.params) ? message.params : {};
       const meta = isRecord(parameters._meta) ? parameters._meta : {};
       let claims: SessionGrantClaims | null;
@@ -2406,11 +2487,29 @@ function admitted(
         conversationKey = chatgptConversationKey(meta);
         if (!conversationKey)
           return refuse(`${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`);
+        if (!settlementProbe && options.isExternalSwitching?.(conversationKey, spec.role)) {
+          return refuse("This conversation is changing workspace; retry after selection settles.");
+        }
         claims = admission.resolveExternal?.(conversationKey, spec.role) ?? null;
+        if (!claims && message.method === "tools/call" && admission.selectExternalForPath) {
+          const name = parameters.name;
+          if (typeof name === "string" && spec.tools.includes(name)) {
+            const paths = nominatedWorkspacePaths(spec.server, name, parameters.arguments);
+            if (paths.length > 0) {
+              try {
+                claims = admission.selectExternalForPath(conversationKey, spec.role, paths);
+              } catch (error) {
+                return refuse(error instanceof Error ? error.message : "Workspace selection failed.");
+              }
+            }
+          }
+        }
         if (!claims) {
+          // Retain pending observation for exceptional operator intervention,
+          // not as a prerequisite to ordinary in-policy assignment.
           if (message.method === "tools/call")
             admission.recordPendingExternal?.(conversationKey, spec.role);
-          return refuse(`External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Approve a workspace in AutoDev Console (MCPs) or run: pnpm autodev -- gateway external admit --conversation ${conversationKey} --role ${spec.role} --workspace <path>`);
+          return refuse(`External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`);
         }
       } else {
         claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
@@ -2490,8 +2589,75 @@ export async function startChatgptBackendPool(
   const token = options.token?.trim() || randomBytes(32).toString("hex");
   const discoveryCache = new CatalogueDiscoveryCache();
   const controllers = new Map<string, BackendRoute>();
+  const switching = new Set<string>();
+  const switchKey = (key: string, role: string) => JSON.stringify([key, role]);
+  const idle = (key: string, session: string) => {
+    const owner = `external:${key}:${session}`;
+    return [...controllers.values()].every((controller) =>
+      !(controller instanceof ScopedController) || !controller.busyForOwner(owner)
+    );
+  };
+
+  // Query the existing, authorized XACPX coordinator through its canonical
+  // backend, not a fabricated identity or a separate orchestration path.
+  async function delegationSettled(role: string, meta: unknown): Promise<boolean> {
+    const controller = controllers.get(`${role}.${MCP_SERVER_XACPX}`);
+    if (!controller) return true;
+    if (!(controller instanceof ScopedController)) return false;
+    const session = controller.createSession();
+    try {
+      for (const [name, field] of [["task_list", "tasks"], ["peer_list", "requests"], ["agent_list", "agents"]] as const) {
+        // eslint-disable-next-line no-await-in-loop -- verify each canonical lifecycle surface before switching
+        const reply = await controller.handleRequest({
+          jsonrpc: "2.0", id: name, method: "tools/call",
+          params: { name, arguments: {}, _meta: meta }
+        }, session.id, undefined, true);
+        const result = isRecord(reply?.result) ? reply.result : null;
+        const structured = isRecord(result?.structuredContent) ? result.structuredContent : null;
+        if (!result || result.isError === true || !structured || !Array.isArray(structured[field])) return false;
+        const records = structured[field];
+        if (field === "agents") {
+          if (!records.every((agent) => isRecord(agent) &&
+              (agent.state === "idle" || agent.state === "closed" || agent.state === "completed"))) return false;
+        } else if (!records.every((record) => isRecord(record) &&
+            typeof record.status === "string" &&
+            ["completed", "failed", "cancelled", "delivered"].includes(record.status))) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      controller.deleteSession(session.id);
+    }
+  }
+
+  async function changeExternalWorkspace(key: string, role: string, nomination: string, metadata: unknown) {
+    const control = options.admission?.workspaceControl;
+    if (!control) throw new Error("Workspace control is unavailable.");
+    const fence = switchKey(key, role);
+    if (switching.has(fence)) throw new Error("A workspace change is already in progress.");
+    switching.add(fence);
+    try {
+      const previous = control.get(key, role);
+      if (previous && (!idle(key, previous.session) || !await delegationSettled(role, metadata))) {
+        throw new Error("The previous workspace has active or unverified delegation or task activity; settle it before changing workspace.");
+      }
+      return control.select(key, role, nomination, true, (session) =>
+        session === previous?.session && idle(key, session)
+      );
+    } finally {
+      switching.delete(fence);
+    }
+  }
+
   for (const [name, spec] of Object.entries(config.servers)) {
-    controllers.set(name, backendRoute(name, spec, options, discoveryCache));
+    controllers.set(name, backendRoute(name, spec, {
+      ...options,
+      isExternalSwitching: (key, role) => switching.has(switchKey(key, role)),
+      changeExternalWorkspace
+    }, discoveryCache));
   }
 
   const server = createServer((request, res) => {

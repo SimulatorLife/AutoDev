@@ -57,6 +57,7 @@ import {
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
+import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
   createGatewayAdmission,
   ensureLocalAdmission,
@@ -130,6 +131,8 @@ async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
   proc.kill("SIGKILL");
   await once(proc, "exit").catch(() => {});
 }
+
+const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map((name) => "workspace__" + name).sort();
 
 function conversationDigest(conversationId: string): string {
   return createHash("sha256")
@@ -339,7 +342,11 @@ test(
     );
     let gateway: ChildProcess | undefined;
     try {
-      mkdirSync(workspace);
+      mkdirSync(path.join(workspace, ".git"), { recursive: true });
+      const secondWorkspace = path.join(root, "second-workspace");
+      mkdirSync(path.join(secondWorkspace, ".git"), { recursive: true });
+      const secondMarker = path.join(secondWorkspace, "marker.txt");
+      writeFileSync(secondMarker, "independent-workspace-value");
       mkdirSync(codexHome, { recursive: true });
       const inside = path.join(workspace, "inside.txt");
       const outside = path.join(root, "outside.txt");
@@ -350,13 +357,8 @@ test(
       writeFileSync(secretEnvironment, "OPENAI_ADMIN_KEY=super-secret-value\n");
       writeFileSync(exampleEnvironment, "OPENAI_ADMIN_KEY=\n");
       symlinkSync(outside, path.join(workspace, "escape.txt"));
-      admitExternalConversation({
-        home: root,
-        codexHome,
-        workspace,
-        role: "explorer",
-        conversationId: "supergateway-fs-conv"
-      });
+      // Neither external conversation receives an operator-issued binding.
+      ensureLocalAdmission(codexHome);
       const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
       const config = path.join(root, "supergateway.json");
       const keyFile = path.join(root, "supergateway.key");
@@ -445,15 +447,33 @@ test(
       const tools = await client.listTools();
       assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
         "filesystem__list_allowed_directories",
-        "filesystem__read_text_file"
-      ]);
+        "filesystem__read_text_file",
+        ...workspaceToolNames
+      ].sort());
       assert.ok(
-        tools.tools.every(
+        tools.tools.filter((tool) => tool.name.startsWith("filesystem__")).every(
           (tool) =>
             tool.annotations?.readOnlyHint === true &&
             tool.annotations.destructiveHint === false
         )
       );
+      const unbound = await callFirst({ name: "workspace__get_workspace", arguments: {} });
+      assert.match(JSON.stringify(unbound), /unbound/u);
+      const discovery = await callFirst({ name: "workspace__list_workspaces", arguments: {} });
+      assert.match(JSON.stringify(discovery), /second-workspace/u);
+      const selected = await callFirst({
+        name: "workspace__set_workspace", arguments: { workspace }
+      });
+      assert.equal(selected.isError ?? false, false);
+      const independentCall = inConversation(secondClient, "supergateway-fs-independent");
+      const independent = await independentCall({
+        name: "filesystem__read_text_file", arguments: { path: secondMarker }
+      });
+      assert.match(JSON.stringify(independent), /independent-workspace-value/u);
+      const crossWorkspace = await callFirst({
+        name: "filesystem__read_text_file", arguments: { path: secondMarker }
+      });
+      assert.equal(crossWorkspace.isError, true);
       const [read, readSecond] = await Promise.all([
         callFirst({
           name: "filesystem__read_text_file",
@@ -2603,8 +2623,9 @@ test(
         "context7__query-docs",
         "filesystem__read_text_file",
         "googleDeveloperKnowledge__query-docs",
-        "lsp__find_symbol"
-      ]);
+        "lsp__find_symbol",
+        ...workspaceToolNames
+      ].sort());
       const remoteTool = listed.tools.find(
         (t) => t.name === "context7__query-docs"
       );
@@ -2871,8 +2892,9 @@ test(
       const listed = await primary.listTools({}, { timeout: 45_000 });
       assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
         "filesystem__list_allowed_directories",
-        "filesystem__read_text_file"
-      ]);
+        "filesystem__read_text_file",
+        ...workspaceToolNames
+      ].sort());
       const read = await callPrimary({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
@@ -3889,9 +3911,10 @@ test(
         verifyPublishedInventory(missingConfig, tokenA),
         /missing: xacpx__fixture_missing_tool/u
       );
-      const expectedTools = Object.entries(grants)
-        .flatMap(([server, names]) => names.map((name) => server + "__" + name))
-        .sort();
+      const expectedTools = [
+        ...Object.entries(grants).flatMap(([server, names]) => names.map((name) => server + "__" + name)),
+        ...workspaceToolNames
+      ].sort();
       assert.deepEqual((await clientA.listTools()).tools.map((tool) => tool.name).sort(), expectedTools);
       assert.deepEqual((await clientB.listTools()).tools.map((tool) => tool.name).sort(), expectedTools);
 

@@ -14,9 +14,15 @@ import {
   chatgptBackendPoolConfigSchema,
   type PooledBackendSpec
 } from "../mcp/chatgpt-backend-pool.ts";
+import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import {
   MCP_FILESYSTEM_READ_ONLY_ENV,
+  MCP_SERVER_CODEGRAPHCONTEXT,
+  MCP_SERVER_COCOINDEX,
+  MCP_SERVER_COMMANDS,
+  MCP_SERVER_FILESYSTEM,
+  MCP_SERVER_LSP,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -183,6 +189,33 @@ export function qualifiedToolNames(
         )
     )
   ].sort();
+}
+
+// Workspace selection is a gateway lifecycle capability of a role with
+// effective workspace-dependent grants, not a second execution permission.
+const WORKSPACE_DEPENDENT_SERVERS: ReadonlySet<string> = new Set([
+  MCP_SERVER_FILESYSTEM, MCP_SERVER_COMMANDS, MCP_SERVER_LSP,
+  MCP_SERVER_COCOINDEX, MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_XACPX
+]);
+
+function workspaceControlEntry(role: string, entries: readonly ValidatedExternalServer[]): ValidatedExternalServer | null {
+  if (!entries.some((entry) => entry.poolSpec.kind === "stdio" &&
+      WORKSPACE_DEPENDENT_SERVERS.has(entry.name))) return null;
+  if (entries.some((entry) => entry.name === WORKSPACE_CONTROL_SERVER ||
+      entry.toolPrefix === WORKSPACE_CONTROL_SERVER + "__")) {
+    throw new Error("Reserved gateway workspace lifecycle namespace");
+  }
+  return {
+    name: WORKSPACE_CONTROL_SERVER,
+    toolPrefix: WORKSPACE_CONTROL_SERVER + "__",
+    tools: [...WORKSPACE_CONTROL_TOOLS],
+    poolSpec: {
+      kind: "workspace-control",
+      server: WORKSPACE_CONTROL_SERVER,
+      role,
+      tools: [...WORKSPACE_CONTROL_TOOLS]
+    }
+  };
 }
 
 interface ValidatedExternalServer {
@@ -393,6 +426,8 @@ export function renderChatgptBackendPoolConfig(
       confinedBackend,
       surface.role
     );
+    const control = workspaceControlEntry(surface.role, resolved);
+    if (control) resolved.push(control);
     for (const entry of resolved) {
       // Every workspace-dependent external backend is provisioned dynamically
       // from an operator-authorized conversation grant, never from the static
@@ -461,6 +496,8 @@ export function renderChatgptSupergatewayConfig(
         confinedBackend,
         surface.role
       );
+      const control = workspaceControlEntry(surface.role, resolvedServers);
+      if (control) resolvedServers.push(control);
       // Every member is served by the loopback backend pool: one backend
       // per role and server, shared by every Supergateway session.
       const entries: Array<[string, GatewayServer]> = resolvedServers.map(
