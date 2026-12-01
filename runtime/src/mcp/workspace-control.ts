@@ -39,18 +39,20 @@ export function createWorkspaceControlServer(options: {
   readonly control: WorkspaceControl;
   readonly tools: readonly string[];
   readonly conversationKey: (metadata: unknown) => string | null;
-  readonly canChange: (conversationKey: string, session: string) => boolean;
+  readonly changeWorkspace: (
+    key: string, role: string, nomination: string, metadata: unknown
+  ) => Promise<{ workspace: string; session: string }>;
 }): McpServer {
   const server = new McpServer({ name: WORKSPACE_CONTROL_SERVER, version: "1.0.0" });
   const allowed = new Set(options.tools);
   const result = (value: unknown): CallToolResult => ({
     content: [{ type: "text", text: JSON.stringify(value) }]
   });
-  const execute = (meta: unknown, operation: (key: string) => unknown): CallToolResult => {
+  const execute = async (meta: unknown, operation: (key: string) => unknown | Promise<unknown>): Promise<CallToolResult> => {
     try {
       const key = options.conversationKey(meta);
       if (!key) throw new Error("A platform conversation identity is required.");
-      return result(operation(key));
+      return result(await operation(key));
     } catch (error) {
       return {
         isError: true,
@@ -83,11 +85,10 @@ export function createWorkspaceControlServer(options: {
         : "Select an eligible project by exact name or absolute directory. Idempotent for the same workspace; never implicitly switches projects.",
       inputSchema: z.object({ workspace: z.string().min(1).max(4096) }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-    }, ({ workspace }, extra) => execute(extra._meta, (key) => {
-      const binding = options.control.select(
-        key, options.role, workspace, change,
-        (session) => options.canChange(key, session)
-      );
+    }, ({ workspace }, extra) => execute(extra._meta, async (key) => {
+      const binding = change
+        ? await options.changeWorkspace(key, options.role, workspace, extra._meta)
+        : options.control.select(key, options.role, workspace, false);
       return { status: "assigned", workspace: binding.workspace };
     }));
   }
