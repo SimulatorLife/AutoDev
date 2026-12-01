@@ -1,10 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
+  type AgentLimitReason,
   ANTIGRAVITY_PROVIDERS,
   type ControlApiDiscoveredProviderModel,
   isRecord,
+  type LiveProviderAgent,
+  type ManagedTurnDenial,
+  type ManagedTurnReservation,
+  ManagedTurnReservations,
+  providerAgentLimitReason,
   PROVIDER_ROLES,
   type ProviderAgentLimits,
   type ProviderRole,
@@ -178,15 +185,21 @@ export type RouteDisabledReason =
 /**
 Which of a provider's operator-set agent limits refuses a new agent.
 */
-export type AgentLimitReason =
-  "agent_limit_per_session" | "agent_limit_across_sessions";
+export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev-core";
 
-/**
-One live agent as the agent limits see it: who it is and which session.
-*/
-export interface LiveProviderAgent {
-  readonly subject: string;
-  readonly sessionId?: string | null | undefined;
+export interface ManagedTurnAdmission {
+  acquire(reservation: ManagedTurnReservation): Promise<ManagedTurnDenial | null>;
+  release(id: string): Promise<void>;
+}
+
+export class ManagedTurnAdmissionDenied extends Error {
+  readonly reason: ManagedTurnDenial;
+
+  constructor(reason: ManagedTurnDenial) {
+    super(reason);
+    this.name = "ManagedTurnAdmissionDenied";
+    this.reason = reason;
+  }
 }
 
 export interface ConfiguredModel {
@@ -661,6 +674,39 @@ export class RoutingPolicy {
   private readonly disabledAgentRoles = new Set<string>();
   private readonly agentEnablementRevisions = new Map<string, number>();
   private readonly providerLimits = new Map<string, ProviderAgentLimits>();
+  private readonly localManagedTurns = new ManagedTurnReservations();
+  private managedTurnAdmission: ManagedTurnAdmission | null = null;
+
+  setManagedTurnAdmission(admission: ManagedTurnAdmission): void {
+    this.managedTurnAdmission = admission;
+  }
+
+  /** Reserve before starting an executor or submitting a turn. */
+  async reserveManagedTurn(
+    candidate: Pick<Candidate, "provider" | "model">,
+    subject: string,
+    sessionId: string
+  ): Promise<() => Promise<void>> {
+    const blocker = this.allocationBlocker(candidate);
+    if (blocker) throw new AllocationAttemptRejected(candidate, new Error(blocker));
+    const reservation: ManagedTurnReservation = {
+      id: randomUUID(),
+      owner: "local",
+      provider: candidate.provider,
+      model: candidate.model,
+      subject,
+      sessionId
+    };
+    const admission = this.managedTurnAdmission;
+    const reason = admission
+      ? await admission.acquire(reservation)
+      : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider));
+    if (reason) throw new ManagedTurnAdmissionDenied(reason);
+    return async () => {
+      if (admission) await admission.release(reservation.id);
+      else this.localManagedTurns.release(reservation.id, reservation.owner);
+    };
+  }
   /**
   Per-provider, per-agent-role model preference. Agent roles that share a
   tier share its model; an entry here lets one of them (an explorer, say)
@@ -918,15 +964,7 @@ export class RoutingPolicy {
     agent: LiveProviderAgent,
     live: readonly LiveProviderAgent[]
   ): AgentLimitReason | null {
-    const limits = this.limitsFor(provider);
-    if (!limits || live.some(({ subject }) => subject === agent.subject)) return null;
-    if (limits.acrossSessions !== null && live.length >= limits.acrossSessions)
-      return "agent_limit_across_sessions";
-    if (limits.perSession === null || !agent.sessionId) return null;
-    const inSession = live.filter(
-      ({ sessionId }) => sessionId === agent.sessionId
-    ).length;
-    return inSession >= limits.perSession ? "agent_limit_per_session" : null;
+    return providerAgentLimitReason(this.limitsFor(provider), agent, live);
   }
 
   setProviderLimits(provider: unknown, limits: ProviderAgentLimits): void {
@@ -1869,6 +1907,8 @@ export class RoutingPolicy {
         ? this.config.orchestrator.tier
         : this.tierForRole(role);
 
+    if (this.isAgentEnabled(role) === false)
+      throw new AllocationUnavailableError(`Agent role '${role}' is disabled.`);
     if (pinned) return this.selectPinnedCandidate(pinned, role, tier, scope);
 
     const rawCandidates =

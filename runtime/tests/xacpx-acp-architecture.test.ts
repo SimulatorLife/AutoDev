@@ -21,7 +21,8 @@ import {
   AGENT_METHODS,
   AgentApp,
   CLIENT_METHODS,
-  PROTOCOL_VERSION
+  PROTOCOL_VERSION,
+  RequestError
 } from "@agentclientprotocol/sdk";
 
 import {
@@ -923,6 +924,7 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
     COOLDOWNS.clearAfterSuccess(provider, model);
   }
 
+  const { promise: runnerStarted, resolve: markRunnerStarted } = Promise.withResolvers<void>();
   const cancellingManager = new XacpxSessionManager({
     policy,
     opencliRunner: (_task, signal) =>
@@ -932,11 +934,13 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
           () => reject(new Error("OpenCLI turn cancelled")),
           { once: true }
         );
+        markRunnerStarted();
       })
   });
   try {
     const turn = cancellingManager.executeTurn(request);
     const rejection = assert.rejects(turn, /cancelled/u);
+    await runnerStarted;
     assert.equal(
       await cancellingManager.cancelSession(request.sessionId),
       true
@@ -1747,6 +1751,95 @@ test("root and delegated selection share Router quota eligibility and never laun
   }
 });
 
+test("advertised ACP auth status enables safe same-task fallback without replay", async (t) => {
+  for (const scenario of ["unauthenticated", "typed-startup", "typed-prompt", "unknown", "cleanup-failure"] as const) {
+    await t.test(scenario, async () => {
+      const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+      for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+          priority: provider === "claude" ? 1 : provider === "codex" ? 2 : "disabled",
+          model: null
+        });
+      }
+      const calls: string[] = [];
+      const events: XacpxTurnEvent[] = [];
+      COOLDOWNS.clear("claude");
+      COOLDOWNS.clear("codex");
+      const manager = new XacpxSessionManager({
+        policy,
+        eventSink: { emit: (event) => events.push(event) },
+        acpTransportFactory: (launch) => {
+          calls.push("launch:" + launch.provider);
+          const primary = launch.provider === "claude";
+          return {
+            target: new AgentApp({ name: "auth-preflight-fixture" })
+              .onRequest(AGENT_METHODS.initialize, async () => ({
+                protocolVersion: PROTOCOL_VERSION,
+                agentCapabilities: { loadSession: false,
+                  ...(primary && { auth: { status: {}, logout: {} } }) }
+              }))
+              .onRequest("auth/status", { parse: (value: unknown) => value }, async () => {
+                calls.push("status:" + launch.provider);
+                return { state: scenario === "unauthenticated" || scenario === "cleanup-failure"
+                  ? "unauthenticated" : "unknown" };
+              })
+              .onRequest(AGENT_METHODS.session_new, async () => {
+                calls.push("new:" + launch.provider);
+                if (primary && scenario === "typed-startup")
+                  throw RequestError.authRequired({ startupFailureReason: "gateway_signin_required" }, "Sign in again.");
+                return { sessionId: "auth-fixture-" + launch.provider };
+              })
+              .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                calls.push("prompt:" + launch.provider);
+                if (primary && scenario === "typed-prompt")
+                  throw RequestError.authRequired(undefined, "Sign in again.");
+                await client.notify("session/update", {
+                  sessionId: params.sessionId,
+                  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                });
+                return { stopReason: "end_turn" };
+              })
+              .onRequest(AGENT_METHODS.session_close, async () => ({})),
+            close: async () => {
+              calls.push("close:" + launch.provider);
+              if (primary && scenario === "cleanup-failure") throw new Error("Unverified cleanup");
+            }
+          };
+        }
+      });
+      const request = { sessionId: "auth-preflight-" + scenario, role: "worker", cwd: REPO_ROOT,
+        systemPrompt: "Worker", promptOrTask: "PONG" };
+      try {
+        if (scenario === "typed-prompt" || scenario === "cleanup-failure") {
+          await assert.rejects(manager.executeTurn(request), /Authentication required|Sign in again|cleanup/iu);
+          assert.ok(!calls.includes("launch:codex"), "never fall back after prompt submission or uncertain cleanup");
+          assert.equal(calls.includes("prompt:claude"), scenario === "typed-prompt");
+        } else {
+          const result = await manager.executeTurn(request);
+          const expected = scenario === "unknown" ? "claude" : "codex";
+          assert.equal(result.outputText, "PONG");
+          assert.equal(result.session.provider, expected);
+          assert.deepEqual(calls.filter((call) => call.startsWith("prompt:")), ["prompt:" + expected]);
+          assert.equal(manager.getPinnedSession(request.sessionId)?.provider, expected);
+          if (expected === "codex") {
+            assert.ok(calls.indexOf("close:claude") < calls.indexOf("launch:codex"));
+            assert.equal(COOLDOWNS.get("claude")?.failureClass, "sign_in_required");
+            assert.equal(COOLDOWNS.get("claude")?.kind, "config");
+            assert.equal(events.filter((event) => event.type === "turn_completed").length, 1);
+          }
+        }
+        assert.equal(calls.filter((call) => call === "status:claude").length, 1);
+        if (scenario === "unauthenticated" || scenario === "cleanup-failure")
+          assert.ok(!calls.includes("new:claude"), "reject known sign-out before creating a session");
+      } finally {
+        await manager.closeAllSessions();
+        COOLDOWNS.clear("claude");
+        COOLDOWNS.clear("codex");
+      }
+    });
+  }
+});
+
 test("a definitively rejected ACP startup falls back once without replaying a submitted task", async () => {
   const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
   for (const provider of policy.providerIds()) {
@@ -1808,5 +1901,62 @@ test("a definitively rejected ACP startup falls back once without replaying a su
     await manager.closeAllSessions();
     COOLDOWNS.clear("codex");
     COOLDOWNS.clear("claude");
+  }
+});
+
+test("managed session reservation survives cancellation until the executor settles", async () => {
+  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const provider = "opencli-chatgpt";
+  const model = "opencli-chatgpt-balanced";
+  for (const name of policy.providerIds()) {
+    policy.setProviderAssignment(name, "subagent", {
+      priority: name === provider ? 1 : "disabled",
+      model: name === provider ? model : null
+    });
+  }
+  policy.setProviderLimits(provider, { perSession: null, acrossSessions: 1 });
+  const started = Promise.withResolvers<void>();
+  const cancelled = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  let calls = 0;
+  const manager = new XacpxSessionManager({
+    policy,
+    opencliRunner: async (_task, signal) => {
+      calls += 1;
+      if (calls > 1) return { outputText: "PONG", exitCode: 0, conversationId: "replacement-chat" };
+      signal?.addEventListener("abort", () => cancelled.resolve(), { once: true });
+      started.resolve();
+      await settle.promise;
+      throw new Error("OpenCLI turn cancelled");
+    }
+  });
+  const request = {
+    sessionId: "reserved-turn", role: GITHUB_WORKER_ROLE, cwd: REPO_ROOT,
+    systemPrompt: "", promptOrTask: "PONG", repository: "SimulatorLife/AutoDev"
+  };
+  const replacement = { ...request, sessionId: "replacement-turn" };
+  COOLDOWNS.clear(provider);
+  try {
+    const turn = manager.executeTurn(request);
+    const rejected = assert.rejects(turn, /cancelled/u);
+    await started.promise;
+    await assert.rejects(manager.executeTurn(request), /session_turn_in_progress/u);
+    await assert.rejects(manager.executeTurn(replacement), /agent_limit_across_sessions/u);
+    assert.equal(manager.getPinnedSession(replacement.sessionId), null);
+    const closed = manager.closeSession(request.sessionId);
+    await cancelled.promise;
+    await assert.rejects(manager.executeTurn(replacement), /agent_limit_across_sessions/u);
+    assert.equal(calls, 1, "cancellation alone does not release the provider slot");
+    settle.resolve();
+    await rejected;
+    await closed;
+    assert.equal(manager.getPinnedSession(request.sessionId), null);
+    const result = await manager.executeTurn(replacement);
+    assert.equal(result.outputText, "PONG");
+    assert.equal(calls, 2);
+  } finally {
+    settle.resolve();
+    await manager.closeAllSessions();
+    COOLDOWNS.clear(provider);
   }
 });

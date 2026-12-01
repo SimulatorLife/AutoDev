@@ -5,7 +5,7 @@ import {
   type Socket
 } from "node:net";
 
-import { isRecord } from "@simulatorlife/autodev-core";
+import { isRecord, ManagedTurnReservations } from "@simulatorlife/autodev-core";
 import {
   type ConcurrencyDenialRecord,
   SUBAGENT_SLOT_KIND
@@ -20,7 +20,7 @@ import {
 } from "@simulatorlife/autodev-runtime/router/persistence";
 
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
-import { mergeQuotaPollPersistence } from "./quota-poll.ts";
+import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 
 export interface CooldownSyncSnapshot {
   cooldowns: Record<string, CooldownEntry>;
@@ -173,6 +173,7 @@ export class SharedRouterStateServer {
     Map<string, number>
   >();
   private subagentSlotSeq = 0;
+  private readonly managedTurns = new ManagedTurnReservations();
 
   constructor(options: { socketPath: string; stateFile?: () => string }) {
     this.socketPath = options.socketPath;
@@ -325,6 +326,7 @@ export class SharedRouterStateServer {
   retired or exited worker generation so limits never leak after crashes.
   */
   purgeGeneration(generationId: string): void {
+    this.managedTurns.purgeOwner(generationId);
     let changed = false;
     for (const [sessionKey, slots] of this.subagentSlotsBySession) {
       const remaining = slots.filter(
@@ -428,6 +430,47 @@ export class SharedRouterStateServer {
         this.persistence.schedulePersist();
         this.broadcast(socket);
         return { ok: true, snapshot: this.snapshot() };
+      }
+
+      case "reserve_managed_turn": {
+        const owner = this.clients.get(socket)?.generationId;
+        const { id, provider, model, subject, sessionId } = payload;
+        if (!owner || ![id, provider, model, subject, sessionId].every(
+          (value) => typeof value === "string" && value.length > 0 && value.length <= 512
+        )) throw new Error("Invalid managed turn reservation.");
+        const candidate = { provider: provider as string, model: model as string };
+        const now = Date.now();
+        const quota = new QuotaPoll();
+        quota.restore(this.persistedSections.quotaPoll);
+        const cooldown = this.cooldowns.cooldowns[candidate.provider];
+        const modelCooldown = this.cooldowns.modelCooldowns[`${candidate.provider}\0${candidate.model}`];
+        if (quota.exclusion(candidate, now) ||
+            (cooldown && cooldown.until > now) ||
+            (modelCooldown && modelCooldown.until > now)) {
+          return { reason: "candidate_unavailable" };
+        }
+        const configured = this.persistedSections.providerLimits;
+        const limits = isRecord(configured) ? configured[candidate.provider] : undefined;
+        const limit = (value: unknown): number | null =>
+          typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+        const reason = this.managedTurns.acquire({
+          id: id as string,
+          owner,
+          ...candidate,
+          subject: subject as string,
+          sessionId: sessionId as string
+        }, isRecord(limits) ? {
+          perSession: limit(limits.perSession),
+          acrossSessions: limit(limits.acrossSessions)
+        } : undefined);
+        return { reason };
+      }
+
+      case "release_managed_turn": {
+        const owner = this.clients.get(socket)?.generationId;
+        if (!owner || typeof payload.id !== "string")
+          throw new Error("Invalid managed turn release.");
+        return { ok: this.managedTurns.release(payload.id, owner) };
       }
 
       case "try_acquire_subagent_slot": {

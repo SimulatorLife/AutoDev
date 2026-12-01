@@ -26,6 +26,7 @@ import {
   type ClientConnection,
   ndJsonStream,
   PROTOCOL_VERSION,
+  RequestError,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -59,6 +60,7 @@ import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/e
 import {
   AllocationAttemptRejected,
   type Candidate,
+  ManagedTurnAdmissionDenied,
   ROUTING_POLICY,
   type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
@@ -67,6 +69,7 @@ import {
   recordAgentLaunchStage
 } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
+import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
   hasRoleContract,
   providerContract,
@@ -302,6 +305,13 @@ function codexErrorEnvelope(text: string): { status: number; code: string; body:
 
 function acpAuthenticationFailure(text: string): boolean {
   return /^Authentication required\.?$/iu.test(text.trim());
+}
+
+function classifyAcpError(provider: string, error: unknown): AcpTurnFailure | null {
+  if (error instanceof AcpTurnFailure) return error;
+  if (error instanceof RequestError && error.code === RequestError.authRequired().code)
+    return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+  return classifyAcpDiagnostic(provider, error instanceof Error ? error.message : String(error));
 }
 
 function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
@@ -719,6 +729,32 @@ async function confirmCodexSessionAllocation(
     throw new AcpTurnFailure("Codex ACP changed the allocated model during configuration.", null, "", "invalid_model");
 }
 
+/** Read-only ACP auth capability. An explicit unauthenticated verdict is
+ * a pre-task rejection; unknown, unsupported and failed probes are not.
+ * Keep probing bounded independently of the provider's implementation.
+ */
+async function verifyAcpAuthentication(
+  connection: ClientConnection,
+  capabilities: unknown
+): Promise<void> {
+  if (!isRecord(capabilities) || !isRecord(capabilities.auth) ||
+      !isRecord(capabilities.auth.status)) return;
+  let status: unknown;
+  try {
+    status = await connection.agent.request("auth/status", {}, {
+      cancellationSignal: AbortSignal.timeout(7_000),
+      stopWaitingOnCancel: true
+    });
+  } catch (error) {
+    if (error instanceof RequestError && error.code === RequestError.authRequired().code)
+      throw error;
+    // A failed status probe is not evidence that the user is logged out.
+    return;
+  }
+  if (isRecord(status) && status.state === "unauthenticated")
+    throw RequestError.authRequired();
+}
+
 async function connectLiveAcpSession(
   request: PlanSessionRequest,
   launch: AcpProviderLaunchSpec,
@@ -736,10 +772,11 @@ async function connectLiveAcpSession(
     connection = "builder" in transport.target
       ? connectAgentAppTarget(client, transport.target)
       : connectStreamTarget(client, transport.target);
-    await connection.agent.request(AGENT_METHODS.initialize, {
+    const initialized = await connection.agent.request(AGENT_METHODS.initialize, {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {}
     });
+    await verifyAcpAuthentication(connection, initialized.agentCapabilities);
     const activeSession = await connection.agent
       .buildSession({
         cwd: launch.cwd,
@@ -770,7 +807,7 @@ async function connectLiveAcpSession(
     // The task has not been submitted. Only definitive provider/config
     // rejection is retryable, and only after the transport close succeeded.
     const detail = error instanceof Error ? error.message : String(error);
-    const diagnostic = error instanceof AcpTurnFailure ? error : classifyAcpDiagnostic(launch.provider, detail);
+    const diagnostic = classifyAcpError(launch.provider, error);
     if (diagnostic && (diagnostic.failureClass || diagnostic.limit)) {
       throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
     }
@@ -823,6 +860,10 @@ export class XacpxSessionManager {
   private readonly opencliRunner: OpencliRunner;
   private readonly pinLedger: AcpPinLedgerPublisher | null;
   private readonly closingSessions = new Map<string, Promise<boolean>>();
+  private readonly activeTurns = new Map<string, {
+    controller: AbortController;
+    settled: Promise<void>;
+  }>();
   private readonly uncertainCoordinatorCleanup = new Set<string>();
   private readonly recoveryTicketFactories = new Map<string, () => number>();
 
@@ -885,6 +926,7 @@ export class XacpxSessionManager {
     if (
       !pinned ||
       this.closingSessions.has(sessionId) ||
+      this.activeTurns.has(sessionId) ||
       this.startsExecutor(sessionId) ||
       opencli?.active ||
       opencli?.uncertain ||
@@ -1181,13 +1223,28 @@ export class XacpxSessionManager {
     environment: NodeJS.ProcessEnv = process.env,
     signal?: AbortSignal
   ): Promise<SessionTurnResult> {
-    if (this.pins.has(request.sessionId))
-      return this.executeTurnOnce(request, environment, signal, new Set(), false);
-    return this.policy.executeWithAllocationFallback(
-      request.role,
-      (excluded) => this.executeTurnOnce(request, environment, signal, excluded, true),
-      signal
-    );
+    if (this.closingSessions.has(request.sessionId))
+      throw new Error("XACPX session is closing.");
+    if (this.activeTurns.has(request.sessionId))
+      throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
+    const controller = new AbortController();
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+    this.activeTurns.set(request.sessionId, { controller, settled });
+    const turnSignal = signal
+      ? AbortSignal.any([signal, controller.signal])
+      : controller.signal;
+    try {
+      if (this.pins.has(request.sessionId))
+        return await this.executeTurnOnce(request, environment, turnSignal, new Set(), false);
+      return await this.policy.executeWithAllocationFallback(
+        request.role,
+        (excluded) => this.executeTurnOnce(request, environment, turnSignal, excluded, true),
+        turnSignal
+      );
+    } finally {
+      this.activeTurns.delete(request.sessionId);
+      settle();
+    }
   }
 
   private async executeTurnOnce(
@@ -1227,9 +1284,48 @@ export class XacpxSessionManager {
     try {
       plan = this.planDispatch(request, environment, excluded);
     } catch (error) {
+      if (provisional) this.clearPinnedSession(request.sessionId);
       recordLaunch("rejected");
       throw error;
     }
+    let release: () => Promise<void>;
+    try {
+      release = await this.policy.reserveManagedTurn(
+        plan.session,
+        plan.session.sessionId,
+        plan.session.parentSessionId ?? plan.session.sessionId
+      );
+    } catch (error) {
+      if (provisional) this.clearPinnedSession(request.sessionId);
+      recordLaunch("rejected", plan.session);
+      if (provisional && error instanceof ManagedTurnAdmissionDenied &&
+          error.reason !== "session_turn_in_progress")
+        throw new AllocationAttemptRejected(plan.session, error);
+      if (!provisional && error instanceof AllocationAttemptRejected)
+        throw error.cause;
+      throw error;
+    }
+    try {
+      if (signal?.aborted || this.pins.get(request.sessionId) !== plan.session ||
+          this.closingSessions.has(request.sessionId)) {
+        if (provisional) this.clearPinnedSession(request.sessionId);
+        throw new Error("Session turn cancelled or closed before dispatch.");
+      }
+      return await this.executeAdmittedTurn(request, plan, signal, provisional, recordLaunch);
+    } finally {
+      // A lost release response must not turn completed work into a retry.
+      // The ingress retains the reservation until its owner is retired.
+      await release().catch(() => writeErrorLine("Managed turn admission release failed."));
+    }
+  }
+
+  private async executeAdmittedTurn(
+    request: PlanSessionRequest,
+    plan: SessionDispatchPlan,
+    signal: AbortSignal | undefined,
+    provisional: boolean,
+    recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void
+  ): Promise<SessionTurnResult> {
     recordLaunch("admitted", plan.session);
     const clientSurface = this.resolveClientSurface(
       plan.session.sessionId,
@@ -1354,7 +1450,7 @@ export class XacpxSessionManager {
 
       signal?.throwIfAborted();
       const onAbort = (): void => {
-        void this.cancelSession(request.sessionId).catch(() => undefined);
+        void this.cancelTransport(request.sessionId).catch(() => undefined);
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
@@ -1402,7 +1498,7 @@ export class XacpxSessionManager {
       }
       const detail = error instanceof Error ? error.message : String(error);
       const cancelled = signal?.aborted === true || isOpencliCancelled;
-      const diagnostic = error instanceof AcpTurnFailure ? error : classifyAcpDiagnostic(plan.session.provider, detail);
+      const diagnostic = classifyAcpError(plan.session.provider, error);
       const limit = diagnostic ? diagnostic.limit : classifyCliLimit(detail);
       const failureClass = diagnostic ? diagnostic.failureClass : "upstream_error";
       if (!cancelled && (failureClass || limit) &&
@@ -1441,7 +1537,8 @@ export class XacpxSessionManager {
       // only at delegate.request: peer and direct ACP turns share this path.
       if (!cancelled && plan.kind === "acp" && (failureClass || limit)) {
         try {
-          await this.closeSession(plan.session.sessionId);
+          // Internal failure cleanup must not wait for its own turn to settle.
+          await this.closeSessionOnce(plan.session.sessionId);
         } catch (cleanupError) {
           throw new AcpSessionCleanupFailure(cleanupError);
         }
@@ -1488,6 +1585,15 @@ export class XacpxSessionManager {
   Request cancellation of the active ACP or OpenCLI turn for `sessionId`.
   */
   async cancelSession(sessionId: string): Promise<boolean> {
+    const active = this.activeTurns.get(sessionId);
+    if (active) {
+      active.controller.abort();
+      return true;
+    }
+    return this.cancelTransport(sessionId);
+  }
+
+  private async cancelTransport(sessionId: string): Promise<boolean> {
     const opencli = this.opencliSessions.get(sessionId);
     if (opencli?.active) {
       opencli.active.controller.abort();
@@ -1507,7 +1613,12 @@ export class XacpxSessionManager {
   closeSession(sessionId: string): Promise<boolean> {
     const existing = this.closingSessions.get(sessionId);
     if (existing) return existing;
-    const operation = this.closeSessionOnce(sessionId).finally(() => {
+    const active = this.activeTurns.get(sessionId);
+    active?.controller.abort();
+    const operation = (async () => {
+      if (active) await active.settled;
+      return this.closeSessionOnce(sessionId);
+    })().finally(() => {
       this.closingSessions.delete(sessionId);
     });
     this.closingSessions.set(sessionId, operation);
@@ -1545,7 +1656,11 @@ export class XacpxSessionManager {
 
   async closeAllSessions(): Promise<void> {
     const ids = [
-      ...new Set([...this.liveSessions.keys(), ...this.pins.keys()])
+      ...new Set([
+        ...this.activeTurns.keys(),
+        ...this.liveSessions.keys(),
+        ...this.pins.keys()
+      ])
     ];
     await Promise.all(ids.map((id) => this.closeSession(id)));
   }

@@ -14,6 +14,7 @@ export * from "./permissions/types.ts";
 export * from "./playtesting/index.ts";
 export * from "./prompts/types.ts";
 export * from "./reconciliation/index.ts";
+export * from "./routing/admission.ts";
 export * from "./routing/antigravity.ts";
 export * from "./routing/quota-availability.ts";
 export * from "./routing/types.ts";

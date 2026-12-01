@@ -246,7 +246,7 @@ function scopeCoversCandidate(
   if (provider === "claude") {
     return ["opus", "sonnet", "haiku", "fable"].some((family) =>
       scope === `model:${family}` &&
-      new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u").test(normalized)
+      (normalized === family || new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u").test(normalized))
     );
   }
   if (provider === "minimax")

@@ -320,7 +320,9 @@ test("model scope, ambiguous accounts and untrusted windows cannot exclude unrel
   const entry = exhaustedProvider("claude", "model:opus", "model:opus");
   const poll = pollAfterRead([entry]);
   assert.ok(poll.exclusion(opus, NOW));
+  assert.ok(poll.exclusion({ provider: "claude", model: "opus" }, NOW));
   assert.equal(poll.exclusion(sonnet, NOW), null);
+  assert.equal(poll.exclusion({ provider: "claude", model: "sonnet" }, NOW), null);
   const ambiguous = pollAfterRead([
     { ...entry, accountKey: "profile:a", accountKeys: ["profile:a"] },
     { ...entry, accountKey: "profile:b", accountKeys: ["profile:b"] }
@@ -346,4 +348,31 @@ test("an older generation cannot overwrite newer per-provider quota evidence", (
   assert.ok(merged.exclusion({ provider: "claude", model: "claude-opus-4-7" }, laterAt));
   assert.equal(merged.persistenceSnapshot().readAt.claude, newAt);
   assert.equal(merged.persistenceSnapshot().readAt.codex, laterAt);
+});
+
+test("installed quota-axi interprets Argon independently and Router consumes its verdict", async () => {
+  // Exercise the installed, patched interpreter rather than a hand-written
+  // effectiveAvailability fixture: the regression was in the vendor adapter.
+  const interpreterUrl = new URL("./interpretation.js", import.meta.resolve("quota-axi"));
+  const { withQuotaSemantics } = await import(interpreterUrl.href) as {
+    withQuotaSemantics: (entry: QuotaProvider, generatedAt: string) => QuotaProvider;
+  };
+  const resetsAt = new Date(NOW + 86_400_000).toISOString();
+  const interpreted = withQuotaSemantics(provider("agy", {
+    accountKeys: ["default"],
+    windows: [
+      { id: "gemini_weekly", label: "Gemini", kind: "weekly", percentUsed: 25, percentRemaining: 75, resetsAt },
+      { id: "claude_gpt_weekly", label: "Claude/GPT", kind: "weekly", percentUsed: 25, percentRemaining: 75, resetsAt },
+      { id: "gemini_argon_weekly", label: "Argon", kind: "weekly", percentUsed: 100, percentRemaining: 0, resetsAt }
+    ]
+  }), new Date(NOW).toISOString());
+  const argonScope = interpreted.quotaSemantics?.effectiveAvailability.find(
+    ({ scope }) => scope === "gemini_argon"
+  );
+  assert.equal(argonScope?.runway?.status, "exhausted_now");
+  assert.equal(argonScope?.runway?.limitingWindowId, "gemini_argon_weekly");
+  const poll = pollAfterRead([interpreted]);
+  assert.equal(poll.exclusion({ provider: "antigravity-argon", model: "gemini-4-argon-high" }, NOW)?.resetsAt, resetsAt);
+  assert.equal(poll.exclusion({ provider: "antigravity-gemini", model: "gemini-3.8-flash-high" }, NOW), null);
+  assert.equal(poll.exclusion({ provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" }, NOW), null);
 });

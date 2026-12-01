@@ -1753,6 +1753,22 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
   });
   await client.connectAndSync();
 
+  ROUTING_POLICY.setManagedTurnAdmission({
+    acquire: async (reservation) => {
+      const response = await client.call("reserve_managed_turn", { ...reservation });
+      if (!isRecord(response) || ![
+        null, "agent_limit_per_session", "agent_limit_across_sessions",
+        "session_turn_in_progress", "candidate_unavailable"
+      ].includes(response.reason as string | null)) {
+        throw new Error("Invalid shared managed turn admission response.");
+      }
+      return response.reason as import("@simulatorlife/autodev-core").ManagedTurnDenial | null;
+    },
+    release: async (id) => {
+      await client.call("release_managed_turn", { id });
+    }
+  });
+
   ROUTING_POLICY.setMutationListener((state) => {
     client.notify("patch_routing_policy", {
       routingPolicy: state

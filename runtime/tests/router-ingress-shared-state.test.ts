@@ -17,7 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
-import { SharedRouterStateClient } from "../src/router/shared-state-ipc.ts";
+import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
@@ -845,5 +845,62 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
     await handle.close();
     await rm(root, { recursive: true, force: true });
     await rm(socketDir, { recursive: true, force: true });
+  }
+});
+
+test("managed turn admission is atomic across generations and owner-scoped", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "autodev-admission-"));
+  const socketPath = path.join(directory, "state.sock");
+  const server = new SharedRouterStateServer({
+    socketPath,
+    stateFile: () => path.join(directory, "state.json")
+  });
+  const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+  const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+  const reserve = (client: SharedRouterStateClient, id: string, subject: string, sessionId = "parent", provider = "claude") =>
+    client.call("reserve_managed_turn", { id, subject, sessionId, provider, model: "sonnet" });
+  try {
+    await server.listen();
+    await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+    await a.call("patch_routing_policy", {
+      routingPolicy: { providerLimits: { claude: { perSession: 1, acrossSessions: 2 } } }
+    });
+    const attempts = await Promise.all([
+      reserve(a, "one", "child-one"),
+      reserve(b, "two", "child-two")
+    ]) as Array<{ reason: string | null }>;
+    assert.equal(attempts.filter(({ reason }) => reason === null).length, 1);
+    assert.equal(attempts.filter(({ reason }) => reason === "agent_limit_per_session").length, 1);
+    const winner = attempts[0]?.reason === null ? a : b;
+    const loser = winner === a ? b : a;
+    const winnerId = winner === a ? "one" : "two";
+    const winnerSubject = winner === a ? "child-one" : "child-two";
+    assert.deepEqual(await loser.call("release_managed_turn", { id: winnerId }), { ok: false });
+    assert.deepEqual(await reserve(loser, "duplicate", winnerSubject, "different-parent", "codex"), {
+      reason: "session_turn_in_progress"
+    });
+    assert.deepEqual(await reserve(loser, "other", "other-child", "another-parent"), { reason: null });
+    assert.deepEqual(await reserve(loser, "full", "third-child", "third-parent"), {
+      reason: "agent_limit_across_sessions"
+    });
+    server.purgeGeneration(winner.generationId);
+    assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), { reason: null });
+    assert.deepEqual(await loser.call("release_managed_turn", { id: "replacement" }), { ok: true });
+    assert.deepEqual(await loser.call("release_managed_turn", { id: "other" }), { ok: true });
+
+    // A newly published provider exhaustion vetoes an otherwise available slot.
+    const now = Date.now();
+    const resetsAt = new Date(now + 60_000).toISOString();
+    await loser.call("update_cooldowns", { cooldowns: {
+      cooldowns: { claude: { kind: "hard", failureClass: "quota_exhausted", resetsAt, since: now, until: now + 60_000 } },
+      modelCooldowns: {}, failureStreaks: {}, probeStreaks: {}
+    } });
+    assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), { reason: "candidate_unavailable" });
+    assert.deepEqual(await reserve(loser, "unrelated", "fresh-child", "parent", "codex"), { reason: null });
+  } finally {
+    a.close();
+    b.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
