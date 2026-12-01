@@ -33,9 +33,9 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import {
+  isReadOnlyXacpxRpc,
   orchestrationCoordinatorSession,
   orchestrationPeerRequestId,
-  isReadOnlyXacpxRpc,
   sameXacpxCoordinatorSession,
   stableXacpxCoordinatorSession
 } from "../shared/xacpx-coordinator-session.ts";
@@ -58,65 +58,28 @@ import {
   type XacpxSessionManager
 } from "./manager.ts";
 import {
+  type XacpxGroupRecord,
+  xacpxRpcRequestSchema,
+  type XacpxRpcResponse,
+  type XacpxTaskEventRecord,
+  type XacpxTaskRecord,
+  type XacpxTaskStatus
+} from "./orchestration-contracts.ts";
+import {
   DISCOVERY_ALLOWED_PEER_RPC_METHODS,
   PEER_RPC_METHODS,
   PeerDelegationController
 } from "./peer-delegation.ts";
 
 export type {
-  XacpxPeerEndpointRef,
+  XacpxPeerEndpointReference,
   XacpxPeerRequestRecord,
   XacpxPeerRequestStatus,
-  XacpxPeerWatchResult
-} from "./peer-delegation.ts";
-
-export type XacpxTaskStatus =
-  | "needs_confirmation"
-  | "queued"
-  | "running"
-  | "blocked"
-  | "waiting_for_human"
-  | "completed"
-  | "failed"
-  | "cancelled";
-
-export interface XacpxTaskEventRecord {
-  readonly seq: number;
-  readonly at: string;
-  readonly type:
-    | "created"
-    | "progress"
-    | "status_changed"
-    | "attention_required"
-    | "cancel_requested";
-  readonly status?: XacpxTaskStatus;
-  readonly summary?: string;
-  readonly message?: string;
-}
-
-export interface XacpxTaskRecord {
-  taskId: string;
-  sourceHandle: string;
-  sourceKind: "coordinator";
-  coordinatorSession: string;
-  workerSession: string;
-  workspace: string;
-  cwd: string;
-  targetAgent: string;
-  role: string;
-  task: string;
-  status: XacpxTaskStatus;
-  summary: string;
-  resultText: string;
-  createdAt: string;
-  updatedAt: string;
-  cancelRequestedAt?: string;
-  cancelCompletedAt?: string;
-  groupId?: string;
-  ephemeralWorkerSession?: boolean;
-  eventSeq: number;
-  events: XacpxTaskEventRecord[];
-}
+  XacpxPeerWatchResult,
+  XacpxTaskEventRecord,
+  XacpxTaskRecord,
+  XacpxTaskStatus
+} from "./orchestration-contracts.ts";
 
 interface DelegatedExecution {
   readonly controller: AbortController;
@@ -135,32 +98,6 @@ interface RegisteredCoordinator {
   readonly workspaceRoot?: string;
   readonly createdAt: string;
   updatedAt: string;
-}
-
-interface OrchestrationGroupRecord {
-  readonly groupId: string;
-  readonly coordinatorSession: string;
-  readonly title: string;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
-
-interface RpcRequest {
-  id: string;
-  method: string;
-  params: Record<string, unknown>;
-}
-
-interface RpcSuccess {
-  id: string;
-  ok: true;
-  result: unknown;
-}
-
-interface RpcError {
-  id: string;
-  ok: false;
-  error: { code: string; message: string };
 }
 
 class OrchestrationRpcError extends Error {
@@ -246,7 +183,7 @@ export async function startXacpxOrchestrationIpcServer(
   const coordinators = new Map<string, RegisteredCoordinator>();
   const tasks = new Map<string, XacpxTaskRecord>();
   const latestTaskByWorker = new Map<string, XacpxTaskRecord>();
-  const groups = new Map<string, OrchestrationGroupRecord>();
+  const groups = new Map<string, XacpxGroupRecord>();
   const executions = new Map<string, DelegatedExecution>();
   const waiters = new Map<string, Set<() => void>>();
   const workerOperations = new Map<string, Set<Promise<void>>>();
@@ -739,7 +676,7 @@ export async function startXacpxOrchestrationIpcServer(
           );
         }
         const now = new Date().toISOString();
-        const group: OrchestrationGroupRecord = {
+        const group: XacpxGroupRecord = {
           groupId: `grp-${randomUUID().slice(0, 8)}`,
           coordinatorSession,
           title,
@@ -1290,25 +1227,18 @@ export async function startXacpxOrchestrationIpcServer(
           let requestId = "unknown";
           try {
             const parsed: unknown = JSON.parse(line);
-            if (
-              !isRecord(parsed) ||
-              typeof parsed.id !== "string" ||
-              typeof parsed.method !== "string"
-            ) {
+            const envelope = xacpxRpcRequestSchema.safeParse(parsed);
+            if (!envelope.success) {
               throw new OrchestrationRpcError(
                 "ORCHESTRATION_INVALID_REQUEST",
                 "Invalid orchestration RPC request envelope"
               );
             }
-            const request: RpcRequest = {
-              id: parsed.id,
-              method: parsed.method,
-              params: isRecord(parsed.params) ? parsed.params : {}
-            };
+            const request = envelope.data;
             requestId = request.id;
             requestCoordinator = resolveRequestCoordinator(request.method, request.params);
             const result = await handleMethod(request.method, request.params);
-            const response: RpcSuccess = { id: request.id, ok: true, result };
+            const response: XacpxRpcResponse = { id: request.id, ok: true, result };
             if (!socket.destroyed && !socket.writableEnded && socket.writable) {
               socket.write(`${JSON.stringify(response)}\n`);
             }
@@ -1317,7 +1247,7 @@ export async function startXacpxOrchestrationIpcServer(
               error instanceof OrchestrationRpcError
                 ? error.code
                 : "ORCHESTRATION_INTERNAL_ERROR";
-            const response: RpcError = {
+            const response: XacpxRpcResponse = {
               id: requestId,
               ok: false,
               error: { code, message: errorMessage(error) }

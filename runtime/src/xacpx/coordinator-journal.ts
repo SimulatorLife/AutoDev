@@ -10,10 +10,10 @@ import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lea
 import { sameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import {
   type XacpxGroupRecord,
-  type XacpxPeerRequestRecord,
-  type XacpxTaskRecord,
   xacpxGroupRecordSchema,
+  type XacpxPeerRequestRecord,
   xacpxPeerRequestRecordSchema,
+  type XacpxTaskRecord,
   xacpxTaskRecordSchema
 } from "./orchestration-contracts.ts";
 

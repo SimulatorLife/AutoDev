@@ -149,8 +149,8 @@ function antigravityExhaustions(
   entry: QuotaAxiProvider
 ): [string, ProviderQuotaExhaustion][] {
   const routes: [string, ProviderQuotaExhaustion][] = [];
-  for (const availability of entry.quotaSemantics?.effectiveAvailability ??
-    []) {
+  const availabilities = entry.quotaSemantics?.effectiveAvailability ?? [];
+  for (const availability of availabilities) {
     const candidate = authoritativeExhaustion(entry, availability);
     if (candidate === null) continue;
     const route = antigravityRouteForScope(candidate.scope);

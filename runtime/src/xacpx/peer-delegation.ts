@@ -23,45 +23,19 @@ import {
   validateDelegatedRole,
   validateDelegatedWorkspace
 } from "./manager.ts";
+import {
+  type XacpxPeerRequestRecord,
+  type XacpxPeerRequestStatus,
+  xacpxPeerRequestStatusSchema,
+  type XacpxPeerWatchResult
+} from "./orchestration-contracts.ts";
 
-export type XacpxPeerRequestStatus =
-  | "needs_confirmation"
-  | "running"
-  | "completed"
-  | "failed"
-  | "delivered"
-  | "cancelled";
-
-export interface XacpxPeerEndpointRef {
-  readonly alias: string;
-  readonly workspace?: string;
-}
-
-export interface XacpxPeerRequestRecord {
-  readonly requestId: string;
-  readonly originator: XacpxPeerEndpointRef;
-  readonly target: { readonly alias: string; readonly workspace: string };
-  readonly coordinator: string;
-  readonly task: string;
-  readonly status: XacpxPeerRequestStatus;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly approvedAt?: string;
-  readonly approvedBy?: string;
-  readonly startedAt?: string;
-  readonly completedAt?: string;
-  readonly deliveredAt?: string;
-  readonly cancelledAt?: string;
-  readonly targetTransportSession?: string;
-  readonly result?: string;
-  readonly resultTruncated?: boolean;
-  readonly error?: string;
-}
-
-export interface XacpxPeerWatchResult {
-  readonly status: "terminal" | "timeout";
-  readonly request: XacpxPeerRequestRecord;
-}
+export type {
+  XacpxPeerEndpointReference,
+  XacpxPeerRequestRecord,
+  XacpxPeerRequestStatus,
+  XacpxPeerWatchResult
+} from "./orchestration-contracts.ts";
 
 export const PEER_RPC_METHODS = new Set<string>([
   "peer.delegate",
@@ -78,14 +52,9 @@ export const DISCOVERY_ALLOWED_PEER_RPC_METHODS = new Set<string>([
   "peer.get"
 ]);
 
-const PEER_STATUSES = new Set<XacpxPeerRequestStatus>([
-  "needs_confirmation",
-  "running",
-  "completed",
-  "failed",
-  "delivered",
-  "cancelled"
-]);
+const PEER_STATUSES = new Set<XacpxPeerRequestStatus>(
+  xacpxPeerRequestStatusSchema.options
+);
 
 const TERMINAL_PEER_STATUSES = new Set<XacpxPeerRequestStatus>([
   "completed",

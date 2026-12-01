@@ -1,16 +1,16 @@
 /**
- * Canonical XACPX orchestration record and IPC contracts.
- *
- * Three owners produce the same shapes: the orchestration IPC server creates
- * task, event, and group records, the peer-delegation controller owns peer
- * request records, and the coordinator journal persists all of them. Each of
- * those owners used to declare the shapes independently, so the persisted
- * journal format and the live server types could drift apart.
- *
- * These zod schemas are the single owner. The runtime types are inferred from
- * them, and the coordinator journal validates every persisted checkpoint
- * against them, so a producer that violates the contract fails at the
- * persistence boundary instead of silently writing an unreadable journal.
+Canonical XACPX orchestration record and IPC contracts.
+
+Three owners produce the same shapes: the orchestration IPC server creates task,
+event, and group records, the peer-delegation controller owns peer request
+records, and the coordinator journal persists all of them. Each of those owners
+used to declare the shapes independently, so the persisted journal format and
+the live server types could drift apart.
+
+These zod schemas are the single owner. The runtime types are inferred from
+them, and the coordinator journal validates every persisted checkpoint against
+them, so a producer that violates the contract fails at the persistence
+boundary instead of silently writing an unreadable journal.
 */
 
 import { z } from "zod";
@@ -89,16 +89,21 @@ export const xacpxPeerRequestStatusSchema = z.enum([
 ]);
 export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;
 
-export const xacpxPeerEndpointRefSchema = z.object({
+export const xacpxPeerEndpointReferenceSchema = z.object({
   alias: z.string(),
   workspace: z.string().optional()
 }).strict();
-export type XacpxPeerEndpointRef = Readonly<z.infer<typeof xacpxPeerEndpointRefSchema>>;
+export type XacpxPeerEndpointReference = Readonly<z.infer<typeof xacpxPeerEndpointReferenceSchema>>;
+
+export const xacpxPeerTargetSchema = z.object({
+  alias: z.string(),
+  workspace: z.string()
+}).strict();
 
 export const xacpxPeerRequestRecordSchema = z.object({
   requestId: z.string().min(1),
-  originator: xacpxPeerEndpointRefSchema,
-  target: z.object({ alias: z.string(), workspace: z.string() }).strict(),
+  originator: xacpxPeerEndpointReferenceSchema,
+  target: xacpxPeerTargetSchema,
   coordinator: z.string(),
   task: z.string(),
   status: xacpxPeerRequestStatusSchema,
@@ -124,23 +129,36 @@ export const xacpxPeerWatchResultSchema = z.object({
 export type XacpxPeerWatchResult = Readonly<z.infer<typeof xacpxPeerWatchResultSchema>>;
 
 /**
- * The Unix-domain-socket JSON-lines envelope. Unknown envelope keys are
- * ignored and a non-object `params` degrades to an empty object, which is the
- * leniency the official `xacpx mcp-stdio` frontend relies on.
+The Unix-domain-socket JSON-lines envelope. Unknown envelope keys are ignored
+and a non-object `params` degrades to an empty object, which is the leniency
+the official `xacpx mcp-stdio` frontend relies on.
 */
+const xacpxRpcParametersSchema = z.preprocess(
+  (value) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value
+      : {},
+  z.record(z.string(), z.unknown())
+);
+
 export const xacpxRpcRequestSchema = z.object({
   id: z.string(),
   method: z.string(),
-  params: z.record(z.string(), z.unknown()).catch({})
+  params: xacpxRpcParametersSchema
 });
 export type XacpxRpcRequest = z.infer<typeof xacpxRpcRequestSchema>;
+
+export const xacpxRpcErrorSchema = z.object({
+  code: z.string(),
+  message: z.string()
+}).strict();
 
 export const xacpxRpcResponseSchema = z.discriminatedUnion("ok", [
   z.object({ id: z.string(), ok: z.literal(true), result: z.unknown() }),
   z.object({
     id: z.string(),
     ok: z.literal(false),
-    error: z.object({ code: z.string(), message: z.string() })
+    error: xacpxRpcErrorSchema
   })
 ]);
 export type XacpxRpcResponse = z.infer<typeof xacpxRpcResponseSchema>;
