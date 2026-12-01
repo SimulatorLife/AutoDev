@@ -17,11 +17,14 @@ contract before it exits. A runner failure is therefore a failure of the
 stack, not of the caller that invoked it.
 */
 
-import { spawn, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import path from "node:path";
 
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import {
+  runCommand,
+  runCommandSync
+} from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { httpHealthProbe } from "./health-probe.ts";
 import { sleep } from "./sleep.ts";
@@ -113,44 +116,27 @@ function runUsageCommand(
   arguments_: readonly string[],
   options: UsageStackCommandOptions
 ): UsageStackCommandResult {
-  const result = spawnSync(command, [...arguments_], {
+  const result = runCommandSync(command, arguments_, {
     cwd: options.cwd,
     stdio: options.stdio,
-    timeout: options.timeoutMs,
+    timeoutMs: options.timeoutMs,
     env: options.env
   });
   return { status: result.status, error: result.error };
 }
 
-function runUsageCommandAsync(
+async function runUsageCommandAsync(
   command: string,
   arguments_: readonly string[],
   options: UsageStackCommandOptions
 ): Promise<UsageStackCommandResult> {
-  return new Promise((resolve) => {
-    const child = spawn(command, [...arguments_], {
-      cwd: options.cwd,
-      stdio: options.stdio,
-      env: options.env
-    });
-    let isSettled = false;
-    const finish = (result: UsageStackCommandResult): void => {
-      if (isSettled) return;
-      isSettled = true;
-      if (timer) clearTimeout(timer);
-      resolve(result);
-    };
-    const timer =
-      options.timeoutMs === undefined
-        ? null
-        : setTimeout(() => {
-            child.kill("SIGTERM");
-            finish({ status: null, error: new Error("command timed out") });
-          }, options.timeoutMs);
-    timer?.unref();
-    child.once("error", (error) => finish({ status: null, error }));
-    child.once("close", (status) => finish({ status }));
+  const result = await runCommand(command, arguments_, {
+    cwd: options.cwd,
+    stdio: options.stdio,
+    timeoutMs: options.timeoutMs,
+    env: options.env
   });
+  return { status: result.status, error: result.error };
 }
 
 function defaultDependencies(): UsageStackDependencies {

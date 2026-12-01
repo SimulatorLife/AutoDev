@@ -106,6 +106,7 @@
     "./shared/runtime-source-root": "./src/shared/runtime-source-root.ts",
     "./shared/runtime-secrets": "./src/shared/runtime-secrets.ts",
     "./shared/service-lifecycle": "./src/shared/service-lifecycle.ts",
+    "./shared/subprocess": "./src/shared/subprocess.ts",
     "./shared/tool-names": "./src/shared/tool-names.ts",
     "./telemetry": "./src/telemetry/index.ts",
     "./telemetry/otlp-config": "./src/telemetry/otlp-config.ts",

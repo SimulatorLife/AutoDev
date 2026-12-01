@@ -6,7 +6,6 @@ Agent CLIs follow the Runtime's pinned dependency closure unless an
 operator explicitly overrides the binary.
 */
 
-import { execFileSync } from "node:child_process";
 import {
   existsSync,
   readdirSync,
@@ -20,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
 import { findExecutable, isExecutable, resolveCommandOnPath } from "./executable-path.ts";
+import { runCommandSync } from "./subprocess.ts";
 
 export {
   findExecutable,
@@ -72,12 +72,17 @@ function defaultCodexVersionRunner(
   file: string,
   arguments_: readonly string[]
 ): string {
-  return execFileSync(file, [...arguments_], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: 5000,
+  const result = runCommandSync(file, arguments_, {
+    stdio: "pipe",
+    timeoutMs: 5000,
     env: { ...process.env, PATH: runtimeNodePath(process.env) }
   });
+  if (result.status !== 0)
+    throw (
+      result.error ??
+      new Error(`command exited with status ${String(result.status)}`)
+    );
+  return result.stdout;
 }
 
 function probeCodexCliVersion(
