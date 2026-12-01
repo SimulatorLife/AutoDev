@@ -344,6 +344,9 @@ function recordPendingExternalAdmissionLocked(
   } catch {
     return;
   }
+  // Never revive a denied conversation through an ordinary pending request.
+  if (current.revoked.some((entry) =>
+    entry.conversationKey === options.conversationKey && entry.role === options.role)) return;
   // Never add a pending entry for an already-bound conversation/role.
   if (
     current.bindings.some(
@@ -834,7 +837,12 @@ export function resolveSelectedExternalWorkspace(
         if (current?.bindingId === binding.bindingId) renewSelection(context, latest, current, now);
       });
     }
-    return resolveExternalWorkspaceGrant(context.codexHome, secret, options)?.claims ?? null;
+    const resolved = resolveExternalWorkspaceGrant(context.codexHome, secret, options);
+    // The writer may have changed the binding while renewal was attempted.
+    // Never return a newer scope on the basis of an older policy check.
+    if (!resolved || resolved.binding.bindingId !== binding.bindingId ||
+        !context.policy.isEligible(resolved.claims.workspace)) return null;
+    return resolved.claims;
   } catch {
     return null;
   }
