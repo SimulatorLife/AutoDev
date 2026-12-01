@@ -75,6 +75,27 @@ One scope's availability, derived by quota-axi from the windows that bound
 it. `boundedBy` names those windows; the runway names the one that decides
 the scope.
 */
+/**
+The two window sets a scope is bounded by disagree.
+*/
+const quotaAxiBoundConflictSchema = z
+  .looseObject({
+    exhaustedWindowIds: z.array(z.string()).readonly(),
+    liveWindowIds: z.array(z.string()).readonly()
+  })
+  .readonly();
+
+/**
+What quota-axi derived about a scope's selection priority.
+*/
+const quotaAxiSelectionSchema = z
+  .looseObject({
+    status: z.enum(["known", "unknown"]),
+    spendPriority: z.number().optional(),
+    unmeasurableWindowIds: z.array(z.string()).readonly().optional()
+  })
+  .readonly();
+
 export const quotaAxiAvailabilitySchema = z
   .looseObject({
     scope: z.string().min(1),
@@ -82,22 +103,9 @@ export const quotaAxiAvailabilitySchema = z
     effectivePercentRemaining: z.number().optional(),
     boundedBy: z.array(z.string()).readonly(),
     limitingWindowIds: z.array(z.string()).readonly().optional(),
-    boundConflict: z
-      .looseObject({
-        exhaustedWindowIds: z.array(z.string()).readonly(),
-        liveWindowIds: z.array(z.string()).readonly()
-      })
-      .readonly()
-      .optional(),
+    boundConflict: quotaAxiBoundConflictSchema.optional(),
     runway: quotaAxiRunwaySchema.optional(),
-    selection: z
-      .looseObject({
-        status: z.enum(["known", "unknown"]),
-        spendPriority: z.number().optional(),
-        unmeasurableWindowIds: z.array(z.string()).readonly().optional()
-      })
-      .readonly()
-      .optional()
+    selection: quotaAxiSelectionSchema.optional()
   })
   .readonly();
 
