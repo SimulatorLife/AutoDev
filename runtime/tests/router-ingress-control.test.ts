@@ -84,6 +84,12 @@ function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
     'server.listen(0, "127.0.0.1", () => {',
     '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port });',
     "});",
+    'process.on("message", (message) => {',
+    '  if (message?.type === "autodev-xacpx-operator-recovery") {',
+    '    process.send?.({ type:"autodev-xacpx-operator-recovery-result", id:message.id, ok:true, result:{ generationId:id, request:message.request } });',
+    '  }',
+    '});',
+    'process.channel?.unref();',
     'process.on("SIGTERM", () => {',
     '  writeFileSync(new URL("../../" + id + ".sigterm", import.meta.url), "received");',
     '  if (id !== "generation-b") server.close();',
@@ -201,6 +207,33 @@ async function waitForWorkerRetirement(
   } while (performance.now() < deadline);
   assert.fail("Worker did not retire: " + generationId);
 }
+
+test("XACPX recovery uses authenticated control IPC and never claims an unknown coordinator", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-xacpx-control-"));
+  const releases = path.join(directory, "releases");
+  await mkdir(releases);
+  const entry = publishRouterWorker(releases, workerSource());
+  const { ingress, close, socket } = await startIngress(directory, releases, {
+    initial: { id: "generation-a", entry }
+  });
+  const payload = { action: "inspect", coordinatorSession: "owner-fixture", workspace: directory };
+  try {
+    const endpoint = "/v1/xacpx/recovery";
+    assert.equal((await controlRequest(socket, "POST", endpoint, undefined, payload)).status, 401);
+    assert.equal((await controlRequest(socket, "POST", endpoint, TOKEN, { ...payload, workspace: "relative" })).status, 400);
+    assert.equal((await controlRequest(socket, "POST", endpoint, TOKEN, payload)).status, 409);
+    const admission = ingress.admitXacpxRequest(payload.coordinatorSession, false, { registrationWorkspace: directory, readOnly: false });
+    assert.ok(admission && typeof admission !== "symbol");
+    admission.finish();
+    const result = await controlRequest(socket, "POST", endpoint, TOKEN, payload);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body, { generationId: "generation-a", request: payload });
+    assert.equal(ingress.getStatus().generations[0]?.inFlight, 0);
+  } finally {
+    await close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test(
   "private control API spawns verified releases and rejects arbitrary endpoints",

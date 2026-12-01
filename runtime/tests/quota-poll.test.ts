@@ -4,6 +4,7 @@ import test from "node:test";
 import type { QuotaAxiResponse } from "quota-axi";
 
 import {
+  mergeQuotaPollPersistence,
   QUOTA_READ_INTERVAL_MS,
   quotaAxiArgs as quotaAxiArguments,
   QuotaPoll,
@@ -262,4 +263,87 @@ test("a read without Claude never asks for inference", () => {
     quotaAxiArguments({ providers: ["codex"], deferred: new Set(["claude"]) }),
     ["--json", "--no-credential-refresh", "--provider=codex"]
   );
+});
+
+function exhaustedProvider(
+  name: string,
+  scope = "all_models",
+  windowId = "weekly",
+  reset: string | undefined = new Date(NOW + 7 * 86_400_000).toISOString()
+): QuotaProvider {
+  return provider(name, {
+    windows: [{ id: windowId, label: windowId, kind: "weekly", ...(reset && { resetsAt: reset }) }],
+    quotaSemantics: {
+      status: "known",
+      effectiveAvailability: [{
+        scope, status: "known", boundedBy: [windowId],
+        runway: { status: "exhausted_now", limitingWindowId: windowId }
+      }]
+    }
+  });
+}
+
+test("authoritative exhaustion excludes only the matching route and expires at the vendor deadline", () => {
+  const reset = new Date(NOW + 88 * 60 * MINUTE).toISOString();
+  const poll = pollAfterRead([exhaustedProvider("agy", "gemini", "gemini_weekly", reset)]);
+  const gemini = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
+  const argon = { provider: "antigravity-argon", model: "gemini-3-argon-high" };
+  assert.equal(poll.exclusion(gemini, NOW)?.resetsAt, reset);
+  assert.equal(poll.exclusion(argon, NOW), null);
+  assert.equal(poll.exclusion(gemini, Date.parse(reset) - 1)?.source, "quota-axi");
+  assert.equal(poll.exclusion(gemini, Date.parse(reset)), null);
+});
+
+test("a failed quota read preserves a known deadline and a newer valid recovery releases it", () => {
+  const candidate = { provider: "claude", model: "claude-opus-4-7" };
+  const poll = pollAfterRead([exhaustedProvider("claude")]);
+  const failedAt = NOW + MINUTE;
+  poll.accept(report([RATE_LIMITED_CLAUDE], new Date(failedAt).toISOString()), FULL_READ, failedAt);
+  assert.ok(poll.exclusion(candidate, failedAt));
+  const restarted = new QuotaPoll();
+  assert.equal(restarted.restore(poll.persistenceSnapshot()), true);
+  assert.ok(restarted.exclusion(candidate, failedAt));
+  const recoveredAt = NOW + 2 * MINUTE;
+  restarted.accept(report([provider("claude", {
+    windows: [{ id: "weekly", label: "Weekly", kind: "weekly", percentRemaining: 50 }],
+    quotaSemantics: {
+      status: "known",
+      effectiveAvailability: [{ scope: "all_models", status: "known", boundedBy: ["weekly"], runway: { status: "through_reset" } }]
+    }
+  })], new Date(recoveredAt).toISOString()), FULL_READ, recoveredAt);
+  assert.equal(restarted.exclusion(candidate, recoveredAt), null);
+});
+
+test("model scope, ambiguous accounts and untrusted windows cannot exclude unrelated allocations", () => {
+  const opus = { provider: "claude", model: "claude-opus-4-7" };
+  const sonnet = { provider: "claude", model: "claude-sonnet-4-6" };
+  const entry = exhaustedProvider("claude", "model:opus", "model:opus");
+  const poll = pollAfterRead([entry]);
+  assert.ok(poll.exclusion(opus, NOW));
+  assert.equal(poll.exclusion(sonnet, NOW), null);
+  const ambiguous = pollAfterRead([
+    { ...entry, accountKey: "profile:a", accountKeys: ["profile:a"] },
+    { ...entry, accountKey: "profile:b", accountKeys: ["profile:b"] }
+  ]);
+  assert.equal(ambiguous.exclusion(opus, NOW), null);
+  const untrusted = pollAfterRead([{ ...entry, state: { status: "fresh", stale: false, untrustedWindowIds: ["model:opus"] } }]);
+  assert.equal(untrusted.exclusion(opus, NOW), null);
+  const codex = pollAfterRead([{ ...exhaustedProvider("codex"), accountKeys: ["openai-codex"] }]);
+  assert.equal(codex.exclusion({ provider: "codex", model: "gpt-6-luna" }, NOW), null);
+});
+
+test("an older generation cannot overwrite newer per-provider quota evidence", () => {
+  const stale = pollAfterRead([provider("claude"), provider("codex")]);
+  const current = pollAfterRead([provider("claude"), provider("codex")]);
+  const newAt = NOW + MINUTE;
+  current.accept(report([exhaustedProvider("claude"), provider("codex")], new Date(newAt).toISOString()), FULL_READ, newAt);
+  const laterAt = NOW + 2 * MINUTE;
+  stale.accept(report([provider("codex")], new Date(laterAt).toISOString()), {
+    providers: ["codex"], deferred: new Set(["claude"])
+  }, laterAt);
+  const merged = new QuotaPoll();
+  assert.ok(merged.restore(mergeQuotaPollPersistence(current.persistenceSnapshot(), stale.persistenceSnapshot())));
+  assert.ok(merged.exclusion({ provider: "claude", model: "claude-opus-4-7" }, laterAt));
+  assert.equal(merged.persistenceSnapshot().readAt.claude, newAt);
+  assert.equal(merged.persistenceSnapshot().readAt.codex, laterAt);
 });

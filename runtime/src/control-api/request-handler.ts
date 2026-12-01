@@ -1225,6 +1225,7 @@ function providersView(now: number): Record<string, unknown> {
       priorities,
       orchestratorReasoningEffort: reasoningEffort?.[provider] ?? null,
       health: health?.[provider] ?? null,
+      routingQuota: ROUTING_POLICY.routingQuota(provider, now),
       reconciliation: providerReconciliationView(provider)
     };
   });

@@ -1,10 +1,11 @@
 import { request as httpRequest } from "node:http";
 import path from "node:path";
+import type { XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
 
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener or lifecycle contract. Worker-only changes
 // do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 5;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 6;
 
 export interface IngressStatusResponse {
   readonly ingressContractVersion?: number;
@@ -104,6 +105,20 @@ export async function queryIngressStatus(
   } catch {
     return null;
   }
+}
+
+export async function requestLiveXacpxRecovery(
+  controlSocket: string,
+  controlToken: string,
+  request: XacpxOperatorRecoveryRequest
+): Promise<unknown> {
+  const result = await controlRequest<{ error?: string; message?: string }>({
+    controlSocket, controlToken, method: "POST", pathname: "/v1/xacpx/recovery",
+    body: request, timeoutMs: 10_000
+  });
+  if (result.status !== 200)
+    throw new Error(result.body.message ?? result.body.error ?? `XACPX owner recovery failed (${result.status})`);
+  return result.body;
 }
 
 export async function rotateIngressControlSecret(

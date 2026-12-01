@@ -138,12 +138,20 @@ export function resolveProviderStatus(
       title: "The latest provider health evidence is a failure."
     };
   }
-  if (quotaExhaustion !== undefined) {
+  const runtimeModels = provider.routingQuota?.models;
+  // When Runtime publishes exact decisions, never derive an alternative
+  // allocation verdict from a raw (possibly stale/ambiguous) report.
+  const runtimeExhaustion = runtimeModels?.length &&
+    runtimeModels.every((model) => model.exclusion !== null)
+    ? runtimeModels[0]?.exclusion ?? undefined
+    : undefined;
+  const exhaustion = runtimeModels === undefined ? quotaExhaustion : runtimeExhaustion;
+  if (exhaustion !== undefined) {
     return {
       verdict: "quota-exhausted",
       tone: "unavailable",
       label: "Quota exhausted",
-      title: `Quota scope ${quotaExhaustion.scope} is exhausted (limiting window: ${quotaExhaustion.limitingWindowId}). This scoped report does not change Runtime health or routing.`
+      title: `Quota scope ${exhaustion.scope} is exhausted (limiting window: ${exhaustion.limitingWindowId}). ${runtimeModels === undefined ? "This scoped report does not change Runtime health or routing." : "Runtime excludes all configured allocation candidates covered by this evidence."}`
     };
   }
   if (readiness === "not-observed") {

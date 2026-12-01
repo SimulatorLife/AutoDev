@@ -116,7 +116,7 @@ export function countProviderVerdicts(
     total: response.providers.length,
     ready,
     quotaExhausted:
-      quotaEvidence === "fresh" || quotaEvidence === "partial"
+      quotaExhausted > 0 || quotaEvidence === "fresh" || quotaEvidence === "partial"
         ? quotaExhausted
         : null,
     notObserved,

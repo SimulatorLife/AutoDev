@@ -28,12 +28,14 @@ import {
   PROTOCOL_VERSION,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type SessionConfigOption,
   type Stream
 } from "@agentclientprotocol/sdk";
 import {
   clientSurfaceFromCoordinatorSession,
   type ClientSurface,
-  type ProviderRole
+  isRecord,
+  SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import {
@@ -53,7 +55,9 @@ import {
 } from "@simulatorlife/autodev-runtime/agents";
 import { isDisabledNativeFileTool } from "@simulatorlife/autodev-runtime/hooks/file-surface";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
+import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
 import {
+  AllocationAttemptRejected,
   type Candidate,
   ROUTING_POLICY,
   type RoutingPolicy
@@ -259,35 +263,83 @@ export class AcpSessionCleanupFailure extends Error {
 export class AcpTurnFailure extends Error {
   readonly limit: ProviderLimit | null;
   readonly partialOutput: string;
+  readonly failureClass: string | null;
 
   constructor(
     message: string,
     limit: ProviderLimit | null = null,
-    partialOutput = ""
+    partialOutput = "",
+    failureClass: string | null = null
   ) {
     super(message);
     this.name = "AcpTurnFailure";
     this.limit = limit;
     this.partialOutput = partialOutput;
+    this.failureClass = failureClass;
   }
 }
 
-function verifyAcpTurnCompletion(
-  provider: string,
-  stopReason: string,
-  outputText: string,
-  signal?: AbortSignal
-): void {
-  if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
+/** Startup rejected before task submission, after verified executor cleanup. */
+class AcpStartupRejected extends AcpTurnFailure {}
+
+/** Recognize the observed Codex adapter's complete diagnostic, not JSON
+ * embedded in an agent's explanation, code block, or partial answer.
+ */
+function codexErrorEnvelope(text: string): { status: number; code: string; body: string } | null {
+  if (text.length > 16_384) return null;
+  const body = text.replace(/^Warning: Model metadata for `[^`\r\n]+` not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\s*/u, "");
+  try {
+    const value: unknown = JSON.parse(body);
+    if (!isRecord(value) || value.type !== "error" || typeof value.status !== "number" ||
+        !Number.isInteger(value.status) || value.status < 400 || value.status > 599 ||
+        !isRecord(value.error) || typeof value.error.code !== "string" ||
+        typeof value.error.message !== "string") return null;
+    return { status: value.status, code: value.error.code, body };
+  } catch {
+    return null;
+  }
+}
+
+function acpAuthenticationFailure(text: string): boolean {
+  return /^Authentication required\.?$/iu.test(text.trim());
+}
+
+function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
   const text = outputText.trim();
+  if (acpAuthenticationFailure(text))
+    return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+  if (resolveAcpProviderId(provider) === "codex") {
+    const envelope = codexErrorEnvelope(text);
+    if (envelope) {
+      const failureClass = envelope.code === "model_not_found"
+        ? "invalid_model"
+        : classifyProviderFailure(envelope.status, envelope.body);
+      const limit = ["quota_exhausted", "session_limit", "throttled"].includes(failureClass)
+        ? classifyCliLimit(envelope.body)
+        : null;
+      return new AcpTurnFailure(text, limit, "", failureClass);
+    }
+  }
   if (
     resolveAcpProviderId(provider) === "antigravity" &&
     text.length <= 256 &&
     ANTIGRAVITY_QUOTA_BANNER.test(text)
   ) {
     const limit = classifyCliLimit(text);
-    if (limit) throw new AcpTurnFailure(text, limit);
+    if (limit) return new AcpTurnFailure(text, limit);
   }
+  return null;
+}
+
+export function verifyAcpTurnCompletion(
+  provider: string,
+  stopReason: string,
+  outputText: string,
+  signal?: AbortSignal
+): void {
+  if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
+  const diagnostic = classifyAcpDiagnostic(provider, outputText);
+  if (diagnostic) throw diagnostic;
   // ACP distinguishes end_turn from cancellation, token/request limits
   // and refusal. A transport response is not itself a successful task.
   if (stopReason !== "end_turn")
@@ -627,6 +679,46 @@ function connectStreamTarget(
   return client.connect(target);
 }
 
+/**
+Confirm Codex's negotiated session settings before any task is sent. The
+launch override prevents inheritance of a stale global model; the ACP
+selector catches an adapter that substitutes another model.
+*/
+async function confirmCodexSessionAllocation(
+  connection: ClientConnection,
+  activeSession: ActiveSession,
+  launch: AcpProviderLaunchSpec
+): Promise<void> {
+  if (launch.provider !== "codex") return;
+  let options = activeSession.newSessionResponse.configOptions;
+  // Older transports may omit config options; the documented launch
+  // override remains the model input in that case.
+  if (!options) return;
+  const confirm = async (id: string, desired: string): Promise<void> => {
+    const option = options?.find((candidate) => candidate.id === id);
+    const matches = (candidate: SessionConfigOption | undefined): boolean =>
+      candidate?.type === "select" && candidate.currentValue === desired;
+    if (matches(option)) return;
+    const available = option?.type === "select" && option.options.some((value) =>
+      "value" in value ? value.value === desired : value.options.some((entry) => entry.value === desired)
+    );
+    if (!available)
+      throw new AcpTurnFailure(`Codex ACP cannot select allocated ${id} '${desired}'.`, null, "", "invalid_model");
+    const response = await connection.agent.request(AGENT_METHODS.session_set_config_option, {
+      sessionId: activeSession.sessionId, configId: id, value: desired
+    });
+    options = response.configOptions;
+    if (!matches(options.find((candidate) => candidate.id === id)))
+      throw new AcpTurnFailure(`Codex ACP did not confirm allocated ${id} '${desired}'.`, null, "", "invalid_model");
+  };
+  await confirm("model", launch.model);
+  if (launch.reasoningEffort) await confirm("reasoning_effort", launch.reasoningEffort);
+  // Changing effort must not silently change the model.
+  const model = options.find((candidate) => candidate.id === "model");
+  if (model?.type !== "select" || model.currentValue !== launch.model)
+    throw new AcpTurnFailure("Codex ACP changed the allocated model during configuration.", null, "", "invalid_model");
+}
+
 async function connectLiveAcpSession(
   request: PlanSessionRequest,
   launch: AcpProviderLaunchSpec,
@@ -654,6 +746,7 @@ async function connectLiveAcpSession(
         mcpServers: [...launch.acpMcpServers]
       })
       .start();
+    await confirmCodexSessionAllocation(connection, activeSession, launch);
     return {
       transport,
       connection,
@@ -673,6 +766,13 @@ async function connectLiveAcpSession(
       } catch (cleanupError) {
         throw new AcpSessionCleanupFailure(cleanupError);
       }
+    }
+    // The task has not been submitted. Only definitive provider/config
+    // rejection is retryable, and only after the transport close succeeded.
+    const detail = error instanceof Error ? error.message : String(error);
+    const diagnostic = error instanceof AcpTurnFailure ? error : classifyAcpDiagnostic(launch.provider, detail);
+    if (diagnostic && (diagnostic.failureClass || diagnostic.limit)) {
+      throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
     }
     throw error;
   }
@@ -762,86 +862,6 @@ export class XacpxSessionManager {
     this.activityTracker = options?.activityTracker ?? agentActivity;
   }
 
-  private selectPinnedCandidate(
-    pinned: PinnedSessionRecord,
-    role: string,
-    tier: string | null,
-    scope: ProviderRole
-  ): Candidate {
-    const { sessionId, provider, model, reasoningEffort } = pinned;
-    if (pinned.role !== role) {
-      throw new Error(
-        `Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`
-      );
-    }
-    const disabledReason = this.policy.routeDisabledReason(pinned, scope);
-    if (disabledReason === "model_disabled") {
-      throw new Error(
-        `Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`
-      );
-    }
-    const route = this.policy.providerRoute(provider);
-    const isRanked =
-      tier !== null &&
-      this.policy
-        .effectiveProviderGroups(tier, scope)
-        .some((group) => group.includes(provider));
-    if (
-      !route ||
-      disabledReason !== null ||
-      !isRanked ||
-      !this.policy.providerReachesRoleMcp(provider, role)
-    ) {
-      throw new Error(
-        `Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`
-      );
-    }
-    if (COOLDOWNS.isCooling(provider, Date.now(), model)) {
-      throw new Error(
-        `Pinned provider '${provider}' is cooling down; start a new session instead of hopping mid-session.`
-      );
-    }
-    return { ...route, model, reasoningEffort };
-  }
-
-  private unavailableCandidateDetails(
-    tier: string,
-    scope: ProviderRole,
-    role: string
-  ): string {
-    const blockers = this.policy.tierServingBlockers(tier, scope);
-    const excluded = this.policy.excludedProviders(tier, scope);
-    const reasons = new Map(
-      excluded.map(({ provider, reason }) => [provider, reason])
-    );
-    for (const provider of blockers.disabled) {
-      if (!reasons.has(provider)) reasons.set(provider, "disabled");
-    }
-    for (const provider of blockers.cannotDelegate) {
-      reasons.set(provider, "delegation unavailable");
-    }
-    const genericReason = "no eligible model or execution transport";
-    for (const provider of blockers.servable) {
-      if (!reasons.has(provider)) reasons.set(provider, genericReason);
-    }
-    const tierProviders = this.policy
-      .effectiveProviderGroups(tier, scope)
-      .flat();
-    for (const provider of tierProviders) {
-      const known = reasons.get(provider);
-      if (known !== undefined && known !== genericReason) continue;
-      if (this.policy.providerReachesRoleMcp(provider, role)) continue;
-      reasons.set(
-        provider,
-        `its transport cannot reach the MCP surface of role '${role}'`
-      );
-    }
-    return Array.from(
-      reasons,
-      ([provider, reason]) => `${provider}: ${reason}`
-    ).join("; ");
-  }
-
   getPinnedSession(sessionId: string): PinnedSessionRecord | null {
     return this.pins.get(sessionId) ?? null;
   }
@@ -897,41 +917,12 @@ export class XacpxSessionManager {
   XACPX delegation path. The transport (ACP or an opencli site) is never a
   reason to reject a candidate.
   */
-  selectCandidateForSession(sessionId: string, role: string): Candidate {
-    const pinned = this.pins.get(sessionId);
-    const scope = role === "orchestrator" ? "orchestrator" : "subagent";
-    const tier =
-      scope === "orchestrator"
-        ? this.policy.config.orchestrator.tier
-        : this.policy.tierForRole(role);
-
-    if (pinned) return this.selectPinnedCandidate(pinned, role, tier, scope);
-
-    const rawCandidates =
-      scope === "orchestrator"
-        ? this.policy.orchestratorCandidates()
-        : this.policy.roleCandidates(role);
-    const eligible = rawCandidates.filter((candidate) =>
-      this.policy.providerReachesRoleMcp(candidate.provider, role)
-    );
-    const now = Date.now();
-    const healthy = eligible.find(
-      (candidate) =>
-        !COOLDOWNS.isCooling(candidate.provider, now, candidate.model)
-    );
-    if (healthy) return healthy;
-    if (eligible.length > 0) {
-      throw new Error(
-        `All eligible provider candidates for role '${role}' are cooling down: ${eligible.map((candidate) => candidate.provider).join(", ")}.`
-      );
-    }
-
-    const details = tier
-      ? this.unavailableCandidateDetails(tier, scope, role)
-      : "";
-    throw new Error(
-      `No eligible provider candidate found for role '${role}'.${details ? ` ${details}.` : ""}`
-    );
+  selectCandidateForSession(
+    sessionId: string,
+    role: string,
+    excluded: ReadonlySet<string> = new Set()
+  ): Candidate {
+    return this.policy.selectSessionCandidate(role, this.pins.get(sessionId) ?? null, excluded);
   }
 
   /**
@@ -943,7 +934,8 @@ export class XacpxSessionManager {
   */
   planDispatch(
     request: PlanSessionRequest,
-    environment: NodeJS.ProcessEnv = process.env
+    environment: NodeJS.ProcessEnv = process.env,
+    excluded: ReadonlySet<string> = new Set()
   ): SessionDispatchPlan {
     if (this.closingSessions.has(request.sessionId))
       throw new Error("XACPX session is closing.");
@@ -984,7 +976,7 @@ export class XacpxSessionManager {
     ) {
       throw new Error("Pinned OpenCLI session repository cannot change.");
     }
-    const chosen = this.selectCandidateForSession(request.sessionId, role);
+    const chosen = this.selectCandidateForSession(request.sessionId, role, excluded);
 
     const session: PinnedSessionRecord = existing ?? {
       sessionId: request.sessionId,
@@ -1189,6 +1181,22 @@ export class XacpxSessionManager {
     environment: NodeJS.ProcessEnv = process.env,
     signal?: AbortSignal
   ): Promise<SessionTurnResult> {
+    if (this.pins.has(request.sessionId))
+      return this.executeTurnOnce(request, environment, signal, new Set(), false);
+    return this.policy.executeWithAllocationFallback(
+      request.role,
+      (excluded) => this.executeTurnOnce(request, environment, signal, excluded, true),
+      signal
+    );
+  }
+
+  private async executeTurnOnce(
+    request: PlanSessionRequest,
+    environment: NodeJS.ProcessEnv,
+    signal: AbortSignal | undefined,
+    excluded: ReadonlySet<string>,
+    provisional: boolean
+  ): Promise<SessionTurnResult> {
     if (signal?.aborted) {
       throw new Error("Session turn cancelled before dispatch.");
     }
@@ -1217,7 +1225,7 @@ export class XacpxSessionManager {
     recordLaunch("attempted");
     let plan: SessionDispatchPlan;
     try {
-      plan = this.planDispatch(request, environment);
+      plan = this.planDispatch(request, environment, excluded);
     } catch (error) {
       recordLaunch("rejected");
       throw error;
@@ -1394,13 +1402,20 @@ export class XacpxSessionManager {
       }
       const detail = error instanceof Error ? error.message : String(error);
       const cancelled = signal?.aborted === true || isOpencliCancelled;
-      const limit = error instanceof AcpTurnFailure ? error.limit : null;
-      if (!cancelled && (!(error instanceof AcpTurnFailure) || limit)) {
+      const diagnostic = error instanceof AcpTurnFailure ? error : classifyAcpDiagnostic(plan.session.provider, detail);
+      const limit = diagnostic ? diagnostic.limit : classifyCliLimit(detail);
+      const failureClass = diagnostic ? diagnostic.failureClass : "upstream_error";
+      if (!cancelled && (failureClass || limit) &&
+          failureClass !== "unsupported_request" && failureClass !== "request_error") {
         COOLDOWNS.cooldownProvider(plan.session.provider, {
-          failureClass: limit?.limitClass ?? "upstream_error",
+          failureClass: failureClass === "invalid_model" || failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS || failureClass === "authentication"
+            ? failureClass : limit?.limitClass ?? failureClass ?? "upstream_error",
           ...(limit && {
             resetsAt: limit.resetsAt ?? null,
-            structured: limit.source === LIMIT_SOURCE_REPORTED
+            structured: limit.source === LIMIT_SOURCE_REPORTED ||
+              (resolveAcpProviderId(plan.session.provider) === "antigravity" &&
+                ANTIGRAVITY_QUOTA_BANNER.test(detail.trim()) &&
+                limit.resetsAt !== null)
           }),
           detail,
           model: plan.session.model
@@ -1422,6 +1437,19 @@ export class XacpxSessionManager {
         started: executorStarted,
         detail
       });
+      // Retire a provider-failed ACP executor at the transport owner, not
+      // only at delegate.request: peer and direct ACP turns share this path.
+      if (!cancelled && plan.kind === "acp" && (failureClass || limit)) {
+        try {
+          await this.closeSession(plan.session.sessionId);
+        } catch (cleanupError) {
+          throw new AcpSessionCleanupFailure(cleanupError);
+        }
+      }
+      if (provisional && !cancelled && !executorStarted &&
+          error instanceof AcpStartupRejected && !this.pins.has(request.sessionId)) {
+        throw new AllocationAttemptRejected(plan.session, error);
+      }
       throw error;
     }
   }

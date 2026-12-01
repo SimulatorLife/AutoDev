@@ -40,9 +40,12 @@ import {
   stableXacpxCoordinatorSession
 } from "../shared/xacpx-coordinator-session.ts";
 import {
+  inspectCoordinatorCheckpoint,
   openXacpxCoordinatorJournal,
+  reconcileLegacyCoordinatorCheckpoint,
   XACPX_COORDINATOR_JOURNAL_ENV,
-  type XacpxCoordinatorCheckpoint
+  type XacpxCoordinatorCheckpoint,
+  type XacpxOperatorRecoveryRequest
 } from "./coordinator-journal.ts";
 import {
   AcpSessionCleanupFailure,
@@ -183,6 +186,8 @@ export interface XacpxOrchestrationIpcOptions {
 export interface XacpxOrchestrationIpcHandle {
   readonly socketPath: string;
   readonly server: Server;
+  /** Invoked only by the authenticated ingress management channel, never MCP RPC. */
+  operatorRecovery(request: XacpxOperatorRecoveryRequest): unknown;
   close(): Promise<void>;
 }
 
@@ -1375,6 +1380,46 @@ export async function startXacpxOrchestrationIpcServer(
     checkpointSettledCoordinator(session);
   }
 
+  function operatorRecovery(request: XacpxOperatorRecoveryRequest): unknown {
+    const session = request.coordinatorSession;
+    const journal = journals.get(session);
+    const coordinator = coordinators.get(session);
+    if (!journal || coordinator?.workspaceRoot !== validateDelegatedWorkspace(request.workspace))
+      throw new Error("No matching live coordinator journal owner for the requested workspace.");
+    if (closing || closingCoordinators.has(session))
+      throw new Error("Coordinator is shutting down; retry inspection after ownership settles.");
+    const snapshot = journal.readCurrent();
+    if (!snapshot) throw new Error("No coordinator checkpoint.");
+    const report = inspectCoordinatorCheckpoint(snapshot);
+    if (request.action === "inspect") {
+      const tickets = snapshot.recoveryTickets;
+      const settledTickets = tickets?.filter((id) => journal.ticketsSettled([id])).length ?? null;
+      const recoveryReason = persistenceFailures.has(session) ? "checkpoint_unavailable"
+        : manager.hasUncertainCoordinatorCleanup(session) ? "cleanup_uncertain"
+        : receiptRecovery.has(session) ? "awaiting_executor_receipts"
+        : quarantined.has(session) ? "legacy_or_unverifiable_checkpoint"
+        : snapshot.mayHaveExecuted ? "active_or_persistent_executor"
+        : "none";
+      return { ...report, liveOwner: true, quarantined: quarantined.has(session),
+        recoveryReason, settledTickets };
+    }
+    // Unlike offline reconciliation, the owner already holds the lease.
+    // Only a recovered legacy quarantine with no live operations is eligible;
+    // never attest away current-generation uncertainty or pending receipts.
+    if (!quarantined.has(session) || receiptRecovery.has(session) ||
+        persistenceFailures.has(session) || manager.hasUncertainCoordinatorCleanup(session) ||
+        listCoordinatorWorkers(session).length > 0 ||
+        workerOperations.keys().some((worker) => workerToCoordinator.get(worker) === session) ||
+        tasks.values().some((task) => task.coordinatorSession === session && !isTerminal(task.status)) ||
+        peerController.snapshot(session).some((peer) => peer.status === "running"))
+      throw new Error("Live coordinator is not an idle, recovered legacy quarantine.");
+    reconcileLegacyCoordinatorCheckpoint(journal, snapshot, request.checkpointDigest, request.evidence);
+    mayHaveExecuted.delete(session);
+    recoveryTickets.set(session, []);
+    quarantined.delete(session);
+    return { reconciled: true, coordinatorSession: session };
+  }
+
   let closePromise: Promise<void> | undefined;
   const close = async (): Promise<void> => {
     closing = true;
@@ -1421,6 +1466,7 @@ export async function startXacpxOrchestrationIpcServer(
   return {
     socketPath,
     server,
+    operatorRecovery,
     close: () => (closePromise ??= close())
   };
 }

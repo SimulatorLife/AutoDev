@@ -261,10 +261,11 @@ function usage(): void {
       "    release <workspace-key> [--force]",
       "      --force releases a lease that cannot be verified as abandoned.",
       "",
-      'Offline XACPX recovery (after "xacpx"):',
-      "    inspect <coordinator-session> <absolute-workspace>",
-      "    reconcile <coordinator-session> <absolute-workspace> <checkpoint-digest> <verified-cleanup-evidence>",
-      "      Requires an exclusive journal lease and independent operator verification.",
+      'XACPX recovery (after "xacpx"):',
+      "    inspect|inspect-live <coordinator-session> <absolute-workspace>",
+      "    reconcile|reconcile-live <coordinator-session> <absolute-workspace> <checkpoint-digest> <verified-cleanup-evidence>",
+      "      Offline commands require an exclusive journal lease; live commands use the authenticated owner.",
+      "      Reconciliation requires independent operator verification.",
       ""
     ].join("\n")
   );

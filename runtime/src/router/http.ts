@@ -119,7 +119,7 @@ import {
   UPSTREAM_TIMEOUT_MS,
   UPSTREAM_TRANSPORT_MAX_ATTEMPTS
 } from "./proxy.ts";
-import { QUOTA_POLL } from "./quota-poll.ts";
+import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
 import {
   SharedRouterStateClient,
   type SharedRouterStateSnapshot,
@@ -1702,6 +1702,8 @@ function applySharedStateSnapshot(
     fromSync: true
   });
   COOLDOWNS.restoreSyncState(snapshot.cooldowns);
+  const quotaPoll = mergeQuotaPollPersistence(QUOTA_POLL.persistenceSnapshot(), snapshot.persistedSections.quotaPoll);
+  if (quotaPoll) QUOTA_POLL.restore(quotaPoll);
   concurrencyManager.applySharedSyncState({
     ...snapshot.concurrency,
     externalSlotCounts: sumCountsExcludingGeneration(
@@ -1717,7 +1719,7 @@ function applySharedStateSnapshot(
   );
   if (options.isInitial) {
     for (const [section, value] of Object.entries(snapshot.persistedSections)) {
-      if (ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section)) continue;
+      if (ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section) || section === "quotaPoll") continue;
       if (Object.hasOwn(PERSISTED_SECTION_RESTORERS, section)) {
         PERSISTED_SECTION_RESTORERS[section]!(
           value,

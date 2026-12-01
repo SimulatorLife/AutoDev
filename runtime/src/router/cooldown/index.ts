@@ -1,4 +1,4 @@
-import { isRecord, type ProviderRole } from "@simulatorlife/autodev-core";
+import { isRecord, type ProviderRole, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
 import {
   isHardLimitClass,
   normalizeResetsAt
@@ -399,7 +399,7 @@ export class ProviderCooldowns {
       };
     };
 
-    if (failureClass === "authentication" || failureClass === "invalid_model") {
+    if (failureClass === "authentication" || failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS || failureClass === "invalid_model") {
       return record("config", this.config.providerCooldownMs);
     }
     if (failureClass === PROBE_FAILURE_CLASS) {

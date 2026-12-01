@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, realpathSync, rmSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import {
@@ -15,7 +15,7 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
 import { writeErrorLine } from "../shared/output.ts";
-import { hasXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion, XACPX_COORDINATOR_JOURNAL_ENV } from "../xacpx/coordinator-journal.ts";
+import { hasXacpxCoordinatorJournal, operatorRecoveryRequestSchema, xacpxCheckpointRequiredVersion, XACPX_COORDINATOR_JOURNAL_ENV, type XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../shared/router-ingress-client.ts";
 import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
 import { privateRead } from "../shared/private-service-files.ts";
@@ -883,6 +883,10 @@ export class RouterIngressSupervisor {
       return;
     }
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (request.method === "POST" && pathname === "/v1/xacpx/recovery") {
+      await this.handleXacpxOperatorRecovery(request, response);
+      return;
+    }
     if (request.method === "GET" && pathname === STATUS_PATH) {
       this.json(response, 200, this.getStatus());
       return;
@@ -928,6 +932,74 @@ export class RouterIngressSupervisor {
       return;
     }
     this.json(response, 404, { error: "not_found" });
+  }
+
+  private async handleXacpxOperatorRecovery(
+    request: IncomingMessage,
+    response: ServerResponse
+  ): Promise<void> {
+    const input = operatorRecoveryRequestSchema.safeParse(await this.readBody(request).catch(() => null));
+    if (!input.success) {
+      this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
+      return;
+    }
+    const admission = this.ingress.admitXacpxOwnerControl(input.data.coordinatorSession);
+    if (!admission) {
+      this.json(response, 409, { error: "no_live_owner", message: "No live coordinator owner; use the offline recovery command." });
+      return;
+    }
+    try {
+      const worker = this.workers.get(admission.generationId);
+      if (!worker?.connected)
+        throw new Error("Coordinator worker is no longer connected.");
+      const reply = await this.requestXacpxOwnerRecovery(worker, input.data, admission.signal);
+      this.json(response, reply.ok ? 200 : 409, reply.ok ? reply.result : { error: "recovery_refused", message: reply.message });
+    } catch (error) {
+      this.json(response, 503, { error: "recovery_outcome_unknown", message: error instanceof Error ? error.message : "Owner recovery outcome unknown; inspect again before retrying." });
+    } finally {
+      admission.finish();
+    }
+  }
+
+  private requestXacpxOwnerRecovery(
+    worker: ChildProcess, request: XacpxOperatorRecoveryRequest, signal: AbortSignal
+  ): Promise<{ ok: boolean; result?: unknown; message?: string }> {
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        worker.off("message", onMessage);
+        worker.off("disconnect", onDisconnect);
+        worker.off("exit", onDisconnect);
+        signal.removeEventListener("abort", onDisconnect);
+      };
+      const onDisconnect = () => {
+        cleanup();
+        reject(new Error("Coordinator owner disconnected; inspect again before retrying."));
+      };
+      const onMessage = (message: unknown) => {
+        if (!isRecord(message) || message.type !== "autodev-xacpx-operator-recovery-result" ||
+            message.id !== id || typeof message.ok !== "boolean") return;
+        cleanup();
+        resolve({ ok: message.ok, result: message.result,
+          ...(typeof message.message === "string" && { message: message.message }) });
+      };
+      const timer = setTimeout(onDisconnect, 5_000);
+      worker.on("message", onMessage);
+      worker.once("disconnect", onDisconnect);
+      worker.once("exit", onDisconnect);
+      signal.addEventListener("abort", onDisconnect, { once: true });
+      if (signal.aborted || !worker.connected) { onDisconnect(); return; }
+      // Only the authenticated control ingress can send this message on
+      // the private parent-child channel; no gateway RPC exposes it.
+      try {
+        worker.send({ type: "autodev-xacpx-operator-recovery", id, request }, (error) => {
+          if (error) onDisconnect();
+        });
+      } catch {
+        onDisconnect();
+      }
+    });
   }
 
   private async handleActivation(

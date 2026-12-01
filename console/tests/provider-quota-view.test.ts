@@ -1141,3 +1141,35 @@ test("ProviderDetailView shows Quota exhausted for a fresh provider-wide exhaust
   assert.match(readyMarkup, /data-provider-check-form="claude"/);
   assert.match(readyMarkup, /name="returnTo" value="\/providers\/claude"/);
 });
+
+test("Runtime routing quota decisions supersede the raw report for provider status", () => {
+  const provider = healthyProviderRecord("claude");
+  const blocked = {
+    ...provider,
+    routingQuota: {
+      models: [{
+        model: "claude-opus-4-7",
+        exclusion: {
+          source: "quota-axi" as const,
+          scope: "all_models",
+          limitingWindowId: "seven_day",
+          resetsAt: futureIso(60 * 60 * 1000)
+        }
+      }]
+    }
+  };
+  const blockedRow = rowFor(renderProvidersView(null, ["claude"], [blocked]), "claude");
+  assert.match(blockedRow, />Quota exhausted</u);
+  assert.doesNotMatch(blockedRow, />Ready</u);
+
+  const allowed = {
+    ...provider,
+    routingQuota: { models: [{ model: "claude-opus-4-7", exclusion: null }] }
+  };
+  const allowedRow = rowFor(
+    renderProvidersView(quotaReport([exhaustedQuotaProvider()]), ["claude"], [allowed]),
+    "claude"
+  );
+  assert.match(allowedRow, />Ready</u);
+  assert.doesNotMatch(allowedRow, />Quota exhausted</u);
+});

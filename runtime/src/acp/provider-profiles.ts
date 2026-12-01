@@ -82,6 +82,7 @@ export interface AcpProviderLaunchSpec {
   readonly provider: AcpProviderId;
   readonly role: string;
   readonly model: string;
+  readonly reasoningEffort?: string | null;
   /**
   The executor's name, as an operator would type it.
   */
@@ -321,6 +322,7 @@ export function buildAcpProviderLaunchSpec(
     programArgs,
     role: options.role,
     model: options.model,
+    reasoningEffort: options.reasoningEffort ?? null,
     cwd: options.cwd,
     systemPrompt: options.systemPrompt,
     readOnly: isReadOnly,
@@ -479,7 +481,15 @@ export function buildAcpProviderLaunchSpec(
         ...sharedFields,
         provider: "codex",
         args: [],
-        env: baseEnvironment,
+        // The adapter documents CODEX_CONFIG as the session config
+        // override. AUTODEV_MODEL alone is diagnostic, not a model selector.
+        env: {
+          ...baseEnvironment,
+          CODEX_CONFIG: JSON.stringify({
+            model: options.model,
+            ...(options.reasoningEffort && { model_reasoning_effort: options.reasoningEffort })
+          })
+        },
         isolation: {
           nativeTools: "runtime_permission_guard",
           nativePrompts: "runtime_permission_guard",

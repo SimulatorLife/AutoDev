@@ -20,6 +20,8 @@ import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/us
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import type { QuotaAxiResponse } from "quota-axi";
+import { isRecord } from "@simulatorlife/autodev-core";
+import { operatorRecoveryRequestSchema } from "../xacpx/coordinator-journal.ts";
 
 import {
   handleControlApiDiagnosticsRequest,
@@ -356,6 +358,23 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
     handleFatalProcessError("unhandled_rejection", reason);
   };
+    // This handler is reachable only from the ingress's private parent IPC,
+    // not the public Router listener or the XACPX orchestration socket.
+  const onOperatorRecovery = (message: unknown): void => {
+      if (!isRecord(message) || message.type !== "autodev-xacpx-operator-recovery" ||
+          typeof message.id !== "string" || !process.connected || !process.send) return;
+      const request = operatorRecoveryRequestSchema.safeParse(message.request);
+      let reply: { ok: boolean; result?: unknown; message?: string };
+      try {
+        if (!request.success || !xacpxIpcServer || processShutdown)
+          throw new Error("Coordinator recovery is unavailable in this worker.");
+        reply = { ok: true, result: xacpxIpcServer.operatorRecovery(request.data) };
+      } catch (error) {
+        reply = { ok: false, message: error instanceof Error ? error.message : "Coordinator recovery refused." };
+      }
+      process.send({ type: "autodev-xacpx-operator-recovery-result", id: message.id, ...reply }, () => {});
+  };
+
   const cleanup = () => {
     if (isCleanedUp) return;
     isCleanedUp = true;
@@ -383,6 +402,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     setControlApiLiveSessionsSource(null);
     setControlApiDiagnosticsRouterStatusSource(null);
     void closePlaytestingSafely();
+    process.off("message", onOperatorRecovery);
     process.off("uncaughtException", onUncaughtException);
     process.off("unhandledRejection", onUnhandledRejection);
     if (!processShutdown) {
@@ -398,7 +418,10 @@ export function startRouterServer(port = PORT, host = HOST): Server {
   process.on("unhandledRejection", onUnhandledRejection);
   process.on("SIGINT", onSigint);
   process.on("SIGTERM", onSigterm);
-  if (isManagedWorker) process.on("disconnect", onParentDisconnect);
+  if (isManagedWorker) {
+    process.on("disconnect", onParentDisconnect);
+    process.on("message", onOperatorRecovery);
+  }
   try {
     server.listen(port, host, () => {
       if (isCleanedUp) return;

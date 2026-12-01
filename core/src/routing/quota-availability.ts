@@ -1,0 +1,291 @@
+import type { ControlApiProvidersResponse } from "../control-api/providers.ts";
+
+type QuotaAxiSnapshot = NonNullable<ControlApiProvidersResponse["quotaAxi"]>;
+type QuotaAxiProvider = QuotaAxiSnapshot["providers"][number];
+
+/**
+A fresh, authoritative quota scope that quota-axi says is exhausted now.
+*/
+export interface ProviderQuotaExhaustion {
+  readonly scope: string;
+  readonly limitingWindowId: string;
+}
+
+export type QuotaAvailability = NonNullable<QuotaAxiProvider["quotaSemantics"]>["effectiveAvailability"][number];
+
+/** Both exhaustion and recovery require known, trusted bounding windows. */
+export function authoritativeQuotaScope(
+  entry: QuotaAxiProvider,
+  availability: QuotaAvailability
+): boolean {
+  return Boolean(
+    availability && typeof availability.scope === "string" &&
+    availability.status === "known" &&
+    availability.boundConflict === undefined &&
+    Array.isArray(availability.boundedBy) &&
+    availability.boundedBy.length > 0 &&
+    availability.boundedBy.every((id) =>
+      typeof id === "string" &&
+      !entry.state.untrustedWindowIds?.includes(id) &&
+      entry.windows.some((window) => window?.id === id && window.shareOf === undefined)
+    ) &&
+    ["exhausted_now", "through_reset", "projected_exhaustion"].includes(availability.runway?.status ?? "") &&
+    (availability.runway?.status !== "exhausted_now" ||
+      (typeof availability.runway.limitingWindowId === "string" &&
+        availability.boundedBy.includes(availability.runway.limitingWindowId)))
+  );
+}
+
+export function authoritativeExhaustion(
+  entry: QuotaAxiProvider,
+  availability: QuotaAvailability
+): ProviderQuotaExhaustion | null {
+  if (!authoritativeQuotaScope(entry, availability)) return null;
+  const limitingWindowId = availability.runway?.limitingWindowId;
+  if (
+    availability.runway?.status !== "exhausted_now" ||
+    typeof limitingWindowId !== "string" ||
+    !availability.boundedBy.includes(limitingWindowId)
+  ) return null;
+  return { scope: availability.scope, limitingWindowId };
+}
+
+export function antigravityRouteForExhaustion(
+  scope: string,
+  limitingWindowId: string
+): string | null {
+  if (
+    scope === "gemini" &&
+    (limitingWindowId === "gemini_5h" || limitingWindowId === "gemini_weekly")
+  ) {
+    return "antigravity-gemini";
+  }
+  if (
+    scope === "claude_gpt" &&
+    (limitingWindowId === "claude_gpt_5h" ||
+      limitingWindowId === "claude_gpt_weekly")
+  ) {
+    return "antigravity-claude-gpt";
+  }
+  if (
+    scope === "gemini_argon" &&
+    (limitingWindowId === "gemini_argon_5h" || limitingWindowId === "gemini_argon_weekly")
+  ) {
+    return "antigravity-argon";
+  }
+  return null;
+}
+
+export function isProviderWideRoutingScope(scope: string): boolean {
+  return scope === "all_models" || scope === "all_products";
+}
+
+function isModelScope(scope: string): boolean {
+  return scope.startsWith("model:");
+}
+
+/**
+The exhaustion that leaves a single-route provider unable to serve anything.
+
+A provider-wide scope (`all_models`/`all_products`), when reported, is the
+whole verdict: one exhausted model under a live provider-wide scope (Claude's
+`model:opus`) leaves the provider's other models serving. A provider that
+reports no provider-wide scope meters its capacity only per model family --
+MiniMax's `model:general`, bounded by both a 5h and a 7d window -- so it is
+exhausted once every model scope it reports is exhausted, whichever of its
+windows ran out. Non-routing workloads (`code_review`, `tools`, ...) never
+decide it.
+*/
+function providerRouteExhaustion(
+  entry: QuotaAxiProvider
+): ProviderQuotaExhaustion | null {
+  const availabilities = entry.quotaSemantics?.effectiveAvailability ?? [];
+  const providerWide = availabilities.filter((availability) =>
+    isProviderWideRoutingScope(availability.scope)
+  );
+  if (providerWide.length > 0) {
+    for (const availability of providerWide) {
+      const candidate = authoritativeExhaustion(entry, availability);
+      if (candidate !== null) return candidate;
+    }
+    return null;
+  }
+  const modelScopes = availabilities.filter((availability) =>
+    isModelScope(availability.scope)
+  );
+  if (modelScopes.length === 0) return null;
+  let first: ProviderQuotaExhaustion | null = null;
+  for (const availability of modelScopes) {
+    const candidate = authoritativeExhaustion(entry, availability);
+    if (candidate === null) return null;
+    first ??= candidate;
+  }
+  return first;
+}
+
+/**
+The shared Antigravity service has separate AutoDev routes. Do not fan an
+unfamiliar limiter out to every route row: both its quota scope and
+authoritative limiting window must identify the same family.
+*/
+function antigravityExhaustions(
+  entry: QuotaAxiProvider
+): [string, ProviderQuotaExhaustion][] {
+  const routes: [string, ProviderQuotaExhaustion][] = [];
+  for (const availability of entry.quotaSemantics?.effectiveAvailability ??
+    []) {
+    const candidate = authoritativeExhaustion(entry, availability);
+    if (candidate === null) continue;
+    const route = antigravityRouteForExhaustion(
+      candidate.scope,
+      candidate.limitingWindowId
+    );
+    if (route !== null) routes.push([route, candidate]);
+  }
+  return routes;
+}
+
+function hasValidGeneratedAt(report: QuotaAxiSnapshot): boolean {
+  return Number.isFinite(Date.parse(report.generatedAt));
+}
+
+export function isFreshQuotaEntry(entry: QuotaAxiProvider): boolean {
+  return entry.state.status === "fresh" && !entry.state.stale;
+}
+
+/**
+How much of the quota report can support an exhaustion count.
+
+Exhaustion is only ever projected from fresh readings, so a count of zero is
+an observation only when some fresh reading exists. `partial` means some
+entries are stale, failed or unreadable, so providers they cover are not
+known to be non-exhausted.
+*/
+export type QuotaExhaustionEvidence =
+  "fresh" | "partial" | "stale" | "invalid" | "missing";
+
+export function quotaExhaustionEvidence(
+  report: QuotaAxiSnapshot | null
+): QuotaExhaustionEvidence {
+  if (report === null) return "missing";
+  if (!hasValidGeneratedAt(report)) return "invalid";
+  const fresh = report.providers.filter(isFreshQuotaEntry).length;
+  if (fresh === 0) return "stale";
+  return fresh === report.providers.length ? "fresh" : "partial";
+}
+
+/**
+Projects quota-axi's explicit, fresh exhaustion verdicts onto Console
+provider rows: a provider is exhausted when *any* window bounding the
+capacity it routes is exhausted -- a free 5h window does not make a provider
+with an exhausted 7d window usable. Non-routing workloads (such as
+`code_review`, `tools`, or `grok_bot`), a single model scope beside a
+live provider-wide scope, stale readings, and raw percentages do not mark a
+usable provider unavailable.
+*/
+export function exhaustedQuotaByProvider(
+  report: QuotaAxiSnapshot | null
+): ReadonlyMap<string, ProviderQuotaExhaustion> {
+  const exhausted = new Map<string, ProviderQuotaExhaustion>();
+  if (report === null || !hasValidGeneratedAt(report)) return exhausted;
+
+  for (const entry of report.providers) {
+    if (!isFreshQuotaEntry(entry)) continue;
+    if (entry.provider !== "agy") {
+      const candidate = providerRouteExhaustion(entry);
+      if (candidate !== null && !exhausted.has(entry.provider))
+        exhausted.set(entry.provider, candidate);
+      continue;
+    }
+    for (const [providerId, candidate] of antigravityExhaustions(entry)) {
+      if (!exhausted.has(providerId)) exhausted.set(providerId, candidate);
+    }
+  }
+  return exhausted;
+}
+
+/** The allocation exclusion is evidence, not a health/cooldown mutation. */
+export interface CandidateQuotaExclusion extends ProviderQuotaExhaustion {
+  readonly source: "quota-axi";
+  readonly resetsAt: string | null;
+}
+
+/**
+ * Only known credential lanes are usable for managed allocations. A browser
+ * account is not inferred from a CLI subscription. Expanded/ambiguous lanes
+ * require explicit identity binding before they can exclude a candidate.
+ */
+export function quotaEntryForCandidate(
+  report: QuotaAxiSnapshot | null,
+  provider: string
+): QuotaAxiProvider | null {
+  if (!report || !Array.isArray(report.providers)) return null;
+  const identity = provider.startsWith("antigravity-") ? "agy" : provider;
+  if (!["agy", "claude", "codex", "minimax", "copilot"].includes(identity))
+    return null;
+  const matching = report.providers.filter((entry) => entry.provider === identity);
+  const key = identity === "codex" ? "codex-home" : "default";
+  const bound = matching.filter((entry) =>
+    (Array.isArray(entry.accountKeys) && entry.accountKeys.includes(key)) ||
+    (entry.accountKeys === undefined && !entry.accountKey && matching.length === 1)
+  );
+  return bound.length === 1 ? bound[0]! : null;
+}
+
+/** Model scope names are vendor-owned; match only established families. */
+function scopeCoversCandidate(
+  provider: string,
+  model: string,
+  exhaustion: ProviderQuotaExhaustion
+): boolean {
+  const { scope, limitingWindowId } = exhaustion;
+  if (provider.startsWith("antigravity-"))
+    return antigravityRouteForExhaustion(scope, limitingWindowId) === provider;
+  if (isProviderWideRoutingScope(scope)) return true;
+  const normalized = model.toLowerCase();
+  if (provider === "claude") {
+    return ["opus", "sonnet", "haiku", "fable"].some((family) =>
+      scope === `model:${family}` &&
+      new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u").test(normalized)
+    );
+  }
+  if (provider === "minimax")
+    return scope === "model:general" && /^minimax-m[0-9]/u.test(normalized);
+  return scope === `model:${normalized}`;
+}
+
+/**
+ * Evaluate a single known credential lane. A fresh observation can exclude
+ * through its explicit reset; without a reset, the caller's observation age
+ * bounds the decision. Expired windows cannot exclude a new allocation.
+ */
+export function candidateQuotaExclusion(
+  entry: QuotaAxiProvider | null,
+  candidate: { provider: string; model: string },
+  observedAt: number,
+  now: number,
+  maxAgeMs: number
+): CandidateQuotaExclusion | null {
+  if (!entry || !entry.state || !isFreshQuotaEntry(entry) ||
+      !Number.isFinite(observedAt) || observedAt > now ||
+      !Array.isArray(entry.windows)) return null;
+  const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
+  const observation = Number.isFinite(refreshedAt)
+    ? Math.min(observedAt, refreshedAt)
+    : observedAt;
+  const availabilities = entry.quotaSemantics?.effectiveAvailability;
+  if (!Array.isArray(availabilities)) return null;
+  for (const availability of availabilities) {
+    const exhaustion = authoritativeExhaustion(entry, availability);
+    if (!exhaustion || !scopeCoversCandidate(candidate.provider, candidate.model, exhaustion))
+      continue;
+    const window = entry.windows.find((item) => item.id === exhaustion.limitingWindowId);
+    const resetsAt = window?.resetsAt ?? null;
+    const reset = Date.parse(resetsAt ?? "");
+    // Only observations fresh when accepted may establish durable exclusion.
+    if (Number.isFinite(reset) ? reset <= now : now - observation > maxAgeMs)
+      continue;
+    return { ...exhaustion, source: "quota-axi", resetsAt: Number.isFinite(reset) ? resetsAt : null };
+  }
+  return null;
+}

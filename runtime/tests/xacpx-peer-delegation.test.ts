@@ -1155,6 +1155,65 @@ test("coordinator journal preserves completed work across IPC worker restart and
   }
 });
 
+test("live journal owner reconciles only exact idle legacy quarantine without stopping unrelated coordinators", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-live-recovery-"));
+  const journalRoot = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const foreign = path.join(root, "foreign");
+  mkdirSync(foreign);
+  const coordinatorSession = "legacy-live";
+  let prompts = 0;
+  const start = () => startXacpxOrchestrationIpcServer({
+    socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
+    manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
+  });
+  let ipc = await start();
+  const register = (session = coordinatorSession) => rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: session, workspace: root });
+  try {
+    await register();
+    const original = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    await ipc.close();
+    const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    try {
+      assert.ok(journal.previous);
+      const { recoveryTickets: _tickets, ...legacy } = journal.previous;
+      journal.save({ ...legacy, mayHaveExecuted: true });
+    } finally { journal.close(); }
+    ipc = await start();
+    await register();
+    await register("unrelated");
+    const other = await spawnWorker(socketPath, "unrelated", "explorer", root);
+    const scope = { coordinatorSession, workspace: root };
+    const report = ipc.operatorRecovery({ action: "inspect", ...scope }) as {
+      checkpointDigest: string; legacyDirty: boolean; quarantined: boolean; liveOwner: boolean; tasks: Array<{ taskId: string }>;
+    };
+    assert.equal(report.legacyDirty, true);
+    assert.equal(report.quarantined, true);
+    assert.equal(report.liveOwner, true);
+    assert.equal(report.tasks[0]?.taskId, original.taskId);
+    assert.throws(() => ipc.operatorRecovery({ action: "inspect", ...scope, workspace: foreign }), /matching live coordinator/u);
+    assert.throws(() => ipc.operatorRecovery({ action: "reconcile", ...scope,
+      checkpointDigest: "0".repeat(64), evidence: "test evidence" }), /exact inspected/u);
+    const denied = await sendIpc(socketPath, "coordinator.operator_recovery", {
+      ...scope, action: "reconcile", checkpointDigest: report.checkpointDigest, evidence: "not an operator"
+    });
+    assert.equal(denied.ok, false, "ordinary orchestration RPC must never expose operator recovery");
+    assert.deepEqual(ipc.operatorRecovery({ action: "reconcile", ...scope,
+      checkpointDigest: report.checkpointDigest, evidence: "fixture verified predecessor settlement" }),
+      { reconciled: true, coordinatorSession });
+    const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
+    assert.equal(restored.resultText, "RESULT_1");
+    const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    assert.notEqual(fresh.workerSession, original.workerSession);
+    const reused = await spawnWorker(socketPath, "unrelated", "explorer", root);
+    assert.equal(reused.workerSession, other.workerSession);
+    assert.equal(prompts, 4, "no historical task was replayed");
+  } finally {
+    await ipc.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-acp-receipts-"));
   const journalRoot = path.join(root, "journal");

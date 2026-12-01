@@ -36,6 +36,9 @@ import {
   providerCapabilities
 } from "./execution-contract.ts";
 
+import { COOLDOWNS } from "./cooldown/index.ts";
+import { QUOTA_POLL } from "./quota-poll.ts";
+
 export const ROLE_NAMES = [
   "default",
   "docs-researcher",
@@ -110,6 +113,30 @@ export interface RoutingConfig {
 export interface Candidate extends ProviderRoute {
   model: string;
   reasoningEffort?: string | null;
+}
+
+/** Structural session pin consumed by the canonical selection policy. */
+export interface SessionSelectionPin {
+  readonly sessionId: string;
+  readonly role: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly reasoningEffort: string | null;
+}
+
+export class AllocationUnavailableError extends Error {
+  override readonly name = "AllocationUnavailableError";
+}
+
+/** A transport proved that no task was submitted and its executor settled. */
+export class AllocationAttemptRejected extends Error {
+  readonly candidate: Pick<Candidate, "provider" | "model">;
+
+  constructor(candidate: Pick<Candidate, "provider" | "model">, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "AllocationAttemptRejected";
+    this.candidate = candidate;
+  }
 }
 
 export interface OrchestratorCandidate extends Candidate {
@@ -1717,6 +1744,194 @@ export class RoutingPolicy {
         }
       ];
     });
+  }
+
+  /** Exact effective-model quota decisions used by Control API and allocation. */
+  routingQuota(provider: string, now = Date.now()) {
+    const models = new Set<string>();
+    for (const candidate of [
+      ...this.orchestratorCandidates(() => 0),
+      ...Object.keys(this.config.roles).flatMap((role) => this.roleCandidates(role, () => 0))
+    ]) {
+      if (candidate.provider === provider) models.add(candidate.model);
+    }
+    return {
+      models: [...models].sort().map((model) => ({
+        model,
+        exclusion: QUOTA_POLL.exclusion({ provider, model }, now)
+      }))
+    };
+  }
+
+  /** Shared availability guard for all managed allocations and pinned turns. */
+  allocationBlocker(
+    candidate: Pick<Candidate, "provider" | "model">,
+    now = Date.now()
+  ): string | null {
+    const quota = QUOTA_POLL.exclusion(candidate, now);
+    if (quota) {
+      return `quota exhausted (${quota.scope}, ${quota.limitingWindowId}${quota.resetsAt ? `, resets ${quota.resetsAt}` : ""})`;
+    }
+    return COOLDOWNS.isCooling(candidate.provider, now, candidate.model)
+      ? "cooling down"
+      : null;
+  }
+
+  private selectPinnedCandidate(
+    pinned: SessionSelectionPin,
+    role: string,
+    tier: string | null,
+    scope: ProviderRole
+  ): Candidate {
+    const { sessionId, provider, model, reasoningEffort } = pinned;
+    if (pinned.role !== role) {
+      throw new Error(
+        `Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`
+      );
+    }
+    const disabledReason = this.routeDisabledReason(pinned, scope);
+    if (disabledReason === "model_disabled") {
+      throw new Error(
+        `Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`
+      );
+    }
+    const route = this.providerRoute(provider);
+    const isRanked =
+      tier !== null &&
+      this
+        .effectiveProviderGroups(tier, scope)
+        .some((group) => group.includes(provider));
+    if (
+      !route ||
+      disabledReason !== null ||
+      !isRanked ||
+      !this.providerReachesRoleMcp(provider, role)
+    ) {
+      throw new Error(
+        `Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`
+      );
+    }
+    const blocked = this.allocationBlocker({ provider, model });
+    if (blocked) {
+      throw new Error(
+        `Pinned provider '${provider}' is ${blocked}; start a new session instead of hopping mid-session.`
+      );
+    }
+    return { ...route, model, reasoningEffort };
+  }
+
+  private unavailableCandidateDetails(
+    tier: string,
+    scope: ProviderRole,
+    role: string
+  ): string {
+    const blockers = this.tierServingBlockers(tier, scope);
+    const excluded = this.excludedProviders(tier, scope);
+    const reasons = new Map(
+      excluded.map(({ provider, reason }) => [provider, reason])
+    );
+    for (const provider of blockers.disabled) {
+      if (!reasons.has(provider)) reasons.set(provider, "disabled");
+    }
+    for (const provider of blockers.cannotDelegate) {
+      reasons.set(provider, "delegation unavailable");
+    }
+    const genericReason = "no eligible model or execution transport";
+    for (const provider of blockers.servable) {
+      if (!reasons.has(provider)) reasons.set(provider, genericReason);
+    }
+    const tierProviders = this
+      .effectiveProviderGroups(tier, scope)
+      .flat();
+    for (const provider of tierProviders) {
+      const known = reasons.get(provider);
+      if (known !== undefined && known !== genericReason) continue;
+      if (this.providerReachesRoleMcp(provider, role)) continue;
+      reasons.set(
+        provider,
+        `its transport cannot reach the MCP surface of role '${role}'`
+      );
+    }
+    return Array.from(
+      reasons,
+      ([provider, reason]) => `${provider}: ${reason}`
+    ).join("; ");
+  }
+
+  selectSessionCandidate(
+    role: string,
+    pinned: SessionSelectionPin | null = null,
+    excluded: ReadonlySet<string> = new Set()
+  ): Candidate {
+    const scope = role === "orchestrator" ? "orchestrator" : "subagent";
+    const tier =
+      scope === "orchestrator"
+        ? this.config.orchestrator.tier
+        : this.tierForRole(role);
+
+    if (pinned) return this.selectPinnedCandidate(pinned, role, tier, scope);
+
+    const rawCandidates =
+      scope === "orchestrator"
+        ? this.orchestratorCandidates()
+        : this.roleCandidates(role);
+    const eligible = rawCandidates.filter((candidate) =>
+      this.providerReachesRoleMcp(candidate.provider, role)
+    );
+    const rejected: string[] = [];
+    const now = Date.now();
+    for (const candidate of eligible) {
+      const blocker = excluded.has(providerModelKey(candidate.provider, candidate.model))
+        ? "already attempted"
+        : this.allocationBlocker(candidate, now);
+      if (!blocker) return candidate;
+      rejected.push(`${candidate.provider}/${candidate.model}: ${blocker}`);
+    }
+    if (eligible.length > 0) {
+      throw new AllocationUnavailableError(
+        `All eligible provider candidates for role '${role}' are unavailable: ${rejected.join("; ")}.`
+      );
+    }
+
+    const details = tier
+      ? this.unavailableCandidateDetails(tier, scope, role)
+      : "";
+    throw new AllocationUnavailableError(
+      `No eligible provider candidate found for role '${role}'.${details ? ` ${details}.` : ""}`
+    );
+  }
+
+
+  /**
+   * One bounded allocation fallback loop. The executor alone can attest to
+   * safe rejection; arbitrary prompt/transport failures are never replayed.
+   * Each retry re-evaluates live state and excludes every attempted route.
+   */
+  async executeWithAllocationFallback<T>(
+    role: string,
+    attempt: (excluded: ReadonlySet<string>) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const excluded = new Set<string>();
+    let lastRejection: AllocationAttemptRejected | undefined;
+    // One attempt per configured route, including when no cooldown was set.
+    const maxAttempts = this.providerIds().length;
+    for (let index = 0; index < maxAttempts; index += 1) {
+      signal?.throwIfAborted();
+      try {
+        return await attempt(excluded);
+      } catch (error) {
+        if (lastRejection && error instanceof AllocationUnavailableError) {
+          throw new Error(`${lastRejection.message}; ${error.message}`, { cause: lastRejection.cause });
+        }
+        if (!(error instanceof AllocationAttemptRejected)) throw error;
+        lastRejection = error;
+        const key = providerModelKey(error.candidate.provider, error.candidate.model);
+        if (excluded.has(key)) throw error.cause;
+        excluded.add(key);
+      }
+    }
+    throw lastRejection?.cause ?? new Error(`No provider allocation for role '${role}'.`);
   }
 
   roleCandidates(

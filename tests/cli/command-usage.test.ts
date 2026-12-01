@@ -107,7 +107,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
     ["gateway", "gateway command", "check-tasks, check-tools, or check-xacpx"],
-    ["xacpx", "xacpx recovery command", "inspect, or reconcile"]
+    ["xacpx", "xacpx recovery command", "inspect, reconcile, inspect-live, or reconcile-live"]
   ] as const) {
     assert.throws(
       () => runMain([command], STUBS),
@@ -185,7 +185,7 @@ function acceptedList(command: string): string {
       return "check-tasks, check-tools, or check-xacpx";
     }
     case "xacpx": {
-      return "inspect, or reconcile";
+      return "inspect, reconcile, inspect-live, or reconcile-live";
     }
     default: {
       throw new Error(`no accepted list for ${command}`);

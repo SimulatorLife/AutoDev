@@ -70,6 +70,49 @@ export interface XacpxCoordinatorCheckpoint {
 
 export const XACPX_COORDINATOR_JOURNAL_ENV = "AUTODEV_XACPX_COORDINATOR_JOURNAL_DIR";
 
+const operatorRecoveryScope = {
+  coordinatorSession: z.string().trim().min(1).max(1024),
+  workspace: z.string().max(4096).refine((value) => path.isAbsolute(value))
+};
+export const operatorRecoveryRequestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("inspect"), ...operatorRecoveryScope }).strict(),
+  z.object({
+    action: z.literal("reconcile"), ...operatorRecoveryScope,
+    checkpointDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    evidence: z.string().trim().min(1).max(4096)
+  }).strict()
+]);
+export type XacpxOperatorRecoveryRequest = z.infer<typeof operatorRecoveryRequestSchema>;
+
+export function inspectCoordinatorCheckpoint(snapshot: XacpxCoordinatorCheckpoint) {
+  return {
+    coordinatorSession: snapshot.coordinatorSession,
+    workspace: snapshot.workspaceRoot,
+    checkpointDigest: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"),
+    legacyDirty: snapshot.mayHaveExecuted && snapshot.recoveryTickets === undefined,
+    terminal: snapshot.tasks.every((task) => ["completed", "failed", "cancelled"].includes(task.status)) &&
+      snapshot.peers.every((peer) => !["running", "needs_confirmation"].includes(peer.status)),
+    recoveryTickets: snapshot.recoveryTickets?.length ?? null,
+    tasks: snapshot.tasks.map(({ taskId, status, workerSession }) => ({ taskId, status, workerSession }))
+  };
+}
+
+/** Only the current exclusive journal owner can publish an attestation. */
+export function reconcileLegacyCoordinatorCheckpoint(
+  journal: ReturnType<typeof openXacpxCoordinatorJournal>,
+  snapshot: XacpxCoordinatorCheckpoint,
+  digest: string,
+  evidence: string
+): void {
+  const report = inspectCoordinatorCheckpoint(snapshot);
+  if (!report.legacyDirty || !report.terminal || digest !== report.checkpointDigest || !evidence.trim())
+    throw new Error("Only the exact inspected, terminal, legacy dirty checkpoint can be reconciled by operator attestation.");
+  // Terminal task records are not cleanup proof. This records independent
+  // operator verification, never fabricates a machine settlement receipt.
+  journal.recordOperatorReconciliation(digest, evidence);
+  journal.save({ ...snapshot, mayHaveExecuted: false, recoveryTickets: [] });
+}
+
 function directory(root: string, session: string): string {
   return path.join(root, createHash("sha256").update(session).digest("hex"));
 }
@@ -127,6 +170,7 @@ export function xacpxCheckpointRequiredVersion(root: string, session: string, wo
 /** The Router worker owns this exclusive lease until its coordinator retires. */
 export function openXacpxCoordinatorJournal(root: string, session: string, workspace: string): {
   readonly previous: XacpxCoordinatorCheckpoint | null;
+  readCurrent(): XacpxCoordinatorCheckpoint | null;
   save(checkpoint: XacpxCoordinatorCheckpoint): void;
   createTicket(record: (id: string) => void): number;
   ticketsSettled(ids: readonly string[]): boolean;
@@ -150,6 +194,11 @@ export function openXacpxCoordinatorJournal(root: string, session: string, works
     };
     return {
       previous,
+      readCurrent() {
+        if (closed) throw new Error("XACPX coordinator journal is closed.");
+        const raw = privateRead(file);
+        return raw ? decode(raw, session, workspace) : null;
+      },
       save(checkpoint) {
         if (closed) throw new Error("XACPX coordinator journal is closed.");
         const encoded = JSON.stringify(checkpoint);

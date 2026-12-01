@@ -20,6 +20,7 @@ import {
 } from "@simulatorlife/autodev-runtime/router/persistence";
 
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import { mergeQuotaPollPersistence } from "./quota-poll.ts";
 
 export interface CooldownSyncSnapshot {
   cooldowns: Record<string, CooldownEntry>;
@@ -585,12 +586,24 @@ export class SharedRouterStateServer {
       }
 
       case "report_persisted_sections": {
+        let quotaChanged = false;
         if (isRecord(payload.sections)) {
           for (const key of PASS_THROUGH_PERSISTED_KEYS) {
-            if (key in payload.sections) {
+            if (!(key in payload.sections)) continue;
+            if (key === "quotaPoll") {
+              const merged = mergeQuotaPollPersistence(this.persistedSections[key], payload.sections[key]);
+              if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {
+                this.persistedSections[key] = merged;
+                quotaChanged = true;
+              }
+            } else {
               this.persistedSections[key] = cloneRecord(payload.sections[key]);
             }
           }
+        }
+        if (quotaChanged) {
+          this.version += 1;
+          this.broadcast();
         }
         if (payload.persistNow === true) {
           const persisted = await this.persistence.persistNow();

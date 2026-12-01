@@ -22,6 +22,13 @@ A provider that is waiting keeps the entry it had -- state, error, windows
 and retry moment carried forward unchanged -- so the Console keeps showing
 what was last read and why it is not newer.
 */
+import {
+  authoritativeQuotaScope,
+  candidateQuotaExclusion,
+  type CandidateQuotaExclusion,
+  isFreshQuotaEntry,
+  quotaEntryForCandidate
+} from "@simulatorlife/autodev-core";
 import type { QuotaAxiResponse } from "quota-axi";
 
 type QuotaAxiEntry = QuotaAxiResponse["providers"][number];
@@ -78,7 +85,20 @@ The persisted form of the poll's record.
 export interface QuotaPollPersistence {
   readonly report: QuotaAxiResponse | null;
   readonly readAt: Readonly<Record<string, number>>;
+  readonly routingEvidence?: Readonly<Record<string, readonly RoutingQuotaObservation[]>>;
 }
+
+interface RoutingQuotaObservation {
+  readonly entry: QuotaAxiEntry;
+  readonly observedAt: number;
+}
+
+function observationScope(observation: RoutingQuotaObservation): string {
+  return observation.entry.quotaSemantics!.effectiveAvailability[0]!.scope;
+}
+
+// No-reset evidence must be requalified; Claude is read every five minutes.
+export const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
 
 function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
   const retryAt = Date.parse(entry.state?.retryAfter ?? "");
@@ -106,6 +126,7 @@ function isQuotaAxiReport(value: unknown): value is QuotaAxiResponse {
 export class QuotaPoll {
   private current: QuotaAxiResponse | null = null;
   private readonly readAt = new Map<string, number>();
+  private readonly routingEvidence = new Map<string, readonly RoutingQuotaObservation[]>();
   private readonly intervals: Readonly<Record<string, number>>;
 
   constructor(
@@ -157,23 +178,68 @@ export class QuotaPoll {
   the carried entries of the ones that were deferred.
   */
   accept(next: QuotaAxiResponse, plan: QuotaPollPlan, nowMs: number): void {
-    for (const entry of next.providers) this.readAt.set(entry.provider, nowMs);
+    if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
+    const reportTime = Date.parse(next.generatedAt);
+    for (const provider of new Set(next.providers.map((entry) => entry.provider))) {
+      this.readAt.set(provider, nowMs);
+      const route = provider === "agy" ? "antigravity-gemini" : provider;
+      const entry = quotaEntryForCandidate(next, route);
+      if (!entry) {
+        // Ambiguous or changed credential selection must not inherit a block.
+        this.routingEvidence.delete(provider);
+        continue;
+      }
+      if (!isFreshQuotaEntry(entry) || !Number.isFinite(reportTime) || reportTime > nowMs) continue;
+      const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
+      const observedAt = Math.min(nowMs, reportTime, Number.isFinite(refreshedAt) ? refreshedAt : nowMs);
+      if (nowMs - observedAt > QUOTA_ROUTING_MAX_AGE_MS) continue;
+      const prior = this.routingEvidence.get(provider) ?? [];
+      const observations = new Map(prior.map((item) => [observationScope(item), item]));
+      const scopes = entry.quotaSemantics?.effectiveAvailability;
+      if (!Array.isArray(scopes)) continue;
+      for (const scope of scopes) {
+        if (!authoritativeQuotaScope(entry, scope)) continue;
+        const old = observations.get(scope.scope);
+        if (old && observedAt < old.observedAt) continue;
+        observations.set(scope.scope, {
+          observedAt,
+          entry: {
+            ...entry,
+            quotaSemantics: { ...entry.quotaSemantics!, effectiveAvailability: [scope] }
+          }
+        });
+      }
+      this.routingEvidence.set(provider, [...observations.values()]);
+    }
     const previous = this.current;
     if (previous === null || plan.deferred.size === 0) {
       this.current = next;
       return;
     }
-    const merged = new Map<string, QuotaAxiEntry>();
-    for (const entry of next.providers) merged.set(entry.provider, entry);
-    for (const entry of previous.providers) {
-      if (!plan.deferred.has(entry.provider) || merged.has(entry.provider)) continue;
-      merged.set(entry.provider, entry);
+    const updated = new Set(next.providers.map((entry) => entry.provider));
+    const carried = previous.providers.filter(
+      (entry) => plan.deferred.has(entry.provider) && !updated.has(entry.provider)
+    );
+    this.current = { ...next, providers: [...next.providers, ...carried] };
+  }
+
+  exclusion(candidate: { provider: string; model: string }, now = Date.now()): CandidateQuotaExclusion | null {
+    const identity = candidate.provider.startsWith("antigravity-") ? "agy" : candidate.provider;
+    for (const observation of this.routingEvidence.get(identity) ?? []) {
+      const exclusion = candidateQuotaExclusion(
+        observation.entry, candidate, observation.observedAt, now, QUOTA_ROUTING_MAX_AGE_MS
+      );
+      if (exclusion) return exclusion;
     }
-    this.current = { ...next, providers: [...merged.values()] };
+    return null;
   }
 
   persistenceSnapshot(): QuotaPollPersistence {
-    return { report: this.current, readAt: Object.fromEntries(this.readAt) };
+    return {
+      report: this.current,
+      readAt: Object.fromEntries(this.readAt),
+      routingEvidence: Object.fromEntries(this.routingEvidence)
+    };
   }
 
   /**
@@ -183,14 +249,32 @@ export class QuotaPoll {
   restore(value: unknown): boolean {
     this.current = null;
     this.readAt.clear();
+    this.routingEvidence.clear();
     if (value === null || typeof value !== "object") return false;
-    const { report, readAt } = value as Partial<QuotaPollPersistence>;
+    const { report, readAt, routingEvidence } = value as Partial<QuotaPollPersistence>;
     if (!isQuotaAxiReport(report)) return false;
     this.current = report;
     if (readAt !== null && typeof readAt === "object") {
       for (const [provider, at] of Object.entries(readAt)) {
         if (typeof at === "number" && Number.isFinite(at))
           this.readAt.set(provider, at);
+      }
+    }
+    if (routingEvidence && typeof routingEvidence === "object") {
+      for (const [provider, observations] of Object.entries(routingEvidence)) {
+        const route = provider === "agy" ? "antigravity-gemini" : provider;
+        if (quotaEntryForCandidate(report, route) === null || !Array.isArray(observations)) continue;
+        const valid = observations.filter((observation: RoutingQuotaObservation) => {
+          if (!observation || typeof observation !== "object" ||
+              !Number.isFinite(observation.observedAt) ||
+              observation.entry?.provider !== provider ||
+              !isQuotaAxiReport({ generatedAt: report.generatedAt, providers: [observation.entry] }) ||
+              !isFreshQuotaEntry(observation.entry)) return false;
+          const scopes = observation.entry.quotaSemantics?.effectiveAvailability;
+          return Array.isArray(scopes) && scopes.length === 1 &&
+            authoritativeQuotaScope(observation.entry, scopes[0]!);
+        });
+        this.routingEvidence.set(provider, valid);
       }
     }
     return true;
@@ -201,3 +285,54 @@ export class QuotaPoll {
 The router process's quota poll.
 */
 export const QUOTA_POLL = new QuotaPoll();
+
+/**
+ * Join worker-generation snapshots by individual vendor read time, not the
+ * aggregate generatedAt (which also advances when another vendor is read).
+ * A retiring worker may never replace a newer vendor observation.
+ */
+export function mergeQuotaPollPersistence(
+  current: unknown,
+  incoming: unknown
+): QuotaPollPersistence | null {
+  const left = new QuotaPoll();
+  const right = new QuotaPoll();
+  const hasLeft = left.restore(current);
+  const hasRight = right.restore(incoming);
+  if (!hasRight) return hasLeft ? left.persistenceSnapshot() : null;
+  if (!hasLeft) return right.persistenceSnapshot();
+  const a = left.persistenceSnapshot();
+  const b = right.persistenceSnapshot();
+  const reportA = a.report!;
+  const reportB = b.report!;
+  const providers = new Set([
+    ...reportA.providers.map((entry) => entry.provider),
+    ...reportB.providers.map((entry) => entry.provider)
+  ]);
+  const entries: QuotaAxiEntry[] = [];
+  const readAt: Record<string, number> = { ...a.readAt };
+  const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> = {};
+  for (const provider of providers) {
+    const oldAt = a.readAt[provider] ?? -Infinity;
+    const newAt = b.readAt[provider] ?? -Infinity;
+    const selected = newAt > oldAt ? b : a;
+    entries.push(...selected.report!.providers.filter((entry) => entry.provider === provider));
+    const time = selected.readAt[provider];
+    if (time !== undefined) readAt[provider] = time;
+    const route = provider === "agy" ? "antigravity-gemini" : provider;
+    if (quotaEntryForCandidate(selected.report, route) === null) continue;
+    const observations = new Map<string, RoutingQuotaObservation>();
+    for (const item of [
+      ...(a.routingEvidence?.[provider] ?? []),
+      ...(b.routingEvidence?.[provider] ?? [])
+    ]) {
+      const scope = observationScope(item);
+      const prior = observations.get(scope);
+      if (!prior || item.observedAt > prior.observedAt) observations.set(scope, item);
+    }
+    routingEvidence[provider] = [...observations.values()];
+  }
+  const latest = Date.parse(reportB.generatedAt) > Date.parse(reportA.generatedAt)
+    ? reportB : reportA;
+  return { report: { ...latest, providers: entries }, readAt, routingEvidence };
+}

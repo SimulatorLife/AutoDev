@@ -15,6 +15,7 @@ export * from "./playtesting/index.ts";
 export * from "./prompts/types.ts";
 export * from "./reconciliation/index.ts";
 export * from "./routing/antigravity.ts";
+export * from "./routing/quota-availability.ts";
 export * from "./routing/types.ts";
 export * from "./shared/control-characters.ts";
 export * from "./shared/object-guards.ts";

@@ -263,6 +263,19 @@ export const controlApiProviderRecordSchema = z
       .readonly(),
     orchestratorReasoningEffort: z.string().nullable(),
     health: controlApiProviderHealthSchema.nullable(),
+    // Runtime's exact configured-candidate quota decisions. Optional for
+    // compatibility with historical responses from before quota-aware routing.
+    routingQuota: z.object({
+      models: z.array(z.object({
+        model: z.string(),
+        exclusion: z.object({
+          source: z.literal("quota-axi"),
+          scope: z.string(),
+          limitingWindowId: z.string(),
+          resetsAt: z.string().nullable()
+        }).nullable()
+      })).readonly()
+    }).exactOptional(),
     reconciliation: reconciliationViewSchema
   })
   .readonly();

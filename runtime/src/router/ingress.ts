@@ -549,6 +549,14 @@ export class RouterIngress {
     return true;
   }
 
+  /** Operator management must use the existing owner, never create affinity. */
+  admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
+    const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
+    const generation = id ? this.generations.get(id) : undefined;
+    return generation && generation.state !== "retired"
+      ? this.admitRequest(generation) : null;
+  }
+
   /**
    * A lost coordinator can be re-registered only when durable admission
    * evidence proves it never received a state-changing operation, or a
