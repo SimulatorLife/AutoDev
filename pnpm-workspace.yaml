@@ -4,8 +4,28 @@ packages:
   - core
   - data
 
+# The one place a shared dependency's version is stated. A workspace that
+# declares a dependency another workspace declares reads its version from
+# here with `catalog:`, so the two can never disagree.
 catalog:
+  "@opentelemetry/api": ^1.10.0
+  "@opentelemetry/sdk-metrics": ^3.1.1
+  "@opentelemetry/sdk-trace": ^3.1.1
   "@types/node": ^26.6.11
+  cockatiel: 4.0.0
+  playwright-core: 1.65.1
+  quota-axi: 0.1.70
+  smol-toml: ^1.9.1
+  typescript: 7.0.2
+  typescript7: npm:typescript@7.0.2
+  zod: ^4.6.7
+
+# TypeScript 6.0.3 stays only where a tool resolves `typescript` by name and
+# needs its classic JavaScript API. The `typescript7` alias above carries the
+# compiler's version, so the two entries must name the same release.
+catalogs:
+  typescript-api:
+    typescript: 6.0.3
 
 allowBuilds:
   "@anthropic-ai/claude-code": true

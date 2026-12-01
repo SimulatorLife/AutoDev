@@ -532,28 +532,43 @@ test("every npm-transport source locks the version the workspace installs", () =
   const npmLock = asObject(readJson(rulesyncNpmLockPath));
   const npmLocked = asObject(npmLock.sources);
   for (const [source, entry] of npmSources) {
-    const declared = workspaceProjects.flatMap((project) => {
+    const declaring = workspaceProjects.filter((project) => {
       const manifest = readJson(
         join(repositoryRoot, project, "package.json")
       ) as {
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
       };
-      return [
-        manifest.dependencies?.[source],
-        manifest.devDependencies?.[source]
-      ].filter((value): value is string => typeof value === "string");
+      return Boolean(
+        manifest.dependencies?.[source] ?? manifest.devDependencies?.[source]
+      );
     });
-    assert.ok(declared.length > 0, `${source} is not a workspace dependency`);
+    assert.ok(declaring.length > 0, `${source} is not a workspace dependency`);
+    // A manifest states where a version lives -- a range, an exact pin or a
+    // catalog entry -- and the version the workspace installs is the one the
+    // installed package reports. That is the version the lock has to name.
+    const installed = declaring.flatMap((project) => {
+      const installedManifest = join(
+        repositoryRoot,
+        project,
+        "node_modules",
+        source,
+        "package.json"
+      );
+      if (!existsSync(installedManifest)) return [];
+      const manifest = readJson(installedManifest) as { version?: string };
+      return manifest.version ? [manifest.version] : [];
+    });
+    assert.ok(installed.length > 0, `${source} is not installed`);
     assert.equal(
-      new Set(declared).size,
+      new Set(installed).size,
       1,
       `${source} is installed at more than one version`
     );
-    const installed = [...new Set(declared)][0]!;
+    const version = [...new Set(installed)][0]!;
     const locked = asObject(npmLocked[source]);
     assert.equal(locked.requestedVersion, "latest", source);
-    assert.equal(locked.resolvedVersion, installed, source);
+    assert.equal(locked.resolvedVersion, version, source);
     // The manifest names the package, not a version: the lockfile pins it.
     assert.equal(entry.ref, undefined, source);
   }

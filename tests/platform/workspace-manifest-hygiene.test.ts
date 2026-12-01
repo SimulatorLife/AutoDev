@@ -346,3 +346,265 @@ test("a cross-workspace import reaches for an export the target declares", () =>
   }
   assert.deepEqual(offenders, []);
 });
+
+/**
+The manifest sections that declare a dependency.
+*/
+const DEPENDENCY_SECTIONS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies"
+] as const;
+
+/**
+The comparator the catalog names are ordered with.
+*/
+const NAME_COLLATOR = new Intl.Collator();
+
+/**
+One dependency one workspace declares.
+*/
+interface DependencyDeclaration {
+  /**
+  The dependency's name.
+  */
+  readonly name: string;
+  /**
+  The workspace that declares it, "" for the repository root.
+  */
+  readonly workspace: string;
+  /**
+  The version the workspace states.
+  */
+  readonly specifier: string;
+}
+
+/**
+Every dependency the workspaces declare.
+*/
+function dependencyDeclarations(): DependencyDeclaration[] {
+  const declarations: DependencyDeclaration[] = [];
+  for (const workspace of WORKSPACES) {
+    const manifest = JSON.parse(
+      readFileSync(
+        path.join(repositoryRoot, workspace.directory, "package.json"),
+        "utf8"
+      )
+    ) as Record<string, Record<string, string> | undefined>;
+    for (const section of DEPENDENCY_SECTIONS) {
+      const entries = Object.entries(manifest[section] ?? {});
+      for (const [name, specifier] of entries) {
+        declarations.push({ name, workspace: workspace.directory, specifier });
+      }
+    }
+  }
+  return declarations;
+}
+
+/**
+The dependencies more than one workspace declares, by name.
+*/
+function sharedDependencies(): Map<string, DependencyDeclaration[]> {
+  const shared = new Map<string, DependencyDeclaration[]>();
+  for (const declaration of dependencyDeclarations()) {
+    const group = shared.get(declaration.name);
+    if (group) group.push(declaration);
+    else shared.set(declaration.name, [declaration]);
+  }
+  return shared;
+}
+
+/**
+The catalogs a group of declarations reads a dependency through.
+*/
+function catalogReferences(group: readonly DependencyDeclaration[]): string[] {
+  const references = new Set<string>();
+  for (const declaration of group) {
+    if (declaration.specifier.startsWith("catalog:")) {
+      references.add(declaration.specifier);
+    }
+  }
+  return [...references].sort((left, right) =>
+    NAME_COLLATOR.compare(left, right)
+  );
+}
+
+/**
+One entry of the default catalog: an indented key and the version it states.
+*/
+const CATALOG_ENTRY = /^ {2}['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
+
+/**
+One named catalog's own line: an indented name and nothing else.
+*/
+const NAMED_CATALOG = /^ {2}([^:\s]+):[ \t]*$/u;
+
+/**
+One entry of a named catalog: a deeply indented key and its version.
+*/
+const NAMED_CATALOG_ENTRY = /^ {4}['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
+
+/**
+The entries of the default catalog.
+*/
+function readDefaultCatalog(lines: readonly string[]): Map<string, string> {
+  const entries = new Map<string, string>();
+  const start = lines.findIndex((line) => /^catalog:[ \t]*$/u.test(line));
+  if (start === -1) return entries;
+  const block = lines.slice(start + 1);
+  for (const line of block) {
+    // A line in the first column ends the block.
+    if (/^\S/u.test(line)) break;
+    const entry = CATALOG_ENTRY.exec(line);
+    if (entry?.[1] && entry[2]) entries.set(entry[1], entry[2]);
+  }
+  return entries;
+}
+
+/**
+The named catalogs: each is an indented name followed by its own entries.
+*/
+function readNamedCatalogs(
+  lines: readonly string[]
+): Map<string, Map<string, string>> {
+  const catalogs = new Map<string, Map<string, string>>();
+  const start = lines.findIndex((line) => /^catalogs:[ \t]*$/u.test(line));
+  if (start === -1) return catalogs;
+  const block = lines.slice(start + 1);
+  let entries: Map<string, string> | undefined;
+  for (const line of block) {
+    // A line in the first column ends the block.
+    if (/^\S/u.test(line)) break;
+    const named = NAMED_CATALOG.exec(line);
+    if (named?.[1]) {
+      entries = new Map<string, string>();
+      catalogs.set(named[1], entries);
+      continue;
+    }
+    const entry = NAMED_CATALOG_ENTRY.exec(line);
+    if (entry?.[1] && entry[2]) entries?.set(entry[1], entry[2]);
+  }
+  return catalogs;
+}
+
+/**
+The catalogs of a pnpm workspace file, by catalog name.
+
+The blocks are maps of a package name to a version, so they are read line by
+line rather than with a YAML parser: the repository does not depend on one to
+read its workspace file, and a map of string pairs needs none.
+*/
+function readCatalogs(workspaceYaml: string): Map<string, Map<string, string>> {
+  const lines = workspaceYaml.split("\n");
+  const catalogs: [string, Map<string, string>][] = [
+    ["default", readDefaultCatalog(lines)]
+  ];
+  for (const [name, entries] of readNamedCatalogs(lines)) {
+    catalogs.push([name, entries]);
+  }
+  return new Map(catalogs);
+}
+
+/**
+The workspace file's catalogs.
+*/
+function workspaceCatalogs(): Map<string, Map<string, string>> {
+  return readCatalogs(
+    readFileSync(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8")
+  );
+}
+
+/**
+The catalogs a dependency may be read from when more than one workspace
+declares it.
+
+`typescript` names two roles. Every workspace type-checks with the compiler,
+and the root and the Runtime also install the API package, because the ESLint
+TypeScript stack and the Runtime's AST import resolve `typescript` by name
+and need its classic JavaScript API. The two catalogs say which is which. A
+dependency read from two catalogs and not listed here is drift.
+*/
+const DECLARED_CATALOG_SPLITS: Readonly<Record<string, readonly string[]>> = {
+  typescript: ["catalog:", "catalog:typescript-api"]
+};
+
+test("a dependency more than one workspace declares states its version once", () => {
+  // Two manifests that each state a shared dependency's version can drift
+  // apart, and nothing reports the drift until the two disagree at install
+  // time. The catalog is where a shared version lives, so a workspace that
+  // shares a dependency reads it from there instead of stating it again --
+  // and reads it from the same catalog as every other workspace that shares
+  // it, or the drift returns through a different name.
+  const offenders: string[] = [];
+  const splits = new Set<string>();
+  for (const [name, group] of sharedDependencies()) {
+    if (group.length < 2) continue;
+    for (const declaration of group) {
+      // A workspace dependency is already single-sourced: the workspace
+      // itself is the version.
+      if (declaration.specifier.startsWith("workspace:")) continue;
+      if (!declaration.specifier.startsWith("catalog:")) {
+        offenders.push(
+          `${declaration.workspace || "root"} states "${name}" as ${declaration.specifier} instead of reading it from the catalog`
+        );
+      }
+    }
+    const references = catalogReferences(group);
+    if (references.length < 2) continue;
+    splits.add(name);
+    const declared = DECLARED_CATALOG_SPLITS[name] ?? [];
+    const declaredReferences = [...declared].sort((left, right) =>
+      NAME_COLLATOR.compare(left, right)
+    );
+    if (declaredReferences.join(",") !== references.join(",")) {
+      offenders.push(
+        `"${name}" is read from ${references.join(" and ")}, which is not a declared split`
+      );
+    }
+  }
+  // A declared split that no workspace reads any more is a rule that no
+  // longer describes anything.
+  for (const name of Object.keys(DECLARED_CATALOG_SPLITS)) {
+    if (!splits.has(name)) {
+      offenders.push(`"${name}" declares a split no workspace reads`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("the catalog states only versions more than one workspace declares", () => {
+  // A catalog entry no second workspace reads is a version nobody keeps in
+  // step, and it reads as shared when it is not.
+  const workspacesByName = new Map<string, Set<string>>();
+  for (const declaration of dependencyDeclarations()) {
+    const workspaces = workspacesByName.get(declaration.name);
+    if (workspaces) workspaces.add(declaration.workspace);
+    else
+      workspacesByName.set(declaration.name, new Set([declaration.workspace]));
+  }
+  const offenders: string[] = [];
+  for (const [catalogName, entries] of workspaceCatalogs()) {
+    for (const name of entries.keys()) {
+      const workspaces = workspacesByName.get(name);
+      if (!workspaces || workspaces.size < 2) {
+        offenders.push(
+          `catalog "${catalogName}" states "${name}", which ${workspaces?.size ?? 0} workspace(s) declare`
+        );
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("the TypeScript alias carries the compiler's version", () => {
+  // The root and the Runtime invoke the compiler through an alias because
+  // they also install the API package under the name `typescript`. If the
+  // alias named another release, those two workspaces would type-check with
+  // a different compiler than the rest of the repository.
+  const catalogs = workspaceCatalogs();
+  const compiler = catalogs.get("default")?.get("typescript");
+  const alias = catalogs.get("default")?.get("typescript7");
+  assert.ok(compiler, "the default catalog states the compiler's version");
+  assert.equal(alias, `npm:typescript@${compiler}`);
+});

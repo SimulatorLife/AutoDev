@@ -26,6 +26,14 @@ also install TypeScript 6.0.3, because the ESLint TypeScript stack and the
 Runtime's AST import resolve `typescript` by name and need its classic
 JavaScript API. Run these checks before installing.
 
+A dependency more than one workspace declares states its version once, in the
+catalog in `pnpm-workspace.yaml`, and each workspace's manifest reads it from
+there with `catalog:`. Change a shared version in the catalog, not in a
+manifest: two manifests that each state a shared version can drift apart, and
+nothing reports the drift until the two disagree at install time. A manifest
+keeps a `workspace:*` specifier for the repository's own packages, because the
+workspace is already that version.
+
 ```bash
 pnpm run typecheck
 pnpm autodev -- check
