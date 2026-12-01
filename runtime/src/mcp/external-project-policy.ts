@@ -4,7 +4,7 @@ This is not a project registry: projects are discovered from bounded local
 development locations, and the same canonical admission checks apply to
 registered and previously unknown projects.
 */
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -67,24 +67,34 @@ function hasProjectMarker(directory: string): boolean {
   return false;
 }
 
-function directories(parent: string): string[] {
+function directories(parent: string, budget: { remaining: number }): string[] {
+  if (budget.remaining <= 0) return [];
+  const result: string[] = [];
   try {
-    return readdirSync(parent, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && visibleDirectoryName(entry.name))
-      .map((entry) => entry.name)
-      .sort((a, b) => a.localeCompare(b))
-      .slice(0, MAX_SCAN_ENTRIES)
-      .map((name) => path.join(parent, name));
+    const directory = opendirSync(parent);
+    try {
+      while (budget.remaining > 0) {
+        const entry = directory.readSync();
+        if (!entry) break;
+        budget.remaining -= 1;
+        if (entry.isDirectory() && visibleDirectoryName(entry.name)) {
+          result.push(path.join(parent, entry.name));
+        }
+      }
+    } finally {
+      directory.closeSync();
+    }
   } catch {
-    return [];
+    // Unreadable locations are not eligible for discovery.
   }
+  return result.sort((a, b) => a.localeCompare(b));
 }
 
 export function createExternalProjectPolicy(context: ExternalProjectPolicyContext) {
   const home = realpathSync(context.home);
   const protectedRoots = {
     home,
-    configuration: [context.codexHome, autodevHome({ HOME: home })]
+    configuration: [context.codexHome, autodevHome({ ...process.env, HOME: home, CODEX_HOME: context.codexHome })]
   };
   const trustedRepository = physicalDirectory(context.repositoryRoot);
   const policyFile = path.join(context.codexHome, "mcp-gateway", STANDING_ROOTS_FILE);
@@ -96,47 +106,53 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
     return "workspace" in admitted ? admitted.workspace : null;
   }
 
-  function list(): EligibleExternalProject[] {
-    // Missing file means the safe development defaults; an invalid or
-    // insecure policy file must not silently widen them.
+  function developmentParents(): string[] {
     const raw = privateRead(policyFile);
     const custom = raw ? rootsSchema.parse(JSON.parse(raw)).roots : [];
-    const projects = new Set<string>();
-    const add = (candidate: string, parent?: string, requireMarker = true) => {
-      if (projects.size >= MAX_PROJECTS) return;
-      const workspace = admittedDirectory(candidate);
-      if (!workspace || (parent && !isPathWithin(parent, workspace))) return;
-      if (requireMarker && !hasProjectMarker(workspace)) return;
-      projects.add(workspace);
-    };
-
-    if (trustedRepository) add(trustedRepository, undefined, false);
-    // Direct, visible project roots in HOME (not HOME itself). Other than
-    // the installer repository, never authorize an entire container folder.
-    for (const candidate of directories(home)) {
-      if (!DEVELOPMENT_DIRECTORIES.includes(path.basename(candidate) as typeof DEVELOPMENT_DIRECTORIES[number])) {
-        add(candidate, home);
-      }
-    }
-
-    const parents = [
+    return [
       ...DEVELOPMENT_DIRECTORIES.map((name) => path.join(home, name)),
       ...custom
-    ];
-    for (const configured of parents) {
-      const parent = admittedDirectory(configured);
-      if (!parent) continue;
-      // Reject a default directory redirected elsewhere.
-      if (configured.startsWith(home + path.sep) && !isPathWithin(home, parent)) continue;
-      for (const candidate of directories(parent)) {
-        add(candidate, parent);
-        // Support ordinary organization/project layouts. Do not descend
-        // into a discovered project, and do not recursively crawl the host.
+    ].flatMap((configured) => {
+      const physical = admittedDirectory(configured);
+      return physical && physical === configured ? [physical] : [];
+    });
+  }
+
+  function isEligible(workspace: string): boolean {
+    const parents = developmentParents();
+    if (admittedDirectory(workspace) !== workspace) return false;
+    if (workspace === trustedRepository) return true;
+    if (!hasProjectMarker(workspace)) return false;
+    const withinDepth = (parent: string, depth: number): boolean => {
+      if (workspace === parent || !isPathWithin(parent, workspace)) return false;
+      const segments = path.relative(parent, workspace).split(path.sep);
+      return segments.length <= depth && segments.every(visibleDirectoryName);
+    };
+    // A root selected as a container must never be admitted as a project.
+    if (parents.includes(workspace)) return false;
+    return withinDepth(home, 1) || parents.some((parent) => withinDepth(parent, 2));
+  }
+
+  function list(): EligibleExternalProject[] {
+    const parents = developmentParents();
+    const projects = new Set<string>();
+    const budget = { remaining: MAX_SCAN_ENTRIES };
+    const add = (candidate: string) => {
+      if (projects.size >= MAX_PROJECTS) return;
+      if (isEligible(candidate)) projects.add(candidate);
+    };
+    if (trustedRepository) add(trustedRepository);
+    for (const candidate of directories(home, budget)) add(candidate);
+    // Bound the total work and never recursively crawl the host.
+    for (const parent of parents) {
+      for (const candidate of directories(parent, budget)) {
+        add(candidate);
         if (!projects.has(candidate)) {
-          for (const child of directories(candidate)) add(child, parent);
+          for (const child of directories(candidate, budget)) add(child);
         }
         if (projects.size >= MAX_PROJECTS) break;
       }
+      if (projects.size >= MAX_PROJECTS || budget.remaining <= 0) break;
     }
     return [...projects].sort((a, b) => a.localeCompare(b)).map((workspace) => ({
       name: path.basename(workspace),
@@ -147,8 +163,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
   function resolve(nomination: string, containing = false): string {
     const value = nomination.trim();
     if (!value || value.length > 4096) throw new Error("A project name or absolute workspace path is required.");
-    const candidates = list();
-    let matches: EligibleExternalProject[];
+    let matches: string[] = [];
     if (path.isAbsolute(value)) {
       let physical: string;
       try {
@@ -157,27 +172,27 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         throw new Error("The nominated workspace path could not be resolved.");
       }
       const lexical = path.resolve(value);
-      matches = candidates.filter(({ workspace }) =>
-        containing
-          ? isPathWithin(workspace, lexical) && isPathWithin(workspace, physical)
-          : workspace === physical && workspace === lexical
-      );
+      if (lexical !== physical) throw new Error("Workspace selection cannot follow a redirected path.");
+      if (!containing) {
+        if (isEligible(lexical)) matches = [lexical];
+      } else {
+        for (let candidate = lexical; ; candidate = path.dirname(candidate)) {
+          if (isEligible(candidate)) matches.push(candidate);
+          if (candidate === path.dirname(candidate)) break;
+        }
+      }
     } else if (!containing && !value.includes("/") && !value.includes("\\")) {
-      matches = candidates.filter(({ name }) => name.toLowerCase() === value.toLowerCase());
-    } else {
-      matches = [];
+      matches = list().filter(({ name }) => name.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
     }
     if (matches.length !== 1) {
       throw new Error(matches.length > 1
         ? "Workspace selection is ambiguous; use an exact eligible project directory."
         : "Workspace is not eligible under the standing external project policy; call list_workspaces.");
     }
-    return matches[0]!.workspace;
+    return matches[0]!;
   }
 
-  return { list, resolve, isEligible: (workspace: string) => {
-    try { return resolve(workspace) === workspace; } catch { return false; }
-  }};
+  return { list, resolve, isEligible };
 }
 
 export type ExternalProjectPolicy = ReturnType<typeof createExternalProjectPolicy>;
