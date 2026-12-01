@@ -409,6 +409,9 @@ importers:
       '@simulatorlife/autodev-core':
         specifier: workspace:*
         version: link:../core
+      cockatiel:
+        specifier: 'catalog:'
+        version: 4.0.0
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1

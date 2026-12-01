@@ -7,9 +7,14 @@ statement client and the evaluation repository need the same behaviour:
 retry a connection reset, refusal, or timeout, and surface anything else to
 the caller unchanged. Keeping the policy in one place stops the two paths
 from drifting apart on which failures are retryable.
+
+Cockatiel owns the retry mechanics: how many attempts are made, how long
+each waits, and that a wait ends before the next attempt starts. What stays
+here is the decision the mechanics cannot make -- which failures are worth
+retrying at all -- and the schedule the attempts follow.
 */
 
-import timers from "node:timers/promises";
+import { handleWhen, IterableBackoff, retry } from "cockatiel";
 
 /**
 Syscall codes that mean the connection itself failed, not the statement.
@@ -45,6 +50,17 @@ function isRetryableClickHouseTransportError(error: unknown): boolean {
 }
 
 /**
+The waits between attempts: the base delay, then twice it, then three times
+it. The wait grows with the attempt, so a socket that keeps resetting backs
+off instead of being hammered.
+*/
+function linearBackoffDelays(baseDelayMs: number, attempts: number): number[] {
+  return Array.from({ length: Math.max(attempts, 1) }, (_, index) =>
+    baseDelayMs * (index + 1)
+  );
+}
+
+/**
 Run `operation` and retry it while it fails with a retryable transport
 error, up to `maxRetries` additional attempts.
 
@@ -52,26 +68,15 @@ Attempts are sequential by design: a retry must observe the previous
 attempt's outcome before the next request starts, so a reset socket is never
 raced by a second in-flight statement.
 */
-export async function withClickHouseConnectionRetry<T>(
+export function withClickHouseConnectionRetry<T>(
   operation: (attempt: number) => Promise<T>,
   options: ClickHouseRetryOptions = {}
 ): Promise<T> {
   const maxRetries = options.maxRetries ?? 2;
   const baseDelayMs = options.baseDelayMs ?? 100;
-  /* eslint-disable no-await-in-loop -- each attempt must settle before the next request starts */
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      return await operation(attempt);
-    } catch (error) {
-      if (
-        attempt >= maxRetries ||
-        !isRetryableClickHouseTransportError(error)
-      ) {
-        throw error;
-      }
-      await timers.setTimeout(baseDelayMs * (attempt + 1));
-    }
-  }
-  /* eslint-enable no-await-in-loop */
-  throw new Error("ClickHouse request retries exhausted");
+  const policy = retry(handleWhen(isRetryableClickHouseTransportError), {
+    maxAttempts: maxRetries,
+    backoff: new IterableBackoff(linearBackoffDelays(baseDelayMs, maxRetries))
+  });
+  return policy.execute((context) => operation(context.attempt));
 }
