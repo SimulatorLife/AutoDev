@@ -31,7 +31,7 @@
     "duplicates": "jscpd",
     "duplicates:similar": "jscpd --similarity"
   },
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.25.1",
   "devDependencies": {
     "@e18e/eslint-plugin": "^0.8.1",
     "@eslint/compat": "^2.1.1",
@@ -43,8 +43,8 @@
     "@simulatorlife/autodev-data": "workspace:*",
     "@simulatorlife/autodev-runtime": "workspace:*",
     "@types/node": "catalog:",
-    "eslint": "^10.15.0",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-import-resolver-typescript": "^4.4.5",
     "eslint-plugin-boundaries": "7.4.5",
     "eslint-plugin-de-morgan": "^2.3.0",
@@ -55,17 +55,17 @@
     "eslint-plugin-regexp": "^3.3.3",
     "eslint-plugin-security": "^4.2.1",
     "eslint-plugin-simple-import-sort": "^14.0.0",
-    "eslint-plugin-sonarjs": "^4.2.2",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-unicorn": "^80.0.0",
     "eslint-plugin-unused-imports": "^4.4.1",
     "globals": "^17.14.0",
     "jscpd": "^5.4.3",
-    "knip": "^6.48.0",
+    "knip": "^6.49.0",
     "playwright-core": "1.65.1",
     "prettier": "^3.10.1",
-    "rulesync": "43.16.0",
+    "rulesync": "43.17.0",
     "smol-toml": "^1.9.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.73.0"
+    "typescript-eslint": "^8.74.0"
   }
 }

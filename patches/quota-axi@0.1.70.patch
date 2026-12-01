@@ -1,0 +1,67 @@
+diff --git a/dist/src/interpretation.js b/dist/src/interpretation.js
+index 40e925a..18a9269 100644
+--- a/dist/src/interpretation.js
++++ b/dist/src/interpretation.js
+@@ -675,26 +675,30 @@ function partialSemantics(unresolved, description) {
+     };
+ }
+ function agySemantics(windows, generatedAt) {
+-    const gemini = windows.filter(({ id }) => id === "gemini_5h" || id === "gemini_weekly");
+-    const claudeGpt = windows.filter(({ id }) => id === "claude_gpt_5h" || id === "claude_gpt_weekly");
+-    const resolved = new Set([...gemini, ...claudeGpt]);
+-    const unresolved = windows.filter((window) => !resolved.has(window));
++    // The collector already gives Argon its own group on paid Pro plans.
++    // Interpret all three groups independently; never fold Argon into Gemini.
++    const groups = ["gemini", "claude_gpt", "gemini_argon"];
++    const resolved = new Set();
+     const effectiveAvailability = [];
+-    if (gemini.length > 0) {
+-        effectiveAvailability.push(availability("gemini", gemini, generatedAt));
+-    }
+-    if (claudeGpt.length > 0) {
+-        effectiveAvailability.push(availability("claude_gpt", claudeGpt, generatedAt));
++    for (const group of groups) {
++        const bounds = windows.filter(({ id }) => id === `${group}_5h` || id === `${group}_weekly`);
++        if (bounds.length === 0)
++            continue;
++        for (const window of bounds)
++            resolved.add(window);
++        effectiveAvailability.push(availability(group, bounds, generatedAt));
+     }
++    const unresolved = windows.filter((window) => !resolved.has(window));
++    const description = "Antigravity groups Gemini, Claude/GPT, and Gemini Argon windows separately. Within each group, the weekly and 5-hour windows jointly bound that group.";
+     if (unresolved.length > 0) {
+         return {
+             status: effectiveAvailability.length > 0 ? "partial" : "unknown",
+-            description: "Antigravity groups Gemini windows separately from Claude/GPT windows. Within a group, the weekly and 5-hour windows jointly bound that group. Unfamiliar windows are not folded into either bound, so they stay unresolved.",
++            description: description + " Unfamiliar windows stay unresolved.",
+             effectiveAvailability,
+             unresolvedWindowIds: unresolved.map(({ id }) => id),
+         };
+     }
+-    return knownSemantics(effectiveAvailability, "Antigravity groups Gemini windows separately from Claude/GPT windows. Within a group, the weekly and 5-hour windows jointly bound that group, so that group's effective remaining percentage is the minimum across the named windows.");
++    return knownSemantics(effectiveAvailability, description);
+ }
+ function unknownSemantics(windows, description) {
+     return {
+diff --git a/dist/src/providers/claude.js b/dist/src/providers/claude.js
+index c46c8a1..f037fb4 100644
+--- a/dist/src/providers/claude.js
++++ b/dist/src/providers/claude.js
+@@ -644,7 +644,15 @@ async function attemptClaudeQuota(options, attempts, locations, lane) {
+                     status: "failed",
+                     error: failure.code,
+                 };
+-                if (credential.source === "env" && failure.envProfileScopeDenied) {
++                // The usage endpoint refuses an inference-only env token either
++                // with a 403 scope denial or with a 429 it never lifts; either way
++                // the endpoint cannot answer for this token, and the env-selected
++                // report has no stale cache to fall back on. With inference
++                // allowed, both take the native reading.
++                if (credential.source === "env" &&
++                    (failure.envProfileScopeDenied ||
++                        (options.allowClaudeInference &&
++                            failure.status === "rate_limited"))) {
+                     attempts[attempts.length - 1].degraded = false;
+                     if (options.allowClaudeInference) {
+                         attempts.push({

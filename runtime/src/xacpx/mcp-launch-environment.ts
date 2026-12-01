@@ -1,6 +1,42 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { findRuntimePackageVersion } from "../shared/executables.ts";
+
+/**
+The ACP adapters the Runtime installs, as XACPX names them.
+
+XACPX keeps its own catalogue of the adapter versions it will launch, and its
+catalogue names the versions it shipped with. The Runtime's manifest owns the
+versions AutoDev runs, so it hands XACPX the versions it has installed instead
+of letting the two drift: the Runtime launches these adapters itself for a
+provider turn, and XACPX launches the same ones for a delegated turn, and
+those two must be the same adapter build.
+*/
+const XACPX_ADAPTER_PACKAGES = {
+  claude: "@agentclientprotocol/claude-agent-acp",
+  codex: "@agentclientprotocol/codex-acp"
+} as const;
+
+/**
+The installed version of every ACP adapter, as XACPX's catalogue names them.
+
+A missing adapter is a failed launch, not a silent fall back to XACPX's own
+default: the Runtime would then run one adapter version and XACPX another.
+*/
+function installedAdapterVersions(): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const [id, packageName] of Object.entries(XACPX_ADAPTER_PACKAGES)) {
+    const version = findRuntimePackageVersion(packageName);
+    if (!version)
+      throw new Error(
+        `Runtime dependency ${packageName} is not installed; reinstall AutoDev.`
+      );
+    versions[id] = version;
+  }
+  return versions;
+}
+
 /**
 The native XACPX MCP client is a projection of the Router's authority, not
 a second daemon. Give each launcher one immutable workspace/role catalogue
@@ -28,7 +64,10 @@ export async function withXacpxLaunchEnvironment<T>(
       config,
       JSON.stringify(
         {
-          transport: { type: "acpx-bridge" },
+          transport: {
+            type: "acpx-bridge",
+            adapterVersions: installedAdapterVersions()
+          },
           channel: { type: "weixin", replyMode: "verbose" },
           agents,
           workspaces: { [physicalWorkspace]: { cwd: physicalWorkspace } }

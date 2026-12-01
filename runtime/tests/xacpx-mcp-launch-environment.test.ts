@@ -14,7 +14,46 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { findRuntimePackageVersion } from "../src/shared/executables.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
+
+/**
+The Runtime launches an ACP adapter itself for a provider turn and hands
+XACPX the version it wants for a delegated turn. Those two must be the same
+adapter build, so the manifest pin, the installed copy and the version the
+XACPX projection names are one value.
+*/
+test("the XACPX projection names the ACP adapter versions the Runtime installed", async () => {
+  const manifest = JSON.parse(
+    readFileSync(path.resolve(import.meta.dirname, "../package.json"), "utf8")
+  ) as {
+    dependencies: Record<string, string>;
+  };
+  const installed = {
+    claude: findRuntimePackageVersion("@agentclientprotocol/claude-agent-acp"),
+    codex: findRuntimePackageVersion("@agentclientprotocol/codex-acp")
+  };
+  assert.equal(
+    installed.claude,
+    manifest.dependencies["@agentclientprotocol/claude-agent-acp"]
+  );
+  assert.equal(
+    installed.codex,
+    manifest.dependencies["@agentclientprotocol/codex-acp"]
+  );
+
+  await withXacpxLaunchEnvironment(
+    process.cwd(),
+    {},
+    ["worker"],
+    (environment) => {
+      const config = JSON.parse(
+        readFileSync(environment.XACPX_CONFIG!, "utf8")
+      );
+      assert.deepEqual(config.transport.adapterVersions, installed);
+    }
+  );
+});
 
 test("simultaneous launch scopes do not share workspace projections or vendor state", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "xacpx-launch-test-"));
@@ -85,10 +124,16 @@ test("simultaneous launch scopes do not share workspace projections or vendor st
 test("failed launcher removes its own private projection", async () => {
   let directory = "";
   await assert.rejects(
-    () => withXacpxLaunchEnvironment(process.cwd(), {}, ["worker"], (env) => {
-      directory = path.dirname(env.XACPX_CONFIG!);
-      throw new Error("fixture startup failure");
-    }),
+    () =>
+      withXacpxLaunchEnvironment(
+        process.cwd(),
+        {},
+        ["worker"],
+        (environment) => {
+          directory = path.dirname(environment.XACPX_CONFIG!);
+          throw new Error("fixture startup failure");
+        }
+      ),
     /fixture startup failure/u
   );
   assert.ok(directory);

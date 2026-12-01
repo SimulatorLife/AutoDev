@@ -346,6 +346,33 @@ export function findRuntimePackageDirectory(
 }
 
 /**
+The version of a Runtime dependency as it is installed now, read from the
+same installed manifest the bin is read from.
+
+The installed copy is the truth about what runs: a Runtime that launches a
+dependency, and the same Runtime telling a collaborator which version to
+launch, must agree on one version rather than on two declarations of it.
+*/
+export function findRuntimePackageVersion(
+  packageName: string,
+  moduleDirectory?: string
+): string | null {
+  const packageDirectory = findRuntimePackageDirectory(
+    packageName,
+    moduleDirectory
+  );
+  if (!packageDirectory) return null;
+  try {
+    const manifest = JSON.parse(
+      readFileSync(path.join(packageDirectory, "package.json"), "utf8")
+    ) as { version?: string };
+    return typeof manifest.version === "string" ? manifest.version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
 The physical entry script of a Runtime dependency's bin, read from its
 installed manifest as it is now. Callers run it with the current Node, so no
 package-manager shim or caller PATH entry chooses what executes. A declared
