@@ -582,6 +582,9 @@ export class SharedRouterStateServer {
         const candidate = policy.selectSessionCandidate(role as string, null, new Set(), {
           capability: "specialized_executor"
         });
+        const admissionBlocker = policy.admissionBlocker(candidate);
+        if (admissionBlocker)
+          throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);
         const id = randomUUID();
         const reason = this.managedTurns.acquire({
           id, owner, provider: candidate.provider, model: candidate.model,
@@ -608,14 +611,14 @@ export class SharedRouterStateServer {
           throw new Error("Invalid managed turn reservation.");
         }
         const candidate = { provider: provider as string, model: model as string };
-        // The same policy the specialized allocation admits with. A second set
-        // of key formats kept beside the policy cannot see a decision the
-        // policy made, so it grants a turn the policy would refuse.
+        // The same policy the specialized allocation admits with, asked the
+        // same positive question: would this policy select this candidate at
+        // all? A second set of key formats kept beside the policy cannot see
+        // a decision the policy made, so it grants a turn the policy would
+        // refuse.
         const policy = this.admissionPolicy();
-        if (!policy.isProviderEnabled(candidate.provider) ||
-            !policy.isModelEnabled(candidate.provider, candidate.model)) {
-          return { reason: "candidate_unavailable" };
-        }
+        const admissionBlocker = policy.admissionBlocker(candidate);
+        if (admissionBlocker) return { reason: "candidate_unavailable" };
         const blocker = policy.allocationBlocker(candidate);
         if (blocker) return { reason: "candidate_unavailable" };
         const reason = this.managedTurns.acquire({

@@ -993,3 +993,61 @@ test("a specialized executor is a capability constraint, not a provider name", (
     /execution constraints/u
   );
 });
+
+test("admission asks whether the policy could select the candidate at all", () => {
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  // A routable, enabled pair is admissible.
+  assert.equal(
+    policy.admissionBlocker({ provider: "codex", model: "gpt-6-luna" }),
+    null
+  );
+  assert.equal(
+    policy.admissionBlocker({ provider: "claude", model: "sonnet" }),
+    null
+  );
+  // Enablement alone answers yes for names the Runtime has never heard of,
+  // so admission has to ask the positive question itself.
+  assert.equal(policy.isProviderEnabled("not-a-provider"), true);
+  assert.equal(policy.isModelEnabled("codex", "not-a-model"), true);
+  assert.match(
+    String(policy.admissionBlocker({ provider: "not-a-provider", model: "sonnet" })),
+    /no route for this provider/u
+  );
+  assert.match(
+    String(policy.admissionBlocker({ provider: "codex", model: "sonnet" })),
+    /route cannot carry this model/u
+  );
+  assert.match(
+    String(policy.admissionBlocker({ provider: "codex", model: "" })),
+    /names no model/u
+  );
+  assert.match(
+    String(policy.admissionBlocker({ provider: "", model: "sonnet" })),
+    /names no provider/u
+  );
+  // A disabled provider or model is refused with its own reason.
+  const disabled = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  disabled.setProviderEnabled("codex", false);
+  assert.match(
+    String(disabled.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })),
+    /provider is disabled/u
+  );
+  const disabledModel = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  disabledModel.setModelEnabled("codex", "gpt-6-luna", false);
+  assert.match(
+    String(disabledModel.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })),
+    /model is disabled/u
+  );
+});

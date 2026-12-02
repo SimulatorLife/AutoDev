@@ -699,13 +699,13 @@ export class RoutingPolicy {
     subject: string,
     sessionId: string
   ): Promise<() => Promise<void>> {
-    if (
-      !this.isProviderEnabled(candidate.provider) ||
-      !this.isModelEnabled(candidate.provider, candidate.model)
-    ) {
+    const admissionBlocker = this.admissionBlocker(candidate);
+    if (admissionBlocker) {
       throw new AllocationAttemptRejected(
         candidate,
-        new Error(`Candidate '${candidate.provider}/${candidate.model}' is disabled.`)
+        new Error(
+          `Candidate '${candidate.provider}/${candidate.model}' is not admissible: ${admissionBlocker}.`
+        )
       );
     }
     const blocker = this.allocationBlocker(candidate);
@@ -1846,6 +1846,42 @@ export class RoutingPolicy {
         exclusion: QUOTA_POLL.exclusion({ provider, model }, now)
       }))
     };
+  }
+
+  /**
+  Why the policy would not admit this exact provider/model pair, or null when
+  it would.
+
+  Admission asks a positive question — "is this a candidate the policy could
+  have selected?" — so a provider the Runtime has no route for, and a model
+  that provider's route cannot carry, are refused. The enablement predicates
+  answer only the operator's switch and answer yes for names the Runtime has
+  never heard of, so on their own they admit turns the Router would never
+  route. Every managed-turn gate asks this question, so a worker, the local
+  policy and the shared-state authority reach the same verdict.
+  */
+  admissionBlocker(
+    candidate: Pick<Candidate, "provider" | "model">
+  ): string | null {
+    if (
+      typeof candidate.provider !== "string" ||
+      candidate.provider.trim().length === 0
+    )
+      return "the candidate names no provider";
+    if (
+      typeof candidate.model !== "string" ||
+      candidate.model.trim().length === 0
+    )
+      return "the candidate names no model";
+    const route = this.providerRoute(candidate.provider);
+    if (!route) return "the Runtime has no route for this provider";
+    if (!canRouteModel(route.provider, route.pattern, candidate.model.trim()))
+      return "the provider's route cannot carry this model";
+    if (!this.isProviderEnabled(candidate.provider))
+      return "the provider is disabled";
+    if (!this.isModelEnabled(candidate.provider, candidate.model))
+      return "the model is disabled";
+    return null;
   }
 
   /**

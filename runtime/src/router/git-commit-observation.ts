@@ -20,7 +20,7 @@ import {
   type WorkspaceCommitError,
   type WorkspaceCommitObserver
 } from "../telemetry/workspace-commit-observer.ts";
-import type { RecordGitCommitOptions } from "./telemetry.ts";
+import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
 
 const MAX_WORKSPACE_OBSERVERS = 128;
 const observers = new Map<string, WorkspaceCommitObserver>();

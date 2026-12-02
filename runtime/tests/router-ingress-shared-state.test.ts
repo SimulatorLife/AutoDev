@@ -956,8 +956,18 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
   });
   const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
   const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+  // Each provider carries a model its own route can carry: the admission
+  // gate asks the policy whether the Runtime could route the pair at all, so
+  // a fixture that pairs a provider with another provider's model would be
+  // refused for the wrong reason.
+  const MODELS_BY_PROVIDER: Record<string, string> = {
+    claude: "sonnet",
+    codex: "gpt-6-luna"
+  };
   const reserve = (client: SharedRouterStateClient, id: string, subject: string, sessionId = "parent", provider = "claude") =>
-    client.call("reserve_managed_turn", { id, subject, sessionId, provider, model: "sonnet" });
+    client.call("reserve_managed_turn", {
+      id, subject, sessionId, provider, model: MODELS_BY_PROVIDER[provider] ?? "sonnet"
+    });
   try {
     await server.listen();
     await Promise.all([a.connectAndSync(), b.connectAndSync()]);
@@ -1016,7 +1026,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
       reason: "candidate_unavailable"
     });
     await loser.call("patch_routing_policy", {
-      routingPolicy: { disabledProviders: [], disabledModels: ["codex/sonnet"] }
+      routingPolicy: { disabledProviders: [], disabledModels: ["codex/gpt-6-luna"] }
     });
     assert.deepEqual(await reserve(loser, "disabled-model", "child-disabled-m", "parent", "codex"), {
       reason: "candidate_unavailable"
@@ -1024,6 +1034,22 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     await loser.call("patch_routing_policy", {
       routingPolicy: { disabledProviders: [], disabledModels: [] }
     });
+
+    // A candidate the policy could never select is refused: a provider the
+    // Runtime has no route for, and a model its provider's route cannot
+    // carry. Enablement answers only the operator's switch, so it answers
+    // yes for names the Runtime has never heard of.
+    assert.deepEqual(await loser.call("reserve_managed_turn", {
+      id: "unknown-provider", provider: "not-a-provider", model: "sonnet",
+      subject: "child-unknown-p", sessionId: "parent"
+    }), { reason: "candidate_unavailable" });
+    assert.deepEqual(await loser.call("reserve_managed_turn", {
+      id: "unroutable-model", provider: "codex", model: "sonnet",
+      subject: "child-unroutable-m", sessionId: "parent"
+    }), { reason: "candidate_unavailable" });
+    // The refused candidates took no reservation, so the slot is still free.
+    assert.deepEqual(await reserve(loser, "after-refusals", "child-after-refusals", "parent", "codex"), { reason: null });
+    assert.deepEqual(await loser.call("release_managed_turn", { id: "after-refusals" }), { ok: true });
 
     // Disconnecting a worker immediately purges its owned managed-turn reservations.
     const crashClient = new SharedRouterStateClient({ socketPath, generationId: "crashed-gen", onSync: () => {} });

@@ -1273,5 +1273,3 @@ export function recordRouterIngressEvent(event: RouterIngressEvent): void {
     logTelemetryError("router_ingress_event_failed");
   }
 }
-
-export {type RecordGitCommitOptions} from "../telemetry/git-change-metrics.ts";
