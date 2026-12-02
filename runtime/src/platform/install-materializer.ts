@@ -195,6 +195,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/shared/unix-socket-ownership.ts",
   "runtime/src/shared/xacpx-coordinator-session.ts",
   "runtime/src/shared/xacpx-socket-path.ts",
+  "runtime/src/shared/sorting.ts",
   "runtime/vendor/jev-playtest-lab/src/core.js",
   "runtime/src/control-api/request-handler.ts",
   "runtime/src/control-api/github.ts",
