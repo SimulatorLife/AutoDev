@@ -2772,14 +2772,14 @@ test(
       })
     });
     try {
-      const res = await agManager.executeTurn({
+      const turnResult = await agManager.executeTurn({
         sessionId: "ag-compound-child",
         role: "explorer",
         cwd: REPO_ROOT,
         systemPrompt: "Explorer",
         promptOrTask: "PONG"
       });
-      assert.equal(res.outputText, "PONG");
+      assert.equal(turnResult.outputText, "PONG");
       assert.deepEqual(agConfigSets, [
         ["model", expectedAgBase],
         ["thought_level", expectedAgEffort]
@@ -2879,14 +2879,14 @@ test(
       })
     });
     try {
-      const res = await claudeManager.executeTurn({
+      const turnResult = await claudeManager.executeTurn({
         sessionId: "claude-alias-child",
         role: "smart",
         cwd: REPO_ROOT,
         systemPrompt: "Smart",
         promptOrTask: "PONG"
       });
-      assert.equal(res.outputText, "PONG");
+      assert.equal(turnResult.outputText, "PONG");
       assert.deepEqual(claudeConfigSets, [["model", expectedClaudeAlias]]);
     } finally {
       await claudeManager.closeAllSessions();

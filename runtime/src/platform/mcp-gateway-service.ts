@@ -191,7 +191,7 @@ export type McpGatewayState = z.infer<typeof gatewayStateSchema>;
 An operator's reconfiguration of the published surfaces. An empty `grants`
 record restores the reviewed grants.
 */
-export const mcpGatewayConfigurationSchema = z
+export const mcpGatewayConfigSchema = z
   .object({
     workspace: z.string().min(1),
     role: z.string().min(1).optional(),
@@ -199,9 +199,7 @@ export const mcpGatewayConfigurationSchema = z
     grants: chatgptGrantsSchema
   })
   .strict();
-export type McpGatewayConfiguration = z.infer<
-  typeof mcpGatewayConfigurationSchema
->;
+export type McpGatewayConfig = z.infer<typeof mcpGatewayConfigSchema>;
 
 // ---------------------------------------------------------------------------
 // Private files shared by the gateway and its clients.
@@ -1520,7 +1518,7 @@ failed candidate leaves the previous service running.
 export async function ensureMcpGateway(
   paths: ServicePaths,
   environment: NodeJS.ProcessEnv = process.env,
-  config?: McpGatewayConfiguration,
+  config?: McpGatewayConfig,
   dependencies = defaultMcpGatewayDependencies()
 ): Promise<McpGatewayState> {
   if (dependencies.platform !== "darwin")
@@ -1536,7 +1534,7 @@ async function reconcileGateway(
   paths: ServicePaths,
   directory: string,
   environment: NodeJS.ProcessEnv,
-  config_: McpGatewayConfiguration | undefined,
+  config_: McpGatewayConfig | undefined,
   dependencies: McpGatewayDependencies
 ): Promise<McpGatewayState> {
   const prior = readMcpGatewayState(paths.codexHome);

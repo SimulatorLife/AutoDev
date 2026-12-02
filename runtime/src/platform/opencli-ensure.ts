@@ -29,7 +29,7 @@ export interface OpencliEnsureOptions {
   readonly logPath: string;
 }
 
-export interface OpencliEnsureDeps {
+export interface OpencliEnsureDependencies {
   readonly launchd: Pick<LaunchdClient, "isLoaded" | "kickstart" | "bootstrap">;
   readonly probe: () => Promise<boolean>;
   readonly sleep: (ms: number) => Promise<void>;
@@ -66,18 +66,18 @@ export function resolveOpencliEnsureOptions(
   };
 }
 
-export function defaultOpencliEnsureDeps(
+export function defaultOpencliEnsureDependencies(
   options: Pick<OpencliEnsureOptions, "host" | "port">
-): OpencliEnsureDeps {
+): OpencliEnsureDependencies {
   const endpoint = `http://${options.host}:${options.port}/health/liveliness`;
   return {
     launchd: new LaunchdClient(),
     probe: httpHealthProbe(endpoint),
     sleep,
     startFallback: (launcher, logPath) => {
-      const runDir = path.dirname(logPath);
-      mkdirSync(runDir, { recursive: true, mode: 0o700 });
-      chmodSync(runDir, 0o700);
+      const runDirectory = path.dirname(logPath);
+      mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+      chmodSync(runDirectory, 0o700);
       const fd = openSync(logPath, "a", 0o600);
       chmodSync(logPath, 0o600);
       const child = spawn("/bin/bash", [launcher], {
@@ -94,7 +94,9 @@ Best-effort: opencli serves `github-worker` web automation tasks.
 */
 export async function ensureOpencliProxy(
   options: OpencliEnsureOptions = resolveOpencliEnsureOptions(),
-  dependencies: OpencliEnsureDeps = defaultOpencliEnsureDeps(options)
+  dependencies: OpencliEnsureDependencies = defaultOpencliEnsureDependencies(
+    options
+  )
 ): Promise<boolean> {
   if ((await dependencies.probe()) || !options.available) return true;
 

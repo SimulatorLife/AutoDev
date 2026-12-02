@@ -35,7 +35,7 @@ export interface DependencyOptions {
   readonly updateAntigravity: boolean;
 }
 
-export interface DependencyDeps {
+export interface DependencyDependencies {
   readonly commandPath: (command: string) => string | null;
   readonly capture: (
     command: string,
@@ -59,7 +59,7 @@ const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
 const AGY_VERSION_PATTERN = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/u;
 
-function defaultDependencies(): DependencyDeps {
+function defaultDependencies(): DependencyDependencies {
   return {
     commandPath: (command) => resolveCommandOnPath(command),
     capture: (command, arguments_, environment) => {
@@ -122,7 +122,7 @@ export function homebrewInvocation(
   brew: string,
   arguments_: readonly string[],
   dependencies: Pick<
-    DependencyDeps,
+    DependencyDependencies,
     "platform" | "capture"
   > = defaultDependencies()
 ): { command: string; args: string[] } {
@@ -141,7 +141,7 @@ export function homebrewInvocation(
 
 function ensurePipx(
   options: DependencyOptions,
-  dependencies: DependencyDeps
+  dependencies: DependencyDependencies
 ): string {
   const existing = dependencies.commandPath("pipx");
   if (existing) {
@@ -194,7 +194,7 @@ function ensurePipx(
 }
 
 function nativeBuildEnvironment(
-  dependencies: DependencyDeps
+  dependencies: DependencyDependencies
 ): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   if (!process.env.SDKROOT && dependencies.platform === "darwin") {
@@ -316,7 +316,7 @@ Probe the resolved native executable without starting its background updater.
 */
 function agyVersion(
   binary: string,
-  dependencies: DependencyDeps,
+  dependencies: DependencyDependencies,
   environment: NodeJS.ProcessEnv
 ): string | null {
   if (!dependencies.fileExists(binary)) return null;

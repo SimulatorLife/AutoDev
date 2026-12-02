@@ -148,7 +148,7 @@ export function validateRuntimeKey(key: string, administrator?: string): void {
     );
 }
 
-export function tunnelClientMcpEnv(
+export function tunnelClientMcpEnvironment(
   authHeaderFile: string
 ): Record<string, string> {
   return {
@@ -849,7 +849,10 @@ async function reconcile(
         "--explain"
       ],
       {
-        env: { ...runtimeEnvironment, ...tunnelClientMcpEnv(headerFile) },
+        env: {
+          ...runtimeEnvironment,
+          ...tunnelClientMcpEnvironment(headerFile)
+        },
         timeout: 60_000
       }
     );
@@ -1016,7 +1019,7 @@ export async function runChatgptTunnelDaemon(
         HOME: paths.home,
         PATH: state.servicePath,
         MCP_FORWARD_TRACE_CONTEXT: "true",
-        ...tunnelClientMcpEnv(headerFile),
+        ...tunnelClientMcpEnvironment(headerFile),
         [CHATGPT_TUNNEL_API_KEY_ENV]: runtimeKey
       },
       stdio: "inherit"

@@ -290,7 +290,7 @@ test("CommandProcessTree.terminate retries transient snapshot failures within bu
 
 test("mid-turn Antigravity quota banner cools provider, preserves partial output, settles cleanly, and reallocates next task", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ag-quota-")));
-  const journalDir = path.join(root, "journal");
+  const journalDirectory = path.join(root, "journal");
   const socketPath = path.join(root, "ipc.sock");
   const policy = makeSubagentPolicy(["antigravity-gemini", "copilot"]);
   COOLDOWNS.clear("antigravity-gemini");
@@ -311,7 +311,7 @@ test("mid-turn Antigravity quota banner cools provider, preserves partial output
     socketPath,
     manager,
     authorizedWorkspaceRoot: root,
-    coordinatorJournalDirectory: journalDir,
+    coordinatorJournalDirectory: journalDirectory,
     repositoryRoot: REPO_ROOT
   });
   try {
@@ -372,8 +372,8 @@ test("mid-turn Antigravity quota banner cools provider, preserves partial output
 test("OpenCLI durable execution store handles lost responses, idempotency, graceful shutdown, and crash fail-closed", async (t) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-store-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const storeDir = path.join(root, "opencli-executions");
-  const store = new OpencliExecutionStore(storeDir, "instance-1");
+  const storeDirectory = path.join(root, "opencli-executions");
+  const store = new OpencliExecutionStore(storeDirectory, "instance-1");
   const token = "opencli-resilience-token";
   let runInvocations = 0;
   let isDropResponseOnce = false;
@@ -517,7 +517,7 @@ test("OpenCLI durable execution store handles lost responses, idempotency, grace
   assert.ok(error3 instanceof OpencliCommandError && error3.settled === true);
 
   // 5. Durable SQLite file has 0600 permissions and startup reconciliation marks crashed running turns unsettled.
-  const sqliteFile = path.join(storeDir, "executions.sqlite");
+  const sqliteFile = path.join(storeDirectory, "executions.sqlite");
   assert.ok(existsSync(sqliteFile));
   assert.equal(statSync(sqliteFile).mode & 0o077, 0);
 
@@ -542,7 +542,7 @@ test("OpenCLI durable execution store handles lost responses, idempotency, grace
   store.markRunning(crashRunningId, 999_998, "Wed Dec  2 10:00:00 2026");
 
   // Reopen store as a new service instance simulating a crash restart.
-  const restarted = new OpencliExecutionStore(storeDir, "instance-2");
+  const restarted = new OpencliExecutionStore(storeDirectory, "instance-2");
   try {
     const recAdmitted = restarted.get(crashAdmittedId);
     assert.equal(recAdmitted?.settled, true);
@@ -561,7 +561,7 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
   const packageB = path.join(root, "pkg-b");
   mkdirSync(packageA);
   mkdirSync(packageB);
-  const journalDir = path.join(root, "journal");
+  const journalDirectory = path.join(root, "journal");
   const socketPath = path.join(root, "ipc.sock");
   const policy = makeSubagentPolicy(["copilot"]);
   COOLDOWNS.clear("copilot");
@@ -580,7 +580,7 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
     socketPath,
     manager,
     authorizedWorkspaceRoot: root,
-    coordinatorJournalDirectory: journalDir,
+    coordinatorJournalDirectory: journalDirectory,
     repositoryRoot: REPO_ROOT
   });
   try {
@@ -705,13 +705,13 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
     ) as { ticketId?: string } | undefined;
     assert.ok(brokenScope?.ticketId);
     const brokenTicketId = brokenScope.ticketId;
-    const coordHash = readdirSync(journalDir).find((entry) =>
+    const coordHash = readdirSync(journalDirectory).find((entry) =>
       existsSync(
-        path.join(journalDir, entry, `executor-${brokenTicketId}.receipt`)
+        path.join(journalDirectory, entry, `executor-${brokenTicketId}.receipt`)
       )
     )!;
     appendFileSync(
-      path.join(journalDir, coordHash, `executor-${brokenTicketId}.receipt`),
+      path.join(journalDirectory, coordHash, `executor-${brokenTicketId}.receipt`),
       ACP_EXECUTOR_SETTLED
     );
 
@@ -746,13 +746,17 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
 
 test("startup unleased journal reconciliation clears settled journals and preserves genuinely failed ones", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-unleased-")));
-  const journalDir = path.join(root, "journal");
+  const journalDirectory = path.join(root, "journal");
   const ws = path.join(root, "ws");
   mkdirSync(ws);
   try {
     // Journal 1: OpenCLI ticket confirmed settled by authority.
     let ticketOpencli = "";
-    const index1 = openXacpxCoordinatorJournal(journalDir, "coord-opencli-settled", ws);
+    const index1 = openXacpxCoordinatorJournal(
+      journalDirectory,
+      "coord-opencli-settled",
+      ws
+    );
     index1.save({
       version: 1,
       coordinatorSession: "coord-opencli-settled",
@@ -794,7 +798,11 @@ test("startup unleased journal reconciliation clears settled journals and preser
     index1.close();
 
     // Journal 2: ACP ticket with failed=termination_failed (must stay dirty!).
-    const index2 = openXacpxCoordinatorJournal(journalDir, "coord-acp-failed", ws);
+    const index2 = openXacpxCoordinatorJournal(
+      journalDirectory,
+      "coord-acp-failed",
+      ws
+    );
     const t2 = index2.createAttributedTicket(
       (id) => {
         index2.save({
@@ -823,7 +831,7 @@ test("startup unleased journal reconciliation clears settled journals and preser
     if (t2.diagnostics !== undefined) closeSync(t2.diagnostics);
     index2.close();
 
-    const result = await reconcileUnleasedCoordinatorJournals(journalDir, {
+    const result = await reconcileUnleasedCoordinatorJournals(journalDirectory, {
       reconcileOpencli: async (executionId) =>
         executionId === ticketOpencli
           ? { settled: true, reason: "service_shutdown_settled" }
@@ -832,7 +840,7 @@ test("startup unleased journal reconciliation clears settled journals and preser
     assert.deepEqual(result.reconciled, ["coord-opencli-settled"]);
     assert.deepEqual(result.remainingDirty, ["coord-acp-failed"]);
 
-    const listed = listCoordinatorJournals(journalDir);
+    const listed = listCoordinatorJournals(journalDirectory);
     const opencliSummary = listed.find(
       (entry) => entry.coordinatorSession === "coord-opencli-settled"
     );
@@ -848,11 +856,11 @@ test("startup unleased journal reconciliation clears settled journals and preser
 
 test("Commands MCP lease detects PID reuse via OS start identity and scheduler auto-reconciles late supervisor settlement", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-cmd-lease-")));
-  const runDir = path.join(root, "run");
-  mkdirSync(runDir, { mode: 0o700 });
+  const runDirectory = path.join(root, "run");
+  mkdirSync(runDirectory, { mode: 0o700 });
   try {
     // 1. PID reuse: write a lock pointing to our own live PID, but with an old start time.
-    const lockFile = path.join(runDir, "command-reuse0123456789ab.lock");
+    const lockFile = path.join(runDirectory, "command-reuse0123456789ab.lock");
     writeFileSync(
       lockFile,
       [
@@ -865,7 +873,7 @@ test("Commands MCP lease detects PID reuse via OS start identity and scheduler a
       ].join("\n") + "\n",
       { mode: 0o600 }
     );
-    const reports = inspectCommandLeases(runDir);
+    const reports = inspectCommandLeases(runDirectory);
     assert.equal(reports.length, 1);
     assert.equal(reports[0]?.isHolderAlive, false, "PID with mismatched start identity must not look alive");
     assert.equal(reports[0]?.isCommandAlive, false, "command PID with mismatched start identity must not look alive");
@@ -874,7 +882,7 @@ test("Commands MCP lease detects PID reuse via OS start identity and scheduler a
     // 2. Late supervisor settlement clears uncertain workspace in CommandScheduler
     // and createWorkspaceLease.reconcileSettled() clears settled abandoned locks.
     const lateWsKey = "abcd0123456789ef";
-    const lateLock = path.join(runDir, `command-${lateWsKey}.lock`);
+    const lateLock = path.join(runDirectory, `command-${lateWsKey}.lock`);
     writeFileSync(
       lateLock,
       [
@@ -887,7 +895,7 @@ test("Commands MCP lease detects PID reuse via OS start identity and scheduler a
       ].join("\n") + "\n",
       { mode: 0o600 }
     );
-    const lateLease = createWorkspaceLease(runDir, lateWsKey);
+    const lateLease = createWorkspaceLease(runDirectory, lateWsKey);
     assert.equal(
       lateLease.reconcileSettled(),
       false,
@@ -1057,7 +1065,7 @@ rl.on("line", (line) => {
     "content-type": "application/json",
     accept: "application/json"
   };
-  const initRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+  const initResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -1071,10 +1079,10 @@ rl.on("line", (line) => {
       }
     })
   });
-  assert.equal(initRes.status, 200);
-  const mcpSession = initRes.headers.get("mcp-session-id")!;
+  assert.equal(initResponse.status, 200);
+  const mcpSession = initResponse.headers.get("mcp-session-id")!;
 
-  const callRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+  const callResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
     method: "POST",
     headers: { ...headers, "mcp-session-id": mcpSession },
     body: JSON.stringify({
@@ -1084,8 +1092,8 @@ rl.on("line", (line) => {
       params: { name: "task_list", arguments: {} }
     })
   });
-  assert.equal(callRes.status, 200);
-  const payload = (await callRes.json()) as {
+  assert.equal(callResponse.status, 200);
+  const payload = (await callResponse.json()) as {
     result?: { isError?: boolean; content?: Array<{ text?: string }> };
   };
   assert.notEqual(payload.result?.isError, true);
@@ -1096,14 +1104,18 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-diag-rec-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codexHome = path.join(root, "codex");
-  const runDir = path.join(codexHome, "run");
-  const journalDir = path.join(runDir, "xacpx-coordinators");
+  const runDirectory = path.join(codexHome, "run");
+  const journalDirectory = path.join(runDirectory, "xacpx-coordinators");
   const ws = path.join(root, "ws");
-  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
   mkdirSync(ws);
-  chmodSync(runDir, 0o700);
+  chmodSync(runDirectory, 0o700);
 
-  const journal = openXacpxCoordinatorJournal(journalDir, "diag-coord", ws);
+  const journal = openXacpxCoordinatorJournal(
+    journalDirectory,
+    "diag-coord",
+    ws
+  );
   const ticket = journal.createAttributedTicket(
     (id) => {
       journal.save({
@@ -1134,12 +1146,17 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
   journal.close();
 
   // CLI list command
-  assert.equal(dispatchXacpxRecoveryCommand("list", ["--dirty"], journalDir), 0);
+  assert.equal(
+    dispatchXacpxRecoveryCommand("list", ["--dirty"], journalDirectory),
+    0
+  );
 
   // Control API diagnostics endpoint
-  const server = createServer((request, res) => {
+  const server = createServer((request, response) => {
     const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-    void handleControlApiDiagnosticsRequest(request, res, pathname, { codexHome });
+    void handleControlApiDiagnosticsRequest(request, response, pathname, {
+      codexHome
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -1148,11 +1165,11 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
     server.close();
   });
   const port = (server.address() as AddressInfo).port;
-  const jsonRes = await fetch(
+  const jsonResponse = await fetch(
     `http://127.0.0.1:${port}${CONTROL_API_DIAGNOSTICS_PATH}/recovery?dirtyOnly=1`
   );
-  assert.equal(jsonRes.status, 200);
-  const body = (await jsonRes.json()) as {
+  assert.equal(jsonResponse.status, 200);
+  const body = (await jsonResponse.json()) as {
     summary: { blockedCoordinators: number };
     xacpxCoordinators: Array<{
       coordinatorSession: string;
@@ -1171,18 +1188,18 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
     "observation_failed"
   );
 
-  const textRes = await fetch(
+  const textResponse = await fetch(
     `http://127.0.0.1:${port}${CONTROL_API_DIAGNOSTICS_PATH}/recovery?format=text`
   );
-  assert.equal(textRes.status, 200);
-  const text = await textRes.text();
+  assert.equal(textResponse.status, 200);
+  const text = await textResponse.text();
   assert.match(text, /failed_process_observation/u);
   assert.match(text, /diag-coord/u);
 });
 
 test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI turns auto-reconcile via authority", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-xacpx-opencli-")));
-  const journalDir = path.join(root, "journal");
+  const journalDirectory = path.join(root, "journal");
   const socketPath = path.join(root, "ipc.sock");
   const policy = makeSubagentPolicy(["opencli-chatgpt"]);
   COOLDOWNS.clear("opencli-chatgpt");
@@ -1259,7 +1276,7 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
     socketPath,
     manager,
     authorizedWorkspaceRoot: root,
-    coordinatorJournalDirectory: journalDir,
+    coordinatorJournalDirectory: journalDirectory,
     repositoryRoot: REPO_ROOT
   });
   try {

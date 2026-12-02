@@ -4,7 +4,7 @@ import test from "node:test";
 // console-ensure runs as a script entrypoint (scripts/ensure-autodev-console.sh
 // dispatches to it), so it is deliberately absent from the platform barrel.
 import {
-  type ConsoleEnsureDeps,
+  type ConsoleEnsureDependencies,
   type ConsoleEnsureOptions,
   ensureConsole,
   resolveConsoleEnsureOptions
@@ -27,8 +27,8 @@ function options(
 }
 
 function dependencies(
-  overrides: Partial<ConsoleEnsureDeps> = {}
-): ConsoleEnsureDeps {
+  overrides: Partial<ConsoleEnsureDependencies> = {}
+): ConsoleEnsureDependencies {
   let isLoaded = false;
   return {
     launchd: {

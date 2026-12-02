@@ -166,7 +166,7 @@ function getRulesyncWorker(): Worker {
 
 const REPO_INSTALL_CACHE_SCHEMA = "autodev-install-cache-v1";
 
-export interface RepoInstallCache {
+export interface RepositoryInstallCache {
   schema: string;
   rulesyncInstallFingerprint?: string;
   /**
@@ -179,26 +179,26 @@ export interface RepoInstallCache {
   [key: string]: unknown;
 }
 
-const memoryRepositoryInstallCache = new Map<string, RepoInstallCache>();
+const memoryRepositoryInstallCache = new Map<string, RepositoryInstallCache>();
 
 function repositoryInstallCachePath(repositoryRoot: string): string | null {
-  const gitDir = path.join(path.resolve(repositoryRoot), ".git");
+  const gitDirectory = path.join(path.resolve(repositoryRoot), ".git");
   try {
-    if (!lstatSync(gitDir).isDirectory()) return null;
+    if (!lstatSync(gitDirectory).isDirectory()) return null;
   } catch {
     return null;
   }
-  return path.join(gitDir, "autodev-install-cache.json");
+  return path.join(gitDirectory, "autodev-install-cache.json");
 }
 
 function readDiskInstallCache(
   cachePath: string | null
-): RepoInstallCache | null {
+): RepositoryInstallCache | null {
   if (!cachePath || !existsSync(cachePath)) return null;
   try {
     const parsed = JSON.parse(
       readFileSync(cachePath, "utf8")
-    ) as Partial<RepoInstallCache>;
+    ) as Partial<RepositoryInstallCache>;
     if (parsed.schema === REPO_INSTALL_CACHE_SCHEMA) {
       return {
         ...parsed,
@@ -225,7 +225,9 @@ function readDiskInstallCache(
 /**
 Reads the cached install-fingerprint record for `repositoryRoot` (memory + `.git` cache).
 */
-export function readRepoInstallCache(repositoryRoot: string): RepoInstallCache {
+export function readRepositoryInstallCache(
+  repositoryRoot: string
+): RepositoryInstallCache {
   const resolved = path.resolve(repositoryRoot);
   const disk = readDiskInstallCache(repositoryInstallCachePath(resolved));
   if (disk) {
@@ -242,14 +244,14 @@ export function readRepoInstallCache(repositoryRoot: string): RepoInstallCache {
 /**
 Persists `cache` in memory and (when `.git` is a directory) to `.git/autodev-install-cache.json`.
 */
-export function writeRepoInstallCache(
+export function writeRepositoryInstallCache(
   repositoryRoot: string,
-  cache: RepoInstallCache
+  cache: RepositoryInstallCache
 ): void {
   const resolved = path.resolve(repositoryRoot);
   const cachePath = repositoryInstallCachePath(resolved);
   const onDisk = readDiskInstallCache(cachePath);
-  const next: RepoInstallCache = {
+  const next: RepositoryInstallCache = {
     ...onDisk,
     ...cache,
     schema: REPO_INSTALL_CACHE_SCHEMA,
@@ -316,7 +318,7 @@ function hashTreePath(
 /**
 Computes a deterministic SHA-256 fingerprint across relative repo paths and extra strings.
 */
-export function computeRepoPathsFingerprint(
+export function computeRepositoryPathsFingerprint(
   repositoryRoot: string,
   relativePaths: readonly string[],
   extras: readonly string[] = []
@@ -356,7 +358,7 @@ export function readRulesyncPackageVersion(repositoryRoot: string): string {
 
 function computeRulesyncInstallFingerprint(repositoryRoot: string): string {
   const curatedRelative = path.join(".rulesync", "skills", ".curated");
-  return computeRepoPathsFingerprint(
+  return computeRepositoryPathsFingerprint(
     repositoryRoot,
     [
       "rulesync.lock",
@@ -384,7 +386,7 @@ The command reads the configuration from the working directory and resolves
 the exclude file through Git, so it has to run from the repository root.
 */
 function computeRulesyncGitignoreFingerprint(repositoryRoot: string): string {
-  return computeRepoPathsFingerprint(
+  return computeRepositoryPathsFingerprint(
     repositoryRoot,
     ["rulesync.jsonc", path.join(".git", "info", "exclude")],
     [`rulesync:${readRulesyncPackageVersion(repositoryRoot)}`]
@@ -407,7 +409,7 @@ export function runRulesyncGitignore(repositoryRoot: string): void {
   const cache =
     process.env.AUTODEV_FORCE_RULESYNC === "1"
       ? null
-      : readRepoInstallCache(normalizedRoot);
+      : readRepositoryInstallCache(normalizedRoot);
   const preFingerprint = computeRulesyncGitignoreFingerprint(normalizedRoot);
   if (cache?.rulesyncGitignore === preFingerprint) {
     return;
@@ -416,8 +418,8 @@ export function runRulesyncGitignore(repositoryRoot: string): void {
     cwd: normalizedRoot,
     stdio: "pipe"
   });
-  const latestCache = readRepoInstallCache(normalizedRoot);
-  writeRepoInstallCache(normalizedRoot, {
+  const latestCache = readRepositoryInstallCache(normalizedRoot);
+  writeRepositoryInstallCache(normalizedRoot, {
     ...latestCache,
     rulesyncGitignore: computeRulesyncGitignoreFingerprint(normalizedRoot)
   });
@@ -438,7 +440,7 @@ export function runRulesyncInstallFrozen(repositoryRoot: string): void {
   const cache =
     process.env.AUTODEV_FORCE_RULESYNC === "1"
       ? null
-      : readRepoInstallCache(normalizedRoot);
+      : readRepositoryInstallCache(normalizedRoot);
   const preFingerprint = computeRulesyncInstallFingerprint(normalizedRoot);
   if (cache?.rulesyncInstallFingerprint === preFingerprint) {
     return;
@@ -458,8 +460,8 @@ export function runRulesyncInstallFrozen(repositoryRoot: string): void {
     cwd: normalizedRoot,
     stdio: "pipe"
   });
-  const latestCache = readRepoInstallCache(normalizedRoot);
-  writeRepoInstallCache(normalizedRoot, {
+  const latestCache = readRepositoryInstallCache(normalizedRoot);
+  writeRepositoryInstallCache(normalizedRoot, {
     ...latestCache,
     rulesyncInstallFingerprint:
       computeRulesyncInstallFingerprint(normalizedRoot)
@@ -517,10 +519,10 @@ export function runRulesyncGenerate(
 export function runtimeTarget(
   repositoryPath: string,
   codexHome: string,
-  hooksDir = path.join(codexHome, "hooks")
+  hooksDirectory = path.join(codexHome, "hooks")
 ): string {
   if (repositoryPath.startsWith("scripts/"))
-    return path.join(hooksDir, repositoryPath.slice("scripts/".length));
+    return path.join(hooksDirectory, repositoryPath.slice("scripts/".length));
   const installedPath = repositoryPath.startsWith("runtime/")
     ? repositoryPath.slice("runtime/".length)
     : repositoryPath;

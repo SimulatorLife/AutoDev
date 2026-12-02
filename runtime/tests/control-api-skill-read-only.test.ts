@@ -72,15 +72,15 @@ against stubs of them.
 function harness(): Harness {
   const root = mkdtempSync(join(tmpdir(), "autodev-skill-readonly-"));
   const repositoryRoot = join(root, "repo");
-  const skillDir = join(
+  const skillDirectory = join(
     repositoryRoot,
     ".rulesync",
     "skills",
     "release-checklist"
   );
-  mkdirSync(skillDir, { recursive: true });
+  mkdirSync(skillDirectory, { recursive: true });
   writeFileSync(
-    join(skillDir, "SKILL.md"),
+    join(skillDirectory, "SKILL.md"),
     "---\nname: release-checklist\ndescription: Steps for cutting a release.\n---\n\nSteps.\n",
     "utf8"
   );

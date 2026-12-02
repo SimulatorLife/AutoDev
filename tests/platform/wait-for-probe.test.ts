@@ -3,11 +3,11 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
-  type ProbeWaitDeps,
+  type ProbeWaitDependencies,
   waitForProbe
 } from "@simulatorlife/autodev-runtime/platform/wait-for-probe";
 
-interface ProbeRecorder extends ProbeWaitDeps {
+interface ProbeRecorder extends ProbeWaitDependencies {
   readonly sleeps: number[];
   readonly probes: number;
 }
@@ -17,7 +17,7 @@ Build deps whose probe reports `readyAfter`-th success, recording every call.
 */
 function recorder(
   readyAfter: number,
-  overrides: Partial<ProbeWaitDeps> = {}
+  overrides: Partial<ProbeWaitDependencies> = {}
 ): ProbeRecorder {
   let probes = 0;
   const sleeps: number[] = [];

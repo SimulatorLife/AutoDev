@@ -241,7 +241,7 @@ Migrate Keychain-managed secrets out of `$CODEX_HOME/.env` into macOS
 Keychain, verifying each Keychain write before atomically rewriting the env
 file without those plaintext secrets.
 */
-export function migrateEnvSecretsToKeychain(
+export function migrateEnvironmentSecretsToKeychain(
   filePath: string,
   environment: NodeJS.ProcessEnv = process.env,
   options: {
@@ -350,7 +350,7 @@ function cli(argv: string[]): number {
       return 0;
     }
     if (subcommand === "migrate" && target && extra === undefined) {
-      migrateEnvSecretsToKeychain(target);
+      migrateEnvironmentSecretsToKeychain(target);
       return 0;
     }
   }

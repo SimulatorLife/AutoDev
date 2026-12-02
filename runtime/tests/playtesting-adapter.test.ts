@@ -14,12 +14,12 @@ import {
 } from "../src/playtesting/adapter-client.ts";
 import { playtestManifestHash } from "../src/playtesting/hash-chain.ts";
 
-const fixturesDir = fileURLToPath(
+const fixturesDirectory = fileURLToPath(
   new URL("fixtures/playtesting/", import.meta.url)
 );
 
 function readFixture(name: string): unknown {
-  return JSON.parse(readFileSync(join(fixturesDir, name), "utf8"));
+  return JSON.parse(readFileSync(join(fixturesDirectory, name), "utf8"));
 }
 
 type FakeAdapter = {
@@ -815,7 +815,7 @@ test("the golden game.event notification fixture is accepted and ordered", async
 test("real Node fixture process: capability negotiation, step with event, and outcome round-trip", async () => {
   const child = spawn(
     process.execPath,
-    [join(fixturesDir, "node-fixture-adapter.mjs")],
+    [join(fixturesDirectory, "node-fixture-adapter.mjs")],
     { stdio: ["pipe", "pipe", "pipe"] }
   );
   const streams: PlaytestAdapterStreams = {
@@ -874,7 +874,7 @@ test("real Node fixture process: capability negotiation, step with event, and ou
 test("real Python fixture process: capability negotiation and a legal step round-trip in a second host language", async () => {
   const child = spawn(
     "python3",
-    [join(fixturesDir, "python-stdio-adapter.py")],
+    [join(fixturesDirectory, "python-stdio-adapter.py")],
     { stdio: ["pipe", "pipe", "pipe"] }
   );
   const streams: PlaytestAdapterStreams = {

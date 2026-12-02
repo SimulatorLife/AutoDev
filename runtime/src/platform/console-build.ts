@@ -14,7 +14,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { computeRepoPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
+import { computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
 
 export interface ConsoleBuildOptions {
   readonly repositoryRoot: string;
@@ -190,8 +190,7 @@ function seedStagingBuildCache(
   const stagingCachePath = path.join(stagingPath, CACHE_DIR);
   const ensureDirectory =
     dependencies.mkdir ??
-    ((directoryPath: string) =>
-      mkdirSync(directoryPath, { recursive: true }));
+    ((directoryPath: string) => mkdirSync(directoryPath, { recursive: true }));
   const movedSubdirs = SEEDED_CACHE_ENTRIES.filter((subdir) =>
     dependencies.fileExists(path.join(buildCachePath, subdir))
   );
@@ -226,8 +225,7 @@ function restoreBuildCacheOnFailure(
   const stagingCachePath = path.join(stagingPath, CACHE_DIR);
   const ensureDirectory =
     dependencies.mkdir ??
-    ((directoryPath: string) =>
-      mkdirSync(directoryPath, { recursive: true }));
+    ((directoryPath: string) => mkdirSync(directoryPath, { recursive: true }));
   ensureDirectory(buildCachePath);
   for (const subdir of movedSubdirs) {
     const stagedSubdir = path.join(stagingCachePath, subdir);

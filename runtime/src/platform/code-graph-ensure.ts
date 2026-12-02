@@ -95,7 +95,7 @@ export function gitRoot(cwd: string): string | null {
 /**
 AutoDev's per-repository CGC state directory.
 */
-export function codeGraphStateDir(
+export function codeGraphStateDirectory(
   root: string,
   environment: NodeJS.ProcessEnv = process.env
 ): string {
@@ -429,13 +429,13 @@ export function runCodeGraphWorker(
   root: string,
   environment: NodeJS.ProcessEnv = process.env
 ): CodeGraphWorkerResult {
-  const stateDir = codeGraphStateDir(root, environment);
-  ensurePrivateDirectory(stateDir);
-  const lease = tryAcquireRuntimeDirectoryLease(stateDir, "exclusive");
+  const stateDirectory = codeGraphStateDirectory(root, environment);
+  ensurePrivateDirectory(stateDirectory);
+  const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "exclusive");
   if (lease === null) return "locked";
-  const lock = path.join(stateDir, "lock");
-  const stateFile = path.join(stateDir, "state.json");
-  const failureFile = path.join(stateDir, "failure.json");
+  const lock = path.join(stateDirectory, "lock");
+  const stateFile = path.join(stateDirectory, "state.json");
+  const failureFile = path.join(stateDirectory, "failure.json");
   let isLocked = false;
   try {
     isLocked = acquireLock(lock);
@@ -523,25 +523,28 @@ export function acquireCodeGraphReadLease(
   root: string,
   environment: NodeJS.ProcessEnv = process.env
 ): { readonly summary: CodeGraphRepositorySummary; release(): void } {
-  const stateDir = codeGraphStateDir(physicalPath(root), environment);
-  const lease = tryAcquireRuntimeDirectoryLease(stateDir, "shared");
+  const stateDirectory = codeGraphStateDirectory(
+    physicalPath(root),
+    environment
+  );
+  const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "shared");
   if (lease === null)
     throw new Error(
       "CodeGraphContext indexing is pending or in progress; retry after indexing completes."
     );
   try {
-    const lock = lstatSync(path.join(stateDir, "lock"), {
+    const lock = lstatSync(path.join(stateDirectory, "lock"), {
       throwIfNoEntry: false
     });
     if (lock)
       throw new Error(
         "CodeGraphContext indexing is in progress or was interrupted; retry after recovery."
       );
-    if (privateRead(path.join(stateDir, "failure.json")))
+    if (privateRead(path.join(stateDirectory, "failure.json")))
       throw new Error(
         "CodeGraphContext last indexing attempt failed; see the managed graph worker log. Retry on a subsequent call."
       );
-    const state = readState(path.join(stateDir, "state.json"));
+    const state = readState(path.join(stateDirectory, "state.json"));
     if (!state || physicalPath(state.summary.path) !== physicalPath(root))
       throw new Error(
         "CodeGraphContext has no verified completed index; indexing is pending."
@@ -609,9 +612,9 @@ function startCodeGraphWorker(
   environment: NodeJS.ProcessEnv,
   spawnWorker: SpawnCodeGraphWorker
 ): string {
-  const stateDir = codeGraphStateDir(root, environment);
-  ensurePrivateDirectory(stateDir);
-  spawnWorker(root, path.join(stateDir, "worker.log"), environment);
+  const stateDirectory = codeGraphStateDirectory(root, environment);
+  ensurePrivateDirectory(stateDirectory);
+  spawnWorker(root, path.join(stateDirectory, "worker.log"), environment);
   return root;
 }
 

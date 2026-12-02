@@ -6,10 +6,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
-  createDefaultRouterEnsureDeps,
+  createDefaultRouterEnsureDependencies,
   ensureCodeGraph,
   resolveRouterEnsureOptions,
-  type RouterEnsureDeps,
+  type RouterEnsureDependencies,
   type RouterEnsureOptions,
   type RouterEnsureResult,
   runRouterEnsure
@@ -19,7 +19,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { repositoryRoot } from "./hook-roots.ts";
 import { reportNativeSession } from "./native-session.ts";
 
-export function runRepoBootstrapSync(cwd = process.cwd()): number {
+export function runRepositoryBootstrapSync(cwd = process.cwd()): number {
   const scriptCandidates = [
     path.join(
       process.env.HOME ?? homedir(),
@@ -44,7 +44,7 @@ export function runRepoBootstrapSync(cwd = process.cwd()): number {
 
 export interface SessionStartRunner {
   runRouterEnsure(
-    dependencies: RouterEnsureDeps,
+    dependencies: RouterEnsureDependencies,
     options: RouterEnsureOptions
   ): Promise<RouterEnsureResult>;
   runRepoBootstrap?(cwd: string): Promise<number>;
@@ -55,7 +55,7 @@ export interface SessionStartRunner {
 export const defaultSessionStartRunner: SessionStartRunner = {
   runRouterEnsure,
   observeNativeSession: (input) => reportNativeSession(input, "start"),
-  runRepoBootstrap: (cwd: string) => Promise.resolve(runRepoBootstrapSync(cwd)),
+  runRepoBootstrap: (cwd: string) => Promise.resolve(runRepositoryBootstrapSync(cwd)),
   ensureCodeGraph: (cwd: string) => {
     ensureCodeGraph(cwd);
     return Promise.resolve();
@@ -69,7 +69,7 @@ export function createSessionStart(
     input = readFileSync(0)
   ): Promise<number> {
     const options = resolveRouterEnsureOptions(process.env, process.pid);
-    const dependencies = createDefaultRouterEnsureDeps(options);
+    const dependencies = createDefaultRouterEnsureDependencies(options);
     const result = await runner.runRouterEnsure(dependencies, options);
     if (result.message && result.exitCode !== 0)
       process.stderr.write(`${result.message}\n`);

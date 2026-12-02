@@ -80,7 +80,7 @@ import {
   createTunnel,
   ensureChatgptTunnel,
   runChatgptTunnelDaemon,
-  tunnelClientMcpEnv as tunnelClientMcpEnvironment,
+  tunnelClientMcpEnvironment,
   tunnelClientSupported,
   tunnelMetadata,
   tunnelMutationSchema,
@@ -1442,7 +1442,7 @@ test("verified metadata must match the exact intended tunnel and scope", () => {
       /does not belong/
     );
 });
-test("tunnelClientMcpEnv references private auth header file without exposing secrets", () => {
+test("tunnelClientMcpEnvironment references private auth header file without exposing secrets", () => {
   const headerFile = "/tmp/autodev-test/generation-1/supergateway-auth.header";
   assert.deepEqual(tunnelClientMcpEnvironment(headerFile), {
     MCP_OAUTH_DISCOVERY: "disabled",
@@ -2669,21 +2669,21 @@ test(
     );
 
     const remoteSessions = new Set<string>();
-    const remoteServer = createHttpServer((request, res) => {
+    const remoteServer = createHttpServer((request, response) => {
       const isGoogle = request.url?.startsWith("/google");
       const isAuthorized = isGoogle
         ? request.headers["x-goog-api-key"] === "remote-gdev-token"
         : request.headers.authorization === "Bearer remote-context7-token";
       if (!isAuthorized) {
-        res.writeHead(401).end("unauthorized");
+        response.writeHead(401).end("unauthorized");
         return;
       }
       if (request.method === "GET") {
-        res.writeHead(405).end();
+        response.writeHead(405).end();
         return;
       }
       if (request.method === "DELETE") {
-        res.writeHead(200).end();
+        response.writeHead(200).end();
         return;
       }
       const chunks: Buffer[] = [];
@@ -2696,7 +2696,7 @@ test(
           "remote-sess-" + (remoteSessions.size + 1);
         remoteSessions.add(sessionId);
         if (message.id === undefined) {
-          res.writeHead(202, { "mcp-session-id": sessionId }).end();
+          response.writeHead(202, { "mcp-session-id": sessionId }).end();
           return;
         }
         let result: unknown = {};
@@ -2727,7 +2727,7 @@ test(
             ]
           };
         }
-        res
+        response
           .writeHead(200, {
             "content-type": "application/json",
             "mcp-session-id": sessionId
@@ -2869,7 +2869,12 @@ test(
       assert.equal(remoteTool?.annotations?.readOnlyHint, true);
       assert.equal(localTool?.annotations?.openWorldHint, false);
 
-      const [fsRes, lspRes, c7Res, gdevRes] = await Promise.all([
+      const [
+        filesystemResult,
+        languageServerResult,
+        context7Result,
+        googleDeveloperResult
+      ] = await Promise.all([
         callClient({
           name: "filesystem__read_text_file",
           arguments: { path: inside }
@@ -2887,10 +2892,10 @@ test(
           arguments: { q: "gdev" }
         })
       ]);
-      assert.match(JSON.stringify(fsRes), /multi-server-ok/);
-      assert.match(JSON.stringify(lspRes), /symbol:Chatgpt/);
-      assert.match(JSON.stringify(c7Res), /docs:supergateway/);
-      assert.match(JSON.stringify(gdevRes), /docs:gdev/);
+      assert.match(JSON.stringify(filesystemResult), /multi-server-ok/);
+      assert.match(JSON.stringify(languageServerResult), /symbol:Chatgpt/);
+      assert.match(JSON.stringify(context7Result), /docs:supergateway/);
+      assert.match(JSON.stringify(googleDeveloperResult), /docs:gdev/);
       const localEnvironmentKeys = JSON.parse(
         readFileSync(environmentSpyPath, "utf8")
       ) as string[];
@@ -3500,12 +3505,12 @@ test(
       });
       assert.deepEqual(JSON.parse(firstText(initialStatus)), { servers: [] });
 
-      const readRes = await callClient({
+      const readResult = await callClient({
         name: "filesystem__read_text_file",
         arguments: { path: greeterFile }
       });
-      assert.equal(readRes.isError, undefined);
-      assert.match(firstText(readRes), /formatGreeting/);
+      assert.equal(readResult.isError, undefined);
+      assert.match(firstText(readResult), /formatGreeting/);
 
       const symbols = await callClient({
         name: "lsp__lsp_document_symbols",
@@ -3788,27 +3793,27 @@ test(
       assert.notEqual(writeTool.annotations?.readOnlyHint, true);
 
       // 2. Authorized mutations inside workspace succeed.
-      const mkdirRes = await callClient({
+      const mkdirResult = await callClient({
         name: "filesystem__create_directory",
         arguments: { path: path.join(workspace, "sub") }
       });
-      assert.equal(mkdirRes.isError, undefined);
+      assert.equal(mkdirResult.isError, undefined);
 
-      const writeRes = await callClient({
+      const writeResult = await callClient({
         name: "filesystem__write_file",
         arguments: { path: createdFile, content: "written-by-chatgpt\n" }
       });
-      assert.equal(writeRes.isError, undefined);
+      assert.equal(writeResult.isError, undefined);
       assert.equal(readFileSync(createdFile, "utf8"), "written-by-chatgpt\n");
 
-      const editRes = await callClient({
+      const editResult = await callClient({
         name: "filesystem__edit_file",
         arguments: {
           path: insideFile,
           edits: [{ oldText: "initial-line", newText: "edited-by-chatgpt" }]
         }
       });
-      assert.equal(editRes.isError, undefined);
+      assert.equal(editResult.isError, undefined);
       assert.equal(readFileSync(insideFile, "utf8"), "edited-by-chatgpt\n");
 
       // 3. Mounted skill root is readable but read-only (cannot be mutated).
@@ -3874,9 +3879,9 @@ test(
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(root, "workspace");
-    const outsideDir = path.join(root, "outside");
+    const outsideDirectory = path.join(root, "outside");
     mkdirSync(workspace, { recursive: true });
-    mkdirSync(outsideDir, { recursive: true });
+    mkdirSync(outsideDirectory, { recursive: true });
     mkdirSync(path.join(codexHome, "run", "xacpx"), { recursive: true });
 
     const socketPath = resolveXacpxOrchestrationSocketPath(codexHome, {});
@@ -4326,12 +4331,12 @@ test(
       assert.ok(agentListA && agentListA.length === 2);
       const workerHandle = agentListA.find((a) => a.agent === "worker")!.handle;
 
-      const sendRes = await callA({
+      const sendResult = await callA({
         name: "xacpx__agent_send",
         arguments: { to: workerHandle, message: "follow-up-step" }
       });
-      assert.ok(!sendRes.isError);
-      assert.match(JSON.stringify(sendRes), /injected/);
+      assert.ok(!sendResult.isError);
+      assert.match(JSON.stringify(sendResult), /injected/);
 
       // 3. Role escalation (orchestrator as child) and unknown role are denied.
       const escalate = await callA({
@@ -4363,7 +4368,7 @@ test(
         arguments: {
           targetAgent: "worker",
           role: "worker",
-          workingDirectory: outsideDir,
+          workingDirectory: outsideDirectory,
           task: "escape-workspace"
         }
       });
@@ -4672,7 +4677,7 @@ lines.on("line", (line) => {
         authorization: `Bearer ${pool.token}`
       };
       const runOneShotSession = async (n: number) => {
-        const initRes = await fetch(url, {
+        const initResponse = await fetch(url, {
           method: "POST",
           headers: authHeaders,
           body: JSON.stringify({
@@ -4682,26 +4687,26 @@ lines.on("line", (line) => {
             params: { protocolVersion: "2025-03-26", capabilities: {} }
           })
         });
-        assert.equal(initRes.status, 200);
-        const sid = initRes.headers.get("mcp-session-id");
+        assert.equal(initResponse.status, 200);
+        const sid = initResponse.headers.get("mcp-session-id");
         assert.ok(sid);
-        const initBody = (await initRes.json()) as {
+        const initBody = (await initResponse.json()) as {
           result: { capabilities: Record<string, unknown> };
         };
         assert.equal(initBody.result.capabilities.resources, undefined);
         assert.equal(initBody.result.capabilities.prompts, undefined);
 
-        const listRes = await fetch(url, {
+        const listResponse = await fetch(url, {
           method: "POST",
           headers: { ...authHeaders, "mcp-session-id": sid },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
         });
-        const listBody = (await listRes.json()) as {
+        const listBody = (await listResponse.json()) as {
           result: { tools: Array<{ name: string }> };
         };
         assert.ok(listBody.result.tools.every((t) => t.name !== "hidden"));
 
-        const callRes = await fetch(url, {
+        const callResponse = await fetch(url, {
           method: "POST",
           headers: { ...authHeaders, "mcp-session-id": sid },
           body: JSON.stringify({
@@ -4711,13 +4716,13 @@ lines.on("line", (line) => {
             params: { name: "echo", arguments: { n } }
           })
         });
-        const callBody = (await callRes.json()) as {
+        const callBody = (await callResponse.json()) as {
           result: { content: Array<{ text: string }> };
         };
         assert.equal(callBody.result.content[0]?.text, `ok:${n}`);
 
         // Denied tool fails closed without touching backend.
-        const deniedRes = await fetch(url, {
+        const deniedResponse = await fetch(url, {
           method: "POST",
           headers: { ...authHeaders, "mcp-session-id": sid },
           body: JSON.stringify({
@@ -4727,7 +4732,7 @@ lines.on("line", (line) => {
             params: { name: "hidden", arguments: {} }
           })
         });
-        const deniedBody = (await deniedRes.json()) as {
+        const deniedBody = (await deniedResponse.json()) as {
           error?: { code: number; message: string };
         };
         assert.equal(deniedBody.error?.code, -32_601);
@@ -4993,14 +4998,14 @@ lines.on("line", (line) => {
             listed.tools.map((t) => t.name),
             ["demo__ping_tool"]
           );
-          const res = await inConversation(
+          const result = await inConversation(
             client,
             "pooled-burst-conv"
           )({
             name: "demo__ping_tool",
             arguments: { i: index }
           });
-          assert.match(JSON.stringify(res), new RegExp(`pong:${index}`));
+          assert.match(JSON.stringify(result), new RegExp(`pong:${index}`));
           // Deliberately abandon without client.close() / DELETE (ChatGPT behavior).
         })
       );

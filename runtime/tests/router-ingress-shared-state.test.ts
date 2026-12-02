@@ -277,8 +277,8 @@ function workerHarnessSource(
 
 test("concurrent generations share concurrency limits, cooldowns, state persistence, Control API, and XACPX IPC", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "autodev-shared-state-"));
-  const socketDir = await mkdtemp("/tmp/adss-");
-  await chmod(socketDir, 0o700);
+  const socketDirectory = await mkdtemp("/tmp/adss-");
+  await chmod(socketDirectory, 0o700);
   const codexHome = path.join(root, "codex");
   const releases = path.join(root, "releases");
   await mkdir(codexHome, { recursive: true });
@@ -290,11 +290,11 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
   );
 
   const token = "shared-state-test-token-0123456789abcdef0123456789";
-  await writeFile(path.join(socketDir, "control-token"), token, {
+  await writeFile(path.join(socketDirectory, "control-token"), token, {
     mode: 0o600
   });
-  const controlSocket = path.join(socketDir, "control.sock");
-  const xacpxSocket = path.join(socketDir, "xacpx.sock");
+  const controlSocket = path.join(socketDirectory, "control.sock");
+  const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
   const stateFile = path.join(codexHome, "codex-router-state.json");
 
   const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
@@ -360,13 +360,16 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     );
 
     // Patch concurrency cap = 2 through persistent Control API port (:4101).
-    const patchRes = await fetch(`${controlBase}/control/runtime/concurrency`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ maxConcurrentThreadsPerSession: 2, revision: 1 })
-    });
-    assert.equal(patchRes.status, 200);
-    const patchJson = (await patchRes.json()) as {
+    const patchResponse = await fetch(
+      `${controlBase}/control/runtime/concurrency`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ maxConcurrentThreadsPerSession: 2, revision: 1 })
+      }
+    );
+    assert.equal(patchResponse.status, 200);
+    const patchJson = (await patchResponse.json()) as {
       revision: number;
       worker: string;
     };
@@ -434,7 +437,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     assert.equal(slot3.status, 429);
 
     // Persistent Control API :4101 now routes to B and rejects stale revision 1.
-    const conflictRes = await fetch(
+    const conflictResponse = await fetch(
       `${controlBase}/control/runtime/concurrency`,
       {
         method: "PATCH",
@@ -442,7 +445,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         body: JSON.stringify({ maxConcurrentThreadsPerSession: 5, revision: 1 })
       }
     );
-    assert.equal(conflictRes.status, 409);
+    assert.equal(conflictResponse.status, 409);
 
     // XACPX IPC routes existing `coord-a` to gen-a (not split) while new `coord-b` hits gen-b.
     const xacpxWatchA = await xacpxRpc(xacpxSocket, "task.get", {
@@ -581,7 +584,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await handle.close();
     await rm(root, { recursive: true, force: true });
-    await rm(socketDir, { recursive: true, force: true });
+    await rm(socketDirectory, { recursive: true, force: true });
   }
 });
 
@@ -590,9 +593,9 @@ test(
   { timeout: 30_000 },
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-xacpx-readiness-"));
-    const socketDir = await mkdtemp("/tmp/adxr-");
-    const controlSocket = path.join(socketDir, "control.sock");
-    const xacpxSocket = path.join(socketDir, "xacpx.sock");
+    const socketDirectory = await mkdtemp("/tmp/adxr-");
+    const controlSocket = path.join(socketDirectory, "control.sock");
+    const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
     const releases = path.join(root, "releases");
     const token = "xacpx-readiness-fixture-0123456789abcdef";
     const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
@@ -600,9 +603,9 @@ test(
     let handle:
       Awaited<ReturnType<typeof startRouterIngressProcess>> | undefined;
     try {
-      await chmod(socketDir, 0o700);
+      await chmod(socketDirectory, 0o700);
       await mkdir(releases, { recursive: true });
-      await writeFile(path.join(socketDir, "control-token"), token, {
+      await writeFile(path.join(socketDirectory, "control-token"), token, {
         mode: 0o600
       });
       const healthy = publishRouterWorker(releases, workerHarnessSource());
@@ -680,15 +683,15 @@ test(
         delete process.env.CODEX_ROUTER_STATE_FILE;
       else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
       await rm(root, { recursive: true, force: true });
-      await rm(socketDir, { recursive: true, force: true });
+      await rm(socketDirectory, { recursive: true, force: true });
     }
   }
 );
 
 test("atomic cross-generation slot admission, explicit XACPX coordinator close, and control-secret rotation", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "autodev-ingress-atomic-"));
-  const socketDir = await mkdtemp(path.join("/tmp", "ad-ing-at-"));
-  await chmod(socketDir, 0o700);
+  const socketDirectory = await mkdtemp(path.join("/tmp", "ad-ing-at-"));
+  await chmod(socketDirectory, 0o700);
   const codexHome = path.join(root, "codex");
   const releasesDirectory = path.join(root, "releases");
   await mkdir(codexHome, { recursive: true });
@@ -698,12 +701,12 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
     workerHarnessSource()
   );
 
-  const controlSocket = path.join(socketDir, "control.sock");
-  const sharedStateSocket = path.join(socketDir, "shared-state.sock");
-  const xacpxSocket = path.join(socketDir, "xacpx.sock");
+  const controlSocket = path.join(socketDirectory, "control.sock");
+  const sharedStateSocket = path.join(socketDirectory, "shared-state.sock");
+  const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
   const stateFile = path.join(codexHome, "codex-router-state.json");
   const token1 = "a".repeat(48);
-  const tokenFile = path.join(socketDir, "control-token");
+  const tokenFile = path.join(socketDirectory, "control-token");
   await writeFile(tokenFile, token1, { mode: 0o600 });
 
   const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
@@ -955,7 +958,7 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
     else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await handle.close();
     await rm(root, { recursive: true, force: true });
-    await rm(socketDir, { recursive: true, force: true });
+    await rm(socketDirectory, { recursive: true, force: true });
   }
 });
 

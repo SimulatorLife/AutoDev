@@ -20,7 +20,7 @@ import {
   MANAGED_SERVICE_LABELS,
   type ManagedServiceLabel,
   restartServices,
-  type ServiceRestartDeps,
+  type ServiceRestartDependencies,
   type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
 import {
@@ -75,7 +75,7 @@ interface FakeState {
   strays: Map<number, number>;
 }
 
-type FakeDependencies = ServiceRestartDeps & {
+type FakeDependencies = ServiceRestartDependencies & {
   calls: string[];
   runs: { args: readonly string[]; input?: string; env?: NodeJS.ProcessEnv }[];
   probes: string[];
@@ -84,7 +84,7 @@ type FakeDependencies = ServiceRestartDeps & {
 };
 
 function dependencies(
-  overrides: Partial<ServiceRestartDeps> = {},
+  overrides: Partial<ServiceRestartDependencies> = {},
   initial: Partial<FakeState> = {}
 ): FakeDependencies {
   const calls: string[] = [];

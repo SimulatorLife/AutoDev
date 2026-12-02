@@ -14,9 +14,9 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 import { LaunchdClient } from "@simulatorlife/autodev-runtime/platform/launchd";
 import {
   __testing,
-  createDefaultRouterEnsureDeps,
+  createDefaultRouterEnsureDependencies,
   resolveRouterEnsureOptions,
-  type RouterEnsureDeps,
+  type RouterEnsureDependencies,
   type RouterEnsureOptions,
   type RouterEnsureResult,
   runRouterEnsure
@@ -37,16 +37,16 @@ function withTemporaryHome<T>(callback: (home: string) => T): T {
 }
 
 function defaultPaths(home: string): RouterEnsureOptions["paths"] {
-  const runDir = join(home, "run");
-  const ensureLock = join(runDir, "codex-model-router.ensure.lock");
+  const runDirectory = join(home, "run");
+  const ensureLock = join(runDirectory, "codex-model-router.ensure.lock");
   return {
     codexHome: home,
-    runDir,
-    launchdRunDir: runDir,
+    runDir: runDirectory,
+    launchdRunDir: runDirectory,
     ensureLock,
     lockDir: `${ensureLock}.d`,
-    fallbackLog: join(runDir, "codex-model-router.fallback.log"),
-    fallbackPidFile: join(runDir, "codex-model-router.fallback.pid"),
+    fallbackLog: join(runDirectory, "codex-model-router.fallback.log"),
+    fallbackPidFile: join(runDirectory, "codex-model-router.fallback.pid"),
     launcher: join(home, "hooks", "run-autodev-model-router.sh"),
     plistLink: join(
       home,
@@ -54,8 +54,8 @@ function defaultPaths(home: string): RouterEnsureOptions["paths"] {
       "LaunchAgents",
       "com.codex.model-router.plist"
     ),
-    launchdLogOut: join(runDir, "codex-model-router.launchd.out.log"),
-    launchdLogErr: join(runDir, "codex-model-router.launchd.err.log")
+    launchdLogOut: join(runDirectory, "codex-model-router.launchd.out.log"),
+    launchdLogErr: join(runDirectory, "codex-model-router.launchd.err.log")
   };
 }
 
@@ -211,7 +211,7 @@ interface MakeDependenciesOptions {
   pidExists?: (pid: number) => boolean;
   pidCommandLine?: (pid: number) => string | null;
   listenerPid?: (port: number) => number | null;
-  startLauncher?: RouterEnsureDeps["startLauncher"];
+  startLauncher?: RouterEnsureDependencies["startLauncher"];
   nextLauncherPid?: () => number;
   nextLauncherPids?: number[];
   launcherAppends?: string[];
@@ -225,7 +225,7 @@ interface MakeDependenciesOptions {
   pidExists?: (pid: number) => boolean;
   pidCommandLine?: (pid: number) => string | null;
   listenerPid?: (port: number) => number | null;
-  startLauncher?: RouterEnsureDeps["startLauncher"];
+  startLauncher?: RouterEnsureDependencies["startLauncher"];
   nextLauncherPid?: () => number;
   nextLauncherPids?: number[];
   launcherAppends?: string[];
@@ -233,13 +233,13 @@ interface MakeDependenciesOptions {
 
 function makeDependencies(
   options: MakeDependenciesOptions
-): RouterEnsureDeps & { fake: FakeLaunchd; fs: FakeFs } {
-  const probeFunction: RouterEnsureDeps["probe"] = async () => {
+): RouterEnsureDependencies & { fake: FakeLaunchd; fs: FakeFs } {
+  const probeFunction: RouterEnsureDependencies["probe"] = async () => {
     const value = options.probeResult;
     if (typeof value === "function") return Boolean(value());
     return value ?? false;
   };
-  const startLauncher: RouterEnsureDeps["startLauncher"] =
+  const startLauncher: RouterEnsureDependencies["startLauncher"] =
     options.startLauncher ??
     ((_command, _arguments, logPath) => {
       const pid = options.nextLauncherPid
@@ -780,7 +780,7 @@ test("runRouterEnsure returns healthy-launchd when the loaded job owns the liste
       listenerPid: () => 4242
     });
     const bridgeEnsures: string[] = [];
-    const ensureDependencies: RouterEnsureDeps = {
+    const ensureDependencies: RouterEnsureDependencies = {
       ...dependencies,
       ensureOptionalBridges: [
         async () => {
@@ -967,12 +967,12 @@ test("resolveRouterEnsureOptions reads override env vars and falls back to defau
   assert.equal(options.myPid, 9000);
 });
 
-test("createDefaultRouterEnsureDeps builds a default probe URL against the configured host and port", () => {
+test("createDefaultRouterEnsureDependencies builds a default probe URL against the configured host and port", () => {
   const options: RouterEnsureOptions = defaultOptions("/tmp/x", {
     routerHost: "10.0.0.5",
     routerPort: 4321
   });
-  const dependencies = createDefaultRouterEnsureDeps(options);
+  const dependencies = createDefaultRouterEnsureDependencies(options);
   assert.ok(dependencies.launchd instanceof LaunchdClient);
   assert.equal(typeof dependencies.probe, "function");
   assert.equal(typeof dependencies.startLauncher, "function");
@@ -980,22 +980,22 @@ test("createDefaultRouterEnsureDeps builds a default probe URL against the confi
   assert.equal(typeof dependencies.setExitHandler, "function");
 });
 
-test("createDefaultRouterEnsureDeps probe returns false when the configured port is unreachable", async () => {
+test("createDefaultRouterEnsureDependencies probe returns false when the configured port is unreachable", async () => {
   const options = defaultOptions("/tmp/x", {
     routerHost: "127.0.0.1",
     routerPort: 1
   });
-  const dependencies = createDefaultRouterEnsureDeps(options);
+  const dependencies = createDefaultRouterEnsureDependencies(options);
   assert.equal(await dependencies.probe(), false);
 });
 
 test("lockDirCleanup removes the pid marker and the lock directory when owned", () => {
-  const lockDir = mkdtempSync(join(tmpdir(), "autodev-cleanup-"));
-  writeFileSync(join(lockDir, "pid"), `${process.pid}\n`);
-  chmodSync(lockDir, 0o700);
-  __testing.lockDirCleanup(lockDir, true);
-  assert.equal(existsSync(join(lockDir, "pid")), false);
-  assert.equal(existsSync(lockDir), false);
-  __testing.lockDirCleanup(lockDir, false);
-  rmSync(lockDir, { recursive: true, force: true });
+  const lockDirectory = mkdtempSync(join(tmpdir(), "autodev-cleanup-"));
+  writeFileSync(join(lockDirectory, "pid"), `${process.pid}\n`);
+  chmodSync(lockDirectory, 0o700);
+  __testing.lockDirCleanup(lockDirectory, true);
+  assert.equal(existsSync(join(lockDirectory, "pid")), false);
+  assert.equal(existsSync(lockDirectory), false);
+  __testing.lockDirCleanup(lockDirectory, false);
+  rmSync(lockDirectory, { recursive: true, force: true });
 });

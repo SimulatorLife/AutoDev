@@ -90,11 +90,11 @@ async function harness(
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-triage-run-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const repository = {
     async listFindings() {

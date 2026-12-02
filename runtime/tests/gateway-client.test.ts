@@ -35,15 +35,15 @@ test(
     const protocolVersions: Array<string | string[] | undefined> = [];
     let deleted = 0;
     let isAdmitted = false;
-    const server = createServer((request, res) => {
+    const server = createServer((request, response) => {
       if (request.method === "DELETE") {
         if (request.headers["mcp-session-id"] === "fixture-session")
           deleted += 1;
-        res.writeHead(204).end();
+        response.writeHead(204).end();
         return;
       }
       if (request.method === "GET") {
-        res.writeHead(405).end();
+        response.writeHead(405).end();
         return;
       }
       const chunks: Buffer[] = [];
@@ -51,11 +51,11 @@ test(
       request.on("end", () => {
         const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (message.id === undefined) {
-          res.writeHead(202).end();
+          response.writeHead(202).end();
           return;
         }
         const reply = (result: unknown) => {
-          res
+          response
             .writeHead(200, {
               "content-type": "application/json",
               "mcp-session-id": "fixture-session"
@@ -73,7 +73,7 @@ test(
           isAdmitted =
             typeof message.params._meta?.[SESSION_GRANT_META_KEY] === "string";
           if (message.params.arguments?.fail) {
-            res.writeHead(503).end(sentinel);
+            response.writeHead(503).end(sentinel);
           } else {
             // Tool output is not an initialization response.
             reply({

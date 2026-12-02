@@ -14,19 +14,19 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  computeRepoPathsFingerprint,
+  computeRepositoryPathsFingerprint,
   linkRuntimeSource,
   linkSkillSource,
   materializeRuntimeFile,
-  readRepoInstallCache,
+  readRepositoryInstallCache,
   runtimeFileMatches,
   runtimeLinkMatches,
   runtimeTarget,
   skillLinkMatches,
-  writeRepoInstallCache
+  writeRepositoryInstallCache
 } from "@simulatorlife/autodev-runtime/platform/runtime-files";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTempDir as withTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -115,7 +115,7 @@ test("removed standalone Collector implementations are not Runtime sources", () 
 });
 
 test("materialization atomically replaces symlinks and applies the requested mode", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const source = join(directory, "source.ts");
     const target = join(directory, "nested", "target.ts");
     const old = join(directory, "old.ts");
@@ -131,7 +131,7 @@ test("materialization atomically replaces symlinks and applies the requested mod
   }));
 
 test("runtime matching is content-based and rejects symlink targets", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const source = join(directory, "source");
     const target = join(directory, "target");
     writeFileSync(source, "same");
@@ -146,7 +146,7 @@ test("runtime matching is content-based and rejects symlink targets", () =>
   }));
 
 test("runtime links replace files and validate canonical skill directories", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const source = join(directory, "source");
     const target = join(directory, "target");
     writeFileSync(source, "source");
@@ -163,7 +163,7 @@ test("runtime links replace files and validate canonical skill directories", () 
   }));
 
 test("runtime links replace broken symlinks idempotently and refuse non-symlink directories", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const source = join(directory, "source");
     const target = join(directory, "target");
     writeFileSync(source, "source content");
@@ -182,16 +182,16 @@ test("runtime links replace broken symlinks idempotently and refuse non-symlink 
     assert.equal(runtimeLinkMatches(source, target), true);
 
     // Non-symlink directories must fail closed to protect data
-    const dirTarget = join(directory, "managed-dir");
-    mkdirSync(dirTarget);
+    const directoryTarget = join(directory, "managed-dir");
+    mkdirSync(directoryTarget);
     assert.throws(
-      () => linkRuntimeSource(source, dirTarget),
+      () => linkRuntimeSource(source, directoryTarget),
       /refusing to replace directory/
     );
   }));
 
 test("materialization replaces truly broken symlinks cleanly", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const source = join(directory, "source.ts");
     const target = join(directory, "target.ts");
     writeFileSync(source, "materialized content\n");
@@ -205,7 +205,7 @@ test("materialization replaces truly broken symlinks cleanly", () =>
   }));
 
 test("materialization is a no-op when target file content and mode already match", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const source = join(directory, "source.ts");
     const target = join(directory, "target.ts");
     writeFileSync(source, "unchanged content\n");
@@ -226,7 +226,7 @@ test("materialization is a no-op when target file content and mode already match
   }));
 
 test("repo install cache persists across reads and fingerprints detect file modifications", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     mkdirSync(join(directory, ".git"), { recursive: true });
     mkdirSync(join(directory, ".rulesync", "skills", "demo"), {
       recursive: true
@@ -240,34 +240,38 @@ test("repo install cache persists across reads and fingerprints detect file modi
     );
     writeFileSync(skillFile, "# demo v1\n");
 
-    const initialFingerprint = computeRepoPathsFingerprint(
+    const initialFingerprint = computeRepositoryPathsFingerprint(
       directory,
       [".rulesync"],
       ["rulesync:test"]
     );
     assert.equal(
-      computeRepoPathsFingerprint(directory, [".rulesync"], ["rulesync:test"]),
+      computeRepositoryPathsFingerprint(
+        directory,
+        [".rulesync"],
+        ["rulesync:test"]
+      ),
       initialFingerprint
     );
 
-    writeRepoInstallCache(directory, {
+    writeRepositoryInstallCache(directory, {
       schema: "autodev-install-cache-v1",
       rulesyncInstallFingerprint: initialFingerprint,
       rulesyncGenerate: initialFingerprint,
       openlitWorkspacesSync: { stamp: "ws-stamp" }
     });
-    writeRepoInstallCache(directory, {
+    writeRepositoryInstallCache(directory, {
       schema: "autodev-install-cache-v1",
       rulesyncInstallFingerprint: initialFingerprint,
       rulesyncGenerate: initialFingerprint
     });
-    const loaded = readRepoInstallCache(directory);
+    const loaded = readRepositoryInstallCache(directory);
     assert.equal(loaded.rulesyncInstallFingerprint, initialFingerprint);
     assert.equal(loaded.rulesyncGenerate, initialFingerprint);
     assert.deepEqual(loaded.openlitWorkspacesSync, { stamp: "ws-stamp" });
 
     writeFileSync(skillFile, "# demo v2\n");
-    const updatedFingerprint = computeRepoPathsFingerprint(
+    const updatedFingerprint = computeRepositoryPathsFingerprint(
       directory,
       [".rulesync"],
       ["rulesync:test"]

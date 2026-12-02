@@ -43,11 +43,11 @@ function fakeAgy(body: string): {
   readonly env: NodeJS.ProcessEnv;
   readonly dir: string;
 } {
-  const dir = mkdtempSync(join(tmpdir(), "autodev-agy-"));
-  const executable = join(dir, "agy");
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-agy-"));
+  const executable = join(temporaryDirectory, "agy");
   writeFileSync(executable, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
   return {
-    dir,
+    dir: temporaryDirectory,
     env: { AGY_CLI_PATH: executable, PATH: process.env.PATH ?? "" }
   };
 }

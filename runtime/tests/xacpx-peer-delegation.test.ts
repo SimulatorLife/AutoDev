@@ -1212,15 +1212,15 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
   const port = (httpServer.address() as AddressInfo).port;
 
   try {
-    const gatewayDir = path.join(codexHome, "mcp-gateway");
+    const gatewayDirectory = path.join(codexHome, "mcp-gateway");
     const generation = "generation-fixture";
-    const genDir = path.join(gatewayDir, generation);
-    mkdirSync(genDir, { recursive: true, mode: 0o700 });
+    const generationDirectory = path.join(gatewayDirectory, generation);
+    mkdirSync(generationDirectory, { recursive: true, mode: 0o700 });
     const { keyFile, headerFile } = mcpGatewayAuthPaths(codexHome);
     privateWrite(keyFile, "fixture-gateway-key\n");
     privateWrite(headerFile, "Bearer fixture-gateway-key\n");
     privateWrite(
-      path.join(gatewayDir, "gateway.json"),
+      path.join(gatewayDirectory, "gateway.json"),
       JSON.stringify({
         version: 1,
         generation,
@@ -1238,7 +1238,7 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
       }) + "\n"
     );
     privateWrite(
-      path.join(genDir, "supergateway.json"),
+      path.join(generationDirectory, "supergateway.json"),
       JSON.stringify({
         host: "127.0.0.1",
         port,

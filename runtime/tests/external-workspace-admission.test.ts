@@ -208,7 +208,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
   const codexHome = path.join(home, ".codex");
   const projectA = path.join(home, "project-a");
   const projectB = path.join(home, "project-b");
-  for (const dir of [codexHome, projectA, projectB]) mkdirSync(dir);
+  for (const directory of [codexHome, projectA, projectB]) mkdirSync(directory);
   ensureLocalAdmission(codexHome);
   const environment = { HOME: home, CODEX_HOME: codexHome };
   const conversationKey = digestFor("chatgpt-conv-policy");
@@ -336,11 +336,11 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
   using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-ext-pool-"));
   const home = realpathSync(root.path);
   const codexHome = path.join(home, ".codex");
-  const catalogueDir = path.join(home, "autodev-catalogue");
+  const catalogueDirectory = path.join(home, "autodev-catalogue");
   const projectA = path.join(home, "AutoDev-repo");
   const projectB = path.join(home, "adhoc-other-project");
-  for (const dir of [codexHome, catalogueDir, projectA, projectB]) {
-    mkdirSync(dir);
+  for (const directory of [codexHome, catalogueDirectory, projectA, projectB]) {
+    mkdirSync(directory);
   }
   ensureLocalAdmission(codexHome);
   const environment = { HOME: home, CODEX_HOME: codexHome };
@@ -371,11 +371,11 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
           observations.push(obs);
         }),
         admission: createGatewayAdmission({
-          repositoryRoot: catalogueDir,
+          repositoryRoot: catalogueDirectory,
           node: process.execPath,
           home,
           codexHome,
-          catalogueWorkspace: catalogueDir,
+          catalogueWorkspace: catalogueDirectory,
           runtimeSource: path.resolve(import.meta.dirname, "../src"),
           backend: () => ({
             command: process.execPath,
@@ -419,7 +419,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     );
     assert.equal((listFs.json.result as { tools: unknown[] }).tools.length, 1);
 
-    // 2. Missing conversation identity is refused (never falls back to catalogueDir).
+    // 2. Missing conversation identity is refused (never falls back to catalogueDirectory).
     const noConv = await postPool(
       pool.port,
       pool.token,
@@ -584,10 +584,10 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
       )
     ]);
 
-    const parsePayload = (res: { json: Record<string, unknown> }) =>
+    const parsePayload = (response: { json: Record<string, unknown> }) =>
       JSON.parse(
-        (res.json.result as { content: Array<{ text: string }> }).content[0]!
-          .text
+        (response.json.result as { content: Array<{ text: string }> })
+          .content[0]!.text
       ) as {
         cwd: string;
         role: string;
@@ -817,7 +817,7 @@ test("Control API external workspace admissions route enforces operator auth, re
   const codexHome = path.join(home, ".codex");
   const projectA = path.join(home, "project-a");
   const projectB = path.join(home, "project-b");
-  for (const dir of [codexHome, projectA, projectB]) mkdirSync(dir);
+  for (const directory of [codexHome, projectA, projectB]) mkdirSync(directory);
   ensureLocalAdmission(codexHome);
   const convDigest = digestFor("control-api-conv");
 
@@ -847,14 +847,14 @@ test("Control API external workspace admissions route enforces operator auth, re
           })
         }
       }) as unknown as IncomingMessage;
-      const res = responseRecorder();
+      const response = responseRecorder();
       await handleControlApiRequest(
         request,
-        res,
+        response,
         EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
         { repositoryRoot: REPOSITORY_ROOT, codexHome }
       );
-      return { status: res.statusCode, body: responseBody(res) };
+      return { status: response.statusCode, body: responseBody(response) };
     } finally {
       if (previousToken === undefined)
         delete process.env.AUTODEV_CONTROL_API_TOKEN;

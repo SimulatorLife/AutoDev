@@ -7,28 +7,27 @@ import {
   checkRequiredKeychainSecrets,
   ensureBridgeRouterAuth,
   findPlaintextKeychainSecrets,
-  migrateEnvSecretsToKeychain
+  migrateEnvironmentSecretsToKeychain
 } from "@simulatorlife/autodev-runtime/platform/install-state";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTempDir as withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("bridge auth token is private and stable across installs", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const path = join(directory, ".env");
     writeFileSync(path, "OTHER=value\n");
     const tokens = ensureBridgeRouterAuth(path);
     assert.match(tokens.opencli, /^[0-9a-f]{64}$/u);
     assert.equal("Copilot" in tokens, false);
-    const contents =
-      `OTHER=value\nCODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
+    const contents = `OTHER=value\nCODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
     assert.equal(readFileSync(path, "utf8"), contents);
     assert.equal(lstatSync(path).mode & 0o777, 0o600);
     assert.deepEqual(ensureBridgeRouterAuth(path), tokens);
     assert.equal(readFileSync(path, "utf8"), contents);
   }));
 
-test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env while preserving other entries", () =>
-  withTempDir((directory) => {
+test("migrateEnvironmentSecretsToKeychain moves Keychain-managed secrets out of .env while preserving other entries", () =>
+  withTemporaryDirectory((directory) => {
     const environmentPath = join(directory, ".env");
     writeFileSync(
       environmentPath,
@@ -69,9 +68,13 @@ test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env whi
       "CONTEXT7_API_KEY",
       "AUTODEV_CHATGPT_TUNNEL_API_KEY"
     ]);
-    const migrated = migrateEnvSecretsToKeychain(environmentPath, environment, {
-      deps: dependencies
-    });
+    const migrated = migrateEnvironmentSecretsToKeychain(
+      environmentPath,
+      environment,
+      {
+        deps: dependencies
+      }
+    );
     assert.deepEqual(migrated, [
       "MINIMAX_API_KEY",
       "CONTEXT7_API_KEY",

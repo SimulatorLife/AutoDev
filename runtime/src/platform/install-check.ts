@@ -446,13 +446,13 @@ function checkRouterGenerations(
   const socketDirectory = ingressSocketDirectory(paths.codexHome);
   if (existsSync(socketDirectory)) {
     const stats = lstatSync(socketDirectory);
-    const isPrivateDir =
+    const isPrivateDirectory =
       stats.isDirectory() &&
       (stats.mode & 0o077) === 0 &&
       (process.getuid ? stats.uid === process.getuid() : true);
     check(
       `router ingress socket directory ${socketDirectory} is mode 0700`,
-      isPrivateDir,
+      isPrivateDirectory,
       failures
     );
     const tokenFile = ingressControlTokenFile(paths.codexHome);
@@ -518,11 +518,11 @@ function checkRouterGenerations(
 }
 
 function projectedCommandFiles(
-  projectedDir: string,
+  projectedDirectory: string,
   allowEmptyCatalog: boolean
 ): string[] {
   try {
-    return readdirSync(projectedDir)
+    return readdirSync(projectedDirectory)
       .filter((entry) => entry.endsWith(".md"))
       .sort(compareStrings);
   } catch (error) {
@@ -553,16 +553,16 @@ function installedPromptMatches(
 }
 
 function checkStaleCommandPrompts(
-  promptsDir: string,
+  promptsDirectory: string,
   catalog: ReadonlySet<string>,
   failures: { value: number }
 ): void {
-  if (!existsSync(promptsDir)) return;
-  for (const entry of readdirSync(promptsDir)) {
+  if (!existsSync(promptsDirectory)) return;
+  for (const entry of readdirSync(promptsDirectory)) {
     if (!entry.endsWith(".md")) continue;
     const name = entry.replace(MD_EXTENSION_PATTERN, "");
     if (catalog.has(name)) continue;
-    writeLine(`obsolete-runtime-path ${path.join(promptsDir, entry)}`);
+    writeLine(`obsolete-runtime-path ${path.join(promptsDirectory, entry)}`);
     failures.value = 1;
   }
 }
@@ -586,9 +586,9 @@ function checkCommands(
       },
       rendered
     );
-    const projectedDir = path.join(rendered, ".codex", "prompts");
+    const projectedDirectory = path.join(rendered, ".codex", "prompts");
     const projectedFiles = projectedCommandFiles(
-      projectedDir,
+      projectedDirectory,
       commands.length === 0
     );
     for (const command of commands) {
@@ -597,7 +597,7 @@ function checkCommands(
         `prompt ${name}`,
         installedPromptMatches(
           path.join(paths.prompts, `${name}.md`),
-          path.join(projectedDir, `${name}.md`)
+          path.join(projectedDirectory, `${name}.md`)
         ),
         failures
       );
@@ -994,7 +994,7 @@ function checkMcodeProfile(
   failures: { value: number }
 ): void {
   const autodevProviderHome = autodevHome(process.env, paths.home);
-  const profileDir = path.join(autodevProviderHome, "providers", "mcode");
+  const profileDirectory = path.join(autodevProviderHome, "providers", "mcode");
   try {
     const { managed, operator } = reconcileMcodeProfiles({
       repositoryRoot: paths.repositoryRoot,
@@ -1011,7 +1011,7 @@ function checkMcodeProfile(
       return;
     }
     writeLine(
-      `ok MiniMax Code profile (${profileDir}) generated from ${paths.repositoryRoot}/.rulesync`
+      `ok MiniMax Code profile (${profileDirectory}) generated from ${paths.repositoryRoot}/.rulesync`
     );
     if (operator.profileDirectory === null) {
       writeLine("ok MiniMax Code operator profile absent; nothing to enroll");
@@ -1132,9 +1132,12 @@ function checkGlobalExcludes(
   }
 
   try {
-    const cgcDir = path.join(paths.home, ".codegraphcontext");
-    const cgcEnvironment = path.join(cgcDir, ".env");
-    const cgcIgnore = path.join(cgcDir, ".cgcignore");
+    const codeGraphContextDirectory = path.join(
+      paths.home,
+      ".codegraphcontext"
+    );
+    const cgcEnvironment = path.join(codeGraphContextDirectory, ".env");
+    const cgcIgnore = path.join(codeGraphContextDirectory, ".cgcignore");
     const environmentOk =
       lstatSafe(cgcEnvironment) &&
       readFileSync(cgcEnvironment, "utf8").includes("repomix");

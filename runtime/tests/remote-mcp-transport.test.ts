@@ -52,17 +52,17 @@ test("remote transport diagnostics never expose raw URLs or exception contents",
 });
 
 async function remoteFixture() {
-  const server = createServer((request, res) => {
+  const server = createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${SECRET}`) {
-      res.writeHead(401).end("fixture credential missing");
+      response.writeHead(401).end("fixture credential missing");
       return;
     }
     if (request.method === "GET") {
-      res.writeHead(405).end();
+      response.writeHead(405).end();
       return;
     }
     if (request.method === "DELETE") {
-      res.writeHead(200).end();
+      response.writeHead(200).end();
       return;
     }
     const chunks: Buffer[] = [];
@@ -70,11 +70,11 @@ async function remoteFixture() {
     request.on("end", () => {
       const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (message.id === undefined) {
-        res.writeHead(202).end();
+        response.writeHead(202).end();
         return;
       }
       const reply = (fields: Record<string, unknown>) => {
-        res
+        response
           .writeHead(200, { "content-type": "application/json" })
           .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...fields }));
       };
@@ -95,7 +95,7 @@ async function remoteFixture() {
       } else if (message.method === "tools/call") {
         switch (message.params.arguments?.mode) {
           case "http": {
-            res.writeHead(503).end(`upstream diagnostic echoed ${SECRET}`);
+            response.writeHead(503).end(`upstream diagnostic echoed ${SECRET}`);
             break;
           }
           case "rpc": {

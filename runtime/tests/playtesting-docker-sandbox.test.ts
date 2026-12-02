@@ -1048,9 +1048,12 @@ test("adversarial: artifact symlink rejection, byte quota, and staging cleanup",
         },
         execFile: (_file, arguments_) => {
           if (arguments_.includes("cp")) {
-            const stagingDir = arguments_.at(-1);
-            if (stagingDir) {
-              symlinkSync("/etc/passwd", path.join(stagingDir, "escape.link"));
+            const stagingDirectory = arguments_.at(-1);
+            if (stagingDirectory) {
+              symlinkSync(
+                "/etc/passwd",
+                path.join(stagingDirectory, "escape.link")
+              );
             }
           }
           return "";
@@ -1081,10 +1084,10 @@ test("adversarial: artifact symlink rejection, byte quota, and staging cleanup",
         },
         execFile: (_file, arguments_) => {
           if (arguments_.includes("cp")) {
-            const stagingDir = arguments_.at(-1);
-            if (stagingDir) {
+            const stagingDirectory = arguments_.at(-1);
+            if (stagingDirectory) {
               writeFileSync(
-                path.join(stagingDir, "oversized.bin"),
+                path.join(stagingDirectory, "oversized.bin"),
                 Buffer.alloc(200)
               );
             }
@@ -1116,10 +1119,10 @@ test("adversarial: artifact symlink rejection, byte quota, and staging cleanup",
         },
         execFile: (_file, arguments_) => {
           if (arguments_.includes("cp")) {
-            const stagingDir = arguments_.at(-1);
-            if (stagingDir) {
+            const stagingDirectory = arguments_.at(-1);
+            if (stagingDirectory) {
               writeFileSync(
-                path.join(stagingDir, "metrics.json"),
+                path.join(stagingDirectory, "metrics.json"),
                 '{"score":10}'
               );
             }

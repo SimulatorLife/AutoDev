@@ -256,8 +256,8 @@ test("createCocoIndexDaemonSupervisor detects a real Unix socket listener", asyn
   const root = realpathSync(
     mkdtempSync(path.join(tmpdir(), "autodev-ccc-sock-"))
   );
-  const runtimeDir = path.join(root, ".cocoindex_code");
-  mkdirSync(runtimeDir, { recursive: true });
+  const runtimeDirectory = path.join(root, ".cocoindex_code");
+  mkdirSync(runtimeDirectory, { recursive: true });
   const sockPath = cocoIndexDaemonSocketPath({ environment: { HOME: root } });
   const server = createServer();
   let spawnCalls = 0;

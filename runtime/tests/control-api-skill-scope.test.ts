@@ -106,10 +106,10 @@ function harness(options: HarnessOptions = {}): Harness {
   );
   const repositoryRoot = join(root, "repo");
   for (const name of ["release-checklist", "repo-only"]) {
-    const skillDir = join(repositoryRoot, ".rulesync", "skills", name);
-    mkdirSync(skillDir, { recursive: true });
+    const skillDirectory = join(repositoryRoot, ".rulesync", "skills", name);
+    mkdirSync(skillDirectory, { recursive: true });
     writeFileSync(
-      join(skillDir, "SKILL.md"),
+      join(skillDirectory, "SKILL.md"),
       `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\nBody.\n`,
       "utf8"
     );

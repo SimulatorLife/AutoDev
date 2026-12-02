@@ -57,7 +57,7 @@ test("skill roots outside the workspace are read-only directories; ones inside i
     );
     assert.ok(readOnly.includes(path.join(home, ".agents", "skills")));
     assert.ok(
-      readOnly.every((dir) => !dir.startsWith(workspace)),
+      readOnly.every((directory) => !directory.startsWith(workspace)),
       "the workspace's own skills stay writable"
     );
   } finally {

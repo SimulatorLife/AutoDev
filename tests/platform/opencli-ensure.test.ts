@@ -4,13 +4,13 @@ import test from "node:test";
 import {
   ensureOpencliProxy,
   OPENCLI_PROXY_LABEL,
-  type OpencliEnsureDeps,
+  type OpencliEnsureDependencies,
   resolveOpencliEnsureOptions
 } from "@simulatorlife/autodev-runtime/platform/opencli-ensure";
 
 function dependencies(
-  overrides: Partial<OpencliEnsureDeps> = {}
-): OpencliEnsureDeps {
+  overrides: Partial<OpencliEnsureDependencies> = {}
+): OpencliEnsureDependencies {
   return {
     launchd: {
       isLoaded: () => false,

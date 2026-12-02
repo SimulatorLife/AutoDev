@@ -30,7 +30,7 @@ import {
   PlaytestArtifactStore
 } from "../src/playtesting/artifact-store.ts";
 
-function createTempDir(prefix: string): {
+function createTemporaryDirectory(prefix: string): {
   readonly root: string;
   readonly cleanup: () => void;
 } {
@@ -43,7 +43,7 @@ function createTempDir(prefix: string): {
 }
 
 test("PlaytestArtifactStore constructor validates workspace, root, and owner permissions", () => {
-  const { root, cleanup } = createTempDir("artifact-store-init-");
+  const { root, cleanup } = createTemporaryDirectory("artifact-store-init-");
   try {
     // Rejects invalid workspaceId formats
     assert.throws(
@@ -99,9 +99,9 @@ test("PlaytestArtifactStore constructor validates workspace, root, and owner per
     assert.equal(store.boundWorkspaceId(), "test-owner/test-repo");
     assert.equal(store.rootDirectory(), root);
 
-    const wsDir = path.join(root, "test-owner", "test-repo");
-    assert.ok(existsSync(wsDir));
-    const stat = statSync(wsDir);
+    const workspaceDirectory = path.join(root, "test-owner", "test-repo");
+    assert.ok(existsSync(workspaceDirectory));
+    const stat = statSync(workspaceDirectory);
     assert.equal(stat.mode & 0o777, 0o700);
   } finally {
     cleanup();
@@ -109,12 +109,14 @@ test("PlaytestArtifactStore constructor validates workspace, root, and owner per
 });
 
 test("PlaytestArtifactStore rejects symlink rootDirectory", () => {
-  const { root, cleanup } = createTempDir("artifact-store-symlink-root-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-symlink-root-"
+  );
   try {
-    const realDir = path.join(root, "real");
-    mkdirSync(realDir, 0o700);
+    const realDirectory = path.join(root, "real");
+    mkdirSync(realDirectory, 0o700);
     const symlinkPath = path.join(root, "symlink-dir");
-    symlinkSync(realDir, symlinkPath, "dir");
+    symlinkSync(realDirectory, symlinkPath, "dir");
 
     assert.throws(
       () =>
@@ -130,7 +132,9 @@ test("PlaytestArtifactStore rejects symlink rootDirectory", () => {
 });
 
 test("PlaytestArtifactStore defaults to CODEX_HOME/playtesting/artifacts", () => {
-  const { root, cleanup } = createTempDir("artifact-store-default-root-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-default-root-"
+  );
   const originalCodexHome = process.env.CODEX_HOME;
   try {
     process.env.CODEX_HOME = root;
@@ -187,7 +191,9 @@ test("referenceForId resolves only opaque metadata inside its workspace", () => 
 });
 
 test("atomic and idempotent content writes for blobs and windows", () => {
-  const { root, cleanup } = createTempDir("artifact-store-idempotent-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-idempotent-"
+  );
   try {
     const nowTime = 1_000_000;
     const store = new PlaytestArtifactStore({
@@ -270,7 +276,7 @@ test("atomic and idempotent content writes for blobs and windows", () => {
 });
 
 test("content tamper and hash mismatch detection", () => {
-  const { root, cleanup } = createTempDir("artifact-store-tamper-");
+  const { root, cleanup } = createTemporaryDirectory("artifact-store-tamper-");
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -335,7 +341,9 @@ test("content tamper and hash mismatch detection", () => {
 });
 
 test("duplicate refs sharing blob content and independent deletion", () => {
-  const { root, cleanup } = createTempDir("artifact-store-duplicate-refs-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-duplicate-refs-"
+  );
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -389,7 +397,9 @@ test("duplicate refs sharing blob content and independent deletion", () => {
 });
 
 test("workspace isolation enforces authorization boundaries", () => {
-  const { root, cleanup } = createTempDir("artifact-store-isolation-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-isolation-"
+  );
   try {
     const storeA = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -437,7 +447,9 @@ test("workspace isolation enforces authorization boundaries", () => {
 });
 
 test("path traversal and malicious artifact id rejection", () => {
-  const { root, cleanup } = createTempDir("artifact-store-traversal-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-traversal-"
+  );
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -483,7 +495,9 @@ test("path traversal and malicious artifact id rejection", () => {
 });
 
 test("symlink escape prevention on storage files", () => {
-  const { root, cleanup } = createTempDir("artifact-store-symlink-escape-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-symlink-escape-"
+  );
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -523,7 +537,7 @@ test("symlink escape prevention on storage files", () => {
 });
 
 test("enforces maximum payload and window line limits", () => {
-  const { root, cleanup } = createTempDir("artifact-store-bounds-");
+  const { root, cleanup } = createTemporaryDirectory("artifact-store-bounds-");
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -568,7 +582,7 @@ test("enforces maximum payload and window line limits", () => {
 });
 
 test("partial evidence preservation on failed window writes", () => {
-  const { root, cleanup } = createTempDir("artifact-store-partial-");
+  const { root, cleanup } = createTemporaryDirectory("artifact-store-partial-");
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -589,9 +603,9 @@ test("partial evidence preservation on failed window writes", () => {
     );
 
     // A .tmp scratch file must exist in windows directory containing the first 2 lines
-    const windowsDir = path.join(root, "partial", "evidence", "windows");
-    assert.ok(existsSync(windowsDir));
-    const temporaryFiles = readdirSync(windowsDir).filter((f) =>
+    const windowsDirectory = path.join(root, "partial", "evidence", "windows");
+    assert.ok(existsSync(windowsDirectory));
+    const temporaryFiles = readdirSync(windowsDirectory).filter((f) =>
       f.includes(".tmp.")
     );
     assert.ok(
@@ -602,14 +616,14 @@ test("partial evidence preservation on failed window writes", () => {
     assert.ok(firstTemporary !== undefined);
 
     const scratchContent = readFileSync(
-      path.join(windowsDir, firstTemporary),
+      path.join(windowsDirectory, firstTemporary),
       "utf8"
     );
     assert.ok(scratchContent.includes("valid line 1"));
     assert.ok(scratchContent.includes("valid line 2"));
 
     // Check permissions on the scratch file (0o600)
-    const scratchStat = statSync(path.join(windowsDir, firstTemporary));
+    const scratchStat = statSync(path.join(windowsDirectory, firstTemporary));
     assert.equal(scratchStat.mode & 0o777, 0o600);
   } finally {
     cleanup();
@@ -617,7 +631,9 @@ test("partial evidence preservation on failed window writes", () => {
 });
 
 test("human responses are blocked from generic LLM store", () => {
-  const { root, cleanup } = createTempDir("artifact-store-human-blocked-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-human-blocked-"
+  );
   try {
     const store = new PlaytestArtifactStore({
       rootDirectory: root,
@@ -654,7 +670,7 @@ test("human responses are blocked from generic LLM store", () => {
 });
 
 test("missing and expired states with explicit error classes", () => {
-  const { root, cleanup } = createTempDir("artifact-store-states-");
+  const { root, cleanup } = createTemporaryDirectory("artifact-store-states-");
   try {
     let now = 1_000_000;
     const store = new PlaytestArtifactStore({
@@ -701,7 +717,9 @@ test("missing and expired states with explicit error classes", () => {
 });
 
 test("pending artifact references finalize idempotently and remain workspace-bound", () => {
-  const { root, cleanup } = createTempDir("artifact-store-pending-commit-");
+  const { root, cleanup } = createTemporaryDirectory(
+    "artifact-store-pending-commit-"
+  );
   try {
     let now = 100_000;
     const store = new PlaytestArtifactStore({
@@ -803,7 +821,7 @@ test("pending artifact references finalize idempotently and remain workspace-bou
 });
 
 test("cleanup removes expired references, blobs, and windows while preserving active ones", () => {
-  const { root, cleanup } = createTempDir("artifact-store-cleanup-");
+  const { root, cleanup } = createTemporaryDirectory("artifact-store-cleanup-");
   try {
     let now = 100_000;
     const store = new PlaytestArtifactStore({

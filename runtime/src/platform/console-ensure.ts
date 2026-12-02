@@ -26,7 +26,7 @@ export interface ConsoleEnsureOptions {
   readonly logPath: string;
 }
 
-export interface ConsoleEnsureDeps {
+export interface ConsoleEnsureDependencies {
   readonly launchd: Pick<LaunchdClient, "isLoaded" | "kickstart" | "bootstrap">;
   readonly launchdAvailable: () => boolean;
   readonly probe: () => Promise<boolean>;
@@ -76,7 +76,9 @@ export function resolveConsoleEnsureOptions(
   };
 }
 
-function defaultDependencies(options: ConsoleEnsureOptions): ConsoleEnsureDeps {
+function defaultDependencies(
+  options: ConsoleEnsureOptions
+): ConsoleEnsureDependencies {
   const endpoint = `http://${options.host}:${options.port}/api/health`;
   return {
     launchd: new LaunchdClient(),
@@ -87,9 +89,9 @@ function defaultDependencies(options: ConsoleEnsureOptions): ConsoleEnsureDeps {
     plistExists: () => existsSync(options.plist),
     launcherExists: () => existsSync(options.launcher),
     startFallback: (launcher, logPath) => {
-      const runDir = path.dirname(logPath);
-      mkdirSync(runDir, { recursive: true, mode: 0o700 });
-      chmodSync(runDir, 0o700);
+      const runDirectory = path.dirname(logPath);
+      mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+      chmodSync(runDirectory, 0o700);
       const fd = openSync(logPath, "a", 0o600);
       chmodSync(logPath, 0o600);
       const child = spawn("/bin/bash", [launcher], {
@@ -108,7 +110,7 @@ function defaultDependencies(options: ConsoleEnsureOptions): ConsoleEnsureDeps {
 
 async function startFallback(
   options: ConsoleEnsureOptions,
-  dependencies: ConsoleEnsureDeps
+  dependencies: ConsoleEnsureDependencies
 ): Promise<number> {
   if (!dependencies.launcherExists()) {
     writeErrorLine(`Console launcher is missing: ${options.launcher}`);
@@ -127,7 +129,7 @@ Ensure the production Console is reachable, preferring its managed LaunchAgent.
 */
 export async function ensureConsole(
   options: ConsoleEnsureOptions = resolveConsoleEnsureOptions(),
-  dependencies: ConsoleEnsureDeps = defaultDependencies(options)
+  dependencies: ConsoleEnsureDependencies = defaultDependencies(options)
 ): Promise<number> {
   if (await dependencies.probe()) return 0;
   if (!dependencies.launchdAvailable())

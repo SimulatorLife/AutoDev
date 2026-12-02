@@ -151,10 +151,10 @@ test("the applied MCP read converges when the applied catalogue matches the decl
     ["docs", "lsp"]
   );
   // The launch configuration is published as it was applied, not as a summary.
-  const docs = (
+  const documentationServer = (
     body.servers as { name: string; bearerTokenEnvVar: string }[]
   ).find((server) => server.name === "docs");
-  assert.equal(docs?.bearerTokenEnvVar, "DOCS_TOKEN");
+  assert.equal(documentationServer?.bearerTokenEnvVar, "DOCS_TOKEN");
 
   const reconciliation = body.reconciliation as {
     status: { convergence: string };

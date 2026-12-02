@@ -134,7 +134,7 @@ import {
   commandCatalogueHomes,
   dependencyEnvironment,
   installedSkillMatches,
-  materializeCurrentMcpConfiguration,
+  materializeCurrentMcpConfig,
   MCP_GATEWAY_LABEL,
   mcpGatewayRoleSurfaceUrl,
   type McpGatewayState,
@@ -6049,7 +6049,7 @@ async function patchMcpServer(
   }
 
   try {
-    materializeCurrentMcpConfiguration({ repositoryRoot, codexHome });
+    materializeCurrentMcpConfig({ repositoryRoot, codexHome });
   } catch {
     // The declaration was written, so this is not a failed write: the
     // applied state is older than the declaration, and the response says so.

@@ -76,19 +76,19 @@ import {
   runtimeDependencyClosure
 } from "./runtime-dependency-closure.ts";
 import {
-  computeRepoPathsFingerprint as computeRepositoryPathsFingerprint,
+  computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint,
   linkRuntimeSource,
   linkSkillSource,
   materializeRuntimeContent,
   materializeRuntimeFile,
-  readRepoInstallCache as readRepositoryInstallCache,
+  readRepositoryInstallCache as readRepositoryInstallCache,
   readRulesyncPackageVersion,
   runRulesyncGenerate,
   runRulesyncGitignore,
   runRulesyncInstallFrozen,
   runtimeTarget,
   skillLinkMatches,
-  writeRepoInstallCache as writeRepositoryInstallCache
+  writeRepositoryInstallCache as writeRepositoryInstallCache
 } from "./runtime-files.ts";
 import {
   readRuntimePackageManifest,
@@ -705,9 +705,9 @@ function repositoryNeedsBootstrapExclusionsRun(
 }
 
 function ensureBootstrapScript(options: MaterializeOptions): void {
-  const binDir = path.join(options.home, ".local", "bin");
-  mkdirSync(binDir, { recursive: true });
-  const target = path.join(binDir, "autodev-bootstrap");
+  const binDirectory = path.join(options.home, ".local", "bin");
+  mkdirSync(binDirectory, { recursive: true });
+  const target = path.join(binDirectory, "autodev-bootstrap");
   const scriptPath = path.join(
     options.repositoryRoot,
     "scripts",
@@ -895,9 +895,9 @@ function ensureGlobalGitExcludes(options: MaterializeOptions): void {
 function ensureGlobalRepomixConfig(options: MaterializeOptions): void {
   const xdgConfig =
     process.env.XDG_CONFIG_HOME || path.join(options.home, ".config");
-  const configDir = path.join(xdgConfig, "repomix");
-  mkdirSync(configDir, { recursive: true });
-  const configFile = path.join(configDir, "repomix.config.json");
+  const configDirectory = path.join(xdgConfig, "repomix");
+  mkdirSync(configDirectory, { recursive: true });
+  const configFile = path.join(configDirectory, "repomix.config.json");
 
   let existingRaw = "";
   let parsed: Record<string, unknown> = {};
@@ -988,8 +988,15 @@ function insertAfterDefaultIgnorePatterns(
   return `${content.slice(0, insertPos)}${addition}${content.slice(insertPos)}`;
 }
 
-function patchCodeGraphContextConstants(cgcDir: string): void {
-  const constantsFile = path.join(cgcDir, "tools", "indexing", "constants.py");
+function patchCodeGraphContextConstants(
+  codeGraphContextDirectory: string
+): void {
+  const constantsFile = path.join(
+    codeGraphContextDirectory,
+    "tools",
+    "indexing",
+    "constants.py"
+  );
   if (!exists(constantsFile)) return;
   const original = readFileSync(constantsFile, "utf8");
   let content = original;
@@ -1008,8 +1015,12 @@ function patchCodeGraphContextConstants(cgcDir: string): void {
   if (content !== original) atomicWriteSync(constantsFile, content);
 }
 
-function patchCodeGraphContextIgnore(cgcDir: string): void {
-  const cgcignoreFile = path.join(cgcDir, "core", "cgcignore.py");
+function patchCodeGraphContextIgnore(codeGraphContextDirectory: string): void {
+  const cgcignoreFile = path.join(
+    codeGraphContextDirectory,
+    "core",
+    "cgcignore.py"
+  );
   if (!exists(cgcignoreFile)) return;
   const cgcCode = readFileSync(cgcignoreFile, "utf8");
   if (cgcCode.includes("find_global_cgcignore")) return;
@@ -1021,8 +1032,14 @@ function patchCodeGraphContextIgnore(cgcDir: string): void {
   );
 }
 
-export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
-  const databaseFalkorFile = path.join(cgcDir, "core", "database_falkordb.py");
+export function patchCodeGraphContextFalkorDatabase(
+  codeGraphContextDirectory: string
+): void {
+  const databaseFalkorFile = path.join(
+    codeGraphContextDirectory,
+    "core",
+    "database_falkordb.py"
+  );
   if (exists(databaseFalkorFile)) {
     const original = readFileSync(databaseFalkorFile, "utf8");
     const updated = original.replace(
@@ -1031,7 +1048,11 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
     );
     if (updated !== original) atomicWriteSync(databaseFalkorFile, updated);
   }
-  const workerFile = path.join(cgcDir, "core", "falkor_worker.py");
+  const workerFile = path.join(
+    codeGraphContextDirectory,
+    "core",
+    "falkor_worker.py"
+  );
   if (exists(workerFile)) {
     const original = readFileSync(workerFile, "utf8");
     const upstreamTarget =
@@ -1085,7 +1106,12 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
   // with zero `(File)-[:CONTAINS]->(Function|Class|...)` and zero
   // `Parameter` edges. Keep `(name, path, line_number)` indexed and drop any
   // persisted `occurrence_index` range index on FalkorDB.
-  const schemaFile = path.join(cgcDir, "tools", "indexing", "schema.py");
+  const schemaFile = path.join(
+    codeGraphContextDirectory,
+    "tools",
+    "indexing",
+    "schema.py"
+  );
   if (exists(schemaFile)) {
     const original = readFileSync(schemaFile, "utf8");
     const upstreamSchemaTarget = [
@@ -1125,7 +1151,7 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
 }
 
 function ensureCodeGraphContextPackagePatches(home: string): void {
-  const libDir = path.join(
+  const libraryDirectory = path.join(
     home,
     ".local",
     "pipx",
@@ -1133,26 +1159,26 @@ function ensureCodeGraphContextPackagePatches(home: string): void {
     "codegraphcontext",
     "lib"
   );
-  if (!exists(libDir)) return;
+  if (!exists(libraryDirectory)) return;
   let entries: string[];
   try {
-    entries = readdirSync(libDir);
+    entries = readdirSync(libraryDirectory);
   } catch {
     return;
   }
   for (const entry of entries) {
     if (!entry.startsWith("python")) continue;
-    const cgcDir = path.join(
-      libDir,
+    const codeGraphContextDirectory = path.join(
+      libraryDirectory,
       entry,
       "site-packages",
       "codegraphcontext"
     );
-    if (!exists(cgcDir)) continue;
+    if (!exists(codeGraphContextDirectory)) continue;
     try {
-      patchCodeGraphContextConstants(cgcDir);
-      patchCodeGraphContextIgnore(cgcDir);
-      patchCodeGraphContextFalkorDb(cgcDir);
+      patchCodeGraphContextConstants(codeGraphContextDirectory);
+      patchCodeGraphContextIgnore(codeGraphContextDirectory);
+      patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory);
     } catch {
       // Non-fatal if package patch cannot be applied
     }
@@ -1160,9 +1186,12 @@ function ensureCodeGraphContextPackagePatches(home: string): void {
 }
 
 function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
-  const cgcDir = path.join(options.home, ".codegraphcontext");
-  mkdirSync(cgcDir, { recursive: true });
-  const environmentFile = path.join(cgcDir, ".env");
+  const codeGraphContextDirectory = path.join(
+    options.home,
+    ".codegraphcontext"
+  );
+  mkdirSync(codeGraphContextDirectory, { recursive: true });
+  const environmentFile = path.join(codeGraphContextDirectory, ".env");
   const existingEnvironment = exists(environmentFile)
     ? readFileSync(environmentFile, "utf8")
     : "";
@@ -1193,7 +1222,7 @@ function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
     atomicWriteSync(environmentFile, nextEnvironment);
   }
 
-  const cgcIgnore = path.join(cgcDir, ".cgcignore");
+  const cgcIgnore = path.join(codeGraphContextDirectory, ".cgcignore");
   const existingIgnore = exists(cgcIgnore)
     ? readFileSync(cgcIgnore, "utf8")
     : "";
@@ -1607,7 +1636,7 @@ was updated and another that was not.
 The composed configuration keeps the user's own MCP servers, because it is
 composed with the configuration that is already there rather than over it.
 */
-export function materializeMcpConfiguration(options: {
+export function materializeMcpConfig(options: {
   readonly repositoryRoot: string;
   readonly codexHome: string;
   readonly codexMcpSource: string;
@@ -1857,7 +1886,7 @@ The projection is generated from the canonical source rather than taken from
 the install, so a declaration that changed since the last install is applied
 as it stands.
 */
-export function materializeCurrentMcpConfiguration(options: {
+export function materializeCurrentMcpConfig(options: {
   readonly repositoryRoot: string;
   readonly codexHome: string;
 }): void {
@@ -1871,7 +1900,7 @@ export function materializeCurrentMcpConfiguration(options: {
       path.join(options.codexHome, "rules"),
       permissionsProjection.rulesSource
     );
-    materializeMcpConfiguration({
+    materializeMcpConfig({
       repositoryRoot: options.repositoryRoot,
       codexHome: options.codexHome,
       codexMcpSource: projection.source,
@@ -1920,11 +1949,11 @@ Codex app must be restarted to see them.
 */
 export function materializeCommands(
   options: Pick<MaterializeOptions, "repositoryRoot">,
-  promptsDir: string
+  promptsDirectory: string
 ): string[] {
   const codexCommands = loadCodexCommands(options.repositoryRoot);
   const catalog = new Set(codexCommands.map((command) => command.name));
-  mkdirSync(promptsDir, { recursive: true, mode: 0o700 });
+  mkdirSync(promptsDirectory, { recursive: true, mode: 0o700 });
   const projectedHome = mkdtempSync(
     path.join(options.repositoryRoot, ".autodev-commands-home-")
   );
@@ -1940,10 +1969,10 @@ export function materializeCommands(
       },
       projectedHome
     );
-    const projectedDir = path.join(projectedHome, ".codex", "prompts");
+    const projectedDirectory = path.join(projectedHome, ".codex", "prompts");
     let projectedFiles: string[];
     try {
-      projectedFiles = readdirSync(projectedDir)
+      projectedFiles = readdirSync(projectedDirectory)
         .filter((entry) => entry.endsWith(".md"))
         .sort(compareStrings);
     } catch (error) {
@@ -1977,19 +2006,19 @@ export function materializeCommands(
         throw new Error(
           `RuleSync command "${name}" produced no codexcli projection`
         );
-      const projected = path.join(projectedDir, `${name}.md`);
-      const target = path.join(promptsDir, `${name}.md`);
+      const projected = path.join(projectedDirectory, `${name}.md`);
+      const target = path.join(promptsDirectory, `${name}.md`);
       if (!sameContent(projected, target)) updated.push(name);
       materializeRuntimeFile(projected, target, 0o644);
     }
-    const staleEntries = readdirSync(promptsDir).filter(
+    const staleEntries = readdirSync(promptsDirectory).filter(
       (entry) =>
         entry.endsWith(".md") &&
         !catalog.has(entry.replace(MD_EXTENSION_PATTERN, ""))
     );
     if (staleEntries.length > 0) {
       removeStalePaths(
-        staleEntries.map((entry) => path.join(promptsDir, entry)),
+        staleEntries.map((entry) => path.join(promptsDirectory, entry)),
         OBSOLETE_RUNTIME_PATH_REASON
       );
       updated.push(
@@ -2182,16 +2211,16 @@ function renderLaunchAgentsFor(paths: LaunchAgentPaths): void {
 }
 
 function prepareRunLogs(codexHome: string): void {
-  const runDir = path.join(codexHome, "run");
-  mkdirSync(runDir, { recursive: true, mode: 0o700 });
-  chmodSync(runDir, 0o700);
+  const runDirectory = path.join(codexHome, "run");
+  mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+  chmodSync(runDirectory, 0o700);
   for (const name of [
     "codex-autodev-console.launchd.out.log",
     "codex-autodev-console.launchd.err.log",
     "codex-model-router.launchd.out.log",
     "codex-model-router.launchd.err.log"
   ]) {
-    const filePath = path.join(runDir, name);
+    const filePath = path.join(runDirectory, name);
     if (isSymlink(filePath))
       throw new Error(`refusing symlinked router log path: ${filePath}`);
     if (!exists(filePath)) atomicWriteSync(filePath, "", { mode: 0o600 });
@@ -2494,7 +2523,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
       permissionsProjection.rulesSource
     );
     replaceSkillSymlinks(options.codexHome, skillsRoot, userSkills);
-    materializeMcpConfiguration({
+    materializeMcpConfig({
       repositoryRoot: options.repositoryRoot,
       codexHome: options.codexHome,
       codexMcpSource: options.codexMcpSource,

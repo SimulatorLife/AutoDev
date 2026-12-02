@@ -3,7 +3,7 @@ Gap between readiness probes, bounded by the remaining wait budget.
 */
 const PROBE_POLL_INTERVAL_MS = 100;
 
-export interface ProbeWaitDeps {
+export interface ProbeWaitDependencies {
   readonly probe: () => Promise<boolean>;
   readonly sleep: (ms: number) => Promise<void>;
 }
@@ -14,7 +14,7 @@ Individual probes must be bounded by their owner; the last probe may finish
 after the wait budget. An invalid budget is a configuration error.
 */
 export async function waitForProbe(
-  dependencies: ProbeWaitDeps,
+  dependencies: ProbeWaitDependencies,
   timeoutMs: number
 ): Promise<boolean> {
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {

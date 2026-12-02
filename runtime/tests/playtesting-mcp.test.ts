@@ -919,15 +919,15 @@ test("playtest MCP server: capabilities reports active or absent workspace appro
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  const approvalsDir = path.join(temporaryRoot, "approvals");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  const approvalsDirectory = path.join(temporaryRoot, "approvals");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const approvalRepository = new WorkspacePlaytestApprovalRepository(
-    approvalsDir
+    approvalsDirectory
   );
 
   try {
@@ -1169,7 +1169,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
       listExperiments: async () => ({ rows: [], total: 0, nextCursor: null }),
       listHumanStudies: async () => ({ rows: [], total: 0, nextCursor: null }),
       getEpisode: async (_ws, epId) =>
-        insertedEpisodes.find((e) => e.episodeId === epId) ?? null,
+        insertedEpisodes.find((episode) => episode.episodeId === epId) ?? null,
       getLatestReviewForEpisode: async (_workspaceId, episodeId) =>
         latestReviews.get(episodeId) ?? null,
       getLatestDiscoveryReviewForEpisode: async () => null,
@@ -4360,11 +4360,11 @@ test("playtest MCP server: submitReview validates evidence against the real stor
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const approvalRepository = new WorkspacePlaytestApprovalRepository(
     path.join(temporaryRoot, "approvals")
@@ -6222,11 +6222,11 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const approvalRepository = new WorkspacePlaytestApprovalRepository(
     path.join(temporaryRoot, "approvals")
@@ -6518,24 +6518,24 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
     });
 
     // 1. listEpisodes
-    const listRes = await (server as any)._registeredTools[
+    const listResult = await (server as any)._registeredTools[
       "playtest.listEpisodes"
     ].handler({ scenario: "tutorial" });
-    assert.equal(listRes.isError, undefined);
-    const listParsed = JSON.parse(listRes.content[0].text);
+    assert.equal(listResult.isError, undefined);
+    const listParsed = JSON.parse(listResult.content[0].text);
     assert.equal(listParsed.total, 2);
 
     // 2. readEpisode
-    const readRes = await (server as any)._registeredTools[
+    const readResult = await (server as any)._registeredTools[
       "playtest.readEpisode"
     ].handler({ episodeId: "ep-dummy-1" });
-    assert.equal(readRes.isError, undefined);
-    const readParsed = JSON.parse(readRes.content[0].text);
+    assert.equal(readResult.isError, undefined);
+    const readParsed = JSON.parse(readResult.content[0].text);
     assert.equal(readParsed.episode.episodeId, "ep-dummy-1");
 
     // 3. readWindow honors the requested step range -- never the whole
     // underlying artifact window regardless of fromStep/toStep.
-    const windowRes = await (server as any)._registeredTools[
+    const windowResult = await (server as any)._registeredTools[
       "playtest.readWindow"
     ].handler({
       episodeId: "ep-dummy-1",
@@ -6543,8 +6543,8 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       fromStep: 1,
       toStep: 3
     });
-    assert.equal(windowRes.isError, undefined);
-    const windowParsed = JSON.parse(windowRes.content[0].text);
+    assert.equal(windowResult.isError, undefined);
+    const windowParsed = JSON.parse(windowResult.content[0].text);
     assert.equal(windowParsed.lineCount, 3);
     assert.equal(windowParsed.sourceSha256, windowWrite.reference.sha256);
     assert.notEqual(windowParsed.contentSha256, windowParsed.sourceSha256);
@@ -6559,7 +6559,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
 
     // 3b. Adversarial: an over-tight maxBytes bound is rejected rather than
     // silently truncated.
-    const tooSmallWindowRes = await (server as any)._registeredTools[
+    const tooSmallWindowResult = await (server as any)._registeredTools[
       "playtest.readWindow"
     ].handler({
       episodeId: "ep-dummy-1",
@@ -6569,12 +6569,12 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       maxBytes: 4
     });
     assert.equal(
-      parsedMcpError(tooSmallWindowRes).code,
+      parsedMcpError(tooSmallWindowResult).code,
       "playtest_invalid_request"
     );
 
     // 3c. Adversarial: an inverted range is rejected.
-    const invertedRangeRes = await (server as any)._registeredTools[
+    const invertedRangeResult = await (server as any)._registeredTools[
       "playtest.readWindow"
     ].handler({
       episodeId: "ep-dummy-1",
@@ -6583,11 +6583,11 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       toStep: 1
     });
     assert.equal(
-      parsedMcpError(invertedRangeRes).code,
+      parsedMcpError(invertedRangeResult).code,
       "playtest_invalid_request"
     );
 
-    const unrelatedWindowRes = await (server as any)._registeredTools[
+    const unrelatedWindowResult = await (server as any)._registeredTools[
       "playtest.readWindow"
     ].handler({
       episodeId: "ep-dummy-2",
@@ -6595,37 +6595,50 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       fromStep: 1,
       toStep: 2
     });
-    assert.equal(parsedMcpError(unrelatedWindowRes).code, "playtest_forbidden");
-
-    const runnerMetricsRes = await (server as any)._registeredTools[
+    assert.equal(
+      parsedMcpError(unrelatedWindowResult).code,
+      "playtest_forbidden"
+    );
+    const runnerMetricsResult = await (server as any)._registeredTools[
       "playtest.metrics"
     ].handler({ episodeId: "ep-dummy-1" });
-    assert.equal(parsedMcpError(runnerMetricsRes).code, "playtest_forbidden");
-    const runnerCompareRes = await (server as any)._registeredTools[
+    assert.equal(
+      parsedMcpError(runnerMetricsResult).code,
+      "playtest_forbidden"
+    );
+    const runnerCompareResult = await (server as any)._registeredTools[
       "playtest.compare"
     ].handler({ benchmarkId: "bench-1", experimentId: "exp-1" });
-    assert.equal(parsedMcpError(runnerCompareRes).code, "playtest_forbidden");
-    const runnerFindingsRes = await (server as any)._registeredTools[
+    assert.equal(
+      parsedMcpError(runnerCompareResult).code,
+      "playtest_forbidden"
+    );
+    const runnerFindingsResult = await (server as any)._registeredTools[
       "playtest.findings"
     ].handler({});
-    assert.equal(parsedMcpError(runnerFindingsRes).code, "playtest_forbidden");
+    assert.equal(
+      parsedMcpError(runnerFindingsResult).code,
+      "playtest_forbidden"
+    );
     currentRole = "playtest-analyst";
 
     // 4. metrics (by episodeId)
-    const metricsEpRes = await (server as any)._registeredTools[
+    const metricsEpisodeResult = await (server as any)._registeredTools[
       "playtest.metrics"
     ].handler({ episodeId: "ep-dummy-1" });
-    assert.equal(metricsEpRes.isError, undefined);
-    const metricsEpParsed = JSON.parse(metricsEpRes.content[0].text);
-    assert.equal(metricsEpParsed.numericResults[0].estimate, 42);
+    assert.equal(metricsEpisodeResult.isError, undefined);
+    const metricsEpisodeParsed = JSON.parse(
+      metricsEpisodeResult.content[0].text
+    );
+    assert.equal(metricsEpisodeParsed.numericResults[0].estimate, 42);
 
     // 4b. Batch metrics return a bounded per-episode page, not a pooled
     // average with unsupported registry/independent-unit semantics.
-    const metricsBatchRes = await (server as any)._registeredTools[
+    const metricsBatchResult = await (server as any)._registeredTools[
       "playtest.metrics"
     ].handler({ batchId: "batch-1", limit: 1, cursor: "cursor-1" });
-    assert.equal(metricsBatchRes.isError, undefined);
-    const metricsBatch = JSON.parse(metricsBatchRes.content[0].text);
+    assert.equal(metricsBatchResult.isError, undefined);
+    const metricsBatch = JSON.parse(metricsBatchResult.content[0].text);
     assert.equal(metricsBatch.kind, "per-episode-metrics");
     assert.equal(metricsBatch.total, 2);
     assert.equal(metricsBatch.rows[0].episodeId, "ep-dummy-1");
@@ -6639,29 +6652,32 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
 
     // 5. compare returns the latest stored comparison, never a fabricated
     // one computed from hardcoded numbers.
-    const compRes = await (server as any)._registeredTools[
+    const comparisonResult = await (server as any)._registeredTools[
       "playtest.compare"
     ].handler({ benchmarkId: "bench-1", experimentId: "exp-1" });
-    assert.equal(compRes.isError, undefined);
-    const compParsed = JSON.parse(compRes.content[0].text);
-    assert.equal(compParsed.comparisonId, "comp-stored-1");
-    assert.equal(compParsed.decision, "hold-inconclusive");
+    assert.equal(comparisonResult.isError, undefined);
+    const comparisonParsed = JSON.parse(comparisonResult.content[0].text);
+    assert.equal(comparisonParsed.comparisonId, "comp-stored-1");
+    assert.equal(comparisonParsed.decision, "hold-inconclusive");
 
     // 5b. Adversarial: no stored comparison exists for this pair -- must
     // be reported honestly, not fabricated.
-    const missingCompRes = await (server as any)._registeredTools[
+    const missingComparisonResult = await (server as any)._registeredTools[
       "playtest.compare"
     ].handler({ benchmarkId: "bench-none", experimentId: "exp-none" });
     assert.equal(
-      parsedMcpError(missingCompRes).code,
+      parsedMcpError(missingComparisonResult).code,
       "playtest_invalid_request"
     );
 
-    const analystFindingsRes = await (server as any)._registeredTools[
+    const analystFindingsResult = await (server as any)._registeredTools[
       "playtest.findings"
     ].handler({});
-    assert.equal(parsedMcpError(analystFindingsRes).code, "playtest_forbidden");
-    const analystDecisionRes = await (server as any)._registeredTools[
+    assert.equal(
+      parsedMcpError(analystFindingsResult).code,
+      "playtest_forbidden"
+    );
+    const analystDecisionResult = await (server as any)._registeredTools[
       "playtest.decideComparison"
     ].handler({
       comparisonId: storedComparison.comparisonId,
@@ -6669,7 +6685,10 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       disposition: "hold",
       reason: "Analyst roles cannot decide releases."
     });
-    assert.equal(parsedMcpError(analystDecisionRes).code, "playtest_forbidden");
+    assert.equal(
+      parsedMcpError(analystDecisionResult).code,
+      "playtest_forbidden"
+    );
     currentRole = "root";
 
     const ineligiblePromotion = await (server as any)._registeredTools[
@@ -6687,7 +6706,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
     assert.equal(storedComparison.version, 1);
 
     isLoseOwnerDecisionAcknowledgement = true;
-    const decisionRes = await (server as any)._registeredTools[
+    const decisionResult = await (server as any)._registeredTools[
       "playtest.decideComparison"
     ].handler({
       comparisonId: storedComparison.comparisonId,
@@ -6695,8 +6714,8 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       disposition: "hold",
       reason: "Hold pending a fresh confirmation cohort."
     });
-    assert.equal(decisionRes.isError, undefined);
-    const decided = JSON.parse(decisionRes.content[0].text);
+    assert.equal(decisionResult.isError, undefined);
+    const decided = JSON.parse(decisionResult.content[0].text);
     assert.equal(decided.version, 2);
     assert.equal(decided.ownerDisposition, "hold");
     assert.equal(decided.ownerDecisionBy, "user-1");
@@ -6707,7 +6726,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
     assert.equal(storedComparison.version, 2);
     assert.equal(approvalRepository.read(WORKSPACE_ID)?.revision, 1);
 
-    const idempotentDecisionRes = await (server as any)._registeredTools[
+    const idempotentDecisionResult = await (server as any)._registeredTools[
       "playtest.decideComparison"
     ].handler({
       comparisonId: storedComparison.comparisonId,
@@ -6715,9 +6734,12 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       disposition: "hold",
       reason: "Hold pending a fresh confirmation cohort."
     });
-    assert.equal(idempotentDecisionRes.isError, undefined);
-    assert.equal(JSON.parse(idempotentDecisionRes.content[0].text).version, 2);
-    const staleDecisionRes = await (server as any)._registeredTools[
+    assert.equal(idempotentDecisionResult.isError, undefined);
+    assert.equal(
+      JSON.parse(idempotentDecisionResult.content[0].text).version,
+      2
+    );
+    const staleDecisionResult = await (server as any)._registeredTools[
       "playtest.decideComparison"
     ].handler({
       comparisonId: storedComparison.comparisonId,
@@ -6726,16 +6748,16 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
       reason: "A different stale decision."
     });
     assert.equal(
-      parsedMcpError(staleDecisionRes).code,
+      parsedMcpError(staleDecisionResult).code,
       "playtest_invalid_request"
     );
 
     // 6. findings
-    const findingsRes = await (server as any)._registeredTools[
+    const findingsResult = await (server as any)._registeredTools[
       "playtest.findings"
     ].handler({});
-    assert.equal(findingsRes.isError, undefined);
-    const findingsParsed = JSON.parse(findingsRes.content[0].text);
+    assert.equal(findingsResult.isError, undefined);
+    const findingsParsed = JSON.parse(findingsResult.content[0].text);
     assert.equal(findingsParsed.total, 1);
     assert.equal(findingsParsed.rows[0].findingId, dummyFinding.findingId);
   } finally {

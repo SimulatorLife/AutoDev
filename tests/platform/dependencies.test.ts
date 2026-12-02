@@ -8,7 +8,7 @@ import {
   checkAntigravity,
   checkCocoIndex,
   checkCodeGraphContext,
-  type DependencyDeps,
+  type DependencyDependencies,
   type DependencyOptions,
   installAntigravity,
   installCocoIndex,
@@ -34,7 +34,9 @@ function options(
   };
 }
 
-function dependencies(overrides: Partial<DependencyDeps> = {}): DependencyDeps {
+function dependencies(
+  overrides: Partial<DependencyDependencies> = {}
+): DependencyDependencies {
   return {
     commandPath: () => null,
     capture: () => null,

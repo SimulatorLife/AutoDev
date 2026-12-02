@@ -110,7 +110,7 @@ export interface ServiceRestartOptions {
   readonly readyDelayMs: number;
 }
 
-export interface ServiceRestartDeps {
+export interface ServiceRestartDependencies {
   readonly launchd: Pick<
     LaunchdClient,
     "isLoaded" | "print" | "bootout" | "bootstrap" | "enable"
@@ -275,7 +275,7 @@ const PLIST_STDERR_PATTERN =
   /<key>StandardErrorPath<\/key>\s*<string>([^<]+)<\/string>/u;
 
 function readPlistStderrPath(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   plistFilePath: string
 ): string | null {
   const content = dependencies.readFile(plistFilePath);
@@ -315,7 +315,7 @@ function readLogTail(
 
 function defaultDependencies(
   options: ServiceRestartOptions
-): ServiceRestartDeps {
+): ServiceRestartDependencies {
   return {
     launchd: new LaunchdClient(),
     fileExists: existsSync,
@@ -765,7 +765,7 @@ function isOwnedServiceProcess(
   options: ServiceRestartOptions,
   label: ManagedServiceLabel,
   pid: number,
-  dependencies: ServiceRestartDeps
+  dependencies: ServiceRestartDependencies
 ): boolean {
   const ownership = serviceOwnership(options, label);
   const commandLine = dependencies.commandLine(pid);
@@ -785,7 +785,7 @@ function isOwnedServiceProcess(
 
 function plistOwner(
   options: ServiceRestartOptions,
-  dependencies: ServiceRestartDeps
+  dependencies: ServiceRestartDependencies
 ): string | null {
   const filePath = plistPath(options, LABEL_MODEL_ROUTER);
   if (!dependencies.fileExists(filePath)) return null;
@@ -798,7 +798,7 @@ function errorText(error: unknown): string {
 }
 
 async function waitForPortRelease(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   port: number,
   pid: number,
   attempts: number
@@ -817,7 +817,7 @@ KeepAlive EADDRINUSE crash loop.
 async function reapUnmanaged(
   options: ServiceRestartOptions,
   label: ManagedServiceLabel,
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   pids: readonly number[] = dependencies.listeningPids(
     servicePort(options, label)
   ) ?? []
@@ -851,7 +851,7 @@ async function reapUnmanaged(
 
 async function runDirectEnsures(
   options: ServiceRestartOptions,
-  dependencies: ServiceRestartDeps
+  dependencies: ServiceRestartDependencies
 ): Promise<number> {
   await Promise.resolve();
   const run = (
@@ -962,7 +962,7 @@ function crashLoop(job: JobState): ServiceCheck | null {
 }
 
 function confirmOwner(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   spec: ServiceSpec
 ): ServiceCheck {
   if (spec.ownedPort === null) return { ready: true };
@@ -983,7 +983,7 @@ instead of waiting out the readiness budget on a process that will never
 answer.
 */
 async function checkService(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions,
   spec: ServiceSpec,
   attempt = 0
@@ -1010,7 +1010,7 @@ async function checkService(
 Confirm every supervised service is up and owned by its launchd job.
 */
 async function verifySupervisedServices(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions,
   logOffsets: ReadonlyMap<ManagedServiceLabel, number> = new Map()
 ): Promise<number> {
@@ -1060,7 +1060,7 @@ function foreignOwnedHookResult(
 }
 
 function readLaunchdJobDump(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   label: ManagedServiceLabel
 ): string {
   try {
@@ -1084,7 +1084,7 @@ type ReloadResult =
   | "build-failed";
 
 function foreignLabels(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions
 ): ManagedServiceLabel[] {
   return MANAGED_SERVICE_LABELS.filter(
@@ -1104,7 +1104,7 @@ neither the build nor the restart may take its port.
 */
 function consolePortIsSafeToPublish(
   options: ServiceRestartOptions,
-  dependencies: ServiceRestartDeps
+  dependencies: ServiceRestartDependencies
 ): boolean {
   const listeners = dependencies.listeningPids(options.consolePort);
   if (listeners === null) {
@@ -1152,7 +1152,7 @@ function consolePortIsSafeToPublish(
 }
 
 async function reconcileBootstrappedRouter(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions
 ): Promise<ReloadResult> {
   const activate = dependencies.tryActivateRouterGeneration;
@@ -1187,7 +1187,7 @@ service; a following `kickstart -k` would kill that fresh instance
 mid-startup and stall for launchd's ThrottleInterval before respawning it.
 */
 async function reloadOneLabel(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions,
   label: ManagedServiceLabel,
   logOffsets?: Map<ManagedServiceLabel, number>
@@ -1245,7 +1245,7 @@ Both are checked here, because a dependency that is not there yet is a
 reason to wait, not a reason to start the dependent and let it fail.
 */
 async function awaitDependency(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions,
   label: ManagedServiceLabel,
   usageStackPromise?: Promise<boolean>
@@ -1281,7 +1281,7 @@ async function awaitDependency(
 }
 
 function ensureConsoleBuildBeforeLaunch(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions
 ): boolean {
   const buildIdPath = path.join(
@@ -1312,7 +1312,7 @@ function ensureConsoleBuildBeforeLaunch(
 }
 
 async function reloadLabels(
-  dependencies: ServiceRestartDeps,
+  dependencies: ServiceRestartDependencies,
   options: ServiceRestartOptions,
   index = 0,
   results: ReloadResult[] = [],
@@ -1359,7 +1359,7 @@ async function reloadLabels(
 
 export async function restartServices(
   options: ServiceRestartOptions = resolveServiceRestartOptions(),
-  dependencies: ServiceRestartDeps = defaultDependencies(options)
+  dependencies: ServiceRestartDependencies = defaultDependencies(options)
 ): Promise<number> {
   const owner = plistOwner(options, dependencies);
   const foreignOwnerResult = foreignOwnedHookResult(options, owner);

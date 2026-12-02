@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import type {
-  RouterEnsureDeps,
+  RouterEnsureDependencies,
   RouterEnsureOptions,
   RouterEnsureResult
 } from "@simulatorlife/autodev-runtime/platform/router-ensure";
@@ -27,10 +27,10 @@ function withCodexHome<T>(callback: (home: string) => T): T {
 
 test("session-start delegates the typed ensure runner and preserves a healthy status", async () =>
   withCodexHome(async (home) => {
-    const seen: { deps: RouterEnsureDeps; options: RouterEnsureOptions }[] = [];
+    const seen: { deps: RouterEnsureDependencies; options: RouterEnsureOptions }[] = [];
     const runner = {
       async runRouterEnsure(
-        dependencies: RouterEnsureDeps,
+        dependencies: RouterEnsureDependencies,
         options: RouterEnsureOptions
       ): Promise<RouterEnsureResult> {
         seen.push({ deps: dependencies, options });

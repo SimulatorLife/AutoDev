@@ -55,7 +55,7 @@ export interface StartedLauncher {
   readonly pid: number;
 }
 
-export interface RouterEnsureDeps {
+export interface RouterEnsureDependencies {
   readonly launchd: LaunchdClient;
   readonly probe: () => Promise<boolean>;
   readonly pidExists: (pid: number) => boolean;
@@ -128,19 +128,19 @@ function resolveRouterEnsureOptionsFromEnvironment(
 ): RouterEnsureOptions {
   const codexHome =
     environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
-  const runDir =
+  const runDirectory =
     environment.CODEX_MODEL_ROUTER_RUN_DIR?.trim() ||
     path.join(codexHome, "run");
-  const launchdRunDir = path.join(codexHome, "run");
+  const launchdRunDirectory = path.join(codexHome, "run");
   const ensureLock =
     environment.CODEX_MODEL_ROUTER_ENSURE_LOCK?.trim() ||
-    path.join(runDir, "codex-model-router.ensure.lock");
+    path.join(runDirectory, "codex-model-router.ensure.lock");
   const fallbackLog =
     environment.CODEX_MODEL_ROUTER_FALLBACK_LOG?.trim() ||
-    path.join(runDir, "codex-model-router.fallback.log");
+    path.join(runDirectory, "codex-model-router.fallback.log");
   const fallbackPidFile =
     environment.CODEX_MODEL_ROUTER_FALLBACK_PID_FILE?.trim() ||
-    path.join(runDir, "codex-model-router.fallback.pid");
+    path.join(runDirectory, "codex-model-router.fallback.pid");
   const label = DEFAULT_LAUNCHD_LABEL;
   const plistLink = path.join(
     homedir(),
@@ -153,8 +153,8 @@ function resolveRouterEnsureOptionsFromEnvironment(
   return {
     paths: {
       codexHome,
-      runDir,
-      launchdRunDir,
+      runDir: runDirectory,
+      launchdRunDir: launchdRunDirectory,
       ensureLock,
       lockDir: `${ensureLock}.d`,
       fallbackLog,
@@ -162,11 +162,11 @@ function resolveRouterEnsureOptionsFromEnvironment(
       launcher: path.join(codexHome, "hooks", "run-autodev-model-router.sh"),
       plistLink,
       launchdLogOut: path.join(
-        launchdRunDir,
+        launchdRunDirectory,
         "codex-model-router.launchd.out.log"
       ),
       launchdLogErr: path.join(
-        launchdRunDir,
+        launchdRunDirectory,
         "codex-model-router.launchd.err.log"
       )
     },
@@ -245,9 +245,9 @@ function defaultSetExitHandler(handler: () => void): () => void {
   return () => process.removeListener("exit", handler);
 }
 
-export function createDefaultRouterEnsureDeps(
+export function createDefaultRouterEnsureDependencies(
   options: RouterEnsureOptions
-): RouterEnsureDeps {
+): RouterEnsureDependencies {
   const probeUrl = `http://${options.routerHost}:${options.routerPort}/health/liveliness`;
   return {
     launchd: new LaunchdClient(),
@@ -335,7 +335,7 @@ export function ensureModelRouter(
     environment,
     callerPid
   );
-  return runRouterEnsure(createDefaultRouterEnsureDeps(options), options);
+  return runRouterEnsure(createDefaultRouterEnsureDependencies(options), options);
 }
 
 function parseLaunchdPid(output: string): number | null {
@@ -347,7 +347,7 @@ function parseLaunchdPid(output: string): number | null {
 }
 
 async function pollRouterReadyWithBackoff(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions,
   deadline: number,
   backoff: number
@@ -365,7 +365,7 @@ async function pollRouterReadyWithBackoff(
 }
 
 function waitForProbe(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions
 ): Promise<boolean> {
   const deadline = dependencies.now() + options.readyTimeoutMs;
@@ -382,7 +382,7 @@ Bounded wait for a signalled process to exit. The wait must terminate so the
 caller can escalate to SIGKILL when the process ignores SIGTERM.
 */
 async function waitForProcessExit(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   pid: number,
   attempts = PROCESS_EXIT_ATTEMPTS
 ): Promise<boolean> {
@@ -393,7 +393,7 @@ async function waitForProcessExit(
 }
 
 async function secureLogFile(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   filePath: string
 ): Promise<void> {
   const stat = await dependencies.lstat(filePath);
@@ -405,7 +405,7 @@ async function secureLogFile(
 }
 
 async function acquireLock(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions
 ): Promise<boolean> {
   const { paths } = options;
@@ -421,7 +421,7 @@ async function acquireLock(
     })
   );
 
-  if (await tryMakeLockDir(dependencies, paths.lockDir, options.myPid))
+  if (await tryMakeLockDirectory(dependencies, paths.lockDir, options.myPid))
     return true;
 
   const ownerRaw = await dependencies.readFile(path.join(paths.lockDir, "pid"));
@@ -440,30 +440,30 @@ async function acquireLock(
       ignore
       */
     }
-    if (await tryMakeLockDir(dependencies, paths.lockDir, options.myPid))
+    if (await tryMakeLockDirectory(dependencies, paths.lockDir, options.myPid))
       return true;
   }
 
   return false;
 }
 
-async function tryMakeLockDir(
-  dependencies: RouterEnsureDeps,
-  lockDir: string,
+async function tryMakeLockDirectory(
+  dependencies: RouterEnsureDependencies,
+  lockDirectory: string,
   pid: number
 ): Promise<boolean> {
   try {
-    await dependencies.mkdir(lockDir);
+    await dependencies.mkdir(lockDirectory);
   } catch {
     return false;
   }
-  await dependencies.chmod(lockDir, 0o700);
-  await dependencies.writeFile(path.join(lockDir, "pid"), `${pid}\n`, 0o600);
+  await dependencies.chmod(lockDirectory, 0o700);
+  await dependencies.writeFile(path.join(lockDirectory, "pid"), `${pid}\n`, 0o600);
   return true;
 }
 
 function launchdOwnsListener(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions,
   launchdPid: number | null
 ): boolean {
@@ -473,7 +473,7 @@ function launchdOwnsListener(
 }
 
 function fallbackPidOwned(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   pid: number
 ): boolean {
   const command = dependencies.pidCommandLine(pid);
@@ -489,7 +489,7 @@ function fallbackPidOwned(
 Keep a router log bounded so a crash loop cannot fill the disk.
 */
 async function rotateLog(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   filePath: string,
   maxBytes: number
 ): Promise<void> {
@@ -510,7 +510,7 @@ function safeLaunchctlAvailable(): boolean {
 }
 
 function safeLaunchctlPrint(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions
 ): string | null {
   try {
@@ -521,7 +521,7 @@ function safeLaunchctlPrint(
 }
 
 async function ensureViaLaunchd(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions
 ): Promise<0 | 1 | 2> {
   if (!safeLaunchctlAvailable()) return 2;
@@ -569,7 +569,7 @@ async function ensureViaLaunchd(
 }
 
 async function ensureViaFallback(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions
 ): Promise<0 | 2 | 3> {
   await dependencies.mkdir(options.paths.runDir, { recursive: true });
@@ -633,7 +633,7 @@ async function ensureViaFallback(
 }
 
 async function readLogTail(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   logPath: string,
   lineCount = 40
 ): Promise<string[]> {
@@ -645,17 +645,17 @@ async function readLogTail(
     .filter((line) => line.length > 0);
 }
 
-function lockDirCleanup(lockDir: string, owned: boolean): void {
+function lockDirectoryCleanup(lockDirectory: string, owned: boolean): void {
   if (!owned) return;
   try {
-    rmSync(path.join(lockDir, "pid"), { force: true });
+    rmSync(path.join(lockDirectory, "pid"), { force: true });
   } catch {
     /*
     ignore
     */
   }
   try {
-    rmdirSync(lockDir);
+    rmdirSync(lockDirectory);
   } catch {
     /*
     ignore
@@ -664,7 +664,7 @@ function lockDirCleanup(lockDir: string, owned: boolean): void {
 }
 
 async function bestEffortOptionalBridges(
-  dependencies: RouterEnsureDeps
+  dependencies: RouterEnsureDependencies
 ): Promise<void> {
   await Promise.all(
     (dependencies.ensureOptionalBridges ?? []).map(async (ensure) => {
@@ -680,12 +680,12 @@ async function bestEffortOptionalBridges(
 }
 
 export async function runRouterEnsure(
-  dependencies: RouterEnsureDeps,
+  dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions
 ): Promise<RouterEnsureResult> {
   let isLockOwned = false;
   const removeExit = dependencies.setExitHandler(() =>
-    lockDirCleanup(options.paths.lockDir, isLockOwned)
+    lockDirectoryCleanup(options.paths.lockDir, isLockOwned)
   );
   try {
     if (!(await acquireLock(dependencies, options))) {
@@ -727,7 +727,7 @@ export async function runRouterEnsure(
     const message = `Codex model router fallback failed to start. Log: ${options.paths.fallbackLog}`;
     return { status: "fallback-failed", exitCode: 1, message, logTail };
   } finally {
-    lockDirCleanup(options.paths.lockDir, isLockOwned);
+    lockDirectoryCleanup(options.paths.lockDir, isLockOwned);
     isLockOwned = false;
     removeExit();
   }
@@ -743,7 +743,7 @@ export const __testing = {
   safeLaunchctlPrint,
   fallbackPidOwned,
   launchdOwnsListener,
-  lockDirCleanup,
+  lockDirCleanup: lockDirectoryCleanup,
   secureLogFile,
   resolveRouterEnsureOptionsFromEnv: resolveRouterEnsureOptionsFromEnvironment
 };
@@ -753,7 +753,7 @@ if (isEntryPoint(import.meta.url)) {
     process.env,
     process.pid
   );
-  runRouterEnsure(createDefaultRouterEnsureDeps(options), options)
+  runRouterEnsure(createDefaultRouterEnsureDependencies(options), options)
     .then((result) => {
       if (result.message && result.exitCode !== 0)
         process.stderr.write(`${result.message}\n`);

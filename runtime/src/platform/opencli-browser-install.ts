@@ -12,7 +12,7 @@ export interface OpencliBrowserInstallOptions {
   readonly codexHome: string;
 }
 
-export interface OpencliBrowserInstallDeps {
+export interface OpencliBrowserInstallDependencies {
   readonly run: (
     command: string,
     arguments_: readonly string[],
@@ -23,7 +23,7 @@ export interface OpencliBrowserInstallDeps {
   readonly readFile?: (filePath: string) => string;
 }
 
-function defaultDependencies(): OpencliBrowserInstallDeps {
+function defaultDependencies(): OpencliBrowserInstallDependencies {
   return {
     run: (command, arguments_, environment) =>
       spawnSync(command, [...arguments_], {
@@ -48,7 +48,7 @@ interface PlaywrightBrowsersManifest {
 function isPinnedChromiumInstalled(
   playwrightRoot: string,
   browserCache: string,
-  dependencies: OpencliBrowserInstallDeps
+  dependencies: OpencliBrowserInstallDependencies
 ): boolean {
   const manifestPath = path.join(playwrightRoot, "browsers.json");
   const readFile =
@@ -93,7 +93,7 @@ Install the Chromium version pinned by Runtime's Playwright dependency.
 */
 export function installOpencliBrowser(
   options: OpencliBrowserInstallOptions,
-  dependencies: OpencliBrowserInstallDeps = defaultDependencies(),
+  dependencies: OpencliBrowserInstallDependencies = defaultDependencies(),
   environment: NodeJS.ProcessEnv = process.env
 ): number {
   const playwrightRoot = path.join(
