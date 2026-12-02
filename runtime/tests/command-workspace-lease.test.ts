@@ -187,10 +187,22 @@ test("unsettled leases remain closed even after the holder and root exit", () =>
     held.noteCommand(command);
     held.release(false);
     const lock = path.join(root, `command-${WORKSPACE_KEY}.lock`);
-    assert.equal(
-      readFileSync(lock, "utf8"),
-      `holder=${process.pid}\nprepared=1\ncommand=${command}\nuncertain=1\n`
+    // The record carries the holder's OS start identity as well, and that
+    // value is observed rather than declared, so the record is read field by
+    // field instead of compared as one literal.
+    const fields = new Map(
+      readFileSync(lock, "utf8")
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => {
+          const separator = line.indexOf("=");
+          return [line.slice(0, separator), line.slice(separator + 1)] as const;
+        })
     );
+    assert.equal(fields.get("holder"), String(process.pid));
+    assert.equal(fields.get("prepared"), "1");
+    assert.equal(fields.get("command"), String(command));
+    assert.equal(fields.get("uncertain"), "1");
     assert.equal(inspectCommandLeases(root)[0]!.settlement, "uncertain");
     assert.equal(lease.tryAcquire(), null);
     assert.match(lease.describeBlock(), /cleanup is uncertain/u);

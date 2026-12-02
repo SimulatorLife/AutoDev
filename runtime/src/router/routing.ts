@@ -2392,8 +2392,17 @@ export class RoutingPolicy {
         },
         ...trail
       ];
+    // The candidate the request used is the selected one, and a selected
+    // candidate carries no reason: it was not refused.
     return trail.map((candidate, position) =>
-      position === index ? { ...candidate, status: "selected" as const } : candidate
+      position === index
+        ? {
+            ...candidate,
+            status: "selected" as const,
+            reason: null,
+            detail: null
+          }
+        : candidate
     );
   }
 
