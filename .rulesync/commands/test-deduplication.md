@@ -2,9 +2,7 @@
 targets: ["*"]
 description: Deduplicate one test cluster by consolidating weaker duplicates into a single stronger test without reducing coverage.
 ---
-# Deduplicate one test cluster
-
-Find exactly one small cluster of duplicate or near-duplicate unit tests and consolidate it carefully without reducing behavior coverage. Focus on cases where multiple tests exercise the same behavior and one stronger, clearer, or more thorough shape can fully subsume the weaker duplicates.
+Deduplicate one test cluster in the codebase. Find exactly one small cluster of duplicate or near-duplicate unit tests and consolidate it carefully without reducing behavior coverage. Focus on cases where multiple tests exercise the same behavior and one stronger, clearer, or more thorough shape can fully subsume the weaker duplicates.
 
 Requirements:
 - Only touch tests. Do not change production code unless a test helper must be improved to support the consolidation cleanly

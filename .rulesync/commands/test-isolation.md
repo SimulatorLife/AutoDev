@@ -2,10 +2,7 @@
 targets: ["*"]
 description: Eliminate flaky, brittle, or unnecessarily coupled tests through proper isolation and deterministic validation.
 ---
-
-# Improve test isolation
-
-Identify and fix tests that are flaky, brittle, or unnecessarily coupled to implementation details, mutable content, generated artifacts, shared state, execution order, timing, or external dependencies.
+Improve test isolation in the codebase. Identify and fix tests that are flaky, brittle, or unnecessarily coupled to implementation details, mutable content, generated artifacts, shared state, execution order, timing, or external dependencies.
 
 - Test observable behavior, contracts, and invariants rather than incidental implementation details or editable content.
 - Preserve a single source of truth. Avoid duplicating production data, configuration, or content in test expectations.

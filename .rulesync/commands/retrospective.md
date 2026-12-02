@@ -2,10 +2,7 @@
 targets: ["*"]
 description: Evaluate completed agent outcomes and execution for evidence-backed, safely scoped improvements.
 ---
-
-# Agent Performance Retrospective
-
-**Goal:** Determine whether the agent achieved the user's intended outcome, how effectively it worked, and what would improve future correctness, quality, reliability, or end-to-end efficiency (time taken, token-usage, and number of steps needed). Inspect successful as well as failed work; a correct result does not imply an efficient process.
+Perform an AI agent performance retrospective. Determine whether the agent achieved the user's intended outcome, how effectively it worked, and what would improve future correctness, quality, reliability, or end-to-end efficiency (time taken, token-usage, and number of steps needed). Inspect successful as well as failed work; a correct result does not imply an efficient process.
 
 ## Scope and evidence
 

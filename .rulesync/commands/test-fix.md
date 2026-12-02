@@ -8,9 +8,9 @@ Some may be failing due to being old/legacy-behavior tests, some may be testing 
 
 You need to carefully evaluate each one to determine which is which, with clear justification.
 
-Then, for each failing test that is testing real/expected/target functionality, fix the underlying issue(s) in the codebase to make the test pass.
+Then, for each failing test that is testing real/expected/target/valid functionality, properly fix the underlying issue(s) in the codebase to make the test pass.
 
-Or, if 100% certain that the test is testing old/legacy/deprecated behavior, remove the test and any related code that is no longer needed. Or, if the test expectations can be adapted to the new/target behavior, update the test to reflect the new/target behavior.
+Or, if 100% certain that the test is testing old/legacy/deprecated behavior, remove the test and any related code that is no longer needed. Or, if the test expectations can/should be adapted to the new/target behavior, update the test to reflect the new/target behavior.
 
 Do not disable or blindly remove any tests.
 

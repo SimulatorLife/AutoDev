@@ -2,7 +2,6 @@
 targets: ["*"]
 description: Fix lint errors without suppressing rules or weakening quality bars.
 ---
-
 Fix outstanding lint errors and warnings in the codebase properly; do not suppress them, weaken rules, or disable rules.
 
 Do not remove unfinished functionality needed for the project's target state.
