@@ -57,12 +57,28 @@ const goalStatusSchema = z.enum([
   "cancelled"
 ]);
 const continuationRequestSchema = z.enum(["not_requested", "requested"]);
+const checklistSchema = z.array(evidenceItemSchema).max(16);
+
+// These are limits for a future qualified dispatcher, not observed usage.
+// Keep them persisted and immutable for a goal; do not let progress updates
+// silently replenish a budget or claim that native turns occurred.
+const continuationBudgetSchema = z.strictObject({
+  maxContinuations: z.number().int().min(1).max(100).default(20),
+  maxWallTimeMinutes: z.number().int().min(1).max(1440).default(120),
+  maxNoProgressContinuations: z.number().int().min(1).max(10).default(3)
+});
+const defaultContinuationBudget = () => continuationBudgetSchema.parse({});
 
 export const chatgptGoalSetInputSchema = z.strictObject({
   expectedRevision: revisionSchema,
   idempotencyKey: idempotencyKeySchema,
   title: titleSchema,
   description: boundedTextSchema.default(""),
+  // Keep omitted new fields absent from the mutation digest so existing
+  // pre-upgrade set receipts can still be replayed with their original input.
+  acceptanceCriteria: checklistSchema.optional(),
+  remainingWork: checklistSchema.optional(),
+  budget: continuationBudgetSchema.optional(),
   status: z.literal("open").default("open"),
   progressPercent: z.number().int().min(0).max(100).default(0),
   progressSummary: progressSummarySchema.default(""),
@@ -77,6 +93,8 @@ export const chatgptGoalUpdateInputSchema = z
     idempotencyKey: idempotencyKeySchema,
     title: titleSchema.optional(),
     description: boundedTextSchema.optional(),
+    acceptanceCriteria: checklistSchema.optional(),
+    remainingWork: checklistSchema.optional(),
     status: goalStatusSchema.optional(),
     progressPercent: z.number().int().min(0).max(100).optional(),
     progressSummary: progressSummarySchema.optional(),
@@ -106,6 +124,10 @@ const goalSchema = z.strictObject({
   id: z.string().uuid(),
   title: titleSchema,
   description: boundedTextSchema,
+  // Default only for records written before these fields were introduced.
+  acceptanceCriteria: checklistSchema.default([]),
+  remainingWork: checklistSchema.default([]),
+  budget: continuationBudgetSchema.default(defaultContinuationBudget),
   status: goalStatusSchema,
   progressPercent: z.number().int().min(0).max(100),
   progressSummary: progressSummarySchema,
@@ -113,7 +135,13 @@ const goalSchema = z.strictObject({
   continuationRequest: continuationRequestSchema,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime()
-});
+}).transform((goal) => ({
+  ...goal,
+  // Normalize legacy records as well as newly written goals.
+  continuationRequest: goal.status === "open"
+    ? goal.continuationRequest
+    : "not_requested" as const
+}));
 
 const mutationResponseSchema = z.strictObject({
   status: z.enum(["set", "updated", "cleared", "already_clear"]),
@@ -387,6 +415,9 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           id: randomUUID(),
           title: input.title,
           description: input.description,
+          acceptanceCriteria: input.acceptanceCriteria,
+          remainingWork: input.remainingWork,
+          budget: input.budget,
           status: input.status,
           progressPercent: input.progressPercent,
           progressSummary: input.progressSummary,
@@ -420,19 +451,26 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
             "A cancelled goal must be cleared before starting new work."
           );
         }
-        if (
-          patch.status === "completion_requested" &&
-          (patch.evidence ?? current.goal.evidence).length === 0
-        ) {
-          throw new Error(
-            "Completion requests require evidence; verification is not yet available."
-          );
-        }
         const goal = goalSchema.parse({
           ...current.goal,
           ...patch,
           updatedAt: new Date(now).toISOString()
         });
+        if (goal.status === "completion_requested") {
+          if (
+            goal.acceptanceCriteria.length === 0 ||
+            goal.evidence.length === 0
+          ) {
+            throw new Error(
+              "Completion requests require acceptance criteria and evidence; verification is not yet available."
+            );
+          }
+          if (goal.remainingWork.length > 0) {
+            throw new Error(
+              "Completion cannot be requested while remaining work is recorded."
+            );
+          }
+        }
         const revision = current.revision + 1;
         return {
           record: { ...current, revision, goal },

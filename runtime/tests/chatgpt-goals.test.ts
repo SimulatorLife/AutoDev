@@ -5,7 +5,8 @@ import {
   mkdirSync,
   mkdtempDisposableSync,
   readdirSync,
-  readFileSync
+  readFileSync,
+  writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -90,7 +91,12 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
   assert.equal(persisted.goal?.status, "blocked");
   assert.equal(persisted.goal?.progressPercent, 40);
   assert.deepEqual(persisted.goal?.evidence, ["Approval requested"]);
-  assert.equal(persisted.goal?.continuationRequest, "requested");
+  assert.equal(persisted.goal?.continuationRequest, "not_requested");
+  assert.deepEqual(persisted.goal?.budget, {
+    maxContinuations: 20,
+    maxWallTimeMinutes: 120,
+    maxNoProgressContinuations: 3
+  });
 
   assert.throws(
     () =>
@@ -152,6 +158,106 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
   assert.equal(stored.includes(WORKSPACE_A), false);
   assert.equal(stored.includes("Implement the API"), false);
   assert.equal(stored.includes("Approval requested"), false);
+});
+
+test("goal checkpoints, finite budgets and completion requests preserve stop invariants", () => {
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-goal-completion-")
+  );
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    acceptanceCriteria: ["Regression suite passes"],
+    remainingWork: ["Run the regression suite"],
+    budget: {
+      maxContinuations: 6,
+      maxWallTimeMinutes: 30,
+      maxNoProgressContinuations: 2
+    },
+    continuationRequest: "requested"
+  }));
+  const update = (revision: number, key: string, patch: Record<string, unknown>) =>
+    store.update(BINDING_A, chatgptGoalUpdateInputSchema.parse({
+      expectedRevision: revision,
+      idempotencyKey: key,
+      ...patch
+    }));
+  assert.throws(
+    () => update(1, "unfinished-goal-0001", { status: "completion_requested" }),
+    /remaining work/u
+  );
+  update(1, "pause-goal-key-0001", { status: "paused" });
+  assert.equal(store.get(BINDING_A).goal?.continuationRequest, "not_requested");
+  update(2, "paused-request-0001", { continuationRequest: "requested" });
+  assert.equal(store.get(BINDING_A).goal?.continuationRequest, "not_requested");
+  update(3, "resume-goal-key-0001", { status: "open", continuationRequest: "requested" });
+  assert.equal(store.get(BINDING_A).goal?.continuationRequest, "requested");
+  update(4, "complete-goal-key-0001", {
+    status: "completion_requested",
+    evidence: ["Caller reports regression passed"],
+    remainingWork: []
+  });
+  for (const [key, patch] of [
+    ["remove-evidence-0001", { evidence: [] }],
+    ["remove-criteria-0001", { acceptanceCriteria: [] }],
+    ["add-unfinished-0001", { remainingWork: ["Fix a failing check"] }]
+  ] as const) {
+    assert.throws(() => update(5, key, patch), /Completion/u);
+    assert.equal(store.get(BINDING_A).revision, 5);
+  }
+  const restarted = createChatgptGoalStore(path.join(root.path, "goals"));
+  const current = restarted.get(BINDING_A).goal;
+  assert.equal(current?.status, "completion_requested");
+  assert.equal(current?.continuationRequest, "not_requested");
+  assert.deepEqual(current?.budget, {
+    maxContinuations: 6,
+    maxWallTimeMinutes: 30,
+    maxNoProgressContinuations: 2
+  });
+  assert.deepEqual(current?.acceptanceCriteria, ["Regression suite passes"]);
+  assert.deepEqual(current?.remainingWork, []);
+  assert.equal(chatgptGoalUpdateInputSchema.safeParse({
+    expectedRevision: 5,
+    idempotencyKey: "change-budget-0001",
+    budget: { maxContinuations: 100 }
+  }).success, false);
+  assert.equal(chatgptGoalSetInputSchema.safeParse({
+    ...setInput,
+    budget: { maxContinuations: 101 }
+  }).success, false);
+});
+
+test("legacy goal records retain idempotency and normalize stopped requests", () => {
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-goal-upgrade-")
+  );
+  const directory = path.join(root.path, "goals");
+  const store = createChatgptGoalStore(directory);
+  const original = store.set(BINDING_A, setInput);
+  const filename = readdirSync(directory).find((entry) => entry.endsWith(".json"));
+  assert.ok(filename);
+  const file = path.join(directory, filename);
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  delete legacy.goal.acceptanceCriteria;
+  delete legacy.goal.remainingWork;
+  delete legacy.goal.budget;
+  legacy.goal.status = "blocked";
+  legacy.goal.continuationRequest = "requested";
+  writeFileSync(file, JSON.stringify(legacy));
+
+  const reopened = createChatgptGoalStore(directory);
+  const goal = reopened.get(BINDING_A).goal;
+  assert.equal(goal?.status, "blocked");
+  assert.equal(goal?.continuationRequest, "not_requested");
+  assert.deepEqual(goal?.acceptanceCriteria, []);
+  assert.deepEqual(goal?.remainingWork, []);
+  assert.deepEqual(goal?.budget, {
+    maxContinuations: 20,
+    maxWallTimeMinutes: 120,
+    maxNoProgressContinuations: 3
+  });
+  assert.deepEqual(reopened.set(BINDING_A, setInput), original);
+  assert.equal(reopened.get(BINDING_A).revision, 1);
 });
 
 test("goal writes respect the live lease and recover after a writer exits", () => {

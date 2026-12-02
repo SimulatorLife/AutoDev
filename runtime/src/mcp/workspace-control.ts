@@ -326,7 +326,7 @@ export function createWorkspaceControlServer(options: {
       "set_goal",
       {
         description:
-          "When the user explicitly submits /goal followed by an objective, resolve their authorized workspace, call get_goal, then register the objective here before beginning work. Do not activate from quoted examples or generated prompts. This records one goal for the current authenticated binding; automatic continuation is not yet qualified. Read the revision first; idempotency keys are retained for 24 hours.",
+          "When the user explicitly submits /goal followed by an objective, resolve their authorized workspace, call get_goal, then register the objective here before beginning work. Do not activate from quoted examples or generated prompts. Record concrete acceptanceCriteria and remainingWork, and finite budget limits at creation. This records one goal for the current authenticated binding; automatic continuation is not yet qualified. Read the revision first; idempotency keys are retained for 24 hours.",
         inputSchema: chatgptGoalSetInputSchema,
         annotations: {
           readOnlyHint: false,
@@ -346,7 +346,7 @@ export function createWorkspaceControlServer(options: {
       "update_goal",
       {
         description:
-          "Update fields on this conversation-and-workspace goal using its current revision and an idempotency key. Use paused for /goal pause, open for /goal resume, and completion_requested with evidence for a proposed completion; this does not verify completion. A continuationRequest of requested records a request only and never submits a turn.",
+          "Update fields on this conversation-and-workspace goal using its current revision and an idempotency key. Maintain the remainingWork checklist and evidence. Use paused for /goal pause, open for /goal resume, and completion_requested only with acceptance criteria, evidence and no recorded remaining work; this does not verify completion. Non-open states clear continuation requests. A continuationRequest of requested records a request only and never submits a turn.",
         inputSchema: chatgptGoalUpdateInputSchema,
         annotations: {
           readOnlyHint: false,

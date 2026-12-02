@@ -535,13 +535,14 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       (await callWorkspace("get_goal", {}, diagnosticConversation)).isError,
       true
     );
-    assert.equal(
-      (await files.callTool({
-        name: "read_text_file",
-        arguments: { path: "marker.txt" },
-        _meta: meta(diagnosticConversation)
-      })).isError,
-      true
+    await assert.rejects(
+      () =>
+        files.callTool({
+          name: "read_text_file",
+          arguments: { path: "marker.txt" },
+          _meta: meta(diagnosticConversation)
+        }),
+      /not authorized/u
     );
     const unboundGoal = await callWorkspace("get_goal", {}, rawA);
     assert.equal(unboundGoal.isError, true);
@@ -633,7 +634,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     assert.equal(updatedPayload.status, "set");
     const updatedFields = updatedPayload.goal as Record<string, unknown>;
     assert.equal(updatedFields.status, "blocked");
-    assert.equal(updatedFields.continuationRequest, "requested");
+    assert.equal(updatedFields.continuationRequest, "not_requested");
     assert.deepEqual(updatedFields.evidence, ["Review requested"]);
     const staleGoalUpdate = await callWorkspace(
       "update_goal",
