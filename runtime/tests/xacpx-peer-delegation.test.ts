@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -19,7 +20,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
-import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import {
   REQUIRED_XACPX_PEER_TOOLS,
   REQUIRED_XACPX_TOOLS
@@ -1605,6 +1607,9 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
     assert.equal(initial.quarantined, true);
     assert.equal(initial.settledTickets, 0);
     assert.equal(initial.executorReceipts[0]?.state, "unrecorded");
+    const retire = () => sendIpc(socketPath, "coordinator.close", { ...scope, requireIdle: true });
+    assert.equal((await retire()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    assert.equal(inspect().checkpointDigest, initial.checkpointDigest);
     // The previous supervisor can still write on its original inode.
     writeSync(descriptor, "failed=observation_failed\n");
     closeSync(descriptor);
@@ -1637,6 +1642,14 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
     assert.equal(audit.executorReceipts[0].state, "failed");
     const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
     assert.equal(restored.resultText, "RESULT_1");
+    const retired = await sendIpc(socketPath, "coordinator.close", {
+      ...scope,
+      requireIdle: true
+    });
+    assert.deepEqual(retired.result, { coordinatorSession, closed: true });
+    await register();
+    const retained = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
+    assert.equal(retained.resultText, "RESULT_1");
     const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
     assert.notEqual(fresh.workerSession, original.workerSession);
     assert.equal(prompts, 2, "no historical work is replayed");
@@ -1768,6 +1781,102 @@ test("live coordinator automatically recovers a late supervisor settlement witho
   } finally {
     await ipc.close();
     await manager.closeAllSessions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("workspace switch requires owner-acknowledged idle close even when MCP task inventory is empty", { timeout: 30_000 }, async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-workspace-settlement-"));
+  const home = path.join(root, "home");
+  const codexHome = path.join(home, ".codex");
+  const projectA = path.join(home, "AutoDev");
+  const projectB = path.join(home, "Desktop", "RacingGame");
+  const journalRoot = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  for (const project of [projectA, projectB]) mkdirSync(path.join(project, ".git"), { recursive: true });
+  ensureLocalAdmission(codexHome);
+  const raw = "fixture-workspace-retirement";
+  const key = createHash("sha256").update(raw).digest("hex").slice(0, 24);
+  const role = "orchestrator";
+  const meta = { "openai/session": raw };
+  // Deliberately insufficient frontend evidence: no visible active tasks.
+  // The real Router, not this MCP list fixture, owns the recovery decision.
+  const backend = `
+    const readline = require("node:readline");
+    const send = (id, result) => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,result})+"\\n");
+    readline.createInterface({input:process.stdin}).on("line", line => {
+      const req = JSON.parse(line);
+      if (req.method === "initialize") send(req.id,{protocolVersion:req.params.protocolVersion,serverInfo:{name:"fixture",version:"1"},capabilities:{tools:{}}});
+      if (req.method === "tools/list") send(req.id,{tools:[{name:"task_list",inputSchema:{type:"object"}}]});
+      if (req.method === "tools/call") send(req.id,{content:[{type:"text",text:"No tasks"}],structuredContent:{tasks:[]}});
+    });
+  `;
+  const admission = createGatewayAdmission({
+    repositoryRoot: projectA, home, codexHome, node: process.execPath,
+    catalogueWorkspace: projectA, runtimeSource: path.join(REPO_ROOT, "runtime/src"),
+    backend: () => ({ command: process.execPath, args: ["-e", backend] })
+  });
+  const control = admission.workspaceControl!;
+  const old = control.select(key, role, projectA, false);
+  const coordinatorSession = admission.provision("xacpx", role, old.workspace, old.session, "external").env?.AUTODEV_XACPX_COORDINATOR_SESSION;
+  assert.ok(coordinatorSession);
+  const scope = { coordinatorSession, workspace: projectA };
+  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, projectA);
+  const receipt = journal.createTicket((id) => journal.save({
+    version: 1, coordinatorSession, workspaceRoot: projectA,
+    createdAt: new Date().toISOString(), mayHaveExecuted: true,
+    recoveryTickets: [id], tasks: [], groups: [], peers: []
+  }));
+  closeSync(receipt);
+  journal.close();
+  let ipc: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
+  let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+  const client = new Client({ name: "retirement-test", version: "1" });
+  try {
+    ipc = await startXacpxOrchestrationIpcServer({
+      socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
+      manager: createScriptedAcpManager(async () => assert.fail("workspace switching must not execute a prompt"))
+    });
+    await rpcOk(socketPath, "coordinator.register_external", scope);
+    const report = ipc.operatorRecovery({ action: "inspect", ...scope }) as { checkpointDigest: string; quarantined: boolean };
+    assert.equal(report.quarantined, true);
+    pool = await startChatgptBackendPool({
+      version: 1,
+      servers: {
+        "orchestrator.workspace": { kind: "workspace-control", role, server: "workspace", tools: ["get_workspace", "change_workspace"] },
+        "orchestrator.xacpx": { kind: "external-admitted", role, server: "xacpx", tools: ["task_list"] }
+      }
+    }, { admission, gatewayEnv: { HOME: home, CODEX_HOME: codexHome, XACPX_ORCHESTRATION_SOCKET: socketPath } });
+    await client.connect(new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`),
+      { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
+    ));
+    const change = (workspace: string) => client.callTool({ name: "change_workspace", arguments: { workspace }, _meta: meta });
+    assert.equal((await change(projectA)).isError ?? false, false, "same-workspace selection never retires coordinator");
+    assert.equal((await change(root)).isError, true, "invalid destination is rejected before retirement");
+    assert.equal((await change(projectB)).isError, true, "terminal inventory cannot bypass quarantine");
+    assert.equal(control.get(key, role)?.session, old.session);
+    const stillBlocked = ipc.operatorRecovery({ action: "inspect", ...scope }) as typeof report;
+    assert.equal(stillBlocked.checkpointDigest, report.checkpointDigest);
+    ipc.operatorRecovery({
+      action: "reconcile", ...scope, checkpointDigest: report.checkpointDigest,
+      evidence: "fixture independently verified settlement"
+    });
+    const switched = await change(projectB);
+    assert.equal(switched.isError ?? false, false, JSON.stringify(switched));
+    assert.equal(control.get(key, role)?.workspace, projectB);
+    assert.notEqual(control.get(key, role)?.session, old.session);
+    assert.throws(() => ipc!.operatorRecovery({ action: "inspect", ...scope }), /No matching live coordinator/u);
+    const retired = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, projectA);
+    try {
+      assert.equal(retired.previous?.mayHaveExecuted, false);
+      assert.deepEqual(retired.previous?.recoveryTickets, []);
+    } finally { retired.close(); }
+  } finally {
+    await client.close().catch(() => undefined);
+    await pool?.close();
+    await ipc?.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -36,7 +36,7 @@ import {
   MUTED_TEXT_CLASS,
   SECTION_LABEL_CLASS
 } from "../../components/ui/text-classes.ts";
-import { workspacePath } from "../workspaces/paths.ts";
+import { workspacePath } from "../../lib/workspace-paths.ts";
 import {
   cancellationAvailability,
   isTerminal,

@@ -8,7 +8,7 @@ import { TextField } from "../../components/forms/TextField.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { workspaceConfigurationDisabledReason as workspaceConfigDisabledReason } from "./configuration.ts";
-import { workspaceConfigurationPath as workspaceConfigPath } from "./paths.ts";
+import { workspaceConfigurationPath as workspaceConfigPath } from "../../lib/workspace-paths.ts";
 import {
   workspaceConfigurationBadgeLabel as workspaceConfigBadgeLabel,
   workspaceConfigurationBadgeVariant as workspaceConfigBadgeVariant

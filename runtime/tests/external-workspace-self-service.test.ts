@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
 import {
   admitExternalWorkspace,
@@ -370,6 +371,26 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         }),
       /not authorized/u
     );
+    assert.deepEqual(workspace.getServerCapabilities()?.resources, {});
+    assert.equal(files.getServerCapabilities()?.resources, undefined);
+    const descriptor = (await workspace.listTools()).tools.find(
+      (tool) => tool.name === GOAL_UI_TOOL
+    );
+    assert.deepEqual(descriptor?._meta?.ui, { resourceUri: GOAL_UI_URI });
+    assert.deepEqual((await workspace.listResources()).resources.map(
+      (resource) => resource.uri
+    ), [GOAL_UI_URI]);
+    assert.deepEqual((await workspace.listResourceTemplates()).resourceTemplates, []);
+    const resource = await workspace.readResource({ uri: GOAL_UI_URI });
+    assert.equal(resource.contents.length, 1);
+    const [uiContent] = resource.contents;
+    assert.ok(uiContent && "text" in uiContent);
+    assert.equal(uiContent.mimeType, GOAL_UI_MIME);
+    assert.equal(uiContent.text, GOAL_UI_HTML);
+    await assert.rejects(() => workspace.readResource({ uri: "file:///etc/passwd" }));
+    await assert.rejects(() => workspace.readResource({ uri: GOAL_UI_URI + "?other=1" }));
+    await assert.rejects(() => files.readResource({ uri: GOAL_UI_URI }));
+    assert.equal((await callWorkspace(GOAL_UI_TOOL, {}, rawA)).isError, true);
     const unboundGoal = await callWorkspace("get_goal", {}, rawA);
     assert.equal(unboundGoal.isError, true);
     assert.match(
@@ -382,11 +403,16 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       ),
       /assigned/u
     );
+    const probe = await callWorkspace(GOAL_UI_TOOL, {}, rawA);
+    assert.equal(probe.isError ?? false, false);
+    assert.deepEqual(probe.structuredContent, { probeReady: true });
+    assert.equal((await workspace.callTool({ name: GOAL_UI_TOOL, arguments: {} })).isError, true);
     const initialGoal = await callWorkspace("get_goal", {}, rawA);
     assert.deepEqual(goalPayload(initialGoal), {
       status: "empty",
       revision: 0,
-      goal: null
+      goal: null,
+      continuationTransport: "unqualified"
     });
     const setGoal = {
       expectedRevision: 0,
@@ -462,7 +488,8 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     assert.deepEqual(goalPayload(otherScopeGoal), {
       status: "empty",
       revision: 0,
-      goal: null
+      goal: null,
+      continuationTransport: "unqualified"
     });
     const clearGoal = {
       expectedRevision: 2,
@@ -476,7 +503,8 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     assert.deepEqual(goalPayload(clearedGoal), {
       status: "empty",
       revision: 3,
-      goal: null
+      goal: null,
+      continuationTransport: "unqualified"
     });
     const cross = await files.callTool({
       name: "read_text_file",

@@ -244,6 +244,7 @@ export function createGatewayAdmission(
     resolveExternal,
     workspaceControl: {
       list: () => selection.policy.list(),
+      resolve: (nomination) => selection.policy.resolve(nomination),
       get: resolveExternal,
       goals,
       select(conversationKey, role, nomination, change, canChange) {

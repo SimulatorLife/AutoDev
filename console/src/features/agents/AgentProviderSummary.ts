@@ -11,7 +11,7 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { StatusChip } from "../../components/tables/Chips.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { providerPath } from "../providers/paths.ts";
+import { providerPath } from "../../lib/provider-paths.ts";
 
 /**
 Read-only summary of the providers an agent role may route to, with each

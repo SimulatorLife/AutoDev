@@ -4,7 +4,7 @@ import React from "react";
 import { CALLOUT_ERROR_CLASS } from "../layout/Callout.ts";
 import { MONO_META_CLASS } from "../ui/text-classes.ts";
 
-export interface SourceValidationIssuesProps {
+export interface SourceValidationIssuesProperties {
   readonly issues: readonly RuleSyncValidationIssue[];
   /**
   Names the panel for its own page, so two on one screen stay distinguishable.
@@ -36,7 +36,7 @@ export function SourceValidationIssues({
   issues,
   testId,
   subject
-}: SourceValidationIssuesProps): React.JSX.Element | null {
+}: SourceValidationIssuesProperties): React.JSX.Element | null {
   if (issues.length === 0) return null;
   return React.createElement(
     "div",

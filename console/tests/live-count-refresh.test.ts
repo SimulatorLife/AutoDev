@@ -42,7 +42,7 @@ test("the live counts wait for a navigation that is still on its way", () => {
     "a Console that is not navigating refreshes its counts"
   );
 
-  navigateToWholePage(createRouter(), "/providers/claude", "push");
+  navigateToWholePage(createRouter(), "/providers/claude", { mode: "push" });
   assert.equal(
     shouldRefreshLiveCounts(),
     false,

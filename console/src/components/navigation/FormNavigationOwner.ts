@@ -689,7 +689,8 @@ function handleGetSubmission(
   } else {
     // The destination's whole page is asked for before the navigation leaves,
     // so that the address bar and the page move together.
-    navigateToWholePage(options.router, destinationHref, "push", {
+    navigateToWholePage(options.router, destinationHref, {
+      mode: "push",
       scroll: false
     });
   }
@@ -821,7 +822,8 @@ async function handlePostSubmission(
       // carries the write's result. A second round trip here would race the
       // navigation that is already on its way, and the page that lands would
       // be the one that lost the race.
-      navigateToWholePage(options.router, destinationPathAndQuery, "replace", {
+      navigateToWholePage(options.router, destinationPathAndQuery, {
+        mode: "replace",
         scroll: false
       });
     }

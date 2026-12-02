@@ -33,7 +33,7 @@ export const CHIP_TONE_CLASS =
 
 export const CHIP_CLASS = `${TAG_SHAPE} ${CHIP_TONE_CLASS}`;
 
-export interface ChipProps {
+export interface ChipProperties {
   /**
   Supplied as `React.createElement`'s child argument, so it stays optional
   here for the type checker as well as for JSX.
@@ -58,7 +58,7 @@ export function Chip({
   href,
   label,
   className
-}: ChipProps): React.JSX.Element {
+}: ChipProperties): React.JSX.Element {
   const classes = `${CHIP_CLASS}${className === undefined ? "" : ` ${className}`}`;
   // `title` is the hover affordance for a truncated chip, so it falls back to
   // the visible text. Only a string child qualifies: richer content has no
@@ -101,7 +101,7 @@ export function Chip({
   );
 }
 
-export interface StatusChipProps {
+export interface StatusChipProperties {
   readonly status: StatusBadgeVariant;
   /**
   What the dot means, e.g. "Enabled". Read by assistive tech and on hover.
@@ -138,7 +138,7 @@ export function StatusChip({
   title,
   href,
   className
-}: StatusChipProps): React.JSX.Element {
+}: StatusChipProperties): React.JSX.Element {
   return React.createElement(
     Chip,
     {
@@ -151,7 +151,7 @@ export function StatusChip({
   );
 }
 
-export interface ChipListProps<TItem = string> {
+export interface ChipListProperties<TItem = string> {
   readonly items: readonly TItem[];
   /**
   How each item is rendered; defaults to a plain label chip. Use this when an
@@ -196,7 +196,7 @@ export function chipList<TItem = string>({
   className,
   emptyLabel,
   testId
-}: ChipListProps<TItem>): React.ReactElement {
+}: ChipListProperties<TItem>): React.ReactElement {
   if (items.length === 0) {
     return React.createElement(
       "span",

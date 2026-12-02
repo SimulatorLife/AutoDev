@@ -101,11 +101,9 @@ export function BarChart({
   const scale = (value: number): number =>
     max <= 0 ? 0 : Math.max(MIN_BAR_WIDTH_PERCENT, (value / max) * 100);
 
-  return React.createElement(
-    "ul",
-    { className: "flex flex-col gap-1.5", "aria-label": label },
-    ...data.map((item) =>
-      React.createElement(
+  const bars = data.map((item) => {
+    const width = `${scale(item.value)}%`;
+    return React.createElement(
         "li",
         {
           key: item.label,
@@ -140,7 +138,7 @@ export function BarChart({
           },
           React.createElement("span", {
             className: `block h-full rounded-sm ${barClass}`,
-            style: { width: `${scale(item.value)}%` }
+            style: { width }
           })
         ),
         React.createElement(
@@ -150,7 +148,7 @@ export function BarChart({
           },
           item.valueText
         )
-      )
-    )
-  );
+      );
+  });
+  return React.createElement("ul", { className: "flex flex-col gap-1.5", "aria-label": label }, ...bars);
 }

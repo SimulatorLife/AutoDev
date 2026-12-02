@@ -39,7 +39,7 @@ import {
   type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome
 } from "./configuration.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
-import { workspacePath, WORKSPACES_PATH } from "./paths.ts";
+import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceAvailabilityBadgeLabel,
   workspaceAvailabilityBadgeVariant

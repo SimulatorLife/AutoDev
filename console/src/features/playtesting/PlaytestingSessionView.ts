@@ -27,7 +27,7 @@ import {
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import {
   ACTION_LINK_CLASS,

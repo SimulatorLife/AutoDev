@@ -141,7 +141,7 @@ import {
   CodeEditor,
   ConvergenceBadge,
   DataTable,
-  type DataTableProps as DataTableProperties,
+  type DataTableProperties,
   DETAIL_DRAWER_CLASS,
   DETAIL_DRAWER_HEADER_CLASS,
   DETAIL_DRAWER_SUBTITLE_CLASS,

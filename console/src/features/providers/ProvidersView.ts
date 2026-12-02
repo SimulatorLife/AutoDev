@@ -18,7 +18,7 @@ import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.t
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import {
   ControlFailureNotice,
-  type ControlFailureNoticeProps as ControlFailureNoticeProperties
+  type ControlFailureNoticeProperties
 } from "../../components/status/ControlFailureNotice.ts";
 import {
   countValue,
@@ -30,7 +30,7 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import {
   DataTable,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import {
   resolveActiveTabId,
@@ -42,7 +42,7 @@ import {
   MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
-import { PROVIDERS_PATH, providersPath } from "./paths.ts";
+import { PROVIDERS_PATH, providersPath } from "../../lib/provider-paths.ts";
 import {
   CLI_VERSIONS_NOT_OBSERVED,
   type ProviderCliVersionState

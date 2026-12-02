@@ -17,7 +17,7 @@ import {
 } from "../../components/ui/text-classes.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
-import { modelPath, providerPath, providersPath } from "./paths.ts";
+import { modelPath, providerPath, providersPath } from "../../lib/provider-paths.ts";
 import {
   type ProviderCliVersionState,
   ProviderCliVersionText,

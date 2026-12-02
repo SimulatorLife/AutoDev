@@ -25,7 +25,7 @@ export function isControlRefusalReason(
   );
 }
 
-export interface ControlFailureNoticeProps {
+export interface ControlFailureNoticeProperties {
   readonly refusal?: ControlRefusalReason | undefined;
 }
 
@@ -92,7 +92,7 @@ countdown lives in one place, so there is one set of words for it.
 */
 export function ControlFailureNotice({
   refusal
-}: ControlFailureNoticeProps): React.JSX.Element {
+}: ControlFailureNoticeProperties): React.JSX.Element {
   const detail =
     refusal === undefined ? undefined : (REFUSAL_DETAIL[refusal] ?? undefined);
   return React.createElement(

@@ -10,7 +10,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
-import { workspacePath, workspacePlaytestApprovalPath } from "./paths.ts";
+import { workspacePath, workspacePlaytestApprovalPath } from "../../lib/workspace-paths.ts";
 
 const ISSUE_REPORTING_OPTIONS = [
   { value: "disabled", label: "Disabled -- no issues filed" },

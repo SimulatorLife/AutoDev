@@ -46,7 +46,7 @@ import { chipList } from "../../components/tables/Chips.ts";
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import { TraceStatus } from "../../components/traces/TraceStatus.ts";
 import {

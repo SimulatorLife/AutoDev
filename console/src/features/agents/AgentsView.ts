@@ -19,7 +19,7 @@ import {
 } from "../../components/panels/DetailGrid.ts";
 import {
   ControlFailureNotice,
-  type ControlFailureNoticeProps as ControlFailureNoticeProperties
+  type ControlFailureNoticeProperties
 } from "../../components/status/ControlFailureNotice.ts";
 import {
   NOT_OBSERVED_LABEL,
@@ -30,7 +30,7 @@ import { Chip } from "../../components/tables/Chips.ts";
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import {
   ENTITY_LINK_CLASS,

@@ -41,6 +41,7 @@ import {
   type Server,
   type ServerResponse
 } from "node:http";
+import { connect as connectUnixSocket } from "node:net";
 import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
@@ -87,6 +88,9 @@ import {
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { xacpxRpcResponseSchema } from "../xacpx/orchestration-contracts.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
@@ -113,6 +117,7 @@ import {
   type SessionGrantClaims,
   verifySessionGrant
 } from "./session-grant.ts";
+import { GOAL_UI_TOOL, GOAL_UI_URI } from "./chatgpt-goal-ui.ts";
 import {
   createWorkspaceControlServer,
   nominatedWorkspacePaths,
@@ -1650,7 +1655,8 @@ class PooledBackendController {
           },
           capabilities: {
             tools: isRecord(rawCaps.tools) ? rawCaps.tools : {},
-            ...(isRecord(rawCaps.tasks) && { tasks: rawCaps.tasks })
+            ...(isRecord(rawCaps.tasks) && { tasks: rawCaps.tasks }),
+            ...(this.hasApprovedUiResource() && isRecord(rawCaps.resources) && { resources: {} })
           }
         };
         if (this.discoveryCache && this.discoveryKey) {
@@ -1809,6 +1815,10 @@ class PooledBackendController {
     this.cancelPending(entry);
   }
 
+  private hasApprovedUiResource(): boolean {
+    return this.spec.kind === "workspace-control" && this.allowed.has(GOAL_UI_TOOL);
+  }
+
   async handleRequest(
     message: JsonRecord,
     sessionId: string | null,
@@ -1823,7 +1833,13 @@ class PooledBackendController {
     const id =
       typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
 
-    if (typeof method !== "string" || !CLIENT_METHODS.has(method)) {
+    // Static UI resources are served only by the gateway-owned workspace
+    // controller; never relay resource operations to arbitrary backends.
+    const approvedResourceMethod = this.hasApprovedUiResource() &&
+      (method === "resources/list" ||
+        method === "resources/templates/list" ||
+        method === "resources/read");
+    if (typeof method !== "string" || (!CLIENT_METHODS.has(method) && !approvedResourceMethod)) {
       return id !== null && typeof method === "string"
         ? errorResponse(id, "MCP capability is not externally approved")
         : null;
@@ -1909,6 +1925,39 @@ class PooledBackendController {
           id,
           error instanceof Error ? error.message : "Failed to list MCP tools"
         );
+      }
+    }
+
+    if (approvedResourceMethod) {
+      const params = isRecord(message.params) ? message.params : {};
+      if (method === "resources/read" && params.uri !== GOAL_UI_URI)
+        return errorResponse(id, "MCP resource is not externally approved");
+      if (params.cursor !== undefined)
+        return errorResponse(id, "Invalid resource cursor", -32_602);
+      if (method === "resources/templates/list")
+        return { jsonrpc: "2.0", id, result: { resourceTemplates: [] } };
+      this.activeCalls += 1;
+      this.clearIdleTimer();
+      try {
+        const backend = await this.ensureStarted();
+        return await this.sendRawRequest(
+          backend,
+          method,
+          method === "resources/read" ? { uri: GOAL_UI_URI } : {},
+          id,
+          sessionId,
+          this.requestTimeoutMs,
+          null,
+          signal
+        );
+      } catch (error) {
+        return errorResponse(
+          id,
+          error instanceof Error ? error.message : "Failed to read approved UI resource"
+        );
+      } finally {
+        this.activeCalls = Math.max(0, this.activeCalls - 1);
+        this.armIdleTimer();
       }
     }
 
@@ -2393,6 +2442,17 @@ class ScopedController {
       [...this.scopes.values()].some((controller) => controller.busyForOwner(owner));
   }
 
+  /** Retire the frontend after the Router has acknowledged coordinator close.
+  A future registration (e.g. if publishing a new binding fails) must start
+  a new frontend, not reuse one that believes the old coordinator is live. */
+  async retireScope(key: string): Promise<void> {
+    const controller = this.scopes.get(key);
+    if (!controller) return;
+    if (controller.busy()) throw new Error("The previous workspace frontend is busy.");
+    this.scopes.delete(key);
+    await controller.close();
+  }
+
   *taskObservations(): IterableIterator<NativeTaskObservation> {
     yield* this.catalogue.taskObservations();
     for (const controller of this.scopes.values())
@@ -2585,6 +2645,54 @@ function backendRoute(
       });
 }
 
+/**
+Ask the canonical, affinity-routed XACPX owner to close an idle coordinator.
+This is a gateway-internal operation, not a new externally exposed MCP tool.
+An incomplete or ambiguous acknowledgement never authorizes a workspace switch.
+*/
+async function closeIdleWorkspaceCoordinator(
+  socketPath: string,
+  coordinatorSession: string,
+  workspace: string
+): Promise<boolean> {
+  const id = randomUUID();
+  return new Promise<boolean>((resolve) => {
+    const socket = connectUnixSocket(socketPath);
+    let buffer = "";
+    const finish = (closed: boolean) => {
+      clearTimeout(deadline);
+      socket.destroy();
+      resolve(closed);
+    };
+    // A total deadline, not a renewable idle timeout. No retries of close.
+    const deadline = setTimeout(() => finish(false), 45_000);
+    deadline.unref();
+    socket.setEncoding("utf8");
+    socket.once("connect", () => socket.write(JSON.stringify({
+      id, method: XACPX_WORKSPACE_RETIRE_METHOD,
+      params: { coordinatorSession, workspace }
+    }) + "\n"));
+    socket.on("data", (chunk: string) => {
+      buffer += chunk;
+      if (Buffer.byteLength(buffer, "utf8") > 16_384) {
+        finish(false);
+        return;
+      }
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) return;
+      try {
+        const reply = xacpxRpcResponseSchema.parse(JSON.parse(buffer.slice(0, newline)));
+        finish(reply.id === id && reply.ok && isRecord(reply.result) &&
+          reply.result.coordinatorSession === coordinatorSession && reply.result.closed === true);
+      } catch {
+        finish(false);
+      }
+    });
+    socket.once("error", () => finish(false));
+    socket.once("close", () => finish(false));
+  });
+}
+
 async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -2621,33 +2729,38 @@ export async function startChatgptBackendPool(
     );
   };
 
-  // Query the existing, authorized XACPX coordinator through its canonical
-  // backend, not a fabricated identity or a separate orchestration path.
-  async function delegationSettled(role: string, meta: unknown): Promise<boolean> {
+  // Reuse the authorized XACPX frontend to register/recover the exact old
+  // coordinator. Lists are not evidence of settlement: only its owning
+  // Router generation can acknowledge an idle close.
+  async function delegationSettled(
+    key: string, role: string, previous: { workspace: string; session: string }, meta: unknown
+  ): Promise<boolean> {
     const controller = controllers.get(`${role}.${MCP_SERVER_XACPX}`);
     if (!controller) return true;
-    if (!(controller instanceof ScopedController)) return false;
+    const admission = options.admission;
+    if (!(controller instanceof ScopedController) || !admission) return false;
+    const claims = admission.resolveExternal?.(key, role);
+    if (!claims || claims.workspace !== previous.workspace || claims.session !== previous.session || claims.role !== role)
+      return false;
+    const provision = admission.provision(MCP_SERVER_XACPX, role, previous.workspace, previous.session, "external");
+    const environment = { ...options.gatewayEnv, ...provision.env };
+    const coordinator = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
+    if (!coordinator) return false;
     const session = controller.createSession();
     try {
-      for (const [name, field] of [["task_list", "tasks"], ["peer_list", "requests"], ["agent_list", "agents"]] as const) {
-        // eslint-disable-next-line no-await-in-loop -- verify each canonical lifecycle surface before switching
-        const reply = await controller.handleRequest({
-          jsonrpc: "2.0", id: name, method: "tools/call",
-          params: { name, arguments: {}, _meta: meta }
-        }, session.id, undefined, true);
-        const result = isRecord(reply?.result) ? reply.result : null;
-        const structured = isRecord(result?.structuredContent) ? result.structuredContent : null;
-        if (!result || result.isError === true || !structured || !Array.isArray(structured[field])) return false;
-        const records = structured[field];
-        if (field === "agents") {
-          if (records.some((agent) => !isRecord(agent) ||
-              agent.state !== "idle" && agent.state !== "closed" && agent.state !== "completed")) return false;
-        } else if (records.some((record) => !isRecord(record) ||
-            typeof record.status !== "string" ||
-            !["completed", "failed", "cancelled", "delivered"].includes(record.status))) {
-          return false;
-        }
-      }
+      const reply = await controller.handleRequest({
+        jsonrpc: "2.0", id: "task_list", method: "tools/call",
+        params: { name: "task_list", arguments: {}, _meta: meta }
+      }, session.id, undefined, true);
+      const result = isRecord(reply?.result) ? reply.result : null;
+      const structured = isRecord(result?.structuredContent) ? result.structuredContent : null;
+      if (!result || result.isError === true || !structured || !Array.isArray(structured.tasks)) return false;
+      if (!idle(key, previous.session)) return false;
+      // Use the same environment and socket resolver as the scoped launcher.
+      // No caller-provided coordinator or socket is accepted.
+      if (!await closeIdleWorkspaceCoordinator(resolveXacpxOrchestrationSocketPath(undefined, environment), coordinator, previous.workspace))
+        return false;
+      await controller.retireScope(JSON.stringify([previous.workspace, previous.session]));
       return true;
     } catch {
       return false;
@@ -2664,10 +2777,13 @@ export async function startChatgptBackendPool(
     switching.add(fence);
     try {
       const previous = control.get(key, role);
-      if (previous && (!idle(key, previous.session) || !await delegationSettled(role, metadata))) {
+      const destination = control.resolve(nomination);
+      if (previous?.workspace === destination)
+        return control.select(key, role, destination, false);
+      if (previous && (!idle(key, previous.session) || !await delegationSettled(key, role, previous, metadata))) {
         throw new Error("The previous workspace has active or unverified delegation or task activity; settle it before changing workspace.");
       }
-      return control.select(key, role, nomination, true, (session) =>
+      return control.select(key, role, destination, true, (session) =>
         session === previous?.session && idle(key, session)
       );
     } finally {

@@ -165,7 +165,7 @@ export function relativeInstantText(value: string, nowMs: number): string {
   const delta = at - nowMs;
   const magnitude = Math.abs(delta);
   for (const [unit, size] of RELATIVE_STEPS) {
-    if (magnitude >= size || unit === "second") {
+    if (unit === "second" || magnitude >= size) {
       const count = Math.trunc(magnitude / size);
       // `-0` reads "0 seconds ago": the moment that is now has just passed.
       return RELATIVE_FORMATTER.format(delta <= 0 ? -count : count, unit);

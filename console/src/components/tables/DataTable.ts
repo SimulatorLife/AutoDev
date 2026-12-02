@@ -145,7 +145,7 @@ export const dataTableFeatures = tableFeatures({
 
 export type DataTableFeatures = typeof dataTableFeatures;
 
-export interface DataTableProps<T extends RowData> {
+export interface DataTableProperties<T extends RowData> {
   readonly data: readonly T[];
   readonly columns: readonly ColumnDef<DataTableFeatures, T, unknown>[];
   readonly keyExtractor: (row: T) => string;
@@ -235,8 +235,9 @@ function cellClassName(meta: LayoutMeta): string {
   // own -- a path, a hash, a long identifier -- breaks mid-token onto a second
   // line, which is legible and stays inside the column. A header does not get
   // this: a header is a label, and splitting a label reads as a fault.
-  if (align === "tokens") return "whitespace-normal break-words";
-  if (align === "prose") return "whitespace-normal break-words";
+  if (align === "tokens" || align === "prose") {
+    return "whitespace-normal break-words";
+  }
   // No `break-words`: a path's only legal breaks are the ones `PathText` marks
   // with `<wbr>`, and letting the browser invent a break anywhere would undo the
   // only thing this align is for.
@@ -448,7 +449,7 @@ export function DataTable<T extends RowData>({
   keyExtractor,
   emptyMessage,
   label
-}: DataTableProps<T>): React.JSX.Element {
+}: DataTableProperties<T>): React.JSX.Element {
   if (data.length === 0) {
     return React.createElement(EmptyState, {
       message: emptyMessage,

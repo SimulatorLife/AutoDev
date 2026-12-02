@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import React from "react";
 
-import { providersPath } from "../../src/features/providers/paths.ts";
+import { providersPath } from "../../src/lib/provider-paths.ts";
 import {
   ProvidersHeaderActions,
   ProvidersView

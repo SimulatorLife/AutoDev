@@ -62,6 +62,7 @@ import {
   ensureLocalAdmission,
   localAdmissionPaths
 } from "../src/mcp/gateway-admission.ts";
+import { GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
   assertTunnelScope,
@@ -457,6 +458,26 @@ test(
             tool.annotations.destructiveHint === false
         )
       );
+      assert.ok(client.getServerCapabilities()?.resources);
+      const goalProbe = tools.tools.find(
+        (tool) => tool.name === "workspace__" + GOAL_UI_TOOL
+      );
+      assert.deepEqual(goalProbe?._meta?.ui, { resourceUri: GOAL_UI_URI });
+      const resources = await client.listResources();
+      assert.deepEqual(resources.resources.map((resource) => resource.uri), [GOAL_UI_URI]);
+      assert.deepEqual((await client.listResourceTemplates()).resourceTemplates, []);
+      const uiResource = await client.readResource({ uri: GOAL_UI_URI });
+      assert.equal(uiResource.contents.length, 1);
+      const [uiContent] = uiResource.contents;
+      assert.ok(uiContent && "text" in uiContent);
+      assert.equal(uiContent.mimeType, GOAL_UI_MIME);
+      assert.equal(uiContent.text, GOAL_UI_HTML);
+      assert.deepEqual(uiContent._meta?.ui, {
+        csp: { connectDomains: [], resourceDomains: [] }
+      });
+      await assert.rejects(() => client.readResource({ uri: "file:///etc/passwd" }));
+      const unboundProbe = await callFirst({ name: "workspace__" + GOAL_UI_TOOL, arguments: {} });
+      assert.equal(unboundProbe.isError, true);
       const unbound = await callFirst({ name: "workspace__get_workspace", arguments: {} });
       assert.match(JSON.stringify(unbound), /unbound/u);
       const discovery = await callFirst({ name: "workspace__list_workspaces", arguments: {} });
@@ -465,6 +486,9 @@ test(
         name: "workspace__set_workspace", arguments: { workspace }
       });
       assert.equal(selected.isError ?? false, false);
+      const probeResult = await callFirst({ name: "workspace__" + GOAL_UI_TOOL, arguments: {} });
+      assert.equal(probeResult.isError ?? false, false);
+      assert.deepEqual(probeResult.structuredContent, { probeReady: true });
       const independentCall = inConversation(secondClient, "supergateway-fs-independent");
       const independent = await independentCall({
         name: "filesystem__read_text_file", arguments: { path: secondMarker }

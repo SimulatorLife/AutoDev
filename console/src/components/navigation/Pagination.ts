@@ -54,7 +54,7 @@ export interface PagePosition {
   readonly total: number;
 }
 
-export interface PaginationProps extends PagePosition {
+export interface PaginationProperties extends PagePosition {
   /**
   What is being paged: "Records", "Experiences". Names the navigation.
   */
@@ -143,13 +143,13 @@ into the collection, not the collection itself.
 export function pageStrip(page: PagePosition): PageStripEntry[] {
   const count = pageCount(page);
   if (count <= 0) return [];
-  const current = Math.floor(page.offset / page.limit) + 1;
   if (count <= 5) {
     return Array.from({ length: count }, (_unused, index) => ({
       kind: "page" as const,
       page: index + 1
     }));
   }
+  const current = currentPageNumber(page);
   const entries: PageStripEntry[] = [{ kind: "page", page: 1 }];
   const start = Math.max(2, current - 1);
   const end = Math.min(count - 1, current + 1);
@@ -177,26 +177,26 @@ export function Pagination({
   total,
   hrefForOffset,
   testId
-}: PaginationProps): React.JSX.Element | null {
-  const page = { offset, limit, total };
-  const { hasPrevious, hasNext } = pageDirections(page);
+}: PaginationProperties): React.JSX.Element | null {
 
   // A collection that fits in one page needs no navigation, *unless* the reader
   // is not on the first page of it: a bookmark past the end of a small
   // collection is exactly the state with nothing to act on and something to
   // recover from, so the bar stays to carry Previous.
-  if (total <= limit && offset === 0) return null;
+  if (offset === 0 && total <= limit) return null;
+  const page = { offset, limit, total };
+  const { hasPrevious, hasNext } = pageDirections(page);
 
   const direction = (
     text: string,
     target: number,
-    rel: "prev" | "next",
-    available: boolean
+    relationship: "prev" | "next",
+    isAvailable: boolean
   ): React.JSX.Element =>
-    available
+    isAvailable
       ? React.createElement(
           NavigationLink,
-          { href: hrefForOffset(target), rel, className: LINK_CLASS },
+          { href: hrefForOffset(target), rel: relationship, className: LINK_CLASS },
           text
         )
       : React.createElement(

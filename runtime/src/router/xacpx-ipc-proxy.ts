@@ -13,7 +13,8 @@ import {
   isReadOnlyXacpxRpc,
   orchestrationCoordinatorSession,
   orchestrationPeerRequestId,
-  stableXacpxCoordinatorSession
+  stableXacpxCoordinatorSession,
+  XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
 import {
   type GenerationRequestAdmission,
@@ -176,7 +177,8 @@ export class XacpxOrchestrationSocketRouter {
         : null);
     const isCloseMethod =
       parsed.method === "coordinator.close" ||
-      parsed.method === "coordinator.unregister_external";
+      parsed.method === "coordinator.unregister_external" ||
+      parsed.method === XACPX_WORKSPACE_RETIRE_METHOD;
     const isPeerAffinityResponseMethod =
       parsed.method === "peer.delegate" ||
       parsed.method === "peer.approve" ||

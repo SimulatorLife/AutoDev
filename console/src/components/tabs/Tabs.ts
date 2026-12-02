@@ -18,7 +18,7 @@ export interface TabDefinition {
   readonly ariaLabel?: string | undefined;
 }
 
-export interface TabNavProps {
+export interface TabNavProperties {
   /**
   Accessible label for the surrounding `<nav>` landmark.
   */
@@ -40,10 +40,6 @@ export interface TabNavProps {
 }
 
 const DEFAULT_TAB_PARAM = "tab";
-type TabLinkProperties = React.ComponentProps<typeof NavigationLink> & {
-  readonly "data-tab-item": string;
-  readonly "aria-label"?: string | undefined;
-};
 
 /**
 Builds a deterministic, server-addressable URL for a tab: `basePath?tab=id`.
@@ -97,7 +93,7 @@ export function TabNav({
   activeTabId,
   tabParam: tabParameter = DEFAULT_TAB_PARAM,
   hrefFor
-}: TabNavProps): React.JSX.Element {
+}: TabNavProperties): React.JSX.Element {
   return React.createElement(
     "nav",
     {
@@ -109,6 +105,10 @@ export function TabNav({
       { className: "flex flex-wrap gap-1 list-none p-0 m-0" },
       ...tabs.map((tab) => {
         const isActive = tab.id === activeTabId;
+        type TabLinkProperties = React.ComponentProps<typeof NavigationLink> & {
+          readonly "data-tab-item": string;
+          readonly "aria-label"?: string | undefined;
+        };
         const linkProperties: TabLinkProperties = {
           href: hrefFor ? hrefFor(tab.id) : tabHref(basePath, tab.id, tabParameter),
           "aria-current": isActive ? "page" : undefined,

@@ -127,6 +127,39 @@ export function HierarchicalSelect({
     );
   }
   const toggleId = `${id}-open`;
+  const menuLevels = (open ? levels : []).map((level) => {
+    const formId = levelFormId(id, level);
+    const options = level.options.map((option) =>
+      React.createElement("button", {
+        key: `option-${option.value}`,
+        type: "submit",
+        form: formId,
+        name: level.name,
+        value: option.value,
+        "aria-pressed": option.value === level.selected ? "true" : "false",
+        className: `${MENU_ITEM_CLASS} cursor-pointer aria-pressed:font-semibold aria-pressed:text-fg`
+      }, option.label)
+    );
+    const heading = React.createElement("summary", {
+      className: `${MENU_ITEM_CLASS} cursor-pointer list-none [&::-webkit-details-marker]:hidden`
+    },
+      React.createElement(Icon, {
+        name: "chevronDown",
+        size: 12,
+        className: "shrink-0 -rotate-90 text-fg-muted group-open/level:rotate-0"
+      }),
+      React.createElement("span", { className: "shrink-0" }, level.label),
+      React.createElement("span", {
+        className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
+        title: level.current
+      }, level.current)
+    );
+    const details = React.createElement("details", {
+      className: "group/level",
+      "data-hierarchical-level": level.key
+    }, heading, React.createElement("div", { className: "flex flex-col gap-0.5 pl-5" }, ...options));
+    return React.createElement("li", { key: level.key, className: "min-w-0" }, details);
+  });
   return React.createElement(
     React.Fragment,
     null,
@@ -165,61 +198,7 @@ export function HierarchicalSelect({
         "aria-label": label,
         className: `m-0 hidden list-none flex-col gap-0.5 rounded border border-border-strong bg-surface-raised p-1 shadow-lg peer-has-checked:flex ${menuClassName ?? ""}`
       },
-      ...(open ? levels : []).map((level) =>
-        React.createElement(
-          "li",
-          { key: level.key, className: "min-w-0" },
-          React.createElement(
-            "details",
-            { className: "group/level", "data-hierarchical-level": level.key },
-            React.createElement(
-              "summary",
-              {
-                className: `${MENU_ITEM_CLASS} cursor-pointer list-none [&::-webkit-details-marker]:hidden`
-              },
-              React.createElement(Icon, {
-                name: "chevronDown",
-                size: 12,
-                className:
-                  "shrink-0 -rotate-90 text-fg-muted group-open/level:rotate-0"
-              }),
-              React.createElement(
-                "span",
-                { className: "shrink-0" },
-                level.label
-              ),
-              React.createElement(
-                "span",
-                {
-                  className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
-                  title: level.current
-                },
-                level.current
-              )
-            ),
-            React.createElement(
-              "div",
-              { className: "flex flex-col gap-0.5 pl-5" },
-              ...level.options.map((option) =>
-                React.createElement(
-                  "button",
-                  {
-                    key: `option-${option.value}`,
-                    type: "submit",
-                    form: levelFormId(id, level),
-                    name: level.name,
-                    value: option.value,
-                    "aria-pressed":
-                      option.value === level.selected ? "true" : "false",
-                    className: `${MENU_ITEM_CLASS} cursor-pointer aria-pressed:font-semibold aria-pressed:text-fg`
-                  },
-                  option.label
-                )
-              )
-            )
-          )
-        )
-      )
+      ...menuLevels
     )
   );
 }

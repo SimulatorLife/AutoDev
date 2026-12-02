@@ -29,7 +29,7 @@ import {
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import {
@@ -40,7 +40,7 @@ import {
   MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
-import { modelPath, providerPath, PROVIDERS_PATH } from "./paths.ts";
+import { modelPath, providerPath, PROVIDERS_PATH } from "../../lib/provider-paths.ts";
 import {
   CLI_VERSIONS_NOT_OBSERVED,
   type ProviderCliVersionState,

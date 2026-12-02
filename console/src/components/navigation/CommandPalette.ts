@@ -14,7 +14,7 @@ import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { NavigationLink } from "./NavigationLink.ts";
 import {
   isSearchSource,
-  matchesSearchDestination,
+  isSearchDestinationMatch,
   type SearchDestination,
   searchDestinations,
   searchFailureMessage,
@@ -311,7 +311,7 @@ export function CommandPalette({
 
   const shown = React.useMemo(
     () =>
-      allResults.filter((result) => matchesSearchDestination(result, query)),
+      allResults.filter((result) => isSearchDestinationMatch(result, query)),
     [allResults, query]
   );
 

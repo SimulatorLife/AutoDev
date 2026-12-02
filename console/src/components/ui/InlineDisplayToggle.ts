@@ -20,7 +20,7 @@ export interface InlineRepresentation {
   readonly name: string;
 }
 
-export interface InlineDisplayToggleProps {
+export interface InlineDisplayToggleProperties {
   /**
   What is being shown; names the control for assistive technology.
   */
@@ -68,7 +68,7 @@ export function InlineDisplayToggle({
   representations,
   dataAttribute,
   title
-}: InlineDisplayToggleProps): React.JSX.Element {
+}: InlineDisplayToggleProperties): React.JSX.Element {
   const [index, setIndex] = React.useState(0);
   const current = representations[index] ?? representations[0];
   if (current === undefined) {

@@ -32,7 +32,7 @@ import { Tag } from "../../components/status/Tag.ts";
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { TraceStatus } from "../../components/traces/TraceStatus.ts";

@@ -132,13 +132,12 @@ destination at a time, and the last link it entered is the one it is
 heading towards. A second intent replaces the first rather than adding
 to it.
 */
-let pendingWarmUp: { readonly timer: ReturnType<typeof setTimeout> } | null =
-  null;
+const warmUpState: { pending: { readonly timer: ReturnType<typeof setTimeout> } | null } = { pending: null };
 
 function cancelPendingWarmUp(): void {
-  if (pendingWarmUp === null) return;
-  clearTimeout(pendingWarmUp.timer);
-  pendingWarmUp = null;
+  if (warmUpState.pending === null) return;
+  clearTimeout(warmUpState.pending.timer);
+  warmUpState.pending = null;
 }
 
 /**
@@ -158,14 +157,14 @@ export function scheduleWholePageWarmUp(
   cancelPendingWarmUp();
   if ((router === null) || !destination) return;
   const timer = setTimeout(() => {
-    pendingWarmUp = null;
+    warmUpState.pending = null;
     // The cooldown is consulted when the warm-up happens rather than when
     // the intent was signalled: a destination that was never warmed was
     // never asked for, and the router would still answer for it.
     if (!shouldPrefetch(destination)) return;
     warmUpWholePage(router, destination);
   }, delayMs);
-  pendingWarmUp = { timer };
+  warmUpState.pending = { timer };
 }
 
 /**
@@ -240,15 +239,15 @@ export function NavigationLink({
   const handleClick = React.useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>): void => {
       onClick?.(event);
-      if (event.defaultPrevented || !router) return;
+      if (!router || event.defaultPrevented) return;
       const destination = toHrefString(href);
-      if (!destination || !isLocalWholePageDestination(destination) || !isPlainNavigationClick(event)) return;
+      if (!destination || !isPlainNavigationClick(event) || !isLocalWholePageDestination(destination)) return;
       // The Console owns this navigation: the owner asks for the destination's
       // whole page and leaves in place, and it leaves again when the answer
       // arrives. See `whole-page-navigation.ts` for why the two belong
       // together.
       event.preventDefault();
-      navigateToWholePage(router, destination, "push", { scroll: true });
+      navigateToWholePage(router, destination, { mode: "push", scroll: true });
     },
     [href, onClick, router]
   );

@@ -22,7 +22,7 @@ import type { NextRequest, NextResponse } from "next/server.js";
 import {
   isProvidersReturnPath,
   providersPath
-} from "../../../../../../src/features/providers/paths.ts";
+} from "../../../../../../src/lib/provider-paths.ts";
 import {
   withControlFailure,
   withControlRefusal

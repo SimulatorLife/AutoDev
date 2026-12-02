@@ -1,5 +1,8 @@
 import { isRecord } from "@simulatorlife/autodev-core";
 
+/** Private gateway-to-Router retirement RPC; older workers must reject it. */
+export const XACPX_WORKSPACE_RETIRE_METHOD = "coordinator.retire_workspace";
+
 const RESET_SUFFIX_PATTERN = /:reset-\d+$/u;
 const READ_ONLY_XACPX_METHODS = new Set([
   "task.get", "task.list", "task.watch", "agent.list", "peer.list", "peer.get", "peer.watch"
@@ -69,6 +72,7 @@ export function orchestrationCoordinatorSession(
         : parameters;
       return sessionId(filter.coordinatorSession);
     }
+    case XACPX_WORKSPACE_RETIRE_METHOD:
     case "coordinator.close":
     case "coordinator.unregister_external": {
       return sessionId(parameters.coordinatorSession ?? parameters.sourceHandle);

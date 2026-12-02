@@ -37,7 +37,8 @@ import {
   orchestrationCoordinatorSession,
   orchestrationPeerRequestId,
   sameXacpxCoordinatorSession,
-  stableXacpxCoordinatorSession
+  stableXacpxCoordinatorSession,
+  XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
 import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import {
@@ -637,6 +638,7 @@ export async function startXacpxOrchestrationIpcServer(
         };
       }
 
+      case XACPX_WORKSPACE_RETIRE_METHOD:
       case "coordinator.close":
       case "coordinator.unregister_external": {
         if (!coordinatorSession) {
@@ -655,12 +657,30 @@ export async function startXacpxOrchestrationIpcServer(
             "Wait for the coordinator's active work to finish before closing it."
           );
         }
+        // Workspace retirement is stricter than ordinary frontend close:
+        // it must never cancel pending work, or treat a missing journal as
+        // successful settlement. The gateway supplies the already authorized
+        // workspace, not a model-selected coordinator identity.
+        if (method === XACPX_WORKSPACE_RETIRE_METHOD) {
+          if (!journals.has(coordinatorSession) ||
+              typeof parameters.workspace !== "string" ||
+              coordinators.get(coordinatorSession)?.workspaceRoot !== validateDelegatedWorkspace(parameters.workspace)) {
+            throw new OrchestrationRpcError("ORCHESTRATION_RECOVERY_REQUIRED", "Workspace retirement requires the matching live coordinator journal.");
+          }
+          if (tasks.values().some((task) => task.coordinatorSession === coordinatorSession && !isTerminal(task.status)) ||
+              peerController.snapshot(coordinatorSession).some((peer) => peer.status === "running" || peer.status === "needs_confirmation") ||
+              listCoordinatorWorkers(coordinatorSession).some((worker) => manager.describeSessionActivity(worker.sessionId).state !== "idle")) {
+            throw new OrchestrationRpcError("ORCHESTRATION_COORDINATOR_BUSY", "Settle pending tasks, peers and worker activity before retiring the workspace.");
+          }
+        }
         if (journals.has(coordinatorSession)) {
           closingCoordinators.add(coordinatorSession);
           try {
             await settleCoordinator(coordinatorSession);
             persistCoordinator(coordinatorSession);
-            if (mayHaveExecuted.has(coordinatorSession)) {
+            if (mayHaveExecuted.has(coordinatorSession) || quarantined.has(coordinatorSession) ||
+                persistenceFailures.has(coordinatorSession) || manager.hasUncertainCoordinatorCleanup(coordinatorSession) ||
+                coordinatorHasOutstandingWork(coordinatorSession)) {
               quarantined.add(coordinatorSession);
               throw new OrchestrationRpcError("ORCHESTRATION_RECOVERY_REQUIRED", "XACPX coordinator cleanup could not be verified.");
             }

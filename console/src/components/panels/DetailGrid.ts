@@ -73,7 +73,7 @@ export function gridRowClass(
   return `grid grid-cols-1 ${alignment} ${gap} ${GRID_LADDER[columns]}`;
 }
 
-export interface GridRowProps {
+export interface GridRowProperties {
   readonly columns: GridColumns;
   readonly children?: React.ReactNode;
 }
@@ -81,7 +81,7 @@ export interface GridRowProps {
 export function StatGrid({
   columns,
   children
-}: GridRowProps): React.JSX.Element {
+}: GridRowProperties): React.JSX.Element {
   return React.createElement(
     "div",
     {
@@ -92,7 +92,7 @@ export function StatGrid({
   );
 }
 
-export interface DetailGridProps extends GridRowProps {
+export interface DetailGridProperties extends GridRowProperties {
   /**
   Accessible name, for the rare grid that is not already inside a named
   section.
@@ -127,7 +127,7 @@ export function DetailGrid({
   label,
   className,
   children
-}: DetailGridProps): React.JSX.Element {
+}: DetailGridProperties): React.JSX.Element {
   return React.createElement(
     "dl",
     {
@@ -139,7 +139,7 @@ export function DetailGrid({
   );
 }
 
-export interface DetailValueProps {
+export interface DetailValueProperties {
   readonly label: string;
   readonly children?: React.ReactNode;
   readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
@@ -177,7 +177,7 @@ export function DetailValue({
   dataAttributes,
   valueClassName,
   rowClassName
-}: DetailValueProps): React.JSX.Element {
+}: DetailValueProperties): React.JSX.Element {
   const base = "font-mono text-sm text-fg break-words";
   const classes = valueClassName === undefined ? base : valueClassName;
   return React.createElement(
@@ -216,7 +216,7 @@ shape all three sites had already agreed on.
 export const FIELD_BOX_CLASS =
   "rounded border border-border bg-background/40 p-3";
 
-export interface FieldBoxProps {
+export interface FieldBoxProperties {
   readonly label: string;
   readonly children?: React.ReactNode;
   /**
@@ -242,7 +242,7 @@ export function FieldBox({
   children,
   valueClassName,
   className
-}: FieldBoxProps): React.JSX.Element {
+}: FieldBoxProperties): React.JSX.Element {
   const base = "font-mono text-sm text-fg break-all";
   const classes = valueClassName === undefined ? base : valueClassName;
   return React.createElement(

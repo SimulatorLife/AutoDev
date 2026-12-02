@@ -19,7 +19,7 @@ import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.t
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import {
   ControlFailureNotice,
-  type ControlFailureNoticeProps as ControlFailureNoticeProperties
+  type ControlFailureNoticeProperties
 } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import {

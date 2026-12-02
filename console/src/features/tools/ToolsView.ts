@@ -37,7 +37,7 @@ import { CHIP_CLASS, chipList } from "../../components/tables/Chips.ts";
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import {
   ACTION_LINK_CLASS,

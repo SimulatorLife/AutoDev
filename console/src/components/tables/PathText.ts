@@ -43,7 +43,7 @@ export function pathSegments(path: string): React.ReactNode[] {
     );
 }
 
-export interface PathTextProps {
+export interface PathTextProperties {
   /**
   The path exactly as it should be copied; never shortened.
   */
@@ -62,7 +62,7 @@ export function PathText({
   path,
   className,
   title
-}: PathTextProps): React.JSX.Element {
+}: PathTextProperties): React.JSX.Element {
   return React.createElement(
     "span",
     {

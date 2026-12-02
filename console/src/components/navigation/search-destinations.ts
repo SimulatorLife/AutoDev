@@ -5,8 +5,8 @@ import type {
   ControlApiWorkspacesResponse
 } from "@simulatorlife/autodev-core";
 
-import { modelPath, providerPath } from "../../features/providers/paths.ts";
-import { workspacePath } from "../../features/workspaces/paths.ts";
+import { modelPath, providerPath } from "../../lib/provider-paths.ts";
+import { workspacePath } from "../../lib/workspace-paths.ts";
 
 export interface SearchableDestination {
   readonly title: string;
@@ -36,6 +36,8 @@ const SEARCH_SOURCE_LABELS: Readonly<Record<SearchSource, string>> = {
   configuration: "search configuration",
   endpoint: "search service"
 };
+
+const SEARCH_WORD_SEPARATOR = /\s+/u;
 
 export function isSearchSource(value: unknown): value is SearchSource {
   return (
@@ -101,11 +103,11 @@ export function searchDestinations(data: {
   ];
 }
 
-export function matchesSearchDestination(
+export function isSearchDestinationMatch(
   result: SearchableDestination,
   query: string
 ): boolean {
-  const words = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
+  const words = query.toLowerCase().trim().split(SEARCH_WORD_SEPARATOR).filter(Boolean);
   const text = `${result.title} ${result.detail} ${result.type}`.toLowerCase();
   return words.every((word) => text.includes(word));
 }

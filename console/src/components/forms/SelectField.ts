@@ -155,6 +155,17 @@ export function SelectField({
     disabled === true && disabledReason !== undefined && disabledReason !== ""
       ? reasonId
       : undefined;
+  const optionElements = options.map((option) =>
+          React.createElement(
+            "option",
+            {
+              key: option.value,
+              value: option.value,
+              ...(option.disabled !== undefined && { disabled: option.disabled })
+            },
+            option.label
+          )
+        );
   return React.createElement(
     "div",
     {
@@ -201,17 +212,7 @@ export function SelectField({
           ...dataAttributes,
           ...(tone !== undefined && { "data-tone": tone })
         },
-        ...options.map((option) =>
-          React.createElement(
-            "option",
-            {
-              key: option.value,
-              value: option.value,
-              ...(option.disabled !== undefined && { disabled: option.disabled })
-            },
-            option.label
-          )
-        )
+        ...optionElements
       ),
       // The chevron is the shared one, so a select that wears the shared chrome
       // outside this component draws the same indicator.

@@ -23,15 +23,24 @@ import {
   chatgptGoalUpdateInputSchema
 } from "./chatgpt-goals.ts";
 
+import {
+  GOAL_UI_HTML,
+  GOAL_UI_MIME,
+  GOAL_UI_NAME,
+  GOAL_UI_TOOL,
+  GOAL_UI_URI
+} from "./chatgpt-goal-ui.ts";
+
 export const WORKSPACE_CONTROL_SERVER = "workspace";
 export const WORKSPACE_CONTROL_TOOLS = [
   "list_workspaces", "get_workspace", "set_workspace", "change_workspace",
-  "get_goal", "set_goal", "update_goal", "clear_goal"
+  "get_goal", "set_goal", "update_goal", "clear_goal", GOAL_UI_TOOL
 ] as const;
 export type WorkspaceControlTool = typeof WORKSPACE_CONTROL_TOOLS[number];
 
 export interface WorkspaceControl {
   list(): readonly { name: string; workspace: string }[];
+  resolve(nomination: string): string;
   get(conversationKey: string, role: string): { workspace: string; session: string } | null;
   readonly goals: ChatgptGoalStore;
   select(
@@ -101,6 +110,48 @@ export function createWorkspaceControlServer(options: {
         session: binding.session
       });
     });
+
+  if (allowed.has(GOAL_UI_TOOL)) {
+    server.registerResource(
+      GOAL_UI_NAME,
+      GOAL_UI_URI,
+      { mimeType: GOAL_UI_MIME },
+      () => ({
+        contents: [{
+          uri: GOAL_UI_URI,
+          mimeType: GOAL_UI_MIME,
+          text: GOAL_UI_HTML,
+          _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
+        }]
+      })
+    );
+    server.registerTool(
+      GOAL_UI_TOOL,
+      {
+        description: "Render a user-confirmed, harmless MCP Apps follow-up transport test. Only use when the user requests the AutoDev goal transport probe. Does not start a goal or automatically send a message.",
+        inputSchema: z.object({}).strict(),
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false
+        },
+        _meta: { ui: { resourceUri: GOAL_UI_URI } }
+      },
+      (_arguments, extra) => {
+        const key = options.conversationKey(extra._meta);
+        if (!key || !options.control.get(key, options.role)) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "An authenticated, assigned workspace is required." }]
+          };
+        }
+        return {
+          content: [{ type: "text", text: "Goal transport probe ready. User confirmation is required to send the test message." }],
+          structuredContent: { probeReady: true }
+        };
+      }
+    );
+  }
 
   if (allowed.has("get_goal"))
     server.registerTool(

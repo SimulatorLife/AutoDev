@@ -34,7 +34,7 @@ rather than replacing a surface.
 */
 export const EMPTY_INLINE_CLASS = "py-2 text-xs italic text-fg-muted";
 
-export interface EmptyStateProps {
+export interface EmptyStateProperties {
   /**
   What was looked for and why it is absent, in the caller's own words. The
   Console never synthesizes this: "no rows" and "source not wired" are
@@ -57,7 +57,7 @@ export function EmptyState({
   variant = "box",
   testId,
   dataAttributes
-}: EmptyStateProps): React.JSX.Element {
+}: EmptyStateProperties): React.JSX.Element {
   if (variant === "inline") {
     return React.createElement(
       "p",

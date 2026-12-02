@@ -274,6 +274,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/mcp/external-workspace-admission.ts",
   "runtime/src/mcp/workspace-control.ts",
   "runtime/src/mcp/chatgpt-goals.ts",
+  "runtime/src/mcp/chatgpt-goal-ui.ts",
   "runtime/src/mcp/gateway-observations.ts",
   "runtime/src/mcp/gateway-client.ts",
   "runtime/src/mcp/session-grant.ts",

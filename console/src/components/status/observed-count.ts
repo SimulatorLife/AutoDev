@@ -40,7 +40,7 @@ export interface ScopedCount extends ObservedCount {
 }
 
 /**
-Count the elements of `scope` that satisfy `satisfies`.
+Count the elements of `scope` that satisfy `isCounted`.
 
 An element that was not observed is counted as missing rather than as a
 failure of the property, because "nobody looked" is not "the answer was no".
@@ -50,7 +50,7 @@ exactly why `countValue` refuses to show it as the scope's count.
 export function scopedCount<T>(
   scope: readonly T[],
   isObserved: (item: T) => boolean,
-  satisfies: (item: T) => boolean
+  isCounted: (item: T) => boolean
 ): ScopedCount {
   let value = 0;
   let unobserved = 0;
@@ -59,7 +59,7 @@ export function scopedCount<T>(
       unobserved += 1;
       continue;
     }
-    if (satisfies(item)) value += 1;
+    if (isCounted(item)) value += 1;
   }
   return { value, unobserved, observed: unobserved === 0 };
 }

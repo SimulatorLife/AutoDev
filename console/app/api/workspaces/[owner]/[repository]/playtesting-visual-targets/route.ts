@@ -15,7 +15,7 @@ import {
   isWorkspaceId,
   isWorkspacesReturnPath,
   WORKSPACES_PATH
-} from "../../../../../../src/features/workspaces/paths.ts";
+} from "../../../../../../src/lib/workspace-paths.ts";
 import {
   type ControlRefusalReason,
   withControlFailure,

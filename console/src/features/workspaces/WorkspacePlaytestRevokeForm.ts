@@ -5,7 +5,7 @@ import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
 import { TextField } from "../../components/forms/TextField.ts";
-import { workspacePath, workspacePlaytestApprovalPath } from "./paths.ts";
+import { workspacePath, workspacePlaytestApprovalPath } from "../../lib/workspace-paths.ts";
 
 export interface WorkspacePlaytestRevokeFormProps {
   readonly workspaceId: string;

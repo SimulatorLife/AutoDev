@@ -34,7 +34,7 @@ already uses for an open union (`AgentRole`).
 */
 export type StatusBadgeStatus = StatusBadgeVariant | (string & {});
 
-export interface StatusBadgeProps {
+export interface StatusBadgeProperties {
   readonly status: StatusBadgeStatus;
   readonly label?: string;
   /**
@@ -209,7 +209,7 @@ const STATUS_DOT_CLASS: Record<StatusBadgeVariant, string> = {
   "not-observed": "bg-neutral"
 };
 
-export interface StatusDotProps {
+export interface StatusDotProperties {
   readonly status: StatusBadgeStatus;
   /**
   Accessible description of what the dot means, e.g. "Enabled".
@@ -226,7 +226,7 @@ costs the state.
 export function StatusDot({
   status,
   label
-}: StatusDotProps): React.JSX.Element {
+}: StatusDotProperties): React.JSX.Element {
   const dot =
     STATUS_DOT_CLASS[status as StatusBadgeVariant] ??
     STATUS_DOT_CLASS["not-observed"];
@@ -239,7 +239,7 @@ export function StatusDot({
   });
 }
 
-export interface LiveDotProps {
+export interface LiveDotProperties {
   readonly className?: string | undefined;
 }
 
@@ -253,7 +253,7 @@ the thing this product does not do. The Console's own answer is a CSS circle
 beside a word that already says what it means ("Following live"), so naming
 it would only repeat it.
 */
-export function LiveDot({ className }: LiveDotProps): React.JSX.Element {
+export function LiveDot({ className }: LiveDotProperties): React.JSX.Element {
   return React.createElement("span", {
     className: `inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-accent${
       className === undefined ? "" : ` ${className}`
@@ -267,7 +267,7 @@ export function StatusBadge({
   label,
   title,
   action
-}: StatusBadgeProps): React.JSX.Element {
+}: StatusBadgeProperties): React.JSX.Element {
   const style = BADGE_STYLES[status as StatusBadgeVariant] ?? DEFAULT_STYLE;
   const displayLabel = label ?? statusBadgeLabel(status);
 

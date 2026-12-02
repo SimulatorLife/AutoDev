@@ -36,7 +36,7 @@ import {
   workspacePath,
   workspaceVisualPlaytestTargetRevocationPath,
   workspaceVisualPlaytestTargetsPath
-} from "./paths.ts";
+} from "../../lib/workspace-paths.ts";
 
 export interface WorkspaceVisualTargetUnavailable {
   readonly code: string;

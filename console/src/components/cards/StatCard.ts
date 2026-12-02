@@ -61,8 +61,8 @@ export function StatCard({
   // stays the row's baseline, and a subtitle that only repeats it is dropped
   // rather than printed twice. A real value -- including a measured zero -- is
   // untouched.
-  const unobserved = isUnobserved(value);
-  const isRedundantSubtitle = unobserved && subtitle === NOT_OBSERVED_LABEL;
+  const isValueUnobserved = isUnobserved(value);
+  const isRedundantSubtitle = isValueUnobserved && subtitle === NOT_OBSERVED_LABEL;
 
   // A card is a labelled fact, and this module already says what a labelled fact
   // is: `DetailGrid` is "the <dl> behind a row of label/value pairs" and
@@ -80,6 +80,37 @@ export function StatCard({
   // in one group and its description in another, so each would announce alone.
   // The badge stays beside the term and the trend beside the value, because that
   // is what each qualifies.
+  const heading = React.createElement(
+    "div",
+    { className: "flex items-center justify-between mb-2" },
+    React.createElement("dt", { className: `${SECTION_LABEL_CLASS} font-medium` }, title),
+    badge
+  );
+  const measurement = React.createElement(
+    "span",
+    {
+      className: isValueUnobserved
+        ? MUTED_BODY_CLASS
+        : "text-2xl font-bold text-fg tracking-tight",
+      ...(isValueUnobserved && { "data-stat-unobserved": "true" })
+    },
+    value
+  );
+  const trendLabel = trend
+    ? React.createElement(
+        "span",
+        { className: `text-xs font-semibold ${trend.isPositive ? "text-success" : "text-error"}` },
+        `${trend.isPositive ? "+" : ""}${trend.value}%`
+      )
+    : null;
+  const description = React.createElement(
+    "dd",
+    { className: "mt-auto" },
+    React.createElement("div", { className: "flex items-baseline gap-2" }, measurement, trendLabel),
+    subtitle && !isRedundantSubtitle
+      ? React.createElement("p", { className: "mt-1 text-xs text-fg-muted" }, subtitle)
+      : null
+  );
   return React.createElement(
     "dl",
     {
@@ -89,54 +120,8 @@ export function StatCard({
     React.createElement(
       "div",
       { className: "flex flex-col justify-between h-full" },
-      React.createElement(
-        "div",
-        { className: "flex items-center justify-between mb-2" },
-        React.createElement(
-          "dt",
-          {
-            className: `${SECTION_LABEL_CLASS} font-medium`
-          },
-          title
-        ),
-        badge
-      ),
-      React.createElement(
-        "dd",
-        { className: "mt-auto" },
-        React.createElement(
-          "div",
-          { className: "flex items-baseline gap-2" },
-          React.createElement(
-            "span",
-            {
-              className: unobserved
-                ? MUTED_BODY_CLASS
-                : "text-2xl font-bold text-fg tracking-tight",
-              ...(unobserved && { "data-stat-unobserved": "true" })
-            },
-            value
-          ),
-          trend
-            ? React.createElement(
-                "span",
-                {
-                  className: `text-xs font-semibold ${
-                    trend.isPositive ? "text-success" : "text-error"
-                  }`
-                },
-                `${trend.isPositive ? "+" : ""}${trend.value}%`
-              )
-            : null
-        ),
-        subtitle && !isRedundantSubtitle
-          ? React.createElement(
-              "p",
-              { className: "mt-1 text-xs text-fg-muted" },
-              subtitle
-            )
-          : null
-      )
+      heading,
+      description
     )
   );
 }

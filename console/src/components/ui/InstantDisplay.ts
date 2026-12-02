@@ -17,32 +17,38 @@ clock, so a page with two hundred of them sets one timer, not two hundred.
 */
 const CLOCK_TICK_MS = 30_000;
 
-let clockNow = Date.now();
-const clockListeners = new Set<() => void>();
-let clockTimer: ReturnType<typeof setInterval> | null = null;
+const clockState: {
+  now: number;
+  listeners: Set<() => void>;
+  timer: ReturnType<typeof setInterval> | null;
+} = {
+  now: Date.now(),
+  listeners: new Set(),
+  timer: null
+};
 
 function subscribeClock(listener: () => void): () => void {
-  clockListeners.add(listener);
-  if (clockTimer === null) {
-    clockNow = Date.now();
-    clockTimer = setInterval(() => {
-      clockNow = Date.now();
-      for (const notify of clockListeners) notify();
+  clockState.listeners.add(listener);
+  if (clockState.timer === null) {
+    clockState.now = Date.now();
+    clockState.timer = setInterval(() => {
+      clockState.now = Date.now();
+      for (const notify of clockState.listeners) notify();
     }, CLOCK_TICK_MS);
   }
   return () => {
-    clockListeners.delete(listener);
-    if (clockListeners.size > 0 || clockTimer === null) {
+    clockState.listeners.delete(listener);
+    if (clockState.timer === null || clockState.listeners.size > 0) {
       return;
     }
 
-    clearInterval(clockTimer);
-    clockTimer = null;
+    clearInterval(clockState.timer);
+    clockState.timer = null;
   };
 }
 
 function readClock(): number {
-  return clockNow;
+  return clockState.now;
 }
 
 /**
@@ -60,7 +66,7 @@ function readServerClock(): number | null {
 */
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
-export interface InstantDisplayProps {
+export interface InstantDisplayProperties {
   /**
   The instant as the source wrote it (ISO-8601); absent when not observed.
   */
@@ -85,7 +91,7 @@ time computed in the server's zone. A moment the source did not record reads
 export function InstantDisplay({
   value,
   label = "Time"
-}: InstantDisplayProps): React.JSX.Element {
+}: InstantDisplayProperties): React.JSX.Element {
   const now = React.useSyncExternalStore(
     subscribeClock,
     readClock,

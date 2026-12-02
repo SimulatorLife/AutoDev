@@ -19,7 +19,7 @@ import { CHIP_TONE_CLASS, chipList } from "../../components/tables/Chips.ts";
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import {
   MONO_ID_CLASS,

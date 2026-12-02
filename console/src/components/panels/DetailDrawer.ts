@@ -78,7 +78,7 @@ A machine-readable fact about the selected item, such as its scope.
 */
 export const DETAIL_DRAWER_SUBTITLE_CLASS = "text-xs text-fg-muted font-mono";
 
-export interface DetailDrawerProps {
+export interface DetailDrawerProperties {
   /**
   The entity id, rendered as the drawer's title.
   */
@@ -150,7 +150,41 @@ export function DetailDrawer({
   anchorId,
   dataAttributes,
   children
-}: DetailDrawerProps): React.JSX.Element {
+}: DetailDrawerProperties): React.JSX.Element {
+  const titleContent = React.createElement(
+    EntityTitle,
+    { mono: titleMono },
+    title
+  );
+  const titleRow = React.createElement(
+    "div",
+    { className: DETAIL_DRAWER_TITLE_ROW_CLASS },
+    titleContent,
+    badges
+  );
+  const subtitleContent =
+    subtitle === undefined
+      ? null
+      : React.createElement(
+          "span",
+          { className: DETAIL_DRAWER_SUBTITLE_CLASS },
+          subtitle
+        );
+  const headingContent = React.createElement(
+    "div",
+    { className: "flex min-w-0 flex-col gap-1" },
+    titleRow,
+    subtitleContent
+  );
+  const header = React.createElement(
+    "div",
+    { className: DETAIL_DRAWER_HEADER_CLASS },
+    headingContent,
+    React.createElement(ClosePanelLink, {
+      href: closeHref,
+      label: closeLabel
+    })
+  );
   return React.createElement(
     "div",
     {
@@ -158,31 +192,7 @@ export function DetailDrawer({
       ...(anchorId !== undefined && { id: anchorId, tabIndex: -1 }),
       ...dataAttributes
     },
-    React.createElement(
-      "div",
-      { className: DETAIL_DRAWER_HEADER_CLASS },
-      React.createElement(
-        "div",
-        { className: "flex min-w-0 flex-col gap-1" },
-        React.createElement(
-          "div",
-          { className: DETAIL_DRAWER_TITLE_ROW_CLASS },
-          React.createElement(EntityTitle, { mono: titleMono }, title),
-          badges
-        ),
-        subtitle === undefined
-          ? null
-          : React.createElement(
-              "span",
-              { className: DETAIL_DRAWER_SUBTITLE_CLASS },
-              subtitle
-            )
-      ),
-      React.createElement(ClosePanelLink, {
-        href: closeHref,
-        label: closeLabel
-      })
-    ),
+    header,
     children
   );
 }

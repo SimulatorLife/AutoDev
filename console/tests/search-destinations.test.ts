@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  matchesSearchDestination,
+  isSearchDestinationMatch,
   searchDestinations,
   searchFailureMessage} from "../src/components/navigation/search-destinations.ts";
 
@@ -29,10 +29,10 @@ test("search indexes canonical providers, models, roles, and workspace records w
       ["Workspace", "/workspaces/owner/repo"]
     ]
   );
-  assert.equal(matchesSearchDestination(results[1]!, "gpt codex"), true);
-  assert.equal(matchesSearchDestination(results[3]!, "owner repo"), true);
-  assert.equal(matchesSearchDestination(results[0]!, "PROVIDER CODEX"), true);
-  assert.equal(matchesSearchDestination(results[2]!, "absent"), false);
+  assert.equal(isSearchDestinationMatch(results[1]!, "gpt codex"), true);
+  assert.equal(isSearchDestinationMatch(results[3]!, "owner repo"), true);
+  assert.equal(isSearchDestinationMatch(results[0]!, "PROVIDER CODEX"), true);
+  assert.equal(isSearchDestinationMatch(results[2]!, "absent"), false);
 });
 
 test("search failure status distinguishes partial and total record-source failures", () => {

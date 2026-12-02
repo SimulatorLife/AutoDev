@@ -27,7 +27,7 @@ import { type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome } 
 import {
   isWorkspacesReturnPath,
   WORKSPACES_PATH
-} from "../../../../../src/features/workspaces/paths.ts";
+} from "../../../../../src/lib/workspace-paths.ts";
 import { editorBaseRevision } from "../../../../../src/lib/server/canonical-source.ts";
 import {
   patchWorkspace,

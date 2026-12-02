@@ -31,7 +31,7 @@ import {
 } from "../../components/ui/text-classes.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
-import { modelPath, providerPath, PROVIDERS_PATH } from "./paths.ts";
+import { modelPath, providerPath, PROVIDERS_PATH } from "../../lib/provider-paths.ts";
 import {
   providerModelAvailability,
   type ProviderModelDiscoveryState

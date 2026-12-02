@@ -43,6 +43,11 @@ with it.
 
 export type WholePageNavigationMode = "push" | "replace";
 
+export interface WholePageNavigationOptions {
+  readonly mode?: WholePageNavigationMode | undefined;
+  readonly scroll?: boolean | undefined;
+}
+
 export interface WholePageRouter {
   /**
   Ask for the destination's page.
@@ -120,23 +125,17 @@ const MAX_ATTEMPTS = 3;
 /**
 The navigation the owner is on; a newer one replaces it.
 */
-let pendingNavigation = 0;
-
-/**
-The waiter of the navigation the owner is on, and its destination.
-*/
-let activeWaiter: { readonly key: string; readonly run: () => void } | null =
-  null;
-
-/**
-The destination the owner is navigating to, while it is navigating.
-*/
-let activeDestination: string | null = null;
-
-/**
-The observer that reports the requests that carry the answers.
-*/
-let answerObserver: PerformanceObserver | null = null;
+const navigationState: {
+  pendingNavigation: number;
+  activeWaiter: { readonly key: string; readonly run: () => void } | null;
+  activeDestination: string | null;
+  answerObserver: PerformanceObserver | null;
+} = {
+  pendingNavigation: 0,
+  activeWaiter: null,
+  activeDestination: null,
+  answerObserver: null
+};
 
 /**
 Watch the requests that carry the answers.
@@ -147,15 +146,15 @@ nothing -- the browser is keeping that record either way -- and it is an
 event rather than a question, so it does not need a clock to ask it with.
 */
 function installAnswerObserver(): void {
-  if ((answerObserver !== null) || (typeof PerformanceObserver === "undefined")) return;
-  answerObserver = new PerformanceObserver((list) => {
+  if ((typeof PerformanceObserver === "undefined") || (navigationState.answerObserver !== null)) return;
+  navigationState.answerObserver = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       const key = destinationKeyOf(entry.name);
-      if ((key === null) || (activeWaiter === null) || (activeWaiter.key !== key)) continue;
-      activeWaiter.run();
+      if ((key === null) || (navigationState.activeWaiter === null) || (navigationState.activeWaiter.key !== key)) continue;
+      navigationState.activeWaiter.run();
     }
   });
-  answerObserver.observe({ type: "resource", buffered: true });
+  navigationState.answerObserver.observe({ type: "resource", buffered: true });
 }
 
 /**
@@ -197,11 +196,11 @@ destination produces, so a destination the router had to fetch commits too.
 export function navigateToWholePage(
   router: WholePageRouter,
   href: string,
-  mode: WholePageNavigationMode = "push",
-  options: { readonly scroll?: boolean } = {}
+  options: WholePageNavigationOptions = {}
 ): void {
   if (!router || !isLocalWholePageDestination(href)) return;
-  const token = ++pendingNavigation;
+  const mode = options.mode ?? "push";
+  const token = ++navigationState.pendingNavigation;
   const key = destinationKey(href);
   let attempts = 0;
 
@@ -218,21 +217,21 @@ export function navigateToWholePage(
   itself, and the router does not always commit it. Leaving again, with the
   page in the router's cache by then, is what commits it.
   */
-  const leave = (first: boolean): void => {
-    if ((pendingNavigation !== token) || (attempts >= MAX_ATTEMPTS)) return;
-    if (!first && isAtDestination(href)) return;
+  const leave = (isFirst: boolean): void => {
+    if ((navigationState.pendingNavigation !== token) || (attempts >= MAX_ATTEMPTS)) return;
+    if (!isFirst && isAtDestination(href)) return;
     attempts += 1;
-    dispatch(router, href, mode, options);
+    dispatch(router, href, mode, { scroll: options.scroll });
   };
 
-  activeDestination = href;
+  navigationState.activeDestination = href;
   leave(true);
 
   // A newer navigation replaces the one that was waiting.
-  activeWaiter = {
+  navigationState.activeWaiter = {
     key,
     run: (): void => {
-      if (pendingNavigation !== token) return;
+      if (navigationState.pendingNavigation !== token) return;
       leave(false);
     }
   };
@@ -264,17 +263,17 @@ a committed navigation shows itself, and it is the one thing the owner can
 read without a clock.
 */
 export function isWholePageNavigationPending(): boolean {
-  if (activeDestination === null) return false;
-  return !isAtDestination(activeDestination);
+  if (navigationState.activeDestination === null) return false;
+  return !isAtDestination(navigationState.activeDestination);
 }
 
 /**
 Forget the navigation the owner was on; the tests need a clean slate.
 */
 export function clearWholePageNavigationForTests(): void {
-  activeWaiter = null;
-  activeDestination = null;
-  pendingNavigation = 0;
-  answerObserver?.disconnect();
-  answerObserver = null;
+  navigationState.activeWaiter = null;
+  navigationState.activeDestination = null;
+  navigationState.pendingNavigation = 0;
+  navigationState.answerObserver?.disconnect();
+  navigationState.answerObserver = null;
 }

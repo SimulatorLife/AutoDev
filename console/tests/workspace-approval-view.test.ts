@@ -17,7 +17,7 @@ import {
   isWorkspaceId,
   isWorkspacesReturnPath,
   workspacePath
-} from "../src/features/workspaces/paths.ts";
+} from "../src/lib/workspace-paths.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";

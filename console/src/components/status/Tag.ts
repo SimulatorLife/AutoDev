@@ -70,7 +70,7 @@ documented behaviour for a token too wide for its cell.
 const TAG_WRAP_SHAPE =
   "block max-w-full whitespace-normal break-words rounded border px-2 py-0.5 text-xs";
 
-export interface TagProps {
+export interface TagProperties {
   /**
   The identifier or category. Also becomes the title.
   */
@@ -104,7 +104,7 @@ export function Tag({
   wrap = false,
   title,
   dataAttributes
-}: TagProps): React.JSX.Element {
+}: TagProperties): React.JSX.Element {
   return React.createElement(
     "span",
     {

@@ -34,14 +34,6 @@ type NavigationLinkProperties = React.ComponentProps<typeof NavigationLink> & {
   readonly "data-nav-item"?: string;
 };
 
-type GroupSectionProperties = React.HTMLAttributes<HTMLElement> & {
-  readonly "data-nav-group"?: CanonicalNavGroupId;
-  /**
-  The first group has no separator above it, in either state.
-  */
-  readonly "data-nav-group-first"?: string;
-};
-
 /**
 URL-addressable navigation grouped by Configure / Observe / Operate. Each
 item remains a real anchor while Next.js handles in-place route transitions.
@@ -261,6 +253,13 @@ function renderGroup(
       ? "mt-1 border-t border-border pt-3"
       : "mt-1";
   }
+  type GroupSectionProperties = React.HTMLAttributes<HTMLElement> & {
+    readonly "data-nav-group"?: CanonicalNavGroupId;
+    /**
+    The first group has no separator above it, in either state.
+    */
+    readonly "data-nav-group-first"?: string;
+  };
   const groupSectionProperties: GroupSectionProperties = {
     // The separators distinguish groups when their headings are hidden.
     className: "flex flex-col gap-1 " + groupSpacingClass,

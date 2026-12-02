@@ -21,7 +21,7 @@ import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import {
   DataTable,
   type DataTableFeatures,
-  type DataTableProps as DataTableProperties
+  type DataTableProperties
 } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
@@ -39,7 +39,7 @@ import {
   workspaceConfigurationSaveNotice as workspaceConfigSaveNotice,
   type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome
 } from "./configuration.ts";
-import { workspacePath, WORKSPACES_PATH } from "./paths.ts";
+import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceAvailabilityBadgeLabel,
   workspaceAvailabilityBadgeVariant
