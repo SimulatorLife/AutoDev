@@ -209,7 +209,7 @@ function classifyCheckpointRecovery(
   readonly blockingScopes: readonly XacpxBlockingScope[];
   readonly recommendedAction: string;
 } {
-  if (!snapshot.mayHaveExecuted && terminal) {
+  if (terminal && !snapshot.mayHaveExecuted) {
     return {
       recoveryState: "none",
       blockingScopes: [],

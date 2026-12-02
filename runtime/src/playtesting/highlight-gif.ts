@@ -125,15 +125,15 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
   }
 
   if (
-    width <= 0 ||
-    height <= 0 ||
-    width > 4096 ||
-    height > 4096 ||
     bitDepth !== 8 ||
     compression !== 0 ||
     filterMethod !== 0 ||
     interlace !== 0 ||
-    idatChunks.length === 0
+    idatChunks.length === 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    width > 4096 ||
+    height > 4096
   ) {
     return null;
   }

@@ -84,9 +84,9 @@ export function PlaytestComparisonDecisionForm({
       };
       const updated = payload.data?.comparison;
       if (
+        !updated ||
         !response.ok ||
         payload.kind !== "ok" ||
-        !updated ||
         updated.comparisonId !== current.comparisonId ||
         updated.version !== current.version + 1 ||
         updated.ownerDisposition !== disposition

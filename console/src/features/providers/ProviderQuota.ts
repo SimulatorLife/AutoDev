@@ -92,7 +92,7 @@ function shortQuotaWindowLabel(window: QuotaAxiWindow): string {
   if (kind === "weekly") return "7d";
   if (
     kind === "monthly" &&
-    (lowerLabel.length === 0 || lowerLabel === "monthly")
+    (lowerLabel === "monthly" || lowerLabel.length === 0)
   ) {
     return "Monthly";
   }
@@ -404,7 +404,7 @@ export function ProviderQuotaCell({
   readonly windows: readonly ProviderQuotaWindowBar[];
   readonly readState?: ProviderQuotaReadState | undefined;
 }): React.JSX.Element | null {
-  if (windows.length === 0 && readState === undefined) return null;
+  if (readState === undefined && windows.length === 0) return null;
   return React.createElement(
     "div",
     {

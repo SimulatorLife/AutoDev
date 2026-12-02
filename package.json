@@ -6,7 +6,7 @@
     "node": ">=26.13.1 <27"
   },
   "scripts": {
-    "dev": "node runtime/src/cli/dev.ts",
+    "dev": "node runtime/src/cli/development.ts",
     "clean": "rm -rf console/.next console/.next-dev console/.next-staging-* console/next-env.d.ts console/test-results playwright-report && find . -name .git -prune -o -name .cocoindex_code -prune -o -type d \\( -name tmp -o -name .tmp -o -name node_modules -o -name .venv -o -name .probe -o -name .playwright-mcp \\) -prune -exec node --input-type=module -e 'import { rmSync } from \"node:fs\"; for (const target of process.argv.slice(1)) rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });' '{}' + && find . -name .git -prune -o -name .cocoindex_code -prune -o -type f \\( -name '*.tsbuildinfo' -o -name .eslintcache \\) -exec rm -f '{}' + && pnpm store prune",
     "build": "pnpm --filter @simulatorlife/autodev-console run build",
     "test:root": "node --import ./runtime/tests/support/isolate-autodev-state.ts --test tests/*.test.ts tests/**/*.test.ts",

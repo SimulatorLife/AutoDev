@@ -52,7 +52,7 @@ function canonicalNavSurface(document: string): {
         continue;
       }
       const m = treeEntryRegex.exec(line);
-      if (!m || !m[1] || !currentGroup) {
+      if (!currentGroup || !m || !m[1]) {
         continue;
       }
 

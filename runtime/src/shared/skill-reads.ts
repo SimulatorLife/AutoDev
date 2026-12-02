@@ -136,7 +136,7 @@ function matchExecReadPaths(raw: unknown): string[] {
   for (let index = 0; index < tokens.length; index++) {
     const word = tokens[index] ?? "";
     const isSedPrint = word === "sed" && tokens[index + 1] === "-n";
-    if (!SKILL_READ_COMMANDS.has(word) && !isSedPrint) continue;
+    if (!isSedPrint && !SKILL_READ_COMMANDS.has(word)) continue;
     candidates.push(...pathArguments(tokens, index + (isSedPrint ? 2 : 1)));
   }
   return candidates;

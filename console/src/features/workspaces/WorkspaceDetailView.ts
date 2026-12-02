@@ -317,7 +317,7 @@ function approvalMutationResult(
     value.currentApproval === undefined
       ? null
       : approvalStateFromResponse(value.currentApproval, workspaceId);
-  if (value.currentApproval !== undefined && state === null) return null;
+  if (state === null && value.currentApproval !== undefined) return null;
   const refusal = isControlRefusalReason(value.refusal)
     ? value.refusal
     : undefined;

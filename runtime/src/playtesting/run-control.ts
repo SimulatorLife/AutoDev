@@ -3070,7 +3070,7 @@ function selectionForBatch(input: {
   let unreviewable = 0;
   for (const outcome of outcomes) {
     const episode = context.observedEpisodes.get(outcome.assignmentId);
-    if (outcome.episodeId === null || episode === undefined) {
+    if (episode === undefined || outcome.episodeId === null) {
       unreviewable += 1;
       continue;
     }
@@ -3700,7 +3700,7 @@ async function executeApprovedBatch(input: ExecuteBatchInput) {
             assignment,
             sandbox
           );
-          if (result.capabilities && capabilities === null) {
+          if (capabilities === null && result.capabilities) {
             capabilities = result.capabilities;
           }
           const outcome = await persistAssignmentResult({
@@ -5800,7 +5800,7 @@ function collectRunnableAssignments(input: {
   readonly assignments: readonly PlaytestRunnableAssignment[];
 } {
   const { approval, workspaceId, workspaceEnabled, prepared } = input;
-  if (!approval || approval.revokedAt !== null || !workspaceEnabled) {
+  if (!workspaceEnabled || !approval || approval.revokedAt !== null) {
     return {
       configurationStatus: "not-checked",
       maxBatchAssignments: 0,
@@ -7614,6 +7614,7 @@ export async function readPreparedReviewPacket(input: {
   const traceReference =
     episode.trace === null ? null : artifacts.referenceForId(episode.trace.id);
   if (
+    !traceReference ||
     !assignment ||
     typed.packetId !== receipt.packetId ||
     typed.workspaceId !== workspaceId ||
@@ -7630,7 +7631,6 @@ export async function readPreparedReviewPacket(input: {
     typed.cohort !== assignment.cohort ||
     typed.rubricHash !== batch.rubricHash ||
     typed.coverageManifestHash !== batch.coverageManifest.contentHash ||
-    !traceReference ||
     typed.suppliedArtifacts.every(
       (artifact) =>
         artifact.kind !== "trace" ||

@@ -2159,8 +2159,8 @@ function aiGameplayCriticScorecard(
   scope: PlaytestingScope
 ): React.JSX.Element | null {
   if (
-    episode.executionProvenance.mode === "autonomous-visual" &&
-    review === null
+    review === null &&
+    episode.executionProvenance.mode === "autonomous-visual"
   ) {
     return null;
   }
@@ -2803,7 +2803,7 @@ export function PlaytestingSessionView({
   const episode = detail.record;
   const defaultStep = defaultEpisodeInspectionStep(episode);
   const traceScope =
-    scope.step === null && defaultStep !== null
+    defaultStep !== null && scope.step === null
       ? { ...scope, step: defaultStep }
       : scope;
   return React.createElement(

@@ -92,7 +92,7 @@ export function assertPlaytestStdioSessionBinding(
   }
   const isPrivilegedControlRole = PRIVILEGED_CONTROL_ROLES.has(config.role);
   if (
-    (!configuredRoles.has(config.role) && !isPrivilegedControlRole) ||
+    (!isPrivilegedControlRole && !configuredRoles.has(config.role)) ||
     (!isPrivilegedControlRole &&
       workspace.agentRoles !== null &&
       !workspace.agentRoles.includes(config.role))

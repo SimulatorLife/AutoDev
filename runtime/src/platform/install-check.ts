@@ -527,8 +527,8 @@ function projectedCommandFiles(
       .sort(compareStrings);
   } catch (error) {
     if (
-      (error as NodeJS.ErrnoException).code === "ENOENT" &&
-      allowEmptyCatalog
+      allowEmptyCatalog &&
+      (error as NodeJS.ErrnoException).code === "ENOENT"
     ) {
       return [];
     }

@@ -980,7 +980,7 @@ export class ProviderModelDiscoveryService {
   private scheduleRetry(unconfirmed: number): void {
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    if (this.stopped || unconfirmed === 0) {
+    if (unconfirmed === 0 || this.stopped) {
       this.retryAttempt = 0;
       return;
     }
@@ -1059,7 +1059,7 @@ export class ProviderModelDiscoveryService {
             (previous.status === "observed" || previous.status === "stale")
               ? previous.models
               : [];
-          if (models.length === 0 && previousModels.length > 0 && previous) {
+          if (previous && models.length === 0 && previousModels.length > 0) {
             unconfirmed += 1;
             this.states.set(provider, {
               status: "stale",

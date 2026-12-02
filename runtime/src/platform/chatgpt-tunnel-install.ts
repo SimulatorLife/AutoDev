@@ -138,9 +138,9 @@ function tunnelStateFile(codexHome: string): string {
 
 export function validateRuntimeKey(key: string, administrator?: string): void {
   if (
+    key === administrator ||
     !key ||
     /[\s\u{0}-\u{1F}\u{7F}]/u.test(key) ||
-    key === administrator ||
     key.startsWith("sk-admin")
   )
     throw new Error(
@@ -761,8 +761,8 @@ async function reconcile(
   assertTunnelScope(observation.metadata, id, org, workspaceId);
 
   if (
-    state?.enabled &&
     prior &&
+    state?.enabled &&
     prior.port === port &&
     prior.tunnelId === id &&
     prior.organizationId === org &&

@@ -316,7 +316,7 @@ export async function githubWorkflowsView(
     new GithubActionsAdapter();
 
   const isTestOverride = Boolean(
-    options.actionsAdapter || githubActionsAdapterOverride
+    githubActionsAdapterOverride || options.actionsAdapter
   );
   const cacheKey = `${binding.owner}/${binding.repo}:${binding.token ? "auth" : "anon"}`;
   const now = Date.now();

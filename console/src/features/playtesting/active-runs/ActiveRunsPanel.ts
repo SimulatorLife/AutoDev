@@ -361,7 +361,7 @@ export function PlaytestingActiveRunsPanel({
           { className: MUTED_BODY_CLASS },
           "Choose a workspace to watch its running batches."
         )
-      : runs.length === 0 && freshness !== "unavailable"
+      : freshness !== "unavailable" && runs.length === 0
         ? React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
@@ -384,7 +384,11 @@ export function PlaytestingActiveRunsPanel({
               )
             )
           );
-  if (runs.length === 0 && freshness !== "unavailable" && !showEmptyState) {
+  if (
+    freshness !== "unavailable" &&
+    !showEmptyState &&
+    runs.length === 0
+  ) {
     return React.createElement(React.Fragment, null);
   }
   return React.createElement(

@@ -295,7 +295,7 @@ async function executePreparedCommand(
     // The exit listener, not promise settlement, proves root exit.
     await terminate();
     clearTimeout(settlementTimer);
-    if (child.pid !== undefined && !isRootExited) isCleanupFailed = true;
+    if (!isRootExited && child.pid !== undefined) isCleanupFailed = true;
     if (isCleanupFailed) onCleanupUncertain?.();
   }
   if (!result) {
@@ -449,7 +449,7 @@ function supervise(): void {
         // Never open a path or unlink a guard from the supervisor. The parent
         // still owns normal admission and final release; after a crash the
         // next generation may reclaim only with both PIDs gone and this proof.
-        if (message.recovery && isCleanupVerified) {
+        if (isCleanupVerified && message.recovery) {
           try {
             recordLeaseTransition(4, `${SUPERVISED_SETTLED_KEY}=1\n`);
           } catch {

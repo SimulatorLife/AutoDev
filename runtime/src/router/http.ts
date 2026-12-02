@@ -1730,8 +1730,8 @@ function applySharedStateSnapshot(
   if (options.isInitial) {
     for (const [section, value] of Object.entries(snapshot.persistedSections)) {
       if (
-        ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section) ||
-        section === "quotaPoll"
+        section === "quotaPoll" ||
+        ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section)
       )
         continue;
       if (Object.hasOwn(PERSISTED_SECTION_RESTORERS, section)) {

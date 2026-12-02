@@ -714,8 +714,8 @@ function populateUsageSnapshot(
 ): void {
   for (const [key, bucket] of Object.entries(collection ?? {})) {
     if (
-      (dimension === "provider" || dimension === "model") &&
-      key === UNATTRIBUTED_DIMENSION
+      key === UNATTRIBUTED_DIMENSION &&
+      (dimension === "provider" || dimension === "model")
     )
       continue;
     const active = projection.allLiveAgents.filter((agent) =>
@@ -957,9 +957,9 @@ export class UsageTracker {
 
   registerWorkspaceId(workspaceId: unknown, workspaceKey: unknown): boolean {
     if (
+      typeof workspaceKey !== "string" ||
       typeof workspaceId !== "string" ||
       !workspaceId.trim() ||
-      typeof workspaceKey !== "string" ||
       !workspaceKey.trim()
     ) {
       return false;
@@ -1196,7 +1196,7 @@ export class UsageTracker {
         bySkill: new Map()
       };
       snapshot.byWorkspace[key] = workspaceAccumulator;
-    } else if (!workspaceAccumulator.cwd && cwd) {
+    } else if (cwd && !workspaceAccumulator.cwd) {
       workspaceAccumulator.cwd = cwd;
     }
     return workspaceAccumulator;
@@ -1213,9 +1213,9 @@ export class UsageTracker {
   ): void {
     if (
       typeof subject !== "string" ||
-      !subject.trim() ||
-      subject === UNATTRIBUTED_DIMENSION ||
       typeof skill !== "string" ||
+      subject === UNATTRIBUTED_DIMENSION ||
+      !subject.trim() ||
       !skill.trim() ||
       !Number.isFinite(count) ||
       count <= 0
@@ -1230,9 +1230,9 @@ export class UsageTracker {
       (snapshot.bySkill.get(skillName) ?? 0) + count
     );
     if (
+      workspace === UNATTRIBUTED_DIMENSION ||
       typeof workspace !== "string" ||
-      !workspace.trim() ||
-      workspace === UNATTRIBUTED_DIMENSION
+      !workspace.trim()
     ) {
       return;
     }

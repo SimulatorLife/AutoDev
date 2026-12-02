@@ -636,7 +636,7 @@ export function isApprovedHeaderTemplates(
   if (!headers || typeof headers !== "object" || Array.isArray(headers))
     return false;
   return Object.entries(headers).every(([key, value]) => {
-    if (!key.trim() || typeof value !== "string" || !value.trim()) return false;
+    if (typeof value !== "string" || !key.trim() || !value.trim()) return false;
     // Headers must reference runtime-resolved env placeholders rather than
     // embedding literal credentials in generated Supergateway configs.
     return /^\$\{[A-Z0-9_]+\}$/u.test(value);
@@ -693,9 +693,9 @@ export function parseRulesyncExternalMcpPermissions(
 
   for (const [key, rule] of Object.entries(permission)) {
     if (
-      !key.startsWith("mcp__") ||
       !rule ||
       typeof rule !== "object" ||
+      !key.startsWith("mcp__") ||
       Array.isArray(rule)
     )
       continue;

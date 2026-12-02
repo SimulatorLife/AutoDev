@@ -153,7 +153,7 @@ export function configureExternalMcpTelemetry(
   endpoint: string,
   headers: Record<string, string>
 ): void {
-  if (state.initialized || commandExecutionContext) {
+  if (commandExecutionContext || state.initialized) {
     throw new Error("MCP telemetry already initialized or configured");
   }
   externalTelemetry = { server, endpoint, headers };
@@ -171,7 +171,7 @@ export function configureCommandExecutionTelemetry(
   role: string,
   workspace: string | null
 ): void {
-  if (state.initialized || externalTelemetry || commandExecutionContext) {
+  if (commandExecutionContext || externalTelemetry || state.initialized) {
     throw new Error("MCP telemetry already configured");
   }
   commandExecutionContext = { role, workspace };

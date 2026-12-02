@@ -410,9 +410,9 @@ export function createPlaytestControlApiRunClient(
         "scripted-regression"
       ] as const;
       if (
+        !modes ||
         typeof response.capabilityRevision !== "string" ||
         !CAPABILITY_REVISION_PATTERN.test(response.capabilityRevision) ||
-        !modes ||
         requiredModes.some((mode) => {
           const readiness = record(modes[mode]);
           return (
@@ -708,10 +708,10 @@ export function playtestControlApiRunClientFromEnvironment(
     "";
   const actor = environment.AUTODEV_PLAYTEST_CONTROL_API_ACTOR?.trim() ?? "";
   if (
+    configuredMcpRole !== sessionRole ||
     !serviceToken ||
     !actor ||
-    !PLAYTEST_CONTROL_ROLES.has(sessionRole) ||
-    configuredMcpRole !== sessionRole
+    !PLAYTEST_CONTROL_ROLES.has(sessionRole)
   ) {
     throw new PlaytestMcpUnavailableError(
       "Configure the trusted Playtesting Control API credentials and actor."

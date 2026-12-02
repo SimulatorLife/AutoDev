@@ -576,7 +576,7 @@ export class CommandScheduler {
                   ? observed
                   : null;
               const inputFreshness =
-                execution.revision === null || after === null
+                after === null || execution.revision === null
                   ? "unverified"
                   : execution.revision === after
                     ? "unchanged"

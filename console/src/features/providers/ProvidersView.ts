@@ -256,7 +256,7 @@ function ProvidersTab({
       React.createElement(StatCard, {
         title: "Cooling down",
         value:
-          records.length > 0 && healthObserved
+          healthObserved && records.length > 0
             ? records.filter((p) => p.health?.cooldown).length
             : NOT_OBSERVED_LABEL,
         subtitle: healthObserved ? "Live router evidence" : "No router evidence"

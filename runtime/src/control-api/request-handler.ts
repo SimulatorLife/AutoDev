@@ -3745,10 +3745,10 @@ function promptReconciliationView(arguments_: {
   const isProjectionPresent =
     observePromptProjection(arguments_.name, arguments_.codexHome) !== null;
   const observedGeneration =
+    isProjectionPresent &&
     latest !== null &&
     latest.observedGeneration !== null &&
-    latest.observedGeneration === desiredGeneration &&
-    isProjectionPresent
+    latest.observedGeneration === desiredGeneration
       ? latest.observedGeneration
       : null;
   const evidence: ReconciliationEvidence = {
@@ -4398,13 +4398,13 @@ async function patchProviderRole(
         supportedReasoningLevels.includes(reasoningEffort)));
 
   if (
+    !isPriorityIsValid ||
+    !isModelTypeIsValid ||
+    !reasoningEffortIsValid ||
     Object.keys(body).some(
       (key) =>
         !["priority", "model", "reasoningEffort"].includes(key)
-    ) ||
-    !isPriorityIsValid ||
-    !isModelTypeIsValid ||
-    !reasoningEffortIsValid
+    )
   ) {
     audit("error", null, "invalid_body");
     sendControlError(
@@ -6682,8 +6682,8 @@ function authorizePlaytestingRunService(
     readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN") ||
     "";
   if (
-    !["playtester", "validator", "root", "operator"].includes(configuredRole) ||
     !configuredToken ||
+    !["playtester", "validator", "root", "operator"].includes(configuredRole) ||
     !secretMatches(authorization, "Bearer " + configuredToken)
   ) {
     return PLAYTEST_SERVICE_NOT_MATCHED;

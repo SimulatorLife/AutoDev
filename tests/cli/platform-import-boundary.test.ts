@@ -67,7 +67,7 @@ test("the CLI and the Control API reach the platform through its entry", () => {
   // subagent-start); the CLI named platform internals relatively, and the
   // Control API named the materializer that way too.
   for (const file of [
-    "runtime/src/cli/dev.ts",
+    "runtime/src/cli/development.ts",
     "runtime/src/cli/install.ts",
     "runtime/src/control-api/request-handler.ts"
   ]) {
@@ -98,7 +98,7 @@ test("Console Control API preflight stays decoupled from dev CLI and the platfor
   // `dev.ts` or the platform barrel into that preflight couples Console
   // availability to every unrelated MCP, telemetry, and installer module.
   const preflightEntry = source("runtime/src/cli/verify-control-api.ts");
-  assert.doesNotMatch(preflightEntry, /from\s+["']\.\/dev\.ts["']/u);
+  assert.doesNotMatch(preflightEntry, /from\s+["']\.\/development\.ts["']/u);
   assert.doesNotMatch(preflightEntry, platformEntry);
   assert.doesNotMatch(preflightEntry, deepPlatformImport);
 });

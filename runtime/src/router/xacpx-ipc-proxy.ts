@@ -270,8 +270,8 @@ export class XacpxOrchestrationSocketRouter {
         return;
       }
       if (
-        (isCloseMethod && coordinatorSession) ||
-        isPeerAffinityResponseMethod
+        isPeerAffinityResponseMethod ||
+        (isCloseMethod && coordinatorSession)
       ) {
         let reply: {
           id?: unknown;

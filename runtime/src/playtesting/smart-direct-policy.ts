@@ -352,7 +352,7 @@ function replaceControlCharacters(value: string): string {
   let output = "";
   for (const character of value) {
     const point = character.codePointAt(0) ?? 0;
-    output += point < 32 || point === 127 ? " " : character;
+    output += point === 127 || point < 32 ? " " : character;
   }
   return output;
 }

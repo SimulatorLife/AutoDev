@@ -11,7 +11,7 @@
     "./agents/read-only-policy": "./src/agents/read-only-policy.ts",
     "./cli": "./src/cli/index.ts",
     "./cli/autodev": "./src/cli/autodev.ts",
-    "./cli/dev": "./src/cli/dev.ts",
+    "./cli/development": "./src/cli/development.ts",
     "./cli/diagnostics": "./src/cli/diagnostics.ts",
     "./cli/opencli-version": "./src/cli/opencli-version.ts",
     "./cli/provider-agent": "./src/cli/provider-agent.ts",

@@ -278,10 +278,10 @@ export class RuntimePlaytestStatAnalysis {
     const method = object.method;
     const libraryVersion = object.libraryVersion;
     if (
-      !Array.isArray(rejected) ||
-      !Array.isArray(pAdjusted) ||
       typeof method !== "string" ||
-      typeof libraryVersion !== "string"
+      typeof libraryVersion !== "string" ||
+      !Array.isArray(rejected) ||
+      !Array.isArray(pAdjusted)
     ) {
       throw new PlaytestStatisticTransportError(
         "envelope",

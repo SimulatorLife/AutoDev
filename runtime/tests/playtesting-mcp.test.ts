@@ -596,7 +596,7 @@ function fixtureSandbox(runId: string) {
 
 async function waitForActiveRun(server: any): Promise<{ batchId: string }> {
   let active: { batchId: string } | undefined;
-  for (let attempt = 0; attempt < 100 && active === undefined; attempt += 1) {
+  for (let attempt = 0; active === undefined && attempt < 100; attempt += 1) {
     const result = await server._registeredTools["playtest.activeRuns"].handler(
       {}
     );

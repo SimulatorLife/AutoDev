@@ -663,7 +663,7 @@ export function validateDelegatedRole(role: string): string {
     throw new Error(`Unknown delegated agent role '${role}'.`);
   }
   const contract = roleContract(normalized);
-  if (contract.kind === "orchestrator" || normalized === "orchestrator") {
+  if (normalized === "orchestrator" || contract.kind === "orchestrator") {
     throw new Error(
       `Role escalation denied: delegated child agents cannot run as '${normalized}'.`
     );
@@ -752,7 +752,7 @@ export function resolveAcpPermissionResponse(
   }
   const mcpTool = parseQualifiedMcpTool(toolName);
   let policyToolName = toolName;
-  if (toolName.trimStart().startsWith("mcp__") && !mcpTool) {
+  if (!mcpTool && toolName.trimStart().startsWith("mcp__")) {
     return rejectPermissionResponse(request);
   }
   if (mcpTool) {
@@ -2222,7 +2222,7 @@ export class XacpxSessionManager {
     }
     try {
       signal?.throwIfAborted();
-      if (plan.kind === "opencli" && opencli) {
+      if (opencli && plan.kind === "opencli") {
         const controller = new AbortController();
         const { promise: settled, resolve: settle } =
           Promise.withResolvers<void>();
@@ -2681,7 +2681,7 @@ export class XacpxSessionManager {
         opencli.active.controller.abort();
         await opencli.active.settled;
       }
-      if (opencli?.cleanupUncertain && parent) {
+      if (parent && opencli?.cleanupUncertain) {
         this.uncertainWorkerCleanup.set(sessionId, parent);
         this.uncertainCoordinatorCleanup.add(parent);
       }

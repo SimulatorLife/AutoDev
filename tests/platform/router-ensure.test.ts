@@ -250,7 +250,7 @@ function makeDependencies(
         const base = current && current.kind === "file" ? current.data : "";
         const next =
           base +
-          (base.endsWith("\n") || base === "" ? "" : "\n") +
+          (base === "" || base.endsWith("\n") ? "" : "\n") +
           options.launcherAppends.join("\n") +
           "\n";
         options.fs.files.set(logPath, { kind: "file", data: next });

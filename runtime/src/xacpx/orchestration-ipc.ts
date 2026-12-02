@@ -330,7 +330,7 @@ export async function startXacpxOrchestrationIpcServer(
       const isWorkerBusy = meta
         ? workerOperations.has(meta.workerSession)
         : false;
-      if (receipt.state === "settled" && !isWorkerBusy) {
+      if (!isWorkerBusy && receipt.state === "settled") {
         settledIds.push(receipt.ticketId);
       } else {
         remaining.push(receipt.ticketId);
@@ -443,7 +443,7 @@ export async function startXacpxOrchestrationIpcServer(
     const journal = journals.get(session);
     const tickets = recoveryTickets.get(session);
     const receipts = journal && tickets ? journal.inspectTickets(tickets) : null;
-    if (!journal || !tickets || tickets.length === 0 || !receipts) {
+    if (!receipts || !journal || !tickets || tickets.length === 0) {
       throw deny(
         "missing_evidence",
         "XACPX coordinator has unresolved prior execution without verifiable ticket evidence. New work is blocked until reconciliation."
@@ -654,9 +654,9 @@ export async function startXacpxOrchestrationIpcServer(
     // An empty set is not proof of a current-generation uncertain launch.
     // Never replace lost or malformed machine evidence with terminal tasks.
     if (
+      !tickets ||
       !journal ||
       !mayHaveExecuted.has(session) ||
-      !tickets ||
       (lateSettlement && tickets.length === 0)
     )
       return;
@@ -1096,9 +1096,9 @@ export async function startXacpxOrchestrationIpcServer(
     }
     if (PEER_RPC_METHODS.has(method)) {
       if (
+        method !== "peer.cancel" &&
         coordinatorSession &&
-        !isReadOnlyXacpxRpc(method) &&
-        method !== "peer.cancel"
+        !isReadOnlyXacpxRpc(method)
       ) {
         const peerWorker =
           nonEmptyString(parameters.fromSession) ??

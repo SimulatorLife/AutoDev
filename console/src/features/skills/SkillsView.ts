@@ -538,33 +538,33 @@ export function SkillsView({
       React.createElement(StatCard, {
         title: "Observed Exposure",
         value:
-          telemetry.observed && observedExposureTotal !== null
+          observedExposureTotal !== null && telemetry.observed
             ? observedExposureTotal
             : NOT_OBSERVED_LABEL,
         subtitle:
-          telemetry.observed && observedExposureTotal !== null
+          observedExposureTotal !== null && telemetry.observed
             ? "times a skill was exposed to an agent"
             : "Awaiting OTel evidence"
       }),
       React.createElement(StatCard, {
         title: "Usage Evidence",
         value:
-          telemetry.observed && observedUseTotal !== null
+          observedUseTotal !== null && telemetry.observed
             ? observedUseTotal
             : NOT_OBSERVED_LABEL,
         subtitle:
-          telemetry.observed && observedUseTotal !== null
+          observedUseTotal !== null && telemetry.observed
             ? "times a skill was used"
             : "Awaiting OTel evidence"
       }),
       React.createElement(StatCard, {
         title: "Observed Failures",
         value:
-          telemetry.observed && observedErrorTotal !== null
+          observedErrorTotal !== null && telemetry.observed
             ? observedErrorTotal
             : NOT_OBSERVED_LABEL,
         subtitle:
-          telemetry.observed && observedErrorTotal !== null
+          observedErrorTotal !== null && telemetry.observed
             ? "times a skill operation failed"
             : "Awaiting OTel evidence"
       })

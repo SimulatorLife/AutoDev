@@ -24,16 +24,16 @@ import {
   verifyControlApiCompatibility
 } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import {
-  type DevBackendDependencies,
-  type DevCommandOptions,
-  type DevCommandResult,
+  type DevelopmentBackendDependencies as DevBackendDependencies,
+  type DevelopmentCommandOptions as DevCommandOptions,
+  type DevelopmentCommandResult as DevCommandResult,
   ensureBackends,
   ensureConsolePortAvailable,
   ensureConsoleSecrets,
   ensureModelRouter,
-  readDevOpenLITUsageConfig,
-  repoRoot
-} from "@simulatorlife/autodev-runtime/cli/dev";
+  readDevelopmentOpenLITUsageConfig as readDevOpenLITUsageConfig,
+  repositoryRoot as repoRoot
+} from "@simulatorlife/autodev-runtime/cli/development";
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
 
 interface RecordedCommand {
@@ -123,7 +123,7 @@ test("Console development uses only the backend-validated root entrypoint", () =
   const consolePackage = JSON.parse(
     readFileSync(join(repoRoot, "console/package.json"), "utf8")
   );
-  assert.equal(rootPackage.scripts.dev, "node runtime/src/cli/dev.ts");
+  assert.equal(rootPackage.scripts.dev, "node runtime/src/cli/development.ts");
   assert.equal(rootPackage.scripts["dev:console"], undefined);
   assert.equal(consolePackage.scripts.dev, undefined);
   assert.equal(

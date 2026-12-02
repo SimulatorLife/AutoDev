@@ -138,7 +138,7 @@ test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr
         args: [...arguments_],
         ...(input !== undefined && { input })
       });
-      if (arguments_[0] === "-i" && input) {
+      if (input && arguments_[0] === "-i") {
         const match =
           /-s "([^"]+)" -T "\/usr\/bin\/security" -w "((?:[^"\\]|\\.)*)"/u.exec(
             input

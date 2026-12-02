@@ -6,7 +6,7 @@ function consumeEscapedTokenChar(
   index: number,
   quote: '"' | "'" | null
 ): { char: string; nextIndex: number } | null {
-  if (segment[index] !== "\\" || index + 1 >= segment.length || quote === "'") {
+  if (quote === "'" || segment[index] !== "\\" || index + 1 >= segment.length) {
     return null;
   }
   const next = segment[index + 1]!;

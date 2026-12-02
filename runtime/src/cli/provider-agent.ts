@@ -447,10 +447,10 @@ function roleSkillsConfigOverride(value: TomlValue, roleName: string): string {
     const name = skill.name;
     const enabled = skill.enabled;
     if (
-      Object.keys(skill).some((key) => key !== "name" && key !== "enabled") ||
       typeof name !== "string" ||
-      name.trim().length === 0 ||
       typeof enabled !== "boolean" ||
+      Object.keys(skill).some((key) => key !== "name" && key !== "enabled") ||
+      name.trim().length === 0 ||
       names.has(name)
     ) {
       throw new Error(
@@ -668,8 +668,8 @@ function bindPlaytesterMcpContext(
     secretFileEnvironment
   );
   if (
-    missing.length > 0 ||
     !runnerToken ||
+    missing.length > 0 ||
     (!environment.AUTODEV_CONTROL_API_BASE_URL?.trim() &&
       !environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim())
   ) {
@@ -1341,8 +1341,8 @@ export async function runProviderAgent(
   const requestedRole = requestedProviderAgentRole(argv);
   const isAnalystDispatch = requestedRole === PLAYTEST_ANALYST_ROLE;
   if (
-    environment.AUTODEV_PLAYTEST_ANALYSIS_MODE === "1" &&
-    !isAnalystDispatch
+    !isAnalystDispatch &&
+    environment.AUTODEV_PLAYTEST_ANALYSIS_MODE === "1"
   ) {
     throw new Error(
       "The isolated Playtesting analysis context is analyst-only."

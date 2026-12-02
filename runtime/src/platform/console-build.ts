@@ -22,13 +22,13 @@ export interface ConsoleBuildOptions {
   readonly forceRebuild?: boolean;
 }
 
-export interface ConsoleBuildDeps {
+export interface ConsoleBuildDependencies {
   readonly fileExists: (filePath: string) => boolean;
-  readonly mkdir?: (dirPath: string) => void;
-  readonly tryCreateDir?: (dirPath: string) => boolean;
+  readonly mkdir?: (directoryPath: string) => void;
+  readonly tryCreateDir?: (directoryPath: string) => boolean;
   readonly sleepSync?: (ms: number) => void;
   readonly now?: () => number;
-  readonly readDir?: (dirPath: string) => readonly string[];
+  readonly readDir?: (directoryPath: string) => readonly string[];
   readonly isProcessAlive?: (pid: number) => boolean;
   readonly remove: (filePath: string) => void;
   readonly rename: (from: string, to: string) => void;
@@ -51,9 +51,9 @@ function checkProcessAlive(pid: number): boolean {
   }
 }
 
-function tryCreateDirSync(dirPath: string): boolean {
+function tryCreateDirectorySync(directoryPath: string): boolean {
   try {
-    mkdirSync(dirPath);
+    mkdirSync(directoryPath);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
@@ -65,14 +65,14 @@ function sleepSyncDefault(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function defaultDependencies(): ConsoleBuildDeps {
+function defaultDependencies(): ConsoleBuildDependencies {
   return {
     fileExists: existsSync,
-    mkdir: (dirPath) => mkdirSync(dirPath, { recursive: true }),
-    tryCreateDir: tryCreateDirSync,
+    mkdir: (directoryPath) => mkdirSync(directoryPath, { recursive: true }),
+    tryCreateDir: tryCreateDirectorySync,
     sleepSync: sleepSyncDefault,
     now: Date.now,
-    readDir: (dirPath) => readdirSync(dirPath),
+    readDir: (directoryPath) => readdirSync(directoryPath),
     isProcessAlive: checkProcessAlive,
     remove: (filePath) => rmSync(filePath, { recursive: true, force: true }),
     rename: renameSync,
@@ -126,7 +126,7 @@ const SEEDED_CACHE_ENTRIES = [
 ] as const;
 const DIGITS_ONLY_PATTERN = /^\d+$/u;
 
-function parseStagingDirPid(entry: string): number | null {
+function parseStagingDirectoryPid(entry: string): number | null {
   if (!entry.startsWith(".next-staging-")) return null;
   const suffix = entry.slice(".next-staging-".length);
   const normalized = suffix.startsWith("e2e-")
@@ -142,14 +142,14 @@ function parseStagingDirPid(entry: string): number | null {
 
 function normalizeGeneratedTypeReference(
   consoleRoot: string,
-  stagingDistDir: string,
-  dependencies: ConsoleBuildDeps
+  stagingDistributionDirectory: string,
+  dependencies: ConsoleBuildDependencies
 ): void {
   const nextEnvironmentPath = path.join(consoleRoot, NEXT_ENV_FILE);
   if (!dependencies.fileExists(nextEnvironmentPath)) return;
   const content = dependencies.readFile(nextEnvironmentPath);
   const normalized = content.replaceAll(
-    `./${stagingDistDir}/`,
+    `./${stagingDistributionDirectory}/`,
     `./${PRODUCTION_DIST_DIR}/`
   );
   if (normalized !== content)
@@ -158,21 +158,22 @@ function normalizeGeneratedTypeReference(
 
 function cleanStaleStagingDirectories(
   consoleRoot: string,
-  currentStagingDistDir: string,
-  dependencies: ConsoleBuildDeps
+  currentStagingDistributionDirectory: string,
+  dependencies: ConsoleBuildDependencies
 ): void {
-  const readDir =
-    dependencies.readDir ?? ((dirPath: string) => readdirSync(dirPath));
+  const readDirectory =
+    dependencies.readDir ??
+    ((directoryPath: string) => readdirSync(directoryPath));
   const isAlive = dependencies.isProcessAlive ?? checkProcessAlive;
   let entries: readonly string[];
   try {
-    entries = readDir(consoleRoot);
+    entries = readDirectory(consoleRoot);
   } catch {
     return;
   }
   for (const entry of entries) {
-    if (entry === currentStagingDistDir) continue;
-    const pid = parseStagingDirPid(entry);
+    if (entry === currentStagingDistributionDirectory) continue;
+    const pid = parseStagingDirectoryPid(entry);
     if (pid !== null && pid !== process.pid && !isAlive(pid)) {
       dependencies.remove(path.join(consoleRoot, entry));
     }
@@ -182,21 +183,22 @@ function cleanStaleStagingDirectories(
 function seedStagingBuildCache(
   buildPath: string,
   stagingPath: string,
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): readonly string[] {
   const buildCachePath = path.join(buildPath, CACHE_DIR);
   if (!dependencies.fileExists(buildCachePath)) return [];
   const stagingCachePath = path.join(stagingPath, CACHE_DIR);
-  const ensureDir =
+  const ensureDirectory =
     dependencies.mkdir ??
-    ((dirPath: string) => mkdirSync(dirPath, { recursive: true }));
+    ((directoryPath: string) =>
+      mkdirSync(directoryPath, { recursive: true }));
   const movedSubdirs = SEEDED_CACHE_ENTRIES.filter((subdir) =>
     dependencies.fileExists(path.join(buildCachePath, subdir))
   );
   const rscInfoSource = path.join(buildCachePath, RSC_INFO_FILE);
   const hasRscInfo = dependencies.fileExists(rscInfoSource);
   if (!hasRscInfo && movedSubdirs.length === 0) return [];
-  ensureDir(stagingCachePath);
+  ensureDirectory(stagingCachePath);
   if (hasRscInfo) {
     dependencies.writeFile(
       path.join(stagingCachePath, RSC_INFO_FILE),
@@ -217,15 +219,16 @@ function restoreBuildCacheOnFailure(
   buildPath: string,
   stagingPath: string,
   movedSubdirs: readonly string[],
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): void {
   if (movedSubdirs.length === 0 || !dependencies.fileExists(buildPath)) return;
   const buildCachePath = path.join(buildPath, CACHE_DIR);
   const stagingCachePath = path.join(stagingPath, CACHE_DIR);
-  const ensureDir =
+  const ensureDirectory =
     dependencies.mkdir ??
-    ((dirPath: string) => mkdirSync(dirPath, { recursive: true }));
-  ensureDir(buildCachePath);
+    ((directoryPath: string) =>
+      mkdirSync(directoryPath, { recursive: true }));
+  ensureDirectory(buildCachePath);
   for (const subdir of movedSubdirs) {
     const stagedSubdir = path.join(stagingCachePath, subdir);
     const buildSubdir = path.join(buildCachePath, subdir);
@@ -245,7 +248,7 @@ function restoreBuildCacheOnFailure(
 function restoreOptionalFile(
   filePath: string,
   previousContent: string | null,
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): void {
   if (previousContent === null) {
     if (dependencies.fileExists(filePath)) dependencies.remove(filePath);
@@ -258,7 +261,7 @@ function publishStagedBuild(
   stagingPath: string,
   buildPath: string,
   previousPath: string,
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): void {
   if (dependencies.fileExists(previousPath)) dependencies.remove(previousPath);
   const hadCurrentBuild = dependencies.fileExists(buildPath);
@@ -282,7 +285,7 @@ function publishStagedBuild(
 
 function recoverPreviousBuild(
   consoleRoot: string,
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): void {
   const current = path.join(consoleRoot, PRODUCTION_DIST_DIR);
   const previous = path.join(consoleRoot, PREVIOUS_DIST_DIR);
@@ -299,7 +302,7 @@ const BUILD_LOCK_EMPTY_GRACE_MS = 2000;
 
 function readLockPid(
   pidFile: string,
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): number | null {
   if (!dependencies.fileExists(pidFile)) return null;
   const raw = dependencies.readFile(pidFile).trim();
@@ -309,9 +312,9 @@ function readLockPid(
 }
 
 function isStaleLock(
-  lockDir: string,
+  lockDirectory: string,
   pidFile: string,
-  dependencies: ConsoleBuildDeps,
+  dependencies: ConsoleBuildDependencies,
   missingPidSince: number | null,
   nowMs: number
 ): { readonly stale: boolean; readonly missingPidSince: number | null } {
@@ -323,7 +326,7 @@ function isStaleLock(
       missingPidSince: null
     };
   }
-  if (!dependencies.fileExists(lockDir)) {
+  if (!dependencies.fileExists(lockDirectory)) {
     return { stale: false, missingPidSince: null };
   }
   const since = missingPidSince ?? nowMs;
@@ -335,36 +338,36 @@ function isStaleLock(
 
 function acquireBuildLock(
   consoleRoot: string,
-  dependencies: ConsoleBuildDeps
+  dependencies: ConsoleBuildDependencies
 ): () => void {
   const tryCreate =
     dependencies.tryCreateDir ??
-    (existsSync(consoleRoot) ? tryCreateDirSync : undefined);
+    (existsSync(consoleRoot) ? tryCreateDirectorySync : undefined);
   if (!tryCreate) return () => {};
 
-  const lockDir = path.join(consoleRoot, BUILD_LOCK_DIR);
-  const pidFile = path.join(lockDir, BUILD_LOCK_PID_FILE);
+  const lockDirectory = path.join(consoleRoot, BUILD_LOCK_DIR);
+  const pidFile = path.join(lockDirectory, BUILD_LOCK_PID_FILE);
   const sleep = dependencies.sleepSync ?? sleepSyncDefault;
   const now = dependencies.now ?? Date.now;
   const start = now();
   let missingPidSince: number | null = null;
 
   for (;;) {
-    if (tryCreate(lockDir)) {
+    if (tryCreate(lockDirectory)) {
       try {
         dependencies.writeFile(pidFile, `${process.pid}\n`);
       } catch (error) {
-        dependencies.remove(lockDir);
+        dependencies.remove(lockDirectory);
         throw error;
       }
       return () => {
-        dependencies.remove(lockDir);
+        dependencies.remove(lockDirectory);
       };
     }
 
     const nowMs = now();
     const staleCheck = isStaleLock(
-      lockDir,
+      lockDirectory,
       pidFile,
       dependencies,
       missingPidSince,
@@ -372,7 +375,7 @@ function acquireBuildLock(
     );
     missingPidSince = staleCheck.missingPidSince;
     if (staleCheck.stale) {
-      dependencies.remove(lockDir);
+      dependencies.remove(lockDirectory);
       missingPidSince = null;
       continue;
     }
@@ -380,7 +383,7 @@ function acquireBuildLock(
     if (nowMs - start >= BUILD_LOCK_TIMEOUT_MS) {
       const holder = readLockPid(pidFile, dependencies);
       throw new Error(
-        `Timed out waiting for Console build lock at ${lockDir}${holder === null ? "" : ` (held by pid ${holder})`}.`
+        `Timed out waiting for Console build lock at ${lockDirectory}${holder === null ? "" : ` (held by pid ${holder})`}.`
       );
     }
     sleep(BUILD_LOCK_POLL_MS);
@@ -394,7 +397,7 @@ restart. A failed build must not damage the currently served artifact.
 */
 export function buildConsole(
   options: ConsoleBuildOptions,
-  dependencies: ConsoleBuildDeps = defaultDependencies()
+  dependencies: ConsoleBuildDependencies = defaultDependencies()
 ): void {
   const consoleRoot = path.join(options.repositoryRoot, "console");
   const nextCli = path.join(
@@ -413,8 +416,8 @@ export function buildConsole(
 
   const releaseLock = acquireBuildLock(consoleRoot, dependencies);
   try {
-    const stagingDistDir = `.next-staging-${process.pid}`;
-    const stagingPath = path.join(consoleRoot, stagingDistDir);
+    const stagingDistributionDirectory = `.next-staging-${process.pid}`;
+    const stagingPath = path.join(consoleRoot, stagingDistributionDirectory);
     const buildPath = path.join(consoleRoot, PRODUCTION_DIST_DIR);
     const previousPath = path.join(consoleRoot, PREVIOUS_DIST_DIR);
     const buildIdPath = path.join(stagingPath, "BUILD_ID");
@@ -429,10 +432,18 @@ export function buildConsole(
       dependencies.readFile(stampPath).trim() ===
         computeConsoleBuildFingerprint(options.repositoryRoot)
     ) {
-      cleanStaleStagingDirectories(consoleRoot, stagingDistDir, dependencies);
+      cleanStaleStagingDirectories(
+        consoleRoot,
+        stagingDistributionDirectory,
+        dependencies
+      );
       return;
     }
-    cleanStaleStagingDirectories(consoleRoot, stagingDistDir, dependencies);
+    cleanStaleStagingDirectories(
+      consoleRoot,
+      stagingDistributionDirectory,
+      dependencies
+    );
     dependencies.remove(stagingPath);
     const previousNextEnvironment = dependencies.fileExists(nextEnvironmentPath)
       ? dependencies.readFile(nextEnvironmentPath)
@@ -450,7 +461,7 @@ export function buildConsole(
         consoleRoot,
         {
           ...process.env,
-          AUTODEV_CONSOLE_BUILD_DIST_DIR: stagingDistDir
+          AUTODEV_CONSOLE_BUILD_DIST_DIR: stagingDistributionDirectory
         }
       );
       if (!dependencies.fileExists(buildIdPath)) {
@@ -460,7 +471,7 @@ export function buildConsole(
       }
       normalizeGeneratedTypeReference(
         consoleRoot,
-        stagingDistDir,
+        stagingDistributionDirectory,
         dependencies
       );
       dependencies.writeFile(

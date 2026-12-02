@@ -420,7 +420,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     const request = operatorRecoveryRequestSchema.safeParse(message.request);
     let reply: { ok: boolean; result?: unknown; message?: string };
     try {
-      if (!request.success || !xacpxIpcServer || processShutdown)
+      if (!xacpxIpcServer || processShutdown || !request.success)
         throw new Error("Coordinator recovery is unavailable in this worker.");
       reply = {
         ok: true,

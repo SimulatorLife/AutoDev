@@ -949,9 +949,9 @@ async function resolveReviewedFromRoleContract(
         const cached = discovered?.get(key);
         if (cached) return cached;
         const tools =
+          discoveredRemote !== undefined &&
           descriptor.url !== undefined &&
-          dependencies.discoverTools === undefined &&
-          discoveredRemote !== undefined
+          dependencies.discoverTools === undefined
             ? (() => {
                 let rawPromise = discoveredRemote.get(server);
                 if (!rawPromise) {
@@ -1465,11 +1465,11 @@ export async function checkMcpGateway(
       const surface =
         config.mcpServers[localSurfaceName(role, MCP_SERVER_XACPX)];
       if (
+        !surface ||
         member?.kind !== "admitted" ||
         member.role !== role ||
         member.server !== MCP_SERVER_XACPX ||
         missingRequiredXacpxTools(member.tools).length > 0 ||
-        !surface ||
         "mcpServers" in surface ||
         (role === state.role &&
           missingRequiredXacpxTools(state.reviewed[MCP_SERVER_XACPX]).length >
@@ -1857,7 +1857,7 @@ export async function runMcpGatewayDaemon(
   const generation = generationPath(directory, state.generation);
   const config = path.join(generation, "supergateway.json");
   const poolRaw = privateRead(path.join(generation, "backend-pool.json"));
-  if (!existsSync(config) || !poolRaw || !gatewayAuthValid(paths.codexHome)) {
+  if (!poolRaw || !existsSync(config) || !gatewayAuthValid(paths.codexHome)) {
     process.stderr.write(
       "AutoDev MCP gateway configuration or local auth files are missing\n"
     );

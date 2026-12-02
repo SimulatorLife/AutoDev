@@ -208,7 +208,7 @@ function duplicateJsonKey(text: string): string | null {
       index = end + 1;
       while (/\s/u.test(text[index] ?? "")) index += 1;
       const keys = objects.at(-1);
-      if (text[index] === ":" && keys) {
+      if (keys && text[index] === ":") {
         const key = JSON.parse(token) as string;
         if (keys.has(key)) return key;
         keys.add(key);

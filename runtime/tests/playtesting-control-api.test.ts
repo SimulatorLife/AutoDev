@@ -1150,9 +1150,11 @@ test("Control API run, status, list, and cancel delegate to the shared Runtime r
   const aBackendIsReachable =
     isSmartDirectVisualPolicyAvailable() ||
     (await isOneJevLocalVisualPolicyAvailable());
+  const browserDriverAvailable =
+    isPlaytestVisualBrowserDriverAvailable();
   assert.equal(
     readiness["autonomous-visual"].status,
-    isPlaytestVisualBrowserDriverAvailable() && aBackendIsReachable
+    aBackendIsReachable && browserDriverAvailable
       ? "check-required"
       : "unavailable"
   );

@@ -2293,9 +2293,9 @@ function loadCodexAppSentinel(sentinelPath: string): CodexAppSentinel {
   }
   const versions = parsed?.versions;
   if (
-    parsed?.sentinel !== AUTODEV_CODEX_APP_SENTINEL_TAG ||
-    !versions ||
     typeof versions !== "object" ||
+    !versions ||
+    parsed?.sentinel !== AUTODEV_CODEX_APP_SENTINEL_TAG ||
     Array.isArray(versions)
   )
     return emptyCodexAppSentinel();

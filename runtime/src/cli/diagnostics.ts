@@ -89,7 +89,7 @@ Read the command's arguments.
 Returns null when the arguments name nothing to read, which is the one
 case the command cannot act on.
 */
-export function parseDiagnosticsArgs(
+export function parseDiagnosticsArguments(
   argv: readonly string[],
   environment: NodeJS.ProcessEnv = process.env
 ): DiagnosticsCliOptions | null {
@@ -343,7 +343,7 @@ Returns the process exit code.
 export async function runDiagnosticsCommand(
   argv: readonly string[]
 ): Promise<number> {
-  const options = parseDiagnosticsArgs(argv);
+  const options = parseDiagnosticsArguments(argv);
   if (!options) {
     usage();
     return 2;

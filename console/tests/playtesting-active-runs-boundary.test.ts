@@ -54,9 +54,9 @@ test("external console/src and console/app callers only import active-runs via i
       if (!specifier || !specifier.startsWith(".")) continue;
       const resolved = path.resolve(path.dirname(filePath), specifier);
       if (
+        resolved !== ACTIVE_RUNS_INDEX &&
         (resolved === ACTIVE_RUNS_DIR ||
-          resolved.startsWith(`${ACTIVE_RUNS_DIR}${path.sep}`)) &&
-        resolved !== ACTIVE_RUNS_INDEX
+          resolved.startsWith(`${ACTIVE_RUNS_DIR}${path.sep}`))
       ) {
         violations.push(
           `${path.relative(CONSOLE_ROOT, filePath)} imports ${specifier}`

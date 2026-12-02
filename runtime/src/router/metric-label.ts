@@ -10,7 +10,7 @@ function stripAsciiControlCharacters(value: string): string {
   let stripped = "";
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) continue;
+    if (code === 0x7f || code < 0x20) continue;
     stripped += value[index];
   }
   return stripped;

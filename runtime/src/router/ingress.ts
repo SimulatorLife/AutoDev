@@ -184,7 +184,7 @@ function extractSessionAffinity(
   headers: IncomingHttpHeaders
 ): SessionAffinity | null {
   const pathname = requestPathname(request.url);
-  if (request.method === "POST" && pathname === "/v1/acp/sessions") {
+  if (pathname === "/v1/acp/sessions" && request.method === "POST") {
     const id = headerValue(headers, "x-autodev-session-id") ?? randomUUID();
     headers["x-autodev-session-id"] = id;
     return { key: `acp:${id}`, endsSession: false };
@@ -850,7 +850,7 @@ export class RouterIngress {
     );
     request.once("aborted", () => backend.destroy());
     response.once("close", () => {
-      if (!signal.aborted && !response.writableEnded && !isBackendCompleted)
+      if (!isBackendCompleted && !signal.aborted && !response.writableEnded)
         this.report({
           phase: "client_disconnected",
           generationId: generation.endpoint.id,

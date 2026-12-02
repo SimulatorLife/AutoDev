@@ -991,7 +991,7 @@ async function checkService(
   if (await dependencies.probe(spec.probe, spec.jsonBody))
     return confirmOwner(dependencies, spec);
   const isLastAttempt = attempt + 1 >= options.readyAttempts;
-  if (attempt % JOB_STATE_EVERY_ATTEMPTS === 0 || isLastAttempt) {
+  if (isLastAttempt || attempt % JOB_STATE_EVERY_ATTEMPTS === 0) {
     const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
     const crashed = crashLoop(job);
     if (crashed) return crashed;
@@ -1033,7 +1033,7 @@ async function verifySupervisedServices(
         FAILURE_LOG_LINES,
         afterByte
       );
-      if (lines.length === 0 && afterByte !== undefined) {
+      if (afterByte !== undefined && lines.length === 0) {
         writeErrorLine("  | (no new log output since reload)");
       } else {
         for (const line of lines) writeErrorLine(`  | ${line}`);
@@ -1272,7 +1272,7 @@ async function awaitDependency(
       stderrPath: null
     };
   }
-  if (!dependencyCheck.ready && dependency !== undefined) {
+  if (dependency !== undefined && !dependencyCheck.ready) {
     writeErrorLine(
       `${dependency} is not running: ${dependencyCheck.reason}; ${label} was not reloaded because it reads the Model Router's Control API`
     );

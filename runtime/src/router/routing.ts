@@ -1145,9 +1145,9 @@ export class RoutingPolicy {
     model: string | null
   ): void {
     if (
+      typeof agentRole !== "string" ||
       typeof provider !== "string" ||
-      !provider.trim() ||
-      typeof agentRole !== "string"
+      !provider.trim()
     )
       return;
     const key = this.providerKey(provider);
@@ -1859,8 +1859,8 @@ export class RoutingPolicy {
   */
   agentEnablementGeneration(agentRole: unknown): number | null {
     if (
-      this.agentModelAlias(agentRole) === null ||
-      typeof agentRole !== "string"
+    typeof agentRole !== "string" ||
+    this.agentModelAlias(agentRole) === null
     )
       return null;
     return (

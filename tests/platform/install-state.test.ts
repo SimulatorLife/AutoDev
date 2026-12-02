@@ -46,7 +46,7 @@ test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env whi
     const dependencies = {
       platform: "darwin" as const,
       runSecurity: (arguments_: readonly string[], input?: string) => {
-        if (arguments_[0] === "-i" && input) {
+        if (input && arguments_[0] === "-i") {
           const match =
             /-s "([^"]+)" -T "\/usr\/bin\/security" -w "((?:[^"\\]|\\.)*)"/u.exec(
               input

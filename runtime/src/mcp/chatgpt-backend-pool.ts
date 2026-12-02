@@ -1612,7 +1612,7 @@ class PooledBackendController {
     // admitted handle must never be sent to a replacement backend, and
     // an expired/reused ID cannot authorize a different task's reply.
     let taskPin: TaskPin | undefined;
-    if (method.startsWith("tasks/") && method !== "tasks/list") {
+    if (method !== "tasks/list" && method.startsWith("tasks/")) {
       this.pruneTaskPins();
       taskPin = taskId === undefined ? undefined : this.taskPins.get(taskId);
       if (
@@ -1943,7 +1943,7 @@ class PooledBackendController {
       ["resources/list", "resources/templates/list", "resources/read"].includes(method);
     if (
       typeof method !== "string" ||
-      (!CLIENT_METHODS.has(method) && !approvedResourceMethod)
+      (!approvedResourceMethod && !CLIENT_METHODS.has(method))
     ) {
       return id !== null && typeof method === "string"
         ? errorResponse(id, "MCP capability is not externally approved")
@@ -2131,7 +2131,7 @@ class PooledBackendController {
           );
         }
       }
-      if (parameters?.task !== undefined && owner === null) {
+      if (owner === null && parameters?.task !== undefined) {
         return errorResponse(id, TASK_OWNER_REQUIRED);
       }
       // External routes are distinct from locally admitted routes. Correlation
@@ -2990,7 +2990,7 @@ export async function startChatgptBackendPool(
     const controller = controllers.get(`${role}.${MCP_SERVER_XACPX}`);
     if (!controller) return true;
     const admission = options.admission;
-    if (!(controller instanceof ScopedController) || !admission) return false;
+    if (!admission || !(controller instanceof ScopedController)) return false;
     const bindingIsCurrent = () => {
       const claims = admission.resolveExternal?.(key, role);
       return (
@@ -3029,8 +3029,8 @@ export async function startChatgptBackendPool(
         : null;
       if (
         !result ||
-        result.isError === true ||
         !structured ||
+        result.isError === true ||
         !Array.isArray(structured.tasks) ||
         !idle(key, previous.session) ||
         !bindingIsCurrent()

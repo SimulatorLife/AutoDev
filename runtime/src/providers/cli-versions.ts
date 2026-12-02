@@ -330,7 +330,7 @@ export async function captureCliVersion(
       reason: `Reading the ${command.command} CLI's version timed out.`
     };
   }
-  if (result.isMaxBuffer || isExceededOutputBound) {
+  if (isExceededOutputBound || result.isMaxBuffer) {
     return {
       ok: false,
       reason: `The ${command.command} CLI's version output exceeded the size bound.`

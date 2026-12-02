@@ -192,7 +192,7 @@ test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {
             : null,
       run: (command, arguments_) => {
         calls.push([command, ...arguments_]);
-        if (command.endsWith("/brew") || command === "brew") isPipx = true;
+        if (command === "brew" || command.endsWith("/brew")) isPipx = true;
         return 0;
       }
     })
@@ -241,7 +241,7 @@ test("CodeGraphContext installation uses typed pipx and respects skip and bin ov
             : null,
       run: (command, arguments_) => {
         calls.push([command, ...arguments_]);
-        if (command.endsWith("/brew") || command === "brew") isPipx = true;
+        if (command === "brew" || command.endsWith("/brew")) isPipx = true;
         return 0;
       }
     })

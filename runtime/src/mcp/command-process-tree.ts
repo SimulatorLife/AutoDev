@@ -180,11 +180,11 @@ export function parseCommandProcessSnapshot(
     const state = match[4];
     const started = match[5];
     if (
+      !state ||
+      !started ||
       !Number.isSafeInteger(pid) ||
       !Number.isSafeInteger(parent) ||
       !Number.isSafeInteger(group) ||
-      !state ||
-      !started ||
       processes.has(pid)
     )
       throw new Error("Invalid host process snapshot.");

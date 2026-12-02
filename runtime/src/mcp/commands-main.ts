@@ -600,10 +600,12 @@ function assessLease(
     record.command === null &&
     !record.settled &&
     !record.cleanupUncertain;
+  const isAbandoned =
+    !isCommandAlive && (record.settled || notStarted);
   return {
     state: isHolderAlive
       ? "held"
-      : (record.settled || notStarted) && !isCommandAlive
+      : isAbandoned
         ? "abandoned"
         : "unverifiable",
     supervised: record.prepared,

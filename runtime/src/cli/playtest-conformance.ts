@@ -112,7 +112,7 @@ A binding that does not parse is reported here rather than thrown, so the
 operator gets one message naming the file rather than a stack trace.
 */
 function readDeclaredContext(
-  integrationDir: string
+  integrationDirectory: string
 ):
   | Pick<
       ReturnType<typeof readAdapterContext>,
@@ -125,7 +125,7 @@ function readDeclaredContext(
     >
   | ConformanceFailure {
   try {
-    const context = readAdapterContext(integrationDir);
+    const context = readAdapterContext(integrationDirectory);
     const binding = context.binding as PlaytestAdapterBinding;
     if (binding.schema !== PLAYTESTS_ADAPTER_BINDING_SCHEMA) {
       return {
@@ -150,8 +150,11 @@ export async function runPlaytestConformance(
   checkoutRoot: string
 ): Promise<ConformanceReport> {
   const deadlineAt = performance.now() + CONFORMANCE_DEADLINE_MS;
-  const integrationDir = path.resolve(checkoutRoot, PLAYTESTS_INTEGRATION_DIR);
-  if (!existsSync(integrationDir)) {
+  const integrationDirectory = path.resolve(
+    checkoutRoot,
+    PLAYTESTS_INTEGRATION_DIR
+  );
+  if (!existsSync(integrationDirectory)) {
     return {
       ok: false,
       tier: null,
@@ -166,7 +169,7 @@ export async function runPlaytestConformance(
     };
   }
 
-  const declared = readDeclaredContext(integrationDir);
+  const declared = readDeclaredContext(integrationDirectory);
   if ("stage" in declared) {
     return {
       ok: false,
@@ -189,7 +192,10 @@ export async function runPlaytestConformance(
   try {
     const startingHost = startGenericAdapterHost({
       binding,
-      loadEntry: createConformanceEntryLoader(integrationDir, checkoutRoot),
+      loadEntry: createConformanceEntryLoader(
+        integrationDirectory,
+        checkoutRoot
+      ),
       engineBuild: "conformance",
       modes: declared.modes as never,
       scenarioIds: declared.scenarioIds,
@@ -339,14 +345,18 @@ Kept here rather than imported so `check`/`conformance` never depends on the
 adapter entrypoint's module-level side effects.
 */
 function createConformanceEntryLoader(
-  integrationDir: string,
+  integrationDirectory: string,
   checkoutRoot: string
 ): (input: {
   entry: string;
   factory: string;
 }) => Promise<Record<string, unknown>> {
   return async ({ entry, factory }) => {
-    const resolved = resolveEntryModule(integrationDir, checkoutRoot, entry);
+    const resolved = resolveEntryModule(
+      integrationDirectory,
+      checkoutRoot,
+      entry
+    );
     const module: unknown = await import(
       /* @vite-ignore */ pathToFileURL(resolved).href
     );

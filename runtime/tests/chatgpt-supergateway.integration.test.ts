@@ -3913,7 +3913,7 @@ test(
             .map((block) => (block.type === "text" ? block.text : ""))
             .join("");
           if (text.includes("HOLD_OPEN")) {
-            for (let index = 0; index < 60 && !isCancelled; index++) {
+            for (let index = 0; !isCancelled && index < 60; index++) {
               await delay(50);
             }
             return { stopReason: isCancelled ? "cancelled" : "end_turn" };

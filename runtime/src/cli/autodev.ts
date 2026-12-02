@@ -54,10 +54,10 @@ import {
   type ProviderCommandBackend
 } from "./provider.ts";
 import {
-  dispatchRepoCommand as dispatchRepositoryCommand,
+  dispatchRepositoryCommand,
   REPO_SUBCOMMANDS,
-  type RepoCommandBackend as RepositoryCommandBackend
-} from "./repo.ts";
+  type RepositoryCommandBackend
+} from "./repository.ts";
 import {
   dispatchRouterCommand,
   ROUTER_COMMANDS,

@@ -121,9 +121,8 @@ function renderedTemplate(
     .replaceAll("__SERVICE_HOME__", () => escapeXml(values.home))
     .replaceAll(/__SERVICE_([A-Z_]+)__/gu, (placeholder, name: string) => {
       const field = SERVICE_PLACEHOLDERS[name];
-      return values.service && field
-        ? escapeXml(values.service[field])
-        : placeholder;
+      if (!field || !values.service) return placeholder;
+      return escapeXml(values.service[field]);
     });
   const unresolved = rendered.match(PLACEHOLDER_PATTERN);
   // An unrendered placeholder is not a cosmetic defect: it ships verbatim into
@@ -202,7 +201,7 @@ function parseLaunchAgentValues(argv: string[]): LaunchAgentValues {
 
 function cli(argv: string[]): number {
   const [command, template, target, ...rest] = argv;
-  if ((command !== "render" && command !== "check") || !template || !target)
+  if (!template || !target || (command !== "render" && command !== "check"))
     throw new Error(USAGE);
   const replacement = parseLaunchAgentValues(rest);
   if (command === "render") renderLaunchAgent(template, target, replacement);

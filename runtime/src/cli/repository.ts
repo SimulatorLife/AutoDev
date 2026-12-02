@@ -6,11 +6,11 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { unsupportedChoice } from "./command-choice.ts";
 
 /**
-The repo vocabulary, owned here and consumed by validation and errors.
+The repository vocabulary, owned here and consumed by validation and errors.
 */
 export const REPO_SUBCOMMANDS = ["bootstrap"] as const;
 
-export interface RepoCommandBackend {
+export interface RepositoryCommandBackend {
   bootstrap(arguments_?: readonly string[]): number;
 }
 
@@ -18,7 +18,7 @@ const repositoryRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
 );
 
-const defaultRepositoryBackend: RepoCommandBackend = {
+const defaultRepositoryBackend: RepositoryCommandBackend = {
   bootstrap: (arguments_ = []) => {
     const script = path.join(
       repositoryRoot,
@@ -42,10 +42,10 @@ const defaultRepositoryBackend: RepoCommandBackend = {
   }
 };
 
-export function dispatchRepoCommand(
+export function dispatchRepositoryCommand(
   subcommand: string,
   arguments_: readonly string[] = [],
-  backend: RepoCommandBackend = defaultRepositoryBackend
+  backend: RepositoryCommandBackend = defaultRepositoryBackend
 ): number {
   // One arm, so a `switch` would only trip `sonarjs/no-small-switch`; the
   // rejection below is still the family's single place an unusable subcommand is

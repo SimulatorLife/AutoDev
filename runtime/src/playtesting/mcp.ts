@@ -2339,11 +2339,11 @@ export function createPlaytestMcpServer(
                 candidate.episodeId === episode.episodeId
             );
             if (
+              !selected ||
               !assignment ||
               assignment.scenarioId !== episode.identity.scenarioId ||
               assignment.policyId !== episode.identity.policyId ||
-              assignment.seed !== episode.identity.seed ||
-              !selected
+              assignment.seed !== episode.identity.seed
             ) {
               throw new PlaytestMcpAuthorizationError(
                 "The episode was not selected for this batch's bounded analyst review."

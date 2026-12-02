@@ -985,16 +985,16 @@ export class RouterIngressSupervisor {
       return;
     }
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-    if (request.method === "POST" && pathname === "/v1/xacpx/recovery") {
+    if (pathname === "/v1/xacpx/recovery" && request.method === "POST") {
       await this.handleXacpxOperatorRecovery(request, response);
       return;
     }
-    if (request.method === "GET" && pathname === STATUS_PATH) {
+    if (pathname === STATUS_PATH && request.method === "GET") {
       this.json(response, 200, this.getStatus());
       return;
     }
     const retirement = GENERATION_RETIREMENT_PATH_PATTERN.exec(pathname);
-    if (request.method === "GET" && retirement) {
+    if (retirement && request.method === "GET") {
       const generation = this.ingress
         .getStatus()
         .generations.find((candidate) => candidate.id === retirement[1]);
@@ -1022,7 +1022,7 @@ export class RouterIngressSupervisor {
       );
       return;
     }
-    if (request.method === "POST" && pathname === ROTATE_SECRET_PATH) {
+    if (pathname === ROTATE_SECRET_PATH && request.method === "POST") {
       const length = request.headers["content-length"];
       if ((length && length !== "0") || request.headers["transfer-encoding"]) {
         this.json(response, 400, { error: "unexpected_request_body" });

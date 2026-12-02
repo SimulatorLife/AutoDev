@@ -918,11 +918,11 @@ export class PlaytestAdapterClient {
     const sequence = parameters.eventSequence;
     const event = parameters.event;
     if (
+      typeof episodeId !== "string" ||
       Object.keys(parameters).some(
         (key) =>
           !["episodeId", "revision", "eventSequence", "event"].includes(key)
       ) ||
-      typeof episodeId !== "string" ||
       episodeId.length === 0 ||
       episodeId !== this.currentEpisodeId ||
       !isBoundedRevision(revision) ||
@@ -953,8 +953,8 @@ export class PlaytestAdapterClient {
     const lastSequence = this.lastEventSequenceByEpisode.get(episodeId) ?? 0;
     const eventIds = this.eventIdsByEpisode.get(episodeId);
     if (
-      sequence !== lastSequence + 1 ||
       !eventIds ||
+      sequence !== lastSequence + 1 ||
       eventIds.has(event.eventId as string) ||
       eventIds.size >= MAX_EVENTS_PER_EPISODE
     ) {
@@ -987,10 +987,10 @@ export class PlaytestAdapterClient {
     const completed = parameters.completed;
     const total = parameters.total;
     if (
+      typeof requestId !== "string" ||
       Object.keys(parameters).some(
         (key) => !["requestId", "completed", "total"].includes(key)
       ) ||
-      typeof requestId !== "string" ||
       !this.issuedIds.has(requestId) ||
       !isBoundedRevision(completed) ||
       !isBoundedRevision(total) ||

@@ -266,8 +266,8 @@ function collectGenerations(
       if (processAlive(Number(name.slice(name.lastIndexOf("-") + 1)))) continue;
       rmSync(entry, { recursive: true, force: true });
     } else if (
-      !name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) ||
       name === current ||
+      !name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) ||
       protectedGenerations.has(name) ||
       !didCollectExpiredGeneration(codexHome, name, now)
     ) {

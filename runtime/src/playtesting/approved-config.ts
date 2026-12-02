@@ -193,7 +193,7 @@ function readApprovedWorkspaceFile(
 ): Buffer {
   const category = targetFileCategory(isConfig, false);
   const file = path.resolve(root, relativePath);
-  if (!isPathWithin(root, file) || file === root) {
+  if (file === root || !isPathWithin(root, file)) {
     fail(category, `${label} must resolve inside the approved checkout.`);
   }
   assertNoSymlinkPath(root, file, label, category);

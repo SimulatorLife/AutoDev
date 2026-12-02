@@ -28,7 +28,7 @@ function parseOptions(arguments_: readonly string[]): BenchmarkOptions {
   const values = new Map(
     arguments_.map((argument) => {
       const separator = argument.indexOf("=");
-      if (!argument.startsWith("--") || separator === -1) {
+      if (separator === -1 || !argument.startsWith("--")) {
         throw new Error(
           "Usage: pnpm run bench:github-metrics -- --iterations=7 --delay-ms=25"
         );

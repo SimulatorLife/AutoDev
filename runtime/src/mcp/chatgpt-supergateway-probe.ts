@@ -147,8 +147,8 @@ export async function verifyApprovedMcpInventory(
   }
   const [content] = resource.contents;
   if (
-    resource.contents.length !== 1 ||
     !content ||
+    resource.contents.length !== 1 ||
     content.uri !== GOAL_UI_URI ||
     content.mimeType !== GOAL_UI_MIME ||
     !("text" in content) ||

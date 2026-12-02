@@ -750,14 +750,14 @@ export async function runApprovedCommand(
     });
     supervisor.on("message", (message: unknown) => {
       if (
+        reply ||
         typeof message !== "object" ||
         message === null ||
         !("type" in message) ||
         message.type !== "result" ||
         !("result" in message) ||
         !("cleanupVerified" in message) ||
-        typeof message.cleanupVerified !== "boolean" ||
-        reply
+        typeof message.cleanupVerified !== "boolean"
       )
         return;
       const parsed = commandResultSchema.safeParse(message.result);

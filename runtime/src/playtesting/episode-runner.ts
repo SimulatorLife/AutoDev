@@ -947,8 +947,8 @@ async function runOneStep(
     context.simulationWallMs += snapshot.durationMs;
     checkpoint = checkpointFromSnapshot(snapshot.value);
     if (
-      options.branch &&
       step === 0 &&
+      options.branch &&
       !isSamePlaytestCheckpoint(
         checkpoint,
         options.branch.manifest.parentCheckpoint
@@ -960,7 +960,7 @@ async function runOneStep(
     }
   }
   const forcedActionId =
-    options.branch && step === 0
+    step === 0 && options.branch
       ? options.branch.manifest.alternativeActionId
       : null;
   const policyStarted = performance.now();
@@ -1349,7 +1349,7 @@ function assembleEpisode(
   const classifiedOutcome = classifiedOutcomeFor(context);
   const status = statusForFailure(context.failure);
   if (status === BUDGET_TRUNCATED) context.missingReasons.add(BUDGET_TRUNCATED);
-  if (context.outcome === null && status !== "cancelled") {
+  if (status !== "cancelled" && context.outcome === null) {
     context.missingReasons.add("unobserved");
   }
   const generatedAt = new Date((options.now ?? Date.now)()).toISOString();

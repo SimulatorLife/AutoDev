@@ -1698,8 +1698,8 @@ export class PlaytestArtifactStore {
         ? window.name.slice(0, -".jsonl".length)
         : null;
       if (
-        !window.isFile() ||
         fileName === null ||
+        !window.isFile() ||
         referencedIds.has(fileName)
       ) {
         continue;

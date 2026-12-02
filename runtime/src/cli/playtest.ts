@@ -543,7 +543,7 @@ function derivedDigests(checkoutRoot: string): {
   const rubricFile = path.join(root, PLAYTESTS_RUBRIC_FILE);
   const observationFile = path.join(root, PLAYTESTS_OBSERVATION_FILE);
   const binding = readAdapterBinding(checkoutRoot);
-  if (!existsSync(rubricFile) || !existsSync(observationFile) || !binding) {
+  if (!binding || !existsSync(rubricFile) || !existsSync(observationFile)) {
     return null;
   }
   const observation = readJsonFile(observationFile);
@@ -577,7 +577,7 @@ export function writePlaytestHashes(checkoutRoot: string): PlaytestCheckReport {
   if (digests && existsSync(observationFile)) {
     const parsed = readJsonFile(observationFile);
     const binding = readAdapterBinding(checkoutRoot);
-    if (parsed.ok && binding) {
+    if (binding && parsed.ok) {
       try {
         assertPlaytestObservationContract(parsed.value);
         const { schemaHash: _previous, ...content } = parsed.value;

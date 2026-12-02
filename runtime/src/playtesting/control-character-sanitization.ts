@@ -19,7 +19,7 @@ export function withoutControlCharacters(text: string): string {
   let cleaned = "";
   for (const character of text) {
     const code = character.codePointAt(0) ?? 0;
-    cleaned += code <= 0x1f || code === 0x7f ? " " : character;
+    cleaned += code === 0x7f || code <= 0x1f ? " " : character;
   }
   return cleaned;
 }

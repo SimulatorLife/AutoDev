@@ -515,8 +515,8 @@ function latestResultSection(
                 { className: MUTED_META_CLASS },
                 latestSourceLabel
               ),
-              latest.executionMode === "adapter-accelerated" &&
-                currentBuildSha !== null &&
+              currentBuildSha !== null &&
+                latest.executionMode === "adapter-accelerated" &&
                 latest.buildSha !== currentBuildSha
                 ? React.createElement(
                     "p",
@@ -1973,7 +1973,7 @@ function viewContent(
   sessionsWorkspace: React.ReactNode,
   currentBuildSha: string | null
 ): React.ReactNode {
-  if (scope.view === "overview" && overviewData) {
+  if (overviewData && scope.view === "overview") {
     return overview(overviewData, scope, currentBuildSha);
   }
   if (list) return activeList(list, scope, sessionsWorkspace);

@@ -127,10 +127,10 @@ export function localSurfaceUrl(
 ): URL | null {
   try {
     if (
-      !/^[a-z0-9-]+$/u.test(role) ||
-      !/^[a-zA-Z0-9_.-]+$/u.test(server) ||
       server === "." ||
-      server === ".."
+      server === ".." ||
+      !/^[a-z0-9-]+$/u.test(role) ||
+      !/^[a-zA-Z0-9_.-]+$/u.test(server)
     )
       return null;
     const directory = mcpGatewayDirectory(codexHome);

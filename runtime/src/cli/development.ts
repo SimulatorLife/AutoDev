@@ -28,7 +28,7 @@ import {
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
-export const repoRoot = path.resolve(
+export const repositoryRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
 );
 
@@ -37,7 +37,7 @@ A Playtesting runner token is a 64-character lowercase hex digest.
 */
 const PLAYTEST_RUNNER_TOKEN_PATTERN = /^[0-9a-f]{64}$/u;
 
-export function ensureConsoleSecrets(root = repoRoot): void {
+export function ensureConsoleSecrets(root = repositoryRoot): void {
   const consoleEnvironment = path.join(root, "console", ".env.local");
   const codexHome =
     process.env.CODEX_HOME?.trim() ||
@@ -91,13 +91,13 @@ export function ensureConsoleSecrets(root = repoRoot): void {
   );
 
   if (
+    consoleControlToken !== canonicalControlToken ||
+    consoleUsageToken !== canonicalUsageToken ||
+    consolePlaytestRunnerToken !== null ||
     !consoleControlToken ||
     !consoleUsageToken ||
     !canonicalPlaytestRunnerToken ||
-    !PLAYTEST_RUNNER_TOKEN_PATTERN.test(canonicalPlaytestRunnerToken) ||
-    consolePlaytestRunnerToken !== null ||
-    consoleControlToken !== canonicalControlToken ||
-    consoleUsageToken !== canonicalUsageToken
+    !PLAYTEST_RUNNER_TOKEN_PATTERN.test(canonicalPlaytestRunnerToken)
   ) {
     writeLine(
       "[dev] Synchronizing console/.env.local with active OpenLIT secrets..."
@@ -119,7 +119,7 @@ const OPENLIT_USAGE_BASE_URL_DEFAULT_PATTERN =
 const TRAILING_SLASHES = /\/+$/u;
 const DEFAULT_OPENLIT_USAGE_BASE_URL = "http://127.0.0.1:3000";
 
-export interface DevOpenLITUsageConfig {
+export interface DevelopmentOpenLITUsageConfig {
   readonly baseUrl: string;
   readonly serviceToken: string;
 }
@@ -127,10 +127,10 @@ export interface DevOpenLITUsageConfig {
 /**
 Read the same server-only Usage credential and URL used by the Console.
 */
-export function readDevOpenLITUsageConfig(
-  root = repoRoot,
+export function readDevelopmentOpenLITUsageConfig(
+  root = repositoryRoot,
   environment: NodeJS.ProcessEnv = process.env
-): DevOpenLITUsageConfig {
+): DevelopmentOpenLITUsageConfig {
   const consoleEnvironment = path.join(root, "console", ".env.local");
   const serviceToken =
     environment.AUTODEV_OPENLIT_USAGE_TOKEN?.trim() ||
@@ -157,14 +157,14 @@ export function readDevOpenLITUsageConfig(
   return { baseUrl: baseUrl.replace(TRAILING_SLASHES, ""), serviceToken };
 }
 
-export interface DevCommandOptions {
+export interface DevelopmentCommandOptions {
   readonly cwd: string;
   readonly stdio: "ignore" | "inherit";
   readonly timeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
 }
 
-export interface DevCommandResult {
+export interface DevelopmentCommandResult {
   readonly status: number | null;
   readonly error?: Error | undefined;
 }
@@ -172,17 +172,17 @@ export interface DevCommandResult {
 /**
 Injectable process/readiness boundary for the root development lifecycle.
 */
-export interface DevBackendDependencies {
+export interface DevelopmentBackendDependencies {
   readonly platform: NodeJS.Platform;
   readonly repoRoot: string;
   readonly runCommand: (
     command: string,
     arguments_: readonly string[],
-    options: DevCommandOptions
-  ) => DevCommandResult;
+    options: DevelopmentCommandOptions
+  ) => DevelopmentCommandResult;
   readonly isPortListening: (port: number) => Promise<boolean>;
   readonly isOpenlitHttpReady: () => Promise<boolean>;
-  readonly openlitUsageConfig: () => DevOpenLITUsageConfig;
+  readonly openlitUsageConfig: () => DevelopmentOpenLITUsageConfig;
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly writeLine: (message: string) => void;
 }
@@ -190,8 +190,8 @@ export interface DevBackendDependencies {
 function runDevelopmentCommand(
   command: string,
   arguments_: readonly string[],
-  options: DevCommandOptions
-): DevCommandResult {
+  options: DevelopmentCommandOptions
+): DevelopmentCommandResult {
   const result = runCommandSync(command, [...arguments_], {
     cwd: options.cwd,
     stdio: options.stdio,
@@ -201,14 +201,14 @@ function runDevelopmentCommand(
   return { status: result.status, error: result.error };
 }
 
-function defaultBackendDependencies(): DevBackendDependencies {
+function defaultBackendDependencies(): DevelopmentBackendDependencies {
   return {
     platform: process.platform,
-    repoRoot,
+    repoRoot: repositoryRoot,
     runCommand: runDevelopmentCommand,
     isPortListening: (port) => isPortListening(port),
     isOpenlitHttpReady: openlitHttpReady,
-    openlitUsageConfig: () => readDevOpenLITUsageConfig(),
+    openlitUsageConfig: () => readDevelopmentOpenLITUsageConfig(),
     sleep,
     writeLine
   };
@@ -220,7 +220,7 @@ A known-unreachable Usage service is a startup failure, not an optional
 backend warning followed by a broken Console.
 */
 export async function ensureBackends(
-  overrides: Partial<DevBackendDependencies> = {}
+  overrides: Partial<DevelopmentBackendDependencies> = {}
 ): Promise<{ telemetryActive: true; routerActive: boolean }> {
   const dependencies = { ...defaultBackendDependencies(), ...overrides };
   const usageConfig = dependencies.openlitUsageConfig();
@@ -258,14 +258,14 @@ export async function ensureBackends(
   return { telemetryActive: true, routerActive };
 }
 
-export interface DevRouterDependencies {
+export interface DevelopmentRouterDependencies {
   readonly repoRoot: string;
   readonly isPortListening: (port: number) => Promise<boolean>;
   readonly runCommand: (
     command: string,
     arguments_: readonly string[],
-    options: DevCommandOptions
-  ) => DevCommandResult;
+    options: DevelopmentCommandOptions
+  ) => DevelopmentCommandResult;
   readonly sleep: (ms: number) => Promise<void>;
   readonly writeLine: (message: string) => void;
   readonly platform: NodeJS.Platform;
@@ -273,10 +273,10 @@ export interface DevRouterDependencies {
 }
 
 export async function ensureModelRouter(
-  overrides: Partial<DevRouterDependencies> = {}
+  overrides: Partial<DevelopmentRouterDependencies> = {}
 ): Promise<boolean> {
-  const dependencies: DevRouterDependencies = {
-    repoRoot,
+  const dependencies: DevelopmentRouterDependencies = {
+    repoRoot: repositoryRoot,
     isPortListening: (port) => isPortListening(port),
     runCommand: runDevelopmentCommand,
     sleep,
@@ -392,13 +392,13 @@ export async function ensureModelRouter(
   return false;
 }
 
-export interface DevConsolePortDependencies {
+export interface DevelopmentConsolePortDependencies {
   readonly isPortListening: (port: number) => Promise<boolean>;
   readonly runCommand: (
     command: string,
     arguments_: readonly string[],
-    options: DevCommandOptions
-  ) => DevCommandResult;
+    options: DevelopmentCommandOptions
+  ) => DevelopmentCommandResult;
   readonly sleep: (ms: number) => Promise<void>;
   readonly writeLine: (message: string) => void;
   readonly platform: NodeJS.Platform;
@@ -407,15 +407,15 @@ export interface DevConsolePortDependencies {
 
 export async function ensureConsolePortAvailable(
   port = 3300,
-  overrides: Partial<DevConsolePortDependencies> = {}
+  overrides: Partial<DevelopmentConsolePortDependencies> = {}
 ): Promise<void> {
-  const dependencies: DevConsolePortDependencies = {
+  const dependencies: DevelopmentConsolePortDependencies = {
     isPortListening: (p) => isPortListening(p),
     runCommand: runDevelopmentCommand,
     sleep,
     writeLine,
     platform: process.platform,
-    repoRoot,
+    repoRoot: repositoryRoot,
     ...overrides
   };
 
@@ -466,7 +466,7 @@ function setProcessExitCode(code: number): void {
   process.exitCode = code;
 }
 
-export async function startDev(): Promise<void> {
+export async function startDevelopment(): Promise<void> {
   const consolePort = Number(process.env.AUTODEV_CONSOLE_PORT || "3300");
   try {
     ensureConsoleSecrets();
@@ -474,7 +474,7 @@ export async function startDev(): Promise<void> {
     await ensureModelRouter();
     try {
       await verifyControlApiCompatibility(
-        readControlApiConfig(repoRoot),
+        readControlApiConfig(repositoryRoot),
         undefined,
         {
           timeoutMs: 15_000,
@@ -495,7 +495,7 @@ export async function startDev(): Promise<void> {
         );
         await ensureModelRouter({ forceRestart: true });
         await verifyControlApiCompatibility(
-          readControlApiConfig(repoRoot),
+          readControlApiConfig(repositoryRoot),
           undefined,
           {
             timeoutMs: 15_000,
@@ -532,7 +532,7 @@ export async function startDev(): Promise<void> {
       ...extraArguments
     ],
     {
-      cwd: repoRoot,
+      cwd: repositoryRoot,
       stdio: "inherit",
       env: {
         ...process.env,
@@ -564,5 +564,5 @@ export async function startDev(): Promise<void> {
 }
 
 if (IS_MAIN) {
-  void startDev();
+  void startDevelopment();
 }

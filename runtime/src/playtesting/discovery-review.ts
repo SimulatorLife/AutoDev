@@ -386,10 +386,10 @@ function makeStepEvidence(input: {
       visibleObservation.capturedAt
     );
     const actionReceipt =
+      receivedAt === null ||
       outcome.driverActionKind === null ||
       outcome.receiptStatus === null ||
-      outcome.observationId === null ||
-      receivedAt === null
+      outcome.observationId === null
         ? null
         : buildActionReceipt({
             episodeId: input.episode.episodeId,

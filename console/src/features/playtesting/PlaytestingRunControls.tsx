@@ -158,7 +158,7 @@ function RunRequestForm({
     additionalCount <= remainingBatchCapacity &&
     seedPrefix.trim().length > 0;
   const displayedAssignments =
-    assignments.length <= 10 || showAllAssignments
+    showAllAssignments || assignments.length <= 10
       ? assignments
       : assignments.slice(0, 10);
   const defaultAssignment = assignments[0]!;
@@ -221,7 +221,7 @@ function RunRequestForm({
   );
 
   function addAssignment(): void {
-    if (assignments.length >= maxAssignments || addableSeed === null) return;
+    if (addableSeed === null || assignments.length >= maxAssignments) return;
     const template = assignments[0]!;
     const id = nextId.current++;
     setAssignments((current) => [
@@ -1470,7 +1470,7 @@ function pendingRunPanel(input: {
               variant: "primary",
               disabled: lookup?.state === "accepted",
               onClick:
-                lookup?.state === "not-found" || isLookupPending
+                isLookupPending || lookup?.state === "not-found"
                   ? input.onRetry
                   : input.onRecover
             },

@@ -513,12 +513,12 @@ test("the Console UI contains no emojis", () => {
       const code = char.codePointAt(0);
       if (code === undefined) continue;
       if (
-        (code >= 0x1_f3_00 && code <= 0x1_fa_d6) ||
-        (code >= 0x1_f6_00 && code <= 0x1_f6_4f) ||
-        (code >= 0x1_f6_80 && code <= 0x1_f6_ff) ||
         code === 0x26_a0 ||
         code === 0x26_a1 ||
-        code === 0x27_28
+        code === 0x27_28 ||
+        (code >= 0x1_f3_00 && code <= 0x1_fa_d6) ||
+        (code >= 0x1_f6_00 && code <= 0x1_f6_4f) ||
+        (code >= 0x1_f6_80 && code <= 0x1_f6_ff)
       ) {
         return true;
       }
@@ -7064,7 +7064,7 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
   let isHungRead = true;
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/control/evaluations") && isHungRead) {
+    if (isHungRead && url.endsWith("/control/evaluations")) {
       return new Promise<Response>((_resolve, reject) => {
         // Reject on abort, exactly as the platform fetch does, so the reader's
         // catch is reached the way it is in production rather than by a stub

@@ -124,7 +124,7 @@ export function classifyRegistryPath(
     const encoded = /^@([^%/]+)%2[fF]([^%/]+)$/u.exec(first);
     const scope = encoded ? encoded[1]! : first.slice(1);
     const name = encoded ? encoded[2]! : segments.shift();
-    if (!isPackageSegment(scope) || !name || !isPackageSegment(name))
+    if (!name || !isPackageSegment(scope) || !isPackageSegment(name))
       return null;
   } else {
     const name = segments.shift();

@@ -468,9 +468,9 @@ export class SharedRouterStateServer {
   ): Promise<unknown> {
     const client = this.clients.get(socket);
     if (
-      client?.isStandalone &&
       action !== "reserve_specialized_turn" &&
-      action !== "release_managed_turn"
+      action !== "release_managed_turn" &&
+      client?.isStandalone
     ) {
       throw new Error(
         "Standalone allocation client cannot mutate Router state."
@@ -604,12 +604,12 @@ export class SharedRouterStateServer {
         const bounded = (value: unknown): boolean =>
           typeof value === "string" && value.length > 0 && value.length <= 512;
         if (
+          !owner ||
+          role === "orchestrator" ||
           !bounded(role) ||
           !bounded(subject) ||
           !bounded(sessionId) ||
-          role === "orchestrator" ||
-          !client?.isStandalone ||
-          !owner
+          !client?.isStandalone
         ) {
           throw new Error("Invalid specialized allocation request.");
         }
@@ -659,12 +659,12 @@ export class SharedRouterStateServer {
         const bounded = (value: unknown): boolean =>
           typeof value === "string" && value.length > 0 && value.length <= 512;
         if (
+          !owner ||
           !bounded(id) ||
           !bounded(provider) ||
           !bounded(model) ||
           !bounded(subject) ||
-          !bounded(sessionId) ||
-          !owner
+          !bounded(sessionId)
         ) {
           throw new Error("Invalid managed turn reservation.");
         }

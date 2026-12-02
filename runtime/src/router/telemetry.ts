@@ -661,9 +661,9 @@ export function sanitizeCategoricalLabel(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (
+    trimmed === "unattributed" ||
     !trimmed ||
     trimmed.length > ATTR_VALUE_MAX_LENGTH ||
-    trimmed === "unattributed" ||
     trimmed.toLowerCase() === "unknown" ||
     !SAFE_CATEGORICAL_LABEL_PATTERN.test(trimmed) ||
     UUID_PATTERN.test(trimmed) ||

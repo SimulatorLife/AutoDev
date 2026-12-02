@@ -304,9 +304,9 @@ function assertSnapshotDirectory(
   const info = lstatSync(absolute);
   const canonical = realpathSync(absolute);
   if (
+    canonical !== absolute ||
     !info.isDirectory() ||
     info.isSymbolicLink() ||
-    canonical !== absolute ||
     !isPathWithin(privateWorkspaceDirectory, canonical)
   ) {
     throw new PlaytestSandboxApprovalError(
@@ -873,7 +873,7 @@ export function readStagedPlaytestArtifact(
     } catch {
       continue;
     }
-    if (!isPathWithin(root, candidate) || realArtifactPath !== candidate) {
+    if (realArtifactPath !== candidate || !isPathWithin(root, candidate)) {
       throw new PlaytestSandboxExecutionError(
         "The staged adapter artifact escaped its private output directory.",
         { category: ARTIFACT_ERROR_CATEGORY }

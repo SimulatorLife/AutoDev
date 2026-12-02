@@ -436,7 +436,7 @@ function workspaceQuery(
 function hasControls(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
-    if (code <= 31 || code === 127) return true;
+    if (code === 127 || code <= 31) return true;
   }
   return false;
 }
