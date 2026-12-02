@@ -141,14 +141,14 @@ function withInstallerFixture(
     mkdtempSync(path.join(tmpdir(), "autodev-install-env-"))
   );
   const repositoryRoot_ = path.join(root, "repo");
-  const scriptsDir = path.join(repositoryRoot_, "scripts");
-  const cliDir = path.join(repositoryRoot_, "runtime", "src", "cli");
+  const scriptsDirectory = path.join(repositoryRoot_, "scripts");
+  const cliDirectory = path.join(repositoryRoot_, "runtime", "src", "cli");
   const environmentOutputFile = path.join(root, "captured-env.json");
-  mkdirSync(scriptsDir, { recursive: true });
-  mkdirSync(cliDir, { recursive: true });
-  copyFileSync(installerScriptPath, path.join(scriptsDir, "install.sh"));
+  mkdirSync(scriptsDirectory, { recursive: true });
+  mkdirSync(cliDirectory, { recursive: true });
+  copyFileSync(installerScriptPath, path.join(scriptsDirectory, "install.sh"));
   writeFileSync(
-    path.join(cliDir, "install.ts"),
+    path.join(cliDirectory, "install.ts"),
     [
       'import { writeFileSync } from "node:fs";',
       "const keys = [",
@@ -180,7 +180,7 @@ function withInstallerFixture(
       };
       return spawnSync(
         "bash",
-        [path.join(scriptsDir, "install.sh"), ...arguments_],
+        [path.join(scriptsDirectory, "install.sh"), ...arguments_],
         {
           cwd: root,
           env: baseEnvironment,

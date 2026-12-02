@@ -250,6 +250,31 @@ test("no-click probe stops on missing capability, denial, timeout or teardown", 
   }
 });
 
+test("unbound diagnostic permits never confer workspace access or survive binding changes", () => {
+  const scope = {
+    conversationKey: "1234567890abcdef12345678",
+    role: "orchestrator",
+    workspace: null,
+    session: null
+  };
+  const bound = {
+    ...scope,
+    workspace: "/projects/alpha",
+    session: "session-alpha"
+  };
+  const permits = createGoalProbePermits();
+  const permit = permits.issue(scope, null);
+  assert.equal(permits.claim(bound, permit, 0), false);
+  assert.equal(permits.claim({ ...scope, role: "worker" }, permit, null), false);
+  assert.equal(permits.claim(scope, permit, 0), false);
+  assert.equal(permits.claim(scope, permit, null), true);
+  assert.equal(permits.claim(scope, permit, null), false);
+  assert.throws(() => permits.issue(bound, 0), /recent probe/u);
+  const boundPermits = createGoalProbePermits();
+  const boundPermit = boundPermits.issue(bound, 0);
+  assert.equal(boundPermits.claim(scope, boundPermit, null), false);
+});
+
 test("diagnostic permits are bounded, binding-specific, single-use and generation-scoped", () => {
   let now = 0;
   const permits = createGoalProbePermits(() => now);

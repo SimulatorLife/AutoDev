@@ -3,12 +3,12 @@ The credential a provider's quota evidence must be attributed to.
 
 `generation` is a digest of the credential: it changes when the credential
 rotates or the account switches, and it carries neither the credential nor
-the account identity. `accountId` names the account the credential belongs
-to, so evidence collected under one account can never refuse a candidate
-that another account would serve.
+the account identity. `accountId` names the independently known account,
+when available. An opaque credential has a null account ID and requires
+provider-specific proof that the collector used the exact captured token.
 */
 export interface ProviderCredential {
-  readonly accountId: string;
+  readonly accountId: string | null;
   readonly generation: string;
 }
 

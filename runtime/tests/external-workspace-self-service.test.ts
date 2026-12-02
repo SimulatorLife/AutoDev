@@ -502,7 +502,47 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       workspace.readResource({ uri: GOAL_UI_URI + "?other=1" })
     );
     await assert.rejects(() => files.readResource({ uri: GOAL_UI_URI }));
-    assert.equal((await callWorkspace(GOAL_UI_TOOL, {}, rawA)).isError, true);
+    const unboundProbe = await callWorkspace(GOAL_UI_TOOL, {}, rawA);
+    assert.deepEqual(unboundProbe.structuredContent, { probeReady: true });
+
+    // A fresh conversation can qualify transport without selecting a project.
+    const diagnosticConversation = "conversation-diagnostic";
+    const standalone = await callWorkspace(
+      GOAL_UI_TOOL, { mode: "automatic" }, diagnosticConversation
+    );
+    assert.equal(standalone.isError ?? false, false);
+    const standaloneContent = standalone.structuredContent;
+    assert.ok(isRecord(standaloneContent));
+    const standalonePermit = standaloneContent.probePermit;
+    assert.ok(typeof standalonePermit === "string");
+    assert.equal(
+      (await callWorkspace(GOAL_UI_CLAIM_TOOL, { permit: standalonePermit }, rawA)).isError,
+      true
+    );
+    assert.deepEqual(
+      (await callWorkspace(GOAL_UI_CLAIM_TOOL, { permit: standalonePermit }, diagnosticConversation)).structuredContent,
+      { probeAuthorized: true }
+    );
+    assert.equal(
+      (await callWorkspace(GOAL_UI_CLAIM_TOOL, { permit: standalonePermit }, diagnosticConversation)).isError,
+      true
+    );
+    assert.match(
+      content(await callWorkspace("get_workspace", {}, diagnosticConversation)),
+      /unbound/u
+    );
+    assert.equal(
+      (await callWorkspace("get_goal", {}, diagnosticConversation)).isError,
+      true
+    );
+    assert.equal(
+      (await files.callTool({
+        name: "read_text_file",
+        arguments: { path: "marker.txt" },
+        _meta: meta(diagnosticConversation)
+      })).isError,
+      true
+    );
     const unboundGoal = await callWorkspace("get_goal", {}, rawA);
     assert.equal(unboundGoal.isError, true);
     assert.match(

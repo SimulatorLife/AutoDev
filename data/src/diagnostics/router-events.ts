@@ -185,12 +185,12 @@ the events move to `.err.log.1`, then `.2`, and so on.
 */
 export function routerLogFiles(logFile: string): string[] {
   if (!existsSync(logFile)) return [];
-  const dir = path.dirname(logFile);
+  const directory = path.dirname(logFile);
   const base = path.basename(logFile);
   const files = [logFile];
   let index = 1;
   for (;;) {
-    const rotated = path.join(dir, `${base}.${index}`);
+    const rotated = path.join(directory, `${base}.${index}`);
     if (!existsSync(rotated)) break;
     files.push(rotated);
     index += 1;

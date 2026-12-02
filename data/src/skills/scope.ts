@@ -161,9 +161,9 @@ function gitConfigPath(repositoryRoot: string): string | null {
   }
   const match = GITDIR_PATTERN.exec(pointer);
   if (match === null) return null;
-  const gitDir = match[1];
-  if (gitDir === undefined) return null;
-  const config = path.join(gitDir.trim(), "config");
+  const gitDirectory = match[1];
+  if (gitDirectory === undefined) return null;
+  const config = path.join(gitDirectory.trim(), "config");
   return existsSync(config) ? config : null;
 }
 

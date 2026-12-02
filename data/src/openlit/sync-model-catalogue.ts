@@ -84,7 +84,7 @@ const ANTIGRAVITY_CLAUDE_GPT = "antigravity-claude-gpt";
 /**
 Canonical AutoDev providers to register into OpenLIT.
 */
-export function getAutoDevProviders(): ProviderCatalogEntry[] {
+export function getAutoDevelopmentProviders(): ProviderCatalogEntry[] {
   return [
     {
       providerId: "claude",
@@ -176,7 +176,7 @@ export function getAutoDevProviders(): ProviderCatalogEntry[] {
 /**
 Canonical AutoDev models and pricing to register into OpenLIT.
 */
-export function getAutoDevModels(): ModelCatalogEntry[] {
+export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
   return [
     // Claude (Anthropic)
     {
@@ -971,8 +971,8 @@ export async function syncModelCatalogue(
 ): Promise<SyncModelsResult> {
   const { endpoint } = resolveOpenLitClickHouseConnection(options);
 
-  const providers = getAutoDevProviders();
-  const models = getAutoDevModels();
+  const providers = getAutoDevelopmentProviders();
+  const models = getAutoDevelopmentModels();
 
   const [existingProviders, existingModels] = await Promise.all([
     fetchExistingProviders(endpoint),

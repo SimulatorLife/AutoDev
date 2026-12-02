@@ -22,7 +22,8 @@ import {
   GOAL_UI_MIME,
   GOAL_UI_NAME,
   GOAL_UI_TOOL,
-  GOAL_UI_URI
+  GOAL_UI_URI,
+  type GoalProbeScope
 } from "./chatgpt-goal-ui.ts";
 import {
   chatgptGoalMutationInputSchema,
@@ -188,6 +189,37 @@ export function createWorkspaceControlServer(options: {
     structuredContent: value
   });
 
+  // The fixed-message diagnostic cannot execute development work. Require
+  // authenticated conversation identity, not a workspace grant. If a binding
+  // exists, fence against changes and an active goal exactly as before.
+  const executeProbe = <T extends Record<string, unknown>>(
+    meta: unknown,
+    operation: (scope: GoalProbeScope, revision: number | null) => T
+  ) =>
+    execute(meta, (key) => {
+      if (options.isWorkspaceChanging?.(key, options.role))
+        throw new Error("A workspace change is in progress; retry after it settles.");
+      const binding = options.control.get(key, options.role);
+      if (!binding) {
+        return operation({
+          conversationKey: key,
+          role: options.role,
+          workspace: null,
+          session: null
+        }, null);
+      }
+      const scope: ChatgptGoalScope = {
+        conversationKey: key,
+        role: options.role,
+        workspace: binding.workspace,
+        session: binding.session
+      };
+      const current = options.control.goals.get(scope);
+      if (current.goal)
+        throw new Error("Clear the current goal before running an isolated transport probe.");
+      return operation(scope, current.revision);
+    }, probeResult);
+
   if (allowed.has(GOAL_UI_TOOL)) {
     server.registerResource(
       GOAL_UI_NAME,
@@ -208,7 +240,7 @@ export function createWorkspaceControlServer(options: {
       GOAL_UI_TOOL,
       {
         description:
-          "Render a harmless MCP Apps follow-up transport diagnostic. Default manual mode requires a widget click. Use automatic mode only on an explicit user request to test one no-click follow-up, never for a real goal or repeated turns. The host may deny or require consent.",
+          "Render a harmless MCP Apps follow-up transport diagnostic. No workspace selection is required; do not select or change a workspace for this test. Default manual mode requires a widget click. Use automatic mode only on an explicit user request to test one no-click follow-up, never for a real goal or repeated turns. The host may deny or require consent.",
         inputSchema: z
           .object({
             mode: z.enum(["manual", "automatic"]).default("manual")
@@ -222,26 +254,20 @@ export function createWorkspaceControlServer(options: {
         _meta: { ui: { resourceUri: GOAL_UI_URI } }
       },
       ({ mode }, extra) =>
-        executeForAssignedWorkspace(
+        executeProbe(
           extra._meta,
-          (scope) => {
+          (scope, revision) => {
             if (mode === "manual") return { probeReady: true };
             if (!allowed.has(GOAL_UI_CLAIM_TOOL))
               throw new Error(
                 "No-click probe authorization is not exposed on this surface."
               );
-            const current = options.control.goals.get(scope);
-            if (current.goal)
-              throw new Error(
-                "Clear the current goal before running an isolated no-click probe."
-              );
             return {
               probeReady: true,
               probeMode: "automatic",
-              probePermit: probePermits.issue(scope, current.revision)
+              probePermit: probePermits.issue(scope, revision)
             };
-          },
-          probeResult
+          }
         )
     );
   }
@@ -261,20 +287,15 @@ export function createWorkspaceControlServer(options: {
         _meta: { ui: { visibility: ["app"] } }
       },
       ({ permit }, extra) =>
-        executeForAssignedWorkspace(
+        executeProbe(
           extra._meta,
-          (scope) => {
-            const current = options.control.goals.get(scope);
-            if (
-              current.goal ||
-              !probePermits.claim(scope, permit, current.revision)
-            )
+          (scope, revision) => {
+            if (!probePermits.claim(scope, permit, revision))
               throw new Error(
                 "Diagnostic permit is unavailable, expired, or already consumed."
               );
             return { probeAuthorized: true };
-          },
-          probeResult
+          }
         )
     );
   }

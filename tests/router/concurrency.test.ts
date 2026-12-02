@@ -12,8 +12,8 @@ import {
 } from "@simulatorlife/autodev-runtime/router/concurrency";
 
 test("parseConcurrencyConfig parses multiline and inline tables and rejects legacy max_threads", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(join(tmpdir(), "concurrency-test-"));
+  const file = join(directory, "config.toml");
   try {
     await writeFile(
       file,
@@ -45,7 +45,7 @@ test("parseConcurrencyConfig parses multiline and inline tables and rejects lega
       maxConcurrentThreadsPerSession: 0
     });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -54,8 +54,8 @@ test("parseConcurrencyConfig reads every valid TOML integer spelling", async () 
   // and `0x`/`0o`/`0b` are legal bases. Reading only `\d+` and stopping there
   // silently capped `1_000` at a single thread, which reads as a plausible
   // configuration rather than a parse failure.
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-integer-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(join(tmpdir(), "concurrency-integer-test-"));
+  const file = join(directory, "config.toml");
   try {
     const cases: [string, number][] = [
       ["1_000", 1000],
@@ -78,13 +78,13 @@ test("parseConcurrencyConfig reads every valid TOML integer spelling", async () 
       );
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 test("parseConcurrencyConfig reads full TOML documents around the agents table", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-toml-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(join(tmpdir(), "concurrency-toml-test-"));
+  const file = join(directory, "config.toml");
   try {
     const cases: [string, string, number | null][] = [
       [
@@ -125,7 +125,7 @@ test("parseConcurrencyConfig reads full TOML documents around the agents table",
       );
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -133,8 +133,8 @@ test("parseConcurrencyConfig reports malformed or unusable declarations as unrea
   // A TOML syntax error means nothing in the file can be trusted, and a
   // well-formed value that is not a usable limit is not a confirmed absent
   // cap either: both are "nobody knows", so both are `undefined`.
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-unread-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(join(tmpdir(), "concurrency-unread-test-"));
+  const file = join(directory, "config.toml");
   try {
     const sources: [string, string][] = [
       ["malformed TOML", "[agents\nmax_concurrent_threads_per_session = 2\n"],
@@ -174,14 +174,14 @@ test("parseConcurrencyConfig reports malformed or unusable declarations as unrea
       );
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 test("parseConcurrencyConfig warnings never echo config content from TOML parse errors", async () => {
   const sentinel = "SECRET_SENTINEL_9f3a1c";
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-redact-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(join(tmpdir(), "concurrency-redact-test-"));
+  const file = join(directory, "config.toml");
   const lines: string[] = [];
   const write = mock.method(process.stderr, "write", (chunk: unknown) => {
     lines.push(String(chunk));
@@ -203,13 +203,13 @@ max_concurrent_threads_per_session = 2
     assert.equal(output.includes(sentinel), false);
   } finally {
     write.mock.restore();
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 test("parseConcurrencyConfig reports filesystem failures by error code only", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-fscode-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(join(tmpdir(), "concurrency-fscode-test-"));
+  const file = join(directory, "config.toml");
   const lines: string[] = [];
   const write = mock.method(process.stderr, "write", (chunk: unknown) => {
     lines.push(String(chunk));
@@ -226,7 +226,7 @@ test("parseConcurrencyConfig reports filesystem failures by error code only", as
     assert.equal(output.includes("illegal operation"), false);
   } finally {
     write.mock.restore();
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -236,8 +236,10 @@ test("a config file nobody could read is not a config file that declares no limi
   // two are different claims: one is a deployment that runs without a cap on
   // purpose, the other is a cap the operator configured that has silently
   // stopped being enforced.
-  const dir = await mkdtemp(join(tmpdir(), "concurrency-unreadable-test-"));
-  const file = join(dir, "config.toml");
+  const directory = await mkdtemp(
+    join(tmpdir(), "concurrency-unreadable-test-")
+  );
+  const file = join(directory, "config.toml");
   try {
     // A directory where the file should be: the path is there, and the read
     // fails. That is the shape of a file that exists and cannot be read.
@@ -270,7 +272,7 @@ test("a config file nobody could read is not a config file that declares no limi
     // what is in force -- and the status says that is where it came from.
     assert.equal(status.configSource, "default");
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

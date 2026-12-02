@@ -49,7 +49,7 @@ import {
 } from "../src/providers/opencli-role.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { getRouterStatus, providerState } from "../src/router/http.ts";
-import { QUOTA_POLL } from "../src/router/quota-poll.ts";
+import { QuotaPoll } from "../src/router/quota-poll.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
@@ -1982,12 +1982,14 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
 });
 
 test("root and delegated selection share Router quota eligibility and never launch an exhausted candidate", async () => {
-  const saved = QUOTA_POLL.persistenceSnapshot();
-  QUOTA_POLL.restore(null);
+  const poll = new QuotaPoll({
+    credentials: { claude: () => ({ accountId: null, generation: "a".repeat(64) }) }
+  });
   const policy = new RoutingPolicy(
     ROUTING_POLICY.config,
     ROUTING_POLICY.configFile,
-    {}
+    {},
+    { quotaExclusion: (candidate, now) => poll.exclusion(candidate, now) }
   );
   for (const provider of policy.providerIds()) {
     for (const scope of ["orchestrator", "subagent"] as const) {
@@ -1999,7 +2001,7 @@ test("root and delegated selection share Router quota eligibility and never laun
     }
   }
   const now = Date.now();
-  QUOTA_POLL.beginRead(now)!.accept(
+  poll.beginRead(now)!.accept(
     {
       generatedAt: new Date(now).toISOString(),
       schemaVersion: 5,
@@ -2007,6 +2009,8 @@ test("root and delegated selection share Router quota eligibility and never laun
         {
           provider: "claude",
           accountKeys: ["default"],
+          source: "oauth",
+          attempts: [{ source: "env", status: "success" }],
           windows: [
             {
               id: "weekly",
@@ -2054,7 +2058,6 @@ test("root and delegated selection share Router quota eligibility and never laun
     );
   } finally {
     await manager.closeAllSessions();
-    QUOTA_POLL.restore(saved);
   }
 });
 

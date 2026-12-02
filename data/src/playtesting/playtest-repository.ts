@@ -35,7 +35,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import {
-  type ClickHouseParamValue as ClickHouseParameterValue,
+  type ClickHouseParameterValue,
   runParameterizedClickHouseStatement
 } from "../clickhouse/clickhouse-client.ts";
 import {

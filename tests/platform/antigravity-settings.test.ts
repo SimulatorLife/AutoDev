@@ -13,10 +13,10 @@ import {
   updateAntigravitySkills
 } from "@simulatorlife/autodev-runtime/platform/antigravity-settings";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("normalizes Antigravity read roots without allowing duplicates", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const home = join(directory, "home");
     const workspace = join(directory, "workspace");
     assert.deepEqual(
@@ -33,7 +33,7 @@ test("normalizes Antigravity read roots without allowing duplicates", () =>
   }));
 
 test("permission update projects .rulesync/permissions.jsonc, preserves user grants, prunes disabled MCPs, and is idempotent", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const path = join(directory, "settings.json");
     const home = join(directory, "home");
     const baseline = projectedAntigravityBaseline(home);
@@ -135,7 +135,7 @@ test("permission update projects .rulesync/permissions.jsonc, preserves user gra
   }));
 
 test("skill update replaces managed and obsolete entries while preserving unrelated entries", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const path = join(directory, "skills.json");
     const expected = join(directory, "canonical");
     const obsolete = join(directory, "obsolete");
@@ -171,7 +171,7 @@ test("skill update replaces managed and obsolete entries while preserving unrela
   }));
 
 test("skill status reports stale and missing registrations", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const path = join(directory, "skills.json");
     const expected = join(directory, "canonical");
     const obsolete = join(directory, "obsolete");

@@ -227,7 +227,21 @@ export function startRouterServer(port = PORT, host = HOST): Server {
       // its entry meanwhile. The poll owns the read: it captures the
       // credential each bound provider's evidence must be attributed to
       // before the read runs.
-      const read = QUOTA_POLL.beginRead(Date.now());
+      // Snapshot the exact environment before binding the collector's
+      // credential. Re-resolving the token after this capture could bind
+      // the response to a different Keychain generation.
+      const collectorEnvironment = claudeQuotaAxiEnvironment({
+        ...process.env,
+        PATH: [
+          runtimeBinDirectory,
+          path.dirname(process.execPath),
+          ...cliDirectories,
+          process.env.PATH
+        ]
+          .filter(Boolean)
+          .join(path.delimiter)
+      });
+      const read = QUOTA_POLL.beginRead(Date.now(), collectorEnvironment);
       if (read === null) {
         // Every provider is waiting. Reading anyway is the request the vendors
         // asked us not to make.
@@ -243,17 +257,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
           quotaAxiArguments(read.plan),
           {
             cwd: runtimePackageRoot,
-            env: claudeQuotaAxiEnvironment({
-              ...process.env,
-              PATH: [
-                runtimeBinDirectory,
-                path.dirname(process.execPath),
-                ...cliDirectories,
-                process.env.PATH
-              ]
-                .filter(Boolean)
-                .join(path.delimiter)
-            }),
+            env: collectorEnvironment,
             signal: quotaAxiAbort.signal
           }
         );

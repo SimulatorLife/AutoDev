@@ -278,11 +278,11 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
   const temporaryHome = realpathSync(
     mkdtempSync(join(tmpdir(), "autodev-quota-axi-agy-test-"))
   );
-  const fakeBinDir = join(temporaryHome, ".local", "bin");
+  const fakeBinDirectory = join(temporaryHome, ".local", "bin");
   const temporaryDirectory = join(temporaryHome, "tmp");
-  mkdirSync(fakeBinDir, { recursive: true });
+  mkdirSync(fakeBinDirectory, { recursive: true });
   mkdirSync(temporaryDirectory, { recursive: true });
-  const fakeAgyPath = join(fakeBinDir, "agy");
+  const fakeAgyPath = join(fakeBinDirectory, "agy");
   const fakeAgyPayload = {
     command: {
       name: "/quota",

@@ -210,19 +210,20 @@ export function deploymentDrift(
   const differing: string[] = [];
   const missing: string[] = [];
   let checked = 0;
-  const visit = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const filePath = path.join(dir, entry.name);
+  const visit = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const filePath = path.join(directory, entry.name);
       if (entry.isDirectory()) {
         visit(filePath);
         continue;
       }
       if (!entry.name.endsWith(".ts")) continue;
-      const rel = path.relative(installedRoot, filePath);
-      const source = path.join(checkoutSourceRoot, rel);
+      const relativePath = path.relative(installedRoot, filePath);
+      const source = path.join(checkoutSourceRoot, relativePath);
       checked += 1;
-      if (!existsSync(source)) missing.push(rel);
-      else if (fileDigest(source) !== fileDigest(filePath)) differing.push(rel);
+      if (!existsSync(source)) missing.push(relativePath);
+      else if (fileDigest(source) !== fileDigest(filePath))
+        differing.push(relativePath);
     }
   };
   visit(installedRoot);
@@ -236,11 +237,11 @@ export function readLogSummaries(codexHome: string): SessionLogFileSummary[] {
   const candidates = [
     path.join(codexHome, "run"),
     path.join(codexHome, "hooks")
-  ].flatMap((dir) =>
-    existsSync(dir)
-      ? readdirSync(dir)
+  ].flatMap((directory) =>
+    existsSync(directory)
+      ? readdirSync(directory)
           .filter((name) => name.endsWith(".log"))
-          .map((name) => path.join(dir, name))
+          .map((name) => path.join(directory, name))
       : []
   );
   return candidates
@@ -257,13 +258,13 @@ The bridge-log lines that report a problem worth surfacing.
 export function readBridgeLogAlerts(
   codexHome: string
 ): SessionBridgeLogAlert[] {
-  const hooksDir = path.join(codexHome, "hooks");
-  if (!existsSync(hooksDir)) return [];
+  const hooksDirectory = path.join(codexHome, "hooks");
+  if (!existsSync(hooksDirectory)) return [];
   const alerts: SessionBridgeLogAlert[] = [];
-  for (const name of readdirSync(hooksDir).sort(compareStrings)) {
+  for (const name of readdirSync(hooksDirectory).sort(compareStrings)) {
     if (!name.endsWith(".launchd.log")) continue;
     const { text } = readTailText(
-      path.join(hooksDir, name),
+      path.join(hooksDirectory, name),
       BRIDGE_LOG_TAIL_BYTES
     );
     const matched = text

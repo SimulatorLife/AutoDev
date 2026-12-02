@@ -813,13 +813,13 @@ function countImageObjects(root: unknown): number {
 }
 
 function normalizeSkillRoot(skillFilePath: string, cwd: string): string {
-  const rootDir = path.dirname(path.dirname(skillFilePath));
-  if (cwd !== "/" && isPathWithin(cwd, rootDir))
-    return `<repo>${rootDir.slice(cwd.length)}`;
+  const rootDirectory = path.dirname(path.dirname(skillFilePath));
+  if (cwd !== "/" && isPathWithin(cwd, rootDirectory))
+    return `<repo>${rootDirectory.slice(cwd.length)}`;
   const home = homedir();
-  if (home && isPathWithin(home, rootDir))
-    return `~${rootDir.slice(home.length)}`;
-  return rootDir;
+  if (home && isPathWithin(home, rootDirectory))
+    return `~${rootDirectory.slice(home.length)}`;
+  return rootDirectory;
 }
 
 function recordInitialDeveloperPrompt(

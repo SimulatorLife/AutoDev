@@ -14,10 +14,10 @@ import {
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "../app");
 
-function pageFiles(dir: string): string[] {
+function pageFiles(directory: string): string[] {
   const out: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
+  for (const entry of readdirSync(directory)) {
+    const full = join(directory, entry);
     if (statSync(full).isDirectory()) out.push(...pageFiles(full));
     else if (/page\.tsx?$/.test(full)) out.push(full);
   }

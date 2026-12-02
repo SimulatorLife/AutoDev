@@ -39,8 +39,8 @@ import {
 import { readControlApiConfig } from "../../../src/lib/server/control-api.ts";
 import {
   describeUsageEndpointFailure,
-  type UsageSearchParams as UsageSearchParameters,
-  usageSelectionFromSearchParams as usageSelectionFromSearchParameters
+  type UsageSearchParameters,
+  usageSelectionFromSearchParameters
 } from "../../../src/lib/server/openlit-usage.ts";
 import { loadUsageActiveSessions } from "../../../src/lib/server/usage-active-sessions.ts";
 import {

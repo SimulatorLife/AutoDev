@@ -15,10 +15,10 @@ import {
   ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
   ROUTER_WORKER_STARTUP_TIMEOUT_MS
 } from "../../runtime/src/shared/router-shutdown-budget.ts";
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("launchagent rendering replaces placeholders without replacement-string interpolation", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const template = join(directory, "template.plist");
     const target = join(directory, "nested", "service.plist");
     const values = {
@@ -42,7 +42,7 @@ test("launchagent rendering replaces placeholders without replacement-string int
   }));
 
 test("router LaunchAgent carries an explicit Antigravity override with XML escaping", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const template = join(directory, "template.plist");
     const target = join(directory, "service.plist");
     writeFileSync(
@@ -71,7 +71,7 @@ test("router LaunchAgent carries an explicit Antigravity override with XML escap
   }));
 
 test("launchagent drift check detects changed rendered output", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const template = join(directory, "template.plist");
     const target = join(directory, "service.plist");
     writeFileSync(template, "__CODEX_HOME__");
@@ -151,7 +151,7 @@ const RENDERED_VALUES = {
 };
 
 test("router LaunchAgent exit allowance covers candidate startup and worker settlement", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const template = new URL(
       "../../config/launchagents/com.codex.model-router.plist",
       import.meta.url
@@ -170,7 +170,7 @@ test("router LaunchAgent exit allowance covers candidate startup and worker sett
   }));
 
 test("every shipped LaunchAgent template renders with no unresolved placeholder", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     for (const label of LAUNCH_LABELS) {
       const template = new URL(
         `../../config/launchagents/${label}.plist`,
@@ -190,7 +190,7 @@ test("every shipped LaunchAgent template renders with no unresolved placeholder"
   }));
 
 test("the unresolved-placeholder guard fires and names the placeholder", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const template = join(directory, "template.plist");
     const target = join(directory, "service.plist");
     writeFileSync(
@@ -217,7 +217,7 @@ test("the unresolved-placeholder guard fires and names the placeholder", () =>
   }));
 
 test("resolveLaunchAgentValues derives the console port the installer renders", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     writeFileSync(
       join(directory, "package.json"),
       JSON.stringify({ engines: { node: process.versions.node } })
@@ -246,7 +246,7 @@ test("resolveLaunchAgentValues derives the console port the installer renders", 
   }));
 
 test("renderLaunchAgent skips rewriting identical target plists", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const template = join(directory, "template.plist");
     const target = join(directory, "service.plist");
     writeFileSync(template, "<string>__CODEX_HOME__</string>\n");

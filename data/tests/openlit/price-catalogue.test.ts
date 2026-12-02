@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-import { getAutoDevModels } from "@simulatorlife/autodev-data/openlit";
+import { getAutoDevelopmentModels } from "@simulatorlife/autodev-data/openlit";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
@@ -40,7 +40,7 @@ const SERVED_MODEL_IDS: ReadonlyArray<readonly [string, string]> = [
 
 function pricedModelIds(provider: string): Set<string> {
   return new Set(
-    getAutoDevModels()
+    getAutoDevelopmentModels()
       .filter((model) => model.provider === provider)
       .map((model) => model.modelId)
   );
@@ -82,7 +82,7 @@ const EFFORT_SUFFIXES = ["low", "medium", "high"] as const;
 
 test("every effort of a priced family is priced", () => {
   const byProvider = new Map<string, Set<string>>();
-  for (const model of getAutoDevModels()) {
+  for (const model of getAutoDevelopmentModels()) {
     const ids = byProvider.get(model.provider) ?? new Set<string>();
     ids.add(model.modelId);
     byProvider.set(model.provider, ids);

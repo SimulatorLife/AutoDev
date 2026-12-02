@@ -25,7 +25,7 @@ export function freePort(): Promise<number> {
 /**
 Run `callback` with a fresh temporary directory and remove it when `callback` returns or throws.
 */
-export function withTempDir<T>(
+export function withTemporaryDirectory<T>(
   callback: (directory: string) => T,
   prefix = "autodev-test-"
 ): T {

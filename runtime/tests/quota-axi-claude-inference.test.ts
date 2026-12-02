@@ -27,6 +27,8 @@ import { promisify } from "node:util";
 
 import type { QuotaAxiResponse } from "quota-axi";
 
+import { isClaudeSubscriptionQuotaRead } from "../src/providers/claude-credential.ts";
+
 const execFileAsync = promisify(execFile);
 const quotaAxi = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -111,9 +113,10 @@ async function readClaude(arguments_: readonly string[]) {
 }
 
 test("a 429 from the usage endpoint falls through to the inference reading", async () => {
-  const claude = await readClaude(["--allow-claude-inference"]);
+  const claude = await readClaude(["--allow-claude-inference", "--full"]);
 
   assert.equal(claude.state.status, "fresh");
+  assert.equal(isClaudeSubscriptionQuotaRead(claude), true, "the installed collector exposes the selected env-token inference source");
   assert.deepEqual(
     claude.windows.map((window) => [window.id, window.percentRemaining]),
     [

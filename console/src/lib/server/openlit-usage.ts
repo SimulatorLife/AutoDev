@@ -180,12 +180,12 @@ export function loadOpenLITTrace(
   return new OpenLITUsageClient(config).queryTrace(spanId);
 }
 
-export type UsageSearchParams = Readonly<
+export type UsageSearchParameters = Readonly<
   Record<string, string | readonly string[] | undefined>
 >;
 
-export function usageSelectionFromSearchParams(
-  searchParameters: UsageSearchParams,
+export function usageSelectionFromSearchParameters(
+  searchParameters: UsageSearchParameters,
   now = new Date()
 ): UsageFilterSelection {
   const rawRange = first(searchParameters.range);
@@ -307,11 +307,11 @@ shared session-identity rule, it never becomes an OpenTelemetry metric
 dimension, and it is carried separately from the filter selection so the
 fleet-wide query can be skipped entirely when it is present.
 */
-export function usageViewStateFromSearchParams(
-  searchParameters: UsageSearchParams,
+export function usageViewStateFromSearchParameters(
+  searchParameters: UsageSearchParameters,
   now = new Date()
 ): UsageViewState {
-  const selection = usageSelectionFromSearchParams(searchParameters, now);
+  const selection = usageSelectionFromSearchParameters(searchParameters, now);
   const rawSessionId = first(searchParameters.sessionId).trim();
   const validatedThreadId = first(searchParameters.threadId).trim();
   const threadId = safeAutoDevSessionId(validatedThreadId) ?? undefined;

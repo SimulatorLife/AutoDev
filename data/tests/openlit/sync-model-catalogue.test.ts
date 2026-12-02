@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  getAutoDevModels,
-  getAutoDevProviders
+  getAutoDevelopmentModels,
+  getAutoDevelopmentProviders
 } from "@simulatorlife/autodev-data/openlit";
 
-test("getAutoDevProviders returns all canonical AutoDev providers", () => {
-  const providers = getAutoDevProviders();
+test("getAutoDevelopmentProviders returns all canonical AutoDev providers", () => {
+  const providers = getAutoDevelopmentProviders();
   const providerIds = new Set(providers.map((p) => p.providerId));
 
   assert.ok(providerIds.has("claude"));
@@ -27,8 +27,8 @@ test("getAutoDevProviders returns all canonical AutoDev providers", () => {
   }
 });
 
-test("getAutoDevModels returns valid catalog models with non-negative pricing and positive context windows", () => {
-  const models = getAutoDevModels();
+test("getAutoDevelopmentModels returns valid catalog models with non-negative pricing and positive context windows", () => {
+  const models = getAutoDevelopmentModels();
   assert.ok(models.length > 0);
 
   const modelKeys = new Set<string>();

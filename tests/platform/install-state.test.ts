@@ -10,7 +10,7 @@ import {
   migrateEnvironmentSecretsToKeychain
 } from "@simulatorlife/autodev-runtime/platform/install-state";
 
-import { withTempDir as withTemporaryDirectory } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("bridge auth token is private and stable across installs", () =>
   withTemporaryDirectory((directory) => {

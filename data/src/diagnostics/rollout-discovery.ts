@@ -96,9 +96,9 @@ Every rollout file under one root, sorted by path.
 */
 export function rolloutFiles(root: string): string[] {
   const files: string[] = [];
-  const visit = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const filePath = path.join(dir, entry.name);
+  const visit = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const filePath = path.join(directory, entry.name);
       if (entry.isDirectory()) visit(filePath);
       else if (
         entry.name.startsWith("rollout-") &&

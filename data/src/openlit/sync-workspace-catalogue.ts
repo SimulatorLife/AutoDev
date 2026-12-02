@@ -21,13 +21,13 @@ interface CachedWorkspaceSyncRecord {
 const memoryWorkspaceSyncCache = new Map<string, CachedWorkspaceSyncRecord>();
 
 function resolveInstallCacheFile(repositoryRoot: string): string | null {
-  const gitDir = path.join(path.resolve(repositoryRoot), ".git");
+  const gitDirectory = path.join(path.resolve(repositoryRoot), ".git");
   try {
-    if (!lstatSync(gitDir).isDirectory()) return null;
+    if (!lstatSync(gitDirectory).isDirectory()) return null;
   } catch {
     return null;
   }
-  return path.join(gitDir, "autodev-install-cache.json");
+  return path.join(gitDirectory, "autodev-install-cache.json");
 }
 
 function readCachedWorkspaceSync(

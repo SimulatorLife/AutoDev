@@ -43,11 +43,11 @@ never reported, and one it does not know about always is.
 const consoleRoot = fileURLToPath(new URL("..", import.meta.url));
 const globalsCssPath = path.join(consoleRoot, "app", "globals.css");
 
-function collectSourceFiles(dir: string, found: string[] = []): string[] {
-  if (!existsSync(dir)) return found;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+function collectSourceFiles(directory: string, found: string[] = []): string[] {
+  if (!existsSync(directory)) return found;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-    const full = path.join(dir, entry.name);
+    const full = path.join(directory, entry.name);
     if (entry.isDirectory()) collectSourceFiles(full, found);
     else if (/\.tsx?$/u.test(entry.name)) found.push(full);
   }

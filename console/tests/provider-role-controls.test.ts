@@ -354,11 +354,11 @@ test("POST /api/providers/[provider]/roles/[role] rejects non-same-origin reques
       }
     }
   );
-  const res = await POST(request, {
+  const response = await POST(request, {
     params: Promise.resolve({ provider: "claude", role: "subagent" })
   });
-  assert.equal(res.status, 303);
-  const location = res.headers.get("location");
+  assert.equal(response.status, 303);
+  const location = response.headers.get("location");
   assert.ok(location?.includes("control=failed"));
 });
 
@@ -385,11 +385,11 @@ test("POST /api/providers/[provider]/roles/[role] rejects invalid field count", 
       body
     }
   );
-  const res = await POST(request, {
+  const response = await POST(request, {
     params: Promise.resolve({ provider: "claude", role: "subagent" })
   });
-  assert.equal(res.status, 303);
-  const location = res.headers.get("location");
+  assert.equal(response.status, 303);
+  const location = response.headers.get("location");
   assert.ok(location?.includes("control=failed"));
 });
 

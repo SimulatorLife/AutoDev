@@ -85,15 +85,16 @@ test("the shared name-link class composes the entity treatment", () => {
 
 test("no entity-link view spells its own hover treatment", () => {
   const offenders: string[] = [];
-  for (const rel of ENTITY_LINK_VIEWS) {
-    const source = readFileSync(join(FEATURES, rel), "utf8");
+  for (const relativePath of ENTITY_LINK_VIEWS) {
+    const source = readFileSync(join(FEATURES, relativePath), "utf8");
     const usesShared =
       source.includes("ENTITY_LINK_CLASS") ||
       source.includes("MONO_ID_LINK_CLASS");
-    if (!usesShared) offenders.push(`${rel}: uses neither shared class`);
+    if (!usesShared)
+      offenders.push(`${relativePath}: uses neither shared class`);
     // The hand-spelled form that predates the constant.
     if (/underline-offset-4\s+hover:underline/u.test(source)) {
-      offenders.push(`${rel}: still spells the underline pair inline`);
+      offenders.push(`${relativePath}: still spells the underline pair inline`);
     }
   }
   assert.deepEqual(offenders, [], offenders.join("\n"));

@@ -223,7 +223,7 @@ branch in a growing loop, and so the rules live in one place instead of being
 scattered between the walk and its caller. The walk reports the first fault it
 meets; this says why that one entry is a fault.
 */
-function readSkillEntry(skillsDir: string, entry: Dirent): SkillEntry {
+function readSkillEntry(skillsDirectory: string, entry: Dirent): SkillEntry {
   const skillLocation = `.rulesync/skills/${entry.name}/SKILL.md`;
   const unreadable = (error: unknown): SkillEntry => ({
     kind: "invalid",
@@ -253,7 +253,7 @@ function readSkillEntry(skillsDir: string, entry: Dirent): SkillEntry {
       ]
     };
   }
-  const skillPath = path.join(skillsDir, entry.name, "SKILL.md");
+  const skillPath = path.join(skillsDirectory, entry.name, "SKILL.md");
   let skillStat: ReturnType<typeof lstatSync>;
   try {
     skillStat = lstatSync(skillPath);
@@ -1671,11 +1671,11 @@ export class RuleSyncRepository {
         commands: []
       };
     }
-    const commandsDir = directory.path;
+    const commandsDirectory = directory.path;
 
     let entries: Dirent[];
     try {
-      entries = readdirSync(commandsDir, { withFileTypes: true });
+      entries = readdirSync(commandsDirectory, { withFileTypes: true });
     } catch (error) {
       return {
         source: COMMANDS_SOURCE,
@@ -1717,7 +1717,7 @@ export class RuleSyncRepository {
       }
       const name = entry.name.replace(MD_EXTENSION_PATTERN, "");
       let content: string;
-      const entryPath = path.join(commandsDir, entry.name);
+      const entryPath = path.join(commandsDirectory, entry.name);
       try {
         content = readFileSync(entryPath, "utf8");
       } catch (error) {
@@ -1788,8 +1788,8 @@ export class RuleSyncRepository {
           "The canonical commands directory could not be read."
       };
     }
-    const commandsDir = directory.path;
-    const entryPath = path.join(commandsDir, `${name}.md`);
+    const commandsDirectory = directory.path;
+    const entryPath = path.join(commandsDirectory, `${name}.md`);
     let stat: ReturnType<typeof lstatSync>;
     try {
       stat = lstatSync(entryPath);
@@ -2502,10 +2502,10 @@ export class RuleSyncRepository {
     if (directory.valid !== true || directory.path === null) {
       throw skillDirectoryError(directory);
     }
-    const skillDir = path.join(directory.path, name);
-    const skillPath = path.join(skillDir, "SKILL.md");
+    const skillDirectory = path.join(directory.path, name);
+    const skillPath = path.join(skillDirectory, "SKILL.md");
     try {
-      const directoryStat = lstatSync(skillDir);
+      const directoryStat = lstatSync(skillDirectory);
       if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
         throw new Error(SKILL_SOURCE_UNSAFE_MESSAGE);
       }
@@ -2553,11 +2553,11 @@ export class RuleSyncRepository {
         skills: []
       };
     }
-    const skillsDir = directory.path;
+    const skillsDirectory = directory.path;
 
     let entries: Dirent[];
     try {
-      entries = readdirSync(skillsDir, { withFileTypes: true });
+      entries = readdirSync(skillsDirectory, { withFileTypes: true });
     } catch (error) {
       return invalidSkills(
         ".rulesync/skills",
@@ -2573,7 +2573,7 @@ export class RuleSyncRepository {
     // so a skill directory that was a symlink and a SKILL.md whose frontmatter
     // named a different skill were indistinguishable on the page.
     for (const entry of entries) {
-      const outcome = readSkillEntry(skillsDir, entry);
+      const outcome = readSkillEntry(skillsDirectory, entry);
       if (outcome.kind === "invalid") return invalidSkills(...outcome.issue);
       if (outcome.kind === "skill") skills.push(outcome.skill);
     }

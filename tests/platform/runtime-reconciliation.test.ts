@@ -14,10 +14,10 @@ import {
   stalePaths
 } from "@simulatorlife/autodev-runtime/platform/runtime-reconciliation";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("stale path detection uses lstat and preserves input order", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const file = join(directory, "file");
     const link = join(directory, "link");
     const missing = join(directory, "missing");
@@ -27,7 +27,7 @@ test("stale path detection uses lstat and preserves input order", () =>
   }));
 
 test("reconciliation removes obsolete files and symlinks without following links", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const file = join(directory, "file");
     const link = join(directory, "link");
     const outside = join(directory, "outside");
@@ -44,7 +44,7 @@ test("reconciliation removes obsolete files and symlinks without following links
   }));
 
 test("directory reconciliation recursively removes only real directories", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const obsolete = join(directory, "obsolete");
     const nested = join(obsolete, "nested");
     mkdirSync(nested, { recursive: true });
@@ -57,7 +57,7 @@ test("directory reconciliation recursively removes only real directories", () =>
   }));
 
 test("removeStalePaths skips missing paths and preserves input order", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const first = join(directory, "first");
     const second = join(directory, "second");
     const third = join(directory, "third");

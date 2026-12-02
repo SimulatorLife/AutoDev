@@ -507,7 +507,32 @@ test(
         name: "workspace__" + GOAL_UI_TOOL,
         arguments: {}
       });
-      assert.equal(unboundProbe.isError, true);
+      assert.deepEqual(unboundProbe.structuredContent, { probeReady: true });
+      const standaloneCall = inConversation(client, "supergateway-probe-unbound");
+      const standalone = await standaloneCall({
+        name: "workspace__" + GOAL_UI_TOOL,
+        arguments: { mode: "automatic" }
+      });
+      assert.equal(standalone.isError ?? false, false);
+      const standalonePayload = standalone.structuredContent;
+      assert.ok(standalonePayload && typeof standalonePayload === "object" && "probePermit" in standalonePayload);
+      const standalonePermit = standalonePayload.probePermit;
+      assert.ok(typeof standalonePermit === "string");
+      const standaloneClaim = {
+        name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+        arguments: { permit: standalonePermit }
+      };
+      assert.equal((await callFirst(standaloneClaim)).isError, true);
+      assert.deepEqual((await standaloneCall(standaloneClaim)).structuredContent, {
+        probeAuthorized: true
+      });
+      assert.equal((await standaloneCall(standaloneClaim)).isError, true);
+      assert.match(JSON.stringify(await standaloneCall({
+        name: "workspace__get_workspace", arguments: {}
+      })), /unbound/u);
+      assert.equal((await standaloneCall({
+        name: "workspace__get_goal", arguments: {}
+      })).isError, true);
       const unbound = await callFirst({
         name: "workspace__get_workspace",
         arguments: {}

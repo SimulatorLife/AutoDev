@@ -49,7 +49,7 @@ export function workspacePlaytestApprovalPath(
 /**
 Same-origin Console mutation URL for one workspace's canonical configuration.
 */
-export function workspaceConfigurationPath(workspaceId: string): string {
+export function workspaceConfigPath(workspaceId: string): string {
   const [owner, repository] = segmentsForWorkspaceId(workspaceId);
   return `/api/workspaces/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}`;
 }

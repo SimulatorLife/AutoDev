@@ -46,6 +46,11 @@ import {
   quotaEntryForCandidate
 } from "@simulatorlife/autodev-core";
 
+import {
+  claudeCollectorCredential,
+  isClaudeSubscriptionQuotaRead,
+  readClaudeQuotaCredential
+} from "../providers/claude-credential.ts";
 import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
 
 type QuotaAxiEntry = QuotaAxiProvider;
@@ -144,6 +149,10 @@ interface CredentialBinding {
   The credential the provider's evidence must be attributed to.
   */
   readonly credential: () => ProviderCredential | null;
+  /** Capture an opaque credential from the exact collector environment. */
+  readonly collectorCredential?: (
+    environment: NodeJS.ProcessEnv
+  ) => ProviderCredential | null;
   /**
   Whether the entry was read through that credential's own source.
   */
@@ -153,9 +162,9 @@ interface CredentialBinding {
 /**
 The providers whose quota evidence is bound to a credential.
 
-Only a provider whose credential can change under the same lane needs one:
-Codex reads its native OAuth account, which can be switched or rotated while
-the lane key stays the same.
+A provider whose credential can change under the same lane needs a binding:
+Codex uses its native OAuth account; Claude uses the exact subscription token
+forwarded to the collector and the collector's successful source evidence.
 */
 const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialBinding>> = {
   codex: {
@@ -164,6 +173,11 @@ const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialBinding>> = {
       entry.source === "oauth" &&
       Array.isArray(entry.accountKeys) &&
       entry.accountKeys.includes("codex-home")
+  },
+  claude: {
+    credential: readClaudeQuotaCredential,
+    collectorCredential: claudeCollectorCredential,
+    readThrough: isClaudeSubscriptionQuotaRead
   }
 };
 
@@ -264,30 +278,44 @@ export class QuotaPoll {
   ): boolean {
     const binding = this.bindingFor(provider);
     if (binding === null) return true;
+    if (!before) {
+      this.invalidateEvidence(provider);
+      return false;
+    }
     const after = binding.credential();
     const account = isRecord(entry.account) ? entry.account : null;
     if (
-      !before ||
       !after ||
       !CREDENTIAL_GENERATION.test(before.generation) ||
       before.generation !== after.generation ||
       before.accountId !== after.accountId ||
-      (account?.accountId !== undefined &&
-        account.accountId !== after.accountId) ||
-      account?.identityStatus === "unverified"
+      (after.accountId !== null &&
+        ((account?.accountId !== undefined &&
+          account.accountId !== after.accountId) ||
+          account?.identityStatus === "unverified"))
     ) {
       this.invalidateEvidence(provider);
       return false;
     }
     if (this.boundGenerations.get(provider) !== after.generation)
       this.invalidateEvidence(provider);
+    if (
+      entry.state.status === "auth_required" ||
+      entry.state.authStatus === "unusable"
+    ) {
+      this.invalidateEvidence(provider);
+      return false;
+    }
     // A reused entry is an earlier answer served from the collector's cache,
     // not a reading; a reading that is not fresh says nothing new and must
     // not unbind what is already bound.
     if (entry.state.reused === true) return false;
     if (!isFreshQuotaEntry(entry))
       return this.boundGenerations.get(provider) === after.generation;
-    if (!binding.readThrough(entry) || account?.accountId !== after.accountId) {
+    if (
+      !binding.readThrough(entry) ||
+      (after.accountId !== null && account?.accountId !== after.accountId)
+    ) {
       this.invalidateEvidence(provider);
       return false;
     }
@@ -355,19 +383,26 @@ export class QuotaPoll {
 
   The poll captures the credential of every bound provider this read covers
   before the read runs, so the report that comes back is bound to the
-  credential that answered it. A credential that changed while the read ran
-  produced a report about a credential the Runtime no longer holds, and that
-  report is not evidence.
+  credential that answered it. Opaque token bindings require the exact
+  environment passed to the collector; an absent capture is not evidence.
+  A credential that changed while the read ran produced a report about a
+  credential the Runtime no longer holds, and that report is not evidence.
   */
-  beginRead(nowMs: number): QuotaPollRead | null {
+  beginRead(
+    nowMs: number,
+    collectorEnvironment?: NodeJS.ProcessEnv
+  ): QuotaPollRead | null {
     const plan = this.plan(nowMs);
     if (plan === null) return null;
     const credentials = new Map<string, ProviderCredential | null>();
     for (const provider of this.boundProviders(plan)) {
-      credentials.set(
-        provider,
-        this.bindingFor(provider)?.credential() ?? null
-      );
+      const binding = this.bindingFor(provider);
+      const credential = binding?.collectorCredential
+        ? collectorEnvironment === undefined
+          ? null
+          : binding.collectorCredential(collectorEnvironment)
+        : (binding?.credential() ?? null);
+      credentials.set(provider, credential);
     }
     return {
       plan,
@@ -485,14 +520,6 @@ export class QuotaPoll {
       : candidate.provider;
     const observations = this.routingEvidence.get(identity) ?? [];
     if (observations.length === 0) return null;
-    // Evidence bound to a credential speaks about that credential: it cannot
-    // refuse a candidate once the credential in force is a different one.
-    const binding = this.bindingFor(identity);
-    if (binding !== null) {
-      const bound = this.boundGenerations.get(identity);
-      const current = binding.credential();
-      if (bound === undefined || current?.generation !== bound) return null;
-    }
     for (const observation of observations) {
       const exclusion = candidateQuotaExclusion(
         observation.entry,
@@ -501,7 +528,20 @@ export class QuotaPoll {
         now,
         QUOTA_ROUTING_MAX_AGE_MS
       );
-      if (exclusion) return exclusion;
+      if (exclusion) {
+        // Resolve credentials only when a quota scope would actually refuse
+        // this candidate. Healthy readings need no synchronous secret lookup.
+        const binding = this.bindingFor(identity);
+        if (binding !== null) {
+          const bound = this.boundGenerations.get(identity);
+          if (
+            bound === undefined ||
+            binding.credential()?.generation !== bound
+          )
+            return null;
+        }
+        return exclusion;
+      }
     }
     return null;
   }

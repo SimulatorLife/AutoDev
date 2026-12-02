@@ -234,7 +234,7 @@ import {
 } from "../src/lib/server/control-api.ts";
 import {
   readOpenLITUsageConfig,
-  usageSelectionFromSearchParams as usageSelectionFromSearchParameters
+  usageSelectionFromSearchParameters
 } from "../src/lib/server/openlit-usage.ts";
 import { activeSessionsFromRuntime } from "../src/lib/server/usage-active-sessions.ts";
 import {
@@ -463,11 +463,11 @@ test("the icon set holds no glyph that nothing renders", () => {
   // declarations do not mark themselves as used.
   const consoleRoot = join(import.meta.dirname, "..");
   const usage = new Set<string>(NAV_ICONS);
-  for (const dir of ["src", "app"]) {
-    for (const relative of readdirSync(join(consoleRoot, dir), {
+  for (const directory of ["src", "app"]) {
+    for (const relative of readdirSync(join(consoleRoot, directory), {
       recursive: true
     })) {
-      const file = join(consoleRoot, dir, relative.toString());
+      const file = join(consoleRoot, directory, relative.toString());
       if (
         !/\.tsx?$/u.test(file) ||
         !statSync(file).isFile() ||
@@ -527,16 +527,16 @@ test("the Console UI contains no emojis", () => {
   };
   const offenders: string[] = [];
 
-  for (const dir of ["src", "app"]) {
-    for (const relative of readdirSync(join(consoleRoot, dir), {
+  for (const directory of ["src", "app"]) {
+    for (const relative of readdirSync(join(consoleRoot, directory), {
       recursive: true
     })) {
-      const file = join(consoleRoot, dir, relative.toString());
+      const file = join(consoleRoot, directory, relative.toString());
       if (!/\.tsx?$/u.test(file) || !statSync(file).isFile()) continue;
       const lines = readFileSync(file, "utf8").split("\n");
       for (const [index, line] of lines.entries()) {
         if (hasEmoji(line)) {
-          offenders.push(`${dir}/${relative}:${index + 1}: ${line.trim()}`);
+          offenders.push(`${directory}/${relative}:${index + 1}: ${line.trim()}`);
         }
       }
     }
@@ -577,11 +577,11 @@ test("missing evidence is reported in one word, from one constant", () => {
   const VOCABULARY_DECLARATIONS = [join("status", "StatusBadge.ts")];
   const consoleRoot = join(import.meta.dirname, "..");
   const offenders: string[] = [];
-  for (const dir of ["src", "app"]) {
-    for (const relative of readdirSync(join(consoleRoot, dir), {
+  for (const directory of ["src", "app"]) {
+    for (const relative of readdirSync(join(consoleRoot, directory), {
       recursive: true
     })) {
-      const file = join(consoleRoot, dir, relative.toString());
+      const file = join(consoleRoot, directory, relative.toString());
       if (
         !file.endsWith(".ts") ||
         !statSync(file).isFile() ||
@@ -4468,26 +4468,26 @@ test("fetchControlApiBinary transparently retries transient connection errors li
 });
 
 test("readControlApiConfig and readOpenLITUsageConfig fall back to canonical secret file when token is unset", () => {
-  const tempDir = mkdtempSync(join(tmpdir(), "autodev-console-test-secrets-"));
-  const secretFile = join(tempDir, "openlit-secrets.env");
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-console-test-secrets-"));
+  const secretFile = join(temporaryDirectory, "openlit-secrets.env");
   writeFileSync(
     secretFile,
     "AUTODEV_CONTROL_API_TOKEN=file-control-token\nAUTODEV_OPENLIT_USAGE_TOKEN=file-usage-token\n"
   );
   try {
     const controlConfig = readControlApiConfig({
-      CODEX_HOME: tempDir
+      CODEX_HOME: temporaryDirectory
     } as unknown as NodeJS.ProcessEnv);
     assert.ok(controlConfig);
     assert.equal(controlConfig.serviceToken, "file-control-token");
 
     const usageConfig = readOpenLITUsageConfig({
-      CODEX_HOME: tempDir
+      CODEX_HOME: temporaryDirectory
     });
     assert.ok(usageConfig);
     assert.equal(usageConfig.serviceToken, "file-usage-token");
   } finally {
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
 
@@ -12506,11 +12506,11 @@ test("an empty list names its resource instead of inheriting a generic sentence"
 
   // Coverage is asserted rather than assumed: an unreadable directory would
   // make the scan below pass without having looked at anything.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const scanned: string[] = [];
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     scanned.push(file);
     if (readFileSync(file, "utf8").includes("No items to display.")) {
@@ -17403,10 +17403,10 @@ test("no feature view hand-types a GET form: filter state belongs to FilterBar",
   // goes through the primitive. A hand-typed one is how four identical-looking
   // rows drifted into four different behaviours in the first place, so this
   // fails at the source rather than leaving it to a reviewer's eye.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     if (!/method:\s*"GET"/u.test(source) && !/method:\s*"get"/u.test(source)) {
@@ -17433,10 +17433,10 @@ test("no feature view hand-types a submit button: the Button vocabulary is share
   // A raw <button> is still legitimate where it is a control rather than a
   // submission (the enablement toggle renders a status pill). This guard is
   // specifically about submit buttons, which the shared Button owns.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     // A hand-typed submit button always carries its own className, because a
@@ -17511,10 +17511,10 @@ test("DetailDrawer is the shared selected-item panel, not a per-feature copy", (
 test("no feature view re-copies the selected-item drawer surface", () => {
   // bg-selected is the drawer's own surface. A feature that hand-writes it is
   // rebuilding the drawer instead of using it.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     if (source.includes("bg-selected") && !source.includes("DetailDrawer")) {
@@ -17602,11 +17602,11 @@ test("no feature view hand-types a code or config surface", () => {
   // class string. Referencing CODE_BLOCK_CLASS or CODE_SNIPPET_CLASS carries
   // font-mono through the constant instead, so the preview's markdown `pre`
   // override stays legal.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
   const surface = /createElement\(\s*"(?:pre|textarea)"\s*,\s*\{([^}]*)\}/gsu;
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(surface)) {
@@ -17668,10 +17668,10 @@ test("italic is the shared absent-state signal, not a style for real values", ()
 test("no feature view hand-types an empty state", () => {
   // The Console's "nothing here" was written by hand in three places, one of
   // which had drifted to a different font size.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     if (/\bitalic\b/.test(source) && !source.includes("EmptyState")) {
@@ -17703,12 +17703,12 @@ test("one grid ladder: every card row and labelled-fact row resolves its columns
     "prompts/PromptDetailView.ts"
   ]);
 
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
     const name = relative.toString();
     if (EXEMPT.has(name)) continue;
-    const file = join(featuresDir, name);
+    const file = join(featuresDirectory, name);
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     for (const m of source.matchAll(/className:\s*(["'`])([^"'`]*)\1/g)) {
@@ -17746,12 +17746,12 @@ test("every labelled fact has one implementation, and 'Not observed' has one spe
   // says evidence is missing, and a view that says "Unknown" beside a badge
   // that says "Not observed" makes the page contradict itself about whether
   // evidence is absent or actively wrong.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const detailCopies: string[] = [];
   const labelCopies: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
     const name = relative.toString();
-    const file = join(featuresDir, name);
+    const file = join(featuresDirectory, name);
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     const isBuildsOwnFact =
@@ -17913,11 +17913,11 @@ test("one page rhythm: every view body stacks its sections through the shared cl
   // body, whatever gap it chose. Inner stacks -- a panel's own `gap-1`, a filter
   // group's `gap-2` -- carry no hook and are untouched, which is why this does
   // not need to guess from the gap value.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
     const name = relative.toString();
-    const file = join(featuresDir, name);
+    const file = join(featuresDirectory, name);
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     if (!source.includes('"data-feature"') || source.includes("PageBody"))
@@ -17978,15 +17978,15 @@ test("Console source names values only through the theme", () => {
     MONO_VALUE_CLASS,
     MONO_META_CLASS
   ];
-  const srcDir = join(import.meta.dirname, "..", "src");
+  const sourceDirectory = join(import.meta.dirname, "..", "src");
   const rawSizes: string[] = [];
   const rawShades: string[] = [];
   const inlineRoles: string[] = [];
   const numberedShade =
     /\b(?:bg|text|border|ring|outline|divide|from|to|via|fill|stroke|shadow|accent|caret|decoration|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)-[0-9]/gu;
-  for (const relative of readdirSync(srcDir, { recursive: true })) {
+  for (const relative of readdirSync(sourceDirectory, { recursive: true })) {
     const name = relative.toString();
-    const file = join(srcDir, name);
+    const file = join(sourceDirectory, name);
     if (!/\.tsx?$/u.test(file) || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(/text-\[([^\]]+)\]/gu)) {
@@ -18430,10 +18430,10 @@ test("no feature view calls a shared component as a plain function", () => {
   //
   // Only names the file actually imports are considered, so a capitalised
   // platform global such as URLSearchParams is not mistaken for a component.
-  const featuresDir = join(import.meta.dirname, "..", "src", "features");
+  const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
   const offenders: string[] = [];
-  for (const relative of readdirSync(featuresDir, { recursive: true })) {
-    const file = join(featuresDir, relative.toString());
+  for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const file = join(featuresDirectory, relative.toString());
     if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
     const source = readFileSync(file, "utf8");
     const imported = importedNames(source);
@@ -18460,9 +18460,9 @@ test("client behavior stays in explicitly approved interaction islands", () => {
   const consoleRoot = join(import.meta.dirname, "..");
   const roots = ["app", "src"];
   const files: string[] = [];
-  const collect = (dir: string): void => {
-    for (const relative of readdirSync(dir, { recursive: true })) {
-      const file = join(dir, relative.toString());
+  const collect = (directory: string): void => {
+    for (const relative of readdirSync(directory, { recursive: true })) {
+      const file = join(directory, relative.toString());
       if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
       files.push(file);
     }

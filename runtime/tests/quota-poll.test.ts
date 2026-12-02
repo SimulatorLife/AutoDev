@@ -5,6 +5,11 @@ import test from "node:test";
 
 import type { QuotaAxiResponse } from "quota-axi";
 
+import {
+  claudeCollectorCredential,
+  isClaudeSubscriptionQuotaRead,
+  readClaudeQuotaCredential
+} from "../src/providers/claude-credential.ts";
 import { readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
 import {
   mergeQuotaPollPersistence,
@@ -38,6 +43,17 @@ function provider(
 const NOW = Date.parse("2026-11-15T16:40:18.000Z");
 const MINUTE = 60_000;
 const CLAUDE_INTERVAL = QUOTA_READ_INTERVAL_MS.claude!;
+const CLAUDE_CREDENTIAL = { accountId: null, generation: "a".repeat(64) };
+const CLAUDE_SOURCE = {
+  source: "oauth" as const,
+  attempts: [{ source: "env", status: "success" as const }]
+};
+function fixturePoll(intervals?: Readonly<Record<string, number>>): QuotaPoll {
+  return new QuotaPoll({
+    ...(intervals && { intervals }),
+    credentials: { claude: () => CLAUDE_CREDENTIAL }
+  });
+}
 
 const SESSION_WINDOW = {
   id: "five_hour",
@@ -74,7 +90,7 @@ function pollAfterRead(
   at = NOW,
   intervals?: Readonly<Record<string, number>>
 ): QuotaPoll {
-  const poll = new QuotaPoll(intervals === undefined ? {} : { intervals });
+  const poll = fixturePoll(intervals);
   assert.deepEqual(planAt(poll, at), FULL_READ);
   poll.beginRead(at)!.accept(report(providers), at);
   return poll;
@@ -300,6 +316,7 @@ function exhaustedProvider(
   reset: string | undefined = new Date(NOW + 7 * 86_400_000).toISOString()
 ): QuotaProvider {
   return provider(name, {
+    ...(name === "claude" ? CLAUDE_SOURCE : {}),
     windows: [
       {
         id: windowId,
@@ -351,7 +368,7 @@ test("a failed quota read preserves a known deadline and a newer valid recovery 
       failedAt
     );
   assert.ok(poll.exclusion(candidate, failedAt));
-  const restarted = new QuotaPoll();
+  const restarted = fixturePoll();
   assert.equal(restarted.restore(poll.persistenceSnapshot()), true);
   assert.ok(restarted.exclusion(candidate, failedAt));
   const recoveredAt = Date.parse("2026-11-15T17:38:16.000Z");
@@ -359,6 +376,7 @@ test("a failed quota read preserves a known deadline and a newer valid recovery 
     report(
       [
         provider("claude", {
+          ...CLAUDE_SOURCE,
           windows: [
             {
               id: "weekly",
@@ -426,7 +444,7 @@ test("model scope, ambiguous accounts and untrusted windows cannot exclude unrel
 
 test("an older generation cannot overwrite newer per-provider quota evidence", () => {
   const stale = pollAfterRead([provider("claude"), provider("codex")]);
-  const current = pollAfterRead([provider("claude"), provider("codex")]);
+  const current = pollAfterRead([provider("claude"), provider("codex")], NOW, {});
   const newAt = NOW + MINUTE;
   current
     .beginRead(newAt)!
@@ -444,7 +462,7 @@ test("an older generation cannot overwrite newer per-provider quota evidence", (
       report([provider("codex")], new Date(laterAt).toISOString()),
       laterAt
     );
-  const merged = new QuotaPoll();
+  const merged = fixturePoll();
   assert.ok(
     merged.restore(
       mergeQuotaPollPersistence(
@@ -681,7 +699,8 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
     exhaustedProvider("claude"),
     provider("codex")
   ]);
-  const next = new QuotaPoll({ intervals: {} });
+  assert.ok(original.exclusion(candidate, NOW));
+  const next = fixturePoll({});
   assert.ok(next.restore(original.persistenceSnapshot()));
   const later = NOW + MINUTE;
   next
@@ -696,7 +715,7 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
       ),
       later
     );
-  const merged = new QuotaPoll();
+  const merged = fixturePoll();
   assert.ok(
     merged.restore(
       mergeQuotaPollPersistence(
@@ -706,7 +725,7 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
     )
   );
   assert.equal(merged.exclusion(candidate, later), null);
-  const missing = new QuotaPoll({ intervals: {} });
+  const missing = fixturePoll({});
   assert.ok(missing.restore(original.persistenceSnapshot()));
   missing
     .beginRead(later)!
@@ -761,5 +780,113 @@ test("native Codex credential generation changes on file rotation and refuses al
     assert.equal(readCodexQuotaCredential(environment), null);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("Claude exact collector token binding accepts qualified sources and rejects fallback lanes", () => {
+  const env = { CLAUDE_CODE_OAUTH_TOKEN: "fixture-subscription-a", AUTODEV_DISABLE_KEYCHAIN: "1" };
+  const first = claudeCollectorCredential(env);
+  assert.ok(first);
+  assert.deepEqual(readClaudeQuotaCredential(env), first);
+  assert.equal(first.accountId, null);
+  const second = claudeCollectorCredential({ ...env, CLAUDE_CODE_OAUTH_TOKEN: "fixture-subscription-b" });
+  assert.ok(second);
+  assert.notEqual(first.generation, second.generation);
+  assert.equal(claudeCollectorCredential({ ...env, ANTHROPIC_API_KEY: "alternative" }), null);
+  assert.equal(claudeCollectorCredential({ ...env, ANTHROPIC_BASE_URL: "https://fixture.invalid" }), null);
+  assert.equal(claudeCollectorCredential({}), null);
+
+  const entry = exhaustedProvider("claude");
+  const native = {
+    ...entry, source: "cli" as const, attempts: [
+      { source: "env", status: "failed" as const },
+      { source: "claude-native-inference", status: "success" as const }
+    ]
+  };
+  assert.ok(isClaudeSubscriptionQuotaRead(entry));
+  assert.ok(isClaudeSubscriptionQuotaRead(native));
+  const candidate = { provider: "claude", model: "claude-opus-4-7" };
+  let current: typeof first | null = first;
+  // The real capture path reads the exact child environment. The injected
+  // reader models live keychain rotation without reading host credentials.
+  const poll = new QuotaPoll({ intervals: {}, credentials: { claude: () => current } });
+  poll.beginRead(NOW)!.accept(report([native]), NOW);
+  assert.ok(poll.exclusion(candidate, NOW));
+  const saved = poll.persistenceSnapshot();
+  assert.equal(saved.credentialGenerations?.claude, first.generation);
+  assert.doesNotMatch(JSON.stringify(saved), /fixture-subscription|claude-native-inference|"attempts"/u);
+  const restored = new QuotaPoll({ credentials: { claude: () => current } });
+  assert.ok(restored.restore(saved));
+  assert.ok(restored.exclusion(candidate, NOW));
+
+  const later = NOW + MINUTE;
+  const rotating = poll.beginRead(later)!;
+  current = second;
+  rotating.accept(report([native], new Date(later).toISOString()), later);
+  assert.equal(poll.exclusion(candidate, later), null);
+  assert.equal(restored.exclusion(candidate, later), null);
+
+  for (const rejected of [
+    { ...entry, attempts: [{ source: "oauth-file", status: "success" as const }] },
+    { ...native, attempts: [{ source: "claude-native-inference", status: "success" as const }] },
+    { ...native, accountKeys: ["default", "other-profile"] },
+    { ...entry, attempts: [] }
+  ]) {
+    poll.beginRead(later)!.accept(report([rejected], new Date(later).toISOString()), later);
+    assert.equal(poll.exclusion(candidate, later), null);
+  }
+  poll.beginRead(later)!.accept(report([native], new Date(later).toISOString()), later);
+  assert.ok(poll.exclusion(candidate, later));
+  current = null;
+  assert.equal(poll.exclusion(candidate, later), null);
+});
+
+test("Claude without a captured collector credential is display-only", () => {
+  const poll = new QuotaPoll();
+  poll.beginRead(NOW)!.accept(report([exhaustedProvider("claude")]), NOW);
+  assert.equal(poll.report?.providers[0]?.provider, "claude");
+  assert.equal(poll.exclusion({ provider: "claude", model: "claude-opus-4-7" }, NOW), null);
+  assert.equal(poll.persistenceSnapshot().credentialGenerations?.claude, undefined);
+});
+
+
+test("production Claude poll captures the actual collector environment, not a subsequent credential lookup", () => {
+  const name = "CLAUDE_CODE_OAUTH_TOKEN";
+  const original = process.env[name];
+  const disableKeychain = process.env.AUTODEV_DISABLE_KEYCHAIN;
+  const conflictingNames = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"
+  ];
+  const saved = new Map(conflictingNames.map((key) => [key, process.env[key]]));
+  try {
+    process.env.AUTODEV_DISABLE_KEYCHAIN = "1";
+    for (const key of conflictingNames) delete process.env[key];
+    process.env[name] = "fixture-collector-a";
+    const poll = new QuotaPoll({ intervals: {} });
+    const candidate = { provider: "claude", model: "claude-opus-4-7" };
+    const entry = exhaustedProvider("claude");
+    const before = poll.beginRead(NOW, { ...process.env })!;
+    process.env[name] = "fixture-collector-b";
+    before.accept(report([entry]), NOW);
+    assert.equal(poll.exclusion(candidate, NOW), null);
+    const next = poll.beginRead(NOW, { ...process.env })!;
+    next.accept(report([entry]), NOW);
+    assert.ok(poll.exclusion(candidate, NOW));
+    assert.equal(poll.persistenceSnapshot().credentialGenerations?.claude,
+      claudeCollectorCredential(process.env)?.generation);
+    process.env[name] = "fixture-collector-c";
+    assert.equal(poll.exclusion(candidate, NOW), null);
+  } finally {
+    if (original === undefined) delete process.env[name];
+    else process.env[name] = original;
+    if (disableKeychain === undefined) delete process.env.AUTODEV_DISABLE_KEYCHAIN;
+    else process.env.AUTODEV_DISABLE_KEYCHAIN = disableKeychain;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });

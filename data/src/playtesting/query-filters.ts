@@ -10,7 +10,7 @@ these fixed, pre-written clauses to include.
 
 import { SHA256_PATTERN } from "@simulatorlife/autodev-core";
 
-import type { ClickHouseParamValue as ClickHouseParameterValue } from "../clickhouse/clickhouse-client.ts";
+import type { ClickHouseParameterValue } from "../clickhouse/clickhouse-client.ts";
 import type { PlaytestKeysetCursor } from "./cursor.ts";
 import type {
   PlaytestBatchFilter,

@@ -114,9 +114,9 @@ the query string. That is the one path "no user values in SQL text" can be
 verified against; a second ad hoc interpolation site would reopen the gap
 this helper exists to close.
 */
-export type ClickHouseParamValue = string | number | boolean;
+export type ClickHouseParameterValue = string | number | boolean;
 
-function clickHouseParameterLiteral(value: ClickHouseParamValue): string {
+function clickHouseParameterLiteral(value: ClickHouseParameterValue): string {
   if (typeof value === "boolean") return value ? "1" : "0";
   return String(value);
 }
@@ -158,7 +158,7 @@ ceiling.
 export function runParameterizedClickHouseStatement(
   endpoint: string,
   query: string,
-  parameters: Readonly<Record<string, ClickHouseParamValue>> = {},
+  parameters: Readonly<Record<string, ClickHouseParameterValue>> = {},
   options: {
     readonly fetchImpl?: typeof fetch;
     readonly body?: string;
@@ -175,7 +175,7 @@ export function runParameterizedClickHouseStatement(
   const maxRetries = 2;
   return withClickHouseConnectionRetry(
     async () => {
-      const res = await fetchImpl(url.toString(), {
+      const response = await fetchImpl(url.toString(), {
         method: "POST",
         ...(options.body !== undefined && {
           headers: {
@@ -187,15 +187,15 @@ export function runParameterizedClickHouseStatement(
           options.timeoutMs ?? DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS
         )
       });
-      if (!res.ok) {
-        const failureBody = await res.text();
-        throw new ClickHouseStatementError(res.status, failureBody);
+      if (!response.ok) {
+        const failureBody = await response.text();
+        throw new ClickHouseStatementError(response.status, failureBody);
       }
       // The body is read inside the attempt so a truncated response is
       // retried with the request rather than surfaced as a partial result.
       // The promise is returned rather than awaited: the retry helper awaits
       // the attempt itself, so a truncated read still fails the attempt.
-      return res.text();
+      return response.text();
     },
     { maxRetries }
   );

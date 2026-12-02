@@ -40,8 +40,8 @@ import {
   describeUsageEndpointFailure,
   loadOpenLITSessionUsage,
   loadOpenLITTrace,
-  type UsageSearchParams as UsageSearchParameters,
-  usageViewStateFromSearchParams as usageViewStateFromSearchParameters
+  type UsageSearchParameters,
+  usageViewStateFromSearchParameters
 } from "../../src/lib/server/openlit-usage.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import { readUsageTelemetryWithTimestamp } from "../../src/lib/server/usage-telemetry.ts";

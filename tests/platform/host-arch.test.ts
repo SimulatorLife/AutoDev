@@ -10,7 +10,7 @@ import {
   runsNatively
 } from "@simulatorlife/autodev-runtime/platform/host-arch";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 import { executableHeader } from "./executable-header.ts";
 
 function writeExecutable(
@@ -46,7 +46,7 @@ test("a Rosetta process on Apple Silicon still reports the machine as arm64", ()
 });
 
 test("executable architecture is read from the Mach-O or ELF header", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     for (const [arch, expected] of [
       ["arm64", "arm64"],
       ["amd64", "amd64"],
@@ -71,7 +71,7 @@ test("executable architecture is read from the Mach-O or ELF header", () =>
   }));
 
 test("a universal binary runs natively on either architecture", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const universal = writeExecutable(
       directory,
       "universal",
@@ -103,7 +103,7 @@ function writeNodeProbe(
 }
 
 test("service Node pins a supported binary and prefers native architecture", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     writeFileSync(
       join(directory, "package.json"),
       JSON.stringify({ engines: { node: ">=26.13.1 <27" } })
@@ -153,7 +153,7 @@ test("service Node pins a supported binary and prefers native architecture", () 
   }));
 
 test("the managed shim resolves from the repository with a toolchain-only environment", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const pnpmHome = join(directory, "pnpm");
     const binDirectory = join(pnpmHome, "bin");
     const nativeArchitecture = process.arch === "arm64" ? "amd64" : "arm64";

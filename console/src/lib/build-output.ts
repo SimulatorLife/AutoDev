@@ -19,23 +19,23 @@ const STAGING_DIST_DIR_PATTERN = /^\.next-staging-[A-Za-z0-9-]+$/u;
 
 export function consoleDistributionDirectory(
   phase: string,
-  stagedBuildDir = process.env.AUTODEV_CONSOLE_BUILD_DIST_DIR,
-  stagedServerDir = process.env.AUTODEV_CONSOLE_SERVE_DIST_DIR
+  stagedBuildDirectory = process.env.AUTODEV_CONSOLE_BUILD_DIST_DIR,
+  stagedServerDirectory = process.env.AUTODEV_CONSOLE_SERVE_DIST_DIR
 ): string {
   if (phase === PHASE_DEVELOPMENT_SERVER) return CONSOLE_DEV_DIST_DIR;
   if (
     phase === PHASE_PRODUCTION_BUILD &&
-    stagedBuildDir !== undefined &&
-    STAGING_DIST_DIR_PATTERN.test(stagedBuildDir)
+    stagedBuildDirectory !== undefined &&
+    STAGING_DIST_DIR_PATTERN.test(stagedBuildDirectory)
   ) {
-    return stagedBuildDir;
+    return stagedBuildDirectory;
   }
   if (
     phase === PHASE_PRODUCTION_SERVER &&
-    stagedServerDir !== undefined &&
-    STAGING_DIST_DIR_PATTERN.test(stagedServerDir)
+    stagedServerDirectory !== undefined &&
+    STAGING_DIST_DIR_PATTERN.test(stagedServerDirectory)
   ) {
-    return stagedServerDir;
+    return stagedServerDirectory;
   }
   return CONSOLE_BUILD_DIST_DIR;
 }

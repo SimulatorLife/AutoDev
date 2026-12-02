@@ -26,7 +26,7 @@ import {
   writeRepositoryInstallCache
 } from "@simulatorlife/autodev-runtime/platform/runtime-files";
 
-import { withTempDir as withTemporaryDirectory } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 

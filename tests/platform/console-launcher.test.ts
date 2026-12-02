@@ -15,7 +15,7 @@ import {
   renderLaunchAgent
 } from "@simulatorlife/autodev-runtime/platform/launchagent";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
 const plistPath = join(
@@ -98,7 +98,7 @@ test("console LaunchAgent plist matches label, loopback service requirements and
 });
 
 test("console LaunchAgent rendering replaces all placeholders without interpolation drift", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const target = join(directory, "com.codex.autodev-console.rendered.plist");
     const values = {
       codexHome: "/tmp/codex/$val",
@@ -143,21 +143,24 @@ test("console LaunchAgent rendering replaces all placeholders without interpolat
   }));
 
 test("console launcher rejects a non-numeric port before starting Next", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const fakeRepository = join(directory, "repo");
     const codexHome = join(directory, "codex-home");
-    const consoleDir = join(fakeRepository, "console");
+    const consoleDirectory = join(fakeRepository, "console");
     const fakeNode = join(directory, "fake-node");
     const marker = join(directory, "node-was-invoked");
 
-    mkdirSync(join(consoleDir, ".next"), { recursive: true });
-    mkdirSync(join(consoleDir, "node_modules/next/dist/bin"), {
+    mkdirSync(join(consoleDirectory, ".next"), { recursive: true });
+    mkdirSync(join(consoleDirectory, "node_modules/next/dist/bin"), {
       recursive: true
     });
     mkdirSync(codexHome, { recursive: true });
-    writeFileSync(join(consoleDir, ".next/BUILD_ID"), "test-build-id-123\n");
     writeFileSync(
-      join(consoleDir, "node_modules/next/dist/bin/next"),
+      join(consoleDirectory, ".next/BUILD_ID"),
+      "test-build-id-123\n"
+    );
+    writeFileSync(
+      join(consoleDirectory, "node_modules/next/dist/bin/next"),
       "#!/usr/bin/env bash\nexit 0\n",
       { mode: 0o755 }
     );
@@ -199,10 +202,10 @@ test("console launcher rejects a non-numeric port before starting Next", () =>
   }));
 
 test("console launcher refuses to run and gives clear error if BUILD_ID is missing", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const fakeRepository = join(directory, "repo");
-    const consoleDir = join(fakeRepository, "console");
-    mkdirSync(consoleDir, { recursive: true });
+    const consoleDirectory = join(fakeRepository, "console");
+    mkdirSync(consoleDirectory, { recursive: true });
 
     const result = spawnSync("bash", [runScriptPath], {
       encoding: "utf8",
@@ -227,21 +230,24 @@ test("console launcher refuses to run and gives clear error if BUILD_ID is missi
   }));
 
 test("console launcher adheres to loopback binding contract, exact-key tokens, and URL overrides", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const fakeRepository = join(directory, "repo");
     const codexHome = join(directory, "codex-home");
-    const consoleDir = join(fakeRepository, "console");
-    const buildIdDir = join(consoleDir, ".next");
-    const nextBinDir = join(consoleDir, "node_modules/next/dist/bin");
+    const consoleDirectory = join(fakeRepository, "console");
+    const buildIdDirectory = join(consoleDirectory, ".next");
+    const nextBinDirectory = join(
+      consoleDirectory,
+      "node_modules/next/dist/bin"
+    );
     const fakeNode = join(directory, "fake-node");
-    const fakeNext = join(nextBinDir, "next");
+    const fakeNext = join(nextBinDirectory, "next");
 
-    mkdirSync(buildIdDir, { recursive: true });
-    mkdirSync(nextBinDir, { recursive: true });
+    mkdirSync(buildIdDirectory, { recursive: true });
+    mkdirSync(nextBinDirectory, { recursive: true });
     mkdirSync(codexHome, { recursive: true });
 
     // Touch BUILD_ID
-    writeFileSync(join(buildIdDir, "BUILD_ID"), "test-build-id-123\n");
+    writeFileSync(join(buildIdDirectory, "BUILD_ID"), "test-build-id-123\n");
     // Touch next executable
     writeFileSync(fakeNext, "#!/usr/bin/env bash\necho next\n");
     chmodSync(fakeNext, 0o755);
@@ -357,7 +363,7 @@ test("console launcher adheres to loopback binding contract, exact-key tokens, a
     // `.next` the launcher just gated on, or it reports no production build.
     assert.equal(
       lines.PWD,
-      consoleDir,
+      consoleDirectory,
       "Next must be exec'd from the console directory that holds the production build"
     );
 
@@ -408,19 +414,22 @@ test("console launcher adheres to loopback binding contract, exact-key tokens, a
   }));
 
 test("console launcher reports a backend that did not answer as a temporary failure", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const fakeRepository = join(directory, "repo");
     const codexHome = join(directory, "codex-home");
-    const consoleDir = join(fakeRepository, "console");
-    const buildIdDir = join(consoleDir, ".next");
-    const nextBinDir = join(consoleDir, "node_modules/next/dist/bin");
+    const consoleDirectory = join(fakeRepository, "console");
+    const buildIdDirectory = join(consoleDirectory, ".next");
+    const nextBinDirectory = join(
+      consoleDirectory,
+      "node_modules/next/dist/bin"
+    );
     const fakeNode = join(directory, "fake-node");
-    const fakeNext = join(nextBinDir, "next");
+    const fakeNext = join(nextBinDirectory, "next");
 
-    mkdirSync(buildIdDir, { recursive: true });
-    mkdirSync(nextBinDir, { recursive: true });
+    mkdirSync(buildIdDirectory, { recursive: true });
+    mkdirSync(nextBinDirectory, { recursive: true });
     mkdirSync(codexHome, { recursive: true });
-    writeFileSync(join(buildIdDir, "BUILD_ID"), "test-build-id-123\n");
+    writeFileSync(join(buildIdDirectory, "BUILD_ID"), "test-build-id-123\n");
     writeFileSync(fakeNext, "#!/usr/bin/env bash\necho next\n");
     chmodSync(fakeNext, 0o755);
     writeFileSync(
@@ -472,19 +481,22 @@ test("console launcher reports a backend that did not answer as a temporary fail
   }));
 
 test("console launcher terminates slow sibling preflight instead of blocking when one backend fails", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const fakeRepository = join(directory, "repo");
     const codexHome = join(directory, "codex-home");
-    const consoleDir = join(fakeRepository, "console");
-    const buildIdDir = join(consoleDir, ".next");
-    const nextBinDir = join(consoleDir, "node_modules/next/dist/bin");
+    const consoleDirectory = join(fakeRepository, "console");
+    const buildIdDirectory = join(consoleDirectory, ".next");
+    const nextBinDirectory = join(
+      consoleDirectory,
+      "node_modules/next/dist/bin"
+    );
     const fakeNode = join(directory, "fake-node");
-    const fakeNext = join(nextBinDir, "next");
+    const fakeNext = join(nextBinDirectory, "next");
 
-    mkdirSync(buildIdDir, { recursive: true });
-    mkdirSync(nextBinDir, { recursive: true });
+    mkdirSync(buildIdDirectory, { recursive: true });
+    mkdirSync(nextBinDirectory, { recursive: true });
     mkdirSync(codexHome, { recursive: true });
-    writeFileSync(join(buildIdDir, "BUILD_ID"), "test-build-id-123\n");
+    writeFileSync(join(buildIdDirectory, "BUILD_ID"), "test-build-id-123\n");
     writeFileSync(fakeNext, "#!/usr/bin/env bash\necho next\n");
     chmodSync(fakeNext, 0o755);
     writeFileSync(
@@ -533,7 +545,7 @@ test("console launcher terminates slow sibling preflight instead of blocking whe
   }));
 
 test("console ensure script resolves node and dispatches to console-ensure module", () =>
-  withTempDir((directory) => {
+  withTemporaryDirectory((directory) => {
     const fakeNode = join(directory, "fake-node");
     const fakeModule = join(directory, "fake-console-ensure.ts");
 

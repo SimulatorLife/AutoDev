@@ -15,10 +15,10 @@ import {
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(directory: string): string[] {
   const out: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
+  for (const entry of readdirSync(directory)) {
+    const full = join(directory, entry);
     if (statSync(full).isDirectory()) out.push(...sourceFiles(full));
     else if (/\.tsx?$/.test(full)) out.push(full);
   }

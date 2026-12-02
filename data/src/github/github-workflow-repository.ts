@@ -118,10 +118,14 @@ export class GithubWorkflowRepository {
   }
 
   readWorkflowCatalog(): GithubWorkflowCatalogRead {
-    const workflowsDir = path.join(this.repositoryRoot, ".github", "workflows");
+    const workflowsDirectory = path.join(
+      this.repositoryRoot,
+      ".github",
+      "workflows"
+    );
     let filenames: string[];
     try {
-      filenames = readdirSync(workflowsDir)
+      filenames = readdirSync(workflowsDirectory)
         .filter((filename) => WORKFLOW_FILE_PATTERN.test(filename))
         .sort(compareStrings);
     } catch {
@@ -132,7 +136,7 @@ export class GithubWorkflowRepository {
     for (const filename of filenames) {
       let content: string;
       try {
-        content = readFileSync(path.join(workflowsDir, filename), "utf8");
+        content = readFileSync(path.join(workflowsDirectory, filename), "utf8");
       } catch {
         return { status: "unavailable", workflows: [] };
       }

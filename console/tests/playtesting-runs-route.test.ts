@@ -488,10 +488,10 @@ test("autonomous-visual launch strictly rejects invalid payloads before contacti
     // 5. limits with missing key
     const missingLimit = { ...VALID_VISUAL_LIMITS };
     delete (missingLimit as any).artifactBytesPerEpisode;
-    const resMissing = await POST(
+    const missingLimitResponse = await POST(
       visualRequest({ ...base, limits: missingLimit })
     );
-    assert.equal(resMissing.status, 400);
+    assert.equal(missingLimitResponse.status, 400);
 
     // 6. limits out of bounds (maxStepsPerEpisode > 10,000)
     const outOfBounds = await POST(

@@ -2546,9 +2546,12 @@ test("a prompt detail whose command could not be read is not an unknown prompt",
     // says the source is invalid, and the detail used to answer 404 anyway --
     // "this prompt does not exist" -- for a prompt that is present and
     // unreadable.
-    const commandsDir = join(repositoryRoot, ".rulesync", "commands");
-    mkdirSync(commandsDir, { recursive: true });
-    writeFileSync(join(commandsDir, "audit.md"), "No command frontmatter.");
+    const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
+    mkdirSync(commandsDirectory, { recursive: true });
+    writeFileSync(
+      join(commandsDirectory, "audit.md"),
+      "No command frontmatter."
+    );
     const detail = await call(
       "GET",
       `${CONTROL_API_PATHS.prompts}/audit`,
@@ -2578,8 +2581,8 @@ test("a prompt that is not there is still an unknown prompt", async () => {
   const repositoryRoot = mkdtempSync(join(tmpdir(), "autodev-prompt-absent-"));
   try {
     configure();
-    const commandsDir = join(repositoryRoot, ".rulesync", "commands");
-    mkdirSync(commandsDir, { recursive: true });
+    const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
+    mkdirSync(commandsDirectory, { recursive: true });
     const detail = await call(
       "GET",
       `${CONTROL_API_PATHS.prompts}/absent`,
@@ -2605,9 +2608,12 @@ test("a prompt version whose catalogue could not be read is not an unknown versi
     // names the commands is broken, so nobody can say whether this command has
     // a committed version at all -- which is not the same as the version not
     // existing.
-    const commandsDir = join(repositoryRoot, ".rulesync", "commands");
-    mkdirSync(commandsDir, { recursive: true });
-    writeFileSync(join(commandsDir, "audit.md"), "No command frontmatter.");
+    const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
+    mkdirSync(commandsDirectory, { recursive: true });
+    writeFileSync(
+      join(commandsDirectory, "audit.md"),
+      "No command frontmatter."
+    );
     const version = await call(
       "GET",
       `${CONTROL_API_PATHS.prompts}/audit/versions/${"a".repeat(40)}`,
@@ -2641,9 +2647,14 @@ test("a skill whose catalogue could not be read is not an unknown skill", async 
     // A skill whose SKILL.md cannot be parsed. The catalogue is invalid, and
     // a read that answered 404 would say the skill does not exist when nobody
     // could read the file that would have said whether it does.
-    const skillsDir = join(repositoryRoot, ".rulesync", "skills", "audit");
-    mkdirSync(skillsDir, { recursive: true });
-    writeFileSync(join(skillsDir, "SKILL.md"), "No skill frontmatter.");
+    const skillsDirectory = join(
+      repositoryRoot,
+      ".rulesync",
+      "skills",
+      "audit"
+    );
+    mkdirSync(skillsDirectory, { recursive: true });
+    writeFileSync(join(skillsDirectory, "SKILL.md"), "No skill frontmatter.");
 
     // The collection says the catalogue could not be applied, and says why.
     const catalogue = await call(
@@ -3677,10 +3688,10 @@ test("the prompts catalogue says when its role prompts were not read", async () 
   );
   try {
     configure();
-    const commandsDir = join(repositoryRoot, ".rulesync", "commands");
-    mkdirSync(commandsDir, { recursive: true });
+    const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
+    mkdirSync(commandsDirectory, { recursive: true });
     await writeFileSync(
-      join(commandsDir, "audit.md"),
+      join(commandsDirectory, "audit.md"),
       "---\ntargets: [codexcli]\ndescription: Review source.\n---\n\n# Audit\n"
     );
     const options = { repositoryRoot };
@@ -3727,9 +3738,9 @@ test("Control API exposes bounded Git prompt history and selected-version diff a
   );
   try {
     configure();
-    const commandsDir = join(repositoryRoot, ".rulesync", "commands");
-    mkdirSync(commandsDir, { recursive: true });
-    const commandPath = join(commandsDir, "audit.md");
+    const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
+    mkdirSync(commandsDirectory, { recursive: true });
+    const commandPath = join(commandsDirectory, "audit.md");
     const canonical =
       "---\ntargets: [codexcli]\ndescription: Review source.\n---\n\n# Audit\n\nReview the source.\n";
     await writeFileSync(commandPath, canonical);
@@ -3844,9 +3855,9 @@ test("Control API pages prompt history and opens a revision from an older page",
   );
   try {
     configure();
-    const commandsDir = join(repositoryRoot, ".rulesync", "commands");
-    mkdirSync(commandsDir, { recursive: true });
-    const commandPath = join(commandsDir, "audit.md");
+    const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
+    mkdirSync(commandsDirectory, { recursive: true });
+    const commandPath = join(commandsDirectory, "audit.md");
     execFileSync("git", ["-C", repositoryRoot, "init", "-q"]);
     execFileSync("git", ["-C", repositoryRoot, "config", "user.name", "Tests"]);
     execFileSync("git", [
@@ -4003,10 +4014,10 @@ test("a canonical command is read-only: a write is refused and the source is unt
     join(tmpdir(), "autodev-prompt-control-repository-")
   );
   const codexHome = mkdtempSync(join(tmpdir(), "autodev-prompt-control-home-"));
-  const commandsDir = join(repositoryRoot, ".rulesync", "commands");
+  const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
   try {
     configure();
-    cpSync(join(process.cwd(), ".rulesync", "commands"), commandsDir, {
+    cpSync(join(process.cwd(), ".rulesync", "commands"), commandsDirectory, {
       recursive: true
     });
     cpSync(
@@ -4235,19 +4246,19 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
       new GithubActionsAdapter({ fetchFn: mockFetch })
     );
 
-    const res = await call("GET", CONTROL_API_PATHS.github, {
+    const result = await call("GET", CONTROL_API_PATHS.github, {
       actor: "viewer-a"
     });
-    assert.equal(res.response.statusCode, 200);
-    assert.equal(res.body.schema, "autodev-control-github-v1");
-    assert.equal(res.body.readOnly, true);
-    assert.equal(res.body.catalogStatus, "valid");
-    assert.equal(res.body.runtimeFactsAvailable, true);
-    assert.equal(res.body.runtimeStatus, "available");
-    assert.equal(res.body.repository, "SimulatorLife/AutoDev");
+    assert.equal(result.response.statusCode, 200);
+    assert.equal(result.body.schema, "autodev-control-github-v1");
+    assert.equal(result.body.readOnly, true);
+    assert.equal(result.body.catalogStatus, "valid");
+    assert.equal(result.body.runtimeFactsAvailable, true);
+    assert.equal(result.body.runtimeStatus, "available");
+    assert.equal(result.body.repository, "SimulatorLife/AutoDev");
 
     // Scoped statistics
-    assert.deepEqual(res.body.stats, {
+    assert.deepEqual(result.body.stats, {
       totalRuns: 3,
       successfulRuns: 1,
       failedRuns: 1,
@@ -4256,11 +4267,11 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
       successRate: 0.5
     });
 
-    assert.equal(res.body.recentRuns.length, 3);
-    assert.equal(res.body.recentRuns[0].id, 5001);
+    assert.equal(result.body.recentRuns.length, 3);
+    assert.equal(result.body.recentRuns[0].id, 5001);
 
     // Correlated workflow definitions
-    const scheduler = res.body.workflows.find(
+    const scheduler = result.body.workflows.find(
       (w: { id: string }) => w.id === "_scheduler.yml"
     );
     assert.ok(scheduler);
@@ -4271,7 +4282,7 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
     assert.equal(scheduler.lastRunConclusion, "success");
     assert.deepEqual(scheduler.schedules, ["*/15 * * * *"]);
 
-    const agentInvoke = res.body.workflows.find(
+    const agentInvoke = result.body.workflows.find(
       (w: { id: string }) => w.id === "agent-invoke.yml"
     );
     assert.ok(agentInvoke);
@@ -4379,24 +4390,24 @@ test("Control API /control/github rejects unconfigured workspace repositories", 
     process.env.AUTODEV_GITHUB_TOKEN = "ghp_mock_token_123";
     process.env.AUTODEV_GITHUB_REPOSITORY = "UnconfiguredOrg/UntrustedRepo";
 
-    const res = await call("GET", CONTROL_API_PATHS.github, {
+    const result = await call("GET", CONTROL_API_PATHS.github, {
       actor: "viewer-a"
     });
-    assert.equal(res.response.statusCode, 200);
-    assert.equal(res.body.runtimeFactsAvailable, false);
-    assert.equal(res.body.runtimeStatus, "invalid");
-    assert.equal(res.body.repository, "UnconfiguredOrg/UntrustedRepo");
-    assert.equal(res.body.stats, null);
+    assert.equal(result.response.statusCode, 200);
+    assert.equal(result.body.runtimeFactsAvailable, false);
+    assert.equal(result.body.runtimeStatus, "invalid");
+    assert.equal(result.body.repository, "UnconfiguredOrg/UntrustedRepo");
+    assert.equal(result.body.stats, null);
     // The Actions read did not happen, so the runs were never asked for.
     // An empty list here would claim the workflows had never run.
-    assert.equal(res.body.recentRuns, null);
+    assert.equal(result.body.recentRuns, null);
     assert.ok(
-      res.body.runtimeMessage.includes(
+      result.body.runtimeMessage.includes(
         "not a recognized workspace in config/workspaces.json"
       )
     );
     // All workflows default to unavailable
-    for (const workflow of res.body.workflows) {
+    for (const workflow of result.body.workflows) {
       assert.equal(workflow.actionsState, "unavailable");
     }
   } finally {
@@ -4515,18 +4526,18 @@ test("Control API /control/github reads public repository Actions data without a
       new GithubActionsAdapter({ fetchFn: mockFetch })
     );
 
-    const res = await call("GET", CONTROL_API_PATHS.github, {
+    const result = await call("GET", CONTROL_API_PATHS.github, {
       actor: "viewer-a"
     });
-    assert.equal(res.response.statusCode, 200);
-    assert.equal(res.body.runtimeFactsAvailable, true);
-    assert.equal(res.body.runtimeStatus, "available");
-    assert.equal(res.body.repository, "SimulatorLife/AutoDev");
-    assert.equal(res.body.stats.totalRuns, 1);
-    assert.equal(res.body.stats.successfulRuns, 1);
-    assert.equal(res.body.recentRuns.length, 1);
+    assert.equal(result.response.statusCode, 200);
+    assert.equal(result.body.runtimeFactsAvailable, true);
+    assert.equal(result.body.runtimeStatus, "available");
+    assert.equal(result.body.repository, "SimulatorLife/AutoDev");
+    assert.equal(result.body.stats.totalRuns, 1);
+    assert.equal(result.body.stats.successfulRuns, 1);
+    assert.equal(result.body.recentRuns.length, 1);
     assert.deepEqual(authorizationHeaders, [null, null]);
-    const scheduler = res.body.workflows.find(
+    const scheduler = result.body.workflows.find(
       (workflow: { id: string }) => workflow.id === "_scheduler.yml"
     );
     assert.ok(scheduler);
@@ -4556,14 +4567,14 @@ test("Control API /control/github remains unavailable when no repository is boun
       })
     );
 
-    const res = await call("GET", CONTROL_API_PATHS.github, {
+    const result = await call("GET", CONTROL_API_PATHS.github, {
       actor: "viewer-a"
     });
-    assert.equal(res.response.statusCode, 200);
-    assert.equal(res.body.runtimeFactsAvailable, false);
-    assert.equal(res.body.runtimeStatus, "unavailable");
-    assert.equal(res.body.repository, null);
-    assert.match(String(res.body.runtimeMessage), /no repository is bound/u);
+    assert.equal(result.response.statusCode, 200);
+    assert.equal(result.body.runtimeFactsAvailable, false);
+    assert.equal(result.body.runtimeStatus, "unavailable");
+    assert.equal(result.body.repository, null);
+    assert.match(String(result.body.runtimeMessage), /no repository is bound/u);
     assert.equal(fetchCalls, 0);
   } finally {
     setGithubActionsAdapterForTests(null);
@@ -4584,13 +4595,13 @@ test("Control API /control/github treats a GitHub 403 as unavailable, not invali
       })
     );
 
-    const res = await call("GET", CONTROL_API_PATHS.github, {
+    const result = await call("GET", CONTROL_API_PATHS.github, {
       actor: "viewer-a"
     });
-    assert.equal(res.response.statusCode, 200);
-    assert.equal(res.body.runtimeFactsAvailable, false);
-    assert.equal(res.body.runtimeStatus, "unavailable");
-    assert.match(String(res.body.runtimeMessage), /403 Forbidden/u);
+    assert.equal(result.response.statusCode, 200);
+    assert.equal(result.body.runtimeFactsAvailable, false);
+    assert.equal(result.body.runtimeStatus, "unavailable");
+    assert.match(String(result.body.runtimeMessage), /403 Forbidden/u);
   } finally {
     setGithubActionsAdapterForTests(null);
     restoreEnvironment(saved);
@@ -4617,15 +4628,15 @@ test("Control API /control/github handles API failure without leaking token", as
       new GithubActionsAdapter({ fetchFn: mockFetch })
     );
 
-    const res = await call("GET", CONTROL_API_PATHS.github, {
+    const result = await call("GET", CONTROL_API_PATHS.github, {
       actor: "viewer-a"
     });
-    assert.equal(res.response.statusCode, 200);
-    assert.equal(res.body.runtimeFactsAvailable, false);
-    assert.equal(res.body.runtimeStatus, "invalid");
-    assert.equal(res.body.stats, null);
-    assert.equal(res.body.runtimeMessage.includes(SECRET_TOKEN), false);
-    assert.ok(res.body.runtimeMessage.includes("[REDACTED]"));
+    assert.equal(result.response.statusCode, 200);
+    assert.equal(result.body.runtimeFactsAvailable, false);
+    assert.equal(result.body.runtimeStatus, "invalid");
+    assert.equal(result.body.stats, null);
+    assert.equal(result.body.runtimeMessage.includes(SECRET_TOKEN), false);
+    assert.ok(result.body.runtimeMessage.includes("[REDACTED]"));
   } finally {
     setGithubActionsAdapterForTests(null);
     restoreEnvironment(saved);

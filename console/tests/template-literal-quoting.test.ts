@@ -6,11 +6,11 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(directory: string): string[] {
   const out: string[] = [];
-  for (const entry of readdirSync(dir)) {
+  for (const entry of readdirSync(directory)) {
     if (entry === "node_modules" || entry === ".next") continue;
-    const full = join(dir, entry);
+    const full = join(directory, entry);
     if (statSync(full).isDirectory()) out.push(...sourceFiles(full));
     else if (/\.tsx?$/.test(full)) out.push(full);
   }

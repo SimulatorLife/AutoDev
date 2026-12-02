@@ -209,10 +209,10 @@ test("a role change that cannot be persisted is not left steering routing", asyn
     priority: 1,
     model: "claude-opus-5-5"
   });
-  const server: Server = createServer((request, res) => {
+  const server: Server = createServer((request, response) => {
     void handleControlApiRequest(
       request,
-      res,
+      response,
       new URL(request.url ?? "/", "http://127.0.0.1").pathname
     );
   });

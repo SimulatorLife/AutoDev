@@ -270,11 +270,11 @@ test("an instant has one owner, so no view can spell one of its own", () => {
     join(ui, "InstantDisplay.ts")
   ]);
   const offenders: string[] = [];
-  for (const dir of ["src", "app"]) {
-    for (const relative of readdirSync(join(consoleRoot, dir), {
+  for (const directory of ["src", "app"]) {
+    for (const relative of readdirSync(join(consoleRoot, directory), {
       recursive: true
     })) {
-      const file = join(consoleRoot, dir, relative.toString());
+      const file = join(consoleRoot, directory, relative.toString());
       if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
       if (!statSync(file).isFile() || owners.has(file)) continue;
       const source = readFileSync(file, "utf8");

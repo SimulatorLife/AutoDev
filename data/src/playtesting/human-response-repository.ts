@@ -830,11 +830,14 @@ export class RestrictedHumanResponseRepository {
       );
     }
     fs.unlinkSync(lockFile);
-    const dirFd = fs.openSync(this.root, fsConstants.O_RDONLY);
+    const directoryFileDescriptor = fs.openSync(
+      this.root,
+      fsConstants.O_RDONLY
+    );
     try {
-      fs.fsyncSync(dirFd);
+      fs.fsyncSync(directoryFileDescriptor);
     } finally {
-      fs.closeSync(dirFd);
+      fs.closeSync(directoryFileDescriptor);
     }
   }
 
@@ -1041,11 +1044,14 @@ export class RestrictedHumanResponseRepository {
       // Retained rename: the O_EXCL|O_NOFOLLOW temp file and directory fsync are a security contract write-file-atomic does not offer.
       fs.renameSync(temporary, filePath);
       fs.chmodSync(filePath, 0o600);
-      const dirFd = fs.openSync(this.root, fsConstants.O_RDONLY);
+      const directoryFileDescriptor = fs.openSync(
+        this.root,
+        fsConstants.O_RDONLY
+      );
       try {
-        fs.fsyncSync(dirFd);
+        fs.fsyncSync(directoryFileDescriptor);
       } finally {
-        fs.closeSync(dirFd);
+        fs.closeSync(directoryFileDescriptor);
       }
     } catch (error) {
       if (fd !== undefined) fs.closeSync(fd);

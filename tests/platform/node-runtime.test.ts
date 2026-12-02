@@ -8,7 +8,7 @@ import { runInstallCheck } from "@simulatorlife/autodev-runtime/platform/install
 import { runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
 
 import { readNodeRuntimeRange } from "../../runtime/src/config/node-runtime.ts";
-import { withTempDir as withTemporaryDirectory } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("installer preflights read the repository range before touching installation state", async () => {
   const repositoryRoot = mkdtempSync(join(tmpdir(), "autodev-node-preflight-"));

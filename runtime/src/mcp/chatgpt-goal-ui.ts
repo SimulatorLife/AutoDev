@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 
-import type { ChatgptGoalScope } from "./chatgpt-goals.ts";
+/** Diagnostic scope is not a workspace grant. A null binding represents an
+ * authenticated conversation with no usable workspace authorization. */
+export interface GoalProbeScope {
+  readonly conversationKey: string;
+  readonly role: string;
+  readonly workspace: string | null;
+  readonly session: string | null;
+}
 
 /**
 Reviewed, static MCP App for qualifying the host's follow-up message bridge.
@@ -27,12 +34,12 @@ export function createGoalProbePermits(now: () => number = Date.now) {
     {
       token: string;
       scope: string;
-      revision: number;
+      revision: number | null;
       expiresAt: number;
       consumed: boolean;
     }
   >();
-  const scopeKey = (scope: ChatgptGoalScope) =>
+  const scopeKey = (scope: GoalProbeScope) =>
     JSON.stringify([scope.role, scope.workspace, scope.session]);
   const prune = (time: number) => {
     for (const [key, permit] of permits) {
@@ -40,7 +47,7 @@ export function createGoalProbePermits(now: () => number = Date.now) {
     }
   };
   return {
-    issue(scope: ChatgptGoalScope, revision: number): string {
+    issue(scope: GoalProbeScope, revision: number | null): string {
       const time = now();
       prune(time);
       if (permits.has(scope.conversationKey))
@@ -59,7 +66,7 @@ export function createGoalProbePermits(now: () => number = Date.now) {
       });
       return token;
     },
-    claim(scope: ChatgptGoalScope, token: string, revision: number): boolean {
+    claim(scope: GoalProbeScope, token: string, revision: number | null): boolean {
       prune(now());
       const permit = permits.get(scope.conversationKey);
       if (

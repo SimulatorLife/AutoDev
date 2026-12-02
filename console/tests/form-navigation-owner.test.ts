@@ -927,7 +927,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     enctype: "multipart/form-data"
   };
   const event1 = new Event("submit", { cancelable: true });
-  const res1 = await handleFormSubmission(
+  const submissionResult1 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event1.preventDefault(),
@@ -936,8 +936,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event1.defaultPrevented, false);
-  assert.equal(res1.intercepted, false);
-  assert.equal(res1.bypassedReason, "multipart_form");
+  assert.equal(submissionResult1.intercepted, false);
+  assert.equal(submissionResult1.bypassedReason, "multipart_form");
 
   // 2. input[type=file]
   const fileForm: MockDomForm = {
@@ -946,7 +946,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     elements: [{ type: "file", name: "attachment" }]
   };
   const event2 = new Event("submit", { cancelable: true });
-  const res2 = await handleFormSubmission(
+  const submissionResult2 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event2.preventDefault(),
@@ -955,8 +955,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event2.defaultPrevented, false);
-  assert.equal(res2.intercepted, false);
-  assert.equal(res2.bypassedReason, "file_input");
+  assert.equal(submissionResult2.intercepted, false);
+  assert.equal(submissionResult2.bypassedReason, "file_input");
 
   // 3. target _blank
   const blankForm: MockDomForm = {
@@ -965,7 +965,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     target: "_blank"
   };
   const event3 = new Event("submit", { cancelable: true });
-  const res3 = await handleFormSubmission(
+  const submissionResult3 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event3.preventDefault(),
@@ -974,8 +974,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event3.defaultPrevented, false);
-  assert.equal(res3.intercepted, false);
-  assert.equal(res3.bypassedReason, "unsupported_target");
+  assert.equal(submissionResult3.intercepted, false);
+  assert.equal(submissionResult3.bypassedReason, "unsupported_target");
 
   // 4. method dialog
   const dialogForm: MockDomForm = {
@@ -983,7 +983,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     method: "dialog"
   };
   const event4 = new Event("submit", { cancelable: true });
-  const res4 = await handleFormSubmission(
+  const submissionResult4 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event4.preventDefault(),
@@ -992,8 +992,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event4.defaultPrevented, false);
-  assert.equal(res4.intercepted, false);
-  assert.equal(res4.bypassedReason, "unsupported_method");
+  assert.equal(submissionResult4.intercepted, false);
+  assert.equal(submissionResult4.bypassedReason, "unsupported_method");
 
   // 5. data-native-submit opt out
   const optOutForm: MockDomForm = {
@@ -1002,7 +1002,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     dataset: { nativeSubmit: "true" }
   };
   const event5 = new Event("submit", { cancelable: true });
-  const res5 = await handleFormSubmission(
+  const submissionResult5 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event5.preventDefault(),
@@ -1011,8 +1011,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event5.defaultPrevented, false);
-  assert.equal(res5.intercepted, false);
-  assert.equal(res5.bypassedReason, "native_opt_out");
+  assert.equal(submissionResult5.intercepted, false);
+  assert.equal(submissionResult5.bypassedReason, "native_opt_out");
 
   // 6. enctype text/plain on form
   const textPlainForm: MockDomForm = {
@@ -1021,7 +1021,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     enctype: "text/plain"
   };
   const event6 = new Event("submit", { cancelable: true });
-  const res6 = await handleFormSubmission(
+  const submissionResult6 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event6.preventDefault(),
@@ -1030,8 +1030,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event6.defaultPrevented, false);
-  assert.equal(res6.intercepted, false);
-  assert.equal(res6.bypassedReason, "text_plain");
+  assert.equal(submissionResult6.intercepted, false);
+  assert.equal(submissionResult6.bypassedReason, "text_plain");
 
   // 7. formenctype text/plain on submitter
   const urlEncodedForm: MockDomForm = {
@@ -1044,7 +1044,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     formEnctype: "text/plain"
   };
   const event7 = new Event("submit", { cancelable: true });
-  const res7 = await handleFormSubmission(
+  const submissionResult7 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event7.preventDefault(),
@@ -1054,8 +1054,8 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router, currentUrl: "http://console.test/" }
   );
   assert.equal(event7.defaultPrevented, false);
-  assert.equal(res7.intercepted, false);
-  assert.equal(res7.bypassedReason, "text_plain");
+  assert.equal(submissionResult7.intercepted, false);
+  assert.equal(submissionResult7.bypassedReason, "text_plain");
 
   // 8. GET forms with enctype text/plain are not bypassed; they continue URL-encoded
   const getFormWithTextPlain: MockDomForm = {
@@ -1066,7 +1066,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
   };
   const event8 = new Event("submit", { cancelable: true });
   const getRouter = createMockRouter();
-  const res8 = await handleFormSubmission(
+  const submissionResult8 = await handleFormSubmission(
     {
       defaultPrevented: false,
       preventDefault: () => event8.preventDefault(),
@@ -1075,7 +1075,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     { router: getRouter.router, currentUrl: "http://console.test/" }
   );
   assert.equal(event8.defaultPrevented, true);
-  assert.equal(res8.intercepted, true);
+  assert.equal(submissionResult8.intercepted, true);
   assert.deepEqual(getRouter.pushes, [
     { href: "/search?q=hello+world", options: { scroll: false } }
   ]);
@@ -1233,14 +1233,14 @@ test("submitter button overrides: formaction, formmethod, and disabled submitter
   };
 
   const { router, replacements } = createMockRouter();
-  const res1 = await handleFormSubmission(submitEvent1, {
+  const submissionResult1 = await handleFormSubmission(submitEvent1, {
     router,
     fetch: fetchImpl,
     currentUrl: "http://console.test/page"
   });
 
-  assert.equal(res1.intercepted, true);
-  assert.equal(res1.method, "POST");
+  assert.equal(submissionResult1.intercepted, true);
+  assert.equal(submissionResult1.method, "POST");
   assert.equal(postedUrl, "http://console.test/api/override");
   assert.equal(postedBody, "filter=all&action=execute");
   assert.deepEqual(replacements, [

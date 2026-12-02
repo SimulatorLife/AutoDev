@@ -10,7 +10,7 @@ import {
   syncHookTrust
 } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
-import { withTempDir } from "../support/test-helpers.ts";
+import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 /**
 The hooks Codex is given, and the hashes Codex computes for them.
@@ -126,9 +126,9 @@ test("the computed trust hashes are the hashes Codex computes for the same hooks
 });
 
 test("syncHookTrust writes the computed hashes and strips obsolete config.toml entries", () =>
-  withTempDir((dir) => {
-    const codexHome = join(dir, ".codex");
-    const repositoryRoot = join(dir, "AutoDev");
+  withTemporaryDirectory((directory) => {
+    const codexHome = join(directory, ".codex");
+    const repositoryRoot = join(directory, "AutoDev");
     const configPath = join(codexHome, "config.toml");
 
     mkdirSync(codexHome, { recursive: true });
@@ -181,9 +181,9 @@ trusted_hash = "sha256:obsolete2"
   }));
 
 test("checkHookTrust detects a hash Codex no longer computes", () =>
-  withTempDir((dir) => {
-    const codexHome = join(dir, ".codex");
-    const repositoryRoot = join(dir, "AutoDev");
+  withTemporaryDirectory((directory) => {
+    const codexHome = join(directory, ".codex");
+    const repositoryRoot = join(directory, "AutoDev");
     const configPath = join(codexHome, "config.toml");
 
     mkdirSync(codexHome, { recursive: true });
@@ -205,9 +205,9 @@ test("checkHookTrust detects a hash Codex no longer computes", () =>
   }));
 
 test("checkHookTrust fails when the hook definition Codex is given has changed", () =>
-  withTempDir((dir) => {
-    const codexHome = join(dir, ".codex");
-    const repositoryRoot = join(dir, "AutoDev");
+  withTemporaryDirectory((directory) => {
+    const codexHome = join(directory, ".codex");
+    const repositoryRoot = join(directory, "AutoDev");
     const configPath = join(codexHome, "config.toml");
 
     mkdirSync(codexHome, { recursive: true });
@@ -244,8 +244,8 @@ test("checkHookTrust fails when the hook definition Codex is given has changed",
   }));
 
 test("reconcileStaleOrchestratorState upgrades legacy degraded orchestrator defaults while keeping operator overrides", () =>
-  withTempDir((dir) => {
-    const codexHome = join(dir, ".codex");
+  withTemporaryDirectory((directory) => {
+    const codexHome = join(directory, ".codex");
     const statePath = join(codexHome, "codex-router-state.json");
     mkdirSync(codexHome, { recursive: true });
     writeFileSync(
