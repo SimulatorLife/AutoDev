@@ -131,9 +131,13 @@ test("RuleSyncRepository reads bounded Git command history and compares it with 
     path.join(tmpdir(), "autodev-rulesync-command-history-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
+    const commandPath = path.join(commandsDirectory, "audit.md");
     const first =
       "---\ntargets: [codexcli]\ndescription: Audit source.\n---\n\n# Audit\n\nReview the source.\n";
     const second = first.replace(
@@ -206,9 +210,13 @@ test("RuleSyncRepository bounds command history and reports older revisions", as
     path.join(tmpdir(), "autodev-rulesync-command-history-bound-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
+    const commandPath = path.join(commandsDirectory, "audit.md");
     git(repositoryRoot, ["init", "-q"]);
     git(repositoryRoot, ["config", "user.name", "AutoDev Tests"]);
     git(repositoryRoot, [
@@ -253,9 +261,13 @@ test("RuleSyncRepository pages a command's committed history and opens a revisio
     path.join(tmpdir(), "autodev-rulesync-command-history-page-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
+    const commandPath = path.join(commandsDirectory, "audit.md");
     git(repositoryRoot, ["init", "-q"]);
     git(repositoryRoot, ["config", "user.name", "AutoDev Tests"]);
     git(repositoryRoot, [
@@ -344,9 +356,13 @@ test("RuleSyncRepository does not offer a commit that never changed the command 
     path.join(tmpdir(), "autodev-rulesync-command-untouched-commit-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
+    const commandPath = path.join(commandsDirectory, "audit.md");
     git(repositoryRoot, ["init", "-q"]);
     git(repositoryRoot, ["config", "user.name", "AutoDev Tests"]);
     git(repositoryRoot, [
@@ -386,10 +402,14 @@ test("RuleSyncRepository distinguishes unavailable Git history from an empty com
     path.join(tmpdir(), "autodev-rulesync-command-no-git-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
     await writeFile(
-      path.join(commandsDir, "audit.md"),
+      path.join(commandsDirectory, "audit.md"),
       "---\ndescription: Audit source.\n---\n\n# Audit\n"
     );
     const repository = new RuleSyncRepository(repositoryRoot);
@@ -431,10 +451,14 @@ test("RuleSyncRepository reports a committed repository whose command file has n
     path.join(tmpdir(), "autodev-rulesync-command-untracked-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
     await writeFile(
-      path.join(commandsDir, "audit.md"),
+      path.join(commandsDirectory, "audit.md"),
       "---\ndescription: Audit source.\n---\n\n# Audit\n"
     );
     git(repositoryRoot, ["init", "-q"]);
@@ -465,9 +489,13 @@ test("RuleSyncRepository reads a canonical command and exposes no write surface"
     path.join(tmpdir(), "autodev-rulesync-command-read-")
   );
   try {
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
+    const commandPath = path.join(commandsDirectory, "audit.md");
     const original =
       "---\ntargets: [codexcli]\ndescription: Inspect the repository.\n---\n\n# Audit\n\nReview the source.\n";
     await writeFile(commandPath, original);
@@ -550,8 +578,12 @@ test("RuleSync command catalog distinguishes an absent, empty, and invalid sourc
       commands: []
     });
 
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
     assert.deepEqual(repository.loadCommands(), {
       source: ".rulesync/commands",
       valid: true,
@@ -559,7 +591,7 @@ test("RuleSync command catalog distinguishes an absent, empty, and invalid sourc
       commands: []
     });
 
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandPath = path.join(commandsDirectory, "audit.md");
     await writeFile(commandPath, "No command frontmatter.");
     // The parser names the command; that string is what an operator searches
     // for, so it is carried through instead of a generic walk failure.
@@ -619,12 +651,16 @@ test("RuleSyncRepository tells an absent command from one it could not read", as
     // there: a measured absence, not a failed read.
     assert.deepEqual(repository.loadCommand("audit"), { status: "not-found" });
 
-    const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
-    await mkdir(commandsDir, { recursive: true });
+    const commandsDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "commands"
+    );
+    await mkdir(commandsDirectory, { recursive: true });
     // The directory is there and holds no such command.
     assert.deepEqual(repository.loadCommand("audit"), { status: "not-found" });
 
-    const commandPath = path.join(commandsDir, "audit.md");
+    const commandPath = path.join(commandsDirectory, "audit.md");
     await writeFile(commandPath, "No command frontmatter.");
     // The file is there and could not be parsed. The catalogue says the same
     // thing about it, and names the command, so the detail names it too.
@@ -805,13 +841,13 @@ test("RuleSync command entries that are not regular files name themselves", asyn
   const repositoryRoot = await mkdtemp(
     path.join(tmpdir(), "autodev-rulesync-command-entry-")
   );
-  const commandsDir = path.join(repositoryRoot, ".rulesync", "commands");
+  const commandsDirectory = path.join(repositoryRoot, ".rulesync", "commands");
   try {
-    await mkdir(commandsDir, { recursive: true });
+    await mkdir(commandsDirectory, { recursive: true });
     const repository = new RuleSyncRepository(repositoryRoot);
 
     // A directory named like a command is not a command with a bad header.
-    await mkdir(path.join(commandsDir, "notes.md"));
+    await mkdir(path.join(commandsDirectory, "notes.md"));
     assert.deepEqual(repository.loadCommands(), {
       source: ".rulesync/commands",
       valid: false,
@@ -824,14 +860,14 @@ test("RuleSync command entries that are not regular files name themselves", asyn
       ],
       commands: []
     });
-    await rm(path.join(commandsDir, "notes.md"), { recursive: true });
+    await rm(path.join(commandsDirectory, "notes.md"), { recursive: true });
 
     const command =
       "---\ntargets: [codexcli]\ndescription: Audit command.\n---\n\nReview.\n";
     await writeFile(path.join(repositoryRoot, "outside.md"), command);
     await symlink(
       path.join(repositoryRoot, "outside.md"),
-      path.join(commandsDir, "linked.md")
+      path.join(commandsDirectory, "linked.md")
     );
     assert.deepEqual(repository.loadCommands(), {
       source: ".rulesync/commands",
@@ -848,9 +884,9 @@ test("RuleSync command entries that are not regular files name themselves", asyn
     assert.equal(repository.loadCommands().valid, false);
 
     // Entries that are not commands are not faults and do not stop the walk.
-    await rm(path.join(commandsDir, "linked.md"));
-    await writeFile(path.join(commandsDir, "notes.txt"), "Ignore me.");
-    await writeFile(path.join(commandsDir, "audit.md"), command);
+    await rm(path.join(commandsDirectory, "linked.md"));
+    await writeFile(path.join(commandsDirectory, "notes.txt"), "Ignore me.");
+    await writeFile(path.join(commandsDirectory, "audit.md"), command);
     const state = repository.loadCommands();
     assert.equal(state.valid, true);
     assert.deepEqual(state.issues, []);
@@ -867,10 +903,10 @@ test("RuleSync skill frontmatter faults name the field that is wrong", async () 
   const repositoryRoot = await mkdtemp(
     path.join(tmpdir(), "autodev-rulesync-skill-frontmatter-")
   );
-  const skillsDir = path.join(repositoryRoot, ".rulesync", "skills");
+  const skillsDirectory = path.join(repositoryRoot, ".rulesync", "skills");
   try {
-    await mkdir(path.join(skillsDir, "audit"), { recursive: true });
-    const skillPath = path.join(skillsDir, "audit", "SKILL.md");
+    await mkdir(path.join(skillsDirectory, "audit"), { recursive: true });
+    const skillPath = path.join(skillsDirectory, "audit", "SKILL.md");
     const repository = new RuleSyncRepository(repositoryRoot);
 
     // A name that disagrees with its directory means the skill cannot be
@@ -942,8 +978,8 @@ test("RuleSync skill frontmatter faults name the field that is wrong", async () 
 
     // A directory name the loader cannot address is named as such rather than
     // skipped, which would report a shorter catalog than the directory holds.
-    await rm(path.join(skillsDir, "audit"), { recursive: true });
-    await mkdir(path.join(skillsDir, "Not A Name"), { recursive: true });
+    await rm(path.join(skillsDirectory, "audit"), { recursive: true });
+    await mkdir(path.join(skillsDirectory, "Not A Name"), { recursive: true });
     assert.deepEqual(repository.loadSkills(), {
       source: ".rulesync/skills",
       valid: false,
@@ -974,8 +1010,8 @@ test("RuleSync skill catalog distinguishes an absent, empty, and invalid source"
       skills: []
     });
 
-    const skillsDir = path.join(repositoryRoot, ".rulesync", "skills");
-    await mkdir(skillsDir, { recursive: true });
+    const skillsDirectory = path.join(repositoryRoot, ".rulesync", "skills");
+    await mkdir(skillsDirectory, { recursive: true });
     assert.deepEqual(repository.loadSkills(), {
       source: ".rulesync/skills",
       valid: true,
@@ -983,9 +1019,9 @@ test("RuleSync skill catalog distinguishes an absent, empty, and invalid source"
       skills: []
     });
 
-    const skillDir = path.join(skillsDir, "audit");
-    await mkdir(skillDir);
-    const skillPath = path.join(skillDir, "SKILL.md");
+    const skillDirectory = path.join(skillsDirectory, "audit");
+    await mkdir(skillDirectory);
+    const skillPath = path.join(skillDirectory, "SKILL.md");
     await writeFile(skillPath, "Not a RuleSync skill document.");
     // A SKILL.md with no frontmatter is a different repair from a symlinked
     // directory or a name mismatch, and the page could not tell them apart.
@@ -1042,8 +1078,8 @@ test("RuleSync skill catalog distinguishes an absent, empty, and invalid source"
     });
 
     await rm(skillPath);
-    await rm(skillDir, { recursive: true });
-    await symlink(externalSkillPath, skillDir, "dir");
+    await rm(skillDirectory, { recursive: true });
+    await symlink(externalSkillPath, skillDirectory, "dir");
     assert.deepEqual(repository.loadSkills(), {
       source: ".rulesync/skills",
       valid: false,
@@ -1066,9 +1102,14 @@ test("RuleSyncRepository reads the exact canonical skill source", async () => {
     path.join(tmpdir(), "autodev-skill-source-")
   );
   try {
-    const skillDir = path.join(repositoryRoot, ".rulesync", "skills", "audit");
-    await mkdir(skillDir, { recursive: true });
-    const skillPath = path.join(skillDir, "SKILL.md");
+    const skillDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "skills",
+      "audit"
+    );
+    await mkdir(skillDirectory, { recursive: true });
+    const skillPath = path.join(skillDirectory, "SKILL.md");
     const original =
       '---\nname: audit\ndescription: "An exact description."\ncustom: [one, two]\n---\n\n# Audit\n\nPreserve  exact markdown.\n';
     await writeFile(skillPath, original);
@@ -1095,13 +1136,13 @@ test("RuleSync skill source reads refuse symlinked source files", async () => {
     path.join(tmpdir(), "autodev-skill-source-safe-")
   );
   try {
-    const skillsDir = path.join(repositoryRoot, ".rulesync", "skills");
-    const skillDir = path.join(skillsDir, "audit");
-    await mkdir(skillDir, { recursive: true });
+    const skillsDirectory = path.join(repositoryRoot, ".rulesync", "skills");
+    const skillDirectory = path.join(skillsDirectory, "audit");
+    await mkdir(skillDirectory, { recursive: true });
     const source =
       "---\nname: audit\ndescription: Valid description.\n---\nBody.\n";
     const outside = path.join(repositoryRoot, "outside.md");
-    const skillPath = path.join(skillDir, "SKILL.md");
+    const skillPath = path.join(skillDirectory, "SKILL.md");
     await writeFile(outside, source);
     await symlink(outside, skillPath);
     const repository = new RuleSyncRepository(repositoryRoot);
@@ -1137,10 +1178,15 @@ test("RuleSync skill catalog rejects oversized sources before reading their cont
     path.join(tmpdir(), "autodev-skill-source-oversized-")
   );
   try {
-    const skillDir = path.join(repositoryRoot, ".rulesync", "skills", "audit");
-    await mkdir(skillDir, { recursive: true });
+    const skillDirectory = path.join(
+      repositoryRoot,
+      ".rulesync",
+      "skills",
+      "audit"
+    );
+    await mkdir(skillDirectory, { recursive: true });
     await writeFile(
-      path.join(skillDir, "SKILL.md"),
+      path.join(skillDirectory, "SKILL.md"),
       `---\nname: audit\ndescription: Too large.\n---\n${"x".repeat(48_001)}`
     );
     const state = new RuleSyncRepository(repositoryRoot).loadSkills();
@@ -1159,21 +1205,21 @@ test("RuleSync skill catalog ignores real .curated cache directories while still
     path.join(tmpdir(), "autodev-skill-curated-external-")
   );
   try {
-    const skillsDir = path.join(repositoryRoot, ".rulesync", "skills");
-    const curatedSkillDir = path.join(
-      skillsDir,
+    const skillsDirectory = path.join(repositoryRoot, ".rulesync", "skills");
+    const curatedSkillDirectory = path.join(
+      skillsDirectory,
       ".curated",
       "react-best-practices"
     );
-    const canonicalSkillDir = path.join(skillsDir, "audit");
-    await mkdir(curatedSkillDir, { recursive: true });
-    await mkdir(canonicalSkillDir, { recursive: true });
+    const canonicalSkillDirectory = path.join(skillsDirectory, "audit");
+    await mkdir(curatedSkillDirectory, { recursive: true });
+    await mkdir(canonicalSkillDirectory, { recursive: true });
     await writeFile(
-      path.join(curatedSkillDir, "SKILL.md"),
+      path.join(curatedSkillDirectory, "SKILL.md"),
       "---\nname: vercel-react-best-practices\ndescription: External curated skill.\n---\nBody.\n"
     );
     await writeFile(
-      path.join(canonicalSkillDir, "SKILL.md"),
+      path.join(canonicalSkillDirectory, "SKILL.md"),
       "---\nname: audit\ndescription: Local canonical skill.\n---\nBody.\n"
     );
 
@@ -1185,11 +1231,11 @@ test("RuleSync skill catalog ignores real .curated cache directories while still
       ["audit"]
     );
 
-    await rm(path.join(skillsDir, ".curated"), {
+    await rm(path.join(skillsDirectory, ".curated"), {
       recursive: true,
       force: true
     });
-    await symlink(externalRoot, path.join(skillsDir, ".curated"));
+    await symlink(externalRoot, path.join(skillsDirectory, ".curated"));
     const symlinked = repository.loadSkills();
     assert.equal(symlinked.valid, false);
     assert.match(symlinked.issues[0]?.message ?? "", /symbolic link/u);
@@ -1785,15 +1831,15 @@ test("RuleSyncRepository loads a canonical skill from the repository's own sourc
     path.join(tmpdir(), "autodev-skill-promotion-")
   );
   try {
-    const skillDir = path.join(
+    const skillDirectory = path.join(
       repositoryRoot,
       ".rulesync",
       "skills",
       "verified-memory-workflow"
     );
-    await mkdir(skillDir, { recursive: true });
+    await mkdir(skillDirectory, { recursive: true });
     await writeFile(
-      path.join(skillDir, "SKILL.md"),
+      path.join(skillDirectory, "SKILL.md"),
       "---\nname: verified-memory-workflow\ndescription: Validate current evidence before changing memory.\n---\n\n## Steps\n\n1. Re-check the repository evidence.\n",
       "utf8"
     );

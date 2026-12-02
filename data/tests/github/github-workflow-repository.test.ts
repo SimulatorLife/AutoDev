@@ -72,11 +72,11 @@ test("GithubWorkflowRepository parses cron schedules, workflow_dispatch inputs, 
   const repositoryRoot = await mkdtemp(
     path.join(tmpdir(), "autodev-github-workflows-")
   );
-  const workflowsDir = path.join(repositoryRoot, ".github", "workflows");
-  await mkdir(workflowsDir, { recursive: true });
+  const workflowsDirectory = path.join(repositoryRoot, ".github", "workflows");
+  await mkdir(workflowsDirectory, { recursive: true });
   try {
     await writeFile(
-      path.join(workflowsDir, "nightly.yml"),
+      path.join(workflowsDirectory, "nightly.yml"),
       [
         'name: "Nightly Sweep"',
         "",
@@ -98,7 +98,7 @@ test("GithubWorkflowRepository parses cron schedules, workflow_dispatch inputs, 
       "utf8"
     );
     await writeFile(
-      path.join(workflowsDir, "shorthand.yml"),
+      path.join(workflowsDirectory, "shorthand.yml"),
       [
         "on: [push, pull_request]",
         "",
@@ -110,7 +110,7 @@ test("GithubWorkflowRepository parses cron schedules, workflow_dispatch inputs, 
       "utf8"
     );
     await writeFile(
-      path.join(workflowsDir, "unnamed.yml"),
+      path.join(workflowsDirectory, "unnamed.yml"),
       [
         "on:",
         "  workflow_dispatch:",
@@ -123,7 +123,7 @@ test("GithubWorkflowRepository parses cron schedules, workflow_dispatch inputs, 
       "utf8"
     );
     await writeFile(
-      path.join(workflowsDir, "pull-request.yaml"),
+      path.join(workflowsDirectory, "pull-request.yaml"),
       [
         'name: "Pull request checks"',
         "on:",
@@ -177,11 +177,11 @@ test("GithubWorkflowRepository marks a workflow without a top-level on: key as i
   const repositoryRoot = await mkdtemp(
     path.join(tmpdir(), "autodev-github-workflows-")
   );
-  const workflowsDir = path.join(repositoryRoot, ".github", "workflows");
-  await mkdir(workflowsDir, { recursive: true });
+  const workflowsDirectory = path.join(repositoryRoot, ".github", "workflows");
+  await mkdir(workflowsDirectory, { recursive: true });
   try {
     await writeFile(
-      path.join(workflowsDir, "broken.yml"),
+      path.join(workflowsDirectory, "broken.yml"),
       ["name: broken", "", "jobs:", "  noop:", "    steps: []", ""].join("\n"),
       "utf8"
     );
@@ -199,11 +199,11 @@ test("GithubWorkflowRepository rejects malformed YAML instead of partially parsi
   const repositoryRoot = await mkdtemp(
     path.join(tmpdir(), "autodev-github-workflows-")
   );
-  const workflowsDir = path.join(repositoryRoot, ".github", "workflows");
-  await mkdir(workflowsDir, { recursive: true });
+  const workflowsDirectory = path.join(repositoryRoot, ".github", "workflows");
+  await mkdir(workflowsDirectory, { recursive: true });
   try {
     await writeFile(
-      path.join(workflowsDir, "broken.yml"),
+      path.join(workflowsDirectory, "broken.yml"),
       ["name: broken", "on:", "  push: [branches: [main]", ""].join("\n"),
       "utf8"
     );

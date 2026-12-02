@@ -15,7 +15,7 @@ No workspace data, network access, production continuation or readiness claims.
 */
 export const GOAL_UI_TOOL = "render_goal_probe";
 export const GOAL_UI_CLAIM_TOOL = "claim_goal_probe";
-export const GOAL_UI_URI = "ui://autodev/goal-probe-v2.html";
+export const GOAL_UI_URI = "ui://autodev/goal-probe-v3.html";
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
 
@@ -184,11 +184,35 @@ export const GOAL_UI_HTML = `<!doctype html>
       }
     } else if (data.id === 3 && data.method === undefined && claimPending && !sent) {
       claimPending = false;
-      if (!toolReady || Date.now() >= claimDeadline || data.error || data.result?.isError ||
-          data.result?.structuredContent?.probeAuthorized !== true) {
+      // Report bounded, non-sensitive failure categories, never raw host
+      // payloads, permit tokens, or request metadata. Do not weaken admission.
+      let failure;
+      if (!toolReady) {
+        failure = "Original probe result no longer ready";
+      } else if (Date.now() >= claimDeadline) {
+        failure = "Claim acknowledgment arrived after the deadline";
+      } else if (data.error) {
+        const code = Number.isInteger(data.error.code) ? " (" + data.error.code + ")" : "";
+        failure = "Host RPC error" + code;
+      } else if (data.result?.isError) {
+        const known = [
+          ["A platform conversation identity is required.", "Gateway did not receive conversation identity"],
+          ["Diagnostic permit is unavailable, expired, or already consumed.", "Gateway rejected the permit or its binding"],
+          ["A workspace change is in progress; retry after it settles.", "Workspace change in progress"],
+          ["Clear the current goal before running an isolated transport probe.", "An active goal prevents the probe"]
+        ];
+        const items = Array.isArray(data.result.content) ? data.result.content : [];
+        const match = known.find(([message]) =>
+          items.some(item => item?.type === "text" && item.text === message)
+        );
+        failure = match ? match[1] : "Claim tool returned an unclassified error";
+      } else if (data.result?.structuredContent?.probeAuthorized !== true) {
+        failure = "Claim response missing the required authorization result";
+      }
+      if (failure) {
         closed = true;
         button.disabled = true;
-        status.textContent = "Diagnostic authorization denied or uncertain. No retry.";
+        status.textContent = failure + ". No message sent. No retry.";
         return;
       }
       send();
@@ -214,7 +238,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     id: 1,
     method: "ui/initialize",
     params: {
-      appInfo: { name: "AutoDev goal transport probe", version: "2.0.0" },
+      appInfo: { name: "AutoDev goal transport probe", version: "3.0.0" },
       appCapabilities: {},
       protocolVersion: "2026-01-26"
     }

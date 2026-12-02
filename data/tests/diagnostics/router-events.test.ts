@@ -150,8 +150,8 @@ test("an event that names its thread matches exactly and never by window", async
 test("skips, retries, exhaustion waits and transport errors are counted", async () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "run");
-    const log = path.join(dir, "router.err.log");
+    const directory = path.join(home, "run");
+    const log = path.join(directory, "router.err.log");
     writeFileSync(
       log,
       [

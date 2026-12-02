@@ -198,10 +198,10 @@ test("an offline report does not read live state", async () => {
 test("the session aggregates sum each thread's skill reads and keep its prompt maxima", async () => {
   const { home, routerLog, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
+    const directory = path.join(home, "sessions", "2026", "09", "18");
     const rollout = (id: string, lines: string[]): void => {
       writeFileSync(
-        path.join(dir, `rollout-2026-09-18T17-00-00-${id}.jsonl`),
+        path.join(directory, `rollout-2026-09-18T17-00-00-${id}.jsonl`),
         [
           rolloutLine("2026-09-18T21:20:00.000Z", "session_meta", {
             id,
@@ -291,9 +291,9 @@ test("ACP pin ledger attributes threads without router events, discovers child A
     // Remove router log events by pointing to a non-existent router log so
     // attribution comes strictly from the ACP pin ledger.
     const emptyRouterLog = path.join(home, "run", "missing-router.err.log");
-    const runDir = path.join(home, "run");
-    mkdirSync(runDir, { recursive: true, mode: 0o700 });
-    chmodSync(runDir, 0o700);
+    const runDirectory = path.join(home, "run");
+    mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+    chmodSync(runDirectory, 0o700);
 
     const acpChildThreadId = "01a0b677-0000-7000-8000-000000000099";
     const childDay = path.join(home, "sessions", "2026", "11", "27");
@@ -313,7 +313,7 @@ test("ACP pin ledger attributes threads without router events, discovers child A
       })}\n`
     );
 
-    const pinsPath = path.join(runDir, "acp-pins.json");
+    const pinsPath = path.join(runDirectory, "acp-pins.json");
     writeFileSync(
       pinsPath,
       JSON.stringify({
@@ -377,7 +377,7 @@ test("ACP pin ledger attributes threads without router events, discovers child A
     // Symlinked pin ledger must be ignored cleanly.
     const realPins = path.join(home, "outside.json");
     writeFileSync(realPins, "{}");
-    const symlinkPins = path.join(runDir, "acp-pins.json");
+    const symlinkPins = path.join(runDirectory, "acp-pins.json");
     writeFileSync(symlinkPins, "{}");
     await import("node:fs/promises").then(({ unlink }) => unlink(symlinkPins));
     symlinkSync(realPins, symlinkPins);

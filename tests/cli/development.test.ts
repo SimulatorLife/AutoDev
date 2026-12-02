@@ -24,28 +24,28 @@ import {
   verifyControlApiCompatibility
 } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import {
-  type DevelopmentBackendDependencies as DevBackendDependencies,
-  type DevelopmentCommandOptions as DevCommandOptions,
-  type DevelopmentCommandResult as DevCommandResult,
+  type DevelopmentBackendDependencies,
+  type DevelopmentCommandOptions,
+  type DevelopmentCommandResult,
   ensureBackends,
   ensureConsolePortAvailable,
   ensureConsoleSecrets,
   ensureModelRouter,
-  readDevelopmentOpenLITUsageConfig as readDevOpenLITUsageConfig,
-  repositoryRoot as repoRoot
+  readDevelopmentOpenLITUsageConfig,
+  repositoryRoot
 } from "@simulatorlife/autodev-runtime/cli/development";
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
 
 interface RecordedCommand {
   command: string;
   args: readonly string[];
-  options: DevCommandOptions;
+  options: DevelopmentCommandOptions;
 }
 
 function createFakeDependencies(
-  overrides: Partial<DevBackendDependencies> = {}
+  overrides: Partial<DevelopmentBackendDependencies> = {}
 ): {
-  dependencies: DevBackendDependencies;
+  dependencies: DevelopmentBackendDependencies;
   commands: RecordedCommand[];
   loggedMessages: string[];
   sleptDurations: number[];
@@ -54,10 +54,10 @@ function createFakeDependencies(
   const loggedMessages: string[] = [];
   const sleptDurations: number[] = [];
 
-  const dependencies: DevBackendDependencies = {
+  const dependencies: DevelopmentBackendDependencies = {
     platform: "darwin",
     repoRoot: "/mock/repo",
-    runCommand: (command, arguments_, options): DevCommandResult => {
+    runCommand: (command, arguments_, options): DevelopmentCommandResult => {
       commands.push({ command, args: arguments_, options });
       return { status: 0 };
     },
@@ -118,10 +118,10 @@ function providersResponseBody(...ids: string[]) {
 
 test("Console development uses only the backend-validated root entrypoint", () => {
   const rootPackage = JSON.parse(
-    readFileSync(join(repoRoot, "package.json"), "utf8")
+    readFileSync(join(repositoryRoot, "package.json"), "utf8")
   );
   const consolePackage = JSON.parse(
-    readFileSync(join(repoRoot, "console/package.json"), "utf8")
+    readFileSync(join(repositoryRoot, "console/package.json"), "utf8")
   );
   assert.equal(rootPackage.scripts.dev, "node runtime/src/cli/development.ts");
   assert.equal(rootPackage.scripts["dev:console"], undefined);
@@ -133,34 +133,36 @@ test("Console development uses only the backend-validated root entrypoint", () =
 });
 
 test("dev Control API config resolves the generated local default and explicit overrides", () => {
-  const tempDir = mkdtempSync(join(tmpdir(), "autodev-dev-control-api-"));
-  const consoleDir = join(tempDir, "console");
-  mkdirSync(consoleDir, { recursive: true });
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "autodev-dev-control-api-")
+  );
+  const consoleDirectory = join(temporaryDirectory, "console");
+  mkdirSync(consoleDirectory, { recursive: true });
   writeFileSync(
-    join(consoleDir, ".env.local"),
+    join(consoleDirectory, ".env.local"),
     [
       "AUTODEV_CONTROL_API_TOKEN=console-token",
       "AUTODEV_CONTROL_API_BASE_URL=${AUTODEV_CONTROL_API_BASE_URL:-http://127.0.0.1:4101}"
     ].join("\n")
   );
   try {
-    assert.deepEqual(readControlApiConfig(tempDir, {}), {
+    assert.deepEqual(readControlApiConfig(temporaryDirectory, {}), {
       baseUrl: "http://127.0.0.1:4101",
       serviceToken: "console-token"
     });
     writeFileSync(
-      join(consoleDir, ".env.local"),
+      join(consoleDirectory, ".env.local"),
       [
         'AUTODEV_CONTROL_API_TOKEN="console-token"',
         'AUTODEV_CONTROL_API_BASE_URL="https://control.example.test/"'
       ].join("\n")
     );
-    assert.deepEqual(readControlApiConfig(tempDir, {}), {
+    assert.deepEqual(readControlApiConfig(temporaryDirectory, {}), {
       baseUrl: "https://control.example.test",
       serviceToken: "console-token"
     });
     assert.deepEqual(
-      readControlApiConfig(tempDir, {
+      readControlApiConfig(temporaryDirectory, {
         AUTODEV_CONTROL_API_TOKEN: "process-token",
         AUTODEV_CONTROL_API_BASE_URL: "https://control.example.test/"
       }),
@@ -170,7 +172,7 @@ test("dev Control API config resolves the generated local default and explicit o
       }
     );
   } finally {
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
 
@@ -458,23 +460,28 @@ test("dev Control API probe blocks a Runtime missing model-discovery states", as
 });
 
 test("dev OpenLIT Usage config resolves the server credential and URL", () => {
-  const tempDir = mkdtempSync(join(tmpdir(), "autodev-dev-usage-config-"));
-  const consoleDir = join(tempDir, "console");
-  mkdirSync(consoleDir, { recursive: true });
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "autodev-dev-usage-config-")
+  );
+  const consoleDirectory = join(temporaryDirectory, "console");
+  mkdirSync(consoleDirectory, { recursive: true });
   writeFileSync(
-    join(consoleDir, ".env.local"),
+    join(consoleDirectory, ".env.local"),
     [
       "AUTODEV_OPENLIT_USAGE_TOKEN=file-token",
       "AUTODEV_OPENLIT_USAGE_URL=${AUTODEV_OPENLIT_USAGE_URL:-http://127.0.0.1:3000}"
     ].join("\n")
   );
   try {
-    assert.deepEqual(readDevOpenLITUsageConfig(tempDir, {}), {
-      baseUrl: "http://127.0.0.1:3000",
-      serviceToken: "file-token"
-    });
     assert.deepEqual(
-      readDevOpenLITUsageConfig(tempDir, {
+      readDevelopmentOpenLITUsageConfig(temporaryDirectory, {}),
+      {
+        baseUrl: "http://127.0.0.1:3000",
+        serviceToken: "file-token"
+      }
+    );
+    assert.deepEqual(
+      readDevelopmentOpenLITUsageConfig(temporaryDirectory, {
         AUTODEV_OPENLIT_USAGE_TOKEN: "env-token",
         AUTODEV_OPENLIT_USAGE_URL: "https://usage.example.test/"
       }),
@@ -484,7 +491,7 @@ test("dev OpenLIT Usage config resolves the server credential and URL", () => {
       }
     );
   } finally {
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
 
@@ -592,11 +599,11 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
 
 test("OpenLIT reconciliation fingerprints mounted config for service restarts", () => {
   const compose = readFileSync(
-    join(repoRoot, "config", "openlit", "docker-compose.yml"),
+    join(repositoryRoot, "config", "openlit", "docker-compose.yml"),
     "utf8"
   );
   const runner = readFileSync(
-    join(repoRoot, "scripts", "openlit", "up.sh"),
+    join(repositoryRoot, "scripts", "openlit", "up.sh"),
     "utf8"
   );
   const [clickhouseService, openlitService = ""] = compose.split(
@@ -651,13 +658,15 @@ test("isPortListening resolves false on closed port and true on listening port",
 });
 
 test("ensureConsoleSecrets synchronizes only a temporary Console environment", () => {
-  const tempDir = mkdtempSync(join(tmpdir(), "autodev-dev-secrets-"));
-  const consoleDir = join(tempDir, "console");
-  const scriptsDir = join(tempDir, "scripts", "openlit");
-  mkdirSync(consoleDir, { recursive: true });
-  mkdirSync(scriptsDir, { recursive: true });
-  const consoleEnvironment = join(consoleDir, ".env.local");
-  const scriptPath = join(scriptsDir, "bootstrap-secrets.sh");
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "autodev-dev-secrets-")
+  );
+  const consoleDirectory = join(temporaryDirectory, "console");
+  const scriptsDirectory = join(temporaryDirectory, "scripts", "openlit");
+  mkdirSync(consoleDirectory, { recursive: true });
+  mkdirSync(scriptsDirectory, { recursive: true });
+  const consoleEnvironment = join(consoleDirectory, ".env.local");
+  const scriptPath = join(scriptsDirectory, "bootstrap-secrets.sh");
   writeFileSync(
     scriptPath,
     `#!/bin/sh\ncat > "${consoleEnvironment}" << 'EOF'\nAUTODEV_CONTROL_API_TOKEN=synced-token\nAUTODEV_OPENLIT_USAGE_TOKEN=synced-usage\nEOF\n`,
@@ -667,8 +676,8 @@ test("ensureConsoleSecrets synchronizes only a temporary Console environment", (
     consoleEnvironment,
     "AUTODEV_CONTROL_API_TOKEN=stale-token\nAUTODEV_OPENLIT_USAGE_TOKEN=stale-usage\n"
   );
-  const secretDir = mkdtempSync(join(tmpdir(), "autodev-dev-canon-"));
-  const secretFile = join(secretDir, "openlit-secrets.env");
+  const secretDirectory = mkdtempSync(join(tmpdir(), "autodev-dev-canon-"));
+  const secretFile = join(secretDirectory, "openlit-secrets.env");
   writeFileSync(
     secretFile,
     "AUTODEV_CONTROL_API_TOKEN=synced-token\nAUTODEV_OPENLIT_USAGE_TOKEN=synced-usage\nAUTODEV_PLAYTEST_CONTROL_API_TOKEN=" +
@@ -678,7 +687,7 @@ test("ensureConsoleSecrets synchronizes only a temporary Console environment", (
   const previousSecretFile = process.env.AUTODEV_OPENLIT_SECRET_FILE;
   process.env.AUTODEV_OPENLIT_SECRET_FILE = secretFile;
   try {
-    ensureConsoleSecrets(tempDir);
+    ensureConsoleSecrets(temporaryDirectory);
     const synchronized = readFileSync(consoleEnvironment, "utf8");
     assert.match(synchronized, /AUTODEV_CONTROL_API_TOKEN=synced-token/u);
     assert.match(synchronized, /AUTODEV_OPENLIT_USAGE_TOKEN=synced-usage/u);
@@ -693,8 +702,8 @@ test("ensureConsoleSecrets synchronizes only a temporary Console environment", (
     } else {
       process.env.AUTODEV_OPENLIT_SECRET_FILE = previousSecretFile;
     }
-    rmSync(tempDir, { recursive: true, force: true });
-    rmSync(secretDir, { recursive: true, force: true });
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+    rmSync(secretDirectory, { recursive: true, force: true });
   }
 });
 
@@ -744,7 +753,7 @@ test("macOS opens Docker when daemon is absent and then starts OpenLIT", async (
   const { dependencies, commands } = createFakeDependencies({
     platform: "darwin",
     repoRoot: "/mock/repo",
-    runCommand: (command, arguments_, options): DevCommandResult => {
+    runCommand: (command, arguments_, options): DevelopmentCommandResult => {
       commands.push({ command, args: arguments_, options });
       if (command === "docker" && arguments_[0] === "info") {
         dockerProbeCount += 1;
@@ -816,7 +825,7 @@ test("macOS opens Docker when daemon is absent and then starts OpenLIT", async (
 test("other platform without Docker fails before running up", async () => {
   const { dependencies, commands } = createFakeDependencies({
     platform: "linux",
-    runCommand: (command, arguments_, options): DevCommandResult => {
+    runCommand: (command, arguments_, options): DevelopmentCommandResult => {
       commands.push({ command, args: arguments_, options });
       if (command === "docker" && arguments_[0] === "info") {
         return { status: 1 };
@@ -857,7 +866,7 @@ test("startup script failure propagates", async () => {
   const { dependencies, commands } = createFakeDependencies({
     platform: "darwin",
     repoRoot: "/mock/repo",
-    runCommand: (command, arguments_, options): DevCommandResult => {
+    runCommand: (command, arguments_, options): DevelopmentCommandResult => {
       commands.push({ command, args: arguments_, options });
       if (command === "docker" && arguments_[0] === "info") {
         return { status: 0 };
@@ -898,7 +907,7 @@ test("successful startup waits for ClickHouse and HTTP readiness", async () => {
   const { dependencies, commands, sleptDurations } = createFakeDependencies({
     platform: "darwin",
     repoRoot: "/mock/repo",
-    runCommand: (command, arguments_, options): DevCommandResult => {
+    runCommand: (command, arguments_, options): DevelopmentCommandResult => {
       commands.push({ command, args: arguments_, options });
       if (
         command === "bash" &&

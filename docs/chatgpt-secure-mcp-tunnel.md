@@ -12,7 +12,7 @@ The [canonical ChatGPT web goal continuation target](autodev-console-target-stat
 
 ### ChatGPT web goal transport probe
 
-The source registers a single static MCP Apps resource, `ui://autodev/goal-probe-v2.html`, linked from `workspace__render_goal_probe`. Only the external gateway-owned workspace-control backend with that tool enabled advertises the resource; the pool validates the exact URI and static payload. Resource subscriptions and arbitrary backend resources remain denied. The resource contains no credentials, goal state or workspace data. The claim tool consumes an expiring, single-use diagnostic permit; no unapproved resources are added.
+The source registers a single static MCP Apps resource, `ui://autodev/goal-probe-v3.html`, linked from `workspace__render_goal_probe`. Only the external gateway-owned workspace-control backend with that tool enabled advertises the resource; the pool validates the exact URI and static payload. Resource subscriptions and arbitrary backend resources remain denied. The resource contains no credentials, goal state or workspace data. The claim tool consumes an expiring, single-use diagnostic permit; no unapproved resources are added.
 
 The manual v1 probe was live-qualified on 2026-12-02: the operator clicked Send test message and the same ordinary Chat conversation received the message and returned `AUTODEV_GOAL_PROBE_OK`. Manual mode remains available in v2.
 

@@ -279,6 +279,7 @@ export function createWorkspaceControlServer(options: {
         description:
           "Consume one unexpired no-click diagnostic permit from the goal probe UI. Only the probe component should call this tool. Never starts development work or sends a message itself.",
         inputSchema: z.object({ permit: z.string().uuid() }).strict(),
+        outputSchema: z.object({ probeAuthorized: z.literal(true) }).strict(),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,

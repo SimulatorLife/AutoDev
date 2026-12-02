@@ -68,9 +68,9 @@ export function fixture(): Fixture {
   mkdirSync(path.join(home, "run"), { recursive: true });
   mkdirSync(path.join(home, "hooks"), { recursive: true });
 
-  const write = (dir: string, id: string, lines: string[]): void => {
+  const write = (directory: string, id: string, lines: string[]): void => {
     writeFileSync(
-      path.join(dir, `rollout-2026-09-18T17-00-00-${id}.jsonl`),
+      path.join(directory, `rollout-2026-09-18T17-00-00-${id}.jsonl`),
       `${lines.join("\n")}\n`
     );
   };

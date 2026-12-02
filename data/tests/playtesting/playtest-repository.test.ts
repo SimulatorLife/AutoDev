@@ -3052,12 +3052,12 @@ test("Core artifact round-trips preserve full canonical payloads and latest revi
     ),
     humanStudyArtifact
   );
-  const summaryRes = await repository.getHumanValidationSummary(
+  const summaryResult = await repository.getHumanValidationSummary(
     "workspace-a/game",
     humanSummaryArtifact.studyId
   );
-  assert.equal(summaryRes?.suppressionState, "unsuppressed");
-  assert.equal(summaryRes?.retainedParticipants, 6);
+  assert.equal(summaryResult?.suppressionState, "unsuppressed");
+  assert.equal(summaryResult?.retainedParticipants, 6);
   assert.ok(
     fake.calls.some((url) =>
       url.searchParams.get("query")?.includes("cityHash64(payload_json)")
@@ -3803,19 +3803,19 @@ test("human summary suppression enforces privacy for <5 retained participants vs
   const unsuppressedSummary = humanSummary("study-5", 5);
   await repository.insertHumanSummary(unsuppressedSummary);
 
-  const res5 = await repository.getHumanValidationSummary(
+  const summaryResult5 = await repository.getHumanValidationSummary(
     "workspace-a/game",
     "study-5"
   );
-  assert.ok(res5);
-  assert.equal(res5.suppressionState, "unsuppressed");
-  if (res5.suppressionState === "unsuppressed") {
-    assert.equal(res5.retainedParticipants, 5);
-    assert.equal(res5.items.length, 1);
-    assert.equal(res5.items[0]?.itemId, "ENJ");
-    assert.equal(res5.items[0]?.mean, 2.5);
-    assert.equal(res5.items[0]?.respondentCount, 5);
-    assert.deepEqual(res5.items[0]?.categoryCounts, {
+  assert.ok(summaryResult5);
+  assert.equal(summaryResult5.suppressionState, "unsuppressed");
+  if (summaryResult5.suppressionState === "unsuppressed") {
+    assert.equal(summaryResult5.retainedParticipants, 5);
+    assert.equal(summaryResult5.items.length, 1);
+    assert.equal(summaryResult5.items[0]?.itemId, "ENJ");
+    assert.equal(summaryResult5.items[0]?.mean, 2.5);
+    assert.equal(summaryResult5.items[0]?.respondentCount, 5);
+    assert.deepEqual(summaryResult5.items[0]?.categoryCounts, {
       "-3": 0,
       "-2": 0,
       "-1": 0,
@@ -3837,22 +3837,22 @@ test("human summary suppression enforces privacy for <5 retained participants vs
   );
   await repository.insertHumanSummary(suppressedSummary);
 
-  const res4 = await repository.getHumanValidationSummary(
+  const summaryResult4 = await repository.getHumanValidationSummary(
     "workspace-a/game",
     "study-4"
   );
-  assert.ok(res4);
-  assert.equal(res4.suppressionState, "suppressed");
+  assert.ok(summaryResult4);
+  assert.equal(summaryResult4.suppressionState, "suppressed");
   assert.equal(
-    res4.suppressionReason,
+    summaryResult4.suppressionReason,
     "small-cell-privacy-retained-participants-under-5"
   );
-  assert.equal("retainedParticipants" in res4, false);
-  assert.equal("items" in res4, false);
-  assert.equal("mean" in res4, false);
-  assert.equal("distribution" in res4, false);
-  assert.equal("categoryCounts" in res4, false);
-  assert.equal("participantId" in res4, false);
+  assert.equal("retainedParticipants" in summaryResult4, false);
+  assert.equal("items" in summaryResult4, false);
+  assert.equal("mean" in summaryResult4, false);
+  assert.equal("distribution" in summaryResult4, false);
+  assert.equal("categoryCounts" in summaryResult4, false);
+  assert.equal("participantId" in summaryResult4, false);
 
   // 3. Querying by benchmark also applies suppression
   const benchSummarySuppressed =

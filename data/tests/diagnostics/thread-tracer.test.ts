@@ -12,8 +12,8 @@ import {
 import { CHILD, fixture, rolloutLine, ROOT } from "./fixture.ts";
 
 function childRollout(home: string): string {
-  const dir = path.join(home, "sessions", "2026", "09", "18");
-  return path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+  const directory = path.join(home, "sessions", "2026", "09", "18");
+  return path.join(directory, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
 }
 
 test("a thread's turns, gaps and tool calls are read from its rollout", () => {
@@ -39,9 +39,9 @@ test("a thread's turns, gaps and tool calls are read from its rollout", () => {
 test("a root thread, which carries no agent role, is the orchestrator", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
+    const directory = path.join(home, "sessions", "2026", "09", "18");
     const trace = traceThread(
-      path.join(dir, `rollout-2026-09-18T17-00-00-${ROOT}.jsonl`),
+      path.join(directory, `rollout-2026-09-18T17-00-00-${ROOT}.jsonl`),
       { items: false }
     );
     assert.equal(trace.id, ROOT);
@@ -66,8 +66,11 @@ test("a silence of a minute or more inside a turn is a gap", () => {
 test("the investigation counts stop at the first file change", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
-    const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+    const directory = path.join(home, "sessions", "2026", "09", "18");
+    const file = path.join(
+      directory,
+      `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`
+    );
     writeFileSync(
       file,
       [
@@ -118,8 +121,11 @@ test("the investigation counts stop at the first file change", () => {
 test("filesystem MCP calls are the investigation's reads, searches and first edit", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
-    const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+    const directory = path.join(home, "sessions", "2026", "09", "18");
+    const file = path.join(
+      directory,
+      `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`
+    );
     const mcp = (
       at: string,
       tool: string,
@@ -174,8 +180,11 @@ test("filesystem MCP calls are the investigation's reads, searches and first edi
 test("token usage, cache drops and compactions are accumulated", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
-    const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+    const directory = path.join(home, "sessions", "2026", "09", "18");
+    const file = path.join(
+      directory,
+      `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`
+    );
     writeFileSync(
       file,
       [
@@ -233,9 +242,12 @@ test("token usage, cache drops and compactions are accumulated", () => {
 test("a rollout without item records reports the investigation as unavailable, not zero", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
-    mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+    const directory = path.join(home, "sessions", "2026", "09", "18");
+    mkdirSync(directory, { recursive: true });
+    const file = path.join(
+      directory,
+      `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`
+    );
     writeFileSync(
       file,
       `${rolloutLine("2026-09-18T21:20:00.000Z", "session_meta", {
@@ -253,8 +265,11 @@ test("a rollout without item records reports the investigation as unavailable, n
 test("a malformed rollout line is skipped instead of aborting the read", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
-    const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+    const directory = path.join(home, "sessions", "2026", "09", "18");
+    const file = path.join(
+      directory,
+      `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`
+    );
     writeFileSync(
       file,
       [
@@ -291,8 +306,11 @@ test("secrets are redacted before they are quoted", () => {
 test("a quoted tool failure keeps the secret out of the report", () => {
   const { home, cleanup } = fixture();
   try {
-    const dir = path.join(home, "sessions", "2026", "09", "18");
-    const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
+    const directory = path.join(home, "sessions", "2026", "09", "18");
+    const file = path.join(
+      directory,
+      `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`
+    );
     writeFileSync(
       file,
       [

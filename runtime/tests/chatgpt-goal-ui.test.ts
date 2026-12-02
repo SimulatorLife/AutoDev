@@ -250,6 +250,34 @@ test("no-click probe stops on missing capability, denial, timeout or teardown", 
   }
 });
 
+test("claim failures report distinct safe diagnostic categories without sending", () => {
+  const cases = [
+    [{ id: 3, error: { code: -32601, message: "private detail" } }, /Host RPC error \(-32601\)/u],
+    [{ id: 3, result: { isError: true, content: [{ type: "text", text: "A platform conversation identity is required." }] } }, /Gateway did not receive conversation identity/u],
+    [{ id: 3, result: { isError: true, content: [{ type: "text", text: "Diagnostic permit is unavailable, expired, or already consumed." }] } }, /Gateway rejected the permit or its binding/u],
+    [{ id: 3, result: { isError: true, content: [{ type: "text", text: "private detail" }] } }, /unclassified error/u],
+    [{ id: 3, result: {} }, /missing the required authorization result/u]
+  ] as const;
+  for (const [reply, expected] of cases) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive(automaticReady);
+    host.receive(reply);
+    assert.match(host.status.textContent, expected);
+    assert.match(host.status.textContent, /No message sent\. No retry\./u);
+    assert.doesNotMatch(host.status.textContent, /private detail/u);
+    host.receive(authorized);
+    assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 0);
+  }
+  const late = createHostFixture();
+  late.receive(toolHost);
+  late.receive(automaticReady);
+  late.advance(15_000);
+  late.receive(authorized);
+  assert.match(late.status.textContent, /after the deadline/u);
+  assert.equal(late.messages.filter((message) => message.method === "ui/message").length, 0);
+});
+
 test("unbound diagnostic permits never confer workspace access or survive binding changes", () => {
   const scope = {
     conversationKey: "1234567890abcdef12345678",
