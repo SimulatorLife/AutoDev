@@ -35,7 +35,9 @@ export const PROVIDER_TRANSIENT_FAILURE_CLASSES = Object.freeze([
   "session_limit",
   "throttled",
   "timeout",
+  "tool_channel_unavailable",
   "transient",
+  "transport",
   "unavailable",
   "upstream_error"
 ] as const);

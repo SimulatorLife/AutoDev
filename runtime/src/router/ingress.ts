@@ -8,7 +8,6 @@ import {
   type Server,
   type ServerResponse
 } from "node:http";
-
 import path from "node:path";
 
 import PQueue from "p-queue";
@@ -142,12 +141,12 @@ function writeAffinityFailure(
   failure: SessionAffinityFailure,
   isMcp: boolean
 ): void {
-  const unavailable = failure === SESSION_AFFINITY_UNAVAILABLE;
-  response.writeHead(unavailable ? 503 : isMcp ? 404 : 410, {
+  const isUnavailable = failure === SESSION_AFFINITY_UNAVAILABLE;
+  response.writeHead(isUnavailable ? 503 : isMcp ? 404 : 410, {
     "content-type": "application/json",
     "cache-control": "no-store"
   });
-  const body = unavailable
+  const body = isUnavailable
     ? { error: { code: "router_session_affinity_unavailable" } }
     : isMcp
       ? {
@@ -202,7 +201,9 @@ function extractSessionAffinity(
         };
       }
     } catch {
-      /* ignore invalid URI component */
+      /*
+      ignore invalid URI component
+      */
     }
   }
   const mcpId = headerValue(headers, "mcp-session-id");
@@ -549,7 +550,9 @@ export class RouterIngress {
     return true;
   }
 
-  /** Operator management must use the existing owner, never create affinity. */
+  /**
+  Operator management must use the existing owner, never create affinity.
+  */
   admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
     const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
     const generation = id ? this.generations.get(id) : undefined;
@@ -558,12 +561,12 @@ export class RouterIngress {
   }
 
   /**
-   * A lost coordinator can be re-registered only when durable admission
-   * evidence proves it never received a state-changing operation, or a
-   * compatible worker can restore its verified checkpoint. Invalidate
-   * that evidence before forwarding any possible mutation, not after its
-   * response: an uncertain RPC may already have executed.
-   */
+  A lost coordinator can be re-registered only when durable admission
+  evidence proves it never received a state-changing operation, or a
+  compatible worker can restore its verified checkpoint. Invalidate
+  that evidence before forwarding any possible mutation, not after its
+  response: an uncertain RPC may already have executed.
+  */
   admitXacpxRequest(
     coordinatorSession: string | null,
     isClosingSession: boolean,
@@ -578,7 +581,7 @@ export class RouterIngress {
         : undefined;
       const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
       const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
-      const journalExists = request?.journalExists === true;
+      const isJournalExists = request?.journalExists === true;
       const canRestoreJournal = Boolean(
         workspace && request?.checkpointAvailable === true &&
         (this.active?.endpoint.xacpxJournalVersion ?? 0) >= (request.checkpointVersion ?? 1) &&
@@ -588,7 +591,7 @@ export class RouterIngress {
       // Require verified registration before claiming a successor. An older
       // empty-session marker cannot authorize a journal that is still leased,
       // invalid, inaccessible, or bound to another workspace.
-      if (key && journalExists && (!pinned || pinned.state === "retired")) {
+      if (key && isJournalExists && (!pinned || pinned.state === "retired")) {
         history?.invalidateIdleXacpx(key);
         if (!canRestoreJournal) return SESSION_GENERATION_LOST;
       }
@@ -599,7 +602,7 @@ export class RouterIngress {
       );
       if (
         generation === SESSION_GENERATION_LOST && key && workspace &&
-        (journalExists ? canRestoreJournal : history?.isIdleXacpx(key, workspace)) &&
+        (isJournalExists ? canRestoreJournal : history?.isIdleXacpx(key, workspace)) &&
         this.active?.state === "active"
       ) {
         generation = this.active;
@@ -607,10 +610,10 @@ export class RouterIngress {
         generation.sessions.add(key);
       }
       if (generation === null || typeof generation === "symbol") return generation;
-      if (journalExists && ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0))
+      if (isJournalExists && ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0))
         return SESSION_AFFINITY_UNAVAILABLE;
       if (key && history) {
-        if (newlyClaimed && workspace && !journalExists) {
+        if (newlyClaimed && workspace && !isJournalExists) {
           history.markIdleXacpx(key, workspace);
         } else if (newlyClaimed || (!request?.readOnly &&
             (!workspace || !history.isIdleXacpx(key, workspace)))) {

@@ -50,7 +50,8 @@ test("an effort-suffixed Claude id routes to antigravity-claude-gpt, not the Cla
       "antigravity-claude-gpt",
       `${model} must route to antigravity-claude-gpt`
     );
-    assert.equal(route.baseUrl, "http://127.0.0.1:4002/v1", model);
+    assert.equal(route.baseUrl, "acp://agy", model);
+    assert.equal(route.healthUrl, undefined, model);
   }
 });
 

@@ -9,6 +9,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import {
@@ -20,9 +21,6 @@ import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/us
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
-import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
-import { settledWithin } from "../shared/bounded-wait.ts";
-import { operatorRecoveryRequestSchema } from "../xacpx/coordinator-journal.ts";
 
 import {
   handleControlApiDiagnosticsRequest,
@@ -43,10 +41,12 @@ import { shutdownDefaultPlaytestRunControl } from "../playtesting/run-control-se
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
+import { settledWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
-import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { operatorRecoveryRequestSchema } from "../xacpx/coordinator-journal.ts";
+import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
 import {
   startXacpxOrchestrationIpcServer,
   type XacpxOrchestrationIpcHandle
@@ -599,10 +599,7 @@ if (IS_MAIN) {
 }
 
 export { providerCapabilities } from "../shared/execution-contract.ts";
-export {
-  AGENT_ACTIVITY_TTL_MS,
-  agentActivity
-} from "@simulatorlife/autodev-runtime/agents";
+export { requestClientSurface } from "./client-surface.ts";
 export {
   agentsStatus,
   getRouterStatus,
@@ -615,7 +612,6 @@ export {
   routingStatus,
   workspaceContextFromRequest
 } from "./http.ts";
-export { requestClientSurface } from "./client-surface.ts";
 export {
   activeProviderRequests,
   declaredLimit,
@@ -627,6 +623,10 @@ export {
   ROUTER_INSTANCE_ID
 } from "./proxy.ts";
 export { safeAgentIdentity, safePrivacyWorkspace } from "./usage.ts";
+export {
+  AGENT_ACTIVITY_TTL_MS,
+  agentActivity
+} from "@simulatorlife/autodev-runtime/agents";
 export { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
 export {
   parseConcurrencyConfig,

@@ -49,8 +49,8 @@ function resolveConsolePort(
 ): number {
   const raw = environment.AUTODEV_CONSOLE_PORT?.trim();
   if (!raw) return DEFAULT_CONSOLE_PORT;
-  const value = Number.parseInt(raw);
-  if (!Number.isInteger(value) || value <= 0 || value > 65_535) {
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 65_535) {
     return DEFAULT_CONSOLE_PORT;
   }
   return value;

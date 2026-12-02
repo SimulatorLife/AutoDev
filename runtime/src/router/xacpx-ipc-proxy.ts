@@ -18,9 +18,8 @@ import {
 import {
   type GenerationRequestAdmission,
   SESSION_AFFINITY_UNAVAILABLE,
-  type SessionAffinityFailure,
-  SESSION_GENERATION_LOST
-} from "./ingress.ts";
+  SESSION_GENERATION_LOST,
+  type SessionAffinityFailure} from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
 const MAX_TRACKED_PEER_REQUESTS = 4096;
@@ -286,15 +285,15 @@ export class XacpxOrchestrationSocketRouter {
         } catch {
           // Leave affinity state intact if response was malformed.
         }
-        const acknowledged = reply?.id === parsed.id && reply.ok === true;
-        if (acknowledged && isPeerAffinityResponseMethod) {
+        const isAcknowledged = reply?.id === parsed.id && reply.ok === true;
+        if (isAcknowledged && isPeerAffinityResponseMethod) {
           this.recordPeerAffinityFromResult(
             parsed.method,
             reply?.result,
             coordinatorSession
           );
         }
-        if (acknowledged && isCloseMethod && coordinatorSession) {
+        if (isAcknowledged && isCloseMethod && coordinatorSession) {
           try {
             this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
           } catch {

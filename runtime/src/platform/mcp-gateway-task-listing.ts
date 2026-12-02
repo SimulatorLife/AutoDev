@@ -15,26 +15,26 @@ import {
   qualifiedToolNames,
   supergatewayConfigSchema
 } from "../config/render-chatgpt-supergateway.ts";
+import { resolveGatewayClient } from "../mcp/gateway-client.ts";
+import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import {
   closeToolDiscoverySession,
   listPaginatedMcpTools,
   probeLiveToolListing
 } from "../mcp/tool-discovery.ts";
-import { resolveGatewayClient } from "../mcp/gateway-client.ts";
-import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import { roleContract } from "../shared/execution-contract.ts";
+import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
-import { writeLine } from "../shared/output.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { probeEmptyXacpxPeerList } from "../xacpx/discovery-probe.ts";
+import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
 import {
   generationPath,
   mcpGatewayAuthPaths,
   readMcpGatewayState
 } from "./mcp-gateway-service.ts";
-import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
-import { probeEmptyXacpxPeerList } from "../xacpx/discovery-probe.ts";
 
 type TaskListingStatus =
   | "ok"
@@ -160,8 +160,8 @@ export async function checkGatewayTaskListing(
   const probes: Promise<GatewayTaskListingReport>[] = [];
   for (const [name, surface] of Object.entries(config.mcpServers)) {
     if ("mcpServers" in surface) {
-      if (![MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].some((server) =>
-        Object.hasOwn(surface.mcpServers, server)
+      if ([MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].every((server) =>
+        !Object.hasOwn(surface.mcpServers, server)
       )) continue;
       const endpoint = new URL(
         `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
@@ -224,7 +224,9 @@ function qualifiedPrefix(server: string): string {
   return server.replaceAll("-", "_") + "__";
 }
 
-/** Compare the live listing with installed grants and the canonical role. */
+/**
+Compare the live listing with installed grants and the canonical role.
+*/
 export function compareGatewayToolInventory(
   role: string,
   contractServers: readonly string[],
@@ -237,7 +239,7 @@ export function compareGatewayToolInventory(
   const missingTools = [...expected].filter((tool) => !actual.has(tool)).sort();
   const unexpectedTools = [...actual].filter((tool) => !expected.has(tool)).sort();
   const unpublishedContractServers = contractServers.filter(
-    (server) => !actualTools.some((tool) => tool.startsWith(qualifiedPrefix(server)))
+    (server) => actualTools.every((tool) => !tool.startsWith(qualifiedPrefix(server)))
   );
   const prefix = qualifiedPrefix(MCP_SERVER_XACPX);
   const missingDelegationTools = contractServers.includes(MCP_SERVER_XACPX)
@@ -247,11 +249,11 @@ export function compareGatewayToolInventory(
       )
     : [];
   const status = failure ??
-    (missingTools.length || unexpectedTools.length
+    (missingTools.length > 0 || unexpectedTools.length > 0
       ? "inventory-mismatch"
-      : missingDelegationTools.length
+      : missingDelegationTools.length > 0
         ? "delegation-unavailable"
-        : unpublishedContractServers.length
+        : unpublishedContractServers.length > 0
           ? "contract-incomplete"
           : "ok");
   return {
@@ -372,7 +374,7 @@ export async function checkGatewayXacpx(
       );
       if (result.isError) return await callFailure();
       const content = result.structuredContent;
-      if (!isRecord(content) || !Array.isArray(content.tasks) || content.tasks.length !== 0) {
+      if (!isRecord(content) || !Array.isArray(content.tasks) || content.tasks.length > 0) {
         return [{ role, status: "unexpected-task-list" }];
       }
     } catch {
@@ -407,7 +409,9 @@ export async function checkGatewayXacpx(
   }
 }
 
-/** Normal install must qualify actual admission, not only catalogue discovery. */
+/**
+Normal install must qualify actual admission, not only catalogue discovery.
+*/
 export async function requireGatewayXacpxReady(
   codexHome: string,
   home: string,

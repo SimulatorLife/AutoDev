@@ -583,7 +583,9 @@ export interface McpGatewayDependencies {
   launchValues(paths: ServicePaths): LaunchAgentValues;
   // Whether a LaunchAgent's own process owns and serves `port`.
   ready(job: ServiceLaunchd, label: string, port: number): Promise<boolean>;
-  /** Probe actual published tools, not just the HTTP readiness endpoint. */
+  /**
+  Probe actual published tools, not just the HTTP readiness endpoint.
+  */
   verifyPublishedInventory?(config: ChatgptSupergatewayConfig, key: string): Promise<void>;
   portFree(port: number): boolean;
   wait: typeof waitForProbe;
@@ -607,13 +609,11 @@ function createRemoteMcpTransport(
           ...(typeof descriptor.bearer_token_env_var === "string" && {
             bearer_token_env_var: descriptor.bearer_token_env_var
           }),
-          ...(Boolean(descriptor.http_headers) &&
+          ...(descriptor.http_headers !== null &&
           typeof descriptor.http_headers === "object" &&
-          !Array.isArray(descriptor.http_headers)
-            ? {
-                http_headers: descriptor.http_headers as Record<string, string>
-              }
-            : {})
+          !Array.isArray(descriptor.http_headers) && {
+            http_headers: descriptor.http_headers as Record<string, string>
+          })
         },
         server,
         environment
@@ -1040,15 +1040,15 @@ export function readMcpGatewayRuntimeEvidence(codexHome: string) {
   const ledger = readMcpGatewayObservations(codexHome);
   if (!ledger) return null;
   const servers = mcpRuntimeServersFromGateway(ledger);
-  const fresh =
-    servers !== null && !servers.some((server) => server.health === "stale");
+  const isFresh =
+    servers !== null && servers.every((server) => server.health !== "stale");
   return {
     publishedAt: ledger.publishedAt,
     servers,
-    inFlight: fresh ? ledger.inFlight : null,
-    nativeTasks: fresh ? ledger.nativeTasks : null,
-    nativeTaskScopes: fresh ? ledger.nativeTaskScopes : null,
-    commandScheduler: fresh ? ledger.commandScheduler ?? null : null
+    inFlight: isFresh ? ledger.inFlight : null,
+    nativeTasks: isFresh ? ledger.nativeTasks : null,
+    nativeTaskScopes: isFresh ? ledger.nativeTaskScopes : null,
+    commandScheduler: isFresh ? ledger.commandScheduler ?? null : null
   };
 }
 

@@ -108,6 +108,10 @@ export class CommandProcessLedger {
   private rootStarted: string | undefined;
   private rootGroup: number | undefined;
 
+  get observedRootStart(): string | undefined {
+    return this.rootStarted;
+  }
+
   get hasObservedRoot(): boolean {
     return this.rootStarted !== undefined;
   }
@@ -172,10 +176,10 @@ export class CommandProcessLedger {
     expandChildren(0);
     const rootGroup = this.rootGroup;
     if (rootGroup !== undefined) {
-      const anchored = frontier.some(
+      const isAnchored = frontier.some(
         (node) => processes.get(node.pid)?.group === rootGroup
       );
-      if (anchored) {
+      if (isAnchored) {
         const start = frontier.length;
         for (const [pid, record] of processes) {
           if (record.group === rootGroup) add(pid, 1);
@@ -189,7 +193,7 @@ export class CommandProcessLedger {
     // the ChildProcess exit event has reaped is not a signal target.
     return frontier.filter((node) => {
       const record = processes.get(node.pid);
-      return record && !isZombie(record) && !(rootExited && node.pid === rootPid);
+      return record && !isZombie(record) && (!rootExited || node.pid !== rootPid);
     });
   }
 }
@@ -219,6 +223,7 @@ export class CommandProcessTree {
   private readonly ledger = new CommandProcessLedger();
   private rootExited = false;
   private pending: Promise<CommandProcessNode[]> | undefined;
+  private observerStart: string | undefined;
 
   constructor(
     rootPid: number | undefined,
@@ -233,9 +238,16 @@ export class CommandProcessTree {
   }
 
   /** Root ownership may have been established in a snapshot that completed
-   * after the direct child exited and was excluded from the signal targets. */
+  after the direct child exited and was excluded from the signal targets. */
   get hasObservedRoot(): boolean {
     return this.ledger.hasObservedRoot;
+  }
+
+  get observedIdentities() {
+    return {
+      observerStart: this.observerStart,
+      rootStart: this.ledger.observedRootStart
+    };
   }
 
   observe(): Promise<CommandProcessNode[]> {
@@ -245,16 +257,12 @@ export class CommandProcessTree {
       // but exclude the reaped root from the returned signal targets.
       const rootExitedAtStart = this.rootExited;
       this.pending = this.host.snapshot()
-        .then((processes) =>
-          this.ledger
-            .observe(
-              processes,
-              this.rootPid,
-              process.pid,
-              rootExitedAtStart
-            )
-            .filter((node) => !(this.rootExited && node.pid === this.rootPid))
-        )
+        .then((processes) => {
+          this.observerStart ??= processes.get(process.pid)?.started;
+          return this.ledger
+            .observe(processes, this.rootPid, process.pid, rootExitedAtStart)
+            .filter((node) => !this.rootExited || node.pid !== this.rootPid);
+        })
         .finally(() => {
           this.pending = undefined;
         });

@@ -28,7 +28,9 @@ export {
 const NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 const OPENCLI_PACKAGE = "@jackwener/opencli";
 
-/** Node-based vendor entry points use the same Node as the Runtime. */
+/**
+Node-based vendor entry points use the same Node as the Runtime.
+*/
 export function runtimeNodePath(environment: NodeJS.ProcessEnv): string {
   return [...new Set([path.dirname(process.execPath), ...(environment.PATH ?? "").split(path.delimiter).filter(Boolean)])].join(path.delimiter);
 }
@@ -53,13 +55,13 @@ export function findPnpmGlobalBinary(
 }
 
 /**
- * An agent CLI is resolved from this Runtime generation's production
- * dependency closure, never from a checkout, login-shell PATH or global
- * installation. Only an explicit operator override may select another copy.
- *
- * Use the installed package's executable entry point, not a package-manager
- * shim that could select a different Node via the caller's PATH.
- */
+An agent CLI is resolved from this Runtime generation's production
+dependency closure, never from a checkout, login-shell PATH or global
+installation. Only an explicit operator override may select another copy.
+
+Use the installed package's executable entry point, not a package-manager
+shim that could select a different Node via the caller's PATH.
+*/
 function managedAgentBinary(
   packageName: string,
   binName: string,
@@ -291,7 +293,9 @@ export interface CodexAppMcpServer {
   readonly cwd: string;
 }
 
-/** The CLI version probe and ACP adapter share this package resolution. */
+/**
+The CLI version probe and ACP adapter share this package resolution.
+*/
 export function findClaudeBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {
@@ -333,7 +337,9 @@ export function findAgyBinary(
   }
 }
 
-/** MiniMax Code is a Runtime dependency, not a global installation. */
+/**
+MiniMax Code is a Runtime dependency, not a global installation.
+*/
 export function findMcodeBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {

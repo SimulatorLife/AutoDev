@@ -44,33 +44,28 @@
   "routes": {
     "claude": {
       "pattern": "^(sonnet|opus|haiku|claude-(?![a-z0-9-]*-(?:low|medium|high)$)[a-z0-9-]*[a-z0-9])$",
-      "baseUrl": "http://127.0.0.1:4000/v1",
-      "healthUrl": "http://127.0.0.1:4000/health/liveliness",
-      "envKey": "LITELLM_API_KEY"
+      "baseUrl": "acp://claude-agent-acp",
+      "envKey": null
     },
     "minimax": {
       "pattern": "^MiniMax-[A-Za-z0-9][A-Za-z0-9.-]*$",
-      "baseUrl": "http://127.0.0.1:18765/v1",
-      "healthUrl": "http://127.0.0.1:18765/health",
+      "baseUrl": "acp://mcode",
       "envKey": "MINIMAX_API_KEY"
     },
     "antigravity-gemini": {
       "pattern": "^gemini-(?![0-9][0-9.]*-argon(?:-|$))[A-Za-z0-9][A-Za-z0-9.-]*$",
-      "baseUrl": "http://127.0.0.1:4002/v1",
-      "healthUrl": "http://127.0.0.1:4002/health/liveliness",
-      "envKey": "LITELLM_API_KEY"
+      "baseUrl": "acp://agy",
+      "envKey": null
     },
     "antigravity-argon": {
       "pattern": "^gemini-[0-9][0-9.]*-argon-(?:low|medium|high)$",
-      "baseUrl": "http://127.0.0.1:4002/v1",
-      "healthUrl": "http://127.0.0.1:4002/health/liveliness",
-      "envKey": "LITELLM_API_KEY"
+      "baseUrl": "acp://agy",
+      "envKey": null
     },
     "antigravity-claude-gpt": {
       "pattern": "^(?:claude-[a-z0-9-]*[a-z0-9]|gpt-oss-[a-z0-9-]*[a-z0-9])-(?:low|medium|high)$",
-      "baseUrl": "http://127.0.0.1:4002/v1",
-      "healthUrl": "http://127.0.0.1:4002/health/liveliness",
-      "envKey": "LITELLM_API_KEY"
+      "baseUrl": "acp://agy",
+      "envKey": null
     },
     "codex": {
       "pattern": "^(gpt-(?!oss-)[A-Za-z0-9][A-Za-z0-9.-]*|o[1-9][A-Za-z0-9.-]*|codex-[A-Za-z0-9][A-Za-z0-9.-]*)$",
@@ -79,9 +74,8 @@
     },
     "copilot": {
       "pattern": "^copilot$",
-      "baseUrl": "http://127.0.0.1:4003/v1",
-      "healthUrl": "http://127.0.0.1:4003/health/liveliness",
-      "envKey": "CODEX_ROUTER_COPILOT_API_KEY"
+      "baseUrl": "acp://copilot",
+      "envKey": null
     },
     "opencli-chatgpt": {
       "pattern": "^opencli-chatgpt-[a-z0-9][a-z0-9.-]*$",

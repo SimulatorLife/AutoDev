@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,6 +16,7 @@ import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
+import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
@@ -33,14 +33,14 @@ import {
   orchestrationCoordinatorSession,
   orchestrationPeerRequestId
 } from "../src/shared/xacpx-coordinator-session.ts";
-import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import {
   hasXacpxCoordinatorCheckpoint,
   inspectCoordinatorCheckpoint,
   openXacpxCoordinatorJournal,
   xacpxCheckpointRequiredVersion
 } from "../src/xacpx/coordinator-journal.ts";
-import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
+import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import {
   startXacpxOrchestrationIpcServer,
   type XacpxPeerRequestRecord,
@@ -64,7 +64,7 @@ interface RpcReply {
 async function sendIpc(
   socketPath: string,
   method: string,
-  params: Record<string, unknown>
+  parameters: Record<string, unknown>
 ): Promise<RpcReply> {
   const socket = createConnection(socketPath);
   try {
@@ -86,7 +86,7 @@ async function sendIpc(
       socket.once("end", () => reject(new Error("IPC socket closed before reply")));
       socket.setTimeout(10_000, () => reject(new Error(`IPC timed out: ${method}`)));
     });
-    socket.write(`${JSON.stringify({ id: `${method}-${Date.now()}`, method, params })}\n`);
+    socket.write(`${JSON.stringify({ id: `${method}-${Date.now()}`, method, params: parameters })}\n`);
     return await response;
   } finally {
     socket.destroy();
@@ -96,9 +96,9 @@ async function sendIpc(
 async function rpcOk<T>(
   socketPath: string,
   method: string,
-  params: Record<string, unknown>
+  parameters: Record<string, unknown>
 ): Promise<T> {
-  const reply = await sendIpc(socketPath, method, params);
+  const reply = await sendIpc(socketPath, method, parameters);
   assert.equal(reply.ok, true, `${method} failed: ${reply.error?.message}`);
   return reply.result as T;
 }
@@ -163,7 +163,7 @@ async function spawnWorker(
       coordinatorSession,
       taskId: created.taskId,
       mode: "until_attention_or_terminal",
-      timeoutMs: 5_000
+      timeoutMs: 5000
     }
   );
   assert.equal(watched.status, "terminal");
@@ -264,7 +264,7 @@ test(
       const taskId = (delegated.structuredContent as { taskId: string }).taskId;
       const watchedTask = await client.callTool({
         name: "task_watch",
-        arguments: { taskId, timeoutMs: 5_000 }
+        arguments: { taskId, timeoutMs: 5000 }
       });
       assert.notEqual(watchedTask.isError, true);
 
@@ -343,7 +343,7 @@ test(
       // 5. peer_watch observes terminal completion with result.
       const watched = await client.callTool({
         name: "peer_watch",
-        arguments: { requestId: "peer-req-1", timeoutMs: 5_000 }
+        arguments: { requestId: "peer-req-1", timeoutMs: 5000 }
       });
       assert.notEqual(watched.isError, true, JSON.stringify(watched));
       const watchResult = watched.structuredContent as XacpxPeerWatchResult;
@@ -417,7 +417,7 @@ test(
       assert.match(JSON.stringify(cancelled.content), /If the target turn has already started, it is not interrupted/u);
       const watchCancelled = await client.callTool({
         name: "peer_watch",
-        arguments: { requestId: "peer-req-cancel", timeoutMs: 2_000 }
+        arguments: { requestId: "peer-req-cancel", timeoutMs: 2000 }
       });
       assert.notEqual(watchCancelled.isError, true);
       assert.equal(
@@ -527,12 +527,12 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     assert.match(wrongWorkspace.error!.message, /is in workspace/u);
 
     // Unknown parameter rejected fail-closed.
-    const extraParam = await sendIpc(socketPath, "peer.list", {
+    const extraParameter = await sendIpc(socketPath, "peer.list", {
       callerAlias: "coord-a",
       coordinatorSession: "coord-a",
       unexpected: true
     });
-    assert.equal(extraParam.ok, false);
+    assert.equal(extraParameter.ok, false);
 
     // Worker A delegates to Worker B under coord-a.
     const created = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
@@ -658,7 +658,7 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
 
     const watched = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
       requestId: "req-a-to-b",
-      timeoutMs: 5_000
+      timeoutMs: 5000
     });
     assert.equal(watched.status, "terminal");
     assert.equal(watched.request.status, "completed");
@@ -693,7 +693,7 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     });
     const largeWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
       requestId: "req-large",
-      timeoutMs: 5_000
+      timeoutMs: 5000
     });
     assert.equal(largeWatch.request.status, "completed");
     assert.equal(largeWatch.request.resultTruncated, true);
@@ -714,7 +714,7 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     });
     const failedWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
       requestId: "req-fail",
-      timeoutMs: 5_000
+      timeoutMs: 5000
     });
     assert.equal(failedWatch.request.status, "failed");
     assert.equal(failedWatch.request.error, "Boom line 1 Boom line 2");
@@ -822,23 +822,23 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
     const workerB = await spawnWorker(publicSocket, "coord-gen1", "validator", root);
 
     // Worker-originated peer request so originatorAlias !== coordinatorSession.
-    const req1 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
+    const request1 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
       originatorAlias: workerA.workerSession,
       targetAlias: workerB.workerSession,
       task: "GEN1_PEER",
       requestId: "req-cutover-1",
       coordinatorSession: "coord-gen1"
     });
-    assert.equal(req1.status, "needs_confirmation");
+    assert.equal(request1.status, "needs_confirmation");
 
-    const req2 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
+    const request2 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
       originatorAlias: workerA.workerSession,
       targetAlias: workerB.workerSession,
       task: "GEN1_PEER_CANCEL",
       requestId: "req-cutover-2",
       coordinatorSession: "coord-gen1"
     });
-    assert.equal(req2.status, "needs_confirmation");
+    assert.equal(request2.status, "needs_confirmation");
 
     // Cut over to Generation 2 while coord-gen1 stays pinned on Generation 1.
     router.registerGeneration("gen-2", gen2Socket);
@@ -855,7 +855,7 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
 
     const watched = await rpcOk<XacpxPeerWatchResult>(publicSocket, "peer.watch", {
       requestId: "req-cutover-1",
-      timeoutMs: 5_000
+      timeoutMs: 5000
     });
     assert.equal(watched.status, "terminal");
     assert.equal(watched.request.result, "GEN1_PEER_DONE");
@@ -882,25 +882,25 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
 
     // If Generation 1 is lost, tracked peer requests fail with SESSION_GENERATION_LOST
     // rather than silently misrouting to Generation 2.
-    const req3 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
+    const request3 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
       originatorAlias: "coord-gen1",
       targetAlias: workerB.workerSession,
       task: "GEN1_LOST",
       requestId: "req-lost-1",
       coordinatorSession: "coord-gen1"
     });
-    assert.equal(req3.status, "needs_confirmation");
+    assert.equal(request3.status, "needs_confirmation");
 
     ingress.failGeneration("gen-1");
     router.unregisterGeneration("gen-1");
 
-    for (const [method, params] of [
+    for (const [method, parameters] of [
       ["peer.watch", { requestId: "req-lost-1", timeoutMs: 0 }],
       ["peer.confirm", { requestId: "req-lost-1", originatorAlias: "coord-gen1" }],
       ["peer.cancel", { requestId: "req-lost-1", originatorAlias: "coord-gen1" }],
       ["peer.list", { callerAlias: "coord-gen1", coordinatorSession: "coord-gen1" }]
     ] as const) {
-      const lost = await sendIpc(publicSocket, method, { ...params });
+      const lost = await sendIpc(publicSocket, method, { ...parameters });
       assert.equal(lost.ok, false);
       assert.equal(
         lost.error?.code,
@@ -955,11 +955,11 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
         }))
       };
     });
-    mcpServer.setRequestHandler(CallToolRequestSchema, async (req) => {
-      if (req.params.name === "task_list") {
+    mcpServer.setRequestHandler(CallToolRequestSchema, async (request_) => {
+      if (request_.params.name === "task_list") {
         return { content: [{ type: "text", text: "[]" }], structuredContent: { tasks: [] } };
       }
-      if (req.params.name === "peer_list") {
+      if (request_.params.name === "peer_list") {
         if (mode === "peer-unsupported") {
           return {
             isError: true,
@@ -1251,20 +1251,21 @@ test("independent ACP supervisor settles after broker death and restores coordin
   const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
   const ids: string[] = [];
   const createdAt = new Date().toISOString();
-  const receipt = journal.createTicket((id) => {
+  const ticket = journal.createAttributedTicket((id) => {
     ids.push(id);
     journal.save({
       version: 1, coordinatorSession, workspaceRoot: root, createdAt,
       mayHaveExecuted: true, recoveryTickets: ids, tasks: [], groups: [], peers: []
     });
-  });
+  }, { workerSession: "fixture-worker", taskId: "fixture-task", role: "explorer", provider: "fixture", model: "fixture-model", transport: "acp" });
+  assert.ok(ticket.diagnostics !== undefined);
   const supervisor = fileURLToPath(new URL("../src/xacpx/executor-supervisor.ts", import.meta.url));
   // The disposable broker owns IPC, then dies without requesting cleanup.
   // The actual detached supervisor must settle the real provider process.
   const brokerSource = `
     import { spawn } from "node:child_process";
-    const child = spawn(process.execPath, [${JSON.stringify(supervisor)}, "--receipt"], {
-      detached: true, stdio: ["pipe", "pipe", "ignore", "ipc", 3]
+    const child = spawn(process.execPath, [${JSON.stringify(supervisor)}, "--receipt", "--diagnostics"], {
+      detached: true, stdio: ["pipe", "pipe", "ignore", "ipc", 3, "ignore", 4]
     });
     child.stdout.pipe(process.stdout);
     child.send({type:"start", launch:{
@@ -1273,13 +1274,14 @@ test("independent ACP supervisor settles after broker death and restores coordin
     }});
   `;
   const broker = spawn(process.execPath, ["--input-type=module", "-e", brokerSource], {
-    stdio: ["ignore", "pipe", "pipe", receipt]
+    stdio: ["ignore", "pipe", "pipe", ticket.receipt, ticket.diagnostics]
   });
-  closeSync(receipt);
+  closeSync(ticket.receipt);
+  closeSync(ticket.diagnostics);
   journal.close();
   let ipc: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
   try {
-    const [chunk] = await once(broker.stdout!, "data", { signal: AbortSignal.timeout(5_000) });
+    const [chunk] = await once(broker.stdout!, "data", { signal: AbortSignal.timeout(5000) });
     const providerPid = Number(String(chunk).trim());
     assert.ok(Number.isSafeInteger(providerPid) && providerPid > 0);
     // Allow the real process-tree observer to establish the provider root.
@@ -1295,6 +1297,19 @@ test("independent ACP supervisor settles after broker death and restores coordin
       sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root, task: "fresh only"
     });
     assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    const inspection = ipc.operatorRecovery({ action: "inspect", coordinatorSession, workspace: root }) as {
+      executorReceipts: Array<{ state: string; diagnostics: Array<Record<string, unknown>> }>
+    };
+    const diagnostics = inspection.executorReceipts[0]?.diagnostics ?? [];
+    assert.equal(inspection.executorReceipts[0]?.state, "unrecorded");
+    assert.deepEqual(diagnostics[0]?.attribution, {
+      workerSession: "fixture-worker", taskId: "fixture-task", role: "explorer",
+      provider: "fixture", model: "fixture-model", transport: "acp"
+    });
+    const observed = diagnostics.find((entry) => entry.event === "process_identity");
+    assert.equal(observed?.executorPid, providerPid);
+    assert.equal(typeof observed?.supervisorStart, "string");
+    assert.equal(typeof observed?.executorStart, "string");
     const exited = once(broker, "exit");
     broker.kill("SIGKILL");
     await exited;
@@ -1305,6 +1320,13 @@ test("independent ACP supervisor settles after broker death and restores coordin
       await new Promise<void>((resolve) => setTimeout(resolve, 25));
     assert.equal(readFileSync(receiptFile, "utf8").trim(), "settled=1");
     assert.throws(() => process.kill(providerPid, 0), { code: "ESRCH" });
+    // The diagnostic record is independent of the machine settlement proof.
+    const diagnosticFile = receiptFile + ".diagnostics";
+    while (!readFileSync(diagnosticFile, "utf8").includes('"event":"settlement"') && Date.now() < deadline)
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    const finalDiagnostic = JSON.parse(readFileSync(diagnosticFile, "utf8").trim().split("\n").at(-1)!);
+    assert.equal(finalDiagnostic.event, "settlement");
+    assert.equal(finalDiagnostic.outcome, "settled");
     const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
     assert.ok(fresh.taskId);
     assert.equal(prompts, 1);
@@ -1378,7 +1400,7 @@ test("settled ephemeral and failed persistent turns publish clean checkpoints be
         }
       );
       const watched = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
-        coordinatorSession, taskId, timeoutMs: 5_000
+        coordinatorSession, taskId, timeoutMs: 5000
       });
       assert.equal(watched.task.status, scenario.status);
       assert.equal(closes, 1);
@@ -1427,7 +1449,7 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
     assert.equal(ipc.close(), closing, "concurrent shutdown callers share settlement");
     // Wait for the idle owner's lease to be released, while the other
     // coordinator's turn intentionally remains unsettled.
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + 5000;
     while (!hasXacpxCoordinatorCheckpoint(journal, "idle", root) && Date.now() < deadline) {
       await new Promise<void>((resolve) => setTimeout(resolve, 10));
     }
@@ -1477,7 +1499,7 @@ test("sequential delegation reuses only an idle persistent worker in the same co
   const watch = (coordinatorSession: string, taskId: string) =>
     rpcOk<{ status: string; task: { status: string; resultText: string } }>(
       socketPath, "task.watch", {
-        coordinatorSession, taskId, mode: "until_attention_or_terminal", timeoutMs: 5_000
+        coordinatorSession, taskId, mode: "until_attention_or_terminal", timeoutMs: 5000
       }
     );
   try {
@@ -1652,6 +1674,100 @@ test("offline operator recovery refuses malformed receipts without modifying the
     finally { reopened.close(); }
   } finally {
     journal.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("live coordinator automatically recovers a late supervisor settlement without replay", { timeout: 15_000 }, async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-late-settlement-"));
+  const journalRoot = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const coordinatorSession = "late-settlement";
+  let launches = 0;
+  let prompts = 0;
+  const manager = new XacpxSessionManager({
+    acpTransportFactory: () => {
+      const first = ++launches === 1;
+      return {
+        target: new AgentApp({ name: "late-settlement-fixture" })
+          .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            agentCapabilities: { loadSession: false }
+          }))
+          .onRequest(AGENT_METHODS.session_new, async () => {
+            if (first) throw new Error("Fixture rejected startup");
+            return { sessionId: "fresh-after-settlement" };
+          })
+          .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+            prompts++;
+            await client.notify("session/update", {
+              sessionId: params.sessionId,
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FRESH" } }
+            });
+            return { stopReason: "end_turn" };
+          })
+          .onRequest(AGENT_METHODS.session_close, async () => ({})),
+        close: async () => {
+          if (first) throw new ExecutorCleanupFailure("supervisor_exit_timeout");
+        }
+      };
+    }
+  });
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journalRoot
+  });
+  const scope = { coordinatorSession, workspace: root };
+  const delegate = () => sendIpc(socketPath, "delegate.request", {
+    sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root,
+    parallel: true, task: "Fresh work only"
+  });
+  const watch = (taskId: string) => rpcOk<{ task: { status: string; resultText: string } }>(
+    socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 }
+  );
+  const inspect = () => ipc.operatorRecovery({ action: "inspect", ...scope }) as {
+    quarantined: boolean; recoveryReason: string; recoveryTickets: number;
+    settledTickets: number; executorReceipts: Array<{ ticketId: string; state: string }>
+  };
+  try {
+    await rpcOk(socketPath, "coordinator.register_external", scope);
+    const original = await delegate();
+    assert.equal(original.ok, true);
+    const originalId = (original.result as { taskId: string }).taskId;
+    assert.equal((await watch(originalId)).task.status, "failed");
+    assert.equal(prompts, 0);
+    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    const blocked = inspect();
+    assert.equal(blocked.quarantined, true);
+    assert.equal(blocked.recoveryReason, "cleanup_uncertain");
+    assert.equal(blocked.recoveryTickets, 1);
+    assert.equal(blocked.settledTickets, 0);
+    assert.equal(blocked.executorReceipts[0]?.state, "unrecorded");
+    const directory = readdirSync(journalRoot)[0]!;
+    const receiptFile = path.join(journalRoot, directory, `executor-${blocked.executorReceipts[0]!.ticketId}.receipt`);
+    // Simulate a detached supervisor completing its original receipt after
+    // its caller's acknowledgement deadline. Partial evidence never suffices.
+    appendFileSync(receiptFile, "settled=");
+    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    assert.equal(launches, 1);
+    appendFileSync(receiptFile, "1\n");
+    assert.equal(inspect().settledTickets, 1);
+    const fresh = await delegate();
+    assert.equal(fresh.ok, true, fresh.error?.message);
+    const freshId = (fresh.result as { taskId: string }).taskId;
+    assert.notEqual(freshId, originalId);
+    assert.equal((await watch(freshId)).task.resultText, "FRESH");
+    assert.equal((await watch(originalId)).task.status, "failed");
+    assert.equal(prompts, 1);
+    assert.equal(launches, 2);
+    await rpcOk(socketPath, "task.list", { coordinatorSession });
+    const clean = inspect();
+    assert.equal(clean.quarantined, false);
+    assert.equal(clean.recoveryReason, "none");
+    assert.equal(clean.recoveryTickets, 0);
+  } finally {
+    await ipc.close();
+    await manager.closeAllSessions();
     rmSync(root, { recursive: true, force: true });
   }
 });

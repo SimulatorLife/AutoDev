@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 
 /**
 Start one AutoDev MCP server the way Codex does and exercise it.
@@ -79,26 +78,22 @@ async function executeCalls(
   getExited: () => ProbeResult["exited"]
 ): Promise<ProbeResult["calls"]> {
   const results: ProbeResult["calls"] = [];
-  let chain: Promise<unknown> = Promise.resolve();
   for (const call of calls) {
-    chain = chain.then(async () => {
-      const reply = await rpc("tools/call", {
-        name: call.tool,
-        arguments: call.args
-      });
-      const formatted = formatCallReply(reply, getExited());
-      results.push({ tool: call.tool, ...formatted });
-      return null;
+    // eslint-disable-next-line no-await-in-loop -- MCP calls must run in the requested order.
+    const reply = await rpc("tools/call", {
+      name: call.tool,
+      arguments: call.args
     });
+    const formatted = formatCallReply(reply, getExited());
+    results.push({ tool: call.tool, ...formatted });
   }
-  await chain;
   return results;
 }
 
 /**
 The environment Codex gives an MCP server: HOME and a system PATH, not your shell's.
 */
-export function codexLikeEnv(): NodeJS.ProcessEnv {
+export function codexLikeEnvironment(): NodeJS.ProcessEnv {
   return {
     HOME: process.env.HOME ?? homedir(),
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin",
@@ -109,7 +104,7 @@ export function codexLikeEnv(): NodeJS.ProcessEnv {
 export async function probe(options: ProbeOptions): Promise<ProbeResult> {
   const child = spawn(options.launcher, [options.server], {
     cwd: options.cwd,
-    env: options.env ?? codexLikeEnv(),
+    env: options.env ?? codexLikeEnvironment(),
     stdio: ["pipe", "pipe", "pipe"],
     detached: true
   });
@@ -217,11 +212,11 @@ function parseArguments(argv: string[]): ProbeOptions | null {
       timeoutMs = Number(argv[++index] ?? timeoutMs);
     else if (argument === "--call") {
       const tool = argv[++index];
-      const raw =
-        argv[index + 1] && !argv[index + 1]!.startsWith("--")
-          ? argv[++index]!
-          : "{}";
       if (!tool) return null;
+      const nextArgument = argv[index + 1];
+      const raw = nextArgument && !nextArgument.startsWith("--")
+        ? argv[++index]!
+        : "{}";
       calls.push({ tool, args: JSON.parse(raw) as JsonRecord });
     } else if (!argument.startsWith("--")) server = argument;
   }

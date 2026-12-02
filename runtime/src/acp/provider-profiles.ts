@@ -59,6 +59,10 @@ const ACP_EXECUTOR_COMMANDS: Readonly<Record<AcpProviderId, string>> = {
   codex: "codex-acp"
 };
 
+export function acpExecutorCommand(provider: AcpProviderId): string {
+  return ACP_EXECUTOR_COMMANDS[provider];
+}
+
 export type AcpIsolationEnforcement =
   "enforced" | "runtime_permission_guard" | "unverified_gap";
 
@@ -164,7 +168,7 @@ const EXECUTOR_HOST_VARIABLES = [
   "LC_CTYPE"
 ] as const;
 
-interface AcpExecutor {
+export interface AcpExecutor {
   readonly program: string;
   readonly programArgs: readonly string[];
 }
@@ -176,9 +180,9 @@ dependency tree and run with the Runtime's Node, so neither a shell PATH
 nor a package-manager shim chooses what runs. Package-managed vendor CLIs
 resolve through the same protected dependency closure.
 */
-function findAcpExecutor(
+export function findAcpExecutor(
   provider: AcpProviderId,
-  environment: NodeJS.ProcessEnv
+  environment: NodeJS.ProcessEnv = process.env
 ): AcpExecutor | null {
   const runtimeAdapter = (packageName: string): AcpExecutor | null => {
     const entry = findRuntimePackageBin(
@@ -196,8 +200,15 @@ function findAcpExecutor(
   const lookups: Record<AcpProviderId, () => AcpExecutor | null> = {
     claude: () => findClaudeBinary(environment)
       ? runtimeAdapter("@agentclientprotocol/claude-agent-acp") : null,
-    codex: () => findCodexBinary(environment)
-      ? runtimeAdapter("@agentclientprotocol/codex-acp") : null,
+    codex: () => {
+      try {
+        return findCodexBinary(environment)
+          ? runtimeAdapter("@agentclientprotocol/codex-acp")
+          : null;
+      } catch {
+        return null;
+      }
+    },
     antigravity: () => vendorCli(findAgyBinary(environment)),
     copilot: () => vendorCli(findCopilotBinary(environment)),
     mcode: () => vendorCli(findMcodeBinary(environment))
@@ -342,7 +353,7 @@ export function buildAcpProviderLaunchSpec(
   switch (options.provider) {
     case "claude": {
       const binary = findClaudeBinary(options.env ?? process.env);
-      const claudeAuthEnv = claudeAcpAuthEnvironment(options.env);
+      const claudeAuthEnvironment = claudeAcpAuthEnvironment(options.env);
       const cliArguments = [
         "--tools",
         "",
@@ -365,7 +376,7 @@ export function buildAcpProviderLaunchSpec(
         env: {
           ...baseEnvironment,
           ...(binary && { CLAUDE_CODE_EXECUTABLE: binary }),
-          ...claudeAuthEnv,
+          ...claudeAuthEnvironment,
           CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1"
         },
         isolation: {

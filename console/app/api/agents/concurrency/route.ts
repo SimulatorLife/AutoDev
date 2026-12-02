@@ -71,7 +71,7 @@ function resolvePayload(
     return { resetToConfigFile: true, ...revisionEntry };
   }
   const setLimit = form.get("setLimit") ?? form.get("limit");
-  if (form.get("setUnlimited") === "true" || setLimit === "unlimited") {
+  if (setLimit === "unlimited" || form.get("setUnlimited") === "true") {
     return { maxConcurrentThreadsPerSession: null, ...revisionEntry };
   }
   if (setLimit !== null && CONCURRENCY_LIMIT_PATTERN.test(setLimit)) {
@@ -84,7 +84,6 @@ function resolvePayload(
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const resource = "agents/concurrency";
   const failed = mutationFailure(ROUTE, AGENTS_PATH);
 
   if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
@@ -96,6 +95,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!isAgentsReturnPath(returnTo))
     return failed({ cause: "invalid_return_path" });
 
+  const resource = "agents/concurrency";
   const parsedRevision = parseRevision(form.get("revision"));
   if (!parsedRevision.valid)
     return failed({ cause: "invalid_fields", resource }, returnTo);

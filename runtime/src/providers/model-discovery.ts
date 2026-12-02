@@ -1,8 +1,6 @@
 /**
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
-import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
-
 import {
   type AntigravityProvider,
   CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
@@ -11,6 +9,7 @@ import {
   type ControlApiProviderModelsResponse,
   isRecord
 } from "@simulatorlife/autodev-core";
+import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
   ANTIGRAVITY_PROVIDER_PATTERNS,
@@ -1010,7 +1009,7 @@ export class ProviderModelDiscoveryService {
     if (state?.status === "declared") return state;
     if (!Object.hasOwn(this.adapters, provider)) return null;
     await this.refreshProviders(
-      AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS * 2),
+      AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS),
       [provider]
     );
     return this.states.get(provider) ?? null;

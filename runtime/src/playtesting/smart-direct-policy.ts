@@ -24,9 +24,9 @@ import {
   type PlaytestVisualPolicy,
   type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
+import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
   type Candidate,
   type RoutingPolicy

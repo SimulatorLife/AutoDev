@@ -16,6 +16,7 @@ import path from "node:path";
 
 import type { Span } from "@opentelemetry/api";
 import { isRecord } from "@simulatorlife/autodev-core";
+import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
   type PlanSessionRequest,
@@ -245,16 +246,63 @@ function endTurnSpans(
   });
 }
 
+function recordTurnRouterEvent(event: XacpxTurnEvent): void {
+  const origin = event.parentSessionId
+    ? "subagent"
+    : event.role === "orchestrator"
+      ? "orchestrator"
+      : "direct";
+  const shared = {
+    requestId: event.turnId,
+    thread: event.sessionId,
+    activitySubject: event.sessionId,
+    ...(event.clientSurface !== undefined && {
+      clientSurface: event.clientSurface
+    }),
+    role: event.role,
+    origin,
+    provider: event.provider,
+    model: event.model,
+    workspace: { key: path.basename(event.cwd), cwd: event.cwd }
+  };
+  if (event.type === "turn_started") {
+    recordRouterEvent({
+      ...shared,
+      phase: "selected",
+      selection: "pinned"
+    });
+    return;
+  }
+  if (event.type === "turn_completed") {
+    recordRouterEvent({
+      ...shared,
+      phase: "result",
+      outcome: "success",
+      status: 200
+    });
+    return;
+  }
+  recordRouterEvent({
+    ...shared,
+    phase: "result",
+    outcome: event.cancelled ? "client_aborted" : "failure",
+    failureClass: event.cancelled
+      ? null
+      : (event.failureClass ?? "cleanup_failure")
+  });
+}
+
 /**
 Every agent turn now runs here rather than through the Router's routed
 `/responses` path, so this is where the Runtime observes it: one logical
-request with one provider attempt per turn, and the turn's start and end
-as commit boundaries. The workspace is labelled the way XACPX labels it
-elsewhere (the directory's name); a commit's actor is read back from the
-commit, never from the session.
+request with one provider attempt per turn, router health/usage events, and
+the turn's start and end as commit boundaries. The workspace is labelled the
+way XACPX labels it elsewhere (the directory's name); a commit's actor is
+read back from the commit, never from the session.
 */
 export const XACPX_TURN_OBSERVATION: XacpxTurnEventSink = {
   emit(event) {
+    recordTurnRouterEvent(event);
     if (event.type === "turn_started") startTurnSpans(event);
     else endTurnSpans(event);
     void observeRouterWorkspaceGitCommits({

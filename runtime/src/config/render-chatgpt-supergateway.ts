@@ -18,8 +18,8 @@ import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/worksp
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import {
   MCP_FILESYSTEM_READ_ONLY_ENV,
-  MCP_SERVER_CODEGRAPHCONTEXT,
   MCP_SERVER_COCOINDEX,
+  MCP_SERVER_CODEGRAPHCONTEXT,
   MCP_SERVER_COMMANDS,
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_LSP,
@@ -199,8 +199,8 @@ const WORKSPACE_DEPENDENT_SERVERS: ReadonlySet<string> = new Set([
 ]);
 
 function workspaceControlEntry(role: string, entries: readonly ValidatedExternalServer[]): ValidatedExternalServer | null {
-  if (!entries.some((entry) => entry.poolSpec.kind === "stdio" &&
-      WORKSPACE_DEPENDENT_SERVERS.has(entry.name))) return null;
+  if (entries.every((entry) => entry.poolSpec.kind !== "stdio" ||
+      !WORKSPACE_DEPENDENT_SERVERS.has(entry.name))) return null;
   if (entries.some((entry) => entry.name === WORKSPACE_CONTROL_SERVER ||
       entry.toolPrefix === WORKSPACE_CONTROL_SERVER + "__")) {
     throw new Error("Reserved gateway workspace lifecycle namespace");

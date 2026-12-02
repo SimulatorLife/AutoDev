@@ -44,3 +44,37 @@ test("ESLint ignores generated probe, scratch, and staged Next artifacts", async
     }
   }
 });
+
+test("ESLint enforces the renamed Unicorn naming rule", async () => {
+  const eslint = new ESLint({ cwd: repositoryRoot });
+  const [result] = await eslint.lintText("export const env = {};\n", {
+    filePath: "runtime/src/shared/lint-naming-probe.ts"
+  });
+  assert.ok(result);
+  assert.equal(
+    result.messages.some((message) => message.ruleId === "unicorn/name-replacements"),
+    true
+  );
+});
+
+test("ESLint accepts Next dynamic routes but still checks filenames", async () => {
+  const eslint = new ESLint({ cwd: repositoryRoot });
+  const prefix = "console/app/api/playtesting/runs/[batchId]";
+  const results = await Promise.all([
+    eslint.lintText("export const value = 1;\n", {
+      filePath: `${prefix}/route.ts`
+    }),
+    eslint.lintText("export const value = 1;\n", {
+      filePath: `${prefix}/invalidFile.ts`
+    })
+  ]);
+  const [valid, invalid] = results;
+  assert.equal(
+    valid[0]?.messages.some((message) => message.ruleId === "unicorn/filename-case"),
+    false
+  );
+  assert.equal(
+    invalid[0]?.messages.some((message) => message.ruleId === "unicorn/filename-case"),
+    true
+  );
+});

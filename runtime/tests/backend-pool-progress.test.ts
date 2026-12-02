@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { createHash } from "node:crypto";
 
 import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 
@@ -17,7 +17,7 @@ import type { NativeSessionObservation } from "../src/shared/native-session-obse
 
 test("command result calls allow the approved execution and cleanup deadline, without changing other MCP timeouts", () => {
   assert.equal(commandRequestTimeout(60_000, undefined), 60_000);
-  assert.equal(commandRequestTimeout(60_000, 1_000), 60_000);
+  assert.equal(commandRequestTimeout(60_000, 1000), 60_000);
   assert.equal(commandRequestTimeout(60_000, 900_000), 930_000);
   assert.equal(commandRequestTimeout(15_000, 300_000), 330_000);
 });

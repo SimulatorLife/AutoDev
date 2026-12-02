@@ -85,47 +85,47 @@ test("dependency options read the installer skip switches", () => {
 test("Antigravity bootstraps once through the official installer and verifies the resolved binary", () => {
   const environment = { HOME: "/home/test", PATH: "" };
   const binary = join(environment.HOME, ".local", "bin", "agy");
-  let installed = false;
+  let isInstalled = false;
   const calls: string[][] = [];
-  const deps = dependencies({
+  const dependencies_ = dependencies({
     commandPath: (command) => `/usr/bin/${command}`,
-    fileExists: (file) => installed && file === binary,
-    capture: (command, args, env) => {
+    fileExists: (file) => isInstalled && file === binary,
+    capture: (command, arguments_, environment_) => {
       assert.equal(command, binary);
-      assert.deepEqual(args, ["--version"]);
-      assert.equal(env?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
-      return installed ? "agy 1.5.15" : null;
+      assert.deepEqual(arguments_, ["--version"]);
+      assert.equal(environment_?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+      return isInstalled ? "agy 1.5.15" : null;
     },
-    run: (command, args) => {
-      calls.push([command, ...args]);
-      if (command.endsWith("/bash")) installed = true;
+    run: (command, arguments_) => {
+      calls.push([command, ...arguments_]);
+      if (command.endsWith("/bash")) isInstalled = true;
       return 0;
     }
   });
-  assert.equal(checkAntigravity(options(), deps, environment), 1);
-  assert.equal(installAntigravity(options(), deps, environment), 0);
+  assert.equal(checkAntigravity(options(), dependencies_, environment), 1);
+  assert.equal(installAntigravity(options(), dependencies_, environment), 0);
   assert.equal(calls.length, 2);
   assert.equal(calls[0]?.[0], "/usr/bin/curl");
   assert.equal(calls[0]?.at(-1), "https://antigravity.google/cli/install.sh");
   assert.equal(calls[1]?.[0], "/usr/bin/bash");
   assert.equal(calls[1]?.[1], calls[0]?.at(-2));
-  assert.equal(checkAntigravity(options(), deps, environment), 0);
-  assert.equal(installAntigravity(options(), deps, environment), 0);
+  assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
+  assert.equal(installAntigravity(options(), dependencies_, environment), 0);
   assert.equal(calls.length, 2, "healthy installations are reused");
-  assert.equal(installAntigravity(options({ updateAntigravity: true }), deps, environment), 0);
+  assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
   assert.deepEqual(calls[2], [binary, "update"]);
 });
 
 test("Antigravity overrides are operator-owned, and checks and skips never install", () => {
   const environment = { HOME: "/home/test", AGY_CLI_PATH: "/custom/agy" };
-  const deps = dependencies({
+  const dependencies_ = dependencies({
     fileExists: (file) => file === environment.AGY_CLI_PATH,
     capture: () => "1.5.15",
     run: () => { assert.fail("must not install or update"); }
   });
-  assert.equal(installAntigravity(options({ updateAntigravity: true }), deps, environment), 0);
-  assert.equal(checkAntigravity(options(), deps, environment), 0);
-  const absent = dependencies({ run: deps.run });
+  assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+  assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
+  const absent = dependencies({ run: dependencies_.run });
   assert.throws(() => installAntigravity(options(), absent, environment), /override is not runnable/);
   assert.equal(checkAntigravity(options(), absent, environment), 1);
   assert.equal(installAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
@@ -134,12 +134,12 @@ test("Antigravity overrides are operator-owned, and checks and skips never insta
 
 test("Antigravity installer fails closed on download or post-install verification failure", () => {
   const environment = { HOME: "/home/test", PATH: "" };
-  const deps = dependencies({
+  const dependencies_ = dependencies({
     commandPath: (command) => `/usr/bin/${command}`,
     run: () => 1
   });
-  assert.throws(() => installAntigravity(options(), deps, environment), /download failed/);
-  assert.throws(() => installAntigravity(options(), { ...deps, run: () => 0 }, environment), /did not produce a runnable executable/);
+  assert.throws(() => installAntigravity(options(), dependencies_, environment), /download failed/);
+  assert.throws(() => installAntigravity(options(), { ...dependencies_, run: () => 0 }, environment), /did not produce a runnable executable/);
 });
 
 test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Local stand-in for an OpenAI Responses provider, for AutoDev development only.
 // Capture mode records requests; replay mode streams scripted SSE turns.
 
@@ -44,9 +43,9 @@ export function startRecorder({
   let count = 0;
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer | string) =>
-      chunks.push(Buffer.from(chunk))
-    );
+    request.on("data", (chunk: Buffer | string) => {
+      chunks.push(Buffer.from(chunk));
+    });
     request.on("end", () => {
       count += 1;
       const raw = Buffer.concat(chunks).toString("utf8");

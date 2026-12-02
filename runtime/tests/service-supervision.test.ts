@@ -9,7 +9,7 @@ test("service stop starts cleanup before the child exits and waits for settlemen
   const cleanupStarted = Promise.withResolvers<void>();
   const settleCleanup = Promise.withResolvers<void>();
   let cleanupCalls = 0;
-  let settled = false;
+  let isSettled = false;
   const signals: NodeJS.Signals[] = [];
   const child = Object.assign(new EventEmitter(), {
     exitCode: null,
@@ -28,21 +28,21 @@ test("service stop starts cleanup before the child exits and waits for settlemen
       await settleCleanup.promise;
     }
   ).then((code) => {
-    settled = true;
+    isSettled = true;
     return code;
   });
   try {
     process.emit("SIGTERM", "SIGTERM");
     await cleanupStarted.promise;
     assert.deepEqual(signals, ["SIGTERM"]);
-    assert.equal(settled, false);
+    assert.equal(isSettled, false);
     // A second stop signal while the child or cleanup is pending must
     // not start another cleanup or restore default termination behavior.
     process.emit("SIGTERM", "SIGTERM");
     assert.equal(cleanupCalls, 1);
     child.emit("exit", 0);
     await Promise.resolve();
-    assert.equal(settled, false);
+    assert.equal(isSettled, false);
     settleCleanup.resolve();
     assert.equal(await completion, 0);
     assert.equal(cleanupCalls, 1);

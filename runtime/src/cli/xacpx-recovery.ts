@@ -1,6 +1,6 @@
 /** Local operator-only recovery. Live requests go through the private
- * authenticated ingress management socket, never an MCP or coordinator RPC.
- */
+authenticated ingress management socket, never an MCP or coordinator RPC.
+*/
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -38,29 +38,29 @@ async function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Prom
 
 export function dispatchXacpxRecoveryCommand(
   command: string,
-  args: readonly string[],
+  arguments_: readonly string[],
   root = path.join(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex"), "run", "xacpx-coordinators"),
   requestOwner = requestOwnerRecovery
 ): number | Promise<number> {
-  if (!XACPX_RECOVERY_COMMANDS.some((choice) => choice === command))
+  if (XACPX_RECOVERY_COMMANDS.every((choice) => choice !== command))
     throw unsupportedChoice("xacpx recovery command", command, XACPX_RECOVERY_COMMANDS);
-  const inspect = command.startsWith("inspect");
-  const [session, workspace, digest, evidence] = args;
+  const isInspect = command.startsWith("inspect");
+  const [session, workspace, digest, evidence] = arguments_;
   if (!session || !workspace || !path.isAbsolute(workspace) ||
-      (inspect ? args.length !== 2 : args.length !== 4 || !digest || !evidence?.trim()))
+      (isInspect ? arguments_.length !== 2 : arguments_.length !== 4 || !digest || !evidence?.trim()))
     throw new ConfigError("xacpx recovery requires <coordinator-session> <absolute-workspace>; reconcile also requires <checkpoint-digest> <verified-cleanup-evidence>.");
 
   const live = async (): Promise<number> => {
-    const request = operatorRecoveryRequestSchema.parse(inspect
+    const request = operatorRecoveryRequestSchema.parse(isInspect
       ? { action: "inspect", coordinatorSession: session, workspace }
       : { action: "reconcile", coordinatorSession: session, workspace, checkpointDigest: digest, evidence });
     const result = await requestOwner(request);
     if (!result || typeof result !== "object" ||
         !("coordinatorSession" in result) || result.coordinatorSession !== session ||
-        (!inspect && (!("reconciled" in result) || result.reconciled !== true))) {
+        (!isInspect && (!("reconciled" in result) || result.reconciled !== true))) {
       throw new ConfigError("Invalid live XACPX recovery response; inspect again before retrying.");
     }
-    writeLine(inspect ? JSON.stringify(result, null, 2) : RECONCILED);
+    writeLine(isInspect ? JSON.stringify(result, null, 2) : RECONCILED);
     return 0;
   };
 
@@ -83,7 +83,7 @@ export function dispatchXacpxRecoveryCommand(
   try {
     const snapshot = journal.previous;
     if (!snapshot) throw new ConfigError("No coordinator checkpoint.");
-    if (inspect) {
+    if (isInspect) {
       const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets));
       writeLine(JSON.stringify({ ...report, liveOwner: false }, null, 2));
       return 0;

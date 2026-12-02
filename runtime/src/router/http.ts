@@ -14,6 +14,7 @@ import {
   type ControlApiProviderHealth,
   type ControlApiProviderModelDiscovery,
   isRecord,
+  providerActiveFailure,
   SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
@@ -253,7 +254,8 @@ function isNonProviderHealthFailureClass(
     isRequestRefusalClass(failureClass) ||
     failureClass === "provider_disabled" ||
     failureClass === "model_disabled" ||
-    failureClass === "request_error"
+    failureClass === "request_error" ||
+    failureClass === "cleanup_failure"
   );
 }
 
@@ -758,6 +760,64 @@ function providerCooldownFields(
   };
 }
 
+function serializeProviderCooldown(
+  cooldown: CooldownEntry,
+  now: number
+): ControlApiProviderCooldown {
+  return {
+    kind: cooldown.kind,
+    failureClass: cooldown.failureClass ?? null,
+    until: new Date(cooldown.until).toISOString(),
+    resetsAt: cooldown.resetsAt ?? null,
+    lastResortEligible: COOLDOWNS.allowsLastResort(cooldown, now),
+    ...(cooldown.model !== undefined && { scope: "model" as const }),
+    ...(cooldown.model !== undefined && { model: cooldown.model })
+  };
+}
+
+function buildProviderHealth(
+  provider: string,
+  now: number,
+  projection: ReturnType<UsageTracker["projectLiveAgents"]>
+): ControlApiProviderHealth {
+  const state = providerState(provider);
+  const cooldown = COOLDOWNS.get(provider, now);
+  const rawModelCooldowns = COOLDOWNS.getModelCooldowns(provider, now);
+  const modelCooldownEntries = Object.entries(rawModelCooldowns).map(
+    ([model, entry]) => [model, serializeProviderCooldown(entry, now)]
+  );
+  const activeLastFailure =
+    state.lastFailure &&
+    !isNonProviderHealthFailureClass(state.lastFailure.class)
+      ? state.lastFailure
+      : null;
+  return {
+    cooldown: cooldown ? serializeProviderCooldown(cooldown, now) : null,
+    ...(modelCooldownEntries.length > 0 && {
+      modelCooldowns: Object.fromEntries(modelCooldownEntries)
+    }),
+    failureStreak: COOLDOWNS.failureStreak(provider) ?? 0,
+    probeFailureStreak: COOLDOWNS.probeFailureStreak(provider) ?? 0,
+    inFlightRequests: getActiveRequests(provider),
+    activeAgents: projection.byProvider[provider] ?? 0,
+    attempts: state.attempts,
+    successes: state.successes,
+    failures: state.failures,
+    lastSuccessAt: state.lastSuccessAt,
+    lastFailure: activeLastFailure
+      ? {
+          at: activeLastFailure.timestamp,
+          failureClass: activeLastFailure.class,
+          status: activeLastFailure.status ?? null,
+          ...(activeLastFailure.model !== undefined && {
+            model: activeLastFailure.model
+          })
+        }
+      : null,
+    lastCheck: state.lastCheck
+  };
+}
+
 function routerProviderStatus(
   route: (typeof ROUTES)[number],
   now: number,
@@ -770,8 +830,8 @@ function routerProviderStatus(
       ? state.lastFailure
       : null;
   const cooldown = COOLDOWNS.get(route.provider, now);
-  const inFlightRequests = getActiveRequests(route.provider);
-  const active = projection.byProvider[route.provider] ?? 0;
+  const health = buildProviderHealth(route.provider, now, projection);
+  const activeFailure = providerActiveFailure(health);
   const orchestratorEnabled = ROUTING_POLICY.isProviderEnabledForRole(
     route.provider,
     "orchestrator"
@@ -790,7 +850,9 @@ function routerProviderStatus(
   ).map(({ tier, group }) => `${tier}: P${group}`);
   const readiness = cooldown
     ? (cooldown.failureClass ?? state.lastFailureClass ?? "cooldown")
-    : "ready";
+    : activeFailure
+      ? (activeFailure.failureClass ?? "unavailable")
+      : "ready";
   const cooldownFields = providerCooldownFields(cooldown, now);
   return [
     route.provider,
@@ -808,11 +870,11 @@ function routerProviderStatus(
       routingPriority: tierPrios.length > 0 ? tierPrios.join(" · ") : "—",
       limits: cooldownFields,
       ...scopedProviderCooldowns(route.provider, now),
-      active,
-      inFlightRequests,
+      active: health.activeAgents,
+      inFlightRequests: health.inFlightRequests,
       ...cooldownFields,
-      failureStreak: COOLDOWNS.failureStreak(route.provider) ?? 0,
-      probeFailureStreak: COOLDOWNS.probeFailureStreak(route.provider) ?? 0,
+      failureStreak: health.failureStreak,
+      probeFailureStreak: health.probeFailureStreak,
       configuredModels: ROUTING_POLICY.effectiveModels(route.provider),
       agentModels: ROUTING_POLICY.agentModelsFor(route.provider),
       capabilities: providerCapabilities(route.provider),
@@ -828,21 +890,6 @@ function routerProviderStatus(
   ];
 }
 
-function serializeProviderCooldown(
-  cooldown: CooldownEntry,
-  now: number
-): ControlApiProviderCooldown {
-  return {
-    kind: cooldown.kind,
-    failureClass: cooldown.failureClass ?? null,
-    until: new Date(cooldown.until).toISOString(),
-    resetsAt: cooldown.resetsAt ?? null,
-    lastResortEligible: COOLDOWNS.allowsLastResort(cooldown, now),
-    ...(cooldown.model !== undefined && { scope: "model" as const }),
-    ...(cooldown.model !== undefined && { model: cooldown.model })
-  };
-}
-
 /**
 Typed live provider evidence the Control API serves to the Console.
 */
@@ -851,48 +898,10 @@ function controlApiProviderHealth(
 ): Record<string, ControlApiProviderHealth> {
   const projection = getDefaultUsageTracker().projectLiveAgents(now);
   return Object.fromEntries(
-    ROUTES.map((route) => {
-      const state = providerState(route.provider);
-      const cooldown = COOLDOWNS.get(route.provider, now);
-      const rawModelCooldowns = COOLDOWNS.getModelCooldowns(
-        route.provider,
-        now
-      );
-      const modelCooldownEntries = Object.entries(rawModelCooldowns).map(
-        ([model, entry]) => [model, serializeProviderCooldown(entry, now)]
-      );
-      const activeLastFailure =
-        state.lastFailure &&
-        !isNonProviderHealthFailureClass(state.lastFailure.class)
-          ? state.lastFailure
-          : null;
-      const health: ControlApiProviderHealth = {
-        cooldown: cooldown ? serializeProviderCooldown(cooldown, now) : null,
-        ...(modelCooldownEntries.length > 0 && {
-          modelCooldowns: Object.fromEntries(modelCooldownEntries)
-        }),
-        failureStreak: COOLDOWNS.failureStreak(route.provider) ?? 0,
-        probeFailureStreak: COOLDOWNS.probeFailureStreak(route.provider) ?? 0,
-        inFlightRequests: getActiveRequests(route.provider),
-        activeAgents: projection.byProvider[route.provider] ?? 0,
-        attempts: state.attempts,
-        successes: state.successes,
-        failures: state.failures,
-        lastSuccessAt: state.lastSuccessAt,
-        lastFailure: activeLastFailure
-          ? {
-              at: activeLastFailure.timestamp,
-              failureClass: activeLastFailure.class,
-              status: activeLastFailure.status ?? null,
-              ...(activeLastFailure.model !== undefined && {
-                model: activeLastFailure.model
-              })
-            }
-          : null,
-        lastCheck: state.lastCheck
-      };
-      return [route.provider, health];
-    })
+    ROUTES.map((route) => [
+      route.provider,
+      buildProviderHealth(route.provider, now, projection)
+    ])
   );
 }
 setControlApiProviderHealthSource(controlApiProviderHealth);
@@ -983,7 +992,8 @@ function providerCheckVerdict(
 
 export async function checkProvider(
   provider: string,
-  recheckModels: ProviderModelRecheck | null
+  recheckModels: ProviderModelRecheck | null,
+  environment: NodeJS.ProcessEnv = process.env
 ): Promise<ControlApiProviderCheckResponse> {
   const route = ROUTES.find((candidate) => candidate.provider === provider);
   if (!route) {
@@ -1016,7 +1026,7 @@ export async function checkProvider(
     };
   }
   const checkedFrom = new Date().toISOString();
-  const probe = await probeProvider(route);
+  const probe = await probeProvider(route, environment);
   let listing: ControlApiProviderModelDiscovery | null = null;
   if (probe.ok) {
     COOLDOWNS.clearProbeFailures(provider);

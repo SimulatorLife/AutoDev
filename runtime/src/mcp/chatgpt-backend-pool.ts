@@ -27,7 +27,7 @@ upstreams:
   enforced uniformly at this boundary.
 */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   createHash,
   randomBytes,
@@ -67,36 +67,38 @@ import { isRecord, type NativeTaskCounts } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import {
-  KEYCHAIN_SECRET_NAMES,
-  readRuntimeSecret
-} from "../shared/runtime-secrets.ts";
+  settledWithin,
+  signalChild,
+  stopChild
+} from "../shared/bounded-wait.ts";
 import {
   scopedCodeGraphArguments,
   verifyCodeGraphWorkspaceListing,
   verifyCodeGraphWorkspaceStats
 } from "../shared/code-graph-workspace.ts";
 import {
-  MCP_SERVER_CODEGRAPHCONTEXT,
+  KEYCHAIN_SECRET_NAMES,
+  readRuntimeSecret
+} from "../shared/runtime-secrets.ts";
+import {
   MCP_SERVER_COCOINDEX,
+  MCP_SERVER_CODEGRAPHCONTEXT,
   MCP_SERVER_COMMANDS,
   MCP_SERVER_FILESYSTEM,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
-import {
-  settledWithin,
-  signalChild,
-  stopChild
-} from "../shared/bounded-wait.ts";
+import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import {
-  createWorkspaceControlServer,
-  nominatedWorkspacePaths,
-  type WorkspaceControl,
-  WORKSPACE_CONTROL_SERVER,
-  WORKSPACE_CONTROL_TOOLS
-} from "./workspace-control.ts";
-import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
+  collectNativeTaskEvidence,
+  type GatewayCallObservations,
+  type GatewayInvocation,
+  gatewayInvocation,
+  mergeNativeTaskCounts,
+  nativeTaskCounts,
+  type NativeTaskEvidence,
+  type NativeTaskObservation} from "./gateway-observations.ts";
 import type {
   McpToolCallCorrelation,
   ToolCallOutcome
@@ -107,20 +109,16 @@ import {
   remoteTransportErrorMessage
 } from "./remote-transport.ts";
 import {
-  type GatewayCallObservations,
-  type GatewayInvocation,
-  type NativeTaskEvidence,
-  type NativeTaskObservation,
-  collectNativeTaskEvidence,
-  gatewayInvocation,
-  nativeTaskCounts,
-  mergeNativeTaskCounts
-} from "./gateway-observations.ts";
-import {
   SESSION_GRANT_META_KEY,
   type SessionGrantClaims,
   verifySessionGrant
 } from "./session-grant.ts";
+import {
+  createWorkspaceControlServer,
+  nominatedWorkspacePaths,
+  WORKSPACE_CONTROL_SERVER,
+  WORKSPACE_CONTROL_TOOLS,
+  type WorkspaceControl} from "./workspace-control.ts";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRpcId = string | number;
@@ -327,15 +325,25 @@ export interface ChatgptBackendPoolOptions {
   Base clean environment inherited by local backends (never contains tunnel/remote secrets).
   */
   readonly gatewayEnv: Record<string, string>;
-  /** One scheduler for all Commands frontends in the serving gateway. */
+  /**
+  One scheduler for all Commands frontends in the serving gateway.
+  */
   readonly commandsScheduler?: CommandScheduler;
-  /** Schedule graph refresh only for an authorized workspace tool call. */
+  /**
+  Schedule graph refresh only for an authorized workspace tool call.
+  */
   readonly ensureCodeGraphWorkspace?: (workspace: string) => void;
-  /** A production graph query holds this lease until all backend reads settle. */
+  /**
+  A production graph query holds this lease until all backend reads settle.
+  */
   readonly acquireCodeGraphReadLease?: (workspace: string) => { release(): void };
-  /** Ensure the unsandboxed host `ccc run-daemon` is listening before starting or calling a Seatbelt-confined CocoIndex backend. */
+  /**
+  Ensure the unsandboxed host `ccc run-daemon` is listening before starting or calling a Seatbelt-confined CocoIndex backend.
+  */
   readonly ensureCocoIndexDaemon?: () => Promise<void>;
-  /** Private discovery-only IPC; never used for a client tool or task call. */
+  /**
+  Private discovery-only IPC; never used for a client tool or task call.
+  */
   readonly xacpxCatalogueSocket?: string;
   /**
   Host environment used solely for resolving per-remote-server credentials in memory.
@@ -365,14 +373,18 @@ export interface ChatgptBackendPoolOptions {
   Admits locally granted sessions to `admitted` servers.
   */
   readonly admission?: GatewayAdmission;
-  /** Pool-owned switch fence and settlement verification. */
+  /**
+  Pool-owned switch fence and settlement verification.
+  */
   readonly isExternalSwitching?: (key: string, role: string) => boolean;
   readonly changeExternalWorkspace?: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
   /**
   The gateway's ledger of the tool calls it served.
   */
   readonly observations?: GatewayCallObservations;
-  /** Source-owned observations for the authenticated external ChatGPT surfaces. */
+  /**
+  Source-owned observations for the authenticated external ChatGPT surfaces.
+  */
   readonly chatgptSessions?: ChatgptSessionObserver;
 }
 
@@ -429,7 +441,9 @@ export interface ChatgptBackendPoolHandle {
   readonly port: number;
   readonly token: string;
   readonly server: Server;
-  /** Bounded Task evidence from the current retained pins. */
+  /**
+  Bounded Task evidence from the current retained pins.
+  */
   nativeTaskEvidence(): NativeTaskEvidence;
   /**
   Active backend process/transport metrics for diagnostics and tests.
@@ -475,7 +489,9 @@ interface PendingRpc {
 }
 
 interface LiveBackend {
-  /** Only the trusted Commands frontend can supply an approved deadline. */
+  /**
+  Only the trusted Commands frontend can supply an approved deadline.
+  */
   commandTimeoutMs?(tool: string): number | undefined;
   send(message: JsonRecord): void;
   setProtocolVersion?(version: string): void;
@@ -1261,10 +1277,9 @@ class PooledBackendController {
     client.onmessage = (message) =>
       this.handleBackendMessage(live, message as unknown as JsonRecord);
     client.onclose = () => {
-      if (!closing) {
-        this.handleBackendExit(live, failureMessage);
-        void close().catch(() => {});
-      }
+      if (closing) return;
+      this.handleBackendExit(live, failureMessage);
+      void close().catch(() => {});
     };
     try {
       await client.start();
@@ -1996,12 +2011,12 @@ class PooledBackendController {
               forwardedParameters,
               id,
               sessionId,
-              parameters?.task !== undefined
-                ? this.toolCallTimeoutMs
-                : commandRequestTimeout(
+              parameters?.task === undefined
+                ? commandRequestTimeout(
                     this.toolCallTimeoutMs,
                     backend.commandTimeoutMs?.(toolName)
-                  ),
+                  )
+                : this.toolCallTimeoutMs,
               owner,
               signal,
               undefined,
@@ -2466,7 +2481,7 @@ function admitted(
   const admission = options.admission;
   if (!admission)
     throw new Error(`${name} needs gateway admission, which is not configured`);
-  const external = spec.kind === "external-admitted";
+  const isExternal = spec.kind === "external-admitted";
   const provisioned = (
     workspace: string,
     session?: string
@@ -2478,11 +2493,11 @@ function admitted(
       spec.role,
       workspace,
       session,
-      external ? "external" : "local"
+      isExternal ? "external" : "local"
     )
   });
   const refuse = (refusal: string): ScopeResolution =>
-    external ? { refusal, code: -32_000 } : refusal;
+    isExternal ? { refusal, code: -32_000 } : refusal;
   return new ScopedController(
     name,
     provisioned(admission.catalogueWorkspace),
@@ -2491,7 +2506,7 @@ function admitted(
       const meta = isRecord(parameters._meta) ? parameters._meta : {};
       let claims: SessionGrantClaims | null;
       let conversationKey: string | null = null;
-      if (external) {
+      if (isExternal) {
         conversationKey = chatgptConversationKey(meta);
         if (!conversationKey)
           return refuse(`${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`);
@@ -2534,7 +2549,7 @@ function admitted(
       return {
         key: JSON.stringify([workspace, coordinator ?? null]),
         spec: () => provisioned(workspace, coordinator),
-        owner: external
+        owner: isExternal
           ? `external:${conversationKey}:${session}`
           : `grant:${session}`,
         correlation: {
@@ -2542,7 +2557,7 @@ function admitted(
           role,
           // A bounded label, never the workspace path.
           workspace: path.basename(workspace) || "workspace",
-          sessionId: !external && runtimeSession ? session : null
+          sessionId: !isExternal && runtimeSession ? session : null
         },
         message: { ...message, params: { ...parameters, _meta: forwardedMeta } }
       };
@@ -2625,11 +2640,11 @@ export async function startChatgptBackendPool(
         if (!result || result.isError === true || !structured || !Array.isArray(structured[field])) return false;
         const records = structured[field];
         if (field === "agents") {
-          if (!records.every((agent) => isRecord(agent) &&
-              (agent.state === "idle" || agent.state === "closed" || agent.state === "completed"))) return false;
-        } else if (!records.every((record) => isRecord(record) &&
-            typeof record.status === "string" &&
-            ["completed", "failed", "cancelled", "delivered"].includes(record.status))) {
+          if (records.some((agent) => !isRecord(agent) ||
+              agent.state !== "idle" && agent.state !== "closed" && agent.state !== "completed")) return false;
+        } else if (records.some((record) => !isRecord(record) ||
+            typeof record.status !== "string" ||
+            !["completed", "failed", "cancelled", "delivered"].includes(record.status))) {
           return false;
         }
       }

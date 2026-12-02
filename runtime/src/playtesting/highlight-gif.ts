@@ -78,8 +78,8 @@ into RGBA pixel bytes. Returns `null` if the PNG is unsupported or malformed.
 */
 export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
   if (bytes.length < 33) return null;
-  for (let i = 0; i < PNG_SIGNATURE.length; i += 1) {
-    if (bytes[i] !== PNG_SIGNATURE[i]) return null;
+  for (const [index, element] of PNG_SIGNATURE.entries()) {
+    if (bytes[index] !== element) return null;
   }
 
   let width = 0;
@@ -174,16 +174,16 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
   const reconstructed = new Uint8Array(height * stride);
   for (let y = 0; y < height; y += 1) {
     const filterType = raw[y * (stride + 1)]!;
-    const srcRow = y * (stride + 1) + 1;
+    const sourceRow = y * (stride + 1) + 1;
     const dstRow = y * stride;
-    const prevRow = (y - 1) * stride;
+    const previousRow = (y - 1) * stride;
     for (let x = 0; x < stride; x += 1) {
-      const value = raw[srcRow + x]!;
+      const value = raw[sourceRow + x]!;
       const left = x >= bytesPerPixel ? reconstructed[dstRow + x - bytesPerPixel]! : 0;
-      const up = y > 0 ? reconstructed[prevRow + x]! : 0;
+      const up = y > 0 ? reconstructed[previousRow + x]! : 0;
       const upLeft =
         y > 0 && x >= bytesPerPixel
-          ? reconstructed[prevRow + x - bytesPerPixel]!
+          ? reconstructed[previousRow + x - bytesPerPixel]!
           : 0;
       let out = value;
       if (filterType === 1) out = (value + left) & 0xff;
@@ -196,38 +196,38 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
   }
 
   const rgba = new Uint8Array(width * height * 4);
-  for (let i = 0; i < width * height; i += 1) {
-    const dst = i * 4;
+  for (let index = 0; index < width * height; index += 1) {
+    const dst = index * 4;
     if (colorType === 6) {
-      const src = i * 4;
-      rgba[dst] = reconstructed[src]!;
-      rgba[dst + 1] = reconstructed[src + 1]!;
-      rgba[dst + 2] = reconstructed[src + 2]!;
-      rgba[dst + 3] = reconstructed[src + 3]!;
+      const source = index * 4;
+      rgba[dst] = reconstructed[source]!;
+      rgba[dst + 1] = reconstructed[source + 1]!;
+      rgba[dst + 2] = reconstructed[source + 2]!;
+      rgba[dst + 3] = reconstructed[source + 3]!;
     } else if (colorType === 2) {
-      const src = i * 3;
-      rgba[dst] = reconstructed[src]!;
-      rgba[dst + 1] = reconstructed[src + 1]!;
-      rgba[dst + 2] = reconstructed[src + 2]!;
+      const source = index * 3;
+      rgba[dst] = reconstructed[source]!;
+      rgba[dst + 1] = reconstructed[source + 1]!;
+      rgba[dst + 2] = reconstructed[source + 2]!;
       rgba[dst + 3] = 255;
     } else if (colorType === 0) {
-      const g = reconstructed[i]!;
+      const g = reconstructed[index]!;
       rgba[dst] = g;
       rgba[dst + 1] = g;
       rgba[dst + 2] = g;
       rgba[dst + 3] = 255;
     } else if (colorType === 4) {
-      const src = i * 2;
-      const g = reconstructed[src]!;
+      const source = index * 2;
+      const g = reconstructed[source]!;
       rgba[dst] = g;
       rgba[dst + 1] = g;
       rgba[dst + 2] = g;
-      rgba[dst + 3] = reconstructed[src + 1]!;
+      rgba[dst + 3] = reconstructed[source + 1]!;
     } else if (colorType === 3 && palette) {
-      const idx = reconstructed[i]! * 3;
-      rgba[dst] = palette[idx] ?? 0;
-      rgba[dst + 1] = palette[idx + 1] ?? 0;
-      rgba[dst + 2] = palette[idx + 2] ?? 0;
+      const index_ = reconstructed[index]! * 3;
+      rgba[dst] = palette[index_] ?? 0;
+      rgba[dst + 1] = palette[index_ + 1] ?? 0;
+      rgba[dst + 2] = palette[index_ + 2] ?? 0;
       rgba[dst + 3] = 255;
     }
   }
@@ -245,21 +245,21 @@ function resizeRgbaNearest(
   }
   const rgba = new Uint8Array(targetWidth * targetHeight * 4);
   for (let y = 0; y < targetHeight; y += 1) {
-    const srcY = Math.min(
+    const sourceY = Math.min(
       image.height - 1,
       Math.floor((y * image.height) / targetHeight)
     );
     for (let x = 0; x < targetWidth; x += 1) {
-      const srcX = Math.min(
+      const sourceX = Math.min(
         image.width - 1,
         Math.floor((x * image.width) / targetWidth)
       );
-      const src = (srcY * image.width + srcX) * 4;
+      const source = (sourceY * image.width + sourceX) * 4;
       const dst = (y * targetWidth + x) * 4;
-      rgba[dst] = image.rgba[src]!;
-      rgba[dst + 1] = image.rgba[src + 1]!;
-      rgba[dst + 2] = image.rgba[src + 2]!;
-      rgba[dst + 3] = image.rgba[src + 3]!;
+      rgba[dst] = image.rgba[source]!;
+      rgba[dst + 1] = image.rgba[source + 1]!;
+      rgba[dst + 2] = image.rgba[source + 2]!;
+      rgba[dst + 3] = image.rgba[source + 3]!;
     }
   }
   return { width: targetWidth, height: targetHeight, rgba };
@@ -281,25 +281,25 @@ function buildGlobalPalette(): Uint8Array {
       }
     }
   }
-  for (let i = 0; i < 40; i += 1) {
-    const v = Math.round((i * 255) / 39);
-    palette[(216 + i) * 3] = v;
-    palette[(216 + i) * 3 + 1] = v;
-    palette[(216 + i) * 3 + 2] = v;
+  for (let index_ = 0; index_ < 40; index_ += 1) {
+    const v = Math.round((index_ * 255) / 39);
+    palette[(216 + index_) * 3] = v;
+    palette[(216 + index_) * 3 + 1] = v;
+    palette[(216 + index_) * 3 + 2] = v;
   }
   return palette;
 }
 
 function quantizeToPalette(rgba: Uint8Array, pixelCount: number): Uint8Array {
   const indices = new Uint8Array(pixelCount);
-  for (let i = 0; i < pixelCount; i += 1) {
-    const r = rgba[i * 4]!;
-    const g = rgba[i * 4 + 1]!;
-    const b = rgba[i * 4 + 2]!;
+  for (let index = 0; index < pixelCount; index += 1) {
+    const r = rgba[index * 4]!;
+    const g = rgba[index * 4 + 1]!;
+    const b = rgba[index * 4 + 2]!;
     const ri = Math.round((r * 5) / 255);
     const gi = Math.round((g * 5) / 255);
     const bi = Math.round((b * 5) / 255);
-    indices[i] = ri * 36 + gi * 6 + bi;
+    indices[index] = ri * 36 + gi * 6 + bi;
   }
   return indices;
 }
@@ -329,13 +329,11 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
 
   if (indices.length > 0) {
     let prefix = indices[0]!;
-    for (let i = 1; i < indices.length; i += 1) {
-      const k = indices[i]!;
+    for (let index = 1; index < indices.length; index += 1) {
+      const k = indices[index]!;
       const key = (prefix << 8) | k;
       const found = table.get(key);
-      if (found !== undefined) {
-        prefix = found;
-      } else {
+      if (found === undefined) {
         emit(prefix);
         if (nextCode < 4096) {
           table.set(key, nextCode);
@@ -350,6 +348,8 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
           nextCode = eoiCode + 1;
         }
         prefix = k;
+      } else {
+        prefix = found;
       }
     }
     emit(prefix);
@@ -494,9 +494,9 @@ function sampleWindow(
 ): OrderedFrame[] {
   if (frames.length <= maxFrames) return [...frames];
   const sampled: OrderedFrame[] = [];
-  for (let i = 0; i < maxFrames; i += 1) {
-    const idx = Math.round((i * (frames.length - 1)) / (maxFrames - 1));
-    sampled.push(frames[idx]!);
+  for (let index = 0; index < maxFrames; index += 1) {
+    const index_ = Math.round((index * (frames.length - 1)) / (maxFrames - 1));
+    sampled.push(frames[index_]!);
   }
   return sampled;
 }
@@ -507,13 +507,15 @@ function windowAroundStep(
   maxFrames: number
 ): OrderedFrame[] {
   let nearestIndex = 0;
-  let nearestDistance = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < frames.length; i += 1) {
-    const distance = Math.abs(frames[i]!.step - targetStep);
-    if (distance < nearestDistance) {
-      nearestDistance = distance;
-      nearestIndex = i;
+  let nearestDistance = Infinity;
+  for (const [index, frame] of frames.entries()) {
+    const distance = Math.abs(frame!.step - targetStep);
+    if (!(distance < nearestDistance)) {
+      continue;
     }
+
+    nearestDistance = distance;
+    nearestIndex = index;
   }
   const halfBefore = Math.floor((maxFrames - 1) / 2);
   const start = Math.max(
@@ -655,10 +657,12 @@ export function buildEpisodeHighlightClips(options: {
     const includedIds: string[] = [];
     for (const frameId of window.frameIds) {
       const decoded = decodeFrame(frameId);
-      if (decoded !== null) {
-        decodedFrames.push(decoded);
-        includedIds.push(frameId);
+      if (decoded === null) {
+        continue;
       }
+
+      decodedFrames.push(decoded);
+      includedIds.push(frameId);
     }
     if (decodedFrames.length < MIN_FRAMES_PER_CLIP) continue;
     try {

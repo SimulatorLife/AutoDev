@@ -29,14 +29,15 @@ import { fileURLToPath } from "node:url";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
-import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
+
+import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
+import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 
 const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY =
@@ -403,10 +404,10 @@ export function runCodeGraphWorker(
   const lock = path.join(stateDir, "lock");
   const stateFile = path.join(stateDir, "state.json");
   const failureFile = path.join(stateDir, "failure.json");
-  let locked = false;
+  let isLocked = false;
   try {
-    locked = acquireLock(lock);
-    if (!locked) return "locked";
+    isLocked = acquireLock(lock);
+    if (!isLocked) return "locked";
     const stamp = checkoutStamp(root);
     const binary = resolveCodeGraphContextBinary(environment);
     if (!binary)
@@ -455,7 +456,7 @@ export function runCodeGraphWorker(
     rmSync(failureFile, { force: true });
     return isIndexed ? "updated" : "indexed";
   } catch (error) {
-    if (locked) {
+    if (isLocked) {
       rmSync(stateFile, { force: true });
       privateWrite(failureFile, JSON.stringify({ status: "failed", at: new Date().toISOString() }));
     }
@@ -465,7 +466,7 @@ export function runCodeGraphWorker(
     return "failed";
   } finally {
     try {
-      if (locked) rmSync(lock, { force: true });
+      if (isLocked) rmSync(lock, { force: true });
     } finally {
       closeSync(lease);
     }
@@ -473,10 +474,10 @@ export function runCodeGraphWorker(
 }
 
 /**
- * Hold a shared lease for the complete graph read. An indexing worker cannot
- * mutate the graph while a gateway query is in flight, and a repository
- * registration by itself is never treated as a completed index.
- */
+Hold a shared lease for the complete graph read. An indexing worker cannot
+mutate the graph while a gateway query is in flight, and a repository
+registration by itself is never treated as a completed index.
+*/
 export function acquireCodeGraphReadLease(
   root: string,
   environment: NodeJS.ProcessEnv = process.env
@@ -494,12 +495,12 @@ export function acquireCodeGraphReadLease(
     const state = readState(path.join(stateDir, "state.json"));
     if (!state || physicalPath(state.summary.path) !== physicalPath(root))
       throw new Error("CodeGraphContext has no verified completed index; indexing is pending.");
-    let released = false;
+    let isReleased = false;
     return {
       summary: state.summary,
       release() {
-        if (released) return;
-        released = true;
+        if (isReleased) return;
+        isReleased = true;
         closeSync(lease);
       }
     };
@@ -562,11 +563,11 @@ function startCodeGraphWorker(
 }
 
 /**
- * Gateway calls are bound to the admitted physical workspace, not to a
- * caller-provided repository path. Never expand a nested grant to its parent
- * checkout. Coalesce launch attempts across roles; the worker's process lock
- * and checkout stamp remain the authoritative concurrency/freshness guards.
- */
+Gateway calls are bound to the admitted physical workspace, not to a
+caller-provided repository path. Never expand a nested grant to its parent
+checkout. Coalesce launch attempts across roles; the worker's process lock
+and checkout stamp remain the authoritative concurrency/freshness guards.
+*/
 export function createAdmittedCodeGraphEnsurer(
   environment: NodeJS.ProcessEnv,
   spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker,

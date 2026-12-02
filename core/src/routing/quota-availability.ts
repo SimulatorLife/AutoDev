@@ -14,7 +14,9 @@ export interface ProviderQuotaExhaustion {
 
 export type QuotaAvailability = QuotaAxiAvailability;
 
-/** Both exhaustion and recovery require known, trusted bounding windows. */
+/**
+Both exhaustion and recovery require known, trusted bounding windows.
+*/
 export function authoritativeQuotaScope(
   entry: QuotaAxiProvider,
   availability: QuotaAvailability
@@ -44,10 +46,11 @@ export function authoritativeExhaustion(
   if (!authoritativeQuotaScope(entry, availability)) return null;
   const limitingWindowId = availability.runway?.limitingWindowId;
   if (
-    availability.runway?.status !== "exhausted_now" ||
     typeof limitingWindowId !== "string" ||
+    availability.runway?.status !== "exhausted_now" ||
     !availability.boundedBy.includes(limitingWindowId)
-  ) return null;
+  )
+    return null;
   return { scope: availability.scope, limitingWindowId };
 }
 
@@ -83,7 +86,8 @@ export function antigravityRouteWindows(
   entry: QuotaAxiProvider
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const routes = new Map<string, Set<string>>();
-  for (const availability of entry.quotaSemantics?.effectiveAvailability ?? []) {
+  const availabilities = entry.quotaSemantics?.effectiveAvailability ?? [];
+  for (const availability of availabilities) {
     const route = antigravityRouteForScope(availability.scope);
     if (!route) continue;
     const windows = routes.get(route) ?? new Set<string>();
@@ -218,17 +222,19 @@ export function exhaustedQuotaByProvider(
   return exhausted;
 }
 
-/** The allocation exclusion is evidence, not a health/cooldown mutation. */
+/**
+The allocation exclusion is evidence, not a health/cooldown mutation.
+*/
 export interface CandidateQuotaExclusion extends ProviderQuotaExhaustion {
   readonly source: "quota-axi";
   readonly resetsAt: string | null;
 }
 
 /**
- * Only known credential lanes are usable for managed allocations. A browser
- * account is not inferred from a CLI subscription. Expanded/ambiguous lanes
- * require explicit identity binding before they can exclude a candidate.
- */
+Only known credential lanes are usable for managed allocations. A browser
+account is not inferred from a CLI subscription. Expanded/ambiguous lanes
+require explicit identity binding before they can exclude a candidate.
+*/
 export function quotaEntryForCandidate(
   report: QuotaAxiReport | null,
   provider: string
@@ -246,8 +252,12 @@ export function quotaEntryForCandidate(
   return bound.length === 1 ? bound[0]! : null;
 }
 
-/** Model scope names are vendor-owned; match only established families. */
-function scopeCoversCandidate(
+const MINIMAX_MODEL_RE = /^minimax-m[0-9]/u;
+
+/**
+Model scope names are vendor-owned; match only established families.
+*/
+function doesScopeCoverCandidate(
   provider: string,
   model: string,
   exhaustion: ProviderQuotaExhaustion
@@ -264,15 +274,15 @@ function scopeCoversCandidate(
     );
   }
   if (provider === "minimax")
-    return scope === "model:general" && /^minimax-m[0-9]/u.test(normalized);
+    return scope === "model:general" && MINIMAX_MODEL_RE.test(normalized);
   return scope === `model:${normalized}`;
 }
 
 /**
- * Evaluate a single known credential lane. A fresh observation can exclude
- * through its explicit reset; without a reset, the caller's observation age
- * bounds the decision. Expired windows cannot exclude a new allocation.
- */
+Evaluate a single known credential lane. A fresh observation can exclude
+through its explicit reset; without a reset, the caller's observation age
+bounds the decision. Expired windows cannot exclude a new allocation.
+*/
 export function candidateQuotaExclusion(
   entry: QuotaAxiProvider | null,
   candidate: { provider: string; model: string },
@@ -291,7 +301,10 @@ export function candidateQuotaExclusion(
   if (!Array.isArray(availabilities)) return null;
   for (const availability of availabilities) {
     const exhaustion = authoritativeExhaustion(entry, availability);
-    if (!exhaustion || !scopeCoversCandidate(candidate.provider, candidate.model, exhaustion))
+    if (
+      !exhaustion ||
+      !doesScopeCoverCandidate(candidate.provider, candidate.model, exhaustion)
+    )
       continue;
     const window = entry.windows.find((item) => item.id === exhaustion.limitingWindowId);
     const resetsAt = window?.resetsAt ?? null;

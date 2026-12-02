@@ -37,11 +37,11 @@ export type ManagedTurnDenial =
   | "candidate_unavailable";
 
 /**
- * In-memory reservation authority. The Router ingress owns this registry in
- * a multi-generation deployment. A standalone Router uses the same class.
- * Reservations cover actual managed turns, not parked executors or externally
- * observed native host sessions. The check and insert have no await boundary.
- */
+In-memory reservation authority. The Router ingress owns this registry in
+a multi-generation deployment. A standalone Router uses the same class.
+Reservations cover actual managed turns, not parked executors or externally
+observed native host sessions. The check and insert have no await boundary.
+*/
 export class ManagedTurnReservations {
   private readonly entries = new Map<string, ManagedTurnReservation>();
 
@@ -49,7 +49,7 @@ export class ManagedTurnReservations {
     reservation: ManagedTurnReservation,
     limits: ProviderAgentLimits | undefined
   ): ManagedTurnDenial | null {
-    const live = [...this.entries.values()];
+    const live = this.entries.values().toArray();
     if (this.entries.has(reservation.id) ||
         live.some((entry) => entry.subject === reservation.subject))
       return "session_turn_in_progress";

@@ -9,10 +9,9 @@ import { realpathSync, statSync } from "node:fs";
 
 import type { CommandEquivalence } from "./command-scheduler.ts";
 import {
-  commandInputObservationFailureSchema,
   type CommandDefinition,
-  type CommandInputObservationFailure
-} from "./commands-catalogue.ts";
+  type CommandInputObservationFailure,
+  commandInputObservationFailureSchema} from "./commands-catalogue.ts";
 import {
   type ApprovedCommandScope,
   prepareCommand,
@@ -29,7 +28,7 @@ workspace-controlled code. Full content hashes, file identities and a
 second metadata pass prevent reusing a partial or raced observation.
 Unknown, inaccessible or oversized input coverage declines coalescing.
 */
-export const COMMAND_INPUT_PROBE = String.raw`
+export const COMMAND_INPUT_PROBE = `
 import { createHash } from "node:crypto";
 import {
   closeSync, constants, fstatSync, lstatSync, openSync, readdirSync,

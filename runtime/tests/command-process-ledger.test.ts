@@ -97,7 +97,7 @@ function cleanupFixture() {
   const signals: [number, NodeJS.Signals][] = [];
   let time = 0;
   let snapshots = 0;
-  let onPause = () => { time += 6_000; };
+  let onPause = () => { time += 6000; };
   let onSnapshot = () => {};
   const tree = new CommandProcessTree(root, {
     snapshot: async () => {
@@ -117,7 +117,7 @@ function cleanupFixture() {
     snapshots: () => snapshots,
     setPause: (callback: () => void) => { onPause = callback; },
     setSnapshot: (callback: () => void) => { onSnapshot = callback; },
-    exhaustBudget: () => { time += 6_000; },
+    exhaustBudget: () => { time += 6000; },
     record
   };
 }
@@ -195,7 +195,7 @@ test("cleanup verifies a slow-to-exit process beyond the initial freeze rounds",
   assert.equal(tree.hasObservedRoot, true);
   assert.equal(processes.has(root), false);
   assert.equal(processes.has(unrelated), true);
-  assert.ok(time >= 500 && time < 5_000);
+  assert.ok(time >= 500 && time < 5000);
 });
 
 test("in-flight snapshot preserves root ownership evidence after child exit", async () => {

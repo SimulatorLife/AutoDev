@@ -500,7 +500,7 @@ test("scheduler quarantines conflicting work when the actual guard cannot settle
       workspace,
       commandId: "build",
       signal: new AbortController().signal,
-      timeoutMs: 5_000,
+      timeoutMs: 5000,
       authorize() {},
       acquire: lease.tryAcquire,
       run: async () => {

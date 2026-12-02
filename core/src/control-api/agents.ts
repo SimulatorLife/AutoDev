@@ -63,6 +63,13 @@ export const controlApiAgentRecordSchema = z
   .object(controlApiAgentRecordShape)
   .readonly();
 
+const controlApiAgentsListItemSchema = z
+  .object({
+    ...controlApiAgentRecordShape,
+    hasPrompt: z.boolean()
+  })
+  .readonly();
+
 export const controlApiAgentsResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_AGENTS_SCHEMA_ID),
@@ -70,16 +77,7 @@ export const controlApiAgentsResponseSchema = z
     readOnly: z.literal(false),
     executionContractObserved: z.boolean(),
     totalAgents: z.number().nullable(),
-    agents: z
-      .array(
-        z
-          .object({
-            ...controlApiAgentRecordShape,
-            hasPrompt: z.boolean()
-          })
-          .readonly()
-      )
-      .readonly()
+    agents: z.array(controlApiAgentsListItemSchema).readonly()
   })
   .readonly();
 

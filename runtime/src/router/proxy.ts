@@ -37,6 +37,11 @@ import {
   TimeoutStrategy
 } from "cockatiel";
 
+import {
+  acpExecutorCommand,
+  findAcpExecutor,
+  resolveAcpProviderId
+} from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { loadCodexAuth } from "../providers/codex-auth.ts";
 import {
   ROUTING_POLICY
@@ -424,28 +429,38 @@ function isProbeTimeout(error: unknown): boolean {
 }
 
 export async function probeProvider(
-  route: ProviderRoute
+  route: ProviderRoute,
+  environment: NodeJS.ProcessEnv = process.env
 ): Promise<ProviderProbeResult> {
-  if (!ROUTING_POLICY.routeCredentialAvailable(route)) {
+  if (!ROUTING_POLICY.routeCredentialAvailable(route, environment)) {
     return {
       ok: false,
       failureClass: "missing_credential",
       detail: `Missing credential: ${route.envKey ?? "required environment variable"}.`
     };
   }
-  if (route.provider === "codex") {
-    try {
-      await loadCodexAuth();
-      return { ok: true, failureClass: null };
-    } catch (error) {
+  if (!route.healthUrl) {
+    const acpProvider = resolveAcpProviderId(route.provider);
+    if (acpProvider !== null && !findAcpExecutor(acpProvider, environment)) {
       return {
         ok: false,
-        failureClass: "missing_credential",
-        detail: `Codex authentication unavailable: ${errorMessage(error)}`
+        failureClass: PROBE_FAILURE_CLASS,
+        detail: `ACP executor ${acpExecutorCommand(acpProvider)} is not installed or not executable.`
       };
     }
+    if (route.provider === "codex") {
+      try {
+        await loadCodexAuth(environment);
+      } catch (error) {
+        return {
+          ok: false,
+          failureClass: "missing_credential",
+          detail: `Codex authentication unavailable: ${errorMessage(error)}`
+        };
+      }
+    }
+    return { ok: true, failureClass: null };
   }
-  if (!route.healthUrl) return { ok: true, failureClass: null };
 
   const probeRetryPolicy = retry(handleWhen(isProbeTimeout), {
     maxAttempts: 1,

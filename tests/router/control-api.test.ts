@@ -1702,9 +1702,10 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
       (provider: { id: string }) => provider.id === "claude"
     );
     assert.ok(claude);
-    assert.equal(typeof claude.route.baseUrl, "string");
-    assert.equal(claude.credential.envKey, "LITELLM_API_KEY");
-    assert.equal(typeof claude.credential.configured, "boolean");
+    assert.equal(claude.route.baseUrl, "acp://claude-agent-acp");
+    assert.equal(claude.route.healthUrl, null);
+    assert.equal(claude.credential.envKey, null);
+    assert.equal(claude.credential.configured, true);
     assert.equal(JSON.stringify(body).includes(SERVICE_TOKEN), false);
     assert.deepEqual(
       claude.models,

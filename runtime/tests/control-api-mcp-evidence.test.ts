@@ -347,7 +347,7 @@ test("freshness requires a running recent publisher, including when its PID is r
   assert.deepEqual(mcpRuntimeServersFromGateway(empty, () => true, now), []);
   assert.equal(mcpRuntimeServersFromGateway(empty, () => false, now), null);
   assert.equal(
-    mcpRuntimeServersFromGateway(empty, () => true, now + 10001),
+    mcpRuntimeServersFromGateway(empty, () => true, now + 10_001),
     null
   );
   assert.equal(mcpRuntimeServersFromGateway(empty, () => true, now - 1), null);
@@ -366,7 +366,7 @@ test("freshness requires a running recent publisher, including when its PID is r
   const stale = mcpRuntimeServersFromGateway(
     snapshot,
     () => true,
-    now + 10001
+    now + 10_001
   )?.[0];
   assert.equal(stale?.health, "stale");
   assert.equal(stale?.toolCalls, 1);
@@ -424,8 +424,8 @@ test("pending invocation scope is bounded, validated and never silently dropped"
       count: 1
     }
   ]);
-  const ends = Array.from({ length: 1024 }, (_, i) =>
-    ledger.begin({ ...identity, sessionId: `fixture-${i}` })
+  const ends = Array.from({ length: 1024 }, (_, index) =>
+    ledger.begin({ ...identity, sessionId: `fixture-${index}` })
   );
   assert.equal(ledger.snapshot().inFlight?.scopes.length, 1024);
   assert.equal(ledger.snapshot().inFlight?.overflowCalls, 1);
@@ -488,8 +488,8 @@ test("native Task attribution preserves totals at the scope limit and strips unv
   const evidence = collectNativeTaskEvidence([
     { identity, status: "working" },
     { identity, status: "working" },
-    ...Array.from({ length: 1024 }, (_, i) => ({
-      identity: { ...identity, sessionId: `fixture-${i}` },
+    ...Array.from({ length: 1024 }, (_, index) => ({
+      identity: { ...identity, sessionId: `fixture-${index}` },
       status: "completed" as const
     })),
     { status: "uncertainBackends" }

@@ -104,10 +104,10 @@ export class SessionAffinityHistory {
   }
 
   /**
-   * A freshly claimed XACPX coordinator may be re-registered after loss only
-   * while no stateful operation has been admitted. Missing evidence (including
-   * claims from older releases) is never treated as an empty coordinator.
-   */
+  A freshly claimed XACPX coordinator may be re-registered after loss only
+  while no stateful operation has been admitted. Missing evidence (including
+  claims from older releases) is never treated as an empty coordinator.
+  */
   markIdleXacpx(key: string, workspace: string): void {
     this.idleInsert.run(digest(key), digest(workspace));
   }

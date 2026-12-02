@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 
 /**
 Probe whether Codex can write to `.git` under the repository's command rules.
@@ -267,7 +266,7 @@ export function writeAccessTurns(
     JSON.stringify({ cmd: "echo autodev-probe" })
   ).slice(1, -1);
   const escapedArguments = JSON.stringify(JSON.stringify(arguments_)).slice(1, -1);
-  const replaced = raw.replaceAll(escapedMarker, escapedArguments);
+  const replaced = raw.replaceAll(escapedMarker, () => escapedArguments);
   if (replaced === raw) {
     throw new Error("the example turns no longer carry the probe command");
   }
@@ -415,7 +414,7 @@ async function runCodex(
 Whether the write reached the repository: something is in the index, or the
 command committed it.
 */
-export function writeReachedRepository(work: string, check?: string): boolean {
+export function hasWriteReachedRepository(work: string, check?: string): boolean {
   if (check !== undefined) {
     const result = spawnSync("sh", ["-c", check], {
       cwd: work,
@@ -441,13 +440,13 @@ async function runCase(
 ): Promise<WriteAccessResult> {
   const root = mkdtempSync(path.join(tmpdir(), "autodev-git-write-probe-"));
   const home = path.join(root, "codex-home");
-  const rulesDir = path.join(home, "rules");
+  const rulesDirectory = path.join(home, "rules");
   const work = path.join(root, "work");
-  mkdirSync(rulesDir, { recursive: true });
+  mkdirSync(rulesDirectory, { recursive: true });
   mkdirSync(work, { recursive: true });
   // The rules entry has to be a regular file directly inside the rules
   // directory: Codex skips anything else silently.
-  copyFileSync(options.rules, path.join(rulesDir, "default.rules"));
+  copyFileSync(options.rules, path.join(rulesDirectory, "default.rules"));
   spawnSync("git", ["init", "-q"], { cwd: work, encoding: "utf8" });
   spawnSync("git", ["config", "user.email", "probe@example.com"], {
     cwd: work,
@@ -475,7 +474,7 @@ async function runCase(
   const port =
     typeof address === "object" && address !== null ? address.port : 0;
   const roots = (options.writableRoots ?? []).map((writableRoot) =>
-    writableRoot.replaceAll("%WORK%", work)
+    writableRoot.replaceAll("%WORK%", () => work)
   );
   if (options.noSandboxMode === true)
     process.env.AUTODEV_PROBE_NO_SANDBOX = "1";
@@ -504,7 +503,7 @@ async function runCase(
   const run = await runCodex(options.codex, home, work);
   await closeServer(server);
 
-  const isStaged = writeReachedRepository(work, testCase.check);
+  const isStaged = hasWriteReachedRepository(work, testCase.check);
   const detail = recordedToolOutput(record) ?? run.stderr.trim();
   if (options.keep) process.stderr.write("kept " + root + "\n");
   else

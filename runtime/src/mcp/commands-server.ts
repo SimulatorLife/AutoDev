@@ -59,7 +59,9 @@ Bound the active revocation detection interval without another protocol.
 */
 const REVOCATION_CHECK_MS = 250;
 
-/** Only scheduler-owned lifecycle facts; no output or other task identity. */
+/**
+Only scheduler-owned lifecycle facts; no output or other task identity.
+*/
 const COMMAND_PROGRESS: Partial<
   Record<CommandSchedulingEvent, { progress: number; message: string }>
 > = {
@@ -113,7 +115,9 @@ lets a later server tell an abandoned lease from a live one instead of
 refusing every command in that workspace forever.
 */
 export interface CommandWorkspaceLease {
-  /** Protected inherited recovery inode; never passed to workspace code. */
+  /**
+  Protected inherited recovery inode; never passed to workspace code.
+  */
   readonly supervisorDescriptor?: number;
   /**
   Record the independent supervisor before the command can start.

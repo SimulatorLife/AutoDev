@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   type ControlApiProviderHealth,
+  providerActiveFailure,
   providerHealthReadiness,
   providerSignInRequired
 } from "../src/index.ts";
@@ -201,6 +202,8 @@ test("transient and rate_limit failure classes are treated as expired once coold
     "transient",
     "capacity",
     "timeout",
+    "tool_channel_unavailable",
+    "transport",
     "unavailable",
     "upstream_error"
   ]) {
@@ -333,5 +336,53 @@ test("a provider needs a sign-in only while a sign-in decides its verdict", () =
       })
     ),
     true
+  );
+});
+
+test("providerActiveFailure reports the live deciding failure and ignores expired transients", () => {
+  assert.equal(providerActiveFailure(null), null);
+  assert.equal(providerActiveFailure(health()), null);
+  assert.deepEqual(
+    providerActiveFailure(
+      health({
+        lastSuccessAt: "2026-11-24T00:25:01.158Z",
+        lastFailure: {
+          at: "2026-11-24T01:41:20.571Z",
+          failureClass: "timeout",
+          status: 200
+        },
+        lastCheck: {
+          at: "2026-12-01T22:22:08.215Z",
+          ok: false,
+          failureClass: "probe_unavailable",
+          detail: "ACP executor agy is not installed or not executable."
+        }
+      })
+    ),
+    {
+      source: "check",
+      failureClass: "probe_unavailable",
+      detail: "ACP executor agy is not installed or not executable."
+    }
+  );
+  // Once a newer passing check arrives, neither the old transient nor the old check applies.
+  assert.equal(
+    providerActiveFailure(
+      health({
+        lastSuccessAt: "2026-11-24T00:25:01.158Z",
+        lastFailure: {
+          at: "2026-11-24T01:41:20.571Z",
+          failureClass: "timeout",
+          status: 200
+        },
+        lastCheck: {
+          at: "2026-12-01T22:25:00.000Z",
+          ok: true,
+          failureClass: null,
+          detail: "The provider answered its live probe."
+        }
+      })
+    ),
+    null
   );
 });

@@ -31,7 +31,7 @@ function request(
     workspace,
     commandId,
     signal: new AbortController().signal,
-    timeoutMs: 5_000,
+    timeoutMs: 5000,
     authorize() {},
     acquire: () => ({ noteCommand() {}, release() {} }),
     run: async () => result(commandId),
@@ -85,7 +85,7 @@ test("queued cancellation and revocation do not launch another subprocess", asyn
   }));
   const controller = new AbortController();
   let launches = 0;
-  let revoked = false;
+  let isRevoked = false;
   const cancelled = scheduler.submit(request("/workspace/a", "test", {
     signal: controller.signal,
     run: async () => {
@@ -95,7 +95,7 @@ test("queued cancellation and revocation do not launch another subprocess", asyn
   }));
   const revocable = scheduler.submit(request("/workspace/a", "lint", {
     authorize: () => {
-      if (revoked) throw new Error("revoked");
+      if (isRevoked) throw new Error("revoked");
     },
     run: async () => {
       launches++;
@@ -104,7 +104,7 @@ test("queued cancellation and revocation do not launch another subprocess", asyn
   }));
   try {
     controller.abort();
-    revoked = true;
+    isRevoked = true;
     assert.equal((await cancelled).result.status, "cancelled");
   } finally {
     finish.resolve(result("build"));

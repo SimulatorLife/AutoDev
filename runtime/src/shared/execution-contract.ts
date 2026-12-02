@@ -420,7 +420,9 @@ export function declaredRoleNames(): string[] {
   return Object.keys(getDefaultExecutionContract().roles).sort();
 }
 
-/** Canonical child roles, excluding all orchestrator declarations. */
+/**
+Canonical child roles, excluding all orchestrator declarations.
+*/
 export function declaredDelegatedRoleNames(): string[] {
   return declaredRoleNames().filter(
     (role) =>

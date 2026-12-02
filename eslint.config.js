@@ -33,17 +33,22 @@ import tseslint from "typescript-eslint";
 
 const REPOSITORY_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const GIT_IGNORE_FILE = path.join(REPOSITORY_ROOT, ".gitignore");
-const workspaceTypeScriptProjects = [
-  "./tsconfig.json",
-  "./core/tsconfig.json",
-  "./data/tsconfig.json",
-  "./runtime/tsconfig.json",
-  "./console/tsconfig.json"
-];
-const tsImportResolver = createTypeScriptImportResolver({
-  project: workspaceTypeScriptProjects,
+// The workspace packages intentionally have separate compiler configurations
+// (including Next.js's bundler/JSX settings). Both resolver APIs must use the
+// same options; project references are not required for this lint-only lookup.
+const workspaceTypeScriptResolverOptions = {
+  project: [
+    "./tsconfig.json",
+    "./core/tsconfig.json",
+    "./data/tsconfig.json",
+    "./runtime/tsconfig.json",
+    "./console/tsconfig.json"
+  ],
   noWarnOnMultipleProjects: true
-});
+};
+const tsImportResolver = createTypeScriptImportResolver(
+  workspaceTypeScriptResolverOptions
+);
 
 const typeScriptPlugin = { "@typescript-eslint": tseslint.plugin };
 /**
@@ -531,13 +536,13 @@ const tsConfig = defineConfig({
     "unicorn/no-array-callback-reference": "off",
     "unicorn/no-array-for-each": "off",
     "unicorn/no-array-method-this-argument": "off",
-    "unicorn/no-array-push-push": "error",
     "unicorn/no-array-reduce": "off",
     "unicorn/no-array-reverse": "off",
     "unicorn/no-array-sort": "off",
     "unicorn/no-await-in-promise-methods": "error",
     "unicorn/no-empty-file": "error",
-    "unicorn/no-hex-escape": "error",
+    "unicorn/prefer-literal-ascii": "error",
+    "unicorn/prefer-unicode-code-point-escapes": "error",
     "unicorn/no-new-array": "error",
     "unicorn/no-null": "off",
     "unicorn/no-object-as-default-parameter": "error",
@@ -555,7 +560,7 @@ const tsConfig = defineConfig({
     "unicorn/prefer-switch": "off",
     "unicorn/prefer-ternary": "off",
     "unicorn/prefer-top-level-await": "off",
-    "unicorn/prevent-abbreviations": "off",
+    "unicorn/name-replacements": "error",
 
     /* Credential / disable-comment hygiene. */
     "no-secrets/no-secrets": [
@@ -658,7 +663,7 @@ export default defineConfig([
       // eslint-plugin-boundaries resolves imports through eslint-module-utils,
       // which uses the legacy resolver settings rather than import-x's resolver-next API.
       "import/resolver": {
-        typescript: { project: workspaceTypeScriptProjects },
+        typescript: workspaceTypeScriptResolverOptions,
         node: { moduleDirectory: ["node_modules", "runtime/node_modules"] }
       },
       "boundaries/legacy-warnings": false
@@ -698,6 +703,21 @@ export default defineConfig([
       "max-statements": ["error", 50],
       "no-param-reassign": ["error", { props: true }],
       "sonarjs/cognitive-complexity": ["error", 15]
+    }
+  },
+
+  // Next's bracketed dynamic route parameters are identifiers, not file names.
+  // Keep checking filenames and static directories below the dynamic segment.
+  {
+    files: ["console/app/**/*.{ts,tsx}"],
+    rules: {
+      "unicorn/filename-case": [
+        "error",
+        {
+          cases: { kebabCase: true, pascalCase: true },
+          directoryRoots: [/^console\/app\/(?:.*\/)?\[\[?[^\]/]+\]\]?$/u]
+        }
+      ]
     }
   },
 

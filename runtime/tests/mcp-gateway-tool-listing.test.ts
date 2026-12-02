@@ -3,12 +3,11 @@ import test from "node:test";
 
 import { listPaginatedMcpTools } from "../src/mcp/tool-discovery.ts";
 import { REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import {
   compareGatewayToolInventory,
-  requireGatewayXacpxReady,
-  type GatewayXacpxReport
-} from "../src/platform/mcp-gateway-task-listing.ts";
+  type GatewayXacpxReport,
+  requireGatewayXacpxReady} from "../src/platform/mcp-gateway-task-listing.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 
 const role = "orchestrator";
 const filesystem = "filesystem__read_text_file";
@@ -88,7 +87,7 @@ test("MCP discovery follows every page and fails on repeated cursors", async () 
   const fixtureTool = (name: string) => ({ name, inputSchema: { type: "object" as const } });
   const names: string[] = [];
   await listPaginatedMcpTools({
-    listTools: async (params) => params?.cursor
+    listTools: async (parameters) => parameters?.cursor
       ? { tools: [fixtureTool("second")] }
       : { tools: [fixtureTool("first")], nextCursor: "next" }
   }, (tool) => names.push(tool.name));

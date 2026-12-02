@@ -24,7 +24,7 @@ function request(overrides: Partial<ScheduledCommand> = {}): ScheduledCommand {
     workspace: "/workspace/a",
     commandId: "build",
     signal: new AbortController().signal,
-    timeoutMs: 5_000,
+    timeoutMs: 5000,
     authorize() {},
     acquire: () => ({ noteCommand() {}, release() {} }),
     equivalence: { key: "approved-revision-and-semantics", revision: async () => "inputs-a" },
@@ -99,10 +99,10 @@ test("cancelling the first subscriber does not cancel or unlock another subscrib
   const running = Promise.withResolvers<AbortSignal>();
   const joined = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<CommandResult>();
-  let released = false;
+  let isReleased = false;
   const first = scheduler.submit(request({
     signal: firstController.signal,
-    acquire: () => ({ noteCommand() {}, release() { released = true; } }),
+    acquire: () => ({ noteCommand() {}, release() { isReleased = true; } }),
     run: (signal) => {
       running.resolve(signal);
       return finish.promise;
@@ -120,12 +120,12 @@ test("cancelling the first subscriber does not cancel or unlock another subscrib
     firstController.abort();
     assert.equal((await first).result.status, "cancelled");
     assert.equal(processSignal.aborted, false);
-    assert.equal(released, false);
+    assert.equal(isReleased, false);
   } finally {
     finish.resolve(result());
   }
   assert.equal((await second).result.status, "succeeded");
-  assert.equal(released, true);
+  assert.equal(isReleased, true);
 });
 
 test("last subscriber cancellation retains the guard until verified process settlement", async () => {
@@ -133,27 +133,27 @@ test("last subscriber cancellation retains the guard until verified process sett
   const controller = new AbortController();
   const running = Promise.withResolvers<AbortSignal>();
   const finish = Promise.withResolvers<CommandResult>();
-  let released = false;
-  let settled = false;
+  let isReleased = false;
+  let isSettled = false;
   const pending = scheduler.submit(request({
     signal: controller.signal,
-    acquire: () => ({ noteCommand() {}, release() { released = true; } }),
+    acquire: () => ({ noteCommand() {}, release() { isReleased = true; } }),
     run: (signal) => {
       running.resolve(signal);
       return finish.promise;
     }
   })).then((outcome) => {
-    settled = true;
+    isSettled = true;
     return outcome;
   });
   const signal = await running.promise;
   controller.abort();
   assert.equal(signal.aborted, true);
-  assert.equal(released, false);
-  assert.equal(settled, false);
+  assert.equal(isReleased, false);
+  assert.equal(isSettled, false);
   finish.resolve({ ...result(), status: "cancelled", exitCode: null });
   assert.equal((await pending).result.status, "cancelled");
-  assert.equal(released, true);
+  assert.equal(isReleased, true);
 });
 
 for (const revision of ["inputs-b", null]) {
@@ -281,10 +281,10 @@ test("scheduler shutdown rejects new work and waits for the shared process and p
   }));
   const observationSignal = await observing.promise;
   const queued = scheduler.submit(request({ commandId: "test" }));
-  let closed = false;
+  let isClosed = false;
   const closing = scheduler.close();
   assert.equal(scheduler.close(), closing);
-  void closing.then(() => { closed = true; });
+  void closing.then(() => { isClosed = true; });
   try {
     assert.equal(processSignal.aborted, true);
     assert.equal(observationSignal.aborted, true);
@@ -293,14 +293,14 @@ test("scheduler shutdown rejects new work and waits for the shared process and p
     assert.equal((await first).result.status, "cancelled");
     assert.equal((await scheduler.submit(request())).result.status, "cancelled");
     assert.equal(releases, 0);
-    assert.equal(closed, false);
+    assert.equal(isClosed, false);
     finish.resolve({ ...result(), status: "cancelled", exitCode: null });
     assert.equal((await second).result.status, "cancelled");
     assert.equal(releases, 1);
-    assert.equal(closed, false);
+    assert.equal(isClosed, false);
     finishObservation.resolve("inputs-a");
     await closing;
-    assert.equal(closed, true);
+    assert.equal(isClosed, true);
     assert.equal(launches, 1);
     assert.equal(scheduler.snapshot().activeExecutions, 0);
     assert.equal(scheduler.snapshot().queuedRequests, 0);
@@ -317,19 +317,19 @@ test("completion observes inputs only under a surviving authorized subscriber", 
   const running = Promise.withResolvers<void>();
   const joined = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<CommandResult>();
-  let revoked = false;
+  let isRevoked = false;
   let firstObservations = 0;
   let secondObservations = 0;
   const first = scheduler.submit(request({
     signal: firstController.signal,
     authorize() {
-      if (revoked) throw new Error("grant revoked");
+      if (isRevoked) throw new Error("grant revoked");
     },
     equivalence: {
       key: "approved-revision-and-semantics",
       revision: async () => {
         firstObservations++;
-        if (revoked) throw new Error("revoked observer was invoked");
+        if (isRevoked) throw new Error("revoked observer was invoked");
         return "inputs-a";
       }
     },
@@ -353,7 +353,7 @@ test("completion observes inputs only under a surviving authorized subscriber", 
   }));
   try {
     await joined.promise;
-    revoked = true;
+    isRevoked = true;
     firstController.abort();
     assert.equal((await first).result.status, "cancelled");
   } finally {

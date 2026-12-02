@@ -721,6 +721,19 @@ function isKnownFailureDestination(destinationUrl: URL): boolean {
   );
 }
 
+function formFeedbackMessage(
+  form: FormLike,
+  attribute: "data-pending-message" | "data-completed-message",
+  datasetKey: "pendingMessage" | "completedMessage",
+  fallback: string
+): string {
+  const fromAttribute = form.getAttribute?.(attribute)?.trim();
+  if (fromAttribute) return fromAttribute;
+  const fromDataset = (form as { readonly dataset?: Record<string, string | undefined> })
+    .dataset?.[datasetKey]?.trim();
+  return fromDataset || fallback;
+}
+
 async function handlePostSubmission(
   actionUrl: URL,
   parameters: URLSearchParams,
@@ -736,7 +749,15 @@ async function handlePostSubmission(
     };
   }
 
-  options.onStatusChange?.("submitting", "Submitting changes...");
+  options.onStatusChange?.(
+    "submitting",
+    formFeedbackMessage(
+      form,
+      "data-pending-message",
+      "pendingMessage",
+      "Submitting changes..."
+    )
+  );
   setSubmittingAttributes(form, true);
 
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -812,7 +833,15 @@ async function handlePostSubmission(
         "The server could not save these changes. Review the notice on this page."
       );
     } else {
-      options.onStatusChange?.("completed", "Changes saved.");
+      options.onStatusChange?.(
+        "completed",
+        formFeedbackMessage(
+          form,
+          "data-completed-message",
+          "completedMessage",
+          "Changes saved."
+        )
+      );
     }
     return {
       intercepted: true,

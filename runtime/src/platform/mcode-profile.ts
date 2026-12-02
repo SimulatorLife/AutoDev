@@ -867,15 +867,10 @@ function mergeOperatorPermissions(
   return { ...current, ...merged };
 }
 
-function isAutoDevGatewayMcpEntry(serverName: string, entry: unknown): boolean {
-  if (
-    !isRecord(entry) ||
+function isAutoDevelopmentGatewayMcpEntry(serverName: string, entry: unknown): boolean {
+  if (!isRecord(entry) ||
     entry.command !== "bash" ||
-    !Array.isArray(entry.args)
-  ) {
-    return false;
-  }
-  if (entry.args.length !== 2 || entry.args[0] !== "-lc") return false;
+    !Array.isArray(entry.args) || entry.args.length !== 2 || entry.args[0] !== "-lc") return false;
   const script = entry.args[1];
   if (typeof script !== "string") return false;
   return (
@@ -935,7 +930,7 @@ function mergeOperatorMcpServers(
     if (
       existingKey === canonicalKey ||
       (previous !== undefined && existingKey === previous) ||
-      isAutoDevGatewayMcpEntry(name, existingEntry)
+      isAutoDevelopmentGatewayMcpEntry(name, existingEntry)
     ) {
       merged[name] = canonicalEntry;
       recorded[name] = canonicalKey;

@@ -23,7 +23,6 @@ import {
 
 import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
 import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import {
@@ -46,6 +45,7 @@ import {
   shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 import { issueSessionGrant } from "../src/mcp/session-grant.ts";
+import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
 import {
   responseBody,
@@ -170,7 +170,7 @@ async function postPool(
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
-      ...(sessionId ? { "mcp-session-id": sessionId } : {})
+      ...(sessionId && { "mcp-session-id": sessionId })
     },
     body: JSON.stringify(body)
   });
@@ -203,7 +203,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
   const projectB = path.join(home, "project-b");
   for (const dir of [codexHome, projectA, projectB]) mkdirSync(dir);
   ensureLocalAdmission(codexHome);
-  const env = { HOME: home, CODEX_HOME: codexHome };
+  const environment = { HOME: home, CODEX_HOME: codexHome };
   const conversationKey = digestFor("chatgpt-conv-policy");
 
   // Protected roots (home, ancestors, codexHome, relative paths) are refused.
@@ -212,7 +212,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
       () =>
         admitExternalWorkspace({
           codexHome,
-          env,
+          env: environment,
           conversationKey,
           role: "orchestrator",
           workspace: forbidden,
@@ -227,7 +227,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
   // Valid admission succeeds and signs a verifiable canonical grant.
   const first = admitExternalWorkspace({
     codexHome,
-    env,
+    env: environment,
     conversationKey,
     role: "orchestrator",
     workspace: projectA,
@@ -249,7 +249,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
     () =>
       admitExternalWorkspace({
         codexHome,
-        env,
+        env: environment,
         conversationKey,
         role: "orchestrator",
         workspace: projectB,
@@ -263,7 +263,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
   // Explicit rebind:true mints a brand-new bindingId and session.
   const second = admitExternalWorkspace({
     codexHome,
-    env,
+    env: environment,
     conversationKey,
     role: "orchestrator",
     workspace: projectB,
@@ -331,7 +331,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     mkdirSync(dir);
   }
   ensureLocalAdmission(codexHome);
-  const env = { HOME: home, CODEX_HOME: codexHome };
+  const environment = { HOME: home, CODEX_HOME: codexHome };
 
   const observations: NativeSessionObservation[] = [];
   const startPool = () =>
@@ -463,7 +463,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     // 4. Operator admits convA -> projectA and convB -> projectB concurrently.
     admitExternalWorkspace({
       codexHome,
-      env,
+      env: environment,
       conversationKey: convADigest,
       role: "orchestrator",
       workspace: projectA,
@@ -471,7 +471,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     });
     admitExternalWorkspace({
       codexHome,
-      env,
+      env: environment,
       conversationKey: convBDigest,
       role: "orchestrator",
       workspace: projectB,
@@ -649,7 +649,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     // 6. Rebind convA to projectB: new scope is used, old task from projectA is NOT moved!
     admitExternalWorkspace({
       codexHome,
-      env,
+      env: environment,
       conversationKey: convADigest,
       role: "orchestrator",
       workspace: projectB,
@@ -784,45 +784,43 @@ test("Control API external workspace admissions route enforces operator auth, re
     actor: string,
     body?: Record<string, unknown>
   ) => {
-    const prevToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const prevOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    const prevHome = process.env.HOME;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    const previousHome = process.env.HOME;
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
     process.env.HOME = home;
     try {
       const payload = body ? JSON.stringify(body) : "";
-      const req = Object.assign(Readable.from(payload ? [payload] : []), {
+      const request = Object.assign(Readable.from(payload ? [payload] : []), {
         method,
         url: EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
         headers: {
           host: "127.0.0.1",
           authorization: `Bearer ${SERVICE_TOKEN}`,
           "x-autodev-actor": actor,
-          ...(payload
-            ? {
+          ...(payload && {
                 "content-type": "application/json",
                 "content-length": String(Buffer.byteLength(payload))
-              }
-            : {})
+              })
         }
       }) as unknown as IncomingMessage;
       const res = responseRecorder();
       await handleControlApiRequest(
-        req,
+        request,
         res,
         EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
         { repositoryRoot: REPOSITORY_ROOT, codexHome }
       );
       return { status: res.statusCode, body: responseBody(res) };
     } finally {
-      if (prevToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-      else process.env.AUTODEV_CONTROL_API_TOKEN = prevToken;
-      if (prevOperators === undefined)
+      if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+      else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+      if (previousOperators === undefined)
         delete process.env.AUTODEV_CONTROL_OPERATORS;
-      else process.env.AUTODEV_CONTROL_OPERATORS = prevOperators;
-      if (prevHome === undefined) delete process.env.HOME;
-      else process.env.HOME = prevHome;
+      else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
     }
   };
 

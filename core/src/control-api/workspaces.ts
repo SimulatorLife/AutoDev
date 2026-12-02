@@ -32,18 +32,22 @@ export const workspaceCatalogStatusSchema = z.enum([
   "unavailable"
 ]);
 
-export const workspaceConfigurationHealthSchema = z.discriminatedUnion("status", [
-  z
-    .object({
-      status: z.literal("configured")
-    })
-    .readonly(),
-  z
-    .object({
-      status: z.literal("invalid-role-scope"),
-      unknownRoles: z.array(z.string()).readonly()
-    })
-    .readonly()
+const workspaceConfiguredHealthSchema = z
+  .object({
+    status: z.literal("configured")
+  })
+  .readonly();
+
+const workspaceInvalidRoleScopeHealthSchema = z
+  .object({
+    status: z.literal("invalid-role-scope"),
+    unknownRoles: z.array(z.string()).readonly()
+  })
+  .readonly();
+
+export const workspaceConfigHealthSchema = z.discriminatedUnion("status", [
+  workspaceConfiguredHealthSchema,
+  workspaceInvalidRoleScopeHealthSchema
 ]);
 
 export const workspaceRuntimeAvailabilitySchema = z.discriminatedUnion("status", [
@@ -66,7 +70,7 @@ export const controlApiWorkspaceRecordSchema = z
     baseBranch: z.string(),
     enabled: z.boolean(),
     agentRoles: z.array(agentRoleSchema).readonly().nullable(),
-    configuration: workspaceConfigurationHealthSchema,
+    configuration: workspaceConfigHealthSchema,
     runtime: workspaceRuntimeAvailabilitySchema
   })
   .readonly();

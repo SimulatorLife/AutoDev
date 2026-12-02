@@ -587,6 +587,32 @@ function HealthPanel({
                   .join(" · ")
               )
             )
+      ),
+      React.createElement(
+        DetailValue,
+        { label: "Last check" },
+        health.lastCheck === null
+          ? "None observed"
+          : React.createElement(
+              "span",
+              { className: "flex flex-col gap-0.5" },
+              React.createElement(InstantDisplay, {
+                value: health.lastCheck.at,
+                label: "Last check"
+              }),
+              React.createElement(
+                "span",
+                { className: MUTED_META_CLASS },
+                [
+                  health.lastCheck.ok
+                    ? "Passed"
+                    : (health.lastCheck.failureClass ?? "Failed"),
+                  health.lastCheck.detail
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              )
+            )
       )
     )
   );

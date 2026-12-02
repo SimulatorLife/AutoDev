@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import path from "node:path";
+
 import type { XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
 
 // Increment when the stable ingress must be replaced to support a new
@@ -38,7 +39,9 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
 export type SharedRouterStateAction =
   (typeof SHARED_ROUTER_STATE_RPC_ACTIONS)[number];
 
-/** Canonical private ingress directory, including the macOS Unix path limit. */
+/**
+Canonical private ingress directory, including the macOS Unix path limit.
+*/
 export function ingressSocketDirectory(codexHome: string): string {
   const preferred = path.join(codexHome, "run", "router-ingress");
   if (Buffer.byteLength(preferred, "utf8") <= 76) return preferred;

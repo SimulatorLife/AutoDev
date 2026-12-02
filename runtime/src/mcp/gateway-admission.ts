@@ -27,12 +27,12 @@ import {
 } from "../shared/tool-names.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
+import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
   recordPendingExternalAdmission,
   resolveSelectedExternalWorkspace,
   selectExternalWorkspace
 } from "./external-workspace-admission.ts";
-import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
   admitWorkspace,
   issueSessionGrant,

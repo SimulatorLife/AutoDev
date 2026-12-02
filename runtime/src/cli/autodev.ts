@@ -21,7 +21,6 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { runDiagnosticsCommand } from "./diagnostics.ts";
-import { dispatchXacpxRecoveryCommand, XACPX_RECOVERY_COMMANDS } from "./xacpx-recovery.ts";
 import {
   dispatchGatewayCommand,
   EXTERNAL_SUBCOMMAND_USAGE,
@@ -64,6 +63,7 @@ import {
   ROUTER_COMMANDS,
   type RouterCommandBackend
 } from "./router.ts";
+import { dispatchXacpxRecoveryCommand, XACPX_RECOVERY_COMMANDS } from "./xacpx-recovery.ts";
 
 /**
 The render vocabulary, owned here and consumed by validation, help, and

@@ -11,8 +11,8 @@ import {
   type ManagedTurnDenial,
   type ManagedTurnReservation,
   ManagedTurnReservations,
-  providerAgentLimitReason,
   PROVIDER_ROLES,
+  providerAgentLimitReason,
   type ProviderAgentLimits,
   type ProviderRole,
   type ProviderRoleAssignment,
@@ -119,7 +119,9 @@ export interface Candidate extends ProviderRoute {
   reasoningEffort?: string | null;
 }
 
-/** Structural session pin consumed by the canonical selection policy. */
+/**
+Structural session pin consumed by the canonical selection policy.
+*/
 export interface SessionSelectionPin {
   readonly sessionId: string;
   readonly role: string;
@@ -132,7 +134,9 @@ export class AllocationUnavailableError extends Error {
   override readonly name = "AllocationUnavailableError";
 }
 
-/** A transport proved that no task was submitted and its executor settled. */
+/**
+A transport proved that no task was submitted and its executor settled.
+*/
 export class AllocationAttemptRejected extends Error {
   readonly candidate: Pick<Candidate, "provider" | "model">;
 
@@ -246,25 +250,22 @@ const DEFAULT_ROUTES: readonly ProviderRoute[] = [
     // belong to Antigravity -- see provider-model-ids.ts for why the id alone
     // has to name its provider regardless of route order.
     pattern: CLAUDE_MODEL_PATTERN,
-    baseUrl: "http://127.0.0.1:4000/v1",
-    healthUrl: "http://127.0.0.1:4000/health/liveliness",
-    envKey: "LITELLM_API_KEY"
+    baseUrl: "acp://claude-agent-acp",
+    envKey: null
   },
   {
     provider: "minimax",
     pattern: MINIMAX_MODEL_PATTERN,
-    baseUrl: "http://127.0.0.1:18765/v1",
-    healthUrl: "http://127.0.0.1:18765/health",
+    baseUrl: "acp://mcode",
     envKey: "MINIMAX_API_KEY"
   },
   // Separate AutoDev routes for the Antigravity model families, all served by
-  // one agy bridge. quota-axi retains its own `agy` identity in the UI report.
+  // the `agy` ACP executor. quota-axi retains its own `agy` identity in the UI report.
   ...ANTIGRAVITY_PROVIDERS.map((provider) => ({
     provider,
     pattern: ANTIGRAVITY_PROVIDER_PATTERNS[provider],
-    baseUrl: "http://127.0.0.1:4002/v1",
-    healthUrl: "http://127.0.0.1:4002/health/liveliness",
-    envKey: "LITELLM_API_KEY"
+    baseUrl: "acp://agy",
+    envKey: null
   })),
   {
     provider: "codex",
@@ -277,16 +278,15 @@ const DEFAULT_ROUTES: readonly ProviderRoute[] = [
   {
     provider: "copilot",
     pattern: /^copilot$/,
-    baseUrl: "http://127.0.0.1:4003/v1",
-    healthUrl: "http://127.0.0.1:4003/health/liveliness",
-    envKey: "CODEX_ROUTER_COPILOT_API_KEY"
+    baseUrl: "acp://copilot",
+    envKey: null
   },
   {
-    // Web chat sites driven through the user's signed-in browser; both are
-    // served by the one opencli bridge, which runs each site's turns in as
-    // many browser tabs as its route takes concurrent requests. ChatGPT
-    // answers in background tabs; Gemini's model picker does not render in
-    // one, so it keeps a single tab.
+    // Web chat sites driven through the dedicated browser; both are served by
+    // the one opencli bridge, which runs each site's turns in as many browser
+    // tabs as its route takes concurrent requests. ChatGPT answers in
+    // background tabs; Gemini's model picker does not render in one, so it
+    // keeps a single tab.
     provider: "opencli-chatgpt",
     pattern: OPENCLI_CHATGPT_MODEL_PATTERN,
     baseUrl: "http://127.0.0.1:4004/v1",
@@ -691,7 +691,9 @@ export class RoutingPolicy {
     this.managedTurnAdmission = admission;
   }
 
-  /** Reserve before starting an executor or submitting a turn. */
+  /**
+  Reserve before starting an executor or submitting a turn.
+  */
   async reserveManagedTurn(
     candidate: Pick<Candidate, "provider" | "model">,
     subject: string,
@@ -1259,8 +1261,7 @@ export class RoutingPolicy {
   }
 
   isModelEnabled(provider: unknown, model: unknown): boolean {
-    if (typeof provider !== "string" || typeof model !== "string") return false;
-    if (model.trim().length === 0) return false;
+    if (typeof provider !== "string" || typeof model !== "string" || (model.trim().length === 0)) return false;
     return !this.disabledModels.has(
       providerModelKey(this.providerKey(provider), model.trim())
     );
@@ -1828,7 +1829,9 @@ export class RoutingPolicy {
     });
   }
 
-  /** Exact effective-model quota decisions used by Control API and allocation. */
+  /**
+  Exact effective-model quota decisions used by Control API and allocation.
+  */
   routingQuota(provider: string, now = Date.now()) {
     const models = new Set<string>();
     for (const candidate of [
@@ -1845,7 +1848,9 @@ export class RoutingPolicy {
     };
   }
 
-  /** Shared availability guard for all managed allocations and pinned turns. */
+  /**
+  Shared availability guard for all managed allocations and pinned turns.
+  */
   allocationBlocker(
     candidate: Pick<Candidate, "provider" | "model">,
     now = Date.now()
@@ -1994,11 +1999,11 @@ export class RoutingPolicy {
       );
     }
 
-    const constrained =
+    const isConstrained =
       constraints.provider !== undefined ||
       constraints.model !== undefined ||
       constraints.capability !== undefined;
-    if (constrained) {
+    if (isConstrained) {
       throw new AllocationUnavailableError(
         `No eligible provider candidate for role '${role}' matches execution constraints (provider: ${constraints.provider ?? "any"}, model: ${constraints.model ?? "any"}, capability: ${constraints.capability ?? "any"}).`
       );
@@ -2013,10 +2018,10 @@ export class RoutingPolicy {
 
 
   /**
-   * One bounded allocation fallback loop. The executor alone can attest to
-   * safe rejection; arbitrary prompt/transport failures are never replayed.
-   * Each retry re-evaluates live state and excludes every attempted route.
-   */
+  One bounded allocation fallback loop. The executor alone can attest to
+  safe rejection; arbitrary prompt/transport failures are never replayed.
+  Each retry re-evaluates live state and excludes every attempted route.
+  */
   async executeWithAllocationFallback<T>(
     role: string,
     attempt: (excluded: ReadonlySet<string>) => Promise<T>,

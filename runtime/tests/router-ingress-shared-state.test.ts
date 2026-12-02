@@ -89,9 +89,9 @@ async function xacpxRpc(
     });
     socket.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf8");
-      const idx = buffer.indexOf("\n");
-      if (idx === -1) return;
-      const line = buffer.slice(0, idx).trim();
+      const index = buffer.indexOf("\n");
+      if (index === -1) return;
+      const line = buffer.slice(0, index).trim();
       socket.end();
       resolve(JSON.parse(line) as { ok: boolean; result?: unknown });
     });
@@ -278,7 +278,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
   const xacpxSocket = path.join(socketDir, "xacpx.sock");
   const stateFile = path.join(codexHome, "codex-router-state.json");
 
-  const prevStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+  const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
   process.env.CODEX_ROUTER_STATE_FILE = stateFile;
 
   const handle = await startRouterIngressProcess({
@@ -481,7 +481,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     assert.equal(await readFile(startedFile, "utf8"), "gen-a");
     // Leave the watch open to exercise the forced retirement deadline.
     const deadline = performance.now() + 15_000;
-    let retired = false;
+    let isRetired = false;
     while (performance.now() < deadline) {
       const retire = await controlCall(
         controlSocket,
@@ -490,14 +490,14 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         "/v1/generations/gen-a/retirement"
       );
       if (retire.status === 200) {
-        retired = true;
+        isRetired = true;
         break;
       }
       assert.equal(retire.status, 202);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert.equal(
-      retired,
+      isRetired,
       true,
       "predecessor must retire at its bounded deadline"
     );
@@ -548,8 +548,8 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     );
     void REPO_ROOT;
   } finally {
-    if (prevStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
-    else process.env.CODEX_ROUTER_STATE_FILE = prevStateFile;
+    if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+    else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await handle.close();
     await rm(root, { recursive: true, force: true });
     await rm(socketDir, { recursive: true, force: true });
@@ -630,7 +630,7 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
   const tokenFile = path.join(socketDir, "control-token");
   await writeFile(tokenFile, token1, { mode: 0o600 });
 
-  const prevStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+  const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
   process.env.CODEX_ROUTER_STATE_FILE = stateFile;
 
   // Keep the deadline long enough to exercise explicit drain completion.
@@ -817,8 +817,8 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
     );
     await detachedWatch.release();
 
-    let retired = false;
-    while (performance.now() - startedClose < 5_000) {
+    let isRetired = false;
+    while (performance.now() - startedClose < 5000) {
       const retire = await controlCall(
         controlSocket,
         token2,
@@ -826,25 +826,25 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
         "/v1/generations/gen-a/retirement"
       );
       if (retire.status === 200) {
-        retired = true;
+        isRetired = true;
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert.equal(
-      retired,
+      isRetired,
       true,
       "predecessor must retire promptly after the watch responds"
     );
     assert.ok(
-      performance.now() - startedClose < 5_000,
+      performance.now() - startedClose < 5000,
       "retirement finished well before the 30s drain deadline"
     );
   } finally {
     clientA.close();
     clientB.close();
-    if (prevStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
-    else process.env.CODEX_ROUTER_STATE_FILE = prevStateFile;
+    if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+    else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await handle.close();
     await rm(root, { recursive: true, force: true });
     await rm(socketDir, { recursive: true, force: true });
@@ -865,7 +865,7 @@ test("workers reject unversioned shared state before applying a snapshot or admi
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
       const end = buffer.indexOf("\n");
-      if (end < 0) return;
+      if (end === -1) return;
       const message = JSON.parse(buffer.slice(0, end));
       actions.push(message.action);
       // A pre-reservation ingress ignores the worker's requested version
@@ -909,7 +909,7 @@ test("workers reject shared-state ingress missing any required RPC capability ev
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
       const end = buffer.indexOf("\n");
-      if (end < 0) return;
+      if (end === -1) return;
       const message = JSON.parse(buffer.slice(0, end));
       socket.write(
         JSON.stringify({

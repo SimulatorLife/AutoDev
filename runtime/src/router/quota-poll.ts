@@ -24,15 +24,14 @@ what was last read and why it is not newer.
 */
 import {
   authoritativeQuotaScope,
-  candidateQuotaExclusion,
   type CandidateQuotaExclusion,
+  candidateQuotaExclusion,
   isFreshQuotaEntry,
   isQuotaAxiProvider,
   isQuotaAxiReport,
-  quotaEntryForCandidate,
   type QuotaAxiProvider,
-  type QuotaAxiReport
-} from "@simulatorlife/autodev-core";
+  type QuotaAxiReport,
+  quotaEntryForCandidate} from "@simulatorlife/autodev-core";
 
 type QuotaAxiEntry = QuotaAxiProvider;
 
@@ -272,10 +271,10 @@ The router process's quota poll.
 export const QUOTA_POLL = new QuotaPoll();
 
 /**
- * Join worker-generation snapshots by individual vendor read time, not the
- * aggregate generatedAt (which also advances when another vendor is read).
- * A retiring worker may never replace a newer vendor observation.
- */
+Join worker-generation snapshots by individual vendor read time, not the
+aggregate generatedAt (which also advances when another vendor is read).
+A retiring worker may never replace a newer vendor observation.
+*/
 export function mergeQuotaPollPersistence(
   current: unknown,
   incoming: unknown

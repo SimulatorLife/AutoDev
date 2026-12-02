@@ -12,17 +12,15 @@ import {
 
 import { withTempDir } from "../support/test-helpers.ts";
 
-test("bridge auth tokens are separate, private, and stable across installs", () =>
+test("bridge auth token is private and stable across installs", () =>
   withTempDir((directory) => {
     const path = join(directory, ".env");
     writeFileSync(path, "OTHER=value\n");
     const tokens = ensureBridgeRouterAuth(path);
-    assert.match(tokens.Copilot, /^[0-9a-f]{64}$/u);
     assert.match(tokens.opencli, /^[0-9a-f]{64}$/u);
-    assert.notEqual(tokens.Copilot, tokens.opencli);
+    assert.equal("Copilot" in tokens, false);
     const contents =
       `OTHER=value\n` +
-      `CODEX_ROUTER_COPILOT_API_KEY=${tokens.Copilot}\n` +
       `CODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
     assert.equal(readFileSync(path, "utf8"), contents);
     assert.equal(lstatSync(path).mode & 0o777, 0o600);

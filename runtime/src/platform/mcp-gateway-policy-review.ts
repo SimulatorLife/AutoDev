@@ -1,4 +1,6 @@
-/** Review identity and effective grant selection for the managed MCP gateway. */
+/**
+Review identity and effective grant selection for the managed MCP gateway.
+*/
 import { createHash } from "node:crypto";
 
 // Upstream `@ganglion/xacpx` peer delegation RPC tools exposed by `xacpx mcp-stdio`.
@@ -27,7 +29,7 @@ export const REQUIRED_XACPX_TOOLS = [
 export function missingRequiredXacpxTools(
   tools: readonly string[] | undefined
 ): string[] {
-  const discovered = new Set(tools ?? []);
+  const discovered = new Set(tools);
   return REQUIRED_XACPX_TOOLS.filter((tool) => !discovered.has(tool));
 }
 
@@ -111,16 +113,16 @@ export function previousGrantSelection(
   if (!prior || prior.role !== role || prior.policyFile !== policyFile)
     return undefined;
   if (prior.grantSelection) return prior.grantSelection;
-  const followsDefault =
+  const isFollowsDefault =
     Object.keys(prior.reviewed).length === Object.keys(prior.grants).length &&
     Object.entries(prior.reviewed).every(([server, tools]) => {
-      const granted = new Set(prior.grants[server] ?? []);
+      const granted = new Set(prior.grants[server]);
       return (
         tools.length === granted.size &&
         tools.every((tool) => granted.has(tool))
       );
     });
-  return followsDefault ? undefined : prior.grants;
+  return isFollowsDefault ? undefined : prior.grants;
 }
 
 export function availableGrantSelection(
@@ -130,7 +132,7 @@ export function availableGrantSelection(
   return Object.fromEntries(
     Object.entries(selection)
       .map(([server, tools]) => {
-        const available = new Set(reviewed[server] ?? []);
+        const available = new Set(reviewed[server]);
         return [server, tools.filter((tool) => available.has(tool))] as const;
       })
       .filter(([, tools]) => tools.length > 0)

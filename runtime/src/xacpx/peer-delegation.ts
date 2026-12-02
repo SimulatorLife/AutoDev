@@ -103,7 +103,9 @@ function isPeerRequestTerminal(status: XacpxPeerRequestStatus): boolean {
   return TERMINAL_PEER_STATUSES.has(status);
 }
 
-/** Match upstream `@ganglion/xacpx` UTF-8 byte-bounded result truncation. */
+/**
+Match upstream `@ganglion/xacpx` UTF-8 byte-bounded result truncation.
+*/
 export function boundPeerResult(
   text: string,
   maxBytes = MAX_PEER_COMPLETION_RESULT_BYTES
@@ -133,7 +135,9 @@ export function boundPeerResult(
   return buffer.subarray(0, end).toString("utf8") + PEER_TRUNCATION_MARKER;
 }
 
-/** Match upstream `@ganglion/xacpx` single-line stack-stripped error sanitizer. */
+/**
+Match upstream `@ganglion/xacpx` single-line stack-stripped error sanitizer.
+*/
 export function sanitizePeerCompletionError(
   raw: string,
   maxChars = MAX_PEER_ERROR_CHARS
@@ -229,8 +233,7 @@ function targetWorkspaceMatches(
   target: PinnedSessionRecord,
   boundWorkspaceRoot: string | null
 ): boolean {
-  if (requestedWorkspace === path.basename(target.cwd)) return true;
-  if (requestedWorkspace === target.cwd) return true;
+  if ((requestedWorkspace === path.basename(target.cwd)) || (requestedWorkspace === target.cwd)) return true;
   if (!path.isAbsolute(requestedWorkspace)) return false;
   try {
     return (
@@ -252,9 +255,9 @@ export class PeerDelegationController {
   private readonly waiters = new Map<string, Set<() => void>>();
   private closed = false;
 
-  constructor(deps: PeerDelegationControllerDeps) {
-    this.deps = deps;
-    this.now = deps.now ?? (() => new Date());
+  constructor(dependencies: PeerDelegationControllerDeps) {
+    this.deps = dependencies;
+    this.now = dependencies.now ?? (() => new Date());
   }
 
   close(): void {
@@ -382,12 +385,7 @@ export class PeerDelegationController {
     originatorAlias: string,
     coordinatorSession: string
   ): void {
-    if (sameXacpxCoordinatorSession(originatorAlias, coordinatorSession)) {
-      return;
-    }
-    if (
-      this.deps.isKnownWorkerOfCoordinator(originatorAlias, coordinatorSession)
-    ) {
+    if (sameXacpxCoordinatorSession(originatorAlias, coordinatorSession) || this.deps.isKnownWorkerOfCoordinator(originatorAlias, coordinatorSession)) {
       return;
     }
     throw this.deps.createInvalidRequestError(
@@ -429,31 +427,39 @@ export class PeerDelegationController {
     parameters: Record<string, unknown>
   ): Promise<unknown> {
     switch (method) {
-      case "peer.delegate":
+      case "peer.delegate": {
         return this.delegate(parameters);
-      case "peer.approve":
+      }
+      case "peer.approve": {
         return this.approve(parameters);
-      case "peer.watch":
+      }
+      case "peer.watch": {
         return this.watch(parameters);
-      case "peer.confirm":
+      }
+      case "peer.confirm": {
         return this.confirm(parameters);
-      case "peer.cancel":
+      }
+      case "peer.cancel": {
         return this.cancel(parameters);
-      case "peer.list":
+      }
+      case "peer.list": {
         return this.list(parameters);
-      case "peer.get":
+      }
+      case "peer.get": {
         return this.get(parameters);
-      default:
+      }
+      default: {
         throw this.deps.createInvalidRequestError(
           `Unsupported peer orchestration RPC method: ${method}`
         );
+      }
     }
   }
 
   private delegate(
     parameters: Record<string, unknown>
   ): XacpxPeerRequestRecord {
-    const err = this.deps.createInvalidRequestError;
+    const error = this.deps.createInvalidRequestError;
     requireOnlyKeys(
       parameters,
       [
@@ -465,43 +471,43 @@ export class PeerDelegationController {
         "requestId",
         "coordinatorSession"
       ],
-      err
+      error
     );
     const originatorAlias = requireNonEmptyString(
       parameters,
       "originatorAlias",
-      err,
+      error,
       "peer_delegate requires a non-empty originator"
     );
     const targetAlias = requireNonEmptyString(
       parameters,
       "targetAlias",
-      err,
+      error,
       "peer_delegate requires a non-empty targetAlias"
     );
     const task = requireNonEmptyString(
       parameters,
       "task",
-      err,
+      error,
       "peer_delegate requires a non-empty task"
     );
     const coordinatorSession = requireNonEmptyString(
       parameters,
       "coordinatorSession",
-      err,
+      error,
       "peer_delegate requires a non-empty coordinatorSession"
     );
     const originatorWorkspace = optionalString(
       parameters,
       "originatorWorkspace",
-      err
+      error
     );
-    const targetWorkspace = optionalString(parameters, "targetWorkspace", err);
-    const explicitRequestId = optionalString(parameters, "requestId", err);
+    const targetWorkspace = optionalString(parameters, "targetWorkspace", error);
+    const explicitRequestId = optionalString(parameters, "requestId", error);
 
     this.assertOriginatorAuthorized(originatorAlias, coordinatorSession);
     if (originatorAlias === targetAlias) {
-      throw err("peer delegation to self is not allowed");
+      throw error("peer delegation to self is not allowed");
     }
 
     const requestId = explicitRequestId ?? randomUUID();
@@ -518,14 +524,14 @@ export class PeerDelegationController {
       ) {
         return existing;
       }
-      throw err(
+      throw error(
         `peer requestId "${requestId}" is already used by a different delegation`
       );
     }
 
     const target = this.resolveTargetSession(coordinatorSession, targetAlias);
     if (originatorAlias === target.sessionId) {
-      throw err("peer delegation to self is not allowed");
+      throw error("peer delegation to self is not allowed");
     }
     const workspaceName = this.validateTarget(
       target,
@@ -559,31 +565,31 @@ export class PeerDelegationController {
   private async approve(
     parameters: Record<string, unknown>
   ): Promise<XacpxPeerRequestRecord> {
-    const err = this.deps.createInvalidRequestError;
+    const error = this.deps.createInvalidRequestError;
     requireOnlyKeys(
       parameters,
       ["requestId", "approverAlias", "coordinatorSession"],
-      err
+      error
     );
-    const requestId = requireNonEmptyString(parameters, "requestId", err);
+    const requestId = requireNonEmptyString(parameters, "requestId", error);
     const approverAlias = requireNonEmptyString(
       parameters,
       "approverAlias",
-      err,
+      error,
       "peer approve requires a binding-derived approver identity"
     );
     const coordinatorSession = requireNonEmptyString(
       parameters,
       "coordinatorSession",
-      err,
+      error,
       "peer approve requires a binding-derived coordinatorSession"
     );
 
     const running = await this.withRequestLock(requestId, async () => {
-      if (this.closed) throw err("Peer delegation controller is shutting down.");
+      if (this.closed) throw error("Peer delegation controller is shutting down.");
       const record = this.requireRecord(requestId);
       if (record.status !== "needs_confirmation") {
-        throw err(
+        throw error(
           `peer request "${requestId}" is not awaiting approval (status=${record.status})`
         );
       }
@@ -592,7 +598,7 @@ export class PeerDelegationController {
         approverAlias === record.target.alias ||
         (targetSessionId !== undefined && approverAlias === targetSessionId)
       ) {
-        throw err(
+        throw error(
           `the target session cannot approve a delegation addressed to itself (target=${record.target.alias})`
         );
       }
@@ -600,7 +606,7 @@ export class PeerDelegationController {
         !sameXacpxCoordinatorSession(approverAlias, record.coordinator) ||
         !sameXacpxCoordinatorSession(coordinatorSession, record.coordinator)
       ) {
-        throw err(
+        throw error(
           `only the record's coordinator can approve peer request "${requestId}" (coordinator=${record.coordinator})`
         );
       }
@@ -626,23 +632,23 @@ export class PeerDelegationController {
   private async watch(
     parameters: Record<string, unknown>
   ): Promise<XacpxPeerWatchResult> {
-    const err = this.deps.createInvalidRequestError;
-    requireOnlyKeys(parameters, ["requestId", "timeoutMs", "pollIntervalMs"], err);
-    const requestId = requireNonEmptyString(parameters, "requestId", err);
+    const error = this.deps.createInvalidRequestError;
+    requireOnlyKeys(parameters, ["requestId", "timeoutMs", "pollIntervalMs"], error);
+    const requestId = requireNonEmptyString(parameters, "requestId", error);
     const timeoutMs =
       optionalIntegerInRange(
         parameters,
         "timeoutMs",
         0,
         MAX_PEER_WATCH_TIMEOUT_MS,
-        err
+        error
       ) ?? DEFAULT_PEER_WATCH_TIMEOUT_MS;
     optionalIntegerInRange(
       parameters,
       "pollIntervalMs",
       1,
       MAX_PEER_WATCH_POLL_INTERVAL_MS,
-      err
+      error
     );
 
     const initial = this.requireRecord(requestId);
@@ -684,24 +690,24 @@ export class PeerDelegationController {
   private async confirm(
     parameters: Record<string, unknown>
   ): Promise<XacpxPeerRequestRecord> {
-    const err = this.deps.createInvalidRequestError;
-    requireOnlyKeys(parameters, ["requestId", "originatorAlias"], err);
-    const requestId = requireNonEmptyString(parameters, "requestId", err);
+    const error = this.deps.createInvalidRequestError;
+    requireOnlyKeys(parameters, ["requestId", "originatorAlias"], error);
+    const requestId = requireNonEmptyString(parameters, "requestId", error);
     const originatorAlias = requireNonEmptyString(
       parameters,
       "originatorAlias",
-      err
+      error
     );
 
     return this.withRequestLock(requestId, async () => {
       const record = this.requireRecord(requestId);
       if (record.status !== "completed") {
-        throw err(
+        throw error(
           `only a completed peer request can be confirmed as delivered (status=${record.status})`
         );
       }
       if (record.originator.alias !== originatorAlias) {
-        throw err(
+        throw error(
           "only the originator can confirm delivery of a peer request"
         );
       }
@@ -718,13 +724,13 @@ export class PeerDelegationController {
   private async cancel(
     parameters: Record<string, unknown>
   ): Promise<XacpxPeerRequestRecord> {
-    const err = this.deps.createInvalidRequestError;
-    requireOnlyKeys(parameters, ["requestId", "originatorAlias"], err);
-    const requestId = requireNonEmptyString(parameters, "requestId", err);
+    const error = this.deps.createInvalidRequestError;
+    requireOnlyKeys(parameters, ["requestId", "originatorAlias"], error);
+    const requestId = requireNonEmptyString(parameters, "requestId", error);
     const originatorAlias = requireNonEmptyString(
       parameters,
       "originatorAlias",
-      err
+      error
     );
 
     return this.withRequestLock(requestId, async () => {
@@ -733,12 +739,12 @@ export class PeerDelegationController {
         record.status !== "running" &&
         record.status !== "needs_confirmation"
       ) {
-        throw err(
+        throw error(
           `only a running or unapproved peer request can be cancelled (status=${record.status})`
         );
       }
       if (record.originator.alias !== originatorAlias) {
-        throw err("only the originator can cancel a peer request");
+        throw error("only the originator can cancel a peer request");
       }
       const now = this.now().toISOString();
       return this.upsert({
@@ -753,19 +759,19 @@ export class PeerDelegationController {
   private list(
     parameters: Record<string, unknown>
   ): XacpxPeerRequestRecord[] {
-    const err = this.deps.createInvalidRequestError;
+    const error = this.deps.createInvalidRequestError;
     requireOnlyKeys(
       parameters,
       ["callerAlias", "coordinatorSession", "status"],
-      err
+      error
     );
-    const callerAlias = requireNonEmptyString(parameters, "callerAlias", err);
+    const callerAlias = requireNonEmptyString(parameters, "callerAlias", error);
     const coordinatorSession = requireNonEmptyString(
       parameters,
       "coordinatorSession",
-      err
+      error
     );
-    const statusFilter = optionalPeerStatus(parameters, err);
+    const statusFilter = optionalPeerStatus(parameters, error);
     const isCoordinatorCaller = sameXacpxCoordinatorSession(
       callerAlias,
       coordinatorSession
@@ -788,22 +794,21 @@ export class PeerDelegationController {
   private get(
     parameters: Record<string, unknown>
   ): XacpxPeerRequestRecord | null {
-    const err = this.deps.createInvalidRequestError;
+    const error = this.deps.createInvalidRequestError;
     requireOnlyKeys(
       parameters,
       ["requestId", "callerAlias", "coordinatorSession"],
-      err
+      error
     );
-    const requestId = requireNonEmptyString(parameters, "requestId", err);
-    const callerAlias = requireNonEmptyString(parameters, "callerAlias", err);
+    const requestId = requireNonEmptyString(parameters, "requestId", error);
+    const callerAlias = requireNonEmptyString(parameters, "callerAlias", error);
     const coordinatorSession = requireNonEmptyString(
       parameters,
       "coordinatorSession",
-      err
+      error
     );
     const record = this.records.get(requestId);
-    if (!record) return null;
-    if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
+    if (!record || !sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
       return null;
     }
     if (

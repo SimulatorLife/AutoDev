@@ -237,20 +237,22 @@ function checkSecrets(
 ): void {
   const environmentFile =
     process.env.CODEX_ENV_FILE?.trim() || path.join(options.codexHome, ".env");
-  if (keychainAvailable(process.env)) {
-    for (const secretName of checkRequiredKeychainSecrets(
-      REQUIRED_INSTALL_KEYCHAIN_SECRETS,
-      process.env
-    )) {
-      writeLine(`missing-keychain-secret ${secretName} in macOS Keychain`);
-      failures.value = 1;
-    }
-    for (const secretName of findPlaintextKeychainSecrets(environmentFile)) {
-      writeLine(
-        `stale-plaintext-secret ${secretName} in ${environmentFile} (store in macOS Keychain and remove plaintext entry from ${environmentFile})`
-      );
-      failures.value = 1;
-    }
+  if (!keychainAvailable(process.env)) {
+    return;
+  }
+
+  for (const secretName of checkRequiredKeychainSecrets(
+    REQUIRED_INSTALL_KEYCHAIN_SECRETS,
+    process.env
+  )) {
+    writeLine(`missing-keychain-secret ${secretName} in macOS Keychain`);
+    failures.value = 1;
+  }
+  for (const secretName of findPlaintextKeychainSecrets(environmentFile)) {
+    writeLine(
+      `stale-plaintext-secret ${secretName} in ${environmentFile} (store in macOS Keychain and remove plaintext entry from ${environmentFile})`
+    );
+    failures.value = 1;
   }
 }
 
@@ -491,7 +493,9 @@ function checkRouterGenerations(
         retiring = state.retiringGenerationIds.join(",");
       }
     } catch {
-      /* ignore unreadable state snapshot in read-only check */
+      /*
+      ignore unreadable state snapshot in read-only check
+      */
     }
   }
 

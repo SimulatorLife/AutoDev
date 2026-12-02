@@ -15,20 +15,19 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
 import { writeErrorLine } from "../shared/output.ts";
-import { hasXacpxCoordinatorJournal, operatorRecoveryRequestSchema, xacpxCheckpointRequiredVersion, XACPX_COORDINATOR_JOURNAL_ENV, type XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
+import { privateRead } from "../shared/private-service-files.ts";
 import {
   ROUTER_INGRESS_CONTRACT_VERSION,
   routerSharedStateSocketPath,
   SHARED_ROUTER_STATE_CONTRACT_VERSION,
   SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
-import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
-import { privateRead } from "../shared/private-service-files.ts";
 import {
   controlTokenFileForSocket,
   readControlTokenFile,
   replaceControlTokenFile
 } from "../shared/router-ingress-secret.ts";
+import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
   isRuntimeSourceGenerationName,
@@ -41,6 +40,7 @@ import {
   isUnixSocketListening,
   listenOnOwnedUnixSocket
 } from "../shared/unix-socket-ownership.ts";
+import { hasXacpxCoordinatorJournal, operatorRecoveryRequestSchema, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCheckpointRequiredVersion, type XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
 import {
   createSerialQueue,
   type RouterGenerationEndpoint,
@@ -204,12 +204,12 @@ export class RouterIngressSupervisor {
           options.xacpxSocketPath,
           (coordinatorSession, isClosingSession, request) => {
             let checkpointVersion: 1 | 2 | null = null;
-            let journalExists = false;
+            let isJournalExists = false;
             if (coordinatorSession) {
               try {
-                journalExists = hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, coordinatorSession);
+                isJournalExists = hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, coordinatorSession);
               } catch {
-                journalExists = true; // an inaccessible journal is not absent
+                isJournalExists = true; // an inaccessible journal is not absent
               }
             }
             if (coordinatorSession && request.registrationWorkspace) {
@@ -222,7 +222,7 @@ export class RouterIngressSupervisor {
               }
             }
             return this.ingress.admitXacpxRequest(coordinatorSession, isClosingSession, {
-              ...request, checkpointAvailable: checkpointVersion !== null, journalExists,
+              ...request, checkpointAvailable: checkpointVersion !== null, journalExists: isJournalExists,
               ...(checkpointVersion !== null && { checkpointVersion })
             });
           },
@@ -692,16 +692,16 @@ export class RouterIngressSupervisor {
   private pruneReleasedGenerations(): void {
     const activeId = this.ingress.getStatus().activeGenerationId;
     for (const [generationId, release] of this.releases) {
-      if (
-        generationId !== activeId &&
-        generationId !== this.selected?.id &&
-        generationId !== this.rollbackGenerationId &&
-        !this.workers.has(generationId) &&
-        !this.recoveringReleases.has(generationId)
-      ) {
-        this.releases.delete(generationId);
-        closeSync(release.lease);
+      if (generationId === activeId ||
+        generationId === this.selected?.id ||
+        generationId === this.rollbackGenerationId ||
+        this.workers.has(generationId) ||
+        this.recoveringReleases.has(generationId)) {
+        continue;
       }
+
+      this.releases.delete(generationId);
+      closeSync(release.lease);
     }
   }
 
@@ -757,10 +757,12 @@ export class RouterIngressSupervisor {
     this.sharedStateServer?.purgeGeneration(id);
     this.xacpxSocketRouter?.unregisterGeneration(id);
     const workerXacpxSocket = this.workerXacpxSockets.get(id);
-    if (workerXacpxSocket) {
-      this.workerXacpxSockets.delete(id);
-      rmSync(workerXacpxSocket, { force: true });
+    if (!workerXacpxSocket) {
+      return;
     }
+
+    this.workerXacpxSockets.delete(id);
+    rmSync(workerXacpxSocket, { force: true });
   }
 
   /**
@@ -996,7 +998,7 @@ export class RouterIngressSupervisor {
         resolve({ ok: message.ok, result: message.result,
           ...(typeof message.message === "string" && { message: message.message }) });
       };
-      const timer = setTimeout(onDisconnect, 5_000);
+      const timer = setTimeout(onDisconnect, 5000);
       worker.on("message", onMessage);
       worker.once("disconnect", onDisconnect);
       worker.once("exit", onDisconnect);

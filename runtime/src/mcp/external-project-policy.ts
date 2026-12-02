@@ -180,13 +180,13 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
       }
       const lexical = path.resolve(value);
       if (lexical !== physical) throw new Error("Workspace selection cannot follow a redirected path.");
-      if (!containing) {
-        if (eligible(lexical, parents)) matches = [lexical];
-      } else {
+      if (containing) {
         for (let candidate = lexical; ; candidate = path.dirname(candidate)) {
           if (eligible(candidate, parents)) matches.push(candidate);
           if (candidate === path.dirname(candidate)) break;
         }
+      } else {
+        if (eligible(lexical, parents)) matches = [lexical];
       }
     } else if (!containing && !value.includes("/") && !value.includes("\\")) {
       const discovered = discover();

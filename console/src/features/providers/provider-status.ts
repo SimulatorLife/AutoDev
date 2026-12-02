@@ -1,8 +1,8 @@
 import {
   type ControlApiProviderRecord,
+  providerActiveFailure,
   providerHealthReadiness,
   type ProviderQuotaExhaustion,
-  providerSignInRequired,
   SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import React from "react";
@@ -101,24 +101,20 @@ export function resolveProviderStatus(
       title: `Missing ${provider.credential.envKey}`
     };
   }
-  if (providerSignInRequired(provider.health)) {
-    const check = provider.health?.lastCheck;
+  const activeFailure = providerActiveFailure(provider.health);
+  if (activeFailure?.failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS) {
     return {
       verdict: "sign-in-required",
       tone: "invalid",
       label: "Sign-in required",
-      title:
-        check &&
-        !check.ok &&
-        check.failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS
-          ? `Action needed: ${check.detail}`
-          : "Action needed: the provider's account is signed out. Sign in to it in the browser it is driven through, then re-check."
+      title: activeFailure.detail
+        ? `Action needed: ${activeFailure.detail}`
+        : "Action needed: the provider's account is signed out. Sign in to it in the browser it is driven through, then re-check."
     };
   }
-  const readiness = providerHealthReadiness(provider.health);
-  if (readiness === "unavailable") {
-    if (provider.health?.cooldown) {
-      const failureClass = provider.health.cooldown.failureClass;
+  if (activeFailure !== null) {
+    if (activeFailure.source === "cooldown") {
+      const failureClass = activeFailure.failureClass;
       return {
         verdict: "cooling-down",
         tone: "unavailable",
@@ -130,14 +126,17 @@ export function resolveProviderStatus(
           "This provider is in cooldown and will not serve requests until it passes."
       };
     }
-    const failureClass = provider.health?.lastFailure?.failureClass;
+    const failureClass = activeFailure.failureClass;
     return {
       verdict: "unavailable",
       tone: "unavailable",
       label: failureClass ? `Unavailable (${failureClass})` : "Unavailable",
-      title: "The latest provider health evidence is a failure."
+      title:
+        activeFailure.detail ??
+        "The latest provider health evidence is a failure."
     };
   }
+  const readiness = providerHealthReadiness(provider.health);
   const runtimeModels = provider.routingQuota?.models;
   // When Runtime publishes exact decisions, never derive an alternative
   // allocation verdict from a raw (possibly stale/ambiguous) report.
@@ -266,6 +265,8 @@ export function ProviderStatusBadge({
     {
       className: "group inline-flex max-w-full",
       "data-provider-check-form": provider.id,
+      "data-pending-message": "Re-checking provider...",
+      "data-completed-message": "Provider re-checked.",
       action: `/api/providers/${encodeURIComponent(provider.id)}/check`,
       method: "POST",
       // A per-row check button inside a table cell is a control group, not

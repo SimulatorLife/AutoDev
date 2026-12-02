@@ -33,7 +33,7 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length, false);
-  for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
+  for (let index = 0; index < 4; index += 1) out[4 + index] = type.charCodeAt(index);
   out.set(data, 8);
   view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
   return out;
@@ -160,10 +160,10 @@ test("buildEpisodeHighlightClips persists verified GIF89a artifacts in PlaytestA
     assert.equal(clip.endStep, 2);
     assert.equal(clip.reason, "anomaly-or-termination");
 
-    const ref = store.referenceForId(clip.id);
-    assert.ok(ref);
-    assert.equal(ref.mediaType, "image/gif");
-    const persisted = store.readArtifact(ref);
+    const reference = store.referenceForId(clip.id);
+    assert.ok(reference);
+    assert.equal(reference.mediaType, "image/gif");
+    const persisted = store.readArtifact(reference);
     assert.equal(
       Buffer.from(persisted.bytes.subarray(0, 6)).toString("ascii"),
       "GIF89a"

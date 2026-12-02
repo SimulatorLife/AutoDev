@@ -1020,6 +1020,12 @@ export function patchProviderEnabled(
 }
 
 /**
+Deadline for an operator-requested provider re-check, which runs both the
+provider's live probe and its model listing (`agy models` can take up to 30s).
+*/
+export const PROVIDER_CHECK_CONTROL_API_TIMEOUT_MS = 35_000;
+
+/**
 Server-only typed POST re-checking one provider: Runtime runs its live probe
 and model listing and answers with the check and the provider's health after
 it. The request carries no settings.
@@ -1040,7 +1046,10 @@ export function checkProvider(
       code: "autodev_control_api_invalid_provider_check_response"
     },
     config,
-    options
+    {
+      ...options,
+      timeoutMs: options.timeoutMs ?? PROVIDER_CHECK_CONTROL_API_TIMEOUT_MS
+    }
   );
 }
 

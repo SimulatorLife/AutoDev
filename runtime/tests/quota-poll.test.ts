@@ -373,7 +373,7 @@ test("an older generation cannot overwrite newer per-provider quota evidence", (
 test("installed quota-axi interprets Argon independently and Router consumes its verdict", async () => {
   // Exercise the installed, patched interpreter rather than a hand-written
   // effectiveAvailability fixture: the regression was in the vendor adapter.
-  const interpreterUrl = new URL("./interpretation.js", import.meta.resolve("quota-axi"));
+  const interpreterUrl = new URL("interpretation.js", import.meta.resolve("quota-axi"));
   const { withQuotaSemantics } = await import(interpreterUrl.href) as {
     withQuotaSemantics: (entry: QuotaProvider, generatedAt: string) => QuotaProvider;
   };

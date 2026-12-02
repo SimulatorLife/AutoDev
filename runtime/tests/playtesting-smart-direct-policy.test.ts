@@ -21,6 +21,11 @@ import {
   type CodexDecisionResult,
   type CodexDecisionRunner
 } from "../src/playtesting/codex-decision.ts";
+import {
+  isSmartDirectVisualPolicyAvailable,
+  SmartDirectPolicyError,
+  SmartDirectVisualPolicy
+} from "../src/playtesting/smart-direct-policy.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { QUOTA_POLL } from "../src/router/quota-poll.ts";
 import {
@@ -29,11 +34,6 @@ import {
 import {
   ROUTING_POLICY
 } from "../src/router/routing-state.ts";
-import {
-  isSmartDirectVisualPolicyAvailable,
-  SmartDirectPolicyError,
-  SmartDirectVisualPolicy
-} from "../src/playtesting/smart-direct-policy.ts";
 
 const WORKSPACE_ID = "fixture/racing-game";
 const ORIGIN = "http://127.0.0.1:5173";

@@ -4,9 +4,9 @@ caller-supplied identity is needed to discover or select an eligible project.
 */
 import path from "node:path";
 
-import { isRecord } from "@simulatorlife/autodev-core";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { isRecord } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import {
@@ -67,12 +67,12 @@ export function createWorkspaceControlServer(options: {
     description: "Discover eligible project names and paths under the standing external workspace policy. Use set_workspace to select one.",
     inputSchema: z.object({}).strict(),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
-  }, (_args, extra) => execute(extra._meta, () => ({ workspaces: options.control.list() })));
+  }, (_arguments, extra) => execute(extra._meta, () => ({ workspaces: options.control.list() })));
   if (allowed.has("get_workspace")) server.registerTool("get_workspace", {
     description: "Return this conversation's assigned workspace or unbound status.",
     inputSchema: z.object({}).strict(),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
-  }, (_args, extra) => execute(extra._meta, (key) => {
+  }, (_arguments, extra) => execute(extra._meta, (key) => {
     const binding = options.control.get(key, options.role);
     return binding ? { status: "assigned", workspace: binding.workspace } : { status: "unbound" };
   }));

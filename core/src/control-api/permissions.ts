@@ -15,12 +15,14 @@ export const controlApiPermissionPolicySchema = z
   })
   .readonly();
 
+const readonlyStringArraySchema = z.array(z.string()).readonly();
+
 export const controlApiRolePermissionsEntrySchema = z
   .object({
     readOnly: z.boolean(),
-    mcp: z.array(z.string()).readonly(),
-    mcpTools: z.record(z.string(), z.array(z.string()).readonly()).readonly(),
-    skills: z.array(z.string()).readonly()
+    mcp: readonlyStringArraySchema,
+    mcpTools: z.record(z.string(), readonlyStringArraySchema).readonly(),
+    skills: readonlyStringArraySchema
   })
   .readonly();
 

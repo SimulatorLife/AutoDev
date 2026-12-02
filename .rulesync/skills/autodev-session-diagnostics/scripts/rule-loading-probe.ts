@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 
 /**
 Probe how Codex loads the command rules in "$CODEX_HOME/rules".
@@ -110,13 +109,13 @@ checkout, in CODEX_HOME but outside "rules/", or in a subdirectory of
 "rules/" -- resolves outside that directory and is skipped silently.
 */
 export function ruleEntryLoads(
-  rulesDir: string,
+  rulesDirectory: string,
   entry: string
 ): RuleEntryVerdict {
-  const resolvedDir = realpathSync(rulesDir);
+  const resolvedDirectory = realpathSync(rulesDirectory);
   const resolved = realpathSync(entry);
   const parent = path.dirname(resolved);
-  const isLoads = parent === resolvedDir;
+  const isLoads = parent === resolvedDirectory;
   return {
     entry,
     resolved,
@@ -126,7 +125,7 @@ export function ruleEntryLoads(
       : "resolves to " +
         parent +
         ", outside " +
-        resolvedDir +
+        resolvedDirectory +
         "; Codex skips it silently"
   };
 }
@@ -223,16 +222,16 @@ async function runCase(
 ): Promise<ProbeCaseResult> {
   const root = mkdtempSync(path.join(tmpdir(), "autodev-rule-probe-"));
   const home = path.join(root, "codex-home");
-  const rulesDir = path.join(home, "rules");
+  const rulesDirectory = path.join(home, "rules");
   const work = path.join(root, "work");
   const source = path.join(root, "probe.rules");
-  mkdirSync(rulesDir, { recursive: true });
+  mkdirSync(rulesDirectory, { recursive: true });
   mkdirSync(work, { recursive: true });
   writeFileSync(source, PROBE_RULES);
-  const entry = path.join(rulesDir, "default.rules");
+  const entry = path.join(rulesDirectory, "default.rules");
   if (name === "regular") copyFileSync(source, entry);
   else symlinkSync(source, entry);
-  const verdict = ruleEntryLoads(rulesDir, entry);
+  const verdict = ruleEntryLoads(rulesDirectory, entry);
 
   const record = path.join(root, "record.jsonl");
   const server = await startRecorder({

@@ -61,7 +61,7 @@ const PUBLISH_DELAY_MS = 1000;
 // Idle gateways must publish too: a successful old call and an existing
 // PID do not establish that the observer is still making progress.
 const HEARTBEAT_INTERVAL_MS = 2000;
-const OBSERVATION_MAX_AGE_MS = 10000;
+const OBSERVATION_MAX_AGE_MS = 10_000;
 
 export type GatewayCallStatus = "ok" | "error";
 
@@ -87,7 +87,9 @@ export interface GatewayInvocation extends GatewayToolIdentity {
   readonly sessionId: string | null;
 }
 
-/** Retain only the bounded labels supplied by the verified call boundary. */
+/**
+Retain only the bounded labels supplied by the verified call boundary.
+*/
 export function gatewayInvocation(
   invocation: GatewayInvocation
 ): GatewayInvocation {
@@ -290,9 +292,9 @@ export class GatewayCallObservations {
     const identity = gatewayInvocation(invocation);
     const key = JSON.stringify(identity);
     const current = this.#inFlight.get(key);
-    const tracked =
+    const isTracked =
       current !== undefined || this.#inFlight.size < MAX_MCP_IN_FLIGHT_SCOPES;
-    if (tracked) {
+    if (isTracked) {
       this.#inFlight.set(key, {
         ...identity,
         count: (current?.count ?? 0) + 1
@@ -302,11 +304,11 @@ export class GatewayCallObservations {
     }
     this.#onRecord();
     const startedAt = performance.now();
-    let finished = false;
+    let isFinished = false;
     return (status) => {
-      if (finished) return;
-      finished = true;
-      if (tracked) {
+      if (isFinished) return;
+      isFinished = true;
+      if (isTracked) {
         const active = this.#inFlight.get(key);
         if (active && active.count > 1) active.count -= 1;
         else this.#inFlight.delete(key);
@@ -424,7 +426,7 @@ export function publishedGatewayCallObservations(
 ): { readonly observations: GatewayCallObservations; close(): void } {
   const file = mcpGatewayObservationsFile(codexHome);
   let timer: NodeJS.Timeout | null = null;
-  let closed = false;
+  let isClosed = false;
   const publish = (): void => {
     if (timer) clearTimeout(timer);
     timer = null;
@@ -433,9 +435,9 @@ export function publishedGatewayCallObservations(
         file,
         JSON.stringify(
           observations.snapshot(
-            closed ? "stopped" : "running",
-            closed ? null : (options.nativeTasks?.() ?? null),
-            closed ? null : (options.commandScheduler?.() ?? null)
+            isClosed ? "stopped" : "running",
+            isClosed ? null : (options.nativeTasks?.() ?? null),
+            isClosed ? null : (options.commandScheduler?.() ?? null)
           )
         ) + "\n"
       );
@@ -447,7 +449,7 @@ export function publishedGatewayCallObservations(
   const observations = new GatewayCallObservations({
     ...(options.now && { now: options.now }),
     onRecord: () => {
-      if (closed) return;
+      if (isClosed) return;
       timer ??= setTimeout(publish, options.delayMs ?? PUBLISH_DELAY_MS);
       timer.unref();
     }
@@ -461,8 +463,8 @@ export function publishedGatewayCallObservations(
   return {
     observations,
     close: () => {
-      if (closed) return;
-      closed = true;
+      if (isClosed) return;
+      isClosed = true;
       clearInterval(heartbeat);
       publish();
     }

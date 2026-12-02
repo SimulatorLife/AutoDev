@@ -141,14 +141,14 @@ async function executePreparedCommand(
   });
   const tree = new CommandProcessTree(child.pid);
   let termination: "cancelled" | "timed_out" | "output_limit" | null = null;
-  let cleanupFailed = false;
-  let rootExited = false;
-  let observing = false;
+  let isCleanupFailed = false;
+  let isRootExited = false;
+  let isObserving = false;
   let cleanup: Promise<void> | undefined;
   let settlementTimer: ReturnType<typeof setTimeout> | undefined;
   const unsettled = Promise.withResolvers<undefined>();
   const killUnsettledRoot = (): void => {
-    if (rootExited || child.pid === undefined) return;
+    if (isRootExited || child.pid === undefined) return;
     try {
       child.nodeChildProcess.kill("SIGKILL");
     } catch {
@@ -159,13 +159,13 @@ async function executePreparedCommand(
     cleanup ??= tree
       .terminate()
       .catch(() => {
-        cleanupFailed = true;
+        isCleanupFailed = true;
         // A failed host process inspection must not leave the root running.
         killUnsettledRoot();
       })
       .then(() => {
         settlementTimer = setTimeout(() => {
-          cleanupFailed = true;
+          isCleanupFailed = true;
           // Stop waiting on descriptors whose writers may have escaped
           // observation. Do not claim successful cleanup or release the lease.
           unsettled.resolve(undefined);
@@ -177,7 +177,7 @@ async function executePreparedCommand(
     return cleanup;
   };
   const requestTermination = (reason: "cancelled" | "timed_out" | "output_limit"): void => {
-    if (termination !== null || rootExited) return;
+    if (termination !== null || isRootExited) return;
     termination = reason;
     void terminate();
   };
@@ -194,22 +194,22 @@ async function executePreparedCommand(
     stderrCollector.append(chunk);
   });
   const observe = (): void => {
-    if (cleanup || observing || child.pid === undefined) return;
-    observing = true;
+    if (cleanup || isObserving || child.pid === undefined) return;
+    isObserving = true;
     void tree
       .observe()
       .catch(() => {
-        cleanupFailed = true;
+        isCleanupFailed = true;
         void terminate();
       })
       .finally(() => {
-        observing = false;
+        isObserving = false;
       });
   };
   // The exit event precedes stream settlement. Reap known descendants
   // immediately, including those holding the command's output pipes open.
   child.nodeChildProcess.once("exit", () => {
-    rootExited = true;
+    isRootExited = true;
     tree.markRootExited();
     void terminate();
   });
@@ -234,8 +234,8 @@ async function executePreparedCommand(
     // The exit listener, not promise settlement, proves root exit.
     await terminate();
     clearTimeout(settlementTimer);
-    if (child.pid !== undefined && !rootExited) cleanupFailed = true;
-    if (cleanupFailed) onCleanupUncertain?.();
+    if (child.pid !== undefined && !isRootExited) isCleanupFailed = true;
+    if (isCleanupFailed) onCleanupUncertain?.();
   }
   if (!result) {
     return {
@@ -248,7 +248,7 @@ async function executePreparedCommand(
       outputTruncated: true
     };
   }
-  const status: CommandResult["status"] = cleanupFailed
+  const status: CommandResult["status"] = isCleanupFailed
     ? "infrastructure_error"
     : termination === "output_limit"
       ? "output_limit"
@@ -269,7 +269,7 @@ async function executePreparedCommand(
     durationMs: Math.round(performance.now() - started),
     stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
     stderr: (
-      cleanupFailed
+      isCleanupFailed
         ? "Command descendant cleanup could not be verified."
         : stderrCollector.toString()
     ).slice(0, OUTPUT_LIMIT_BYTES),
@@ -278,9 +278,9 @@ async function executePreparedCommand(
 }
 
 function supervise(): void {
-  const recovery = process.argv[2] === "--recovery";
+  const isRecovery = process.argv[2] === "--recovery";
   const recordNoStart = (): void => {
-    if (!recovery) return;
+    if (!isRecovery) return;
     try {
       recordLeaseTransition(4, `${SUPERVISED_NOT_STARTED_KEY}=1\n`);
     } catch {
@@ -305,24 +305,28 @@ function supervise(): void {
       process.disconnect();
     }
   };
-  let started = false;
-  let recordedNoStart = false;
+  let isStarted = false;
+  let isRecordedNoStart = false;
   const disconnect = (): void => {
     controller.abort();
-    if (!started) {
-      clearTimeout(startup);
-      cleanupSignals();
-      // The start gate is closed permanently. Persist proof even when
-      // the broker died between PID registration and sending start.
-      if (!recordedNoStart) {
-        recordedNoStart = true;
-        recordNoStart();
-      }
+    if (isStarted) {
+      return;
     }
+
+    clearTimeout(startup);
+    cleanupSignals();
+    // The start gate is closed permanently. Persist proof even when
+    // the broker died between PID registration and sending start.
+    if (isRecordedNoStart) {
+      return;
+    }
+
+    isRecordedNoStart = true;
+    recordNoStart();
   };
   const stop = (): void => {
     controller.abort();
-    if (!started) closeChannel();
+    if (!isStarted) closeChannel();
   };
   const startup = setTimeout(stop, STARTUP_TIMEOUT_MS);
   process.once("disconnect", disconnect);
@@ -333,26 +337,26 @@ function supervise(): void {
       stop();
       return;
     }
-    if (started || !process.connected || controller.signal.aborted ||
+    if (isStarted || !process.connected || controller.signal.aborted ||
         message?.type !== "start") return;
-    started = true;
+    isStarted = true;
     clearTimeout(startup);
     void (async () => {
-      let cleanupVerified = true;
+      let isCleanupVerified = true;
       let result: CommandResult;
       try {
         // Only the broker's fixed sandbox launcher is ever executed here.
         if (
-          message.recovery !== recovery ||
+          message.recovery !== isRecovery ||
           message.prepared.executable !== "/usr/bin/sandbox-exec"
         )
           throw new Error("Invalid prepared command.");
         result = await executePreparedCommand(
           message.commandId, message.prepared, message.timeoutMs,
-          controller.signal, () => { cleanupVerified = false; }
+          controller.signal, () => { isCleanupVerified = false; }
         );
       } catch {
-        cleanupVerified = false;
+        isCleanupVerified = false;
         result = {
           commandId: message.commandId, status: "infrastructure_error",
           exitCode: null, durationMs: 0, stdout: "",
@@ -363,11 +367,11 @@ function supervise(): void {
       // Never open a path or unlink a guard from the supervisor. The parent
       // still owns normal admission and final release; after a crash the
       // next generation may reclaim only with both PIDs gone and this proof.
-      if (message.recovery && cleanupVerified) {
+      if (message.recovery && isCleanupVerified) {
         try {
           recordLeaseTransition(4, `${SUPERVISED_SETTLED_KEY}=1\n`);
         } catch {
-          cleanupVerified = false;
+          isCleanupVerified = false;
           result = {
             ...result, status: "infrastructure_error",
             stderr: "Independent command settlement could not be recorded."
@@ -375,7 +379,7 @@ function supervise(): void {
         }
       }
       if (process.connected && process.send) {
-        const reply: SupervisedCommandResult = { type: "result", result, cleanupVerified };
+        const reply: SupervisedCommandResult = { type: "result", result, cleanupVerified: isCleanupVerified };
         await new Promise<void>((resolve) => {
           try { process.send!(reply, () => resolve()); } catch { resolve(); }
         });

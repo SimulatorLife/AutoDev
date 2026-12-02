@@ -31,10 +31,10 @@ function isWithinOrEqual(root: string, candidate: string): boolean {
 const liveHome = homedir();
 const liveCodexHome = join(liveHome, ".codex");
 const liveAutodevHome = join(liveHome, ".autodev");
-const preserveLiveEnv = process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
+const isPreserveLiveEnvironment = process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
 
 if (
-  !preserveLiveEnv &&
+  !isPreserveLiveEnvironment &&
   (!process.env.CODEX_HOME?.trim() ||
     isWithinOrEqual(liveCodexHome, process.env.CODEX_HOME))
 ) {
@@ -44,7 +44,7 @@ if (
 }
 
 if (
-  !preserveLiveEnv &&
+  !isPreserveLiveEnvironment &&
   process.env.AUTODEV_HOME?.trim() &&
   (isWithinOrEqual(liveAutodevHome, process.env.AUTODEV_HOME) ||
     isWithinOrEqual(liveCodexHome, process.env.AUTODEV_HOME))
@@ -53,7 +53,7 @@ if (
 }
 
 if (
-  !preserveLiveEnv &&
+  !isPreserveLiveEnvironment &&
   (process.env.CODEX_ROUTER_STATE_FILE === undefined ||
     isWithinOrEqual(liveCodexHome, process.env.CODEX_ROUTER_STATE_FILE))
 ) {
@@ -66,8 +66,8 @@ if (
 // Strip inherited live Runtime listener, socket, control-plane, and telemetry
 // variables so running tests inside an operator or agent session never binds
 // live sockets, alters live journals, or exports fixture spans to OpenLIT.
-if (!preserveLiveEnv) {
-  const inheritedLiveVars = [
+if (!isPreserveLiveEnvironment) {
+  const inheritedLiveVariables = [
     "AUTODEV_XACPX_ORCHESTRATION_SOCKET",
     "AUTODEV_WORKER_XACPX_SOCKET",
     "AUTODEV_ROUTER_CONTROL_SOCKET",
@@ -88,7 +88,7 @@ if (!preserveLiveEnv) {
     "CODEX_MODEL_ROUTER_HOST",
     "CODEX_MODEL_ROUTER_PORT"
   ];
-  for (const name of inheritedLiveVars) {
+  for (const name of inheritedLiveVariables) {
     delete process.env[name];
   }
 }

@@ -45,7 +45,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
   if (
     form === null ||
-    [...form.keys()].some((key) => !ALLOWED_FIELDS.has(key))
+    form.keys().some((key) => !ALLOWED_FIELDS.has(key))
   ) {
     return jsonErrorResponse(
       400,
@@ -56,7 +56,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const parameters = form;
   const workspaceId = parameters.get("workspaceId")?.trim() ?? "";
   const rawSelection = parameters.get("episodeIds");
-  if (!WORKSPACE_ID_PATTERN.test(workspaceId) || rawSelection === null) {
+  if (rawSelection === null || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
     return jsonErrorResponse(
       400,
       "autodev_console_playtesting_invalid_request",
@@ -94,8 +94,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const rawRequireFindings = parameters.get("requireFindings");
   if (
     rawRequireFindings !== null &&
-    rawRequireFindings !== "true" &&
-    rawRequireFindings !== "false"
+    !["true", "false"].includes(rawRequireFindings)
   ) {
     return jsonErrorResponse(
       400,
@@ -146,9 +145,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const workspaceId = values[0]?.trim() ?? "";
   if (
     values.length !== 1 ||
-    [...request.nextUrl.searchParams.keys()].some(
-      (key) => key !== "workspaceId"
-    ) ||
+    request.nextUrl.searchParams.keys().some((key) => key !== "workspaceId") ||
     !WORKSPACE_ID_PATTERN.test(workspaceId)
   ) {
     return jsonErrorResponse(

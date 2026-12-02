@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
+
 import { dispatchGatewayCommand } from "../../runtime/src/cli/gateway.ts";
 
 const DIGEST = "0123456789abcdef01234567";

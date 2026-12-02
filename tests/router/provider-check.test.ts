@@ -9,19 +9,20 @@ import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import {
   checkProvider,
+  getRouterStatus,
   providerState,
   recordProviderSignIn
 } from "@simulatorlife/autodev-runtime/router/http";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 /**
-An operator's provider check re-runs what routing would before using a
-provider -- its live probe, then its model listing -- and records the
-result as health evidence. Copilot is the fixture: its route has a health
-endpoint and a bridge credential, so the probe is a real HTTP check.
+An operator's provider check re-runs what routing needs before using a
+provider -- its live probe (bridge health endpoint for opencli, or ACP
+executor/credential readiness for native CLI providers), then its model
+listing -- and records the result as health evidence.
 */
-const PROVIDER = "copilot";
-const CREDENTIAL = "CODEX_ROUTER_COPILOT_API_KEY";
+const PROVIDER = "opencli-chatgpt";
+const CREDENTIAL = "CODEX_ROUTER_OPENCLI_API_KEY";
 
 function withProbe(answers: boolean, body: () => Promise<void>): Promise<void> {
   const originalFetch = fetch;
@@ -51,6 +52,10 @@ test("a failed operator probe records health evidence without adding cooldown pe
     assert.equal(result.health?.probeFailureStreak, 0);
     assert.equal(providerHealthReadiness(result.health), "unavailable");
     assert.deepEqual(providerState(PROVIDER).lastCheck, result.check);
+    assert.equal(
+      getRouterStatus().providers[PROVIDER]?.status,
+      "probe_unavailable"
+    );
   }));
 
 test("a failed operator probe preserves existing cooldowns and failure streaks", () =>
@@ -99,18 +104,14 @@ test("request refusals remain visible as events without recording provider outag
 });
 
 test("a missing credential is reported without creating an outage cooldown", async () => {
-  const originalCredential = process.env[CREDENTIAL];
-  delete process.env[CREDENTIAL];
   COOLDOWNS.clear(PROVIDER);
   try {
-    const result = await checkProvider(PROVIDER, null);
+    const result = await checkProvider(PROVIDER, null, {});
     assert.equal(result.check.ok, false);
     assert.equal(result.check.failureClass, "missing_credential");
     assert.match(result.check.detail, /Missing credential/u);
     assert.equal(result.health?.cooldown, null);
   } finally {
-    if (originalCredential === undefined) delete process.env[CREDENTIAL];
-    else process.env[CREDENTIAL] = originalCredential;
     COOLDOWNS.clear(PROVIDER);
     providerState(PROVIDER).lastCheck = null;
   }
@@ -218,9 +219,6 @@ test("a provider the Runtime does not know at all still fails the check", async 
 });
 
 test("a bridge whose account is signed out fails its check as a sign-in", async () => {
-  // A web-chat bridge answers its health check with `sign_in_required` while
-  // the site is signed out in the browser it drives. That is an action for
-  // the operator, and the check says so instead of "the probe failed".
   const originalFetch = fetch;
   const originalCredential = process.env[CREDENTIAL];
   process.env[CREDENTIAL] = "test-bridge-key";
@@ -230,7 +228,7 @@ test("a bridge whose account is signed out fails its check as a sign-in", async 
         error: {
           type: "authentication_error",
           code: "sign_in_required",
-          message: "Not logged in to copilot"
+          message: "Not logged in to chatgpt"
         }
       },
       { status: 401 }
@@ -240,7 +238,7 @@ test("a bridge whose account is signed out fails its check as a sign-in", async 
     const result = await checkProvider(PROVIDER, null);
     assert.equal(result.check.ok, false);
     assert.equal(result.check.failureClass, "sign_in_required");
-    assert.equal(result.check.detail, "Not logged in to copilot");
+    assert.equal(result.check.detail, "Not logged in to chatgpt");
     assert.equal(providerSignInRequired(result.health), true);
   } finally {
     globalThis.fetch = originalFetch;
@@ -259,7 +257,7 @@ test("a listing that finds the account signed out is health evidence until it li
     state.lastFailure = null;
     recordProviderSignIn(
       PROVIDER,
-      "Not logged in to copilot",
+      "Not logged in to chatgpt",
       "2026-11-12T13:00:00.000Z"
     );
     assert.equal(
@@ -278,5 +276,75 @@ test("a listing that finds the account signed out is health evidence until it li
     assert.equal(providerState(PROVIDER).lastFailure?.class, "upstream_error");
   } finally {
     Object.assign(state, saved);
+  }
+});
+
+test("ACP provider checks validate local ACP executors without probing retired loopback bridges", async () => {
+  const originalFetch = fetch;
+  let fetchCalled = false;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    throw new Error("ACP provider check must not probe an HTTP healthUrl");
+  }) as typeof fetch;
+  const savedClaude = { ...providerState("claude") };
+  const savedMinimax = { ...providerState("minimax") };
+  try {
+    // Simulate a previously failed check and verify re-check recovers to ready.
+    providerState("claude").lastCheck = {
+      at: new Date(Date.now() - 60_000).toISOString(),
+      ok: false,
+      failureClass: "probe_unavailable",
+      detail: "Probe failed: fetch failed"
+    };
+    const recovered = await checkProvider(
+      "claude",
+      async () => ({
+        status: "observed",
+        source: "fixture",
+        observedAt: new Date().toISOString(),
+        lastAttemptAt: new Date().toISOString(),
+        models: [
+          {
+            id: "sonnet",
+            displayName: "Claude Sonnet",
+            routeability: { status: "supported" }
+          }
+        ]
+      }),
+      { ...process.env }
+    );
+    assert.equal(fetchCalled, false);
+    assert.equal(recovered.check.ok, true);
+    assert.equal(providerHealthReadiness(recovered.health), "ready");
+    assert.equal(getRouterStatus().providers.claude?.status, "ready");
+
+    // A broken ACP binary override fails the check as probe_unavailable.
+    const missingExecutor = await checkProvider("claude", null, {
+      ...process.env,
+      CLAUDE_BIN: "/nonexistent/claude"
+    });
+    assert.equal(missingExecutor.check.ok, false);
+    assert.equal(missingExecutor.check.failureClass, "probe_unavailable");
+    assert.match(missingExecutor.check.detail, /claude-agent-acp/u);
+    assert.equal(providerHealthReadiness(missingExecutor.health), "unavailable");
+
+    // MiniMax requires MINIMAX_API_KEY in addition to the mcode ACP binary.
+    const missingMinimaxKey = await checkProvider("minimax", null, {
+      AUTODEV_DISABLE_KEYCHAIN: "1"
+    });
+    assert.equal(missingMinimaxKey.check.ok, false);
+    assert.equal(missingMinimaxKey.check.failureClass, "missing_credential");
+    assert.match(missingMinimaxKey.check.detail, /MINIMAX_API_KEY/u);
+
+    const readyMinimax = await checkProvider("minimax", null, {
+      ...process.env,
+      MINIMAX_API_KEY: "test-minimax-key"
+    });
+    assert.equal(readyMinimax.check.ok, true);
+    assert.equal(providerHealthReadiness(readyMinimax.health), "ready");
+  } finally {
+    globalThis.fetch = originalFetch;
+    Object.assign(providerState("claude"), savedClaude);
+    Object.assign(providerState("minimax"), savedMinimax);
   }
 });

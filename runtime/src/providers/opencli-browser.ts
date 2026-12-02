@@ -12,10 +12,11 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
-import { stopChild } from "../shared/bounded-wait.ts";
 import { type OpencliSite } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import PQueue from "p-queue";
 import { chromium } from "playwright-core";
+
+import { stopChild } from "../shared/bounded-wait.ts";
 
 const ACTIVE_PORT_LINE_BREAK = /\r?\n/u;
 

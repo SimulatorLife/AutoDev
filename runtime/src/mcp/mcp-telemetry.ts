@@ -890,7 +890,7 @@ export async function recordCommandExecutionSpan(
   let span: Span | null = null;
   const safeCommandId = safeTrim(commandId) ?? "_OTHER";
   const started = performance.now();
-  let trackedActive = false;
+  let isTrackedActive = false;
   try {
     span = ensureOtelInitialized().startSpan(
       "command.execute",
@@ -913,7 +913,7 @@ export async function recordCommandExecutionSpan(
       state.instruments.commandActive.add(1, {
         "autodev.command.class": executionClass
       });
-      trackedActive = true;
+      isTrackedActive = true;
     }
   } catch {
     logTelemetryError("command_span_initialization_failed");
@@ -991,7 +991,7 @@ export async function recordCommandExecutionSpan(
     }
     throw error;
   } finally {
-    if (trackedActive) {
+    if (isTrackedActive) {
       try {
         state.instruments?.commandActive.add(-1, {
           "autodev.command.class": executionClass

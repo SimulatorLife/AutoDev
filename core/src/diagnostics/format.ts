@@ -127,7 +127,9 @@ function renderSkippedRouterSummary(
   const counts = countBy(
     skipped.map((entry) => [`${entry.provider ?? QUESTION}:${entry.reason}`, 1])
   );
-  const summary = [...counts.entries()]
+  const summary = counts
+    .entries()
+    .toArray()
     .sort((a, b) => b[1] - a[1])
     .map(([key, count]) => `${key}=${count}`)
     .join(", ");
@@ -206,8 +208,8 @@ function renderRouterDetails(router: SessionRouterSummary): string[] {
   if (retryLine) lines.push(retryLine);
   for (const failure of router.failures)
     lines.push(renderRouterFailureLine(failure));
-  for (const event of router.events ?? [])
-    lines.push(renderRouterEventLine(event));
+  const events = router.events ?? [];
+  for (const event of events) lines.push(renderRouterEventLine(event));
   return lines;
 }
 
@@ -252,8 +254,8 @@ function skillReadPreview(prompt: SessionThreadPromptOverhead): string {
 
 function renderThreadFailures(
   toolFailures: readonly SessionToolFailure[],
-  includeInput: boolean,
-  allFailures: boolean
+  shouldIncludeInput: boolean,
+  shouldShowAllFailures: boolean
 ): string[] {
   if (toolFailures.length === 0) return [];
   const lines: string[] = [];
@@ -274,13 +276,13 @@ function renderThreadFailures(
     const category =
       failure.category ?? classifyToolFailure(failure.detail, failure.input);
     const seen = shown.get(category) ?? 0;
-    if (allFailures || seen < FAILURE_CAP_PER_CATEGORY) {
+    if (shouldShowAllFailures || seen < FAILURE_CAP_PER_CATEGORY) {
       shown.set(category, seen + 1);
       lines.push(
         `${INDENT}TOOL FAILED ${failure.at.slice(11, 19)} ${failure.tool} call=${failure.callId} :: ${failure.detail}`
       );
-      if (includeInput && failure.input) {
-        const renderedInput = allFailures
+      if (shouldIncludeInput && failure.input) {
+        const renderedInput = shouldShowAllFailures
           ? failure.input
           : excerpt(failure.input, FAILURE_PREVIEW_INPUT_EXCERPT);
         lines.push(`${INDENT}  input=${renderedInput}`);
@@ -406,7 +408,8 @@ function renderEfficiencySection(
     EFFICIENCY_HEADING,
     `${INDENT}disabledProviders=${JSON.stringify(efficiency.disabledProviders)} nullRoleModels=${JSON.stringify(efficiency.nullRoleModels)}`
   ];
-  for (const provider of efficiency.providerLastFailures ?? []) {
+  const providerLastFailures = efficiency.providerLastFailures ?? [];
+  for (const provider of providerLastFailures) {
     lines.push(
       `${INDENT}provider ${provider.provider}: status=${provider.status ?? DASH} cooldown=${provider.cooldownKind ?? "none"} lastFailure=${provider.lastFailureClass ?? DASH} (${provider.lastFailureStatus ?? DASH})`
     );
@@ -416,6 +419,30 @@ function renderEfficiencySection(
 
 function renderItemLine(item: SessionThreadItem): string {
   return `${INDENT}${item.at.slice(11, 19)} ${item.kind} ${item.detail}`;
+}
+
+function renderAcpPinsSection(
+  pins: NonNullable<SessionDiagnosticsReport["acpPins"]>
+): string[] {
+  const lines = [`== acp session pins (${pins.length})`];
+  for (const pin of pins) {
+    const state = pin.closedAt ? `closed=${pin.closedAt}` : "active";
+    lines.push(
+      `${INDENT}${pin.sessionId} (${pin.transport}) role=${pin.role} provider=${pin.provider} model=${pin.model} ${state}${pin.acpSessionId ? ` acp=${pin.acpSessionId}` : ""}`
+    );
+  }
+  return lines;
+}
+
+function renderBridgeAlertsSection(
+  alerts: SessionDiagnosticsReport["bridgeAlerts"]
+): string[] {
+  const lines = [BRIDGE_HEADING];
+  for (const alert of alerts) {
+    lines.push(`${INDENT}${alert.file}: ${alert.count} matching line(s)`);
+    for (const sample of alert.samples) lines.push(`${INDENT}  ${sample}`);
+  }
+  return lines;
 }
 
 /**
@@ -455,13 +482,7 @@ export function renderSessionDiagnosticsReport(
     );
   }
   if (report.acpPins && report.acpPins.length > 0) {
-    out.push(`== acp session pins (${report.acpPins.length})`);
-    for (const pin of report.acpPins) {
-      const state = pin.closedAt ? `closed=${pin.closedAt}` : "active";
-      out.push(
-        `${INDENT}${pin.sessionId} (${pin.transport}) role=${pin.role} provider=${pin.provider} model=${pin.model} ${state}${pin.acpSessionId ? ` acp=${pin.acpSessionId}` : ""}`
-      );
-    }
+    out.push(...renderAcpPinsSection(report.acpPins));
   }
   if (options.events) {
     for (const event of report.eventsPage.items)
@@ -479,11 +500,7 @@ export function renderSessionDiagnosticsReport(
       `${INDENT}${log.modified} ${String(log.bytes).padStart(10)} ${log.file}`
     );
   if (report.bridgeAlerts.length > 0) {
-    out.push(BRIDGE_HEADING);
-    for (const alert of report.bridgeAlerts) {
-      out.push(`${INDENT}${alert.file}: ${alert.count} matching line(s)`);
-      for (const sample of alert.samples) out.push(`${INDENT}  ${sample}`);
-    }
+    out.push(...renderBridgeAlertsSection(report.bridgeAlerts));
   }
   return out.join("\n");
 }

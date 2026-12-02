@@ -1,9 +1,12 @@
-/** Detached ACP relay: retains process-tree ownership after Router death. */
-import { spawn, type ChildProcess } from "node:child_process";
+/**
+Detached ACP relay: retains process-tree ownership after Router death.
+*/
+import { type ChildProcess,spawn } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
-import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
+
 import { CommandProcessTree } from "../mcp/command-process-tree.ts";
+import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 
 export interface ExecutorLaunch {
@@ -16,19 +19,49 @@ export interface ExecutorLaunch {
   readonly provider: string;
 }
 
+/** Optional diagnostic descriptor is separate from the settlement receipt.
+ * Old workers continue to read the unchanged settlement proof format. */
+export interface ExecutorTicket {
+  readonly receipt: number;
+  readonly diagnostics?: number;
+}
+
+export interface ExecutorAttribution {
+  readonly workerSession: string;
+  readonly taskId: string | null;
+  readonly role: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly transport: "acp" | "opencli";
+}
+
+export type ExecutorDiagnostic =
+  | { readonly event: "admitted"; readonly at: string; readonly attribution: ExecutorAttribution }
+  | { readonly event: "supervisor_started"; readonly at: string; readonly supervisorPid: number }
+  | { readonly event: "executor_spawned"; readonly at: string; readonly executorPid: number }
+  | { readonly event: "process_identity"; readonly at: string; readonly supervisorPid: number; readonly supervisorStart: string; readonly executorPid: number; readonly executorStart: string }
+  | { readonly event: "settlement"; readonly at: string; readonly outcome: "settled" | "failed"; readonly reason?: string };
+
+export function appendExecutorDiagnostic(descriptor: number | undefined, event: ExecutorDiagnostic): void {
+  if (descriptor === undefined) return;
+  // Diagnostics never authorize execution or settlement.
+  try { recordLeaseTransition(descriptor, JSON.stringify(event) + "\n"); } catch { /* evidence remains unavailable */ }
+}
+
 export const ACP_EXECUTOR_SETTLED = "settled=1\n";
 export const ACP_EXECUTOR_FAILURE_REASONS = [
   "root_not_observed", "observation_failed", "termination_failed",
   "root_exit_timeout", "startup_unverified", "receipt_write_failed"
 ] as const;
 type ExecutorFailureReason = typeof ACP_EXECUTOR_FAILURE_REASONS[number];
+type ExecutorCleanupReason = ExecutorFailureReason | "supervisor_exit_timeout" | "supervisor_exit_unknown";
 
 export class ExecutorStartFailure extends Error {}
 
-class ExecutorCleanupFailure extends Error {
-  readonly reason: ExecutorFailureReason;
+export class ExecutorCleanupFailure extends Error {
+  readonly reason: ExecutorCleanupReason;
 
-  constructor(reason: ExecutorFailureReason) {
+  constructor(reason: ExecutorCleanupReason) {
     super(`ACP executor cleanup could not be verified (${reason}).`);
     this.reason = reason;
   }
@@ -71,7 +104,8 @@ async function startedExecutor(
 }
 
 export async function startExecutor(
-  launch: ExecutorLaunch
+  launch: ExecutorLaunch,
+  diagnostics?: number
 ): Promise<{ child: ChildProcess; close: () => Promise<void>; exited: Promise<void>; isAlive: () => boolean }> {
   const child = await startedExecutor(launch);
   if (!child.stdin || !child.stdout) {
@@ -82,8 +116,22 @@ export async function startExecutor(
   }
   child.stderr?.resume();
   const tree = new CommandProcessTree(child.pid);
+  if (child.pid !== undefined) appendExecutorDiagnostic(diagnostics, {
+    event: "executor_spawned", at: new Date().toISOString(), executorPid: child.pid
+  });
+  let identityRecorded = false;
+  const recordIdentity = () => {
+    const { observerStart, rootStart } = tree.observedIdentities;
+    if (!identityRecorded && observerStart && rootStart && child.pid !== undefined) {
+      identityRecorded = true;
+      appendExecutorDiagnostic(diagnostics, {
+        event: "process_identity", at: new Date().toISOString(), supervisorPid: process.pid,
+        supervisorStart: observerStart, executorPid: child.pid, executorStart: rootStart
+      });
+    }
+  };
   const exited = Promise.withResolvers<void>();
-  let rootExited = child.exitCode !== null || child.signalCode !== null;
+  let isRootExited = child.exitCode !== null || child.signalCode !== null;
   let failure: ExecutorFailureReason | undefined;
   let observing: Promise<void> | undefined;
   let cleanup: Promise<void> | undefined;
@@ -91,7 +139,7 @@ export async function startExecutor(
     if (observing || cleanup) return;
     observing = tree
       .observe()
-      .then(() => undefined)
+      .then(recordIdentity)
       .catch(() => {
         failure ??= "observation_failed";
       })
@@ -108,9 +156,10 @@ export async function startExecutor(
       if (!child.stdin?.destroyed) child.stdin?.end();
       try {
         await tree.terminate();
+        recordIdentity();
       } catch {
         failure ??= "termination_failed";
-        if (!rootExited) child.kill("SIGKILL");
+        if (!isRootExited) child.kill("SIGKILL");
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -118,7 +167,7 @@ export async function startExecutor(
           exited.promise,
           new Promise<void>((_resolve, reject) => {
             timer = setTimeout(() => {
-              if (!rootExited) child.kill("SIGKILL");
+              if (!isRootExited) child.kill("SIGKILL");
               reject(new ExecutorCleanupFailure("root_exit_timeout"));
             }, 5000);
           })
@@ -134,28 +183,30 @@ export async function startExecutor(
     return cleanup;
   };
   const onExit = () => {
-    rootExited = true;
+    isRootExited = true;
     tree.markRootExited();
     exited.resolve();
     void close().catch(() => undefined);
   };
   child.once("exit", onExit);
-  if (rootExited) onExit();
+  if (isRootExited) onExit();
   else observe();
-  return { child, close, exited: exited.promise, isAlive: () => !rootExited && !cleanup };
+  return { child, close, exited: exited.promise, isAlive: () => !isRootExited && !cleanup };
 }
 
 
 function supervise(): void {
   const hasReceipt = process.argv[2] === "--receipt";
-  let started = false;
-  let stopping = false;
+  const diagnostics = process.argv[3] === "--diagnostics" ? 6 : undefined;
+  appendExecutorDiagnostic(diagnostics, { event: "supervisor_started", at: new Date().toISOString(), supervisorPid: process.pid });
+  let isStarted = false;
+  let isStopping = false;
   let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
   let settlement: Promise<void> | undefined;
-  let finished = false;
+  let isFinished = false;
   const finish = (failure?: ExecutorFailureReason): void => {
-    if (finished) return;
-    finished = true;
+    if (isFinished) return;
+    isFinished = true;
     if (hasReceipt) {
       try {
         recordLeaseTransition(4, failure ? `failed=${failure}\n` : ACP_EXECUTOR_SETTLED);
@@ -163,6 +214,10 @@ function supervise(): void {
         failure = "receipt_write_failed";
       }
     }
+    appendExecutorDiagnostic(diagnostics, {
+      event: "settlement", at: new Date().toISOString(), outcome: failure ? "failed" : "settled",
+      ...(failure && { reason: failure })
+    });
     process.exitCode = failure ? 2 : 0;
     const disconnect = () => {
       if (process.connected) process.disconnect?.();
@@ -177,16 +232,17 @@ function supervise(): void {
     } else disconnect();
   };
   const stop = (): void => {
-    stopping = true;
-    if (!started) {
+    isStopping = true;
+    if (!isStarted) {
       clearTimeout(startup);
-      started = true; // permanently close the launch gate
+      isStarted = true; // permanently close the launch gate
       finish();
     } else if (executor) {
       settlement ??= executor.close().then(
         () => finish(),
         (error: unknown) => finish(error instanceof ExecutorCleanupFailure
-          ? error.reason : "termination_failed")
+          ? ACP_EXECUTOR_FAILURE_REASONS.find((reason) => reason === error.reason) ?? "termination_failed"
+          : "termination_failed")
       );
     }
   };
@@ -200,13 +256,13 @@ function supervise(): void {
   if (!process.connected) { stop(); return; }
   process.on("message", (message: { type: string; launch?: ExecutorLaunch }) => {
     if (message?.type === "close") { stop(); return; }
-    if (started || stopping || !process.connected || message?.type !== "start" || !message.launch) return;
-    started = true;
+    if (isStarted || isStopping || !process.connected || message?.type !== "start" || !message.launch) return;
+    isStarted = true;
     clearTimeout(startup);
     void (async () => {
       try {
-        executor = await startExecutor(message.launch!);
-        if (!stopping) {
+        executor = await startExecutor(message.launch!, diagnostics);
+        if (!isStopping) {
           if (process.connected) process.send?.({ type: "started" }, (error) => {
             if (error) stop();
           });
@@ -215,7 +271,7 @@ function supervise(): void {
           executor.child.stdin!.on("error", stop);
           executor.child.stdout!.on("error", stop);
         }
-        if (stopping) stop();
+        if (isStopping) stop();
         await executor.exited;
         stop();
       } catch (error) {
@@ -226,16 +282,16 @@ function supervise(): void {
         }
         // A spawn rejection proves the process did not start. Other
         // failures cannot certify that its descendants settled.
-        const notStarted = error instanceof ExecutorStartFailure;
+        const isNotStarted = error instanceof ExecutorStartFailure;
         if (process.connected && process.send) {
           await new Promise<void>((resolve) => {
             process.send?.({
-              type: "startup_failed", notStarted,
+              type: "startup_failed", notStarted: isNotStarted,
               message: error instanceof Error ? error.message : "ACP executor startup failed."
             }, () => resolve());
           });
         }
-        finish(notStarted ? undefined : "startup_unverified");
+        finish(isNotStarted ? undefined : "startup_unverified");
       }
     })();
   });

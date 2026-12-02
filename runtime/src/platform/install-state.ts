@@ -39,12 +39,11 @@ import {
 } from "../shared/unix-socket-ownership.ts";
 
 /**
-The private Router-to-bridge credentials, one per bridge that authenticates
-the router. Each is loaded by both the router's and that bridge's launcher,
-and never forwarded into the provider process the bridge runs.
+The private Router-to-bridge credentials, one per loopback bridge that
+authenticates the router. Loaded by both the router's and that bridge's
+launcher, and never forwarded into the provider process the bridge runs.
 */
 export const BRIDGE_ROUTER_AUTH_VARIABLES = {
-  Copilot: "CODEX_ROUTER_COPILOT_API_KEY",
   opencli: "CODEX_ROUTER_OPENCLI_API_KEY"
 } as const;
 

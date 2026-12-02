@@ -13,11 +13,17 @@ import type {
 import type { CommandWorkspaceLease } from "./commands-server.ts";
 
 export interface CommandEquivalence {
-  /** Trusted effective execution semantics, excluding the input revision. */
+  /**
+  Trusted effective execution semantics, excluding the input revision.
+  */
   readonly key: string;
-  /** Null means the complete relevant inputs could not be observed. */
+  /**
+  Null means the complete relevant inputs could not be observed.
+  */
   revision(signal: AbortSignal): Promise<string | null>;
-  /** Bounded reason from this submission's most recent observation. */
+  /**
+  Bounded reason from this submission's most recent observation.
+  */
   failure?(): CommandInputObservationFailure | undefined;
 }
 
@@ -50,7 +56,9 @@ export interface ScheduledCommand {
 
 export interface ScheduledCommandOutcome {
   readonly result: CommandResult;
-  /** For a detached subscriber, this describes its own settlement only. */
+  /**
+  For a detached subscriber, this describes its own settlement only.
+  */
   readonly cleanupVerified: boolean;
 }
 
@@ -125,7 +133,9 @@ function canAuthorize(request: ScheduledCommand): boolean {
   }
 }
 
-/** Authorization may synchronously revoke and detach a subscriber. */
+/**
+Authorization may synchronously revoke and detach a subscriber.
+*/
 function authorizedMember(
   execution: RunningCommand,
   member: PendingCommand
@@ -150,7 +160,9 @@ async function readRevision(
   }
 }
 
-/** Read-only execution has no mutation recovery guard to record or release. */
+/**
+Read-only execution has no mutation recovery guard to record or release.
+*/
 const inspectionGuard: CommandWorkspaceLease = {
   noteCommand() {},
   release() {}
@@ -270,7 +282,7 @@ export class CommandScheduler {
 
   private dequeue(pending: PendingCommand): void {
     const index = this.queued.indexOf(pending);
-    if (index >= 0) this.queued.splice(index, 1);
+    if (index !== -1) this.queued.splice(index, 1);
   }
 
   private cancel(pending: PendingCommand, status: "cancelled" | "timed_out"): void {
@@ -315,7 +327,7 @@ export class CommandScheduler {
     try {
       const revision = await readRevision(pending.request, pending.observation.signal);
       const index = this.queued.indexOf(pending);
-      if (index < 0 || pending.settled) return;
+      if (index === -1 || pending.settled) return;
       if (
         revision !== null &&
         revision === execution.revision &&
@@ -325,7 +337,7 @@ export class CommandScheduler {
         canAuthorize(pending.request) &&
         !pending.settled &&
         !pending.cancellation &&
-        !this.queued.slice(0, index).some((item) => conflicts(item.request, pending.request))
+        this.queued.slice(0, index).every((item) => !conflicts(item.request, pending.request))
       ) {
         this.dequeue(pending);
         pending.execution = execution;
@@ -347,7 +359,7 @@ export class CommandScheduler {
     try {
       for (const pending of [...this.queued]) {
         const index = this.queued.indexOf(pending);
-        if (index < 0 || pending.checking) continue;
+        if (index === -1 || pending.checking) continue;
         const { request } = pending;
         if (!canAuthorize(request)) {
           this.dequeue(pending);
@@ -391,11 +403,11 @@ export class CommandScheduler {
     const { first, controller } = execution;
     const { request, started } = first;
     let lease: CommandWorkspaceLease | null = null;
-    let cleanupVerified = true;
+    let isCleanupVerified = true;
     let outcome = failure(request, "infrastructure_error", "Command execution could not be verified.", started);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let deadlineExpired = false;
-    let commandStarted = false;
+    let isDeadlineExpired = false;
+    let isCommandStarted = false;
     try {
       request.authorize();
       const remaining = request.timeoutMs - (performance.now() - started);
@@ -403,11 +415,9 @@ export class CommandScheduler {
         outcome = failure(request, controller.signal.aborted ? "cancelled" : "timed_out", "Command ended before launch.", started);
       } else {
         lease = request.readOnly ? inspectionGuard : request.acquire();
-        if (!lease) {
-          outcome = failure(request, "infrastructure_error", request.describeBlock?.() ?? "Command recovery guard unavailable.", started);
-        } else {
+        if (lease) {
           timer = setTimeout(() => {
-            deadlineExpired = true;
+            isDeadlineExpired = true;
             controller.abort();
           }, remaining);
           execution.revision = await readRevision(request, controller.signal);
@@ -417,15 +427,15 @@ export class CommandScheduler {
           // Recheck the actual launching subscriber after asynchronous observation.
           request.authorize();
           if (controller.signal.aborted) {
-            outcome = failure(request, deadlineExpired ? "timed_out" : "cancelled", "Command ended before launch.", started);
+            outcome = failure(request, isDeadlineExpired ? "timed_out" : "cancelled", "Command ended before launch.", started);
           } else {
-            commandStarted = true;
+            isCommandStarted = true;
             this.executionStarts++;
             observe(request, "execute", started);
             execution.accepting = execution.revision !== null;
             this.drain();
             let result = await request.run(controller.signal, lease, () => {
-              cleanupVerified = false;
+              isCleanupVerified = false;
               execution.accepting = false;
             });
             execution.accepting = false;
@@ -468,34 +478,36 @@ export class CommandScheduler {
               };
             }
             outcome = {
-              cleanupVerified,
-              result: deadlineExpired && cleanupVerified && result.status === "cancelled"
+              cleanupVerified: isCleanupVerified,
+              result: isDeadlineExpired && isCleanupVerified && result.status === "cancelled"
                 ? { ...result, status: "timed_out" }
                 : result
             };
           }
+        } else {
+          outcome = failure(request, "infrastructure_error", request.describeBlock?.() ?? "Command recovery guard unavailable.", started);
         }
       }
     } catch {
       // A runner exception after launch may conceal a subprocess. Retain
       // recovery protection until its owner can prove settlement.
-      if (commandStarted) cleanupVerified = false;
+      if (isCommandStarted) isCleanupVerified = false;
       outcome = {
         ...failure(request, "infrastructure_error", "Command execution could not be verified.", started),
-        cleanupVerified
+        cleanupVerified: isCleanupVerified
       };
     } finally {
       execution.accepting = false;
       clearTimeout(timer);
       try {
-        lease?.release(cleanupVerified);
+        lease?.release(isCleanupVerified);
       } catch {
-        cleanupVerified = false;
+        isCleanupVerified = false;
         outcome = failure(request, "infrastructure_error", "Command recovery guard could not be settled.", started);
       }
-      if (!cleanupVerified && !request.readOnly) this.uncertain.add(request.workspace);
-      if (commandStarted) {
-        try { request.observeCleanup?.(cleanupVerified); } catch { /* telemetry is not authority */ }
+      if (!isCleanupVerified && !request.readOnly) this.uncertain.add(request.workspace);
+      if (isCommandStarted) {
+        try { request.observeCleanup?.(isCleanupVerified); } catch { /* telemetry is not authority */ }
       }
       this.running.delete(execution);
     }
@@ -505,7 +517,7 @@ export class CommandScheduler {
         : canAuthorize(pending.request)
           ? outcome
           : failure(pending.request, "infrastructure_error", "Command authorization is unavailable.", pending.started);
-      this.finish(pending, { ...result, cleanupVerified });
+      this.finish(pending, { ...result, cleanupVerified: isCleanupVerified });
     }
     this.drain();
   }

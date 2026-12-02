@@ -314,13 +314,13 @@ test("every provider gets an entry, including the ones with no CLI", async () =>
 });
 
 test("version capture forwards the service environment without leaking parent env", async () => {
-  const customEnv = {
+  const customEnvironment = {
     AUTODEV_VERSION_PROBE_TOKEN: "9.8.7",
     PATH: process.env.PATH ?? ""
   } as NodeJS.ProcessEnv;
   const service = new ProviderCliVersionService({
     providerIds: () => ["claude"],
-    env: customEnv,
+    env: customEnvironment,
     locate: () =>
       nodeCommand(
         "claude",

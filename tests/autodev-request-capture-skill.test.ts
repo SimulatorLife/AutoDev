@@ -31,8 +31,8 @@ async function withRecorder(
   options: Omit<Partial<RecorderOptions>, "record">,
   run: RecorderRun
 ): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "autodev-recorder-"));
-  const record = join(dir, "requests.jsonl");
+  const directory = await mkdtemp(join(tmpdir(), "autodev-recorder-"));
+  const record = join(directory, "requests.jsonl");
   const server = await startRecorder({ record, ...options });
   try {
     const address = server.address();
@@ -40,7 +40,7 @@ async function withRecorder(
     await run(`http://127.0.0.1:${address.port}`, record);
   } finally {
     await new Promise((resolve) => server.close(resolve));
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 }
 

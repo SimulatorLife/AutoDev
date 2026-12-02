@@ -288,12 +288,12 @@ function findRepositoryRoot(environment: NodeJS.ProcessEnv): string | null {
   const fromEnvironment = environment.AUTODEV_REPO_ROOT?.trim();
   if (fromEnvironment && existsSync(path.join(fromEnvironment, CLI_RELATIVE_PATH)))
     return fromEnvironment;
-  let dir = path.dirname(fileURLToPath(import.meta.url));
+  let directory = path.dirname(fileURLToPath(import.meta.url));
   for (let depth = 0; depth < 8; depth += 1) {
-    if (existsSync(path.join(dir, CLI_RELATIVE_PATH))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+    if (existsSync(path.join(directory, CLI_RELATIVE_PATH))) return directory;
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
   }
   return null;
 }

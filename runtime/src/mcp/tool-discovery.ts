@@ -29,7 +29,9 @@ export interface LiveToolListing {
   readonly tools: readonly string[];
 }
 
-/** Query a live external role surface without invoking any tools. */
+/**
+Query a live external role surface without invoking any tools.
+*/
 export async function probeLiveToolListing(
   endpoint: URL,
   key: string
@@ -59,7 +61,9 @@ export async function probeLiveToolListing(
   }
 }
 
-/** Bound session termination and always dispose of both transports. */
+/**
+Bound session termination and always dispose of both transports.
+*/
 export async function closeToolDiscoverySession(
   client: Client,
   transport: StreamableHTTPClientTransport

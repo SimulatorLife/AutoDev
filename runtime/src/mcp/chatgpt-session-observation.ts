@@ -1,14 +1,13 @@
 /**
- * Observe externally initiated ChatGPT work, without claiming native turn
- * lifecycle or granting execution authority. One observer per gateway pool.
- */
+Observe externally initiated ChatGPT work, without claiming native turn
+lifecycle or granting execution authority. One observer per gateway pool.
+*/
 import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 
 import {
   nativeSessionIdentity,
-  OBSERVED_WORKSPACE,
-  type NativeSessionObservation
-} from "../shared/native-session-observation.ts";
+  type NativeSessionObservation,
+  OBSERVED_WORKSPACE} from "../shared/native-session-observation.ts";
 
 type PostObservation = (observation: NativeSessionObservation) => Promise<void>;
 
@@ -51,8 +50,8 @@ export function createChatgptSessionObserver(
         active.set(key, activity);
       }
       const entry = activity;
-      const workspaceChanged = label !== null && entry.workspace !== label;
-      if (workspaceChanged) entry.workspace = label;
+      const isWorkspaceChanged = label !== null && entry.workspace !== label;
+      if (isWorkspaceChanged) entry.workspace = label;
       // Preserve ordering across backends and concurrent calls. Observation
       // failure never changes the tool result or blocks backend execution.
       const enqueue = (event: "tool_start" | "tool_stop") => {
@@ -74,17 +73,17 @@ export function createChatgptSessionObserver(
         enqueue("tool_start");
         entry.heartbeat = setInterval(() => enqueue("tool_start"), HEARTBEAT_MS);
         entry.heartbeat.unref();
-      } else if (workspaceChanged) {
+      } else if (isWorkspaceChanged) {
         // A newly admitted call can enrich an overlapping unbound control
         // observation. Publish the verified label without waiting for heartbeat.
         enqueue("tool_start");
       }
-      let finished = false;
+      let isFinished = false;
       return {
         sessionId,
         finish() {
-          if (finished) return;
-          finished = true;
+          if (isFinished) return;
+          isFinished = true;
           entry.count -= 1;
           if (entry.count !== 0) return;
           clearInterval(entry.heartbeat);

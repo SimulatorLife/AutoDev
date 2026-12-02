@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
-/** Single public endpoint resolver shared by the Router and gateway. */
+/**
+Single public endpoint resolver shared by the Router and gateway.
+*/
 const UNIX_SOCKET_MAX_BYTES = 96;
 
 export function resolveXacpxOrchestrationSocketPath(

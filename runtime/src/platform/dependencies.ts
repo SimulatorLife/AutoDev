@@ -289,7 +289,9 @@ export function installPythonLanguageServer(
   return dependencies.run(pipx, ["install", options.pythonLanguageServerPackage]);
 }
 
-/** Probe the resolved native executable without starting its background updater. */
+/**
+Probe the resolved native executable without starting its background updater.
+*/
 function agyVersion(binary: string, dependencies: DependencyDeps, environment: NodeJS.ProcessEnv): string | null {
   if (!dependencies.fileExists(binary)) return null;
   return AGY_VERSION_PATTERN.exec(dependencies.capture(binary, ["--version"], {
@@ -299,10 +301,10 @@ function agyVersion(binary: string, dependencies: DependencyDeps, environment: N
 }
 
 /**
- * Google distributes agy outside pnpm. Adopt the existing vendor installation
- * or bootstrap it from the official HTTPS installer. An explicit override is
- * operator-owned and is never installed over or upgraded by AutoDev.
- */
+Google distributes agy outside pnpm. Adopt the existing vendor installation
+or bootstrap it from the official HTTPS installer. An explicit override is
+operator-owned and is never installed over or upgraded by AutoDev.
+*/
 export function installAntigravity(
   options = resolveDependencyOptions(),
   dependencies = defaultDependencies(),

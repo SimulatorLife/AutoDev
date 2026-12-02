@@ -54,15 +54,23 @@ A client surface that reports native session lifecycle observations.
 */
 export type NativeSessionClient = (typeof NATIVE_SESSION_CLIENTS)[number];
 
-/** Provider attribution for ChatGPT work observed at the plugin gateway. */
+/**
+Provider attribution for ChatGPT work observed at the plugin gateway.
+*/
 export const CHATGPT_OBSERVED_PROVIDER = "opencli-chatgpt";
 
-/** Platform correlation is represented only by its existing 96-bit digest. */
+const CHATGPT_CONVERSATION_DIGEST_RE = /^[a-f0-9]{24}$/u;
+
+/**
+Platform correlation is represented only by its existing 96-bit digest.
+*/
 export function isChatgptConversationDigest(value: string): boolean {
-  return /^[a-f0-9]{24}$/u.test(value);
+  return CHATGPT_CONVERSATION_DIGEST_RE.test(value);
 }
 
-/** Identify a gateway-observed session without claiming how the chat opened. */
+/**
+Identify a gateway-observed session without claiming how the chat opened.
+*/
 export function isChatgptObservedSessionId(value: string): boolean {
   const prefix = "native:chatgpt:";
   return value.startsWith(prefix) &&

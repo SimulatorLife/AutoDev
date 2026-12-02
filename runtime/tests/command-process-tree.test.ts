@@ -29,7 +29,6 @@ import {
   resolveTrustedExecutables,
   runApprovedCommand
 } from "../src/mcp/commands-execution.ts";
-
 import {
   createWorkspaceLease,
   inspectCommandLeases
@@ -640,18 +639,18 @@ test(
     const definition = {
       ...fixture, executable: "node", args: ["-e", script]
     } satisfies CommandDefinition;
-    let verified = true;
+    let isVerified = true;
     try {
       const result = await runApprovedCommand(
         "descriptor_isolation", definition, definition.args, scope,
         AbortSignal.timeout(10_000), (pid) => lease.noteCommand(pid),
-        () => { verified = false; }, lease.supervisorDescriptor
+        () => { isVerified = false; }, lease.supervisorDescriptor
       );
       assert.equal(result.status, "succeeded", result.stderr);
-      assert.equal(verified, true);
+      assert.equal(isVerified, true);
       assert.equal(inspectCommandLeases(run)[0]?.settlement, "settled");
     } finally {
-      lease.release(verified);
+      lease.release(isVerified);
     }
   }
 );

@@ -492,17 +492,17 @@ test(
       const meta = { "openai/session": "task-observation" };
       const request = (
         method: string,
-        params: Record<string, unknown>,
+        parameters: Record<string, unknown>,
         extraMeta: Record<string, unknown> = {}
       ) =>
         f.request(session, method, {
-          ...params,
+          ...parameters,
           _meta: { ...meta, ...extraMeta }
         });
-      const call = (args: Record<string, unknown>, task = false) =>
+      const call = (arguments_: Record<string, unknown>, task = false) =>
         request("tools/call", {
           name: "echo",
-          arguments: args,
+          arguments: arguments_,
           ...(task && { task: { ttl: TTL_MS } })
         });
       const created = CreateTaskResultSchema.parse(

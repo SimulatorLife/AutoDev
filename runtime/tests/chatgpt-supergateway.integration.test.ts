@@ -57,12 +57,12 @@ import {
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
-import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
   createGatewayAdmission,
   ensureLocalAdmission,
   localAdmissionPaths
 } from "../src/mcp/gateway-admission.ts";
+import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
   assertTunnelScope,
   chatgptTunnelChannels,

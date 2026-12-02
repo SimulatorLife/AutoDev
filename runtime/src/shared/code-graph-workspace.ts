@@ -4,7 +4,9 @@ import path from "node:path";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { physicalPath } from "@simulatorlife/autodev-data/files";
 
-/** A workspace owns a graph namespace, independent of other indexed checkouts. */
+/**
+A workspace owns a graph namespace, independent of other indexed checkouts.
+*/
 export function codeGraphWorkspaceName(workspace: string): string {
   const digest = createHash("sha256").update(physicalPath(workspace)).digest("hex");
   return `autodev_workspace_${digest}`;
@@ -23,11 +25,11 @@ export function codeGraphWorkspaceEnvironment(
 }
 
 /**
- * CGC's database-backed tools must never select a caller-chosen graph or
- * repository. The trusted backend cwd comes from gateway admission, not args.
- * Repository filters alone are not an authorization boundary: graph traversal
- * can follow relationships that leave a repository in a shared graph.
- */
+CGC's database-backed tools must never select a caller-chosen graph or
+repository. The trusted backend cwd comes from gateway admission, not args.
+Repository filters alone are not an authorization boundary: graph traversal
+can follow relationships that leave a repository in a shared graph.
+*/
 export function scopedCodeGraphArguments(
   workspace: string,
   tool: string,
@@ -37,25 +39,28 @@ export function scopedCodeGraphArguments(
   const graph = codeGraphWorkspaceName(root);
   if (input !== undefined && !isRecord(input))
     throw new Error("Invalid CodeGraphContext tool arguments.");
-  const args = isRecord(input) ? input : {};
-  if (args.graph_name !== undefined && args.graph_name !== graph)
+  const arguments_ = isRecord(input) ? input : {};
+  if (arguments_.graph_name !== undefined && arguments_.graph_name !== graph)
     throw new Error("CodeGraphContext graph is outside the admitted workspace.");
   if (
-    args.repo_path !== undefined &&
-    (typeof args.repo_path !== "string" ||
-      physicalPath(path.resolve(root, args.repo_path)) !== root)
+    arguments_.repo_path !== undefined &&
+    (typeof arguments_.repo_path !== "string" ||
+      physicalPath(path.resolve(root, arguments_.repo_path)) !== root)
   )
     throw new Error("CodeGraphContext repository is outside the admitted workspace.");
 
   switch (tool) {
-    case "list_indexed_repositories":
+    case "list_indexed_repositories": {
       return { graph_name: graph };
+    }
     case "find_code":
     case "get_repository_stats":
-    case "analyze_code_relationships":
-      return { ...args, repo_path: root, graph_name: graph };
-    default:
+    case "analyze_code_relationships": {
+      return { ...arguments_, repo_path: root, graph_name: graph };
+    }
+    default: {
       throw new Error("CodeGraphContext tool has no workspace scope policy.");
+    }
   }
 }
 
@@ -78,7 +83,9 @@ function graphResult(result: unknown, invalid: () => Error): Record<string, unkn
   return listing;
 }
 
-/** Refuse graph access if the backend ignored the workspace namespace. */
+/**
+Refuse graph access if the backend ignored the workspace namespace.
+*/
 export function verifyCodeGraphWorkspaceListing(
   workspace: string,
   result: unknown
@@ -95,7 +102,9 @@ export function verifyCodeGraphWorkspaceListing(
   return listing.repositories.length > 0;
 }
 
-/** A registered repository with no files is not an operational index. */
+/**
+A registered repository with no files is not an operational index.
+*/
 export function verifyCodeGraphWorkspaceStats(
   workspace: string,
   result: unknown

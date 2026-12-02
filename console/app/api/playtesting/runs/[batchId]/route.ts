@@ -36,7 +36,7 @@ export async function GET(
   const parameters = new URL(request.url).searchParams;
   if (
     !BATCH_ID_PATTERN.test(batchId) ||
-    [...parameters.keys()].some((key) => key !== "workspaceId") ||
+    parameters.keys().some((key) => key !== "workspaceId") ||
     parameters.getAll("workspaceId").length !== 1
   ) {
     return jsonErrorResponse(

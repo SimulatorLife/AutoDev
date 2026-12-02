@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   cpSync,
@@ -7,23 +8,21 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
-  writeFileSync,
-  symlinkSync
-} from "node:fs";
+  symlinkSync,
+  writeFileSync} from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { ChildProcess } from "node:child_process";
 
+import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import {
   cocoIndexDaemonSocketPath,
   cocoIndexHostDaemonEnvironment,
   cocoIndexRuntimeDirectory,
   createCocoIndexDaemonSupervisor
 } from "../src/mcp/cocoindex-daemon.ts";
-import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { resolveCocoIndexBinary } from "../src/shared/executables.ts";
 import { MCP_SERVER_COCOINDEX } from "../src/shared/tool-names.ts";
 
@@ -90,7 +89,7 @@ test("cocoIndexRuntimeDirectory and cocoIndexDaemonSocketPath match upstream pat
 });
 
 test("cocoIndexHostDaemonEnvironment sets supervised flag and strips workspace and secret vars", () => {
-  const env = cocoIndexHostDaemonEnvironment({
+  const environment = cocoIndexHostDaemonEnvironment({
     HOME: "/Users/example",
     PATH: "/usr/bin:/bin",
     AUTODEV_MCP_WORKSPACE: "/Users/example/AutoDev",
@@ -101,15 +100,15 @@ test("cocoIndexHostDaemonEnvironment sets supervised flag and strips workspace a
     HF_HOME: "/Users/example/.cache/huggingface"
   });
 
-  assert.equal(env.COCOINDEX_CODE_DAEMON_SUPERVISED, "1");
-  assert.equal(env.HOME, "/Users/example");
-  assert.equal(env.PATH, "/usr/bin:/bin");
-  assert.equal(env.HF_HOME, "/Users/example/.cache/huggingface");
-  assert.equal(env.AUTODEV_MCP_WORKSPACE, undefined);
-  assert.equal(env.AUTODEV_AGENT_ROLE, undefined);
-  assert.equal(env.AUTODEV_XACPX_WORKSPACE, undefined);
-  assert.equal(env.AUTODEV_XACPX_COORDINATOR_SESSION, undefined);
-  assert.equal(env.OPENAI_ADMIN_KEY, undefined);
+  assert.equal(environment.COCOINDEX_CODE_DAEMON_SUPERVISED, "1");
+  assert.equal(environment.HOME, "/Users/example");
+  assert.equal(environment.PATH, "/usr/bin:/bin");
+  assert.equal(environment.HF_HOME, "/Users/example/.cache/huggingface");
+  assert.equal(environment.AUTODEV_MCP_WORKSPACE, undefined);
+  assert.equal(environment.AUTODEV_AGENT_ROLE, undefined);
+  assert.equal(environment.AUTODEV_XACPX_WORKSPACE, undefined);
+  assert.equal(environment.AUTODEV_XACPX_COORDINATOR_SESSION, undefined);
+  assert.equal(environment.OPENAI_ADMIN_KEY, undefined);
 });
 
 test("cocoindex Seatbelt profile confines writes to workspace .cocoindex_code and denies home .cocoindex_code writes", {
@@ -175,7 +174,7 @@ test("createCocoIndexDaemonSupervisor reuses an existing host daemon without spa
 test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandboxed run-daemon, and fails fast on early exit", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sup-")));
   try {
-    let listening = false;
+    let isListening = false;
     let spawnCalls = 0;
     const spawned: Array<{ command: string; args: readonly string[]; env: NodeJS.ProcessEnv | undefined }> = [];
     const child = fakeChild();
@@ -187,14 +186,14 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
       },
       {
         resolveBinary: () => "/fake/ccc",
-        isListening: async () => listening,
+        isListening: async () => isListening,
         pollIntervalMs: 10,
         startTimeoutMs: 1000,
-        spawnProcess: ((command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+        spawnProcess: ((command: string, arguments_: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
           spawnCalls += 1;
-          spawned.push({ command, args, env: options.env });
+          spawned.push({ command, args: arguments_, env: options.env });
           setTimeout(() => {
-            listening = true;
+            isListening = true;
           }, 25);
           return child;
         }) as unknown as typeof import("node:child_process").spawn
@@ -273,16 +272,14 @@ async function postPoolRpc(
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
-      ...(sessionId ? { "mcp-session-id": sessionId } : {})
+      ...(sessionId && { "mcp-session-id": sessionId })
     },
     body: JSON.stringify(body)
   });
   const text = await response.text();
   return {
     status: response.status,
-    ...(response.headers.get("mcp-session-id")
-      ? { sessionId: response.headers.get("mcp-session-id")! }
-      : {}),
+    ...(response.headers.get("mcp-session-id") && { sessionId: response.headers.get("mcp-session-id")! }),
     body: text ? (JSON.parse(text) as Record<string, unknown>) : {}
   };
 }

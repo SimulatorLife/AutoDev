@@ -10,11 +10,11 @@ import { createServer, type Server } from "node:http";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { configuredControlApiListener } from "./control-plane-config.ts";
 import { RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 
 export interface RouterIngressProcessHandle {
   ingress: RouterIngress;
@@ -105,10 +105,10 @@ export async function startRouterIngressProcess(
     throw error;
   }
 
-  let closed = false;
+  let isClosed = false;
   const close = async (): Promise<void> => {
-    if (closed) return;
-    closed = true;
+    if (isClosed) return;
+    isClosed = true;
     if (controlApiServer?.listening) {
       controlApiServer.closeAllConnections();
       await new Promise<void>((resolve) =>

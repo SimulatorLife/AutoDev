@@ -3834,6 +3834,32 @@ test("a signed-out web-chat provider asks for a sign-in instead of reading Ready
     ).label,
     "Ready"
   );
+
+  // A failed check reports its own failureClass and detail rather than an
+  // older expired transient request failure.
+  const failedCheck = resolveProviderStatus(
+    provider({
+      ...base,
+      lastSuccessAt: "2026-11-24T00:25:01.158Z",
+      lastFailure: {
+        at: "2026-11-24T01:41:20.571Z",
+        failureClass: "timeout",
+        status: 200
+      },
+      lastCheck: {
+        at: "2026-12-01T22:22:08.215Z",
+        ok: false,
+        failureClass: "probe_unavailable",
+        detail: "ACP executor agy is not installed or not executable."
+      }
+    })
+  );
+  assert.equal(failedCheck.verdict, "unavailable");
+  assert.equal(failedCheck.label, "Unavailable (probe_unavailable)");
+  assert.equal(
+    failedCheck.title,
+    "ACP executor agy is not installed or not executable."
+  );
 });
 
 test("every provider verdict carries a re-check control that spins while it runs", () => {
@@ -14332,6 +14358,7 @@ test("ProviderDetailView keeps the provider's role and model toggles on its page
   assert.match(markup, /data-section="provider-health"/);
   assert.match(markup, /2026-10-05T16:00:00.000Z/);
   assert.match(markup, /session_limit · HTTP 429/);
+  assert.match(markup, /Last check/);
   assert.match(
     markup,
     /data-section="provider-usage"[^>]*data-provider-usage-status="observed"/u

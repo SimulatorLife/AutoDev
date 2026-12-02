@@ -32,8 +32,8 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
-import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
 
 /**
 The Runtime source directory this launcher module belongs to.

@@ -58,9 +58,9 @@ export async function POST(
     "reason"
   ];
   if (
-    !COMPARISON_ID_PATTERN.test(comparisonId) ||
     !form ||
-    [...form.keys()].some((key) => !requiredFields.includes(key)) ||
+    !COMPARISON_ID_PATTERN.test(comparisonId) ||
+    form.keys().some((key) => !requiredFields.includes(key)) ||
     requiredFields.some((key) => form.getAll(key).length !== 1)
   ) {
     return jsonErrorResponse(

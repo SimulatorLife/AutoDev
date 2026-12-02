@@ -169,7 +169,9 @@ export const controlApiMcpRuntimeHealthCountsSchema = z
   })
   .readonly();
 
-/** The same bounded invocation projection is persisted by the gateway. */
+/**
+The same bounded invocation projection is persisted by the gateway.
+*/
 export const MAX_MCP_IN_FLIGHT_SCOPES = 1024;
 export const mcpInFlightScopeSchema = z
   .object({
@@ -195,7 +197,9 @@ export const mcpInFlightSchema = z
 
 export type McpInFlight = z.infer<typeof mcpInFlightSchema>;
 
-/** Last-reported retained Task pins, not a probe of actual execution. */
+/**
+Last-reported retained Task pins, not a probe of actual execution.
+*/
 export const NATIVE_TASK_STATUSES = [
   "working",
   "input_required",
@@ -280,7 +284,9 @@ export function areNativeTaskScopesReconciled(
   return unscoped === nativeTaskScopes.overflowTasks;
 }
 
-/** Scheduler-owned counts, not inferred from MCP requests or retained Tasks. */
+/**
+Scheduler-owned counts, not inferred from MCP requests or retained Tasks.
+*/
 export const commandSchedulerEvidenceSchema = z
   .strictObject({
     activeExecutions: z.number().int().nonnegative(),

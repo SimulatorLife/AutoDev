@@ -209,6 +209,45 @@ export const controlApiProviderAgentModelSchema = z
   })
   .readonly();
 
+const controlApiProviderModelEntrySchema = z
+  .object({
+    tier: z.string(),
+    model: z.string()
+  })
+  .readonly();
+
+const controlApiProviderPriorityEntrySchema = z
+  .object({
+    tier: z.string(),
+    group: z.number()
+  })
+  .readonly();
+
+const controlApiProviderRoutingQuotaExclusionSchema = z.object({
+  source: z.literal("quota-axi"),
+  scope: z.string(),
+  limitingWindowId: z.string(),
+  resetsAt: z.string().nullable()
+});
+
+const controlApiProviderRoutingQuotaModelSchema = z.object({
+  model: z.string(),
+  exclusion: controlApiProviderRoutingQuotaExclusionSchema.nullable()
+});
+
+const controlApiProviderRoutingQuotaSchema = z.object({
+  models: z.array(controlApiProviderRoutingQuotaModelSchema).readonly()
+});
+
+const controlApiProviderTierGroupSchema = z.array(z.string()).readonly();
+
+const controlApiProviderTierSchema = z
+  .object({
+    tier: z.string(),
+    groups: z.array(controlApiProviderTierGroupSchema).readonly()
+  })
+  .readonly();
+
 export const controlApiProviderRecordSchema = z
   .object({
     id: z
@@ -240,41 +279,13 @@ export const controlApiProviderRecordSchema = z
       .readonly(),
     agentLimits: controlApiProviderAgentLimitsSchema.nullable(),
     agentModels: z.array(controlApiProviderAgentModelSchema).readonly(),
-    models: z
-      .array(
-        z
-          .object({
-            tier: z.string(),
-            model: z.string()
-          })
-          .readonly()
-      )
-      .readonly(),
-    priorities: z
-      .array(
-        z
-          .object({
-            tier: z.string(),
-            group: z.number()
-          })
-          .readonly()
-      )
-      .readonly(),
+    models: z.array(controlApiProviderModelEntrySchema).readonly(),
+    priorities: z.array(controlApiProviderPriorityEntrySchema).readonly(),
     orchestratorReasoningEffort: z.string().nullable(),
     health: controlApiProviderHealthSchema.nullable(),
     // Runtime's exact configured-candidate quota decisions. Optional for
     // compatibility with historical responses from before quota-aware routing.
-    routingQuota: z.object({
-      models: z.array(z.object({
-        model: z.string(),
-        exclusion: z.object({
-          source: z.literal("quota-axi"),
-          scope: z.string(),
-          limitingWindowId: z.string(),
-          resetsAt: z.string().nullable()
-        }).nullable()
-      })).readonly()
-    }).exactOptional(),
+    routingQuota: controlApiProviderRoutingQuotaSchema.exactOptional(),
     reconciliation: reconciliationViewSchema
   })
   .readonly();
@@ -284,16 +295,7 @@ export const controlApiProvidersResponseSchema = z
     schema: z.literal(CONTROL_API_PROVIDERS_SCHEMA_ID),
     orchestratorTier: z.string(),
     quotaAxi: quotaAxiReportSchema.nullable(),
-    tiers: z
-      .array(
-        z
-          .object({
-            tier: z.string(),
-            groups: z.array(z.array(z.string()).readonly()).readonly()
-          })
-          .readonly()
-      )
-      .readonly(),
+    tiers: z.array(controlApiProviderTierSchema).readonly(),
     providers: z.array(controlApiProviderRecordSchema).readonly()
   })
   .readonly()

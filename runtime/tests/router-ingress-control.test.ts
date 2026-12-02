@@ -7,8 +7,8 @@ import {
   link,
   mkdir,
   mkdtemp,
-  readFile,
   readdir,
+  readFile,
   realpath,
   rename,
   rm,
@@ -1081,9 +1081,9 @@ test(
       assert.equal(activated.status, 200);
       const deadline = performance.now() + 10_000;
       while (
-        !ingressEvents().some(
+        ingressEvents().every(
           (event) =>
-            event["autodev.router.ingress.phase"] ===
+            event["autodev.router.ingress.phase"] !==
             "generation_restart_exhausted"
         )
       ) {

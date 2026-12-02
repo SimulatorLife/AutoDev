@@ -591,8 +591,8 @@ export function createPlaytestControlApiRunClient(
         // status record fails the whole read rather than a partial view.
         response.runs.some(
           (run) =>
-            !(typeof run.batchId === "string" &&
-            run.batchId.length > 0) ||
+            typeof run.batchId !== "string" ||
+            run.batchId.length === 0 ||
             typeof run.assignmentCount !== "number" ||
             !Number.isSafeInteger(run.assignmentCount) ||
             !(run.assignmentCount > 0) ||

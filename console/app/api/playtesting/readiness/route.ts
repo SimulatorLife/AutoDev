@@ -19,12 +19,12 @@ const ALLOWED_QUERY_KEYS = new Set(["workspaceId"]);
 
 async function handle(
   request: NextRequest,
-  retry: boolean
+  shouldRetry: boolean
 ): Promise<NextResponse> {
   const workspaceId =
     request.nextUrl.searchParams.get("workspaceId")?.trim() ?? "";
   if (
-    [...request.nextUrl.searchParams.keys()].some(
+    request.nextUrl.searchParams.keys().some(
       (key) => !ALLOWED_QUERY_KEYS.has(key)
     ) ||
     !WORKSPACE_ID_PATTERN.test(workspaceId)
@@ -44,7 +44,7 @@ async function handle(
     );
   }
   const result = await fetchPlaytestingReadiness(workspaceId, config, {
-    retry
+    retry: shouldRetry
   });
   if (result.kind !== "ok") {
     return jsonErrorResponse(

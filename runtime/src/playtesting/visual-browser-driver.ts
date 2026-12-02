@@ -35,12 +35,12 @@ import {
   type Page
 } from "playwright-core";
 
+import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import {
   PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS,
   type PlaytestArtifactStore,
   PLAYTESTS_ARTIFACT_MAX_BYTES
 } from "./artifact-store.ts";
-import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import { withoutControlCharacters } from "./control-character-sanitization.ts";
 
 function resolveChromiumExecutablePath(

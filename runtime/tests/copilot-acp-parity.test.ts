@@ -50,14 +50,14 @@ interface RpcReply {
 async function sendIpcRequest(
   socketPath: string,
   method: string,
-  params: Record<string, unknown>
+  parameters: Record<string, unknown>
 ): Promise<RpcReply> {
   return await new Promise<RpcReply>((resolve, reject) => {
     const socket = createConnection(socketPath);
     let buffer = "";
     socket.on("error", reject);
     socket.on("connect", () => {
-      socket.write(`${JSON.stringify({ id: "req-1", method, params })}\n`);
+      socket.write(`${JSON.stringify({ id: "req-1", method, params: parameters })}\n`);
     });
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
@@ -102,7 +102,7 @@ function copilotOnlyPolicy(): RoutingPolicy {
 }
 
 test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flags, and secret hygiene", () => {
-  const env = {
+  const environment = {
     ...process.env,
     CONTEXT7_API_KEY: "context7-secret",
     GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY: "google-secret",
@@ -124,7 +124,7 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
       systemPrompt: `Prompt for ${role}`,
       sessionId: `copilot-spec-${role}`,
       reasoningEffort: "high",
-      env
+      env: environment
     });
 
     assert.equal(spec.provider, "copilot");
@@ -834,7 +834,9 @@ for (const failCleanup of [false, true]) {
 
       const identity = { coordinatorSession, taskId };
       const beforeCancel = await sendIpcRequest(socketPath, "task.get", identity);
-      const beforeCancelSeq = (beforeCancel.result as { eventSeq: number }).eventSeq;
+      const startupTask = beforeCancel.result as { eventSeq: number; lastProgressSummary: string };
+      const beforeCancelSeq = startupTask.eventSeq;
+      assert.match(startupTask.lastProgressSummary, /ACP session\/new/u);
       const cancellation = sendIpcRequest(socketPath, "task.cancel", identity);
       const repeatedCancellation = sendIpcRequest(socketPath, "task.cancel", identity);
       const pending = await sendIpcRequest(socketPath, "task.watch", {
@@ -852,9 +854,13 @@ for (const failCleanup of [false, true]) {
       const task = first.result as {
         status: string;
         cancelCompletedAt?: string;
-        events: Array<{ type: string }>;
+        events: Array<{ type: string; message?: string }>;
       };
       assert.equal(task.status, failCleanup ? "failed" : "cancelled");
+      if (failCleanup) {
+        assert.match(task.events.at(-1)?.message ?? "", /cleanup_unverified.*session_new cancelled/u);
+        assert.doesNotMatch(task.events.at(-1)?.message ?? "", /Fixture transport cleanup failed/u);
+      }
       assert.equal(Boolean(task.cancelCompletedAt), !failCleanup);
       assert.deepEqual(task.events.filter(({ type }) => type !== "progress").map(({ type }) => type), [
         "created", "cancel_requested", "status_changed"
@@ -913,8 +919,8 @@ test("XACPX reports real ACP progress, distinguishes silence, and filters stuck 
     socketPath, manager, authorizedWorkspaceRoot: root, repositoryRoot: REPO_ROOT
   });
   const coordinatorSession = "progress-coordinator";
-  const call = (method: string, params: Record<string, unknown> = {}) =>
-    sendIpcRequest(socketPath, method, { coordinatorSession, ...params });
+  const call = (method: string, parameters: Record<string, unknown> = {}) =>
+    sendIpcRequest(socketPath, method, { coordinatorSession, ...parameters });
   try {
     assert.equal((await call("coordinator.register_external", { workspace: root })).error, undefined);
     const delegated = await call("delegate.request", {

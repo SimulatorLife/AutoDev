@@ -73,13 +73,13 @@ const DRIVE_PATH_PREFIX_PATTERN = /^[A-Za-z]:/u;
 const MAX_MEMORY_BYTES = 64 * 1024 * 1024 * 1024;
 const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
 
-function assertWorkingDirectory(dir: unknown): void {
+function assertWorkingDirectory(directory: unknown): void {
   if (
-    typeof dir !== "string" ||
-    dir.trim().length === 0 ||
-    ABSOLUTE_PATH_PATTERN.test(dir) ||
-    DRIVE_PATH_PREFIX_PATTERN.test(dir) ||
-    dir.split(WORKSPACE_PATH_SEPARATOR_PATTERN).includes("..")
+    typeof directory !== "string" ||
+    directory.trim().length === 0 ||
+    ABSOLUTE_PATH_PATTERN.test(directory) ||
+    DRIVE_PATH_PREFIX_PATTERN.test(directory) ||
+    directory.split(WORKSPACE_PATH_SEPARATOR_PATTERN).includes("..")
   ) {
     throw new TypeError(
       "Workspace approval workingDirectory must remain inside checkout."
@@ -106,7 +106,7 @@ function assertAdapterCommand(command: unknown): void {
   }
 }
 
-function onlyKeys(
+function hasOnlyKeys(
   value: Readonly<Record<string, unknown>>,
   allowed: readonly string[]
 ): boolean {
@@ -114,7 +114,7 @@ function onlyKeys(
   return Object.keys(value).every((key) => keys.has(key));
 }
 
-function nonEmpty(value: unknown): value is string {
+function isNonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -125,7 +125,7 @@ function assertRevocationMetadata(
 ): void {
   if (
     revokedAt !== null &&
-    (!nonEmpty(revokedAt) || !Number.isFinite(Date.parse(revokedAt)))
+    (!isNonEmpty(revokedAt) || !Number.isFinite(Date.parse(revokedAt)))
   ) {
     throw new TypeError(
       "Workspace approval revokedAt must be a timestamp or null."
@@ -140,10 +140,10 @@ function assertRevocationMetadata(
     return;
   }
   if (
-    !nonEmpty(revokedBy) ||
+    !isNonEmpty(revokedBy) ||
     revokedBy.length > 128 ||
     hasControlCharacters(revokedBy) ||
-    !nonEmpty(revocationReason) ||
+    !isNonEmpty(revocationReason) ||
     revocationReason.length > 1024 ||
     hasControlCharacters(revocationReason)
   ) {
@@ -153,10 +153,10 @@ function assertRevocationMetadata(
   }
 }
 
-function uniqueStrings(value: unknown): value is readonly string[] {
+function isUniqueStrings(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
-    value.every(nonEmpty) &&
+    value.every(isNonEmpty) &&
     new Set(value).size === value.length
   );
 }
@@ -179,7 +179,7 @@ function assertLimits(
 ): asserts value is WorkspacePlaytestLimits {
   if (
     !isRecord(value) ||
-    !onlyKeys(value, [
+    !hasOnlyKeys(value, [
       "cpuCores",
       "memoryBytes",
       "processCount",
@@ -256,13 +256,13 @@ export function assertWorkspacePlaytestApproval(
     "revokedBy",
     "revocationReason"
   ];
-  if (!onlyKeys(value, fields))
+  if (!hasOnlyKeys(value, fields))
     throw new TypeError("Workspace playtest approval has an unknown field.");
   if (value.schema !== WORKSPACE_PLAYTEST_APPROVAL_SCHEMA) {
     throw new TypeError("Workspace playtest approval schema is unsupported.");
   }
   if (
-    !nonEmpty(value.workspaceId) ||
+    !isNonEmpty(value.workspaceId) ||
     !WORKSPACE_ID_PATTERN.test(value.workspaceId)
   ) {
     throw new TypeError(
@@ -273,7 +273,7 @@ export function assertWorkspacePlaytestApproval(
     throw new TypeError("Workspace approval revision must be positive.");
   }
   for (const field of ["approvalId", "approvedBy"] as const) {
-    if (!nonEmpty(value[field]))
+    if (!isNonEmpty(value[field]))
       throw new TypeError(
         "Workspace approval " + field + " must be non-empty."
       );
@@ -294,8 +294,8 @@ export function assertWorkspacePlaytestApproval(
   assertWorkingDirectory(value.workingDirectory);
   assertAdapterCommand(value.adapterCommand);
   if (
-    !uniqueStrings(value.allowedScenarios) ||
-    !uniqueStrings(value.allowedPolicies)
+    !isUniqueStrings(value.allowedScenarios) ||
+    !isUniqueStrings(value.allowedPolicies)
   ) {
     throw new TypeError(
       "Workspace approval scenarios and policies must be unique names."
@@ -321,7 +321,7 @@ export function assertWorkspacePlaytestApproval(
     );
   }
   if (
-    !nonEmpty(value.approvedAt) ||
+    !isNonEmpty(value.approvedAt) ||
     !Number.isFinite(Date.parse(value.approvedAt))
   ) {
     throw new TypeError("Workspace approval approvedAt must be a timestamp.");

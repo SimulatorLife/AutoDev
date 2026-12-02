@@ -325,8 +325,8 @@ test("package installer forwards check and explicit tunnel options unchanged", (
         scripts: { "install:autodev": manifest.scripts["install:autodev"] }
       })
     );
-    for (const args of [[], ["--check"], ["--enable-chatgpt-tunnel"], ["--disable-chatgpt-tunnel"]]) {
-      const result = spawnSync("pnpm", ["run", "install:autodev", ...args], {
+    for (const arguments_ of [[], ["--check"], ["--enable-chatgpt-tunnel"], ["--disable-chatgpt-tunnel"]]) {
+      const result = spawnSync("pnpm", ["run", "install:autodev", ...arguments_], {
         cwd: repoRoot,
         env: {
           ...process.env,
@@ -341,7 +341,7 @@ test("package installer forwards check and explicit tunnel options unchanged", (
       const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
         args: string[];
       };
-      assert.deepEqual(loaded.args, args);
+      assert.deepEqual(loaded.args, arguments_);
     }
   });
 });

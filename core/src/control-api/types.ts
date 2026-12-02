@@ -417,6 +417,6 @@ export {
   type ControlApiWorkspaceVisualPlaytestTargetsResponse,
   controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
   workspaceCatalogStatusSchema,
-  workspaceConfigurationHealthSchema,
+  workspaceConfigHealthSchema,
   workspaceRuntimeAvailabilitySchema
 } from "./workspaces.ts";

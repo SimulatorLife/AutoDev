@@ -49,6 +49,7 @@ export function isSkillEligibleForRole(
   eligibilityList: readonly SkillEligibility[]
 ): boolean {
   return eligibilityList.some(
-    (e) => e.skill === skill && (e.roles as readonly string[]).includes(role)
+    (entry) =>
+      entry.skill === skill && (entry.roles as readonly string[]).includes(role)
   );
 }

@@ -360,7 +360,7 @@ function recordPendingExternalAdmissionLocked(
   const nowIso = new Date(now).toISOString();
   const expiresIso = new Date(now + PENDING_EXTERNAL_REQUEST_TTL_MS).toISOString();
   const sanitizedNomination = options.nominatedProject
-    ?.replace(/[\r\n\t]+/gu, " ")
+    ?.replaceAll(/[\r\n\t]+/gu, " ")
     .trim()
     .slice(0, 256);
   const existing = current.pending.find(
@@ -382,10 +382,8 @@ function recordPendingExternalAdmissionLocked(
   };
   const remaining = current.pending.filter(
     (entry) =>
-      !(
-        entry.conversationKey === options.conversationKey &&
-        entry.role === options.role
-      )
+      entry.conversationKey !== options.conversationKey ||
+        entry.role !== options.role
   );
   const pending = [...remaining, updatedEntry]
     .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
@@ -465,11 +463,11 @@ function admitExternalWorkspaceLocked(
       "The AutoDev MCP gateway admission files are not installed; run `pnpm run install:autodev`."
     );
   }
-  const env = options.env ?? process.env;
-  const home = env.HOME?.trim() || homedir();
+  const environment = options.env ?? process.env;
+  const home = environment.HOME?.trim() || homedir();
   const admitted = admitWorkspace(options.workspace.trim(), {
     home,
-    configuration: [options.codexHome, autodevHome(env)]
+    configuration: [options.codexHome, autodevHome(environment)]
   });
   if ("refused" in admitted) {
     throw new ExternalWorkspaceAdmissionError(
@@ -540,19 +538,19 @@ function admitExternalWorkspaceLocked(
   const nextBindings = [
     ...current.bindings.filter(
       (entry) =>
-        !(entry.conversationKey === conversationKey && entry.role === role)
+        entry.conversationKey !== conversationKey || entry.role !== role
     ),
     binding
   ];
   const nextPending = current.pending.filter(
     (entry) =>
-      !(entry.conversationKey === conversationKey && entry.role === role)
+      entry.conversationKey !== conversationKey || entry.role !== role
   );
   const revision = writeStore(options.codexHome, {
     version: 1,
     bindings: nextBindings,
     pending: nextPending,
-    revoked: current.revoked.filter((entry) => !(entry.conversationKey === conversationKey && entry.role === role))
+    revoked: current.revoked.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role)
   });
   return {
     revision,
@@ -611,18 +609,18 @@ function revokeExternalWorkspaceLocked(
   }
   const nextBindings = current.bindings.filter(
     (entry) =>
-      !(entry.conversationKey === conversationKey && entry.role === role)
+      entry.conversationKey !== conversationKey || entry.role !== role
   );
   const nextPending = current.pending.filter(
     (entry) =>
-      !(entry.conversationKey === conversationKey && entry.role === role)
+      entry.conversationKey !== conversationKey || entry.role !== role
   );
-  const revoked = nextBindings.length !== current.bindings.length;
+  const isRevoked = nextBindings.length !== current.bindings.length;
   const alreadyRevoked = current.revoked.some(
     (entry) => entry.conversationKey === conversationKey && entry.role === role
   );
-  const changed = revoked || nextPending.length !== current.pending.length || !alreadyRevoked;
-  const revision = changed
+  const isChanged = isRevoked || nextPending.length !== current.pending.length || !alreadyRevoked;
+  const revision = isChanged
     ? writeStore(options.codexHome, {
         version: 1,
         bindings: nextBindings,
@@ -630,7 +628,7 @@ function revokeExternalWorkspaceLocked(
         revoked: alreadyRevoked ? [...current.revoked] : [...current.revoked, { conversationKey, role }]
       })
     : current.revision;
-  return { revision, revoked };
+  return { revision, revoked: isRevoked };
 }
 
 /**

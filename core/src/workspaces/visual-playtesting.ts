@@ -129,7 +129,7 @@ function hasOnlyKeys(
   return Object.keys(value).every((key) => allowed.has(key));
 }
 
-function nonEmptyBounded(value: unknown, maximum: number): value is string {
+function isNonEmptyBounded(value: unknown, maximum: number): value is string {
   return (
     typeof value === "string" &&
     value.trim().length > 0 &&
@@ -310,9 +310,9 @@ function assertRevocation(
   if (
     typeof revokedAt !== "string" ||
     !Number.isFinite(Date.parse(revokedAt)) ||
-    !nonEmptyBounded(revokedBy, 128) ||
+    !isNonEmptyBounded(revokedBy, 128) ||
     !ACTOR_PATTERN.test(revokedBy) ||
-    !nonEmptyBounded(reason, 1024)
+    !isNonEmptyBounded(reason, 1024)
   ) {
     throw new TypeError(
       "Revoked visual target approvals require bounded actor, time, and reason."
@@ -369,10 +369,10 @@ export function assertWorkspaceVisualPlaytestTargetApproval(
   if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 1) {
     throw new TypeError("Visual target revision must be positive.");
   }
-  if (!nonEmptyBounded(value.approvalId, 128)) {
+  if (!isNonEmptyBounded(value.approvalId, 128)) {
     throw new TypeError("Visual target approval id is invalid.");
   }
-  if (!nonEmptyBounded(value.name, 160)) {
+  if (!isNonEmptyBounded(value.name, 160)) {
     throw new TypeError("Visual target name is invalid.");
   }
   if (!isCanonicalEntryUrl(value.entryUrl)) {

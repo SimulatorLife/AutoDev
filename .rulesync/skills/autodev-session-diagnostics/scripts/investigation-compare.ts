@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
 Descriptive comparison of investigation metrics in session-trace --json files.
 */
@@ -96,7 +95,8 @@ function load(file: string): Trace[] {
     parsed = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     throw new Error(
-      `${file}: could not read valid JSON (${error instanceof Error ? error.message : String(error)})`
+      `${file}: could not read valid JSON (${error instanceof Error ? error.message : String(error)})`,
+      { cause: error }
     );
   }
   if (!isObject(parsed))
@@ -109,9 +109,16 @@ function metricValue(
   record: Investigation,
   metric: Metric
 ): number | undefined {
-  if (metric === "ccc" || metric === "cgc" || metric === "lsp")
-    return record.context?.[metric];
-  return record[metric] ?? undefined;
+  switch (metric) {
+    case "ccc":
+    case "cgc":
+    case "lsp": {
+      return record.context?.[metric];
+    }
+    default: {
+      return record[metric] ?? undefined;
+    }
+  }
 }
 function aggregate(threads: Trace[]) {
   const available = threads.filter((thread) => thread.investigation.observed);
@@ -189,13 +196,10 @@ if (process.argv[1]?.endsWith("investigation-compare.ts")) {
     process.exitCode = 2;
   } else
     try {
-      process.stdout.write(
-        `${JSON.stringify(
-          compareInvestigations(load(beforeFile), load(afterFile)),
-          null,
-          2
-        )}\n`
-      );
+      const before = load(beforeFile);
+      const after = load(afterFile);
+      const comparison = compareInvestigations(before, after);
+      process.stdout.write(`${JSON.stringify(comparison, null, 2)}\n`);
     } catch (error) {
       process.stderr.write(
         `${error instanceof Error ? error.message : String(error)}\n`

@@ -47,9 +47,9 @@ export async function POST(
   const { batchId } = await context.params;
   const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
   if (
-    !BATCH_ID_PATTERN.test(batchId) ||
     !form ||
-    [...form.keys()].some((key) => key !== "workspaceId") ||
+    !BATCH_ID_PATTERN.test(batchId) ||
+    form.keys().some((key) => key !== "workspaceId") ||
     form.getAll("workspaceId").length !== 1
   ) {
     return jsonErrorResponse(

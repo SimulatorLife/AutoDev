@@ -1772,18 +1772,20 @@ test("Agent launch Usage keeps root and child separate and enforces pre-selectio
     values: { skill: ["dry"] }
   });
   assert.equal(skillFiltered.kind, "ok");
-  if (skillFiltered.kind === "ok") {
-    assert.equal(
-      skillFiltered.data.metrics.agentLaunches.status,
-      "not-applicable"
-    );
-    assert.equal(
-      skillFiltered.data.metrics.agentLaunches.notApplicableReason,
-      "unsupported-filter"
-    );
-    assert.deepEqual(
-      skillFiltered.data.metrics.agentLaunches.unsupportedFilters,
-      ["skill"]
-    );
+  if (skillFiltered.kind !== "ok") {
+    return;
   }
+
+  assert.equal(
+    skillFiltered.data.metrics.agentLaunches.status,
+    "not-applicable"
+  );
+  assert.equal(
+    skillFiltered.data.metrics.agentLaunches.notApplicableReason,
+    "unsupported-filter"
+  );
+  assert.deepEqual(
+    skillFiltered.data.metrics.agentLaunches.unsupportedFilters,
+    ["skill"]
+  );
 });

@@ -3,17 +3,16 @@ import test from "node:test";
 
 import { LABEL_AUTODEV_CONSOLE } from "@simulatorlife/autodev-runtime/platform/console-ensure";
 import {
+  assessRouterIngress,
   type KillSignal,
   LABEL_MODEL_ROUTER,
   LABEL_OPENCLI_PROXY,
   MANAGED_SERVICE_LABELS,
   type ManagedServiceLabel,
-  assessRouterIngress,
   restartServices,
   type ServiceRestartDeps,
   type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
-
 import {
   ROUTER_INGRESS_CONTRACT_VERSION,
   SHARED_ROUTER_STATE_CONTRACT_VERSION,
@@ -1151,7 +1150,7 @@ test("zero-downtime Router generation activation skips launchd restart when ingr
     "running ingress must never be restarted when generation cutover succeeds"
   );
   assert.ok(
-    !fake.calls.some((call) => call.includes(`bootstrap:`) && call.includes(LABEL_MODEL_ROUTER)),
+    fake.calls.every((call) => !call.includes(`bootstrap:`) || !call.includes(LABEL_MODEL_ROUTER)),
     "running ingress must not be re-bootstrapped on zero-downtime activation"
   );
 });
@@ -1210,9 +1209,9 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
 });
 
 test("service ownership recognizes content-addressed Router ingress releases during replacement", async () => {
-  const opts = options();
+  const options_ = options();
   const staleIngressPid = 42_424;
-  let reaped = false;
+  let isReaped = false;
   const base = dependencies(
     {},
     {
@@ -1222,18 +1221,20 @@ test("service ownership recognizes content-addressed Router ingress releases dur
   );
   let activations = 0;
   const [status, stderr] = await captureStderr(() =>
-    restartServices(opts, {
+    restartServices(options_, {
       ...base,
       commandLine: (pid) =>
         pid === staleIngressPid
-          ? `/usr/local/bin/node ${opts.codexHome}/.src-e1b91713c062767b/router/ingress-main.ts`
+          ? `/usr/local/bin/node ${options_.codexHome}/.src-e1b91713c062767b/router/ingress-main.ts`
           : null,
       kill: (pid, signal) => {
         base.kill(pid, signal);
-        if (pid === staleIngressPid && signal === "SIGTERM") {
-          reaped = true;
-          base.state.strays.delete(PORTS[LABEL_MODEL_ROUTER]);
+        if (pid !== staleIngressPid || signal !== "SIGTERM") {
+          return;
         }
+
+        isReaped = true;
+        base.state.strays.delete(PORTS[LABEL_MODEL_ROUTER]);
       },
       tryActivateRouterGeneration: async () => {
         activations += 1;
@@ -1242,7 +1243,7 @@ test("service ownership recognizes content-addressed Router ingress releases dur
     })
   );
   assert.equal(status, 0, stderr);
-  assert.equal(reaped, true);
+  assert.equal(isReaped, true);
   assert.match(stderr, /reaping unmanaged com\.codex\.model-router on port 4100/u);
 });
 

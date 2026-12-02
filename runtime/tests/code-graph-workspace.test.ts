@@ -8,7 +8,6 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
-
 import {
   codeGraphWorkspaceEnvironment,
   codeGraphWorkspaceName,
@@ -56,7 +55,7 @@ test("CGC namespace is canonical, workspace-specific and overrides inherited sel
 
     const listing = (...paths: string[]) => ({
       success: true,
-      repositories: paths.map((repo) => ({ path: repo }))
+      repositories: paths.map((repository) => ({ path: repository }))
     });
     const result = (...paths: string[]) => ({
       content: [{ type: "text", text: JSON.stringify(listing(...paths)) }]
@@ -111,7 +110,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const tools = ["list_indexed_repositories", "get_repository_stats", "find_code"];
   writeFileSync(path.join(fixed, "files"), "0");
   writeFileSync(path.join(admitted, "files"), "1");
-  let ready = false;
+  let isReady = false;
   let activeReadLeases = 0;
   const provision = (server: string, _role: string, workspace: string) => ({
     server,
@@ -131,7 +130,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       scheduled.push(workspace);
     },
     acquireCodeGraphReadLease: () => {
-      if (!ready) throw new Error("indexing is pending");
+      if (!isReady) throw new Error("indexing is pending");
       activeReadLeases += 1;
       return { release() { activeReadLeases -= 1; } };
     },
@@ -162,7 +161,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.deepEqual(scheduled, []);
   await assert.rejects(fixedClient.callTool(list), /indexing is pending/u);
   assert.equal(activeReadLeases, 0);
-  ready = true;
+  isReady = true;
   await fixedClient.callTool(list);
   await localClient.callTool(localList);
   assert.deepEqual(scheduled, [fixed, fixed, admitted]);

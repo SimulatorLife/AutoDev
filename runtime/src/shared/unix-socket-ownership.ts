@@ -11,17 +11,19 @@ import { createConnection, type Server, type Socket } from "node:net";
 
 import { flockSync } from "fs-ext";
 
-/** Bounded connect-only observation; never sends an RPC or claims ownership. */
+/**
+Bounded connect-only observation; never sends an RPC or claims ownership.
+*/
 export async function isUnixSocketListening(
   socketPath: string,
   timeoutMs = 250
 ): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    let settled = false;
+    let isSettled = false;
     const socket = createConnection({ path: socketPath });
     const finish = (ok: boolean): void => {
-      if (settled) return;
-      settled = true;
+      if (isSettled) return;
+      isSettled = true;
       clearTimeout(timer);
       socket.destroy();
       resolve(ok);

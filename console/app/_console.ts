@@ -42,7 +42,7 @@ export function readNodeContext(pathname: string): NodeContext {
   return { section, config: readControlApiConfig() };
 }
 
-export interface UnavailableProps {
+export interface UnavailableProperties {
   readonly title: string;
   readonly code: string;
   readonly message: string;
@@ -136,7 +136,7 @@ written without a full stop and a sentence written with one are the same
 claim. The hint is left alone: it is the part that says what to do, and it is
 the part most worth keeping even when it restates.
 */
-function repeatsTheTitle(title: string, message: string): boolean {
+function doesRepeatTitle(title: string, message: string): boolean {
   return normaliseClaim(title) === normaliseClaim(message);
 }
 
@@ -178,7 +178,26 @@ export function ResourceUnavailable({
   code,
   message,
   hint
-}: UnavailableProps): React.JSX.Element {
+}: UnavailableProperties): React.JSX.Element {
+  const codeBadge = React.createElement(
+    "span",
+    {
+      // An error code is an unbroken machine token that is routinely longer
+      // than a narrow card. It is deliberately not the shared tag shape: that
+      // shape sets `whitespace-nowrap`, and a later `whitespace-normal` in
+      // the class attribute does not override it — Tailwind resolves two
+      // utilities on the same property by stylesheet order. The surrounding
+      // row wraps, so a long code never pushes the card or the document
+      // sideways.
+      //
+      // `break-words` is the last resort, not the plan: it only cuts a group
+      // that cannot fit a line even on its own. The break opportunities that
+      // do the real work are the `<wbr>` elements inside.
+      className:
+        "max-w-full break-words rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
+    },
+    breakableToken(code)
+  );
   return React.createElement(
     "div",
     {
@@ -204,30 +223,12 @@ export function ResourceUnavailable({
         },
         title
       ),
-      React.createElement(
-        "span",
-        {
-          // An error code is an unbroken machine token that is routinely longer
-          // than a narrow card. It is deliberately not the shared tag shape: that
-          // shape sets `whitespace-nowrap`, and a later `whitespace-normal` in
-          // the class attribute does not override it — Tailwind resolves two
-          // utilities on the same property by stylesheet order. The surrounding
-          // row wraps, so a long code never pushes the card or the document
-          // sideways.
-          //
-          // `break-words` is the last resort, not the plan: it only cuts a group
-          // that cannot fit a line even on its own. The break opportunities that
-          // do the real work are the `<wbr>` elements inside.
-          className:
-            "max-w-full break-words rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
-        },
-        breakableToken(code)
-      )
+      codeBadge
     ),
     React.createElement(
       "p",
       { className: "text-sm text-fg-secondary leading-relaxed" },
-      repeatsTheTitle(title, message) ? null : message
+      doesRepeatTitle(title, message) ? null : message
     ),
     React.createElement(
       "p",
