@@ -28,9 +28,11 @@ import {
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import {
+  type DiscoveredProviderModel,
   loadRoutingConfig,
   type RoutingConfig,
-  RoutingPolicy} from "./routing.ts";
+  RoutingPolicy
+} from "./routing.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(
   SHARED_ROUTER_STATE_RPC_ACTIONS
@@ -251,6 +253,7 @@ export class SharedRouterStateServer {
         for (const model of entry.models) {
           if (!isRecord(model) || typeof model.id !== "string") continue;
           discovered.push({
+            provider,
             id: model.id,
             displayName: typeof model.displayName === "string" ? model.displayName : null,
             routeability: policy.modelRouteability(provider, model.id)
