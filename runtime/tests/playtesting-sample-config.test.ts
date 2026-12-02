@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   assertPlaytestBenchmark,
-  assertPlaytestGameConfiguration,
+  assertPlaytestGameConfig,
   assertPlaytestObservationContract,
   expandPlaytestRegistry,
   playtestBenchmarkHashInput,
@@ -42,7 +42,7 @@ test("checked-in synthetic playtest config binds a valid rubric, observation, an
   );
   const rubricBytes = readFileSync(join(FIXTURE_ROOT, "playtest.rubric.json"));
 
-  assertPlaytestGameConfiguration(config);
+  assertPlaytestGameConfig(config);
   const bindingResult = resolvePlaytestAdapterBinding(binding);
   assert.equal(bindingResult.kind, "resolved");
   assert.ok(usesGenericPlaytestAdapter(config.adapter.command));

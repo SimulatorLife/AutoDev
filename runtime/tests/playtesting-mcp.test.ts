@@ -77,7 +77,7 @@ import {
 import {
   assertPlaytestStdioSessionBinding,
   playtestMcpSessionProvider,
-  playtestStdioConfiguration as playtestStdioConfig,
+  playtestStdioConfig,
   playtestWorkspaceCatalogRoot
 } from "../src/playtesting/mcp-main.ts";
 import { createSeededRandomPlaytestPolicy } from "../src/playtesting/policies.ts";

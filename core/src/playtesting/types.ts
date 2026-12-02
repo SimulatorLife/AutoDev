@@ -574,7 +574,7 @@ A versioned identifier pair. The Core layer never silently rewrites the
 version: any change creates a fresh identifier and an explicit
 "not-comparable" verdict in `PlaytestComparison`.
 */
-export interface PlaytestVersionedRef {
+export interface PlaytestVersionedReference {
   readonly id: string;
   readonly version: number | string;
   /**
@@ -1133,8 +1133,8 @@ export interface PlaytestComparisonFields {
   readonly version: number;
   readonly benchmarkId: string;
   readonly experimentId: string | null;
-  readonly baseline: PlaytestVersionedRef;
-  readonly candidate: PlaytestVersionedRef;
+  readonly baseline: PlaytestVersionedReference;
+  readonly candidate: PlaytestVersionedReference;
   readonly freezeStatus: "frozen" | "spent" | "not-comparable";
   readonly pairing: {
     readonly mode: PlaytestCompatibilityMode;

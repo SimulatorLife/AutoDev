@@ -36,7 +36,7 @@ import {
 } from "../../components/ui/text-classes.ts";
 import { filterPrompts, PROMPTS_LIST_PATH } from "./prompts-list-url.ts";
 
-export interface PromptsViewProps {
+export interface PromptsViewProperties {
   /**
   The catalogue: every canonical command and role prompt.
   
@@ -156,7 +156,7 @@ export function PromptsView({
   validationIssues,
   commandSourceValidity,
   rolePromptsObserved
-}: PromptsViewProps): React.JSX.Element {
+}: PromptsViewProperties): React.JSX.Element {
   // The narrowing happens here so the stat row can count the catalogue. The
   // page hands over the whole catalogue and the query, and this is where the
   // two meet: the rows are what the query selects, and the counts are what

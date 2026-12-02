@@ -8,7 +8,7 @@ import {
   type PlaytestExperiment,
   playtestExperimentHashInput,
   PLAYTESTS_EXPERIMENT_TRANSITIONS,
-  type PlaytestVersionedRef as PlaytestVersionedReference,
+  type PlaytestVersionedReference,
   transitionPlaytestExperiment
 } from "../src/playtesting/index.ts";
 

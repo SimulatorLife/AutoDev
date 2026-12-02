@@ -63,7 +63,10 @@ import {
   ROUTER_COMMANDS,
   type RouterCommandBackend
 } from "./router.ts";
-import { dispatchXacpxRecoveryCommand, XACPX_RECOVERY_COMMANDS } from "./xacpx-recovery.ts";
+import {
+  dispatchXacpxRecoveryCommand,
+  XACPX_RECOVERY_COMMANDS
+} from "./xacpx-recovery.ts";
 
 /**
 The render vocabulary, owned here and consumed by validation, help, and
@@ -72,7 +75,9 @@ guard, so this list is what `default` rejects against.
 */
 export const RENDER_TARGETS = ["agents", "contract", "mcp"] as const;
 
-const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
+const repositoryRoot = path.resolve(
+  resolveRuntimeSourceRoot(import.meta.dirname)
+);
 const defaults = {
   agents: path.join(repositoryRoot, "agents/roles"),
   prompts: path.join(repositoryRoot, "agents/prompts"),
@@ -95,31 +100,39 @@ function checkRepository(): number {
     ["portable configuration", defaults.rootConfig]
   ] as const)
     assertPath(target, label);
-  execFileSync("git", ["diff", "--check"], { cwd: repositoryRoot, stdio: "ignore" });
+  execFileSync("git", ["diff", "--check"], {
+    cwd: repositoryRoot,
+    stdio: "ignore"
+  });
   writeLine(`AutoDev check passed on Node ${process.versions.node}`);
   return 0;
 }
 
 function checkRenderedFiles(
-  sourceDir: string,
-  promptDir: string,
-  outputDir: string,
+  sourceDirectory: string,
+  promptDirectory: string,
+  outputDirectory: string,
   mcpSource: string
 ): number {
-  if (!existsSync(outputDir)) {
-    writeErrorLine(`agent render output is missing: ${outputDir}`);
+  if (!existsSync(outputDirectory)) {
+    writeErrorLine(`agent render output is missing: ${outputDirectory}`);
     return 1;
   }
-  const temporary = mkdtempSync(path.join(outputDir, ".autodev-render-check-"));
+  const temporary = mkdtempSync(
+    path.join(outputDirectory, ".autodev-render-check-")
+  );
   try {
     const expected = renderAgentDirectory(
-      sourceDir,
-      promptDir,
+      sourceDirectory,
+      promptDirectory,
       temporary,
       mcpSource
     );
     for (const source of expected) {
-      const target = path.join(outputDir, source.slice(temporary.length + 1));
+      const target = path.join(
+        outputDirectory,
+        source.slice(temporary.length + 1)
+      );
       if (
         !existsSync(target) ||
         readFileSync(source, "utf8") !== readFileSync(target, "utf8")
@@ -153,21 +166,32 @@ function renderCommand(kind: string, argv: string[]): number {
   const { values, flags } = parseArgs(argv);
   switch (kind) {
     case "agents": {
-      const sourceDir = values["source-dir"] ?? defaults.agents;
-      const promptDir = values["prompt-dir"] ?? defaults.prompts;
+      const sourceDirectory = values["source-dir"] ?? defaults.agents;
+      const promptDirectory = values["prompt-dir"] ?? defaults.prompts;
       const mcpSource = requiredArg(values, "mcp-source");
-      const outputDir = requiredArg(values, "output-dir");
+      const outputDirectory = requiredArg(values, "output-dir");
       return flags.has("check")
-        ? checkRenderedFiles(sourceDir, promptDir, outputDir, mcpSource)
-        : (renderAgentDirectory(sourceDir, promptDir, outputDir, mcpSource), 0);
+        ? checkRenderedFiles(
+            sourceDirectory,
+            promptDirectory,
+            outputDirectory,
+            mcpSource
+          )
+        : (renderAgentDirectory(
+            sourceDirectory,
+            promptDirectory,
+            outputDirectory,
+            mcpSource
+          ),
+          0);
     }
     case "contract": {
-      const sourceDir = values["source-dir"] ?? defaults.agents;
+      const sourceDirectory = values["source-dir"] ?? defaults.agents;
       const rootConfig = values["root-config"] ?? defaults.rootConfig;
       const contract = values.contract ?? defaults.contract;
       const output = requiredArg(values, "output");
       if (flags.has("check")) {
-        const expected = `${JSON.stringify(renderExecutionContract(sourceDir, rootConfig, contract), null, 2)}\n`;
+        const expected = `${JSON.stringify(renderExecutionContract(sourceDirectory, rootConfig, contract), null, 2)}\n`;
         if (!existsSync(output) || readFileSync(output, "utf8") !== expected) {
           writeErrorLine(`execution contract drift detected: ${output}`);
           return 1;
@@ -175,7 +199,12 @@ function renderCommand(kind: string, argv: string[]): number {
         writeLine(`execution contract check passed: ${output}`);
         return 0;
       }
-      return runExecutionContract(sourceDir, rootConfig, contract, output);
+      return runExecutionContract(
+        sourceDirectory,
+        rootConfig,
+        contract,
+        output
+      );
     }
     case "mcp": {
       const source = requiredArg(values, "mcp-source");

@@ -221,7 +221,7 @@ export type PlaytestingListData =
       readonly humanValidation?: PlaytestingHumanValidation | undefined;
     };
 
-export interface PlaytestingViewProps {
+export interface PlaytestingViewProperties {
   readonly scope: PlaytestingScope;
   readonly workspaces: readonly WorkspaceEntry[];
   readonly overview?: PlaytestingOverviewData | undefined;
@@ -1993,7 +1993,7 @@ export function PlaytestingView({
   runDashboard,
   workspacePicker,
   sessionsWorkspace
-}: PlaytestingViewProps): React.JSX.Element {
+}: PlaytestingViewProperties): React.JSX.Element {
   const fields = filterFields(scope);
   const selectedWorkspace = workspaces.find(
     (workspace) => workspace.id === scope.workspaceId

@@ -35,16 +35,16 @@ import {
   workspaceApprovalStatus
 } from "./approval-status.ts";
 import {
-  workspaceConfigurationSaveNotice as workspaceConfigSaveNotice,
-  type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome
-} from "./configuration.ts";
+  workspaceConfigSaveNotice,
+  type WorkspaceConfigSaveOutcome
+} from "./config.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
 import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceAvailabilityBadgeLabel,
   workspaceAvailabilityBadgeVariant
 } from "./workspace-health.ts";
-import { WorkspaceConfigurationForm as WorkspaceConfigForm } from "./WorkspaceConfigurationForm.ts";
+import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspacePlaytestApprovalForm } from "./WorkspacePlaytestApprovalForm.ts";
 import { WorkspacePlaytestRevokeForm } from "./WorkspacePlaytestRevokeForm.ts";
 import {
@@ -61,7 +61,7 @@ interface WorkspaceApprovalUnavailable {
   readonly message: string;
 }
 
-export interface WorkspaceDetailViewProps {
+export interface WorkspaceDetailViewProperties {
   readonly workspace: ControlApiWorkspaceRecord;
   /**
   `null` when read, but no approval has ever been granted.
@@ -340,7 +340,7 @@ export function WorkspaceDetailView({
   catalogStatus = "valid",
   reconciliation,
   saveOutcome
-}: WorkspaceDetailViewProps): React.JSX.Element {
+}: WorkspaceDetailViewProperties): React.JSX.Element {
   const [currentApproval, setCurrentApproval] = React.useState(approval);
   const [currentWorkspaceEnabled, setCurrentWorkspaceEnabled] = React.useState(
     workspace.enabled

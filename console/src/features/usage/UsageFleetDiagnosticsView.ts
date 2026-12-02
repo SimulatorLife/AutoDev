@@ -55,7 +55,7 @@ export interface UsageFleetFailure {
   readonly message: string;
 }
 
-export interface UsageFleetDiagnosticsViewProps {
+export interface UsageFleetDiagnosticsViewProperties {
   readonly view: "overview" | "sessions" | "hooks";
   readonly range: string;
   readonly scan: SessionFleetScanResponse | null;
@@ -482,7 +482,7 @@ export function UsageFleetDiagnosticsView({
   hooks,
   hooksFailure,
   hooksSinceDays
-}: UsageFleetDiagnosticsViewProps): React.JSX.Element {
+}: UsageFleetDiagnosticsViewProperties): React.JSX.Element {
   return React.createElement(
     "div",
     { className: "flex flex-col gap-6", "data-fleet-diagnostics": "true" },

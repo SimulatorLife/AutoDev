@@ -24,7 +24,7 @@ A configuration that was never applied is not a failure: the Runtime has
 published nothing yet, and the page says so instead of showing an empty
 configuration that reads like an applied one.
 */
-export function McpAppliedConfiguration({
+export function McpAppliedConfig({
   applied,
   serverName
 }: {

@@ -127,9 +127,9 @@ function externalSkillReadRoots(
   return [
     ...new Set(
       roots
-        .filter((dir) => existsSync(dir))
+        .filter((directory) => existsSync(directory))
         .map(physicalPath)
-        .filter((dir) => !pathsOverlap(dir, workspace))
+        .filter((directory) => !pathsOverlap(directory, workspace))
     )
   ];
 }
@@ -209,7 +209,7 @@ export function externalMcpBackend(
         script,
         ...(readOnly ? ["--read-only"] : []),
         "--confine-roots",
-        ...skillRoots.flatMap((dir) => ["--read-only-dir", dir]),
+        ...skillRoots.flatMap((directory) => ["--read-only-dir", directory]),
         "--",
         physicalWorkspace
       ]
@@ -263,7 +263,7 @@ export function externalMcpBackend(
     };
   }
   if (server === MCP_SERVER_CODEGRAPHCONTEXT) {
-    const cgcDir = path.join(physicalHome, ".codegraphcontext");
+    const cgcDirectory = path.join(physicalHome, ".codegraphcontext");
     return {
       command: sandboxExecutable,
       args: [
@@ -272,8 +272,8 @@ export function externalMcpBackend(
           workspace: physicalWorkspace,
           home: physicalHome,
           codexHome: physicalCodexHome,
-          writableSubpaths: [cgcDir],
-          readableEnvFiles: [path.join(cgcDir, ".env")],
+          writableSubpaths: [cgcDirectory],
+          readableEnvFiles: [path.join(cgcDirectory, ".env")],
           allowUnixSockets: true,
           allowLocalhostNetwork: true,
           allowPosixIpc: true

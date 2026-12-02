@@ -26,9 +26,9 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import {
-  ApprovedPlaytestConfigurationError as ApprovedPlaytestConfigError,
+  ApprovedPlaytestConfigError,
   loadApprovedPlaytestDefinition
-} from "../src/playtesting/approved-configuration.ts";
+} from "../src/playtesting/approved-config.ts";
 import { playtestManifestHash } from "../src/playtesting/hash-chain.ts";
 
 const OBSERVATION_SCHEMA = {

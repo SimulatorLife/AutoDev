@@ -2640,7 +2640,7 @@ test(
       const callClient = inConversation(client, "multi-mcp-conv");
       const caps = client.getServerCapabilities();
       assert.equal(caps?.prompts, undefined);
-      assert.equal(caps?.resources, undefined);
+      assert.deepEqual(caps?.resources, {});
 
       const listed = await client.listTools();
       assert.deepEqual(listed.tools.map((t) => t.name).sort(), [
@@ -2911,7 +2911,7 @@ test(
       } = await connectClient("autodev-tunnel-primary");
       assert.ok(primaryTransport.sessionId);
       const capabilities = primary.getServerCapabilities();
-      assert.equal(capabilities?.resources, undefined);
+      assert.deepEqual(capabilities?.resources, {});
       assert.equal(capabilities?.prompts, undefined);
       const listed = await primary.listTools({}, { timeout: 45_000 });
       assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [

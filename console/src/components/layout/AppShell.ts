@@ -78,144 +78,50 @@ export function AppShell({
   heading is also how the new page is announced -- and it is out of the tab
   order so it is never a stop the operator has to walk past.
   */
-  return React.createElement(
+  // The brand gives way to the page's own name on narrow screens.
+  const titleRow = React.createElement(
     "div",
-    {
-      className:
-        // `w-full`, not `w-screen`: 100vw includes the classic vertical
-        // scrollbar gutter, so `w-screen` made the shell wider than the space
-        // the document actually had and gave every page a 15px horizontal
-        // scroll at widths where a scrollbar is shown.
-        "relative flex h-screen w-full bg-background text-fg overflow-hidden font-sans"
-    },
-    // Before the nav, so it is the first stop in the tab order rather than the
-    // fifteenth.
-    React.createElement(SkipLink),
-    React.createElement(AppNav, {
-      activeSection,
-      counts
-    }),
-    React.createElement(
-      "main",
-      {
-        id: "main-content",
-        // Focusable so the skip link's target can actually receive focus. The
-        // browser scrolls to a fragment target either way, but without this the
-        // next Tab continues from the nav, which is the fourteen stops this link
-        // exists to avoid. `tabIndex={-1}` keeps it out of the tab order itself.
-        tabIndex: -1,
-        // `scroll-pb-1` leaves room for the focus ring when the page
-        // scrolls a control into view. The Console draws the ring four pixels
-        // outside the control, and a control the browser parks at the very
-        // bottom of the scrollport would lose the bottom of its ring to the
-        // edge of the window.
-        className: "flex-1 flex flex-col min-w-0 overflow-y-auto scroll-pb-1.5"
-      },
-      React.createElement(
-        "header",
-        {
-          className:
-            // `flex-wrap` so the title column and the actions slot can stack
-            // rather than compete. Without it the row has a minimum intrinsic
-            // width set by whichever child refuses to shrink, and on a narrow
-            // window the *title* absorbs all of it -- the same failure the
-            // section-heading rows on `/mcps` and `/prompts` had, one level up.
-            // The action slot wraps too, so a page can use it without forcing a
-            // phone-width header to scroll horizontally.
-            "min-h-16 border-b border-border bg-surface/50 backdrop-blur px-4 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-6 shrink-0"
-        },
-        React.createElement(
-          "div",
-          { className: "flex min-w-0 flex-col gap-0.5" },
-          React.createElement(
-            "div",
-            { className: "flex items-center gap-3" },
-            React.createElement(
-              "span",
-              {
-                // The app's own name gives way to the page's name on a narrow
-                // window. At 390px the header row is 291px wide, and the three
-                // things in it -- the brand, the title and the palette's
-                // trigger -- do not fit: the title was left 34px of a name
-                // that needs 71, so every page read "M..." on a phone. The
-                // brand is the one that can go, because the collapsed rail
-                // already carries the mark and the operator needs to know
-                // which *page* they are on.
-                className: `hidden ${SECTION_LABEL_CLASS} font-semibold sm:inline`
-              },
-              "AutoDev Console"
-            ),
-            React.createElement(
-              "span",
-              { className: `hidden sm:inline ${MUTED_TEXT_CLASS}` },
-              "/"
-            ),
-            React.createElement(
-              "h1",
-              // The page title truncates on a narrow window, and it is the one
-              // heading on the page: an ellipsized `h1` tells the operator
-              // which page they are on only partially. The full name stays on
-              // its hover title, which a phone does not have -- so the title
-              // is given the room to be read at a narrow width instead, and
-              // only shrinks when there is genuinely no room for it.
-              {
-                className: "text-base sm:text-lg font-bold text-fg truncate",
-                title: heading,
-                // Focusable so it can receive the focus after an in-place
-                // navigation, and out of the tab order so it is never a stop
-                // the operator has to walk past.
-                tabIndex: -1
-              },
-              heading
-            )
-          ),
-          description === undefined
-            ? null
-            : React.createElement(
-                "p",
-                {
-                  // The description is a sentence that explains what the
-                  // resource owns, so it wraps to a second line instead of
-                  // ellipsizing mid-clause; the full text stays on hover.
-                  className:
-                    "line-clamp-2 text-xs leading-snug text-fg-muted break-words",
-                  title: description,
-                  // A hook, because "does this page say what it is for" is a
-                  // claim about every route and has to be checkable on every
-                  // route rather than read off thirteen source files.
-                  // It carries the section, so a check can compare the line
-                  // against the canonical sentence for that resource rather
-                  // than only notice that some text is there.
-                  //
-                  // The line is marked even when the page belongs to no
-                  // section: such a page still says what it is for -- a page
-                  // that reports a missing resource or a failed read explains
-                  // its own state instead -- and a check that looked for the
-                  // line only on section pages would find nothing on exactly
-                  // the pages that say something different.
-                  "data-page-purpose": activeSection ?? ""
-                },
-                description
-              )
-        ),
-        actions === undefined
-          ? null
-          : React.createElement(
-              "div",
-              {
-                className:
-                  "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-3"
-              },
-              actions
-            )
-      ),
-      React.createElement(
-        "div",
-        { className: "flex-1 p-4 xl:p-8 min-w-0" },
-        children
-      )
-    )
+    { className: "flex items-center gap-3" },
+    React.createElement("span", {
+      className: `hidden ${SECTION_LABEL_CLASS} font-semibold sm:inline`
+    }, "AutoDev Console"),
+    React.createElement("span", { className: `hidden sm:inline ${MUTED_TEXT_CLASS}` }, "/"),
+    React.createElement("h1", {
+      className: "text-base sm:text-lg font-bold text-fg truncate",
+      title: heading,
+      tabIndex: -1
+    }, heading)
   );
+  const purpose = description === undefined
+    ? null
+    : React.createElement("p", {
+        className: "line-clamp-2 text-xs leading-snug text-fg-muted break-words",
+        title: description,
+        "data-page-purpose": activeSection ?? ""
+      }, description);
+  const titleBlock = React.createElement(
+    "div", { className: "flex min-w-0 flex-col gap-0.5" }, titleRow, purpose
+  );
+  const actionBlock = actions === undefined
+    ? null
+    : React.createElement("div", {
+        className: "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-3"
+      }, actions);
+  // Wrapping keeps the title and actions readable at phone widths.
+  const header = React.createElement("header", {
+    className: "min-h-16 border-b border-border bg-surface/50 backdrop-blur px-4 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-6 shrink-0"
+  }, titleBlock, actionBlock);
+  const main = React.createElement("main", {
+    id: "main-content",
+    // The skip link and navigation owner can focus the main region.
+    tabIndex: -1,
+    // Reserve space at the edge for the focus ring.
+    className: "flex-1 flex flex-col min-w-0 overflow-y-auto scroll-pb-1.5"
+  }, header, React.createElement("div", { className: "flex-1 p-4 xl:p-8 min-w-0" }, children));
+  return React.createElement("div", {
+    // w-full excludes the classic vertical scrollbar gutter.
+    className: "relative flex h-screen w-full bg-background text-fg overflow-hidden font-sans"
+  }, React.createElement(SkipLink), React.createElement(AppNav, { activeSection, counts }), main);
 }
 
 /**
@@ -239,46 +145,29 @@ export function ConsoleLoadingPage({
 }: {
   readonly activeSection: CanonicalNavSection | undefined;
 }): React.JSX.Element {
-  return React.createElement(
-    AppShell,
-    { activeSection },
-    React.createElement(
-      "div",
-      {
-        "data-console-loading": activeSection,
-        "aria-busy": true,
-        className: "flex flex-col gap-4"
-      },
-      React.createElement(
-        "p",
-        {
-          role: "status",
-          "aria-live": "polite",
-          className: MUTED_TEXT_CLASS
-        },
-        activeSection === undefined
-          ? "Loading…"
-          : `Loading ${activeSection.toLowerCase()}…`
-      ),
-      React.createElement(
-        "div",
-        {
-          "aria-hidden": true,
-          className: "grid grid-cols-1 gap-4 sm:grid-cols-3"
-        },
-        ...Array.from({ length: 3 }, (_, index) =>
-          React.createElement("div", {
-            key: index,
-            className: "h-24 rounded-lg border border-border bg-surface/60"
-          })
-        )
-      ),
-      React.createElement("div", {
-        "aria-hidden": true,
-        className: "h-80 rounded-lg border border-border bg-surface/60"
-      })
-    )
+  const placeholders = Array.from({ length: 3 }, (_, index) =>
+    React.createElement("div", {
+      key: index,
+      className: "h-24 rounded-lg border border-border bg-surface/60"
+    })
   );
+  const label = React.createElement("p", {
+    role: "status",
+    "aria-live": "polite",
+    className: MUTED_TEXT_CLASS
+  }, activeSection === undefined ? "Loading…" : `Loading ${activeSection.toLowerCase()}…`);
+  const content = React.createElement("div", {
+    "data-console-loading": activeSection,
+    "aria-busy": true,
+    className: "flex flex-col gap-4"
+  }, label, React.createElement("div", {
+    "aria-hidden": true,
+    className: "grid grid-cols-1 gap-4 sm:grid-cols-3"
+  }, ...placeholders), React.createElement("div", {
+    "aria-hidden": true,
+    className: "h-80 rounded-lg border border-border bg-surface/60"
+  }));
+  return React.createElement(AppShell, { activeSection }, content);
 }
 
 /**
@@ -353,68 +242,37 @@ export function ConsoleNotFoundPage({
   const others = OTHER_FAILURE_DESTINATIONS.filter(
     (other) => other !== section
   );
-  return React.createElement(
-    AppShell,
-    {
-      title,
-      description: "The requested Console route or resource does not exist."
-    },
-    React.createElement(
-      PageBody,
-      { feature: "not-found" },
-      React.createElement(
-        "div",
-        {
-          className: `${DETAIL_PANEL_CLASS} flex flex-col items-center justify-center py-16 text-center`,
-          "data-testid": "not-found-page"
-        },
-        React.createElement(
-          "span",
-          {
-            className:
-              "mb-2 font-mono text-4xl font-bold tracking-tight text-fg-muted"
-          },
-          "404"
-        ),
-        React.createElement(
-          "p",
-          { className: `mt-2 max-w-md text-sm ${MUTED_TEXT_CLASS}` },
-          "The address you followed does not map to any active AutoDev Console view or resource."
-        ),
-        React.createElement(
-          "div",
-          {
-            className: "mt-6 flex flex-wrap items-center justify-center gap-3"
-          },
-          React.createElement(
-            NavigationLink,
-            {
-              href: escape.href,
-              className: PRIMARY_BUTTON_CLASS
-            },
-            escape.label
-          ),
-          ...others.map((other) =>
-            React.createElement(
-              NavigationLink,
-              {
-                key: other,
-                href: canonicalNavPath(other),
-                className: SECONDARY_BUTTON_CLASS
-              },
-              other
-            )
-          )
-        )
-      )
-    ),
-    // The page's own "the client has taken over" marker, and the last thing in
-    // the page's content. Every other page publishes it, and this page is
-    // reachable from ten detail routes whose resource is absent -- so a caller
-    // that waits for the client the way it waits on every other page would
-    // wait forever on the one page that says the address was wrong.
-    React.createElement(HydrationMarker)
+  const otherLinks = others.map((other) =>
+    React.createElement(NavigationLink, {
+      key: other,
+      href: canonicalNavPath(other),
+      className: SECONDARY_BUTTON_CLASS
+    }, other)
   );
+  const links = React.createElement("div", {
+    className: "mt-6 flex flex-wrap items-center justify-center gap-3"
+  }, React.createElement(NavigationLink, {
+    href: escape.href,
+    className: PRIMARY_BUTTON_CLASS
+  }, escape.label), ...otherLinks);
+  const panel = React.createElement("div", {
+    className: `${DETAIL_PANEL_CLASS} flex flex-col items-center justify-center py-16 text-center`,
+    "data-testid": "not-found-page"
+  },
+    React.createElement("span", {
+      className: "mb-2 font-mono text-4xl font-bold tracking-tight text-fg-muted"
+    }, "404"),
+    React.createElement("p", { className: `mt-2 max-w-md text-sm ${MUTED_TEXT_CLASS}` },
+      "The address you followed does not map to any active AutoDev Console view or resource."
+    ),
+    links
+  );
+  return React.createElement(AppShell, {
+    title,
+    description: "The requested Console route or resource does not exist."
+  }, React.createElement(PageBody, { feature: "not-found" }, panel),
+  // Failed routes publish the same hydration marker as successful routes.
+  React.createElement(HydrationMarker));
 }
 
 export interface ConsoleErrorPageProperties {
@@ -470,87 +328,41 @@ export function ConsoleErrorPage({
   // section to borrow a name from.
   const heading =
     title ?? (activeSection === undefined ? "Render failure" : undefined);
-  return React.createElement(
-    AppShell,
-    {
-      activeSection,
-      title: heading,
-      description:
-        "An unexpected error occurred while rendering this Console view."
-    },
-    React.createElement(
-      PageBody,
-      { feature: "error-boundary" },
-      React.createElement(
-        "div",
-        {
-          role: "alert",
-          className: `${DETAIL_PANEL_SHAPE} flex flex-col gap-4 border-error/60 bg-error/10`,
-          "data-testid": "console-error-boundary"
-        },
-        React.createElement(
-          "div",
-          {
-            className:
-              "flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
-          },
-          React.createElement(
-            "h2",
-            {
-              className: "text-base font-semibold text-error tracking-tight"
-            },
-            "Console render failure"
-          ),
-          error.digest === undefined
-            ? null
-            : React.createElement(
-                "span",
-                {
-                  className:
-                    "rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
-                },
-                `digest: ${error.digest}`
-              )
-        ),
-        React.createElement(
-          "p",
-          { className: "text-sm text-fg-secondary leading-relaxed" },
-          error.message ||
-            "An unexpected error occurred while rendering this page."
-        ),
-        React.createElement(
-          "p",
-          { className: MUTED_META_CLASS },
-          "Verify that the AutoDev services are running and check browser/server logs."
-        ),
-        React.createElement(
-          "div",
-          { className: "mt-2 flex flex-wrap items-center gap-3" },
-          React.createElement(
-            "button",
-            {
-              type: "button",
-              onClick: () => {
-                reset();
-              },
-              className: PRIMARY_BUTTON_CLASS
-            },
-            "Try again"
-          ),
-          React.createElement(
-            NavigationLink,
-            {
-              href: escape.href,
-              className: SECONDARY_BUTTON_CLASS
-            },
-            escape.label
-          )
-        )
-      )
-    ),
-    // The page's own "the client has taken over" marker, and the last thing in
-    // the page's content -- the same marker every other page publishes, and
-    // the one the page's own "Try again" control belongs to.
-    React.createElement(HydrationMarker)
-  );
+  const digest = error.digest === undefined
+    ? null
+    : React.createElement("span", {
+        className: "rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
+      }, `digest: ${error.digest}`);
+  const failureHeading = React.createElement("div", {
+    className: "flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
+  }, React.createElement("h2", {
+    className: "text-base font-semibold text-error tracking-tight"
+  }, "Console render failure"), digest);
+  const actions = React.createElement("div", {
+    className: "mt-2 flex flex-wrap items-center gap-3"
+  }, React.createElement("button", {
+    type: "button",
+    onClick: () => { reset(); },
+    className: PRIMARY_BUTTON_CLASS
+  }, "Try again"), React.createElement(NavigationLink, {
+    href: escape.href,
+    className: SECONDARY_BUTTON_CLASS
+  }, escape.label));
+  const panel = React.createElement("div", {
+    role: "alert",
+    className: `${DETAIL_PANEL_SHAPE} flex flex-col gap-4 border-error/60 bg-error/10`,
+    "data-testid": "console-error-boundary"
+  }, failureHeading,
+  React.createElement("p", { className: "text-sm text-fg-secondary leading-relaxed" },
+    error.message || "An unexpected error occurred while rendering this page."
+  ),
+  React.createElement("p", { className: MUTED_META_CLASS },
+    "Verify that the AutoDev services are running and check browser/server logs."
+  ), actions);
+  return React.createElement(AppShell, {
+    activeSection,
+    title: heading,
+    description: "An unexpected error occurred while rendering this Console view."
+  }, React.createElement(PageBody, { feature: "error-boundary" }, panel),
+  React.createElement(HydrationMarker));
 }

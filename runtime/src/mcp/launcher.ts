@@ -197,17 +197,17 @@ repository's own skills stay as editable as the rest of it.
 directories: a client that sends its own roots can narrow them, never widen
 them past the workspace.
 */
-export function filesystemDirectoryArgs(
+export function filesystemDirectoryArguments(
   workspace: string,
   repositoryRoot: string
 ): string[] {
   const root = physicalPath(workspace);
   const readOnly = [
     ...new Set(resolveSkillRoots(repositoryRoot).map(physicalPath))
-  ].filter((dir) => !pathsOverlap(dir, root));
+  ].filter((directory) => !pathsOverlap(directory, root));
   return [
     "--confine-roots",
-    ...readOnly.flatMap((dir) => ["--read-only-dir", dir]),
+    ...readOnly.flatMap((directory) => ["--read-only-dir", directory]),
     "--",
     root
   ];
@@ -238,7 +238,7 @@ export function resolveMcpWorkspace(
 }
 
 /**
-The nearest ancestor of `startDir` that holds a cocoindex project, or null
+The nearest ancestor of `startDirectory` that holds a cocoindex project, or null
 when the directory sits outside every initialized cocoindex project.
 
 A project is marked by `.cocoindex_code/settings.yml`, not by the directory
@@ -249,14 +249,14 @@ workspace under it, skipped initialization, and left `ccc mcp` exiting with
 "Not in an initialized project directory". The launcher follows the same
 physical ancestors and looks for the same marker as `ccc mcp`.
 */
-export function findCocoindexProjectRoot(startDir: string): string | null {
-  let dir = physicalPath(startDir);
+export function findCocoindexProjectRoot(startDirectory: string): string | null {
+  let directory = physicalPath(startDirectory);
   for (;;) {
-    if (existsSync(path.join(dir, ".cocoindex_code", "settings.yml")))
-      return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
+    if (existsSync(path.join(directory, ".cocoindex_code", "settings.yml")))
+      return directory;
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
   }
 }
 
@@ -278,17 +278,17 @@ export function resolveCocoindexInitRoot(
 ): string {
   const resolvedHome = physicalPath(home);
   let root = physicalPath(workspace);
-  for (let dir = root; dir !== resolvedHome;) {
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
+  for (let directory = root; directory !== resolvedHome;) {
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
     if (
-      existsSync(path.join(dir, ".cocoindex_code", "settings.yml")) ||
-      existsSync(path.join(dir, ".git"))
+      existsSync(path.join(directory, ".cocoindex_code", "settings.yml")) ||
+      existsSync(path.join(directory, ".git"))
     ) {
-      root = dir;
+      root = directory;
       break;
     }
-    dir = parent;
+    directory = parent;
   }
   const coversHome = isPathWithin(root, resolvedHome);
   if (coversHome || path.dirname(root) === root)
@@ -379,7 +379,7 @@ function runMcpCommand(
     ...(name === MCP_SERVER_FILESYSTEM
       ? environment[MCP_FILESYSTEM_WORKSPACE_ONLY_ENV] === "1"
         ? ["--confine-roots", "--", physicalPath(workspace)]
-        : filesystemDirectoryArgs(workspace, repositoryRoot)
+        : filesystemDirectoryArguments(workspace, repositoryRoot)
       : [])
   ];
   const options = {

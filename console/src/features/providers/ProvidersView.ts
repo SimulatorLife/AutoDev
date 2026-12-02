@@ -97,7 +97,7 @@ export type ProvidersModelsState =
   | { readonly status: "available"; readonly data: ControlApiModelsResponse }
   | { readonly status: "unavailable"; readonly message: string };
 
-export interface ProvidersViewProps {
+export interface ProvidersViewProperties {
   readonly providers: ControlApiProvidersResponse;
   readonly models: ProvidersModelsState;
   readonly modelDiscovery: ProviderModelDiscoveryState;
@@ -521,7 +521,7 @@ export function ProvidersView({
   activeTab,
   controlFailed,
   controlRefusal
-}: ProvidersViewProps): React.JSX.Element {
+}: ProvidersViewProperties): React.JSX.Element {
   const tab = resolveActiveTabId(PROVIDERS_VIEW_TABS, activeTab, "providers");
   return React.createElement(
     PageBody,

@@ -27,7 +27,7 @@ import {
   MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
 
-export interface PermissionsViewProps {
+export interface PermissionsViewProperties {
   /**
   The policy the canonical source states.
   
@@ -115,7 +115,7 @@ export function PermissionsView({
   appliedSource,
   roleMatrices,
   executionContractObserved
-}: PermissionsViewProps): React.JSX.Element {
+}: PermissionsViewProperties): React.JSX.Element {
   const columns: ColumnDef<DataTableFeatures, RoleCapabilityMatrix>[] = [
     {
       id: "role",

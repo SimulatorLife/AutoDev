@@ -35,7 +35,7 @@ import {
 } from "@simulatorlife/autodev-data/playtesting";
 
 import {
-  PlaytestArtifactConfigurationError as PlaytestArtifactConfigError,
+  PlaytestArtifactConfigError,
   PlaytestArtifactExpiredError,
   PlaytestArtifactFormatError,
   PlaytestArtifactIntegrityError,

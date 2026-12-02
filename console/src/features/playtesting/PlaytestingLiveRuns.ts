@@ -73,7 +73,7 @@ async function confirmBatchStillRunning(
   return status === "running" || status === "persisting";
 }
 
-export interface PlaytestingLiveRunsProps {
+export interface PlaytestingLiveRunsProperties {
   readonly workspaceId: string;
   readonly scope: PlaytestingScope;
   /**
@@ -99,7 +99,7 @@ export function PlaytestingLiveRuns({
   allowCancel,
   cancelUnavailableReason,
   live
-}: PlaytestingLiveRunsProps): React.JSX.Element {
+}: PlaytestingLiveRunsProperties): React.JSX.Element {
   const { state, refresh, watching } = live;
   const [busyBatchId, setBusyBatchId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

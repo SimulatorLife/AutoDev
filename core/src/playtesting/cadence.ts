@@ -5,7 +5,7 @@ docs/playtesting-target-state.md.
 */
 
 import type {
-  PlaytestCadenceConfiguration as PlaytestCadenceConfig,
+  PlaytestCadenceConfig,
   PlaytestJudgeValidation
 } from "./artifacts.ts";
 

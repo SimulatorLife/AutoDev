@@ -175,11 +175,11 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
   for (let y = 0; y < height; y += 1) {
     const filterType = raw[y * (stride + 1)]!;
     const sourceRow = y * (stride + 1) + 1;
-    const dstRow = y * stride;
+    const destinationRow = y * stride;
     const previousRow = (y - 1) * stride;
     for (let x = 0; x < stride; x += 1) {
       const value = raw[sourceRow + x]!;
-      const left = x >= bytesPerPixel ? reconstructed[dstRow + x - bytesPerPixel]! : 0;
+      const left = x >= bytesPerPixel ? reconstructed[destinationRow + x - bytesPerPixel]! : 0;
       const up = y > 0 ? reconstructed[previousRow + x]! : 0;
       const upLeft =
         y > 0 && x >= bytesPerPixel
@@ -191,44 +191,44 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
       else if (filterType === 3) out = (value + ((left + up) >> 1)) & 0xff;
       else if (filterType === 4) out = (value + paethPredictor(left, up, upLeft)) & 0xff;
       else if (filterType !== 0) return null;
-      reconstructed[dstRow + x] = out;
+      reconstructed[destinationRow + x] = out;
     }
   }
 
   const rgba = new Uint8Array(width * height * 4);
   for (let index = 0; index < width * height; index += 1) {
-    const dst = index * 4;
+    const destination = index * 4;
     if (colorType === 6) {
       const source = index * 4;
-      rgba[dst] = reconstructed[source]!;
-      rgba[dst + 1] = reconstructed[source + 1]!;
-      rgba[dst + 2] = reconstructed[source + 2]!;
-      rgba[dst + 3] = reconstructed[source + 3]!;
+      rgba[destination] = reconstructed[source]!;
+      rgba[destination + 1] = reconstructed[source + 1]!;
+      rgba[destination + 2] = reconstructed[source + 2]!;
+      rgba[destination + 3] = reconstructed[source + 3]!;
     } else if (colorType === 2) {
       const source = index * 3;
-      rgba[dst] = reconstructed[source]!;
-      rgba[dst + 1] = reconstructed[source + 1]!;
-      rgba[dst + 2] = reconstructed[source + 2]!;
-      rgba[dst + 3] = 255;
+      rgba[destination] = reconstructed[source]!;
+      rgba[destination + 1] = reconstructed[source + 1]!;
+      rgba[destination + 2] = reconstructed[source + 2]!;
+      rgba[destination + 3] = 255;
     } else if (colorType === 0) {
       const g = reconstructed[index]!;
-      rgba[dst] = g;
-      rgba[dst + 1] = g;
-      rgba[dst + 2] = g;
-      rgba[dst + 3] = 255;
+      rgba[destination] = g;
+      rgba[destination + 1] = g;
+      rgba[destination + 2] = g;
+      rgba[destination + 3] = 255;
     } else if (colorType === 4) {
       const source = index * 2;
       const g = reconstructed[source]!;
-      rgba[dst] = g;
-      rgba[dst + 1] = g;
-      rgba[dst + 2] = g;
-      rgba[dst + 3] = reconstructed[source + 1]!;
+      rgba[destination] = g;
+      rgba[destination + 1] = g;
+      rgba[destination + 2] = g;
+      rgba[destination + 3] = reconstructed[source + 1]!;
     } else if (colorType === 3 && palette) {
       const index_ = reconstructed[index]! * 3;
-      rgba[dst] = palette[index_] ?? 0;
-      rgba[dst + 1] = palette[index_ + 1] ?? 0;
-      rgba[dst + 2] = palette[index_ + 2] ?? 0;
-      rgba[dst + 3] = 255;
+      rgba[destination] = palette[index_] ?? 0;
+      rgba[destination + 1] = palette[index_ + 1] ?? 0;
+      rgba[destination + 2] = palette[index_ + 2] ?? 0;
+      rgba[destination + 3] = 255;
     }
   }
 
@@ -255,11 +255,11 @@ function resizeRgbaNearest(
         Math.floor((x * image.width) / targetWidth)
       );
       const source = (sourceY * image.width + sourceX) * 4;
-      const dst = (y * targetWidth + x) * 4;
-      rgba[dst] = image.rgba[source]!;
-      rgba[dst + 1] = image.rgba[source + 1]!;
-      rgba[dst + 2] = image.rgba[source + 2]!;
-      rgba[dst + 3] = image.rgba[source + 3]!;
+      const destination = (y * targetWidth + x) * 4;
+      rgba[destination] = image.rgba[source]!;
+      rgba[destination + 1] = image.rgba[source + 1]!;
+      rgba[destination + 2] = image.rgba[source + 2]!;
+      rgba[destination + 3] = image.rgba[source + 3]!;
     }
   }
   return { width: targetWidth, height: targetHeight, rgba };

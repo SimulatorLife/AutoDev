@@ -2,7 +2,7 @@
 Compare immutable game-build references across JSON/string boundaries.
 */
 
-import type { PlaytestVersionedRef as PlaytestVersionedReference } from "./types.ts";
+import type { PlaytestVersionedReference } from "./types.ts";
 
 export function samePlaytestBuild(
   left: PlaytestVersionedReference | null | undefined,

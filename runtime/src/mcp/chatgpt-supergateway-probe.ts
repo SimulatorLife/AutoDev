@@ -5,11 +5,13 @@ import { createServer } from "node:net";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import {
+  chatgptPoolServerKey,
   localPoolServerKey,
   qualifiedToolNames,
   supergatewayConfigSchema
@@ -26,9 +28,17 @@ import {
   type ChatgptBackendPoolHandle,
   startChatgptBackendPool
 } from "./chatgpt-backend-pool.ts";
+import {
+  GOAL_UI_HTML,
+  GOAL_UI_MIME,
+  GOAL_UI_NAME,
+  GOAL_UI_TOOL,
+  GOAL_UI_URI
+} from "./chatgpt-goal-ui.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
 import { listPaginatedMcpTools } from "./tool-discovery.ts";
+import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
   const server = createServer();
@@ -44,21 +54,93 @@ async function allocateLoopbackPort(): Promise<number> {
   return port;
 }
 
-async function listAllTools(client: Client): Promise<string[]> {
-  const tools: string[] = [];
-  await listPaginatedMcpTools(client, (tool) => tools.push(tool.name));
-  return tools.sort(compareStrings);
-}
+type InventoryClient = Pick<
+  Client,
+  | "getServerCapabilities"
+  | "listTools"
+  | "listResources"
+  | "listResourceTemplates"
+  | "readResource"
+>;
 
-function assertApprovedCapabilities(client: Client): void {
+/**
+ * Validate the actual negotiated surface, not just its tool names. The sole
+ * reviewed non-tool capability is the static goal UI on an external
+ * workspace-control route. Local and all other surfaces remain tools-only
+ * (with native Tasks where applicable).
+ */
+export async function verifyApprovedMcpInventory(
+  client: InventoryClient,
+  expectedTools: readonly string[],
+  approvedUiTool?: string
+): Promise<void> {
   const capabilities = client.getServerCapabilities();
   if (
     capabilities?.prompts ||
-    capabilities?.resources ||
     capabilities?.logging ||
     capabilities?.completions
   ) {
     throw new Error("Unreviewed non-tool MCP capability is exposed");
+  }
+  const resources = capabilities?.resources;
+  if (approvedUiTool === undefined) {
+    if (resources !== undefined)
+      throw new Error("Unreviewed MCP resource capability is exposed");
+  } else if (!isDeepStrictEqual(resources, {})) {
+    throw new Error("Expected only the approved static MCP resource capability");
+  }
+
+  const tools: string[] = [];
+  await listPaginatedMcpTools(client, (tool) => {
+    tools.push(tool.name);
+    if (
+      approvedUiTool !== undefined &&
+      tool.name === approvedUiTool &&
+      !isDeepStrictEqual(tool._meta?.ui, { resourceUri: GOAL_UI_URI })
+    ) {
+      throw new Error("Approved goal UI tool metadata is missing or invalid");
+    }
+  });
+  if (
+    !isDeepStrictEqual(
+      tools.sort(compareStrings),
+      [...expectedTools].sort(compareStrings)
+    )
+  ) {
+    throw new Error("Discovered MCP tools do not match reviewed grants");
+  }
+
+  if (approvedUiTool === undefined) return;
+  const [listing, templates, resource] = await Promise.all([
+    client.listResources({}, { timeout: 20_000 }),
+    client.listResourceTemplates({}, { timeout: 20_000 }),
+    client.readResource({ uri: GOAL_UI_URI }, { timeout: 20_000 })
+  ]);
+  const [descriptor] = listing.resources;
+  if (
+    listing.nextCursor !== undefined ||
+    listing.resources.length !== 1 ||
+    descriptor?.uri !== GOAL_UI_URI ||
+    descriptor.mimeType !== GOAL_UI_MIME ||
+    descriptor.name !== GOAL_UI_NAME ||
+    templates.nextCursor !== undefined ||
+    templates.resourceTemplates.length !== 0
+  ) {
+    throw new Error("MCP resource catalogue does not match the approved static UI");
+  }
+  const [content] = resource.contents;
+  if (
+    resource.contents.length !== 1 ||
+    !content ||
+    content.uri !== GOAL_UI_URI ||
+    content.mimeType !== GOAL_UI_MIME ||
+    !("text" in content) ||
+    content.text !== GOAL_UI_HTML ||
+    !isDeepStrictEqual(content._meta?.ui, {
+      csp: { connectDomains: [], resourceDomains: [] }
+    })
+  ) {
+    throw new Error("MCP resource content does not match the approved static UI");
   }
 }
 
@@ -113,12 +195,7 @@ async function probeLocalSurface(
       { timeout: 20_000 }
     );
     reportPhase("local endpoint tools/list and capability validation");
-    assertApprovedCapabilities(client);
-    const tools = await listAllTools(client);
-    if (JSON.stringify(tools) !== JSON.stringify([...expected].sort(compareStrings)))
-      throw new Error(
-        `Local surface ${endpoint.pathname} does not list its role's granted tools`
-      );
+    await verifyApprovedMcpInventory(client, expected);
   } finally {
     await client.close().catch(() => {});
   }
@@ -269,6 +346,19 @@ async function probeConfiguredSupergateway(
         ...config,
         mcpServers: { [role]: surface }
       });
+      // Derive the exception from the reviewed staged role and pool manifests,
+      // never from capabilities returned by the upstream server.
+      const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
+      const controlBackend = poolConfig.servers[
+        chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)
+      ];
+      const approvedUiTool =
+        control?.tools.includes(GOAL_UI_TOOL) &&
+        controlBackend?.kind === "workspace-control" &&
+        controlBackend.role === role &&
+        controlBackend.tools.includes(GOAL_UI_TOOL)
+          ? control.toolPrefix + GOAL_UI_TOOL
+          : undefined;
       const unauthenticated = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -319,21 +409,10 @@ async function probeConfiguredSupergateway(
         reportPhase(
           `external role ${label}: tools/list and capability validation`
         );
-        assertApprovedCapabilities(primary);
-        assertApprovedCapabilities(secondary);
-
-        const [toolsA, toolsB] = await Promise.all([
-          listAllTools(primary),
-          listAllTools(secondary)
+        await Promise.all([
+          verifyApprovedMcpInventory(primary, expected, approvedUiTool),
+          verifyApprovedMcpInventory(secondary, expected, approvedUiTool)
         ]);
-        if (
-          JSON.stringify(toolsA) !== JSON.stringify(expected) ||
-          JSON.stringify(toolsB) !== JSON.stringify(expected)
-        ) {
-          throw new Error(
-            `Supergateway discovered tools do not match reviewed grants for role '${role}'`
-          );
-        }
       } finally {
         await Promise.allSettled([primary.close(), secondary.close()]);
       }

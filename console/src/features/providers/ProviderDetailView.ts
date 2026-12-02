@@ -68,7 +68,7 @@ import {
   modelEnabledColumn
 } from "./ProviderTableColumns.ts";
 
-export interface ProviderDetailViewProps {
+export interface ProviderDetailViewProperties {
   readonly provider: ControlApiProviderRecord;
   readonly tiers: ControlApiProvidersResponse["tiers"];
   readonly orchestratorTier: string;
@@ -631,7 +631,7 @@ export function ProviderDetailView({
   runtime,
   quotaExhaustion,
   controlFailed
-}: ProviderDetailViewProps): React.JSX.Element {
+}: ProviderDetailViewProperties): React.JSX.Element {
   const returnTo = providerPath(provider.id);
   return React.createElement(
     PageBody,

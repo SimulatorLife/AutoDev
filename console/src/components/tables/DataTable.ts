@@ -276,7 +276,8 @@ cell's own layout where it was, because the padding would otherwise push
 the clamped text in and the row taller.
 */
 function proseClampClass(meta: LayoutMeta): string | null {
-  if (((meta?.align ?? "truncate") !== "prose") || (meta?.clampLines === undefined)) return null;
+  if ((meta?.align ?? "truncate") !== "prose" || meta?.clampLines === undefined)
+    return null;
   return LINE_CLAMP_CLASSES[Math.trunc(meta.clampLines)] ?? null;
 }
 
@@ -484,175 +485,178 @@ export function DataTable<T extends RowData>({
   const tableElement = React.createElement(
     "table",
     {
-        // Fixed layout plus percentage widths keeps columns in their declared
-        // ratio. The minimum width is the sum of those weights, so the wrapper
-        // scrolls when the viewport cannot provide the full content budget.
-        className:
-          "w-full table-fixed divide-y divide-border text-left text-sm",
-        style: {
-          minWidth: `${tableMinWidthPx(leafColumns)}px`
-        }
-      },
-      React.createElement(
-        "thead",
-        { className: "bg-background/60 text-fg-muted font-medium" },
-        ...table.getHeaderGroups().map((headerGroup) =>
-          React.createElement(
-            "tr",
-            { key: headerGroup.id },
-            headerGroup.headers.map((header) => {
-              const col = header.column;
-              const meta = col.columnDef.meta;
-              const text = headerLabel(col);
-              return React.createElement(
-                "th",
+      // Fixed layout plus percentage widths keeps columns in their declared
+      // ratio. The minimum width is the sum of those weights, so the wrapper
+      // scrolls when the viewport cannot provide the full content budget.
+      className: "w-full table-fixed divide-y divide-border text-left text-sm",
+      style: {
+        minWidth: `${tableMinWidthPx(leafColumns)}px`
+      }
+    },
+    React.createElement(
+      "thead",
+      { className: "bg-background/60 text-fg-muted font-medium" },
+      ...table.getHeaderGroups().map((headerGroup) =>
+        React.createElement(
+          "tr",
+          { key: headerGroup.id },
+          headerGroup.headers.map((header) => {
+            const col = header.column;
+            const meta = col.columnDef.meta;
+            const text = headerLabel(col);
+            const headerContent = flexRender(
+              col.columnDef.header,
+              header.getContext()
+            );
+            return React.createElement(
+              "th",
+              {
+                key: header.id,
+                scope: "col",
+                // A header is a label, not a value: it wraps rather than
+                // truncating. Column widths are relative, so at a narrower
+                // viewport a single header can lose the few pixels it needs to
+                // fit on one line, and "CONVERGEN…" tells an operator less than
+                // two short lines do.
+                //
+                // `break-words` is `overflow-wrap: break-word`, which is exactly
+                // the two rules the target state asks for (see
+                // `docs/autodev-console-target-state.md`, "Tables"): a header
+                // wraps at word boundaries, and a single word that cannot fit
+                // its column anyway breaks rather than hiding which column it
+                // labels. It is deliberately not `break-all`, which would also
+                // split a multi-word header mid-word.
+                //
+                // This replaced `break-normal`, on the reasoning that a split
+                // label ("CONVERGENC E") reads as a rendering fault. That
+                // reasoning contradicts the spec, which names the split as the
+                // preferred outcome to the alternative -- an ellipsis or a spill
+                // that leaves the operator unable to tell which column is which.
+                // The width is still the real fix, and the spec says so first:
+                // "A column's weight must be large enough for its own header."
+                // This class is the floor under that rule, not a substitute.
+                //
+                // Measured across every table route at 1440/1024/768/390, no
+                // header currently needs to break, so this changes no rendered
+                // output today; it decides what happens when a column is
+                // rebalanced into a header too wide for its share.
+                className:
+                  "px-4 py-2.5 text-xs uppercase leading-tight tracking-wider break-words",
+                style: { width: widths.get(col.id) }
+              },
+              // The label and its help marker are one group.
+              //
+              // They were two inline spans, so the only break between them was
+              // the line break: when the column was a few pixels too narrow the
+              // marker dropped onto a line of its own, under the label it
+              // explains. A reader met a bare "?" with nothing to attach it to,
+              // and the header row grew a line to carry it -- so the same table
+              // header measured 35.5px on twelve pages and 50.5px on the two
+              // that carry a marker.
+              //
+              // A flex row keeps them together: the label is a flex item that
+              // still wraps at word boundaries inside itself, and the marker is
+              // pinned beside it. The width is still the real fix -- "A column's
+              // weight must be large enough for its own header" -- and the two
+              // views whose headers did not fit now declare one.
+              React.createElement(
+                "span",
                 {
-                  key: header.id,
-                  scope: "col",
-                  // A header is a label, not a value: it wraps rather than
-                  // truncating. Column widths are relative, so at a narrower
-                  // viewport a single header can lose the few pixels it needs to
-                  // fit on one line, and "CONVERGEN…" tells an operator less than
-                  // two short lines do.
-                  //
-                  // `break-words` is `overflow-wrap: break-word`, which is exactly
-                  // the two rules the target state asks for (see
-                  // `docs/autodev-console-target-state.md`, "Tables"): a header
-                  // wraps at word boundaries, and a single word that cannot fit
-                  // its column anyway breaks rather than hiding which column it
-                  // labels. It is deliberately not `break-all`, which would also
-                  // split a multi-word header mid-word.
-                  //
-                  // This replaced `break-normal`, on the reasoning that a split
-                  // label ("CONVERGENC E") reads as a rendering fault. That
-                  // reasoning contradicts the spec, which names the split as the
-                  // preferred outcome to the alternative -- an ellipsis or a spill
-                  // that leaves the operator unable to tell which column is which.
-                  // The width is still the real fix, and the spec says so first:
-                  // "A column's weight must be large enough for its own header."
-                  // This class is the floor under that rule, not a substitute.
-                  //
-                  // Measured across every table route at 1440/1024/768/390, no
-                  // header currently needs to break, so this changes no rendered
-                  // output today; it decides what happens when a column is
-                  // rebalanced into a header too wide for its share.
-                  className:
-                    "px-4 py-2.5 text-xs uppercase leading-tight tracking-wider break-words",
-                  style: { width: widths.get(col.id) }
+                  className: "flex items-start gap-1.5",
+                  "data-column-header": col.id
                 },
-                // The label and its help marker are one group.
-                //
-                // They were two inline spans, so the only break between them was
-                // the line break: when the column was a few pixels too narrow the
-                // marker dropped onto a line of its own, under the label it
-                // explains. A reader met a bare "?" with nothing to attach it to,
-                // and the header row grew a line to carry it -- so the same table
-                // header measured 35.5px on twelve pages and 50.5px on the two
-                // that carry a marker.
-                //
-                // A flex row keeps them together: the label is a flex item that
-                // still wraps at word boundaries inside itself, and the marker is
-                // pinned beside it. The width is still the real fix -- "A column's
-                // weight must be large enough for its own header" -- and the two
-                // views whose headers did not fit now declare one.
                 React.createElement(
                   "span",
                   {
-                    className: "flex items-start gap-1.5",
-                    "data-column-header": col.id
+                    // The label has to be allowed to shrink below its own
+                    // min-content width, or the flex row cannot narrow with
+                    // its column.
+                    //
+                    // A flex item's automatic minimum size is its min-content
+                    // size, and `overflow-wrap: break-word` -- which is what
+                    // the header's `break-words` sets -- does not reduce that
+                    // size: only `overflow-wrap: anywhere` does. So a header
+                    // that is one long word ("AVAILABILITY") cannot shrink at
+                    // all, and a column too narrow for it clips the word
+                    // instead of breaking it. That is the one case the
+                    // acceptance measures: the provider detail's model table
+                    // clipped its availability header by 23px at 390px.
+                    //
+                    // `min-w-0` makes the label shrinkable, so the inherited
+                    // `break-words` can break the word and the header wraps --
+                    // the same thing it did when the label was the header's
+                    // own text. The marker beside it already carries
+                    // `shrink-0`, so it keeps its size while the label takes
+                    // what is left.
+                    className: "min-w-0",
+                    "data-column-label": col.id
                   },
-                  React.createElement(
-                    "span",
-                    {
-                      // The label has to be allowed to shrink below its own
-                      // min-content width, or the flex row cannot narrow with
-                      // its column.
-                      //
-                      // A flex item's automatic minimum size is its min-content
-                      // size, and `overflow-wrap: break-word` -- which is what
-                      // the header's `break-words` sets -- does not reduce that
-                      // size: only `overflow-wrap: anywhere` does. So a header
-                      // that is one long word ("AVAILABILITY") cannot shrink at
-                      // all, and a column too narrow for it clips the word
-                      // instead of breaking it. That is the one case the
-                      // acceptance measures: the provider detail's model table
-                      // clipped its availability header by 23px at 390px.
-                      //
-                      // `min-w-0` makes the label shrinkable, so the inherited
-                      // `break-words` can break the word and the header wraps --
-                      // the same thing it did when the label was the header's
-                      // own text. The marker beside it already carries
-                      // `shrink-0`, so it keeps its size while the label takes
-                      // what is left.
-                      className: "min-w-0",
-                      "data-column-label": col.id
-                    },
-                    flexRender(col.columnDef.header, header.getContext())
-                  ),
-                  meta?.headerHelp === undefined
-                    ? null
-                    : React.createElement(
-                        "span",
-                        {
-                          className:
-                            "inline-flex shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted",
-                          title: meta.headerHelp,
-                          "aria-label": `${text}: ${meta.headerHelp}`,
-                          "data-column-help": col.id
-                        },
-                        "?"
-                      )
-                )
-              );
-            })
-          )
-        )
-      ),
-      React.createElement(
-        "tbody",
-        { className: "divide-y divide-border text-fg" },
-        table.getRowModel().rows.map((row) =>
-          React.createElement(
-            "tr",
-            {
-              key: row.id,
-              className: "transition-colors"
-            },
-            row.getAllCells().map((cell) => {
-              const meta = cell.column.columnDef.meta;
-              const content = cellContent(cell);
-              const isRowHeader = meta?.rowHeader === true;
-              const clamp = proseClampClass(meta);
-              const hover =
-                meta?.cellTitle?.(row.original) ??
-                truncatingCellTitle(meta, content);
-              return React.createElement(
-                isRowHeader ? "th" : "td",
-                {
-                  key: cell.id,
-                  ...(isRowHeader && { scope: "row" as const }),
-                  className: `px-4 py-3 align-top ${cellClassName(meta)}${isRowHeader ? " font-medium" : ""}`,
-                  style: { width: widths.get(cell.column.id) },
-                  // Truncation removes information, so a truncating cell keeps
-                  // the whole value on its hover title. Without this the
-                  // operator's only copy of a 60-character scope is the first
-                  // 20 pixels of it. The text is derived from the cell's own
-                  // nodes, so a cell built from spans, chips or links is covered
-                  // by the same rule as one holding a bare string.
-                  ...(hover !== undefined && { title: hover })
-                },
-                clamp === null
-                  ? content
+                  headerContent
+                ),
+                meta?.headerHelp === undefined
+                  ? null
                   : React.createElement(
-                      "div",
-                      { className: `${clamp} p-1.5 -m-1.5` },
-                      content
+                      "span",
+                      {
+                        className:
+                          "inline-flex shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted",
+                        title: meta.headerHelp,
+                        "aria-label": `${text}: ${meta.headerHelp}`,
+                        "data-column-help": col.id
+                      },
+                      "?"
                     )
-              );
-            })
-          )
+              )
+            );
+          })
         )
       )
+    ),
+    React.createElement(
+      "tbody",
+      { className: "divide-y divide-border text-fg" },
+      table.getRowModel().rows.map((row) =>
+        React.createElement(
+          "tr",
+          {
+            key: row.id,
+            className: "transition-colors"
+          },
+          row.getAllCells().map((cell) => {
+            const meta = cell.column.columnDef.meta;
+            const content = cellContent(cell);
+            const isRowHeader = meta?.rowHeader === true;
+            const clamp = proseClampClass(meta);
+            const hover =
+              meta?.cellTitle?.(row.original) ??
+              truncatingCellTitle(meta, content);
+            return React.createElement(
+              isRowHeader ? "th" : "td",
+              {
+                key: cell.id,
+                ...(isRowHeader && { scope: "row" as const }),
+                className: `px-4 py-3 align-top ${cellClassName(meta)}${isRowHeader ? " font-medium" : ""}`,
+                style: { width: widths.get(cell.column.id) },
+                // Truncation removes information, so a truncating cell keeps
+                // the whole value on its hover title. Without this the
+                // operator's only copy of a 60-character scope is the first
+                // 20 pixels of it. The text is derived from the cell's own
+                // nodes, so a cell built from spans, chips or links is covered
+                // by the same rule as one holding a bare string.
+                ...(hover !== undefined && { title: hover })
+              },
+              clamp === null
+                ? content
+                : React.createElement(
+                    "div",
+                    { className: `${clamp} p-1.5 -m-1.5` },
+                    content
+                  )
+            );
+          })
+        )
+      )
+    )
   );
   return React.createElement("div", tableRegionProperties, tableElement);
 }

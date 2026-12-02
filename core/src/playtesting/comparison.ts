@@ -31,7 +31,7 @@ import {
   type PlaytestProvenance,
   PLAYTESTS_COMPARISON_SCHEMA,
   PLAYTESTS_NOT_COMPARABLE_MODE,
-  type PlaytestVersionedRef as PlaytestVersionedReference
+  type PlaytestVersionedReference
 } from "./types.ts";
 
 /**

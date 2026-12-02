@@ -221,7 +221,7 @@ export function navigateToWholePage(
     if ((navigationState.pendingNavigation !== token) || (attempts >= MAX_ATTEMPTS)) return;
     if (!isFirst && isAtDestination(href)) return;
     attempts += 1;
-    dispatch(router, href, mode, { scroll: options.scroll });
+    dispatch(router, href, mode, { scroll: options.scroll ?? false });
   };
 
   navigationState.activeDestination = href;

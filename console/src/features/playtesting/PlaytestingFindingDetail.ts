@@ -153,7 +153,7 @@ function isEpisodeReference(reference: { readonly kind: string }): boolean {
   return reference.kind === "episode";
 }
 
-export interface PlaytestingFindingDetailProps {
+export interface PlaytestingFindingDetailProperties {
   readonly finding: PlaytestFinding;
   readonly scope: PlaytestingScope;
 }
@@ -161,7 +161,7 @@ export interface PlaytestingFindingDetailProps {
 export function PlaytestingFindingDetail({
   finding,
   scope
-}: PlaytestingFindingDetailProps): React.JSX.Element {
+}: PlaytestingFindingDetailProperties): React.JSX.Element {
   const identity = finding.identity;
   const signature = identity.failureSignature;
   return React.createElement(

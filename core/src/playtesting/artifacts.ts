@@ -44,7 +44,7 @@ import {
   PLAYTESTS_GAME_MODES,
   type PLAYTESTS_HUMAN_STUDY_SCHEMA,
   type PLAYTESTS_SESSION_REVIEW_SCHEMA,
-  type PlaytestVersionedRef as PlaytestVersionedReference,
+  type PlaytestVersionedReference,
   type PlaytestVisualAssignmentManifest
 } from "./types.ts";
 
@@ -914,7 +914,7 @@ export interface PlaytestDiscoverySessionReview {
 /**
 Evidence citation tied to the exact session packet used in a batch synthesis.
 */
-export interface PlaytestCrossSessionEvidenceRef {
+export interface PlaytestCrossSessionEvidenceReference {
   readonly episodeId: string;
   readonly packetId: string;
   readonly locator: PlaytestEvidenceLocator;
@@ -926,7 +926,7 @@ One cross-session theme; this is always a hypothesis, never verification.
 export interface PlaytestCrossSessionClaim {
   readonly kind: "pattern" | "counterexample" | "confounder";
   readonly text: string;
-  readonly evidenceRefs: readonly PlaytestCrossSessionEvidenceRef[];
+  readonly evidenceRefs: readonly PlaytestCrossSessionEvidenceReference[];
 }
 
 /**
@@ -938,10 +938,10 @@ export interface PlaytestCrossSessionExperiment {
   readonly metricId: string;
   readonly controls: readonly string[];
   readonly budget: string;
-  readonly evidenceRefs: readonly PlaytestCrossSessionEvidenceRef[];
+  readonly evidenceRefs: readonly PlaytestCrossSessionEvidenceReference[];
 }
 
-export interface PlaytestCrossSessionMetricPacketRef {
+export interface PlaytestCrossSessionMetricPacketReference {
   readonly episodeId: string;
   readonly batchId: string;
   readonly packetId: string;
@@ -999,7 +999,7 @@ export interface PlaytestCrossSessionMetricAggregationFields {
     | "unavailable"
     | "not-recorded";
   readonly method: "ratio-of-sums-within-identical-stratum-v1";
-  readonly sourcePackets: readonly PlaytestCrossSessionMetricPacketRef[];
+  readonly sourcePackets: readonly PlaytestCrossSessionMetricPacketReference[];
   readonly rows: readonly PlaytestCrossSessionMetricAggregate[];
   readonly omittedMetrics: readonly {
     readonly metricId: string;
@@ -1198,7 +1198,7 @@ export interface PlaytestJudgeValidation {
   readonly createdAt: string;
 }
 
-export interface PlaytestCadenceConfiguration {
+export interface PlaytestCadenceConfig {
   readonly workspaceId: string;
   readonly enabled: boolean;
   readonly tiers: Readonly<

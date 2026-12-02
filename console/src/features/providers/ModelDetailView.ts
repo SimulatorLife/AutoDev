@@ -38,7 +38,7 @@ import {
 } from "./provider-model-discovery.ts";
 import { ProviderModelAvailabilityBadge } from "./ProviderModelAvailabilityBadge.ts";
 
-export interface ModelDetailViewProps {
+export interface ModelDetailViewProperties {
   readonly model: ControlApiModelRecord;
   /**
   The owning provider's record, or `null` when Providers is unavailable.
@@ -83,7 +83,7 @@ export function ModelDetailView({
   modelDiscovery,
   runtime,
   controlFailed
-}: ModelDetailViewProps): React.JSX.Element {
+}: ModelDetailViewProperties): React.JSX.Element {
   const availability = providerModelAvailability(
     modelDiscovery,
     model.provider,

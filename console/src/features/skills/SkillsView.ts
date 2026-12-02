@@ -61,7 +61,7 @@ so instead of listing it as though it were live.
 The catalogue and role assignments are a single read-only view.
 */
 
-export interface SkillsViewProps {
+export interface SkillsViewProperties {
   readonly skills: readonly ScopedSkillDefinition[];
   readonly eligibility: readonly SkillEligibility[];
   /**
@@ -278,8 +278,8 @@ function configuredSkillCount(
 }
 
 function sumObserved(
-  skills: SkillsViewProps["skills"],
-  telemetry: SkillsViewProps["telemetry"],
+  skills: SkillsViewProperties["skills"],
+  telemetry: SkillsViewProperties["telemetry"],
   field: "observedExposure" | "observedUse" | "observedError"
 ): number | null {
   let total = 0;
@@ -305,7 +305,7 @@ export function SkillsView({
   telemetry,
   executionContractObserved,
   role = ""
-}: SkillsViewProps): React.JSX.Element {
+}: SkillsViewProperties): React.JSX.Element {
   const catalogNames = new Set(skills.map((skill) => skill.name));
   const eligibleSkills = new Set(
     eligibility
@@ -437,7 +437,9 @@ export function SkillsView({
       id: "eligibleRoles",
       header: "Eligible Roles",
       cell: ({ row: { original: skill } }) => {
-        const item = eligibility.find((e) => e.skill === skill.name);
+        const item = eligibility.find(
+          (skillEligibility) => skillEligibility.skill === skill.name
+        );
         return chipList({
           items:
             executionContractObserved && executionContractRevision !== null
@@ -461,7 +463,9 @@ export function SkillsView({
       id: "status",
       header: "State",
       cell: ({ row: { original: skill } }) => {
-        const item = eligibility.find((e) => e.skill === skill.name);
+        const item = eligibility.find(
+          (skillEligibility) => skillEligibility.skill === skill.name
+        );
         const badge = skillStateBadge(skill, item, executionContractRevision);
         const observed = skillObservationLine(
           telemetry.bySkill.get(skill.name)

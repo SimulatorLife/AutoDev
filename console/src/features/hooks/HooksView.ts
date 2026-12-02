@@ -35,7 +35,7 @@ import { hookOriginLabel } from "./declaration.ts";
 import { HookActionsView } from "./HookActionsView.ts";
 import { hookEventPath } from "./paths.ts";
 
-export interface HooksViewProps {
+export interface HooksViewProperties {
   readonly hooks: readonly HookDefinition[];
   readonly sourceValidity?: boolean | null | undefined;
   /**
@@ -243,7 +243,7 @@ export function HooksView({
   sourceText,
   applied,
   appliedUnavailable = null
-}: HooksViewProps): React.JSX.Element {
+}: HooksViewProperties): React.JSX.Element {
   const totalActions = hooks.reduce((accumulator, h) => accumulator + h.actions.length, 0);
   // The declaration's own counts. An invalid or unreadable source publishes
   // an empty list of events, and the two cards above the table counted it as

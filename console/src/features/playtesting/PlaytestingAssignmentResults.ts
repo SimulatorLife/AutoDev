@@ -22,7 +22,7 @@ import {
   type PlaytestingScope
 } from "./playtesting-url.ts";
 
-export interface PlaytestingAssignmentResultsProps {
+export interface PlaytestingAssignmentResultsProperties {
   readonly outcomes: readonly PlaytestRunAssignmentOutcome[] | null;
   readonly sessions: readonly PlaytestSessionReference[];
   readonly scope: PlaytestingScope;
@@ -36,7 +36,7 @@ export function PlaytestingAssignmentResults({
   scope,
   pending,
   live
-}: PlaytestingAssignmentResultsProps): React.JSX.Element {
+}: PlaytestingAssignmentResultsProperties): React.JSX.Element {
   const [showAll, setShowAll] = useState(false);
   const content =
     outcomes === null

@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import {
   type PlaytestBatch,
   type PlaytestEpisode,
-  type PlaytestGameConfiguration,
+  type PlaytestGameConfig,
   type PlaytestNumericResult,
   PLAYTESTS_BATCH_SCHEMA,
   PLAYTESTS_EPISODE_SCHEMA,
@@ -71,7 +71,7 @@ const SAMPLE_FIXTURE_ROOT = fileURLToPath(
 function setupCheckout(): {
   readonly root: string;
   readonly configBytes: Buffer;
-  readonly configuration: PlaytestGameConfiguration;
+  readonly configuration: PlaytestGameConfig;
   readonly cleanup: () => void;
 } {
   const root = mkdtempSync(
@@ -97,7 +97,7 @@ function setupCheckout(): {
     configBytes: readFileSync(configPath),
     configuration: JSON.parse(
       readFileSync(configPath, "utf8")
-    ) as PlaytestGameConfiguration,
+    ) as PlaytestGameConfig,
     cleanup: () => rmSync(root, { recursive: true, force: true })
   };
 }
@@ -105,7 +105,7 @@ function setupCheckout(): {
 function approval(checkout: {
   readonly root: string;
   readonly configBytes: Buffer;
-  readonly configuration: PlaytestGameConfiguration;
+  readonly configuration: PlaytestGameConfig;
 }): WorkspacePlaytestApproval {
   const budget = checkout.configuration.budget;
   return {
@@ -349,11 +349,11 @@ async function harness(options: {
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-mix-shift-run-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const approvalRepository = new WorkspacePlaytestApprovalRepository(
     path.join(temporaryRoot, "approvals")

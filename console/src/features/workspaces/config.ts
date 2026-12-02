@@ -23,7 +23,7 @@ A conflict and a refused update are different facts, and so is a write whose
 result could not be confirmed: the page says which one happened rather than
 reporting one generic failure for all of them.
 */
-export type WorkspaceConfigurationSaveOutcome =
+export type WorkspaceConfigSaveOutcome =
   "conflict" | "validation" | "failed";
 
 /**
@@ -34,7 +34,7 @@ the page reports no write at all rather than a write it did not measure.
 */
 export function workspaceSaveOutcomeFromQuery(
   value: string | readonly string[] | undefined
-): WorkspaceConfigurationSaveOutcome | undefined {
+): WorkspaceConfigSaveOutcome | undefined {
   const outcome = typeof value === "string" ? value : value?.[0];
   return outcome === "conflict" ||
     outcome === "validation" ||
@@ -49,8 +49,8 @@ The notice a write's outcome is reported as.
 A refused write says what happened and nothing else: the catalog was not
 changed, and the operator's edit is still in the control.
 */
-export function workspaceConfigurationSaveNotice(
-  outcome: WorkspaceConfigurationSaveOutcome | undefined,
+export function workspaceConfigSaveNotice(
+  outcome: WorkspaceConfigSaveOutcome | undefined,
   workspaceId?: string | undefined
 ): React.JSX.Element | null {
   if (outcome === undefined) return null;
@@ -79,7 +79,7 @@ A catalog that could not be read has no revision to compare a write
 against, and a catalog that is invalid cannot be written. Either way the
 control stays in place, disabled, with the reason.
 */
-export function workspaceConfigurationDisabledReason(
+export function workspaceConfigDisabledReason(
   revision: string | null,
   catalogStatus: "valid" | "invalid" | "unavailable"
 ): string | null {

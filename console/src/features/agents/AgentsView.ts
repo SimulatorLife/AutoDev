@@ -43,7 +43,7 @@ import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
 import { AGENTS_PATH } from "./paths.ts";
 
-export interface AgentsViewProps {
+export interface AgentsViewProperties {
   readonly agents: readonly AgentDefinition[];
   readonly providers?: ControlApiProvidersResponse | undefined;
   readonly runtime?: ControlApiRuntimeResponse | undefined;
@@ -69,7 +69,7 @@ export function AgentsView({
   executionContractObserved,
   controlFailed,
   controlRefusal
-}: AgentsViewProps): React.JSX.Element {
+}: AgentsViewProperties): React.JSX.Element {
   const readinessObserved =
     agents.length > 0 &&
     agents.every(

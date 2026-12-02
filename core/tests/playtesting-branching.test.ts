@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  assertPlaytestAdapterParams as assertPlaytestAdapterParameters,
+  assertPlaytestAdapterParameters,
   assertPlaytestAdapterResult,
   assertPlaytestAssignmentBranch,
   assertPlaytestBranchLineage,

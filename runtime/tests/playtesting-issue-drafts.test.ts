@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildPlaytestFindingIdentity,
   type PlaytestFinding,
-  type PlaytestGameConfiguration,
+  type PlaytestGameConfig,
   type WorkspacePlaytestApproval
 } from "@simulatorlife/autodev-core";
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
@@ -64,7 +64,7 @@ committed build it would run, which is what makes this a boundary test.
 function setupCheckout(githubIssues: "disabled" | "review"): {
   readonly root: string;
   readonly configBytes: Buffer;
-  readonly configuration: PlaytestGameConfiguration;
+  readonly configuration: PlaytestGameConfig;
   readonly cleanup: () => void;
 } {
   const root = mkdtempSync(
@@ -94,7 +94,7 @@ function setupCheckout(githubIssues: "disabled" | "review"): {
   return {
     root,
     configBytes: readFileSync(configPath),
-    configuration: config_ as unknown as PlaytestGameConfiguration,
+    configuration: config_ as unknown as PlaytestGameConfig,
     cleanup: () => rmSync(root, { recursive: true, force: true })
   };
 }
@@ -103,7 +103,7 @@ function approval(
   checkout: {
     root: string;
     configBytes: Buffer;
-    configuration: PlaytestGameConfiguration;
+    configuration: PlaytestGameConfig;
   },
   overrides: Partial<WorkspacePlaytestApproval> = {}
 ): WorkspacePlaytestApproval {
@@ -207,11 +207,11 @@ async function harness(
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-issue-drafts-run-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const approvalRepository = new WorkspacePlaytestApprovalRepository(
     path.join(temporaryRoot, "approvals")

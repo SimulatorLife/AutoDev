@@ -34,7 +34,7 @@ import {
 import type { PromptHistoryState } from "./history-state.ts";
 import { PromptMarkdown } from "./prompt-markdown.ts";
 
-export interface PromptDetailViewProps {
+export interface PromptDetailViewProperties {
   readonly prompt: PromptDocument;
   /**
   Desired-vs-actual state the Runtime derived for this resource. The detail
@@ -316,7 +316,7 @@ export function PromptDetailView({
   history,
   selectedVersion,
   versionSelectionError
-}: PromptDetailViewProps): React.JSX.Element {
+}: PromptDetailViewProperties): React.JSX.Element {
   const lineCount = prompt.content ? prompt.content.split("\n").length : 0;
   const characterCount = prompt.content ? prompt.content.length : 0;
   const isRole = prompt.kind === "role" || prompt.path.includes("roles");

@@ -1,7 +1,7 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import type {
-  PlaytestCrossSessionEvidenceRef as PlaytestCrossSessionEvidenceReference,
+  PlaytestCrossSessionEvidenceReference,
   PlaytestCrossSessionMetricAggregation,
   PlaytestCrossSessionSynthesis
 } from "./artifacts.ts";

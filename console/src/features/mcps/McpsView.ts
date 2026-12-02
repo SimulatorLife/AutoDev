@@ -44,7 +44,7 @@ generated role projection. The Runtime's observation says what it has
 declared server is never presented as a connected one.
 */
 
-export interface McpsViewProps {
+export interface McpsViewProperties {
   readonly servers: readonly McpServerResource[];
   /**
   What the Runtime has observed of the MCP servers it has seen.
@@ -73,7 +73,7 @@ export function McpsView({
   runtime,
   validationIssues,
   sourceValidity
-}: McpsViewProps): React.JSX.Element {
+}: McpsViewProperties): React.JSX.Element {
   const observations = new Map(
     (runtime?.servers ?? []).map((server) => [server.name, server] as const)
   );

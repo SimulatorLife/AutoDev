@@ -18515,7 +18515,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
       "Provides revision-bound revocation fields and submits through the in-place workspace mutation handler."
     ],
     [
-      join("src", "features", "workspaces", "WorkspaceConfigurationForm.ts"),
+      join("src", "features", "workspaces", "WorkspaceConfigForm.ts"),
       "Holds the canonical configuration an operator is editing and submits it through the same-origin workspace configuration route; it never drives the router."
     ],
     [

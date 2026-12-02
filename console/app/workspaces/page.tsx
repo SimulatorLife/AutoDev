@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import React from "react";
 
-import { workspaceSaveOutcomeFromQuery } from "../../src/features/workspaces/configuration.ts";
+import { workspaceSaveOutcomeFromQuery } from "../../src/features/workspaces/config.ts";
 import {
   type WorkspaceApprovalLookup,
   WorkspacesView

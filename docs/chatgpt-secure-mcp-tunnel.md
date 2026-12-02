@@ -8,7 +8,15 @@ Manually opened conversations are observed when they execute a permitted AutoDev
 
 ## Planned ChatGPT web goal compatibility
 
-The [canonical ChatGPT web goal continuation target](autodev-console-target-state.md#chatgpt-web-goal-continuation) requires `/goal <objective>` in ordinary Chat mode to activate bounded same-conversation follow-ups until verified completion or an explicit stop. The existing plugin/tunnel is the authenticated goal lifecycle and tool ingress; it does not receive raw prompts or observe native turn completion. Goal command recognition and subsequent-turn transport require independent qualification. Work-mode MCP Events are optional and do not satisfy the standard Chat requirement. This capability is planned, not an existing tunnel feature.
+The [canonical ChatGPT web goal continuation target](autodev-console-target-state.md#chatgpt-web-goal-continuation) requires `/goal <objective>` in ordinary Chat mode to activate bounded same-conversation follow-ups until verified completion or an explicit stop. The existing plugin/tunnel is the authenticated goal lifecycle and tool ingress; it does not receive raw prompts or observe native turn completion. Goal command recognition and subsequent-turn transport require independent qualification. Work-mode MCP Events are optional and do not satisfy the standard Chat requirement. Automatic continuation remains unqualified. The gateway exposes a persistent goal lifecycle and a user-confirmed MCP Apps transport probe; neither establishes automatic turn readiness or unattended dispatch.
+
+### ChatGPT web goal transport probe
+
+The source registers a single static MCP Apps resource, `ui://autodev/goal-probe-v1.html`, linked from `workspace__render_goal_probe`. Only the external gateway-owned workspace-control backend with that tool enabled advertises the resource; the pool validates the exact URI and static payload. Resource subscriptions and arbitrary backend resources remain denied. The resource contains no credentials, goal state or workspace data.
+
+For live qualification, install the updated Runtime using `pnpm run install:autodev` and refresh the AutoDev plugin. In an ordinary ChatGPT web Chat conversation with an authorized workspace, request the AutoDev goal transport probe. Confirm the native component renders, click **Send test message** once, and verify that the same conversation receives the probe message and a reply of `AUTODEV_GOAL_PROBE_OK`. No goal or development work should start. Verify that an unbound conversation cannot enable the probe and that another click cannot resend from the same mounted component. If the host rejects the request or acknowledgment is missing, do not retry automatically. Rendering and a host acknowledgment are not proof of automatic continuation, native turn completion, or unattended dispatch.
+
+### Gateway and tunnel architecture
 
 AutoDev publishes a private, role-bound MCP surface to ChatGPT through OpenAI Secure MCP Tunnel. Two LaunchAgents split the work:
 
@@ -76,7 +84,7 @@ The self-service Runtime implementation is pending the live cutover gate. Once i
 - `workspace__list_workspaces` lists eligible projects, not arbitrary host directories.
 - `workspace__get_workspace` reports this conversation's assignment.
 - `workspace__set_workspace` assigns an eligible project by exact name or absolute project directory. Repeating the same assignment is idempotent.
-- `workspace__change_workspace` intentionally switches to a different eligible project only after the current workspace's calls, retained native tasks and available XACPX coordinator activity have settled. The switch creates a new scope; old task and child handles never move to it.
+- `workspace__change_workspace` validates the destination before disturbing the old binding; selecting the same project is idempotent. A real change fences new calls to the old scope and requires its native tasks to settle. For a role with XACPX, the authenticated binding provisions its exact existing coordinator, and the gateway requests `coordinator.retire_workspace` through the canonical affinity-routed Router IPC. The owner must reject active tasks, pending/running peer requests, unreachable workers, quarantine or uncertain cleanup, and acknowledge the settled close before the old frontend and affinity are retired. Empty task/agent lists, missing owners, old workers, timeouts and malformed acknowledgements do not prove settlement. No uncertain close is automatically replayed. The switch creates a new scope; old task and child handles never move to it.
 
 A first workspace-bound call with an absolute path in a recognized tool schema may establish the same assignment automatically. Relative paths and no-argument commands never guess a workspace. Ask the assistant to work on a project; it can select the project before the first dependent call. No project registration, per-conversation digest entry, routine operator approval, restart or reinstall is needed for subsequent eligible projects.
 

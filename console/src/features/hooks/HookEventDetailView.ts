@@ -30,7 +30,7 @@ import { hookOriginLabel } from "./declaration.ts";
 import { HookActionsView } from "./HookActionsView.ts";
 import { HOOKS_PATH } from "./paths.ts";
 
-export interface HookEventDetailViewProps {
+export interface HookEventDetailViewProperties {
   /**
   The event's declaration, as the target receives it.
   
@@ -138,7 +138,7 @@ export function HookEventDetailView({
   sourceText,
   applied,
   appliedUnavailable = null
-}: HookEventDetailViewProps): React.JSX.Element {
+}: HookEventDetailViewProperties): React.JSX.Element {
   return React.createElement(
     PageBody,
     {

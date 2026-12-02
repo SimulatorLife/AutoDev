@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 
 import {
-  assertPlaytestAdapterParams,
+  assertPlaytestAdapterParameters,
   assertPlaytestAdapterResult,
   assertPlaytestJsonRpcNotification,
   assertPlaytestJsonRpcRequest,
@@ -540,7 +540,7 @@ export class PlaytestAdapterClient {
   the call resolves as success. A revision mismatch resolves as a typed
   `staleRevision` rejection without any retry.
   */
-  step(parameters: PlaytestStepParams): Promise<PlaytestAdapterCallResult> {
+  step(parameters: PlaytestStepParameters): Promise<PlaytestAdapterCallResult> {
     return this.call(GAME_STEP_METHOD, {
       episodeId: parameters.episodeId,
       actionId: parameters.actionId,
@@ -1338,7 +1338,7 @@ export class PlaytestAdapterClient {
       );
     }
     try {
-      assertPlaytestAdapterParams(method, parameters);
+      assertPlaytestAdapterParameters(method, parameters);
     } catch (error) {
       return Promise.resolve(
         this.transportErrorResult(
@@ -1596,7 +1596,7 @@ export class PlaytestAdapterProtocolError extends Error {
 /**
 Parameters accepted by {@link PlaytestAdapterClient.step}.
 */
-export interface PlaytestStepParams {
+export interface PlaytestStepParameters {
   readonly episodeId: string;
   readonly actionId: string;
   readonly expectedRevision: number;

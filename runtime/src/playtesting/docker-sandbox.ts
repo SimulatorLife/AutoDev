@@ -45,7 +45,7 @@ import type {
 import {
   type ApprovedPlaytestDefinition,
   loadApprovedPlaytestDefinition
-} from "./approved-configuration.ts";
+} from "./approved-config.ts";
 
 const SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
 const RUN_ID_PATTERN = /^[A-Za-z\d][A-Za-z\d._:-]{0,127}$/u;
@@ -170,20 +170,16 @@ export class PlaytestSandboxExecutionError extends Error {
   }
 }
 
-export type PlaytestSpawnFn = (
+export type PlaytestSpawnCallback = (
   command: string,
   arguments_: readonly string[],
   options: SpawnOptions
 ) => ChildProcess;
-export type PlaytestSpawnFunction = PlaytestSpawnFn;
-
-export type PlaytestExecFileFn = (
+export type PlaytestExecFileCallback = (
   file: string,
   arguments_: readonly string[],
   options?: ExecFileSyncOptionsWithStringEncoding | ExecFileSyncOptions
 ) => string | Buffer;
-export type PlaytestExecFileFunction = PlaytestExecFileFn;
-
 export interface PlaytestSandboxHandle extends PlaytestAdapterStreams {
   readonly runId: string;
   readonly containerName: string;
@@ -209,12 +205,12 @@ export interface PlaytestSandboxLaunchOptions {
   readonly maxOutputBytes?: number;
   readonly maxArtifactFiles?: number;
   readonly maxArtifactBytes?: number;
-  readonly spawn?: PlaytestSpawnFn;
-  readonly execFile?: PlaytestExecFileFn;
+  readonly spawn?: PlaytestSpawnCallback;
+  readonly execFile?: PlaytestExecFileCallback;
   readonly inspectImage?: (
     imageDigest: string,
     socket: string,
-    configDir: string
+    configDirectory: string
   ) => Promise<boolean> | boolean;
   readonly now?: () => number;
 }
@@ -627,7 +623,8 @@ export function verifyLocalDockerImage(
   imageDigest: string,
   socket: string,
   dockerConfigDirectory: string,
-  execFileFunction: PlaytestExecFileFn = execFileSync as unknown as PlaytestExecFileFn
+  execFileFunction: PlaytestExecFileCallback =
+    execFileSync as unknown as PlaytestExecFileCallback
 ): void {
   try {
     const output = execFileFunction(
@@ -929,10 +926,10 @@ export function scanAndValidateStagingDirectory(
 
   chmodSync(stagingDirectory, 0o700);
 
-  function walk(currentDir: string): void {
-    const entries = readdirSync(currentDir, { withFileTypes: true });
+  function walk(currentDirectory: string): void {
+    const entries = readdirSync(currentDirectory, { withFileTypes: true });
     for (const entry of entries) {
-      const fullPath = path.join(currentDir, entry.name);
+      const fullPath = path.join(currentDirectory, entry.name);
       const stat = lstatSync(fullPath);
 
       if (stat.isSymbolicLink()) {
@@ -1006,7 +1003,7 @@ function stageContainerArtifacts(
   containerName: string,
   maxArtifactBytes: number,
   maxArtifactFiles: number,
-  execFileFunction: PlaytestExecFileFn
+  execFileFunction: PlaytestExecFileCallback
 ): StagedArtifactsResult {
   const stagingCandidate = mkdtempSync(
     path.join(tmpdir(), "autodev-playtest-staging-")
@@ -1201,7 +1198,7 @@ async function verifyApprovedImage(
   prepared: PreparedPlaytestSandbox,
   socket: string,
   configDirectory: string,
-  execFileFunction: PlaytestExecFileFn,
+  execFileFunction: PlaytestExecFileCallback,
   options: PlaytestSandboxLaunchOptions | undefined,
   stagedInput: StagedInputArtifacts,
   configCleanup: () => void
@@ -1274,7 +1271,7 @@ function buildApprovedRunArguments(input: {
 function spawnApprovedDocker(input: {
   readonly runArgs: string[];
   readonly env: NodeJS.ProcessEnv;
-  readonly spawnFn: PlaytestSpawnFn;
+  readonly spawnFn: PlaytestSpawnCallback;
   readonly stagedInput: StagedInputArtifacts;
   readonly configCleanup: () => void;
 }): ChildProcess {
@@ -1310,10 +1307,10 @@ export async function launchPlaytestSandbox(
 
   const runId = options?.runId ?? `run-${randomUUID()}`;
   const containerName = getPlaytestContainerName(runId);
-  const execFileFunction: PlaytestExecFileFn =
-    options?.execFile ?? (execFileSync as unknown as PlaytestExecFileFn);
-  const spawnFunction: PlaytestSpawnFn =
-    options?.spawn ?? (spawn as unknown as PlaytestSpawnFn);
+  const execFileFunction: PlaytestExecFileCallback =
+    options?.execFile ?? (execFileSync as unknown as PlaytestExecFileCallback);
+  const spawnFunction: PlaytestSpawnCallback =
+    options?.spawn ?? (spawn as unknown as PlaytestSpawnCallback);
   const nowFunction = options?.now ?? Date.now;
   touchSnapshot(prepared.checkoutRoot, nowFunction());
   const { staged: stagedInputArtifacts, maxOutputBytes: maxArtifactBytes } =

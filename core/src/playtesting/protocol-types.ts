@@ -22,11 +22,11 @@ export interface PlaytestArtifactReference {
 /**
 `game.capabilities` is always the first call on a newly started adapter.
 */
-export interface GameCapabilitiesParams {
+export interface GameCapabilitiesParameters {
   readonly protocolVersion: 1;
 }
 
-export interface GameResetParams {
+export interface GameResetParameters {
   readonly seed: string;
   readonly scenarioId: string;
   readonly approvedVariantHash: string;
@@ -64,7 +64,7 @@ export interface PlaytestCheckpointDigest {
   readonly rngCheckpoint: GameRngCheckpoint;
 }
 
-export interface GameEpisodeRevisionParams {
+export interface GameEpisodeRevisionParameters {
   readonly episodeId: string;
   readonly expectedRevision: number;
 }
@@ -89,7 +89,7 @@ export interface GameLegalActionsResult {
   readonly actions: readonly GameLegalAction[];
 }
 
-export interface GameStepParams extends GameEpisodeRevisionParams {
+export interface GameStepParameters extends GameEpisodeRevisionParameters {
   readonly actionId: string;
 }
 
@@ -169,14 +169,14 @@ export interface GameSnapshotResult {
   readonly integrityHash: string | null;
 }
 
-export interface GameSnapshotParams extends GameEpisodeRevisionParams {
+export interface GameSnapshotParameters extends GameEpisodeRevisionParameters {
   /**
   Digest-only checkpoints avoid writing a large engine image per decision.
   */
   readonly includeArtifact: boolean;
 }
 
-export interface GameReplayParams {
+export interface GameReplayParameters {
   readonly trace: PlaytestArtifactReference;
   readonly expectedBuildSha: string;
   /**
@@ -197,7 +197,7 @@ export interface GameReplayResult {
   readonly diagnostics: readonly string[];
 }
 
-export interface GameForkParams {
+export interface GameForkParameters {
   readonly snapshot: PlaytestArtifactReference;
   readonly alternativeActionId: string;
   readonly rngPolicy: "same-stream" | "independent-stream" | "declared-policy";
@@ -211,7 +211,7 @@ export interface GameForkResult {
   readonly rngCheckpoint: GameRngCheckpoint;
 }
 
-export interface GameCaptureRangeParams extends GameEpisodeRevisionParams {
+export interface GameCaptureRangeParameters extends GameEpisodeRevisionParameters {
   /**
   Inclusive, zero-based decision-step bounds, matching PlaytestEpisodeStep.step.
   */
@@ -224,7 +224,7 @@ export interface GameCaptureEvent {
   readonly type: string;
   readonly phaseId: string | null;
   /**
-  Zero-based decision step, matching GameCaptureRangeParams and the trace.
+  Zero-based decision step, matching GameCaptureRangeParameters and the trace.
   */
   readonly step: number;
   readonly revision: number;
@@ -247,7 +247,7 @@ export interface GameCaptureFrameResult {
   readonly artifact: PlaytestArtifactReference;
 }
 
-export interface GameCancelParams {
+export interface GameCancelParameters {
   readonly requestId: string;
 }
 
@@ -260,14 +260,14 @@ export interface GameCancelResult {
   readonly episodeDisposition: "unchanged" | "aborted" | "unknown";
 }
 
-export interface GameEventNotificationParams {
+export interface GameEventNotificationParameters {
   readonly episodeId: string;
   readonly revision: number;
   readonly eventSequence: number;
   readonly event: GameCaptureEvent;
 }
 
-export interface GameProgressNotificationParams {
+export interface GameProgressNotificationParameters {
   readonly requestId: string;
   readonly completed: number;
   readonly total: number;

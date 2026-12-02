@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { filesystemMcpServer } from "../src/mcp/filesystem-server.ts";
-import { filesystemDirectoryArgs as filesystemDirectoryArguments } from "../src/mcp/launcher.ts";
+import { filesystemDirectoryArguments } from "../src/mcp/launcher.ts";
 
 const LAUNCHER = fileURLToPath(
   new URL("../src/mcp/launcher.ts", import.meta.url)

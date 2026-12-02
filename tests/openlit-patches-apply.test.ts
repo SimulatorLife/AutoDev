@@ -52,13 +52,13 @@ function run(
   cwd: string,
   environment?: NodeJS.ProcessEnv
 ) {
-  const res = spawnSync(command, arguments_, {
+  const processResult = spawnSync(command, arguments_, {
     cwd,
     ...(environment && { env: environment }),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"]
   });
-  return { status: res.status ?? -1, stdout: res.stdout, stderr: res.stderr };
+  return { status: processResult.status ?? -1, stdout: processResult.stdout, stderr: processResult.stderr };
 }
 
 function patchRangeCount(range: string): number | null {
@@ -122,7 +122,7 @@ function assertPatchHunkCounts(patchPath: string): void {
 }
 
 function freshClone(): string {
-  const dir = mkdtempSync(join(tmpdir(), "autodev-openlit-patch-check-"));
+  const cloneDirectory = mkdtempSync(join(tmpdir(), "autodev-openlit-patch-check-"));
   const clone = run(
     "git",
     [
@@ -130,24 +130,24 @@ function freshClone(): string {
       "--filter=blob:none",
       "--quiet",
       "https://github.com/openlit/openlit.git",
-      dir
+      cloneDirectory
     ],
     process.cwd()
   );
   if (clone.status !== 0) {
     throw new Error(`git clone failed: ${clone.stderr}`);
   }
-  const checkout = run("git", ["checkout", "--quiet", PINNED_COMMIT], dir);
+  const checkout = run("git", ["checkout", "--quiet", PINNED_COMMIT], cloneDirectory);
   if (checkout.status !== 0) {
     throw new Error(`git checkout ${PINNED_COMMIT} failed: ${checkout.stderr}`);
   }
-  const rev = run("git", ["rev-parse", "HEAD"], dir);
+  const rev = run("git", ["rev-parse", "HEAD"], cloneDirectory);
   if (rev.stdout.trim() !== PINNED_COMMIT) {
     throw new Error(
       `pinned commit mismatch: HEAD is ${rev.stdout.trim()}, expected ${PINNED_COMMIT}`
     );
   }
-  return dir;
+  return cloneDirectory;
 }
 
 /**
@@ -158,13 +158,13 @@ its own wording, and the repetition is what pushed the removal assertions
 past the complexity ceiling. One loop, so a retired product is one call.
 */
 function assertPathsRemoved(
-  dir: string,
+  directory: string,
   paths: readonly string[],
   reason: string
 ): void {
   for (const removed of paths) {
     assert.equal(
-      existsSync(join(dir, removed)),
+      existsSync(join(directory, removed)),
       false,
       `${removed} must not survive the ${reason}`
     );
@@ -179,12 +179,12 @@ depends on have to still be there, and they were checked with the same
 loop written out again.
 */
 function assertPathsSurvive(
-  dir: string,
+  directory: string,
   paths: readonly string[],
   reason: string
 ): void {
   for (const path of paths) {
-    assert.ok(existsSync(join(dir, path)), `${path} ${reason}`);
+    assert.ok(existsSync(join(directory, path)), `${path} ${reason}`);
   }
 }
 
@@ -194,13 +194,13 @@ their surviving read paths are not. Kept out of the apply test body so the
 per-patch removals stay readable and the callback stays under the
 complexity ceiling.
 */
-function assertRemovedOpenlitAdminSurfaces(dir: string) {
+function assertRemovedOpenlitAdminSurfaces(directory: string) {
   // The board-authoring product is gone: there is no board,
   // folder, widget or board-widget module, and no ClickHouse table
   // behind them. The AutoDev Usage board survives as a read-only seed
   // that runWidgetQuery reads directly.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/lib/platform/manage-dashboard/board.ts",
       "src/client/src/lib/platform/manage-dashboard/board-format.ts",
@@ -223,7 +223,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // nothing writes widget rows any more, so an id lookup would fail
   // every panel at run time.
   const widgetRunner = readFileSync(
-    join(dir, "src/client/src/lib/platform/manage-dashboard/widget.ts"),
+    join(directory, "src/client/src/lib/platform/manage-dashboard/widget.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -234,7 +234,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // The Usage endpoint is the surviving caller of that reader, so it has to
   // hand the runner the seeded definition rather than an id lookup.
   const usageRoute = readFileSync(
-    join(dir, "src/client/src/app/api/autodev/usage/route.ts"),
+    join(directory, "src/client/src/app/api/autodev/usage/route.ts"),
     "utf8"
   );
   assert.match(
@@ -259,7 +259,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   const usageLayout = JSON.parse(
     readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json"
       ),
       "utf8"
@@ -315,7 +315,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     /widgets: \[\.\.\.widgets, \.\.\.gitWidgets, \.\.\.launchWidgets\]/u
   );
   const agentLaunchReader = readFileSync(
-    join(dir, "src/client/src/lib/autodev/usage-agent-launches.ts"),
+    join(directory, "src/client/src/lib/autodev/usage-agent-launches.ts"),
     "utf8"
   );
   assert.match(agentLaunchReader, /autodev\.agent\.launches/u);
@@ -326,7 +326,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "patch 84 must schedule agent-launch queries through the Usage queue"
   );
   const gitMetricReader = readFileSync(
-    join(dir, "src/client/src/lib/autodev/usage-git-metrics.ts"),
+    join(directory, "src/client/src/lib/autodev/usage-git-metrics.ts"),
     "utf8"
   );
   assert.match(gitMetricReader, /signal: "metrics"/u);
@@ -345,7 +345,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   assert.match(gitMetricReader, /commit_identity/u);
   const counterDeltaQuery = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts"
     ),
     "utf8"
@@ -390,14 +390,14 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     /readGitUsageWidgets\(selection, timeRange, runUsageQuery\)/u
   );
   const usageScheduler = readFileSync(
-    join(dir, "src/client/src/lib/autodev/usage-query-scheduler.ts"),
+    join(directory, "src/client/src/lib/autodev/usage-query-scheduler.ts"),
     "utf8"
   );
   assert.match(usageScheduler, /USAGE_QUERY_CONCURRENCY = 8/u);
   assert.match(usageScheduler, /queue\.shift\(\)/u);
   const usageSchedulerTests = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/__tests__/lib/autodev/usage-query-scheduler.test.ts"
     ),
     "utf8"
@@ -409,7 +409,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
   assert.match(usageSchedulerTests, /starts\)\.toEqual\(Array\.from/u);
   const usageSessionRoute = readFileSync(
-    join(dir, "src/client/src/app/api/autodev/usage/session/route.ts"),
+    join(directory, "src/client/src/app/api/autodev/usage/session/route.ts"),
     "utf8"
   );
   assert.match(
@@ -471,7 +471,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   }
   const usageSessionTests = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts"
     ),
     "utf8"
@@ -487,7 +487,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   assert.match(usageSessionTests, /sortDirection: "asc"/u);
   assert.match(usageSessionTests, /expect\(body\.hasMore\)\.toBe\(false\)/u);
   const middlewareAuth = readFileSync(
-    join(dir, "src/client/src/middleware/check-auth.ts"),
+    join(directory, "src/client/src/middleware/check-auth.ts"),
     "utf8"
   );
   assert.match(
@@ -496,7 +496,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the fixed session route must reach its own dedicated Usage bearer check"
   );
   const usageApiSource = readFileSync(
-    join(dir, "src/client/src/lib/autodev/usage-api.ts"),
+    join(directory, "src/client/src/lib/autodev/usage-api.ts"),
     "utf8"
   );
   const usageVariableIds = usageApiSource.slice(
@@ -509,7 +509,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "session IDs must not become Usage filter dimensions"
   );
   const usageRouteTests = readFileSync(
-    join(dir, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"),
+    join(directory, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"),
     "utf8"
   );
   assert.match(usageRouteTests, /autodev-openlit-usage-v5/u);
@@ -527,7 +527,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   assert.match(usageRouteTests, /autodev-codex-tools-mcp/u);
   const variableLookup = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/lib/platform/dashboard-variables/distinct-values.ts"
     ),
     "utf8"
@@ -541,7 +541,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // Dropped tables must be dropped on existing installs, not left behind.
   const dropAuthoring = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/clickhouse/migrations/drop-dashboard-authoring-migration.ts"
     ),
     "utf8"
@@ -560,7 +560,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   }
 
   const boardMigrations = readFileSync(
-    join(dir, "src/client/src/clickhouse/migrations/index.ts"),
+    join(directory, "src/client/src/clickhouse/migrations/index.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -580,7 +580,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // the tables behind leaves a store with no owner: something that believes
   // it is looking at prompts can still read rows out of it.
   const dropPrompt = readFileSync(
-    join(dir, "src/client/src/clickhouse/migrations/drop-prompt-migration.ts"),
+    join(directory, "src/client/src/clickhouse/migrations/drop-prompt-migration.ts"),
     "utf8"
   );
   for (const table of [
@@ -611,7 +611,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // registered. The tables are dropped for the same reason the prompt tables
   // are: storage with no owner is still a place something can read rows from.
   const dropAgents = readFileSync(
-    join(dir, "src/client/src/clickhouse/migrations/drop-agents-migration.ts"),
+    join(directory, "src/client/src/clickhouse/migrations/drop-agents-migration.ts"),
     "utf8"
   );
   for (const table of ["openlit_agents_summary", "openlit_agent_versions"]) {
@@ -632,7 +632,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "no migration may create the removed Agents Hub tables"
   );
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/api/agents/route.ts",
       "src/client/src/app/api/agents/materialize/route.ts",
@@ -649,7 +649,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // observability pages read it, and it reads otel_traces, not the tables the
   // Agents Hub owned.
   assertPathsSurvive(
-    dir,
+    directory,
     [
       "src/client/src/app/api/coding-agents/sessions/route.ts",
       "src/client/src/app/api/coding-agents/users/route.ts",
@@ -666,7 +666,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // 404 is a second answer to "what routes does this product serve", and it
   // is the wrong one.
   const openapi = readFileSync(
-    join(dir, "src/client/public/openapi.yaml"),
+    join(directory, "src/client/public/openapi.yaml"),
     "utf8"
   );
   for (const route of [
@@ -699,7 +699,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
 
   // The Vault administration product is gone; its read paths are not.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/(playground)/vault/page.tsx",
       "src/client/src/components/(playground)/vault/form.tsx",
@@ -711,13 +711,13 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "Vault administration removal"
   );
   assert.equal(
-    existsSync(join(dir, "src/client/src/app/api/vault/get-secrets/route.ts")),
+    existsSync(join(directory, "src/client/src/app/api/vault/get-secrets/route.ts")),
     true,
     "the SDK read endpoint backs both bundled OpenLIT SDKs and must survive"
   );
 
   const vaultModule = readFileSync(
-    join(dir, "src/client/src/lib/platform/vault/index.ts"),
+    join(directory, "src/client/src/lib/platform/vault/index.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -739,7 +739,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   }
 
   const vaultSidebar = readFileSync(
-    join(dir, "src/client/src/constants/sidebar.tsx"),
+    join(directory, "src/client/src/constants/sidebar.tsx"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -749,7 +749,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
 
   const vaultRoutes = readFileSync(
-    join(dir, "src/client/src/constants/route.ts"),
+    join(directory, "src/client/src/constants/route.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -764,7 +764,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
 
   const vaultMiddleware = readFileSync(
-    join(dir, "src/client/src/middleware.ts"),
+    join(directory, "src/client/src/middleware.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -778,7 +778,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // picker, and it must keep round-tripping a credential that already exists.
   const evaluationConfig = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/evaluations/evaluation-configuration.tsx"
     ),
     "utf8"
@@ -796,7 +796,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // `dashboards_total` counted a table nothing writes; reporting it would
   // have sent a frozen number to PostHog forever.
   const snapshot = readFileSync(
-    join(dir, "src/client/src/lib/platform/telemetry-snapshot/index.ts"),
+    join(directory, "src/client/src/lib/platform/telemetry-snapshot/index.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -809,7 +809,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // board editor went away.
   const distinctValues = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/lib/platform/dashboard-variables/distinct-values.ts"
     ),
     "utf8"
@@ -828,7 +828,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // The fork's agents workspace duplicated the AutoDev Console's Agents
   // surface and is gone; the data plane it fed is not.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/(playground)/agents/page.tsx",
       "src/client/src/app/(playground)/agents/[agentKey]/page.tsx",
@@ -840,7 +840,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   assert.equal(
     existsSync(
       join(
-        dir,
+        directory,
         "src/client/src/components/(playground)/observability/agent-scope-provider.tsx"
       )
     ),
@@ -848,13 +848,13 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the agent scope provider moved to its only surviving consumer"
   );
   assert.equal(
-    existsSync(join(dir, "src/client/src/app/api/agents/materialize/route.ts")),
+    existsSync(join(directory, "src/client/src/app/api/agents/materialize/route.ts")),
     false,
     "the materialize cron goes with the Agents Hub: it refreshed tables nothing reads"
   );
 
   const agentsMiddleware = readFileSync(
-    join(dir, "src/client/src/middleware.ts"),
+    join(directory, "src/client/src/middleware.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -865,7 +865,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
 
   const scopeConsumer = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/observability/signal-list.tsx"
     ),
     "utf8"
@@ -879,7 +879,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // Documentation chrome and account-scoped preferences are gone; the
   // surfaces AutoDev still owns stay.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/(playground)/openapi-spec/page.tsx",
       "src/client/src/app/(playground)/settings/profile/page.tsx",
@@ -891,7 +891,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
 
   const apiKeyNav = readFileSync(
-    join(dir, "src/client/src/constants/sidebar.tsx"),
+    join(directory, "src/client/src/constants/sidebar.tsx"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -904,7 +904,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // there is a single operator. The share dialog, its API, the invited-user
   // storage and the per-user edit/delete/share grants all go with it.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/components/(playground)/database-config/share-dialog.tsx",
       "src/client/src/components/(playground)/database-config/database-config-tabs.tsx",
@@ -919,7 +919,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // rather than on the page this patch deletes.
   const datasourceSwitch = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/sidebar/database-config-switch.tsx"
     ),
     "utf8"
@@ -936,7 +936,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
   const connectorsPage = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/connectors/connectors-page.tsx"
     ),
     "utf8"
@@ -950,7 +950,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // The storage went with the product: no invited-user table, and no grant
   // columns on the user<->config link.
   const prismaSchema = readFileSync(
-    join(dir, "src/client/prisma/schema.prisma"),
+    join(directory, "src/client/prisma/schema.prisma"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -964,7 +964,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "per-user edit/delete/share grants must not survive in the schema"
   );
   const sharingMigration = join(
-    dir,
+    directory,
     "src/client/prisma/migrations/20260820100000_drop_database_config_sharing/migration.sql"
   );
   assert.equal(
@@ -986,7 +986,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // returned null. A gate that authorizes nothing must not be left reading
   // like one.
   assert.equal(
-    existsSync(join(dir, "src/client/src/lib/rbac/current.ts")),
+    existsSync(join(directory, "src/client/src/lib/rbac/current.ts")),
     false,
     "the no-op organisation permission module must not survive"
   );
@@ -995,7 +995,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "src/client/src/app/api/providers/route.ts",
     "src/client/src/app/api/api-key/route.ts"
   ]) {
-    const source = readFileSync(join(dir, route), "utf8");
+    const source = readFileSync(join(directory, route), "utf8");
     assert.doesNotMatch(
       source,
       /OrganisationPermission/u,
@@ -1009,7 +1009,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // suite for the wrong reason, and the prompt API is the one AutoDev's
   // console does not use.
   assertPathsRemoved(
-    dir,
+    directory,
     ["src/client/src/app/api/prompt/route.ts"],
     "OpenLIT Prompt Hub subtraction"
   );
@@ -1017,7 +1017,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // Ownership replaces grants: the caller's own link is the check now, and it
   // must refuse a config that is not the caller's.
   const databaseConfigModule = readFileSync(
-    join(dir, "src/client/src/lib/db-config.ts"),
+    join(directory, "src/client/src/lib/db-config.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1041,7 +1041,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // They are gone, so the assertion is that they stay gone rather than that
   // they resolve identity the canonical way.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/api/providers/models/route.ts",
       "src/client/src/app/api/providers/models/import/route.ts",
@@ -1053,7 +1053,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
   assert.doesNotMatch(
     readFileSync(
-      join(dir, "src/client/src/app/api/providers/route.ts"),
+      join(directory, "src/client/src/app/api/providers/route.ts"),
       "utf8"
     ),
     /GET \/api\/providers\/providers/u,
@@ -1061,7 +1061,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
   const evaluationConfig_ = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/evaluations/evaluation-configuration.tsx"
     ),
     "utf8"
@@ -1075,7 +1075,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // Console Usage is the canonical cost overview. OpenLIT's internal batch
   // annotation engine remains, but its separate Cost/Pricing UI is gone.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/(playground)/costs/page.tsx",
       "src/client/src/app/(playground)/pricing/page.tsx",
@@ -1107,7 +1107,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // The Console is the only Memory operator UI. Keep generic connector APIs,
   // but retire the page-specific same-origin proxies.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/(playground)/memory/page.tsx",
       "src/client/src/components/(playground)/memory/memory-page.tsx"
@@ -1115,7 +1115,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "standalone Memory page removal"
   );
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/api/memory/[id]/actions/route.ts",
       "src/client/src/__tests__/app/api/memory/[id]/actions/route.test.ts",
@@ -1135,12 +1135,12 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "retired OpenLIT Memory proxy routes"
   );
   assert.equal(
-    existsSync(join(dir, "src/client/src/components/(playground)/memory")),
+    existsSync(join(directory, "src/client/src/components/(playground)/memory")),
     false,
     "OpenLIT Memory UI-only components must be removed after Console parity"
   );
   const openlitMemorySidebar = readFileSync(
-    join(dir, "src/client/src/constants/sidebar.tsx"),
+    join(directory, "src/client/src/constants/sidebar.tsx"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1149,7 +1149,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the OpenLIT shell must not link to its retired Memory page"
   );
   const openlitMemoryMiddleware = readFileSync(
-    join(dir, "src/client/src/middleware.ts"),
+    join(directory, "src/client/src/middleware.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1158,7 +1158,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the retired Memory page must not remain in middleware matchers"
   );
   const openlitMemoryBreadcrumbs = readFileSync(
-    join(dir, "src/client/src/utils/breadcrumbs.ts"),
+    join(directory, "src/client/src/utils/breadcrumbs.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1167,7 +1167,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the retired Memory page must not retain route metadata"
   );
   const retainedMemoryApi = readFileSync(
-    join(dir, "src/client/src/app/api/memory/route.ts"),
+    join(directory, "src/client/src/app/api/memory/route.ts"),
     "utf8"
   );
   assert.match(
@@ -1180,7 +1180,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // shell and API-key management UI. Keep the key-store operations as direct
   // REST provisioning and server-side auth for retained integration APIs.
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/app/(playground)/settings/page.tsx",
       "src/client/src/app/(playground)/settings/layout.tsx",
@@ -1195,7 +1195,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "redundant Settings surface removal"
   );
   const openlitSettingsSidebar = readFileSync(
-    join(dir, "src/client/src/constants/sidebar.tsx"),
+    join(directory, "src/client/src/constants/sidebar.tsx"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1204,7 +1204,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the OpenLIT shell must not expose generic Settings navigation"
   );
   const openlitSettingsMiddleware = readFileSync(
-    join(dir, "src/client/src/middleware.ts"),
+    join(directory, "src/client/src/middleware.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1213,7 +1213,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "removed Settings routes must not remain in the middleware surface"
   );
   const openlitSettingsBreadcrumbs = readFileSync(
-    join(dir, "src/client/src/utils/breadcrumbs.ts"),
+    join(directory, "src/client/src/utils/breadcrumbs.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1222,7 +1222,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "removed Settings aliases must not retain route/breadcrumb configuration"
   );
   assertPathsSurvive(
-    dir,
+    directory,
     [
       "src/client/src/app/api/api-key/route.ts",
       "src/client/src/app/api/api-key/[id]/route.ts"
@@ -1230,7 +1230,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "remains the REST API-key provisioning surface"
   );
   assertPathsSurvive(
-    dir,
+    directory,
     [
       "src/client/src/lib/platform/api-keys/index.ts",
       "src/client/src/lib/platform/evaluation/offline-auth.ts",
@@ -1240,14 +1240,14 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "remains a server-side API-key authentication consumer"
   );
   assertPathsSurvive(
-    dir,
+    directory,
     ["src/client/src/app/api/pricing/auto/route.ts"],
     "must remain for internal scheduled price annotation"
   );
   // There is no user-facing raw SQL/query-builder product: board authoring is
   // removed, the generic preview API is gone, and the remaining widget runner
   // is called only with the server-owned Usage seed.
-  const clientSource = join(dir, "src/client");
+  const clientSource = join(directory, "src/client");
   const userFacingUiModules = clientSourceModules(clientSource).filter(
     (path) =>
       path.startsWith("app/(playground)/") ||
@@ -1264,12 +1264,12 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "user-facing OpenLIT pages/components must not expose raw SQL or query-builder authoring"
   );
   assert.equal(
-    existsSync(join(dir, "src/client/src/app/api/manage-dashboard")),
+    existsSync(join(directory, "src/client/src/app/api/manage-dashboard")),
     false,
     "the arbitrary dashboard widget/query preview API must remain removed"
   );
   const fixedUsageRoute = readFileSync(
-    join(dir, "src/client/src/app/api/autodev/usage/route.ts"),
+    join(directory, "src/client/src/app/api/autodev/usage/route.ts"),
     "utf8"
   );
   assert.match(
@@ -1284,24 +1284,24 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "src/client/src/app/(playground)/dashboard/evaluations/number-stats.tsx"
   ]) {
     assert.doesNotMatch(
-      readFileSync(join(dir, dashboardPath), "utf8"),
+      readFileSync(join(directory, dashboardPath), "utf8"),
       /(?:total_usage_cost|average_usage_cost|total_cost|Cost by Environment|Cost by application|api\/telemetry\/llm\/cost)/u,
       `${dashboardPath} must not duplicate cost analytics outside Console Usage`
     );
   }
   const openlitSidebar = readFileSync(
-    join(dir, "src/client/src/constants/sidebar.tsx"),
+    join(directory, "src/client/src/constants/sidebar.tsx"),
     "utf8"
   );
   assert.doesNotMatch(openlitSidebar, /link:\s*"\/costs"/u);
   const openlitMiddleware = readFileSync(
-    join(dir, "src/client/src/middleware.ts"),
+    join(directory, "src/client/src/middleware.ts"),
     "utf8"
   );
   assert.doesNotMatch(openlitMiddleware, /"\/costs"|"\/pricing"/u);
   const costTraceDetail = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/observability/trace-detail-page.tsx"
     ),
     "utf8"
@@ -1315,7 +1315,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // A framework error page is a document, not a message. Passing the body
   // through put a literal "<!DOCTYPE html>..." into every error toast.
   const apiUtilities = readFileSync(
-    join(dir, "src/client/src/utils/api.ts"),
+    join(directory, "src/client/src/utils/api.ts"),
     "utf8"
   );
   assert.match(
@@ -1328,13 +1328,13 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // the OpenLIT shell after Usage becomes the canonical cost surface.
   assert.equal(
     existsSync(
-      join(dir, "src/client/src/app/(playground)/manage-models/page.tsx")
+      join(directory, "src/client/src/app/(playground)/manage-models/page.tsx")
     ),
     false,
     "the vestigial /manage-models alias must be deleted"
   );
   const breadcrumbs = readFileSync(
-    join(dir, "src/client/src/utils/breadcrumbs.ts"),
+    join(directory, "src/client/src/utils/breadcrumbs.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1343,7 +1343,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "breadcrumbs must not preserve removed Costs/Pricing routes"
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, "src/client/src/middleware.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/middleware.ts"), "utf8"),
     /"\/manage-models"|"\/costs"|"\/pricing"/u,
     "the matcher must not retain deleted Costs/Pricing pages"
   );
@@ -1354,7 +1354,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // panel.
   const requestEvaluations = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/request/components/evaluations.tsx"
     ),
     "utf8"
@@ -1385,7 +1385,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     );
   }
   const messages = readFileSync(
-    join(dir, "src/client/src/constants/messages/en.ts"),
+    join(directory, "src/client/src/constants/messages/en.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1398,7 +1398,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // navigation sent every operator to a 404. The link audit is what found it,
   // after three others of the same shape got through by hand.
   const sidebarSource = readFileSync(
-    join(dir, "src/client/src/constants/sidebar.tsx"),
+    join(directory, "src/client/src/constants/sidebar.tsx"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1412,7 +1412,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the Agents entry's icon import must go with it"
   );
   const activeApp = readFileSync(
-    join(dir, "src/client/src/utils/active-app.ts"),
+    join(directory, "src/client/src/utils/active-app.ts"),
     "utf8"
   );
   assert.doesNotMatch(
@@ -1426,7 +1426,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // every mount or, worse, turned the failure into an empty list.
   const dataSources = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/telemetry-source/data-sources-page.tsx"
     ),
     "utf8"
@@ -1450,7 +1450,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   );
   const databaseConfigPage = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/database-config/database-config-page.tsx"
     ),
     "utf8"
@@ -1461,7 +1461,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "the database-config page must not fetch the environment list patch 32 deleted"
   );
   assert.match(
-    readFileSync(join(dir, "src/client/src/constants/route.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/constants/route.ts"), "utf8"),
     /DELETE:\s*\["\/api\/db-config", "\/api\/api-key"\]/u,
     "the demo-account DELETE restriction must not name /api/prompt-hub, which has no route"
   );
@@ -1470,46 +1470,46 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // the logs signal linked to a detail page nobody ever created.
   assert.ok(
     existsSync(
-      join(dir, "src/client/src/app/(playground)/telemetry/logs/[id]/page.tsx")
+      join(directory, "src/client/src/app/(playground)/telemetry/logs/[id]/page.tsx")
     ),
     "the logs signal pushes getDetailHref() on row select and from the sheet's full-screen button; /telemetry/logs/<id> 404'd"
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, "src/client/src/utils/breadcrumbs.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/utils/breadcrumbs.ts"), "utf8"),
     /\/dashboards|\/d\\\/|\\\/agents|\\\/coding-agents|\/settings\/profile|\/evaluations\/manual|\/home\$/u,
     "breadcrumb configs for pages that no longer exist must not outlive them"
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, "src/client/src/utils/active-app.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/utils/active-app.ts"), "utf8"),
     /\/dashboards|\/onboarding/u,
     "the header app resolver must not special-case removed products"
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, "src/client/src/constants/route.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/constants/route.ts"), "utf8"),
     /ONBOARDING_WHITELIST/u,
     "the onboarding whitelist gated nothing: check-auth computed it and never read the result"
   );
   assert.equal(
     existsSync(
-      join(dir, "src/client/src/app/api/user/complete-onboarding/route.ts")
+      join(directory, "src/client/src/app/api/user/complete-onboarding/route.ts")
     ),
     false,
     "the onboarding endpoint had no caller left"
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, "src/client/src/middleware/check-auth.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/middleware/check-auth.ts"), "utf8"),
     /isOnboardingWhitelisted/u,
     "a computed-and-discarded onboarding branch is dead weight in the auth chain"
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, "src/client/src/middleware.ts"), "utf8"),
+    readFileSync(join(directory, "src/client/src/middleware.ts"), "utf8"),
     /"\/memory"/u,
     "the retired standalone Memory page must not remain in config.matcher"
   );
   assert.doesNotMatch(
     readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/components/(playground)/clickhouse-connectivity-wrapper.tsx"
       ),
       "utf8"
@@ -1521,7 +1521,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // are unavailable; the page that reports it has to be able to say so.
   const logDetail = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/observability/log-detail-page.tsx"
     ),
     "utf8"
@@ -1545,7 +1545,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // title that settled on the raw span id over a permanently loading body.
   const traceDetail = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/observability/trace-detail-page.tsx"
     ),
     "utf8"
@@ -1574,7 +1574,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // `points` empty and the summary reported "Loaded Points 0".
   const metricDetail = readFileSync(
     join(
-      dir,
+      directory,
       "src/client/src/components/(playground)/observability/metric-detail-page.tsx"
     ),
     "utf8"
@@ -1592,7 +1592,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // `cost` is the only `type: "round"` mapping, and both of its consumers read
   // the value as-is, so the formatting belongs at the mapping.
   const traceMapping = readFileSync(
-    join(dir, "src/client/src/helpers/client/trace.ts"),
+    join(directory, "src/client/src/helpers/client/trace.ts"),
     "utf8"
   );
   const roundCase =
@@ -1607,7 +1607,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "src/client/src/components/(playground)/observability/span-hierarchy-explorer.tsx"
   ]) {
     assert.doesNotMatch(
-      readFileSync(join(dir, site), "utf8"),
+      readFileSync(join(directory, site), "utf8"),
       /\$\{[^}]*\.toFixed\(10\)\}/u,
       `${site} renders a currency with ten decimals while the rest of the client uses four`
     );
@@ -1615,7 +1615,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // StatCard carries nine callers, so the landing page's synthesized zeros and
   // its permanent Loading state were one component's fault, not nine.
   const statCard = readFileSync(
-    join(dir, "src/client/src/components/(playground)/stat-card.tsx"),
+    join(directory, "src/client/src/components/(playground)/stat-card.tsx"),
     "utf8"
   );
   assert.match(
@@ -1653,7 +1653,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     "src/client/src/components/(playground)/pie-chart-card.tsx",
     "src/client/src/components/(playground)/evaluations/evaluation-analytics.tsx"
   ]) {
-    const source = readFileSync(join(dir, site), "utf8");
+    const source = readFileSync(join(directory, site), "utf8");
     assert.doesNotMatch(
       source,
       /pingStatus === "success"/u,
@@ -1667,7 +1667,7 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   }
   // `logs/` in the fork's .gitignore silently hid the new route directory.
   assert.match(
-    readFileSync(join(dir, ".gitignore"), "utf8"),
+    readFileSync(join(directory, ".gitignore"), "utf8"),
     /!src\/client\/src\/app\/\*\*\/logs\//u,
     "the logs detail route directory must be un-ignored like its API siblings"
   );
@@ -1675,13 +1675,13 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // The general link rules, run against the tree this patch set produced. A
   // path literal that outlived the product it pointed at is how the tenancy,
   // dashboard and agents residue survived review three times over.
-  const deadLiterals = deadPathLiterals(join(dir, "src/client"));
+  const deadLiterals = deadPathLiterals(join(directory, "src/client"));
   assert.deepEqual(
     deadLiterals,
     [],
     `these path literals resolve to no route in the applied tree:\n${deadLiterals.join("\n")}`
   );
-  const ungated = pagesOutsideMiddleware(join(dir, "src/client"));
+  const ungated = pagesOutsideMiddleware(join(directory, "src/client"));
   assert.deepEqual(
     ungated,
     [],
@@ -1696,8 +1696,8 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
   // The scope is derived from the client tree, not transcribed: a literal list
   // would be green for the files it names and blind to any module added later,
   // which is how this gate survived across four patches.
-  const clientSource_ = join(dir, "src/client/src");
-  const modules = clientSourceModules(join(dir, "src/client"));
+  const clientSource_ = join(directory, "src/client/src");
+  const modules = clientSourceModules(join(directory, "src/client"));
   assert.ok(
     modules.length > 200,
     `clientSourceModules must return the whole client tree, not a handful of files (got ${modules.length})`
@@ -1709,11 +1709,11 @@ function assertRemovedOpenlitAdminSurfaces(dir: string) {
     // can be read is not.
     "components/(playground)/context/header.tsx"
   ]);
-  const gatedReads = modules.filter((rel) => {
-    const body = readFileSync(join(clientSource_, rel), "utf8");
+  const gatedReads = modules.filter((relativePath) => {
+    const body = readFileSync(join(clientSource_, relativePath), "utf8");
     return (
       body.includes('pingStatus === "success"') &&
-      !AFFORDANCE_GATES.has(rel.replaceAll("\\", "/"))
+      !AFFORDANCE_GATES.has(relativePath.replaceAll("\\", "/"))
     );
   });
   assert.deepEqual(
@@ -1854,9 +1854,9 @@ the socket on them. A ceiling the service inherits silently is a ceiling
 nobody chose, and the Console's own client is written against the number
 the service states -- so the two have to be the same number.
 */
-function assertClickHouseRequestTimeoutStated(dir: string): void {
+function assertClickHouseRequestTimeoutStated(directory: string): void {
   const client = readFileSync(
-    join(dir, "src/client/src/lib/platform/clickhouse/clickhouse-client.ts"),
+    join(directory, "src/client/src/lib/platform/clickhouse/clickhouse-client.ts"),
     "utf8"
   );
   assert.match(
@@ -1881,8 +1881,8 @@ function assertClickHouseRequestTimeoutStated(dir: string): void {
   );
 }
 
-function assertDockerfileBuildCacheOptimized(dir: string): void {
-  const dockerfile = readFileSync(join(dir, "src/Dockerfile"), "utf8");
+function assertDockerfileBuildCacheOptimized(directory: string): void {
+  const dockerfile = readFileSync(join(directory, "src/Dockerfile"), "utf8");
   const packageCopyIndex = dockerfile.indexOf(
     "COPY ./client/package.json ./client/package-lock.json ./"
   );
@@ -1925,13 +1925,13 @@ function assertDockerfileBuildCacheOptimized(dir: string): void {
     "final stage must run apt-get update only once"
   );
 
-  const dockerignore = readFileSync(join(dir, "src/.dockerignore"), "utf8");
+  const dockerignore = readFileSync(join(directory, "src/.dockerignore"), "utf8");
   assert.match(dockerignore, /^client\/\*\*\/__tests__$/mu);
 }
 
-function assertDeadClientModulesRemoved(dir: string): void {
+function assertDeadClientModulesRemoved(directory: string): void {
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/components/common/code-block.tsx",
       "src/client/src/components/ui/alert.tsx",
@@ -1943,7 +1943,7 @@ function assertDeadClientModulesRemoved(dir: string): void {
     "dead client module removal"
   );
 
-  const client = join(dir, "src/client");
+  const client = join(directory, "src/client");
   const manifest = JSON.parse(
     readFileSync(join(client, "package.json"), "utf8")
   ) as { dependencies?: Record<string, string> };
@@ -2009,9 +2009,9 @@ else. The read stays because the evaluations configuration page lists
 providers and their models to pick a judge from, and the migrations still
 seed both tables, so the picker still has a catalog.
 */
-function assertProviderModelAdministrationRemoved(dir: string): void {
+function assertProviderModelAdministrationRemoved(directory: string): void {
   assertPathsRemoved(
-    dir,
+    directory,
     [
       "src/client/src/lib/platform/providers/models-service.ts",
       "src/client/src/__tests__/lib/platform/providers/models-service.test.ts"
@@ -2020,7 +2020,7 @@ function assertProviderModelAdministrationRemoved(dir: string): void {
   );
 
   const providerRoute = readFileSync(
-    join(dir, "src/client/src/app/api/providers/route.ts"),
+    join(directory, "src/client/src/app/api/providers/route.ts"),
     "utf8"
   );
   assert.match(
@@ -2043,7 +2043,7 @@ function assertProviderModelAdministrationRemoved(dir: string): void {
   assert.ok(
     existsSync(
       join(
-        dir,
+        directory,
         "src/client/src/__tests__/platform/provider-model-administration.test.ts"
       )
     ),
@@ -2088,7 +2088,7 @@ test(
   "openlit patch set applies cleanly to pinned commit",
   { timeout: 180_000 },
   () => {
-    const dir = freshClone();
+    const directory = freshClone();
 
     // Check and apply each patch against the tree produced by all predecessors.
     // Later patches intentionally modify files created by earlier patches.
@@ -2110,14 +2110,14 @@ test(
       const check = run(
         "git",
         ["apply", "--check", join(PATCHES_DIR, patch)],
-        dir
+        directory
       );
       assert.equal(
         check.status,
         0,
         `git apply --check failed for ${patch}: ${check.stderr}`
       );
-      const apply = run("git", ["apply", join(PATCHES_DIR, patch)], dir);
+      const apply = run("git", ["apply", join(PATCHES_DIR, patch)], directory);
       assert.equal(
         apply.status,
         0,
@@ -2128,7 +2128,7 @@ test(
     // Verify the expected files exist after patching and public types are
     // exported from the dashboard-variable module's supported entrypoint.
     const variableTypes = readFileSync(
-      join(dir, "src/client/src/lib/platform/dashboard-variables/types.ts"),
+      join(directory, "src/client/src/lib/platform/dashboard-variables/types.ts"),
       "utf8"
     );
     assert.match(
@@ -2188,7 +2188,7 @@ test(
     ];
     for (const rel of removedAutoDevelopmentProductFiles) {
       assert.equal(
-        existsSync(join(dir, rel)),
+        existsSync(join(directory, rel)),
         false,
         `patch 28 removes the temporary OpenLIT AutoDev surface: ${rel}`
       );
@@ -2207,18 +2207,18 @@ test(
     ];
     for (const rel of removedDashboardAuthoringFiles) {
       assert.equal(
-        existsSync(join(dir, rel)),
+        existsSync(join(directory, rel)),
         false,
         `patches 33-34 remove generic dashboard authoring: ${rel}`
       );
     }
     for (const rel of expected) {
-      const full = join(dir, rel);
+      const full = join(directory, rel);
       assert.ok(statSync(full).isFile(), `expected file after patch: ${rel}`);
     }
     const autoDevelopmentMemoryAdapter = readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/lib/platform/connectors/memory/autodev/adapter.ts"
       ),
       "utf8"
@@ -2248,7 +2248,7 @@ test(
     // Memory connector to the CE UI's visible-connector allowlist so it can
     // be created through the canonical Add Connector UI.
     const visibleConnectorTypes = readFileSync(
-      join(dir, "src/client/src/lib/platform/connectors/visible-types.ts"),
+      join(directory, "src/client/src/lib/platform/connectors/visible-types.ts"),
       "utf8"
     );
     assert.match(
@@ -2258,12 +2258,12 @@ test(
     );
 
     const cronLogAdapter = readFileSync(
-      join(dir, "src/client/src/lib/platform/cron-log/index.ts"),
+      join(directory, "src/client/src/lib/platform/cron-log/index.ts"),
       "utf8"
     );
     const cronLogTests = readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/__tests__/lib/platform/cron-log/cron-log.test.ts"
       ),
       "utf8"
@@ -2277,17 +2277,17 @@ test(
 
     const dashboardVariableLookup = readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/lib/platform/dashboard-variables/distinct-values.ts"
       ),
       "utf8"
     );
     const usageRoute = readFileSync(
-      join(dir, "src/client/src/app/api/autodev/usage/route.ts"),
+      join(directory, "src/client/src/app/api/autodev/usage/route.ts"),
       "utf8"
     );
     const usageRouteTest = readFileSync(
-      join(dir, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"),
+      join(directory, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"),
       "utf8"
     );
     assert.match(dashboardVariableLookup, /aiSelector\?: boolean/u);
@@ -2298,7 +2298,7 @@ test(
     );
 
     const memoryConnectorReadme = readFileSync(
-      join(dir, "src/client/src/lib/platform/connectors/memory/README.md"),
+      join(directory, "src/client/src/lib/platform/connectors/memory/README.md"),
       "utf8"
     );
     assert.match(
@@ -2307,14 +2307,14 @@ test(
     );
     assert.match(memoryConnectorReadme, /governed `why` route/u);
     const memoryBootstrap = readFileSync(
-      join(dir, "src/client/src/lib/platform/connectors/memory/bootstrap.ts"),
+      join(directory, "src/client/src/lib/platform/connectors/memory/bootstrap.ts"),
       "utf8"
     );
     assert.match(memoryBootstrap, /autoDevMemoryAdapterFactory/u);
     const usageDashboard = JSON.parse(
       readFileSync(
         join(
-          dir,
+          directory,
           "src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json"
         ),
         "utf8"
@@ -2472,7 +2472,7 @@ test(
     // Verify the structured filter path is touched and the raw-SQL /
     // mustache placeholder path is NOT.
     const widget = readFileSync(
-      join(dir, "src/client/src/lib/platform/manage-dashboard/widget.ts"),
+      join(directory, "src/client/src/lib/platform/manage-dashboard/widget.ts"),
       "utf8"
     );
     assert.match(
@@ -2492,7 +2492,7 @@ test(
     );
     const clickHouseAdapter = readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts"
       ),
       "utf8"
@@ -2504,7 +2504,7 @@ test(
     );
     const parameterizedTraceQuery = readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/lib/platform/connectors/datasource/clickhouse/parameterized-query.ts"
       ),
       "utf8"
@@ -2520,7 +2520,7 @@ test(
       "dynamic OTel attribute keys must also be parameterized"
     );
     const clickHouseCommon = readFileSync(
-      join(dir, "src/client/src/lib/platform/common.ts"),
+      join(directory, "src/client/src/lib/platform/common.ts"),
       "utf8"
     );
     assert.match(
@@ -2530,7 +2530,7 @@ test(
     );
 
     const usageEndpoint = readFileSync(
-      join(dir, "src/client/src/app/api/autodev/usage/route.ts"),
+      join(directory, "src/client/src/app/api/autodev/usage/route.ts"),
       "utf8"
     );
     assert.match(usageEndpoint, /runWidgetQuery/u);
@@ -2538,13 +2538,13 @@ test(
     assert.match(usageEndpoint, /AUTODEV_OPENLIT_USAGE_TOKEN/u);
     assert.doesNotMatch(usageEndpoint, /userQuery\s*:/u);
     const usageMiddleware = readFileSync(
-      join(dir, "src/client/src/middleware/check-auth.ts"),
+      join(directory, "src/client/src/middleware/check-auth.ts"),
       "utf8"
     );
     assert.match(usageMiddleware, /pathname === "\/api\/autodev\/usage"/u);
 
     const collectorConfig = readFileSync(
-      join(dir, "assets/otel-collector-config.yaml"),
+      join(directory, "assets/otel-collector-config.yaml"),
       "utf8"
     );
     assert.match(collectorConfig, /bearertokenauth:/u);
@@ -2573,7 +2573,7 @@ test(
           join(repositoryRoot, "config/openlit/assets", asset),
           "utf8"
         ),
-        readFileSync(join(dir, "assets", asset), "utf8"),
+        readFileSync(join(directory, "assets", asset), "utf8"),
         `${asset} must remain byte-for-byte aligned with the pinned OpenLIT source`
       );
     }
@@ -2593,9 +2593,9 @@ test(
       "the bootstrap must not persist removed Controller resources"
     );
 
-    assertRemovedOpenlitAdminSurfaces(dir);
+    assertRemovedOpenlitAdminSurfaces(directory);
     const seedLibrary = readFileSync(
-      join(dir, "src/client/prisma/seed-lib.js"),
+      join(directory, "src/client/prisma/seed-lib.js"),
       "utf8"
     );
     const databaseConfigUserUpsertStart = seedLibrary.indexOf(
@@ -2616,7 +2616,7 @@ test(
       "patch 39 removes deleted permission columns from the seed upsert"
     );
     const sidebar = readFileSync(
-      join(dir, "src/client/src/constants/sidebar.tsx"),
+      join(directory, "src/client/src/constants/sidebar.tsx"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2630,7 +2630,7 @@ test(
     // - X-AutoDev-Actor: <verified session user id>
     // - NO X-AutoDev-Role, NO X-AutoDev-Actor-Email
     const proxy = readFileSync(
-      join(dir, "src/client/src/lib/autodev/control-api.ts"),
+      join(directory, "src/client/src/lib/autodev/control-api.ts"),
       "utf8"
     );
     assert.match(proxy, /Authorization:\s*`Bearer/u);
@@ -2672,7 +2672,7 @@ test(
     // The AutoDev page and same-origin control proxy were transitional. The
     // final UI uses the root Console and OpenLIT retains only fixed Usage reads.
     const middleware = readFileSync(
-      join(dir, "src/client/src/middleware.ts"),
+      join(directory, "src/client/src/middleware.ts"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2684,14 +2684,14 @@ test(
     // The final product has no interactive auth forms; patch 33 updates the
     // old /home redirect to the surviving OpenLIT dashboard route.
     const loginPage = readFileSync(
-      join(dir, "src/client/src/app/(auth)/login/page.tsx"),
+      join(directory, "src/client/src/app/(auth)/login/page.tsx"),
       "utf8"
     );
     assert.match(loginPage, /redirect\(["']\/dashboard["']\)/u);
     assert.doesNotMatch(loginPage, /AuthForm/u);
 
     const registerPage = readFileSync(
-      join(dir, "src/client/src/app/(auth)/register/page.tsx"),
+      join(directory, "src/client/src/app/(auth)/register/page.tsx"),
       "utf8"
     );
     assert.match(registerPage, /redirect\(["']\/dashboard["']\)/u);
@@ -2699,7 +2699,7 @@ test(
 
     const userActions = readFileSync(
       join(
-        dir,
+        directory,
         "src/client/src/components/(playground)/sidebar/user-actions.tsx"
       ),
       "utf8"
@@ -2708,7 +2708,7 @@ test(
     assert.doesNotMatch(userActions, /signOut/u);
 
     const checkAuth = readFileSync(
-      join(dir, "src/client/src/middleware/check-auth.ts"),
+      join(directory, "src/client/src/middleware/check-auth.ts"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2718,7 +2718,7 @@ test(
     );
 
     const sessionTs = readFileSync(
-      join(dir, "src/client/src/lib/session.ts"),
+      join(directory, "src/client/src/lib/session.ts"),
       "utf8"
     );
     assert.match(
@@ -2729,7 +2729,7 @@ test(
 
     // Verify patch 06 rebrands all user-facing "OpenLIT" strings to "AutoDev":
     const layout = readFileSync(
-      join(dir, "src/client/src/app/layout.tsx"),
+      join(directory, "src/client/src/app/layout.tsx"),
       "utf8"
     );
     assert.match(
@@ -2749,7 +2749,7 @@ test(
     );
 
     const sidebarBrand = readFileSync(
-      join(dir, "src/client/src/components/(playground)/sidebar-brand.tsx"),
+      join(directory, "src/client/src/components/(playground)/sidebar-brand.tsx"),
       "utf8"
     );
     assert.match(
@@ -2759,7 +2759,7 @@ test(
     );
 
     const sidebarIndex = readFileSync(
-      join(dir, "src/client/src/components/(playground)/sidebar/index.tsx"),
+      join(directory, "src/client/src/components/(playground)/sidebar/index.tsx"),
       "utf8"
     );
     assert.match(
@@ -2770,14 +2770,14 @@ test(
 
     assert.equal(
       existsSync(
-        join(dir, "src/client/src/components/(playground)/version-Info.tsx")
+        join(directory, "src/client/src/components/(playground)/version-Info.tsx")
       ),
       false,
       "patch 36 removes the dead version-info surface instead of retaining a branded shell"
     );
 
     const messagesEn = readFileSync(
-      join(dir, "src/client/src/constants/messages/en.ts"),
+      join(directory, "src/client/src/constants/messages/en.ts"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2803,7 +2803,7 @@ test(
       "src/client/src/lib/platform/gpu/utilization.ts"
     ];
     for (const rel of removedGpuPaths) {
-      const full = join(dir, rel);
+      const full = join(directory, rel);
       assert.equal(
         existsSync(full),
         false,
@@ -2811,7 +2811,7 @@ test(
       );
     }
     const dashboardType = readFileSync(
-      join(dir, "src/client/src/app/(playground)/dashboard/dashboard-type.tsx"),
+      join(directory, "src/client/src/app/(playground)/dashboard/dashboard-type.tsx"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2825,7 +2825,7 @@ test(
       "dashboard-type.tsx must not contain GPU tab label"
     );
     const pageTypes = readFileSync(
-      join(dir, "src/client/src/types/store/page.ts"),
+      join(directory, "src/client/src/types/store/page.ts"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2834,7 +2834,7 @@ test(
       "types/store/page.ts must not define GPU dashboard type"
     );
     const commonPlatform = readFileSync(
-      join(dir, "src/client/src/lib/platform/common.ts"),
+      join(directory, "src/client/src/lib/platform/common.ts"),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2924,14 +2924,14 @@ test(
       ];
       for (const rel of removedControllerDiscoveryPaths) {
         assert.equal(
-          existsSync(join(dir, rel)),
+          existsSync(join(directory, rel)),
           false,
           `18-remove-openlit-controller-discovery must remove: ${rel}`
         );
       }
 
       const receiverConfig = readFileSync(
-        join(dir, "assets/otel-collector-config.yaml"),
+        join(directory, "assets/otel-collector-config.yaml"),
         "utf8"
       );
       assert.match(receiverConfig, /bearertokenauth/u);
@@ -2940,7 +2940,7 @@ test(
     }
 
     if (patches.some((p) => p.startsWith("19-"))) {
-      const dockerfile = readFileSync(join(dir, "src/Dockerfile"), "utf8");
+      const dockerfile = readFileSync(join(directory, "src/Dockerfile"), "utf8");
       assert.doesNotMatch(
         dockerfile,
         /go-builder|opamp-server|opampsupervisor|OPAMP_SUPERVISOR_VERSION|\/app\/opamp/u,
@@ -2952,7 +2952,7 @@ test(
         "patch 19 must keep only OpenLIT's bundled OTLP receiver"
       );
       const entrypoint = readFileSync(
-        join(dir, "src/client/scripts/entrypoint.sh"),
+        join(directory, "src/client/scripts/entrypoint.sh"),
         "utf8"
       );
       assert.match(entrypoint, /wait -n "\$NODE_PID" "\$OTEL_COLLECTOR_PID"/u);
@@ -2963,7 +2963,7 @@ test(
         /telemetry\\.useOtelForInternalMetrics/u,
         "patch 19 must not pass a feature gate unsupported by the pinned receiver"
       );
-      const compose = readFileSync(join(dir, "docker-compose.yml"), "utf8");
+      const compose = readFileSync(join(directory, "docker-compose.yml"), "utf8");
       assert.doesNotMatch(
         compose,
         /^\u{20}{2}(?:otel-collector|otelcol|autodev-collector):/mu,
@@ -2973,7 +2973,7 @@ test(
 
     if (patches.some((p) => p.startsWith("20-"))) {
       const messages = readFileSync(
-        join(dir, "src/client/src/constants/messages/en.ts"),
+        join(directory, "src/client/src/constants/messages/en.ts"),
         "utf8"
       );
       assert.doesNotMatch(
@@ -2982,7 +2982,7 @@ test(
         "patch 20 must remove stale Controller constants from en.ts"
       );
       assert.equal(
-        existsSync(join(dir, "src/client/src/constants/messages/hi.ts")),
+        existsSync(join(directory, "src/client/src/constants/messages/hi.ts")),
         false,
         "patch 27 removes the unused Hindi locale"
       );
@@ -2990,20 +2990,20 @@ test(
 
     // 60-remove-dead-client-modules deletes the modules nothing imports any
     // more and takes the dependency and the unresolvable import with them.
-    assertDeadClientModulesRemoved(dir);
+    assertDeadClientModulesRemoved(directory);
 
     // 61-remove-provider-model-administration deletes the fork's write half
     // of the provider catalog, which was a second authority over rows the
     // Control API owns.
-    assertProviderModelAdministrationRemoved(dir);
+    assertProviderModelAdministrationRemoved(directory);
 
     // 73-openlit-clickhouse-request-timeout states the ClickHouse client's
     // own ceiling, so the widest Usage range stops being abandoned under
     // load and the Console's client is written against a known number.
-    assertClickHouseRequestTimeoutStated(dir);
+    assertClickHouseRequestTimeoutStated(directory);
 
     if (patches.some((p) => p.startsWith("82-"))) {
-      assertDockerfileBuildCacheOptimized(dir);
+      assertDockerfileBuildCacheOptimized(directory);
     }
   }
 );

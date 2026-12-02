@@ -38,7 +38,7 @@ import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
 import { agentPath } from "./paths.ts";
 
-export interface AgentDetailViewProps {
+export interface AgentDetailViewProperties {
   readonly agent: AgentDefinition;
   /**
   Desired-vs-actual state for this agent.
@@ -66,7 +66,7 @@ export function AgentDetailView({
   runtime,
   controlFailed,
   controlRefusal
-}: AgentDetailViewProps): React.JSX.Element {
+}: AgentDetailViewProperties): React.JSX.Element {
   const readiness =
     agent.status === "ready" || agent.status === "unavailable"
       ? agent.status

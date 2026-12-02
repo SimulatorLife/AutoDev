@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
-import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/configuration.ts";
+import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/config.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
 import {
   isControlFailure,

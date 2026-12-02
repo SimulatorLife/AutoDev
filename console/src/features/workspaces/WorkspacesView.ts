@@ -36,15 +36,15 @@ import {
   workspaceApprovalStatus
 } from "./approval-status.ts";
 import {
-  workspaceConfigurationSaveNotice as workspaceConfigSaveNotice,
-  type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome
-} from "./configuration.ts";
+  workspaceConfigSaveNotice,
+  type WorkspaceConfigSaveOutcome
+} from "./config.ts";
 import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceAvailabilityBadgeLabel,
   workspaceAvailabilityBadgeVariant
 } from "./workspace-health.ts";
-import { WorkspaceConfigurationForm as WorkspaceConfigForm } from "./WorkspaceConfigurationForm.ts";
+import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import {
   WorkspaceRequestCell,
   WorkspaceRequestTelemetryProvider
@@ -114,7 +114,7 @@ screen with their numbers still to come, and each one says so until the
 breakdown arrives.
 */
 
-export interface WorkspacesViewProps {
+export interface WorkspacesViewProperties {
   readonly workspaces: readonly ControlApiWorkspaceRecord[];
   readonly approvals: WorkspaceApprovalLookup;
   /**
@@ -159,7 +159,7 @@ export function WorkspacesView({
   reconciliation,
   saveOutcome,
   savedWorkspace
-}: WorkspacesViewProps): React.JSX.Element {
+}: WorkspacesViewProperties): React.JSX.Element {
   const enabledCount = workspaces.filter((w) => w.enabled).length;
   // An approval the Control API could not read is not an approval that was
   // refused: the row's badge says "Unavailable", and the card below the table

@@ -51,8 +51,8 @@ Resolve everything the host needs from the integration directory.
 The schemas are read from the game alongside the binding: a game declares
 them, and AutoDev derives their digests. They are not invented here.
 */
-export function readAdapterContext(integrationDir: string): EntryContext {
-  const bindingPath = path.join(integrationDir, "playtest.binding.json");
+export function readAdapterContext(integrationDirectory: string): EntryContext {
+  const bindingPath = path.join(integrationDirectory, "playtest.binding.json");
   const raw = readFileSync(bindingPath, "utf8");
   if (Buffer.byteLength(raw, "utf8") > MAX_BINDING_BYTES) {
     throw new TypeError("The adapter binding exceeds the supported size.");
@@ -72,12 +72,12 @@ export function readAdapterContext(integrationDir: string): EntryContext {
   // schemas live in the binding, because they describe the protocol surface
   // rather than the observation contract.
   const observation = JSON.parse(
-    readFileSync(path.join(integrationDir, "playtest.observation.json"), "utf8")
+    readFileSync(path.join(integrationDirectory, "playtest.observation.json"), "utf8")
   );
   assertPlaytestObservationContract(observation);
   const record = (binding as { schemas: Readonly<Record<string, unknown>> })
     .schemas;
-  const configPath = path.join(integrationDir, "playtest.config.json");
+  const configPath = path.join(integrationDirectory, "playtest.config.json");
   const config = JSON.parse(readFileSync(configPath, "utf8")) as {
     readonly modes?: readonly string[];
     readonly scenarios?: readonly string[];
@@ -102,12 +102,12 @@ directory. The boundary itself is decided by the one owner of path
 containment: `resolveEntryModule`.
 */
 export function createEntryLoader(
-  integrationDir: string,
+  integrationDirectory: string,
   checkoutRoot: string = PLAYTESTS_ADAPTER_CHECKOUT_ROOT
 ): GenericAdapterHostOptions["loadEntry"] {
   const boundary = path.resolve(checkoutRoot);
   return async ({ entry, factory }) => {
-    const resolved = resolveEntryModule(integrationDir, boundary, entry);
+    const resolved = resolveEntryModule(integrationDirectory, boundary, entry);
     const module: unknown = await import(pathToFileURL(resolved).href);
     if (typeof module !== "object" || module === null) {
       throw new TypeError("The entry module did not export an object.");
@@ -154,7 +154,7 @@ look for the binding under the *game's* working directory, so a game approved
 with a subdirectory working directory would not find its own integration
 directory — and would report a missing binding for a file that is present.
 */
-export function integrationDirFrom(
+export function integrationDirectoryFrom(
   argv: readonly string[],
   checkoutRoot: string = PLAYTESTS_ADAPTER_CHECKOUT_ROOT
 ): string {
@@ -171,11 +171,11 @@ export async function main(argv: readonly string[]): Promise<void> {
   const checkoutRoot =
     process.env[PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV] ??
     PLAYTESTS_ADAPTER_CHECKOUT_ROOT;
-  const integrationDir = integrationDirFrom(argv, checkoutRoot);
-  const context = readAdapterContext(integrationDir);
+  const integrationDirectory = integrationDirectoryFrom(argv, checkoutRoot);
+  const context = readAdapterContext(integrationDirectory);
   const host = await startGenericAdapterHost({
     ...context,
-    loadEntry: createEntryLoader(integrationDir, checkoutRoot),
+    loadEntry: createEntryLoader(integrationDirectory, checkoutRoot),
     input: process.stdin,
     output: process.stdout
   });

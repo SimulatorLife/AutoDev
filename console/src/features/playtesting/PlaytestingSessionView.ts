@@ -132,7 +132,7 @@ A JSON object read off a recorded trace line.
 */
 type TraceRecord = Readonly<Record<string, unknown>>;
 
-export interface PlaytestingSessionViewProps {
+export interface PlaytestingSessionViewProperties {
   readonly detail: ControlApiPlaytestingEpisodeDetailResponse;
   readonly scope: PlaytestingScope;
   readonly window: ControlApiPlaytestingWindowResponse | null;
@@ -1705,8 +1705,8 @@ function visualGameSpectatorStage(
   const isFollowingLive =
     traceScope.step === null || traceScope.step === latestStep;
   const currentStep = traceScope.step ?? latestStep;
-  const currentEntry = window?.entries.find((e) => {
-    const facts = traceStepFacts(e);
+  const currentEntry = window?.entries.find((entry) => {
+    const facts = traceStepFacts(entry);
     return facts.step === currentStep;
   });
   const currentFacts = currentEntry ? traceStepFacts(currentEntry) : null;
@@ -2767,7 +2767,7 @@ export function PlaytestingSessionView({
   scope,
   window,
   windowUnavailable
-}: PlaytestingSessionViewProps): React.JSX.Element {
+}: PlaytestingSessionViewProperties): React.JSX.Element {
   const episode = detail.record;
   const defaultStep = defaultEpisodeInspectionStep(episode);
   const traceScope =

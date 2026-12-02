@@ -46,7 +46,7 @@ import {
   MUTED_BODY_CLASS,
   MUTED_META_CLASS
 } from "../../components/ui/text-classes.ts";
-import { McpAppliedConfiguration as McpAppliedConfig } from "./applied-configuration.ts";
+import { McpAppliedConfig } from "./applied-config.ts";
 import { McpDeclarationEditor } from "./declaration-editor.ts";
 import {
   McpConnectionBadge,
@@ -192,7 +192,7 @@ export function mcpDetailTabs(serverName: string): readonly TabDefinition[] {
 
 const DEFAULT_MCP_DETAIL_TAB = "overview";
 
-export interface McpDetailViewProps {
+export interface McpDetailViewProperties {
   readonly server: McpServerResource;
   /**
   What the Runtime has observed of the MCP servers it has seen.
@@ -584,7 +584,7 @@ export function McpDetailView({
   sourceValidity,
   configuredTools,
   activeTab
-}: McpDetailViewProps): React.JSX.Element {
+}: McpDetailViewProperties): React.JSX.Element {
   const activeTabId = resolveActiveTabId(
     MCP_DETAIL_TABS,
     activeTab,

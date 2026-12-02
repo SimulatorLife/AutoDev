@@ -121,7 +121,7 @@ export const RUNTIME_MODULES = [
   "runtime/src/playtesting/launch-request-schema.ts",
   "runtime/src/playtesting/artifact-store.ts",
   "runtime/src/playtesting/adapter-client.ts",
-  "runtime/src/playtesting/approved-configuration.ts",
+  "runtime/src/playtesting/approved-config.ts",
   "runtime/src/playtesting/cohort-standardization-run.ts",
   "runtime/src/playtesting/docker-sandbox.ts",
   "runtime/src/playtesting/episode-runner.ts",

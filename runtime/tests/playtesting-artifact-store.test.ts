@@ -20,7 +20,7 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 
 import {
   defaultPlaytestArtifactsRoot,
-  PlaytestArtifactConfigurationError as PlaytestArtifactConfigError,
+  PlaytestArtifactConfigError,
   PlaytestArtifactExpiredError,
   PlaytestArtifactFormatError,
   PlaytestArtifactIntegrityError,

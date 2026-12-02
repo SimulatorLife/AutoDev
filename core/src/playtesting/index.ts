@@ -21,7 +21,7 @@ export * from "./cohort-standardization.ts";
 export * from "./comparison.ts";
 export * from "./compatibility.ts";
 export * from "./comprehension.ts";
-export * from "./configuration.ts";
+export * from "./config.ts";
 export * from "./coverage.ts";
 export * from "./cross-session-metric-aggregation.ts";
 export * from "./cross-session-synthesis.ts";

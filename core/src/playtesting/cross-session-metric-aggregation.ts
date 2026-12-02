@@ -7,7 +7,7 @@ import { compareStrings } from "../shared/sorting.ts";
 import type {
   PlaytestCrossSessionMetricAggregate,
   PlaytestCrossSessionMetricAggregation,
-  PlaytestCrossSessionMetricPacketRef as PlaytestCrossSessionMetricPacketReference,
+  PlaytestCrossSessionMetricPacketReference,
   PlaytestEvidencePacket
 } from "./artifacts.ts";
 import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-run.ts";

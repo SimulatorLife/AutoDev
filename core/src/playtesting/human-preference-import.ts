@@ -12,7 +12,7 @@ import {
 } from "./human-study-import.ts";
 import type {
   PlaytestPreferenceAnswer,
-  PlaytestVersionedRef as PlaytestVersionedReference
+  PlaytestVersionedReference
 } from "./types.ts";
 
 const MAX_ROWS = 10_000;

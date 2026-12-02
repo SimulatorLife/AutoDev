@@ -23,7 +23,7 @@ confident answer.
 /**
 The badge tone for a workspace's configuration health.
 */
-export function workspaceConfigurationBadgeVariant(
+export function workspaceConfigBadgeVariant(
   health: WorkspaceConfigurationHealth
 ): StatusBadgeVariant {
   return health.status === "configured" ? "valid" : "invalid";
@@ -36,7 +36,7 @@ A role scope that names roles nothing answers to is named in the label:
 the operator has to see *which* scope is broken, not only that something
 is.
 */
-export function workspaceConfigurationBadgeLabel(
+export function workspaceConfigBadgeLabel(
   health: WorkspaceConfigurationHealth
 ): string {
   if (health.status === "configured") return "Configured";

@@ -11,7 +11,7 @@ import {
   MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
 
-export interface ConcurrencyLimitControlProps {
+export interface ConcurrencyLimitControlProperties {
   readonly concurrency?: ControlApiConcurrencyStatus | undefined;
   readonly returnTo: string;
 }
@@ -95,7 +95,7 @@ to detect and refuse conflicting concurrent operator edits.
 export function ConcurrencyLimitControl({
   concurrency,
   returnTo
-}: ConcurrencyLimitControlProps): React.JSX.Element {
+}: ConcurrencyLimitControlProperties): React.JSX.Element {
   if (!concurrency || concurrency.effectivePerSessionLimit === undefined) {
     return React.createElement(
       "span",

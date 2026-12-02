@@ -9,7 +9,7 @@ import {
 const CONFIG_PATH_SEPARATOR_PATTERN = /[\\/]/u;
 const CONFIG_ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:|\\\\)/u;
 
-export interface PlaytestGameConfiguration {
+export interface PlaytestGameConfig {
   readonly schemaVersion: 1;
   readonly adapter: {
     readonly transport: "stdio-jsonl";
@@ -242,9 +242,9 @@ function assertReviewSelection(
 /**
 Validate the target-owned playtest.config.json contract without executing commands.
 */
-export function assertPlaytestGameConfiguration(
+export function assertPlaytestGameConfig(
   value: unknown
-): asserts value is PlaytestGameConfiguration {
+): asserts value is PlaytestGameConfig {
   if (!isRecord(value))
     throw new TypeError("Playtest configuration must be an object.");
   assertOnlyKeys(

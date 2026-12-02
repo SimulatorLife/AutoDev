@@ -85,7 +85,7 @@ state to query OpenLIT; this component never performs browser-side telemetry
 requests or infers filter values.
 */
 
-export interface UsageViewProps {
+export interface UsageViewProperties {
   readonly metrics?: UsageMetricsData | undefined;
   readonly filterOptions?: UsageFilterOptions | undefined;
   readonly traceList?: UsageTraceList | undefined;
@@ -2786,7 +2786,7 @@ export function UsageView({
   fleetView,
   mcpInventory,
   freshness
-}: UsageViewProps): React.JSX.Element {
+}: UsageViewProperties): React.JSX.Element {
   const selectedValues = selection.values;
   const todayUtc = new Date().toISOString().slice(0, 10);
   // The live scope has no interval, so the custom bounds do not describe

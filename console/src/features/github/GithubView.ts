@@ -70,7 +70,7 @@ Dispatch, cancel, rerun, and schedule mutation controls remain explicitly
 unimplemented; this view never renders mutation affordances.
 */
 
-export interface GithubViewProps {
+export interface GithubViewProperties {
   readonly workflows: readonly GithubWorkflowDefinition[];
   readonly runtimeFactsAvailable?: boolean;
   readonly runtimeStatus?: GithubActionsRuntimeStatus;
@@ -335,7 +335,7 @@ export function GithubView({
   state = "all",
   stats,
   recentRuns
-}: GithubViewProps): React.JSX.Element {
+}: GithubViewProperties): React.JSX.Element {
   // The runs are null when the Actions read did not happen. The page renders
   // the run table only when the facts are available, so a null list and an
   // empty one are the same page -- and neither is a claim that the workflows

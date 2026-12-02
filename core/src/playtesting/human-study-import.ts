@@ -28,7 +28,7 @@ import {
   PLAYTESTS_HUMAN_STUDY_SCHEMA,
   PLAYTESTS_MINIPXI_ITEMS,
   PLAYTESTS_MISSING_REASONS,
-  type PlaytestVersionedRef as PlaytestVersionedReference
+  type PlaytestVersionedReference
 } from "./types.ts";
 
 const MAX_HUMAN_EXPORT_CHARACTERS = 2_000_000;

@@ -41,7 +41,7 @@ import {
 } from "../src/playtesting/docker-sandbox.ts";
 import {
   createEntryLoader,
-  integrationDirFrom,
+  integrationDirectoryFrom,
   PLAYTESTS_ADAPTER_CHECKOUT_ROOT,
   PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV
 } from "../src/playtesting/generic-adapter-main.ts";
@@ -467,13 +467,13 @@ test("the mount the sandbox builds is the path the adapter resolves against", as
       `the checkout must be mounted where the adapter looks: ${String(mounted)}`
     );
     assert.equal(
-      integrationDirFrom(["--integration-dir", PLAYTESTS_INTEGRATION_DIR]),
+      integrationDirectoryFrom(["--integration-dir", PLAYTESTS_INTEGRATION_DIR]),
       `${PLAYTESTS_ADAPTER_CHECKOUT_ROOT}/${PLAYTESTS_INTEGRATION_DIR}`
     );
     // The integration directory is checkout-root relative, never working
     // directory relative: the game's own directory is not where it keeps this.
     assert.equal(
-      integrationDirFrom([], "/some/other/game/dir"),
+      integrationDirectoryFrom([], "/some/other/game/dir"),
       `/some/other/game/dir/${PLAYTESTS_INTEGRATION_DIR}`
     );
   });

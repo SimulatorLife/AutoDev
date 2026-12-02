@@ -27,7 +27,7 @@ import {
   skillScopePlace
 } from "./skill-scope.ts";
 
-export interface SkillDetailViewProps {
+export interface SkillDetailViewProperties {
   readonly source: ControlApiSkillContentResponse;
   /**
   Where the skill is installed, read from the catalogue.
@@ -79,7 +79,7 @@ function skillInstallation(scopedSkill: ScopedSkillDefinition | null): {
 export function SkillDetailView({
   source,
   scopedSkill = null
-}: SkillDetailViewProps): React.JSX.Element {
+}: SkillDetailViewProperties): React.JSX.Element {
   const installation = skillInstallation(scopedSkill);
   const parsed = parseRuleSyncFrontmatter(source.content);
   return React.createElement(

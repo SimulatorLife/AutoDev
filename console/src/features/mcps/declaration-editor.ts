@@ -18,7 +18,7 @@ type McpDeclaredLaunch = Pick<
   "command" | "args" | "cwd" | "url" | "bearerTokenEnvVar"
 >;
 
-export interface McpDeclarationEditorProps {
+export interface McpDeclarationEditorProperties {
   readonly name: string;
   readonly declared: McpDeclaredLaunch;
   /**
@@ -47,7 +47,7 @@ export function McpDeclarationEditor({
   name,
   declared,
   revision
-}: McpDeclarationEditorProps): React.JSX.Element {
+}: McpDeclarationEditorProperties): React.JSX.Element {
   return React.createElement(
     "form",
     {

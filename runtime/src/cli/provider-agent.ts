@@ -22,7 +22,10 @@ import {
 } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
+import {
+  resolveCodexBinary,
+  runtimeNodePath
+} from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   declaredRoleNames,
   hasRoleContract,
@@ -41,7 +44,10 @@ import {
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
-import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
+import {
+  ingressControlSocketPath,
+  routerSharedStateSocketPath
+} from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 const repositoryRoot = path.resolve(
@@ -51,9 +57,11 @@ const CODEX_CONFIG_FILE = "config.toml";
 const BROWSER_TESTER_ROLE = "browser-tester";
 const PLAYTESTER_ROLE = "playtester";
 const PLAYTEST_ANALYST_ROLE = "playtest-analyst";
-const SUPPORTED_ROLES: ReadonlySet<string> = new Set(declaredRoleNames().filter(
-  (role) => roleContract(role).kind !== "orchestrator"
-));
+const SUPPORTED_ROLES: ReadonlySet<string> = new Set(
+  declaredRoleNames().filter(
+    (role) => roleContract(role).kind !== "orchestrator"
+  )
+);
 const LINE_BREAK = /\r?\n/u;
 const TOML_BARE_KEY_PATTERN = /^[A-Za-z0-9_-]+$/u;
 export type ProviderAgentRole = string;
@@ -83,8 +91,11 @@ export interface SpecializedRoleAllocation {
   release(): Promise<void>;
 }
 
-export interface ProviderAgentDeps {
-  readonly allocate?: (role: string, codexHome: string) => Promise<SpecializedRoleAllocation>;
+export interface ProviderAgentDependencies {
+  readonly allocate?: (
+    role: string,
+    codexHome: string
+  ) => Promise<SpecializedRoleAllocation>;
   readonly runCodex?: (
     binary: string,
     arguments_: string[],
@@ -287,7 +298,7 @@ function prepareAnalystCodexHome(
   };
 }
 
-export function parseProviderAgentArgs(
+export function parseProviderAgentArguments(
   argv: readonly string[],
   environment: NodeJS.ProcessEnv = process.env
 ): ProviderAgentOptions {
@@ -549,14 +560,18 @@ function analystCodexOverrides(
   }
   const roleSkills = tomlRecord(role.skills);
   if (typeof roleSkills.include_instructions === "boolean") {
-    arguments_.push(`skills.include_instructions=${roleSkills.include_instructions}`);
+    arguments_.push(
+      `skills.include_instructions=${roleSkills.include_instructions}`
+    );
   }
   const bundledSkills = tomlRecord(roleSkills.bundled);
   if (typeof bundledSkills.enabled === "boolean") {
     arguments_.push(`skills.bundled.enabled=${bundledSkills.enabled}`);
   }
   if (roleSkills.config !== undefined) {
-    arguments_.push(roleSkillsConfigOverride(roleSkills.config, "playtest analyst"));
+    arguments_.push(
+      roleSkillsConfigOverride(roleSkills.config, "playtest analyst")
+    );
   }
   return arguments_;
 }
@@ -741,12 +756,13 @@ function providerCodexEnvironment(
     delete providerEnvironment.CONTEXT7_API_KEY;
   }
   if (roleContract(options.role).mcp.includes("googleDeveloperKnowledge")) {
-    const googleDocsKey = resolveManagedSecret(
+    const googleDocumentationKey = resolveManagedSecret(
       "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY",
       providerEnvironment
     );
-    if (googleDocsKey) {
-      providerEnvironment.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = googleDocsKey;
+    if (googleDocumentationKey) {
+      providerEnvironment.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY =
+        googleDocumentationKey;
     }
   } else {
     delete providerEnvironment.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY;
@@ -900,14 +916,18 @@ function browserTesterCodexOverrides(
   }
   const roleSkills = tomlRecord(role.skills);
   if (typeof roleSkills.include_instructions === "boolean") {
-    arguments_.push(`skills.include_instructions=${roleSkills.include_instructions}`);
+    arguments_.push(
+      `skills.include_instructions=${roleSkills.include_instructions}`
+    );
   }
   const bundledSkills = tomlRecord(roleSkills.bundled);
   if (typeof bundledSkills.enabled === "boolean") {
     arguments_.push(`skills.bundled.enabled=${bundledSkills.enabled}`);
   }
   if (roleSkills.config !== undefined) {
-    arguments_.push(roleSkillsConfigOverride(roleSkills.config, BROWSER_TESTER_ROLE));
+    arguments_.push(
+      roleSkillsConfigOverride(roleSkills.config, BROWSER_TESTER_ROLE)
+    );
   }
   return arguments_;
 }
@@ -947,7 +967,9 @@ function playtesterCodexOverrides(
     );
   }
   const environmentVariables = stringArray(playtestServer.env_vars);
-  const expectedEnvironmentVariables = new Set<string>(PLAYTESTER_MCP_ENVIRONMENT_VARIABLES);
+  const expectedEnvironmentVariables = new Set<string>(
+    PLAYTESTER_MCP_ENVIRONMENT_VARIABLES
+  );
   if (
     environmentVariables.length !== expectedEnvironmentVariables.size ||
     new Set(environmentVariables).size !== environmentVariables.length ||
@@ -998,14 +1020,18 @@ function playtesterCodexOverrides(
   }
   const roleSkills = tomlRecord(role.skills);
   if (typeof roleSkills.include_instructions === "boolean") {
-    arguments_.push(`skills.include_instructions=${roleSkills.include_instructions}`);
+    arguments_.push(
+      `skills.include_instructions=${roleSkills.include_instructions}`
+    );
   }
   const bundledSkills = tomlRecord(roleSkills.bundled);
   if (typeof bundledSkills.enabled === "boolean") {
     arguments_.push(`skills.bundled.enabled=${bundledSkills.enabled}`);
   }
   if (roleSkills.config !== undefined) {
-    arguments_.push(roleSkillsConfigOverride(roleSkills.config, PLAYTESTER_ROLE));
+    arguments_.push(
+      roleSkillsConfigOverride(roleSkills.config, PLAYTESTER_ROLE)
+    );
   }
   return arguments_;
 }
@@ -1017,7 +1043,13 @@ function providerCodexArguments(
   executionEnvironment: NodeJS.ProcessEnv,
   allocation: SpecializedRoleAllocation
 ): string[] {
-  const arguments_ = ["--strict-config", "-C", options.workspace, "--model", allocation.model];
+  const arguments_ = [
+    "--strict-config",
+    "-C",
+    options.workspace,
+    "--model",
+    allocation.model
+  ];
   // A null allocation effort means the Router leaves the native default
   // unspecified; do not replace it with an independently selected role value.
   const effort = allocation.reasoningEffort;
@@ -1025,7 +1057,10 @@ function providerCodexArguments(
     arguments_.push("-c", `model_reasoning_effort=${JSON.stringify(effort)}`);
   }
   if (settings.reasoningSummary) {
-    arguments_.push("-c", `model_reasoning_summary=${settings.reasoningSummary}`);
+    arguments_.push(
+      "-c",
+      `model_reasoning_summary=${settings.reasoningSummary}`
+    );
   }
   if (analystDispatch) {
     const sourceCodexHome =
@@ -1071,26 +1106,18 @@ function providerCodexArguments(
 async function checkProviderAgentRole(
   options: ProviderAgentOptions,
   environment: NodeJS.ProcessEnv,
-  execute: NonNullable<ProviderAgentDeps["runCodex"]>
+  execute: NonNullable<ProviderAgentDependencies["runCodex"]>
 ): Promise<number> {
   const result = await execute(
     options.codexBinary,
-    [
-      "--strict-config",
-      "-C",
-      options.repositoryRoot,
-      "exec",
-      "--help"
-    ],
+    ["--strict-config", "-C", options.repositoryRoot, "exec", "--help"],
     environment,
     true
   );
   if (result !== 0) {
     throw new Error(`Codex role validation failed for ${options.role}`);
   }
-  process.stdout.write(
-    `role=${options.role} status=ready\n`
-  );
+  process.stdout.write(`role=${options.role} status=ready\n`);
   return 0;
 }
 
@@ -1115,7 +1142,10 @@ export function runCodex(
   checkOnly: boolean,
   signal?: AbortSignal
 ): Promise<number> {
-  if (signal?.aborted) return Promise.reject(new Error("Router allocation connection closed before execution."));
+  if (signal?.aborted)
+    return Promise.reject(
+      new Error("Router allocation connection closed before execution.")
+    );
   if (checkOnly) {
     return Promise.resolve(
       spawnSync(binary, arguments_, {
@@ -1246,7 +1276,9 @@ export async function allocateSpecializedRole(
 ): Promise<SpecializedRoleAllocation> {
   const identity = randomUUID();
   const client = new SharedRouterStateClient({
-    socketPath: routerSharedStateSocketPath(ingressControlSocketPath(codexHome)),
+    socketPath: routerSharedStateSocketPath(
+      ingressControlSocketPath(codexHome)
+    ),
     generationId: identity,
     clientKind: "standalone-allocation",
     onSync: () => {}
@@ -1254,23 +1286,31 @@ export async function allocateSpecializedRole(
   try {
     await client.connectAndSync();
     const allocation = await client.call("reserve_specialized_turn", {
-      role, subject: identity, sessionId: identity
+      role,
+      subject: identity,
+      sessionId: identity
     });
-    if (!isRecord(allocation) ||
-        typeof allocation.provider !== "string" ||
-        // The turn is executed by the provider's own executable, so the
-        // allocation has to name a provider whose transport declares the
-        // capability. A provider that cannot run a specialized turn is not a
-        // provider this launcher can serve, whatever the response says.
-        providerCapabilities(allocation.provider).specializedExecutor !== true ||
-        typeof allocation.id !== "string" || typeof allocation.model !== "string" ||
-        !allocation.model.trim() ||
-        (allocation.reasoningEffort !== null && typeof allocation.reasoningEffort !== "string")) {
+    if (
+      !isRecord(allocation) ||
+      typeof allocation.provider !== "string" ||
+      // The turn is executed by the provider's own executable, so the
+      // allocation has to name a provider whose transport declares the
+      // capability. A provider that cannot run a specialized turn is not a
+      // provider this launcher can serve, whatever the response says.
+      providerCapabilities(allocation.provider).specializedExecutor !== true ||
+      typeof allocation.id !== "string" ||
+      typeof allocation.model !== "string" ||
+      !allocation.model.trim() ||
+      (allocation.reasoningEffort !== null &&
+        typeof allocation.reasoningEffort !== "string")
+    ) {
       throw new Error("Invalid Router specialized allocation response.");
     }
     const { id, model, reasoningEffort } = allocation;
     return {
-      model, reasoningEffort, signal: client.disconnectSignal,
+      model,
+      reasoningEffort,
+      signal: client.disconnectSignal,
       async release() {
         try {
           await client.call("release_managed_turn", { id });
@@ -1281,15 +1321,18 @@ export async function allocateSpecializedRole(
     };
   } catch (error) {
     client.close();
-    throw new Error("Canonical Router allocation unavailable: " +
-      (error instanceof Error ? error.message : String(error)), { cause: error });
+    throw new Error(
+      "Canonical Router allocation unavailable: " +
+        (error instanceof Error ? error.message : String(error)),
+      { cause: error }
+    );
   }
 }
 
 export async function runProviderAgent(
   argv: readonly string[] = process.argv.slice(2),
   environment: NodeJS.ProcessEnv = process.env,
-  dependencies: ProviderAgentDeps = {}
+  dependencies: ProviderAgentDependencies = {}
 ): Promise<number> {
   if (argv.some((argument) => argument === "--help" || argument === "-h")) {
     process.stdout.write(`${usage()}\n`);
@@ -1297,15 +1340,23 @@ export async function runProviderAgent(
   }
   const requestedRole = requestedProviderAgentRole(argv);
   const isAnalystDispatch = requestedRole === PLAYTEST_ANALYST_ROLE;
-  if (environment.AUTODEV_PLAYTEST_ANALYSIS_MODE === "1" && !isAnalystDispatch) {
+  if (
+    environment.AUTODEV_PLAYTEST_ANALYSIS_MODE === "1" &&
+    !isAnalystDispatch
+  ) {
     throw new Error(
       "The isolated Playtesting analysis context is analyst-only."
     );
   }
   const runtimeEnvironment = providerAgentRuntimeEnvironment(
-    isAnalystDispatch ? { ...environment, AUTODEV_PLAYTEST_ANALYSIS_MODE: "1" } : environment
+    isAnalystDispatch
+      ? { ...environment, AUTODEV_PLAYTEST_ANALYSIS_MODE: "1" }
+      : environment
   );
-  const options = parseProviderAgentArgs(argv, runtimeEnvironment.execution);
+  const options = parseProviderAgentArguments(
+    argv,
+    runtimeEnvironment.execution
+  );
   const execute = dependencies.runCodex ?? runCodex;
   if (options.checkOnly) {
     return checkProviderAgentRole(
@@ -1333,8 +1384,12 @@ export async function runProviderAgent(
   const sourceCodexHome = runtimeEnvironment.analystDispatch
     ? runtimeEnvironment.execution.AUTODEV_PLAYTEST_ANALYST_SOURCE_CODEX_HOME?.trim()
     : options.codexHome;
-  if (!sourceCodexHome) throw new Error("Missing operator Codex home for Router allocation.");
-  const allocation = await (dependencies.allocate ?? allocateSpecializedRole)(options.role, sourceCodexHome);
+  if (!sourceCodexHome)
+    throw new Error("Missing operator Codex home for Router allocation.");
+  const allocation = await (dependencies.allocate ?? allocateSpecializedRole)(
+    options.role,
+    sourceCodexHome
+  );
   try {
     allocation.signal.throwIfAborted();
     const arguments_ = providerCodexArguments(
@@ -1344,9 +1399,19 @@ export async function runProviderAgent(
       runtimeEnvironment.execution,
       allocation
     );
-    return await execute(options.codexBinary, arguments_, providerEnvironment, false, allocation.signal);
+    return await execute(
+      options.codexBinary,
+      arguments_,
+      providerEnvironment,
+      false,
+      allocation.signal
+    );
   } finally {
-    await allocation.release().catch(() => writeErrorLine("Specialized Router allocation release failed."));
+    await allocation
+      .release()
+      .catch(() =>
+        writeErrorLine("Specialized Router allocation release failed.")
+      );
   }
 }
 

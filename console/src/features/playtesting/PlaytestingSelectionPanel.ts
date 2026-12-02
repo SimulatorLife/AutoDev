@@ -70,7 +70,7 @@ export async function dispatchAnalystReview(
   return { ok: true, data: parsed.data };
 }
 
-export interface PlaytestingSelectionPanelProps {
+export interface PlaytestingSelectionPanelProperties {
   readonly scope: PlaytestingScope;
   readonly selectedEpisodeIds: readonly string[];
   readonly rejectedSelection: boolean;
@@ -82,7 +82,7 @@ export function PlaytestingSelectionPanel({
   selectedEpisodeIds,
   rejectedSelection,
   onSelectionChange
-}: PlaytestingSelectionPanelProps): React.JSX.Element {
+}: PlaytestingSelectionPanelProperties): React.JSX.Element {
   const workspaceId = scope.workspaceId;
   const [pending, setPending] = useState(false);
   const [requireFindings, setRequireFindings] = useState(false);

@@ -48,7 +48,7 @@ Usage path is unconfigured or returns no per-tool match, the view renders
 the value as `Not observed` rather than zero.
 */
 
-export interface ToolDetailViewProps {
+export interface ToolDetailViewProperties {
   readonly tool: ToolCatalogItem;
   readonly coverage: ToolCatalogCoverage;
   readonly validity: ToolCatalogValidity;
@@ -259,7 +259,7 @@ export function ToolDetailView({
   executionContractObserved,
   usagePanel,
   listFilters
-}: ToolDetailViewProps): React.JSX.Element {
+}: ToolDetailViewProperties): React.JSX.Element {
   // The list state the operator arrived with. A detail page opened directly
   // has no list behind it, so the breadcrumb points at the whole catalogue.
   const listState: ToolsListFilters = listFilters ?? {

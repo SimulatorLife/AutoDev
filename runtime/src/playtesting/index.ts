@@ -2,7 +2,7 @@
 Runtime-owned playtesting execution, bounded evidence, policy and analysis APIs.
 */
 export * from "./adapter-client.ts";
-export * from "./approved-configuration.ts";
+export * from "./approved-config.ts";
 export * from "./artifact-store.ts";
 export * from "./control-api-run-control-client.ts";
 export * from "./docker-sandbox.ts";

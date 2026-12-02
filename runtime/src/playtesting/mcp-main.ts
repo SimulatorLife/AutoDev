@@ -26,7 +26,7 @@ import { reconcilePendingPlaytestPackets } from "./packet-artifact-reconciliatio
 import { type PlaytestMcpSession } from "./run-control.ts";
 import { servePlaytestMcpStdio } from "./stdio.ts";
 
-export interface PlaytestStdioConfiguration {
+export interface PlaytestStdioConfig {
   readonly workspaceId: string;
   readonly role: string;
   readonly actor: string;
@@ -47,7 +47,7 @@ export function playtestWorkspaceCatalogRoot(
 }
 
 export function assertPlaytestStdioSessionBinding(
-  config: PlaytestStdioConfiguration,
+  config: PlaytestStdioConfig,
   catalog: WorkspaceCatalogRead,
   configuredRoles: ReadonlySet<string>
 ): void {
@@ -183,9 +183,9 @@ function metricAggregationFromEnvironment(input: {
   return parsed;
 }
 
-export function playtestStdioConfiguration(
+export function playtestStdioConfig(
   environment: NodeJS.ProcessEnv = process.env
-): PlaytestStdioConfiguration {
+): PlaytestStdioConfig {
   const workspaceId = requiredSessionValue(
     environment,
     "AUTODEV_PLAYTEST_WORKSPACE_ID"
@@ -240,7 +240,7 @@ export function playtestStdioConfiguration(
 }
 
 export function playtestMcpSessionProvider(
-  config: PlaytestStdioConfiguration
+  config: PlaytestStdioConfig
 ): PlaytestMcpSessionProvider {
   const session: PlaytestMcpSession = {
     workspaceId: config.workspaceId,
@@ -262,7 +262,7 @@ export function playtestMcpSessionProvider(
 export async function main(
   environment: NodeJS.ProcessEnv = process.env
 ): Promise<void> {
-  const config = playtestStdioConfiguration(environment);
+  const config = playtestStdioConfig(environment);
   const sessionProvider = playtestMcpSessionProvider(config);
   // `repositoryRoot` is the game checkout, not AutoDev's canonical workspace
   // catalog. The trusted Runtime source root owns workspace/role identity.

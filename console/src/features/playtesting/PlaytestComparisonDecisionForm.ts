@@ -14,7 +14,7 @@ import {
 } from "../../components/ui/field-classes.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
-export interface PlaytestComparisonDecisionFormProps {
+export interface PlaytestComparisonDecisionFormProperties {
   readonly workspaceId: string;
   readonly comparison: PlaytestComparison;
   readonly enabled: boolean;
@@ -34,7 +34,7 @@ export function PlaytestComparisonDecisionForm({
   workspaceId,
   comparison,
   enabled
-}: PlaytestComparisonDecisionFormProps): React.JSX.Element {
+}: PlaytestComparisonDecisionFormProperties): React.JSX.Element {
   const [current, setCurrent] = useState(comparison);
   const [disposition, setDisposition] = useState<"promote" | "hold">("hold");
   const [reason, setReason] = useState("");

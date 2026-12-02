@@ -54,10 +54,12 @@ import {
   JSONRPCErrorResponseSchema,
   type JSONRPCMessage,
   LATEST_PROTOCOL_VERSION,
+  ListResourcesResultSchema,
   ListTasksResultSchema,
   ProgressNotificationSchema,
   type ProgressToken,
   ProgressTokenSchema,
+  ReadResourceResultSchema,
   RELATED_TASK_META_KEY,
   SUPPORTED_PROTOCOL_VERSIONS,
   type Task,
@@ -91,6 +93,7 @@ import {
 import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { xacpxRpcResponseSchema } from "../xacpx/orchestration-contracts.ts";
+import { GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_TOOL, GOAL_UI_URI } from "./chatgpt-goal-ui.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
@@ -117,7 +120,6 @@ import {
   type SessionGrantClaims,
   verifySessionGrant
 } from "./session-grant.ts";
-import { GOAL_UI_TOOL, GOAL_UI_URI } from "./chatgpt-goal-ui.ts";
 import {
   createWorkspaceControlServer,
   nominatedWorkspacePaths,
@@ -998,7 +1000,7 @@ class PooledBackendController {
     }
   }
 
-  attachSse(session: LogicalSession, res: ServerResponse): void {
+  attachSse(session: LogicalSession, response: ServerResponse): void {
     if (session.sse && !session.sse.writableEnded) {
       try {
         session.sse.end();
@@ -1008,16 +1010,16 @@ class PooledBackendController {
         */
       }
     }
-    session.sse = res;
-    res.writeHead(200, {
+    session.sse = response;
+    response.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",
       "mcp-session-id": session.id
     });
-    res.write(": connected\n\n");
-    res.once("close", () => {
-      if (session.sse === res) session.sse = undefined;
+    response.write(": connected\n\n");
+    response.once("close", () => {
+      if (session.sse === response) session.sse = undefined;
     });
   }
 
@@ -1656,7 +1658,8 @@ class PooledBackendController {
           capabilities: {
             tools: isRecord(rawCaps.tools) ? rawCaps.tools : {},
             ...(isRecord(rawCaps.tasks) && { tasks: rawCaps.tasks }),
-            ...(this.hasApprovedUiResource() && isRecord(rawCaps.resources) && { resources: {} })
+            ...(this.hasApprovedUiResource() &&
+              isRecord(rawCaps.resources) && { resources: {} })
           }
         };
         if (this.discoveryCache && this.discoveryKey) {
@@ -1816,7 +1819,9 @@ class PooledBackendController {
   }
 
   private hasApprovedUiResource(): boolean {
-    return this.spec.kind === "workspace-control" && this.allowed.has(GOAL_UI_TOOL);
+    return (
+      this.spec.kind === "workspace-control" && this.allowed.has(GOAL_UI_TOOL)
+    );
   }
 
   async handleRequest(
@@ -1835,11 +1840,15 @@ class PooledBackendController {
 
     // Static UI resources are served only by the gateway-owned workspace
     // controller; never relay resource operations to arbitrary backends.
-    const approvedResourceMethod = this.hasApprovedUiResource() &&
+    const approvedResourceMethod =
+      this.hasApprovedUiResource() &&
       (method === "resources/list" ||
         method === "resources/templates/list" ||
         method === "resources/read");
-    if (typeof method !== "string" || (!CLIENT_METHODS.has(method) && !approvedResourceMethod)) {
+    if (
+      typeof method !== "string" ||
+      (!CLIENT_METHODS.has(method) && !approvedResourceMethod)
+    ) {
       return id !== null && typeof method === "string"
         ? errorResponse(id, "MCP capability is not externally approved")
         : null;
@@ -1929,10 +1938,10 @@ class PooledBackendController {
     }
 
     if (approvedResourceMethod) {
-      const params = isRecord(message.params) ? message.params : {};
-      if (method === "resources/read" && params.uri !== GOAL_UI_URI)
+      const parameters = isRecord(message.params) ? message.params : {};
+      if (method === "resources/read" && parameters.uri !== GOAL_UI_URI)
         return errorResponse(id, "MCP resource is not externally approved");
-      if (params.cursor !== undefined)
+      if (parameters.cursor !== undefined)
         return errorResponse(id, "Invalid resource cursor", -32_602);
       if (method === "resources/templates/list")
         return { jsonrpc: "2.0", id, result: { resourceTemplates: [] } };
@@ -1940,7 +1949,9 @@ class PooledBackendController {
       this.clearIdleTimer();
       try {
         const backend = await this.ensureStarted();
-        return await this.sendRawRequest(
+        if (!isRecord(this.cachedInitialize?.capabilities.resources))
+          return errorResponse(id, "Approved UI resource is unavailable");
+        const response = await this.sendRawRequest(
           backend,
           method,
           method === "resources/read" ? { uri: GOAL_UI_URI } : {},
@@ -1950,6 +1961,29 @@ class PooledBackendController {
           null,
           signal
         );
+        if (response.error) return response;
+        // Never publish unreviewed resource descriptors or dynamic content,
+        // even if the gateway-owned controller registers more resources later.
+        if (method === "resources/list") {
+          const parsed = ListResourcesResultSchema.safeParse(response.result);
+          if (!parsed.success || parsed.data.nextCursor !== undefined)
+            return errorResponse(id, "Invalid static resource catalogue");
+          const resources = parsed.data.resources.filter(
+            (resource) => resource.uri === GOAL_UI_URI && resource.mimeType === GOAL_UI_MIME
+          );
+          if (resources.length !== 1)
+            return errorResponse(id, "Approved UI resource is unavailable");
+          return { jsonrpc: "2.0", id, result: { resources } };
+        }
+        const parsed = ReadResourceResultSchema.safeParse(response.result);
+        const item = parsed.success && parsed.data.contents.length === 1
+          ? parsed.data.contents[0]
+          : undefined;
+        if (!item || item.uri !== GOAL_UI_URI ||
+            item.mimeType !== GOAL_UI_MIME || !("text" in item) ||
+            item.text !== GOAL_UI_HTML)
+          return errorResponse(id, "Unexpected static UI resource content");
+        return { jsonrpc: "2.0", id, result: { contents: [item] } };
       } catch (error) {
         return errorResponse(
           id,
@@ -2809,10 +2843,10 @@ export async function startChatgptBackendPool(
     }, discoveryCache));
   }
 
-  const server = createServer((request, res) => {
+  const server = createServer((request, response) => {
     void (async () => {
       if (!timingSafeBearerMatch(request.headers.authorization, token)) {
-        res.writeHead(401, { "content-type": "application/json" }).end(
+        response.writeHead(401, { "content-type": "application/json" }).end(
           JSON.stringify({
             jsonrpc: "2.0",
             error: { code: -32_000, message: "Unauthorized" },
@@ -2824,14 +2858,14 @@ export async function startChatgptBackendPool(
 
       const parsedUrl = new URL(request.url ?? "/", "http://127.0.0.1");
       if (parsedUrl.pathname === "/readyz" && request.method === "GET") {
-        res.writeHead(200, { "content-type": "text/plain" }).end("ok\n");
+        response.writeHead(200, { "content-type": "text/plain" }).end("ok\n");
         return;
       }
 
       const match = /^\/mcp\/([a-zA-Z0-9_.-]+)$/u.exec(parsedUrl.pathname);
       const controller = match?.[1] ? controllers.get(match[1]) : undefined;
       if (!controller) {
-        res.writeHead(404, { "content-type": "application/json" }).end(
+        response.writeHead(404, { "content-type": "application/json" }).end(
           JSON.stringify({
             jsonrpc: "2.0",
             error: { code: -32_001, message: "Unknown MCP backend" },
@@ -2849,26 +2883,26 @@ export async function startChatgptBackendPool(
 
       if (request.method === "DELETE") {
         if (sessionIdHeader) controller.deleteSession(sessionIdHeader);
-        res.writeHead(204).end();
+        response.writeHead(204).end();
         return;
       }
 
       if (request.method === "GET") {
         if (!sessionIdHeader) {
-          res.writeHead(400).end("Missing Mcp-Session-Id");
+          response.writeHead(400).end("Missing Mcp-Session-Id");
           return;
         }
         const session = controller.getSession(sessionIdHeader);
         if (!session) {
-          res.writeHead(404).end("Session not found");
+          response.writeHead(404).end("Session not found");
           return;
         }
-        controller.attachSse(session, res);
+        controller.attachSse(session, response);
         return;
       }
 
       if (request.method !== "POST") {
-        res.writeHead(405).end("Method not allowed");
+        response.writeHead(405).end("Method not allowed");
         return;
       }
 
@@ -2877,7 +2911,7 @@ export async function startChatgptBackendPool(
         const text = await readBody(request);
         payload = JSON.parse(text);
       } catch {
-        res.writeHead(400, { "content-type": "application/json" }).end(
+        response.writeHead(400, { "content-type": "application/json" }).end(
           JSON.stringify({
             jsonrpc: "2.0",
             error: { code: -32_700, message: "Parse error" },
@@ -2892,7 +2926,7 @@ export async function startChatgptBackendPool(
         ? payload
         : [payload];
       if (rawMessages.length === 0 || !rawMessages.every(isRecord)) {
-        res.writeHead(400, { "content-type": "application/json" }).end(
+        response.writeHead(400, { "content-type": "application/json" }).end(
           JSON.stringify({
             jsonrpc: "2.0",
             error: { code: -32_600, message: "Invalid JSON-RPC payload" },
@@ -2910,7 +2944,7 @@ export async function startChatgptBackendPool(
       if (sessionIdHeader) {
         session = controller.getSession(sessionIdHeader);
         if (!session) {
-          res.writeHead(404, { "content-type": "application/json" }).end(
+          response.writeHead(404, { "content-type": "application/json" }).end(
             JSON.stringify({
               jsonrpc: "2.0",
               error: { code: -32_001, message: "Session not found" },
@@ -2922,7 +2956,7 @@ export async function startChatgptBackendPool(
       } else if (hasInitialize) {
         session = controller.createSession();
       } else {
-        res.writeHead(400, { "content-type": "application/json" }).end(
+        response.writeHead(400, { "content-type": "application/json" }).end(
           JSON.stringify({
             jsonrpc: "2.0",
             error: { code: -32_000, message: "Missing Mcp-Session-Id" },
@@ -2936,10 +2970,10 @@ export async function startChatgptBackendPool(
       // stream or another request with the same client JSON-RPC ID.
       const invocation = new AbortController();
       const onClose = () => {
-        if (!res.writableFinished) invocation.abort();
+        if (!response.writableFinished) invocation.abort();
       };
-      res.once("close", onClose);
-      if (res.destroyed) invocation.abort();
+      response.once("close", onClose);
+      if (response.destroyed) invocation.abort();
       const responses: JsonRecord[] = [];
       try {
         for (const message of messages) {
@@ -2954,7 +2988,7 @@ export async function startChatgptBackendPool(
           if (reply) responses.push(reply);
         }
       } finally {
-        res.off("close", onClose);
+        response.off("close", onClose);
       }
       if (invocation.signal.aborted) {
         if (hasInitialize) controller.deleteSession(session.id);
@@ -2967,20 +3001,20 @@ export async function startChatgptBackendPool(
       }
 
       if (responses.length === 0) {
-        res.writeHead(202, { "mcp-session-id": session.id }).end();
+        response.writeHead(202, { "mcp-session-id": session.id }).end();
         return;
       }
 
       const body = isBatch ? responses : responses[0];
-      res
+      response
         .writeHead(200, {
           "content-type": "application/json",
           "mcp-session-id": session.id
         })
         .end(JSON.stringify(body));
     })().catch(() => {
-      if (!res.headersSent) {
-        res.writeHead(500, { "content-type": "application/json" }).end(
+      if (!response.headersSent) {
+        response.writeHead(500, { "content-type": "application/json" }).end(
           JSON.stringify({
             jsonrpc: "2.0",
             error: { code: -32_603, message: "Internal backend pool error" },

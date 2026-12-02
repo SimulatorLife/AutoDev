@@ -11,7 +11,7 @@ import {
   validatePlaytestCadenceConfig
 } from "../src/playtesting/cadence.ts";
 import type {
-  PlaytestCadenceConfiguration as PlaytestCadenceConfig,
+  PlaytestCadenceConfig,
   PlaytestJudgeValidation
 } from "../src/playtesting/index.ts";
 

@@ -7,11 +7,11 @@ import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectFi
 import { TextField } from "../../components/forms/TextField.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspaceConfigurationDisabledReason as workspaceConfigDisabledReason } from "./configuration.ts";
+import { workspaceConfigDisabledReason } from "./config.ts";
 import { workspaceConfigurationPath as workspaceConfigPath } from "../../lib/workspace-paths.ts";
 import {
-  workspaceConfigurationBadgeLabel as workspaceConfigBadgeLabel,
-  workspaceConfigurationBadgeVariant as workspaceConfigBadgeVariant
+  workspaceConfigBadgeLabel,
+  workspaceConfigBadgeVariant
 } from "./workspace-health.ts";
 
 /**
@@ -28,7 +28,7 @@ scope are one workspace's configuration, and a write replaces the whole of
 it. So the form carries the complete desired value and a change writes it,
 rather than staging an edit that has to be saved somewhere else.
 */
-export interface WorkspaceConfigurationFormProps {
+export interface WorkspaceConfigFormProperties {
   readonly workspace: ControlApiWorkspaceRecord;
   /**
   The revision the edit is based on.
@@ -76,13 +76,13 @@ function roleScopeText(workspace: ControlApiWorkspaceRecord): string {
   return workspace.agentRoles === null ? "" : workspace.agentRoles.join(", ");
 }
 
-export function WorkspaceConfigurationForm({
+export function WorkspaceConfigForm({
   workspace,
   revision,
   catalogStatus,
   returnTo,
   compact = false
-}: WorkspaceConfigurationFormProps): React.JSX.Element {
+}: WorkspaceConfigFormProperties): React.JSX.Element {
   const formReference = useRef<HTMLFormElement | null>(null);
   // What the last submission carried. A text field that has not changed since
   // then has nothing to write, so leaving the control does not write it again.

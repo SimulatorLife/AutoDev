@@ -23,7 +23,7 @@ and the operator is told which one happened.
 import { CONTROL_API_REVISION_PATTERN } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/configuration.ts";
+import { type WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/config.ts";
 import { editorBaseRevision } from "../../../../../src/lib/server/canonical-source.ts";
 import {
   patchWorkspace,

@@ -411,7 +411,7 @@ function VisualPlaytestLaunchCockpit({
   const episodeOptions = Array.from(
     new Set(
       [1, 2, 5, 10]
-        .filter((e) => e <= approvedMaxEpisodes)
+        .filter((episodeCount) => episodeCount <= approvedMaxEpisodes)
         .concat(approvedMaxEpisodes)
     )
   ).sort((a, b) => a - b);
@@ -571,8 +571,8 @@ function VisualPlaytestLaunchCockpit({
                 id: "visual-target-select",
                 value: primaryTarget?.targetId ?? "",
                 disabled: launchRecovery.pendingLaunch !== null,
-                onChange: (e: React.ChangeEvent<HTMLSelectElement>) =>
-                  setSelectedTargetId(e.target.value),
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                  setSelectedTargetId(event.target.value),
                 className: `${SELECT_CONTROL_CLASS} w-full`,
                 "data-testid": "visual-target-select"
               },
@@ -618,8 +618,8 @@ function VisualPlaytestLaunchCockpit({
                 id: "visual-policy-select",
                 value: selectedPolicyId,
                 disabled: launchRecovery.pendingLaunch !== null,
-                onChange: (e: React.ChangeEvent<HTMLSelectElement>) =>
-                  setSelectedPolicyId(e.target.value as PlaytestVisualPolicyId),
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                  setSelectedPolicyId(event.target.value as PlaytestVisualPolicyId),
                 className: `${SELECT_CONTROL_CLASS} w-full`,
                 "data-testid": "visual-policy-select"
               },
@@ -911,8 +911,8 @@ function VisualPlaytestLaunchCockpit({
         id: "visual-focus-textarea",
         rows: 2,
         value: areasOfFocus,
-        onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) =>
-          setAreasOfFocus(e.target.value),
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+          setAreasOfFocus(event.target.value),
         maxLength: 2000,
         disabled: launchRecovery.pendingLaunch !== null,
         placeholder:

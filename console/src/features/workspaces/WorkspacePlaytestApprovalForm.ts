@@ -26,7 +26,7 @@ function joined(values: readonly string[] | undefined): string | undefined {
   return values === undefined ? undefined : values.join(", ");
 }
 
-export interface WorkspacePlaytestApprovalFormProps {
+export interface WorkspacePlaytestApprovalFormProperties {
   readonly workspaceId: string;
   readonly pending: boolean;
   readonly onSubmit: React.FormEventHandler<HTMLFormElement>;
@@ -56,7 +56,7 @@ export function WorkspacePlaytestApprovalForm({
   priorApproval,
   pending,
   onSubmit
-}: WorkspacePlaytestApprovalFormProps): React.JSX.Element {
+}: WorkspacePlaytestApprovalFormProperties): React.JSX.Element {
   const returnTo = workspacePath(workspaceId);
   const expectedRevision =
     priorApproval === null ? "" : String(priorApproval.revision);

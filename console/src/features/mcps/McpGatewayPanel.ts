@@ -21,7 +21,7 @@ shows the role contract's reviewed grants beside the effective ones and
 offers no control that changes either. Gateway health is the gateway's own
 verdict; the optional ChatGPT tunnel's health is reported separately.
 */
-export interface McpGatewayPanelProps {
+export interface McpGatewayPanelProperties {
   // `null` when the MCP catalog read that carries the gateway failed.
   readonly gateway: ControlApiMcpGateway | null;
 }
@@ -80,7 +80,7 @@ function grantRows(
 
 export function McpGatewayPanel({
   gateway
-}: McpGatewayPanelProps): React.JSX.Element {
+}: McpGatewayPanelProperties): React.JSX.Element {
   const verdict = gatewayStatus(gateway);
   const grants = gateway === null ? [] : grantRows(gateway);
   return React.createElement(

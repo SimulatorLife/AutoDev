@@ -97,7 +97,7 @@ export interface ToolsViewFilters {
   readonly query?: string | undefined;
 }
 
-export interface ToolsViewProps {
+export interface ToolsViewProperties {
   readonly tools: readonly ToolCatalogItem[];
   readonly coverage: ToolCatalogCoverage;
   readonly validity: ToolCatalogValidity;
@@ -424,7 +424,7 @@ export function ToolsView({
   executionContractObserved,
   usageLink,
   filters
-}: ToolsViewProps): React.JSX.Element {
+}: ToolsViewProperties): React.JSX.Element {
   const {
     source: requestedSource,
     role: requestedRole,

@@ -42,7 +42,7 @@ import {
   type PlaytestCoverageManifest,
   playtestCoverageManifestHashInput,
   playtestCoveragePlanForRegistry,
-  type PlaytestGameConfiguration,
+  type PlaytestGameConfig,
   PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
   PLAYTESTS_BATCH_SCHEMA,
   PLAYTESTS_MEASUREMENT_VERSION,
@@ -50,7 +50,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { loadApprovedPlaytestDefinition } from "../src/playtesting/approved-configuration.ts";
+import { loadApprovedPlaytestDefinition } from "../src/playtesting/approved-config.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestMcpServer } from "../src/playtesting/mcp.ts";
 import {
@@ -81,7 +81,7 @@ A real checkout whose config is the fixture's, byte for byte.
 function setupCheckout(): {
   readonly root: string;
   readonly configBytes: Buffer;
-  readonly configuration: PlaytestGameConfiguration;
+  readonly configuration: PlaytestGameConfig;
   readonly cleanup: () => void;
 } {
   const root = mkdtempSync(
@@ -108,7 +108,7 @@ function setupCheckout(): {
     configBytes: readFileSync(configPath),
     configuration: JSON.parse(
       readFileSync(configPath, "utf8")
-    ) as PlaytestGameConfiguration,
+    ) as PlaytestGameConfig,
     cleanup: () => rmSync(root, { recursive: true, force: true })
   };
 }
@@ -117,7 +117,7 @@ function approval(
   checkout: {
     root: string;
     configBytes: Buffer;
-    configuration: PlaytestGameConfiguration;
+    configuration: PlaytestGameConfig;
   },
   overrides: Partial<WorkspacePlaytestApproval> = {}
 ): WorkspacePlaytestApproval {
@@ -358,11 +358,11 @@ async function harness(
   const temporaryRoot = realpathSync(
     mkdtempSync(path.join(tmpdir(), "playtest-policy-validity-run-"))
   );
-  const artifactsDir = path.join(temporaryRoot, "artifacts");
-  mkdirSync(artifactsDir, { recursive: true });
+  const artifactsDirectory = path.join(temporaryRoot, "artifacts");
+  mkdirSync(artifactsDirectory, { recursive: true });
   const artifacts = new PlaytestArtifactStore({
     workspaceId: WORKSPACE_ID,
-    rootDirectory: artifactsDir
+    rootDirectory: artifactsDirectory
   });
   const approvalRepository = new WorkspacePlaytestApprovalRepository(
     path.join(temporaryRoot, "approvals")

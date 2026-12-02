@@ -24,7 +24,7 @@ External conversations can discover tools and initiate pending requests, but
 never gain workspace execution authority until an operator explicitly binds
 the conversation digest and role to an authorized workspace directory.
 */
-export interface ExternalWorkspaceAdmissionsPanelProps {
+export interface ExternalWorkspaceAdmissionsPanelProperties {
   readonly admissions: ExternalWorkspaceAdmissionsStatus | null;
   readonly roles: readonly string[];
 }
@@ -193,7 +193,7 @@ function pendingCard(
 export function ExternalWorkspaceAdmissionsPanel({
   admissions,
   roles
-}: ExternalWorkspaceAdmissionsPanelProps): React.JSX.Element {
+}: ExternalWorkspaceAdmissionsPanelProperties): React.JSX.Element {
   const verdict = admissionsStatus(admissions);
   const selectableRoles = roles.length > 0 ? roles : ["orchestrator"];
   return React.createElement(

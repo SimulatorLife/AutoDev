@@ -485,10 +485,10 @@ export interface PlaytestArtifactCleanupResult {
 /**
 Configuration errors surface as a distinct error type.
 */
-export class PlaytestArtifactConfigurationError extends Error {
+export class PlaytestArtifactConfigError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "PlaytestArtifactConfigurationError";
+    this.name = "PlaytestArtifactConfigError";
   }
 }
 
@@ -595,13 +595,13 @@ export class PlaytestArtifactFormatError extends Error {
 
 function assertWorkspaceId(value: string): void {
   if (typeof value !== "string" || !WORKSPACE_ID_PATTERN.test(value)) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Workspace id must be a canonical owner/repository id; received ${JSON.stringify(value)}.`
     );
   }
   const [owner, repository] = value.split("/", 2);
   if (owner === ".." || owner === "." || repository === ".." || repository === ".") {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Workspace id must not contain traversal segments; received ${JSON.stringify(value)}.`
     );
   }
@@ -692,7 +692,7 @@ function pendingArtifactFromMetadata(input: {
     return null;
   }
   if (`${metadata.artifactId}.json` !== input.fileName) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       "Artifact reference filename does not match its metadata identity."
     );
   }
@@ -752,17 +752,17 @@ function resolveCanonicalRoot(
   fileSystem: PlaytestArtifactFileSystem
 ): string {
   if (typeof rootDirectory !== "string" || rootDirectory.trim().length === 0) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       "Root directory must be a non-empty string."
     );
   }
   if (!path.isAbsolute(rootDirectory)) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       "Root directory must be an absolute path."
     );
   }
   if (!fileSystem.existsSync(rootDirectory)) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       "Root directory does not exist."
     );
   }
@@ -770,12 +770,12 @@ function resolveCanonicalRoot(
   try {
     lstat = fileSystem.lstatSync(rootDirectory);
   } catch (error) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Root directory is not readable: ${(error as Error).message}`
     );
   }
   if (lstat.isSymbolicLink()) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       "Root directory must not be a symbolic link."
     );
   }
@@ -783,12 +783,12 @@ function resolveCanonicalRoot(
   try {
     stat = fileSystem.statSync(rootDirectory);
   } catch (error) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Root directory is not readable: ${(error as Error).message}`
     );
   }
   if (!stat.isDirectory()) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       "Root directory must be a directory."
     );
   }
@@ -798,7 +798,7 @@ function resolveCanonicalRoot(
       ? fileSystem.realpathSync(rootDirectory)
       : realpathSync(rootDirectory);
   } catch (error) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Root directory failed to canonicalize: ${(error as Error).message}`
     );
   }
@@ -811,19 +811,19 @@ function ensureOwnedDirectory(
   fileSystem: PlaytestArtifactFileSystem
 ): void {
   if (!isPathWithin(root, directory)) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Path ${directory} escapes the canonical root.`
     );
   }
   if (fileSystem.existsSync(directory)) {
     const lstat = fileSystem.lstatSync(directory);
     if (lstat.isSymbolicLink()) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         `Directory ${directory} must not be a symbolic link.`
       );
     }
     if (!lstat.isDirectory()) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         `Path ${directory} is not a directory.`
       );
     }
@@ -841,14 +841,14 @@ function safeJoin(root: string, ...segments: readonly string[]): string {
   for (const segment of segments) {
     const parts = new Set(segment.split(path.sep));
     if (parts.has("..") || parts.has("")) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         `Path segment ${JSON.stringify(segment)} contains a traversal token.`
       );
     }
   }
   const joined = path.join(root, ...segments);
   if (!isPathWithin(root, joined)) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Path ${joined} escapes the canonical root.`
     );
   }
@@ -897,7 +897,7 @@ function readMetadata(
 ): PlaytestArtifactMetadata {
   const lstat = fileSystem.lstatSync(metadataFile);
   if (lstat.isSymbolicLink()) {
-    throw new PlaytestArtifactConfigurationError(
+    throw new PlaytestArtifactConfigError(
       `Metadata file ${metadataFile} must not be a symbolic link.`
     );
   }
@@ -1041,7 +1041,7 @@ export class PlaytestArtifactStore {
       this.maxBytes < 1 ||
       this.maxBytes > Number.MAX_SAFE_INTEGER
     ) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "maxBytes is outside the supported range."
       );
     }
@@ -1050,24 +1050,24 @@ export class PlaytestArtifactStore {
       this.maxWindowLineBytes < 1 ||
       this.maxWindowLineBytes > PLAYTESTS_ARTIFACT_MAX_LINE_BYTES
     ) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "maxWindowLineBytes must be <= 1 MiB."
       );
     }
     if (!Number.isSafeInteger(this.maxWindowBytes) || this.maxWindowBytes < 1) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "maxWindowBytes is outside the supported range."
       );
     }
     if (!Number.isSafeInteger(this.maxWindowSteps) || this.maxWindowSteps < 1) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "maxWindowSteps is outside the supported range."
       );
     }
     this.retentionMs =
       options.retentionMs ?? PLAYTESTS_ARTIFACT_DEFAULT_RETENTION_MS;
     if (!Number.isSafeInteger(this.retentionMs) || this.retentionMs < 1) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "retentionMs is outside the supported range."
       );
     }
@@ -1153,7 +1153,7 @@ export class PlaytestArtifactStore {
       referencesDirectoryInfo.isSymbolicLink() ||
       !referencesDirectoryInfo.isDirectory()
     ) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "Artifact reference directory must be a real directory."
       );
     }
@@ -1165,7 +1165,7 @@ export class PlaytestArtifactStore {
       if (!file.isFile() || !file.name.endsWith(".json")) continue;
       scannedReferences += 1;
       if (scannedReferences > MAX_ARTIFACT_REFERENCE_FILES_TO_SCAN) {
-        throw new PlaytestArtifactConfigurationError(
+        throw new PlaytestArtifactConfigError(
           "Artifact reference inventory exceeds its bounded reconciliation scan."
         );
       }
@@ -1227,7 +1227,7 @@ export class PlaytestArtifactStore {
     }
     if (auth.metadata.pendingCommitId === null) return false;
     if (auth.metadata.pendingCommitId !== pendingCommitId) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         "Artifact pending-commit identity does not match its durable owner."
       );
     }
@@ -1532,7 +1532,7 @@ export class PlaytestArtifactStore {
     }
     const lstat = this.fileSystem.lstatSync(blobFile);
     if (lstat.isSymbolicLink()) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         `Artifact file ${blobFile} must not be a symbolic link.`
       );
     }
@@ -1580,7 +1580,7 @@ export class PlaytestArtifactStore {
     }
     const lstat = this.fileSystem.lstatSync(windowFile);
     if (lstat.isSymbolicLink()) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         `Window file ${windowFile} must not be a symbolic link.`
       );
     }
@@ -1853,7 +1853,7 @@ export class PlaytestArtifactStore {
 
   private removeOwnedFile(target: string): void {
     if (!isPathWithin(appendSeparator(this.root), target)) {
-      throw new PlaytestArtifactConfigurationError(
+      throw new PlaytestArtifactConfigError(
         `Refusing to remove path ${target} outside the canonical root.`
       );
     }

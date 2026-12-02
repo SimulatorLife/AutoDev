@@ -30,7 +30,7 @@ import {
   type PlaytestExperimentState,
   PLAYTESTS_EXPERIMENT_SCHEMA,
   PLAYTESTS_EXPERIMENT_STATES,
-  type PlaytestVersionedRef as PlaytestVersionedReference
+  type PlaytestVersionedReference
 } from "./types.ts";
 
 const EXPOSURE_UNITS = [

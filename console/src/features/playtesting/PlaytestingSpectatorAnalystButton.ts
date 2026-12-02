@@ -25,8 +25,8 @@ export function PlaytestingSpectatorAnalystButton({
   const [dispatchResult, setDispatchResult] =
     useState<ControlApiPlaytestingAnalysisDispatchResponse | null>(null);
 
-  const handleDispatch = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleDispatch = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!workspaceId || pending) return;
     setPending(true);
     setError(null);
@@ -64,7 +64,8 @@ export function PlaytestingSpectatorAnalystButton({
   return React.createElement(
     "form",
     {
-      onSubmit: (e: React.FormEvent<HTMLFormElement>) => void handleDispatch(e),
+      onSubmit: (event: React.FormEvent<HTMLFormElement>) =>
+        void handleDispatch(event),
       // A write surface is a group of controls rather than a landmark: the
       // panel that holds it is the region an operator jumps to, and Chromium
       // exposes an unnamed form as a landmark called "form", which names

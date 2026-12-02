@@ -121,7 +121,7 @@ export interface SessionDiagnosticsFailure {
   readonly message: string;
 }
 
-export interface SessionDiagnosticsViewProps {
+export interface SessionDiagnosticsViewProperties {
   readonly state: SessionDiagnosticsViewState;
   readonly report: SessionDiagnosticsReport | null;
   readonly diagnosticsFailure: SessionDiagnosticsFailure | null;
@@ -1800,7 +1800,7 @@ export function SessionDiagnosticsView({
   spans,
   spansFailure,
   spanHrefFor
-}: SessionDiagnosticsViewProps): React.JSX.Element {
+}: SessionDiagnosticsViewProperties): React.JSX.Element {
   const body = ((): React.JSX.Element => {
     if (diagnosticsFailure !== null) {
       return React.createElement(

@@ -15,14 +15,14 @@ import path from "node:path";
 
 import {
   assertPlaytestBenchmark,
-  assertPlaytestGameConfiguration,
+  assertPlaytestGameConfig,
   assertPlaytestObservationContract,
   assertWorkspacePlaytestApproval,
   expandPlaytestRegistry,
   type PlaytestAdapterBinding,
   type PlaytestBenchmark,
   playtestBenchmarkHashInput,
-  type PlaytestGameConfiguration,
+  type PlaytestGameConfig,
   type PlaytestJsonSchema,
   type PlaytestMetricRegistry,
   type PlaytestObservationContract,
@@ -51,7 +51,7 @@ const CONFIG_UNAVAILABLE = "config-unavailable" as const;
 const TARGET_FILE_INVALID = "target-file-invalid" as const;
 const MAX_TARGET_FILE_BYTES = 1024 * 1024;
 
-export type ApprovedConfigurationFailure =
+export type ApprovedConfigFailure =
   | "invalid-approval"
   | "checkout-unavailable"
   | "config-unavailable"
@@ -66,18 +66,18 @@ export type ApprovedConfigurationFailure =
   | "budget-mismatch"
   | "benchmark-mismatch";
 
-export class ApprovedPlaytestConfigurationError extends Error {
-  readonly category: ApprovedConfigurationFailure;
+export class ApprovedPlaytestConfigError extends Error {
+  readonly category: ApprovedConfigFailure;
 
-  constructor(category: ApprovedConfigurationFailure, message: string) {
+  constructor(category: ApprovedConfigFailure, message: string) {
     super(message);
-    this.name = "ApprovedPlaytestConfigurationError";
+    this.name = "ApprovedPlaytestConfigError";
     this.category = category;
   }
 }
 
 export interface ApprovedPlaytestDefinition {
-  readonly configuration: PlaytestGameConfiguration;
+  readonly configuration: PlaytestGameConfig;
   readonly configHash: string;
   readonly observationContract: PlaytestObservationContract;
   readonly rubric: PlaytestMetricRegistry;
@@ -86,14 +86,14 @@ export interface ApprovedPlaytestDefinition {
   readonly benchmarkHash: string | null;
 }
 
-function fail(category: ApprovedConfigurationFailure, message: string): never {
-  throw new ApprovedPlaytestConfigurationError(category, message);
+function fail(category: ApprovedConfigFailure, message: string): never {
+  throw new ApprovedPlaytestConfigError(category, message);
 }
 
 function targetFileCategory(
   isConfig: boolean,
   tooLarge: boolean
-): ApprovedConfigurationFailure {
+): ApprovedConfigFailure {
   if (isConfig) return tooLarge ? "config-too-large" : CONFIG_UNAVAILABLE;
   return tooLarge ? "target-file-too-large" : "target-file-unavailable";
 }
@@ -102,7 +102,7 @@ function assertNoSymlinkPath(
   root: string,
   file: string,
   label: string,
-  category: ApprovedConfigurationFailure
+  category: ApprovedConfigFailure
 ): void {
   const segments = path.relative(root, file).split(path.sep);
   let current = root;
@@ -131,7 +131,7 @@ function openApprovedWorkspaceFile(
   root: string,
   file: string,
   label: string,
-  category: ApprovedConfigurationFailure
+  category: ApprovedConfigFailure
 ): number {
   if (typeof constants.O_NOFOLLOW !== "number") {
     return fail(
@@ -145,7 +145,7 @@ function openApprovedWorkspaceFile(
     }
     return openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
-    if (error instanceof ApprovedPlaytestConfigurationError) throw error;
+    if (error instanceof ApprovedPlaytestConfigError) throw error;
     return fail(category, `${label} could not be opened safely.`);
   }
 }
@@ -171,7 +171,7 @@ function readOpenedWorkspaceFile(
     }
     return bytes;
   } catch (error) {
-    if (error instanceof ApprovedPlaytestConfigurationError) throw error;
+    if (error instanceof ApprovedPlaytestConfigError) throw error;
     return fail(unavailable, `${label} could not be read safely.`);
   } finally {
     closeSync(descriptor);
@@ -231,7 +231,7 @@ function readConfigRelativeManifest(
 }
 
 function assertMatchesApproval(
-  config: PlaytestGameConfiguration,
+  config: PlaytestGameConfig,
   approval: WorkspacePlaytestApproval
 ): void {
   if (!usesGenericPlaytestAdapter(config.adapter.command)) {
@@ -324,7 +324,7 @@ function assertObservationSchemaMatchesBinding(
 function assertBenchmarkMatchesTarget(input: {
   readonly benchmark: PlaytestBenchmark;
   readonly approval: WorkspacePlaytestApproval;
-  readonly configuration: PlaytestGameConfiguration;
+  readonly configuration: PlaytestGameConfig;
   readonly binding: PlaytestAdapterBinding;
   readonly observationContract: PlaytestObservationContract;
   readonly rubric: PlaytestMetricRegistry;
@@ -393,7 +393,7 @@ function resolveSnapshotRoot(snapshotRoot: string): string {
     }
     return root;
   } catch (error) {
-    if (error instanceof ApprovedPlaytestConfigurationError) throw error;
+    if (error instanceof ApprovedPlaytestConfigError) throw error;
     throw fail(
       "checkout-unavailable",
       "Approved checkout root is unavailable."
@@ -405,7 +405,7 @@ function loadCommittedConfig(
   root: string,
   approval: WorkspacePlaytestApproval
 ): {
-  configuration: PlaytestGameConfiguration;
+  configuration: PlaytestGameConfig;
   configHash: string;
   configDirectory: string;
 } {
@@ -417,12 +417,12 @@ function loadCommittedConfig(
   );
   const configHash = createHash("sha256").update(configBytes).digest("hex");
 
-  let config: PlaytestGameConfiguration;
+  let config: PlaytestGameConfig;
   try {
     const parsed: unknown = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(configBytes)
     );
-    assertPlaytestGameConfiguration(parsed);
+    assertPlaytestGameConfig(parsed);
     config = parsed;
   } catch {
     fail(
@@ -441,7 +441,7 @@ function loadCommittedConfig(
 function loadApprovedObservationContract(
   root: string,
   configDirectory: string,
-  config: PlaytestGameConfiguration
+  config: PlaytestGameConfig
 ): PlaytestObservationContract {
   try {
     const observationBytes = readConfigRelativeManifest(
@@ -461,7 +461,7 @@ function loadApprovedObservationContract(
     }
     return parsed;
   } catch (error) {
-    if (error instanceof ApprovedPlaytestConfigurationError) throw error;
+    if (error instanceof ApprovedPlaytestConfigError) throw error;
     throw fail(
       TARGET_FILE_INVALID,
       "The target observation contract is invalid or incompatible."
@@ -472,7 +472,7 @@ function loadApprovedObservationContract(
 function loadApprovedRubric(
   root: string,
   configDirectory: string,
-  config: PlaytestGameConfiguration,
+  config: PlaytestGameConfig,
   approval: WorkspacePlaytestApproval,
   binding: PlaytestAdapterBinding
 ): { rubric: PlaytestMetricRegistry; rubricHash: string } {
@@ -498,7 +498,7 @@ function loadApprovedRubric(
       );
     }
   } catch (error) {
-    if (error instanceof ApprovedPlaytestConfigurationError) throw error;
+    if (error instanceof ApprovedPlaytestConfigError) throw error;
     fail(
       TARGET_FILE_INVALID,
       "The target rubric or metric registry is invalid."
@@ -511,7 +511,7 @@ function loadApprovedRubric(
 function loadApprovedBenchmark(
   root: string,
   configDirectory: string,
-  config: PlaytestGameConfiguration,
+  config: PlaytestGameConfig,
   approval: WorkspacePlaytestApproval,
   binding: PlaytestAdapterBinding,
   observationContract: PlaytestObservationContract,
@@ -549,7 +549,7 @@ function loadApprovedBenchmark(
     });
     return { benchmark: parsed, benchmarkHash: contentHash };
   } catch (error) {
-    if (error instanceof ApprovedPlaytestConfigurationError) throw error;
+    if (error instanceof ApprovedPlaytestConfigError) throw error;
     throw fail(
       TARGET_FILE_INVALID,
       "The target benchmark is invalid or incompatible" +

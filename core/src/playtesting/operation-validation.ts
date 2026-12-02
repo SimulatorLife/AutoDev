@@ -261,7 +261,7 @@ function assertNonRevisionBoundParameters(
 /**
 Validate method-specific outbound params beyond the generic JSON-RPC envelope.
 */
-export function assertPlaytestAdapterParams(
+export function assertPlaytestAdapterParameters(
   method: PlaytestAdapterMethod,
   parameters: Readonly<Record<string, unknown>>
 ): void {

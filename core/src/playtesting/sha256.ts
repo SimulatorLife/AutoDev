@@ -73,14 +73,17 @@ export function sha256Hex(input: string | Uint8Array): string {
     let b = h1;
     let c = h2;
     let d = h3;
-    let e = h4;
+    let workingE = h4;
     let f = h5;
     let g = h6;
     let h = h7;
 
     for (let t = 0; t < 64; t++) {
-      const s1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
-      const ch = (e & f) ^ (~e & g);
+      const s1 =
+        rotr(6, workingE) ^
+        rotr(11, workingE) ^
+        rotr(25, workingE);
+      const ch = (workingE & f) ^ (~workingE & g);
       const temporary1 = (h + s1 + ch + K[t]! + w[t]!) >>> 0;
       const s0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
       const maj = (a & b) ^ (a & c) ^ (b & c);
@@ -88,8 +91,8 @@ export function sha256Hex(input: string | Uint8Array): string {
 
       h = g;
       g = f;
-      f = e;
-      e = (d + temporary1) >>> 0;
+      f = workingE;
+      workingE = (d + temporary1) >>> 0;
       d = c;
       c = b;
       b = a;
@@ -100,7 +103,7 @@ export function sha256Hex(input: string | Uint8Array): string {
     h1 = (h1 + b) >>> 0;
     h2 = (h2 + c) >>> 0;
     h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
+    h4 = (h4 + workingE) >>> 0;
     h5 = (h5 + f) >>> 0;
     h6 = (h6 + g) >>> 0;
     h7 = (h7 + h) >>> 0;
