@@ -89,7 +89,9 @@ export function scorePlaytestDimensionAnchor(
       independentUnits,
       eligibleOpportunities,
       insufficientReason: "unobserved",
-      ...(input.counterexampleId !== undefined && { counterexampleId: input.counterexampleId })
+      ...(input.counterexampleId !== undefined && {
+        counterexampleId: input.counterexampleId
+      })
     };
   }
 
@@ -104,7 +106,9 @@ export function scorePlaytestDimensionAnchor(
     evidenceRefs: input.evidenceRefs,
     independentUnits,
     eligibleOpportunities,
-    ...(input.counterexampleId !== undefined && { counterexampleId: input.counterexampleId })
+    ...(input.counterexampleId !== undefined && {
+      counterexampleId: input.counterexampleId
+    })
   };
 }
 

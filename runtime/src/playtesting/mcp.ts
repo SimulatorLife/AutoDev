@@ -1185,7 +1185,9 @@ function anchorsForReview(
 
   return packet.dimensionRubrics.map((rubric) => {
     const note = notes.get(rubric.dimensionId);
-    const evidenceReferences = note ? normalizeEvidenceReferences(note.evidenceRefs) : [];
+    const evidenceReferences = note
+      ? normalizeEvidenceReferences(note.evidenceRefs)
+      : [];
     const matchingMetrics = packet.metrics.filter(
       (metric) =>
         rubric.indicator ===
@@ -1203,12 +1205,17 @@ function anchorsForReview(
       independentUnits: metric?.independentUnits ?? null,
       eligibleOpportunities: metric?.opportunityCount ?? null,
       evidenceRefs: evidenceReferences,
-      ...(note?.counterexampleId !== undefined && { counterexampleId: note.counterexampleId })
+      ...(note?.counterexampleId !== undefined && {
+        counterexampleId: note.counterexampleId
+      })
     });
     return {
       ...anchor,
       rationale: note?.rationale ?? anchor.rationale,
-      ...(metric === null && rubric.modality !== packet.observationMode && { insufficientReason: "unsupported-modality" as const })
+      ...(metric === null &&
+        rubric.modality !== packet.observationMode && {
+          insufficientReason: "unsupported-modality" as const
+        })
     };
   });
 }
@@ -1412,7 +1419,10 @@ export function createPlaytestMcpServer(
           RUN_STATUS_READER_ROLES,
           "playtest.listEpisodes"
         );
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         if (!playtestRepository) {
           throw new PlaytestMcpUnavailableError(
             "Playtest data repository is not configured for episode listing."
@@ -1428,8 +1438,12 @@ export function createPlaytestMcpServer(
             ...(arguments_.policy && { policy: arguments_.policy }),
             ...(arguments_.cohort && { cohort: arguments_.cohort }),
             ...(arguments_.status && { status: arguments_.status }),
-            ...(arguments_.gameOutcome && { gameOutcome: arguments_.gameOutcome }),
-            ...(arguments_.reviewStatus && { reviewStatus: arguments_.reviewStatus })
+            ...(arguments_.gameOutcome && {
+              gameOutcome: arguments_.gameOutcome
+            }),
+            ...(arguments_.reviewStatus && {
+              reviewStatus: arguments_.reviewStatus
+            })
           },
           {
             limit: arguments_.limit,
@@ -2151,15 +2165,19 @@ export function createPlaytestMcpServer(
             "A review must include observed and interpreted claims, alternatives, and an explicit experiment list."
           );
         }
-        const evidenceReferences = normalizeEvidenceReferences(arguments_.evidenceRefs ?? []);
+        const evidenceReferences = normalizeEvidenceReferences(
+          arguments_.evidenceRefs ?? []
+        );
         const observations = (arguments_.observations ?? []).map((claim) => ({
           text: claim.text,
           evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
         }));
-        const interpretations = (arguments_.interpretations ?? []).map((claim) => ({
-          text: claim.text,
-          evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
-        }));
+        const interpretations = (arguments_.interpretations ?? []).map(
+          (claim) => ({
+            text: claim.text,
+            evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
+          })
+        );
         const submittedFindings = arguments_.findings ?? [];
         if (submittedFindings.length > MAX_FINDINGS_PER_REVIEW) {
           throw new PlaytestMcpValidationError(
@@ -2176,7 +2194,10 @@ export function createPlaytestMcpServer(
             "Submitted finding does not satisfy the finding schema."
           );
         }
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         if (!playtestRepository) {
           throw new PlaytestMcpUnavailableError(
             "Playtest data repository is not configured; the review cannot be recorded."
@@ -2187,7 +2208,10 @@ export function createPlaytestMcpServer(
             "Playtest data repository does not support review persistence."
           );
         }
-        if (arguments_.status !== "hypothesis" && arguments_.status !== "not observed") {
+        if (
+          arguments_.status !== "hypothesis" &&
+          arguments_.status !== "not observed"
+        ) {
           throw new PlaytestMcpValidationError(
             "Reviewer conclusions remain hypothesis or not-observed until independent validation is available."
           );
@@ -2234,7 +2258,8 @@ export function createPlaytestMcpServer(
           );
         }
         const dimensionEvidence = arguments_.dimensionEvidence ?? [];
-        const alternativeExplanations = arguments_.alternativeExplanations ?? [];
+        const alternativeExplanations =
+          arguments_.alternativeExplanations ?? [];
         const experiments = arguments_.experiments ?? [];
         const reportCompleteness =
           arguments_.reportCompleteness as PlaytestReviewCompleteness;
@@ -2411,7 +2436,9 @@ export function createPlaytestMcpServer(
                 reportCompleteness,
                 findings: findings.map((finding, index) => ({
                   findingId: "review-precheck-finding-" + String(index + 1),
-                  evidenceRefs: normalizeEvidenceReferences(finding.evidenceRefs)
+                  evidenceRefs: normalizeEvidenceReferences(
+                    finding.evidenceRefs
+                  )
                 }))
               });
             } catch {
@@ -2753,7 +2780,10 @@ export function createPlaytestMcpServer(
           FINDING_READER_ROLES,
           "playtest.findings"
         );
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         if (!playtestRepository) {
           throw new PlaytestMcpUnavailableError(
             "Playtest data repository is not configured for listing findings."
@@ -2765,7 +2795,9 @@ export function createPlaytestMcpServer(
             workspaceId: targetWorkspaceId,
             ...(arguments_.severity && { severity: arguments_.severity }),
             ...(arguments_.status && { status: arguments_.status }),
-            ...(arguments_.verificationStage && { verificationStage: arguments_.verificationStage })
+            ...(arguments_.verificationStage && {
+              verificationStage: arguments_.verificationStage
+            })
           },
           {
             limit: arguments_.limit,
@@ -2806,7 +2838,10 @@ export function createPlaytestMcpServer(
           FINDING_READER_ROLES,
           "playtest.issueDrafts"
         );
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         if (!playtestRepository) {
           throw new PlaytestMcpUnavailableError(
             "Playtest data repository is not configured for drafting issues."
@@ -2827,7 +2862,9 @@ export function createPlaytestMcpServer(
             workspaceId: targetWorkspaceId,
             ...(arguments_.severity && { severity: arguments_.severity }),
             ...(arguments_.status && { status: arguments_.status }),
-            ...(arguments_.verificationStage && { verificationStage: arguments_.verificationStage })
+            ...(arguments_.verificationStage && {
+              verificationStage: arguments_.verificationStage
+            })
           },
           {
             limit: arguments_.limit,
@@ -2875,7 +2912,10 @@ export function createPlaytestMcpServer(
           ANALYSIS_READER_ROLES,
           "playtest.policyValidity"
         );
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         const repository = requiredRunRepository(playtestRepository);
         const batch = await repository.getBatch(
           targetWorkspaceId,
@@ -2967,7 +3007,10 @@ export function createPlaytestMcpServer(
           FINDING_READER_ROLES,
           "playtest.triageFindings"
         );
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         if (!playtestRepository) {
           throw new PlaytestMcpUnavailableError(
             "Playtest data repository is not configured for triage."
@@ -2978,7 +3021,9 @@ export function createPlaytestMcpServer(
             workspaceId: targetWorkspaceId,
             ...(arguments_.severity && { severity: arguments_.severity }),
             ...(arguments_.status && { status: arguments_.status }),
-            ...(arguments_.verificationStage && { verificationStage: arguments_.verificationStage })
+            ...(arguments_.verificationStage && {
+              verificationStage: arguments_.verificationStage
+            })
           },
           {
             limit: arguments_.limit,
@@ -3027,7 +3072,10 @@ export function createPlaytestMcpServer(
           ANALYSIS_READER_ROLES,
           "playtest.cohortMixShift"
         );
-        const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+        const targetWorkspaceId = authorizeWorkspace(
+          arguments_.workspaceId,
+          session
+        );
         const repository = requiredRunRepository(playtestRepository);
         const reference = await repository.getBatch(
           targetWorkspaceId,

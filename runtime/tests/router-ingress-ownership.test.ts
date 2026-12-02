@@ -69,14 +69,18 @@ test(
         {
           sleep: delay,
           probe: async () =>
-            (await queryIngressStatus(controlSocket, controlToken, 1000)) !== null
+            (await queryIngressStatus(controlSocket, controlToken, 1000)) !==
+            null
         },
         7500
       );
 
     const owner = start();
     try {
-      assert.ok(await observe(initial.token), "the ingress acquired its control socket");
+      assert.ok(
+        await observe(initial.token),
+        "the ingress acquired its control socket"
+      );
       const original = await Promise.all(sockets.map((socket) => stat(socket)));
       const contender = spawnSync(process.execPath, [ingressEntry], {
         env: environment,
@@ -97,23 +101,37 @@ test(
       const rotated = await ensureIngressControlSecret(home, { rotate: true });
       assert.equal(rotated.rotated, true);
       assert.notEqual(rotated.token, initial.token);
-      assert.equal(await queryIngressStatus(controlSocket, initial.token), null);
+      assert.equal(
+        await queryIngressStatus(controlSocket, initial.token),
+        null
+      );
       assert.ok(await queryIngressStatus(controlSocket, rotated.token));
       assert.deepEqual(
-        (await Promise.all(sockets.map((socket) => stat(socket)))).map(({ ino }) => ino),
+        (await Promise.all(sockets.map((socket) => stat(socket)))).map(
+          ({ ino }) => ino
+        ),
         original.map(({ ino }) => ino),
         "rotation leaves the serving ingress and its sockets in place"
       );
 
       await stopIngress(owner, "SIGKILL");
       for (const socket of sockets) {
-        assert.ok((await stat(socket)).isSocket(), "forced exit leaves a socket");
+        assert.ok(
+          (await stat(socket)).isSocket(),
+          "forced exit leaves a socket"
+        );
       }
 
       const replacement = start();
       try {
-        assert.ok(await observe(rotated.token), "the replacement accepts the persisted token");
-        assert.equal(await queryIngressStatus(controlSocket, initial.token), null);
+        assert.ok(
+          await observe(rotated.token),
+          "the replacement accepts the persisted token"
+        );
+        assert.equal(
+          await queryIngressStatus(controlSocket, initial.token),
+          null
+        );
         for (const socket of sockets) {
           assert.ok((await stat(socket)).isSocket());
         }
@@ -149,10 +167,16 @@ test("a busy external XACPX socket is preserved when ingress startup rolls back"
     assert.equal(failed.status, 1, failed.stderr);
     assert.match(failed.stderr, /socket already has a listener/u);
     assert.equal((await stat(xacpxSocket)).ino, original.ino);
-    await assert.rejects(stat(environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET), {
-      code: "ENOENT"
-    });
-    const sharedStateSocket = path.join(ingressSocketDirectory(home), "shared-state.sock");
+    await assert.rejects(
+      stat(environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET),
+      {
+        code: "ENOENT"
+      }
+    );
+    const sharedStateSocket = path.join(
+      ingressSocketDirectory(home),
+      "shared-state.sock"
+    );
     await assert.rejects(stat(sharedStateSocket), {
       code: "ENOENT"
     });
@@ -253,13 +277,15 @@ test(
         {
           sleep: delay,
           probe: async () =>
-            (await queryIngressStatus(controlSocket, secret.token, 1000)) !== null
+            (await queryIngressStatus(controlSocket, secret.token, 1000)) !==
+            null
         },
         7500
       );
       assert.ok(ready, `ingress did not become ready: ${stderr}`);
 
-      const burst = '{"id":"drop-1","method":"task.watch","params":{}}\n'.repeat(5);
+      const burst =
+        '{"id":"drop-1","method":"task.watch","params":{}}\n'.repeat(5);
       for (let attempt = 0; attempt < 5; attempt += 1) {
         await sendAndDisconnect(xacpxSocket, burst);
       }
@@ -304,9 +330,13 @@ test(
       String.raw`process.stdout.write("READY\n");`,
       'process.once("SIGTERM", async () => { await server.close(); process.exit(0); });'
     ].join("\n");
-    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-      stdio: ["ignore", "pipe", "pipe"]
-    });
+    const child = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      {
+        stdio: ["ignore", "pipe", "pipe"]
+      }
+    );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
@@ -318,7 +348,9 @@ test(
         });
         child.once("exit", (code) => {
           reject(
-            new Error(`orchestration IPC server exited early (${code}): ${stderr}`)
+            new Error(
+              `orchestration IPC server exited early (${code}): ${stderr}`
+            )
           );
         });
       });
@@ -389,9 +421,13 @@ test(
       String.raw`process.stdout.write("READY\n");`,
       'process.once("SIGTERM", async () => { await router.close(); process.exit(0); });'
     ].join("\n");
-    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-      stdio: ["ignore", "pipe", "pipe"]
-    });
+    const child = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      {
+        stdio: ["ignore", "pipe", "pipe"]
+      }
+    );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");

@@ -16,7 +16,11 @@ function stateFor(
   identities: readonly string[]
 ): ToolUsageState {
   if (telemetry.status === "pending") return { kind: "pending" };
-  if ((telemetry.status === "unavailable") || (telemetry.payload.scope !== "tool-usage")) return { kind: "unavailable" };
+  if (
+    telemetry.status === "unavailable" ||
+    telemetry.payload.scope !== "tool-usage"
+  )
+    return { kind: "unavailable" };
   const source = telemetry.payload.source;
   if (source.kind === "not-configured") return { kind: "not-configured" };
   if (source.kind === "unavailable") return { kind: "unavailable" };

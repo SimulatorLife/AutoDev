@@ -45,15 +45,29 @@ test("router LaunchAgent carries an explicit Antigravity override with XML escap
   withTempDir((directory) => {
     const template = join(directory, "template.plist");
     const target = join(directory, "service.plist");
-    writeFileSync(template, "<key>AGY_CLI_PATH</key><string>__AGY_CLI_PATH__</string>");
+    writeFileSync(
+      template,
+      "<key>AGY_CLI_PATH</key><string>__AGY_CLI_PATH__</string>"
+    );
     const values = {
-      codexHome: "/codex", home: "/home", repositoryRoot: "/repo",
-      nodeBin: "/node", codexBin: "", consolePort: "3300", agyBin: "/custom/a&b/agy"
+      codexHome: "/codex",
+      home: "/home",
+      repositoryRoot: "/repo",
+      nodeBin: "/node",
+      codexBin: "",
+      consolePort: "3300",
+      agyBin: "/custom/a&b/agy"
     };
     renderLaunchAgent(template, target, values);
-    assert.equal(readFileSync(target, "utf8"), "<key>AGY_CLI_PATH</key><string>/custom/a&amp;b/agy</string>");
+    assert.equal(
+      readFileSync(target, "utf8"),
+      "<key>AGY_CLI_PATH</key><string>/custom/a&amp;b/agy</string>"
+    );
     assert.equal(launchAgentMatches(template, target, values), true);
-    assert.equal(launchAgentMatches(template, target, { ...values, agyBin: "" }), false);
+    assert.equal(
+      launchAgentMatches(template, target, { ...values, agyBin: "" }),
+      false
+    );
   }));
 
 test("launchagent drift check detects changed rendered output", () =>
@@ -149,8 +163,10 @@ test("router LaunchAgent exit allowance covers candidate startup and worker sett
     );
     assert.ok(match);
     assert.equal(Number(match[1]), ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS);
-    assert.ok(Number(match[1]) * 1000 >
-      ROUTER_WORKER_STARTUP_TIMEOUT_MS + ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS);
+    assert.ok(
+      Number(match[1]) * 1000 >
+        ROUTER_WORKER_STARTUP_TIMEOUT_MS + ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS
+    );
   }));
 
 test("every shipped LaunchAgent template renders with no unresolved placeholder", () =>

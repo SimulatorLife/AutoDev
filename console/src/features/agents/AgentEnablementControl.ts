@@ -120,11 +120,12 @@ export function AgentEnablementControl({
   // The title says the same thing, because a title is read out as the
   // control's description: a title that carried only the action made the
   // control announce its action twice.
-  const name =
-    namedAfterVisible(
-          presentation.stateLabel,
-          presentation.reason === null ? `${presentation.buttonLabel} ${role}` : presentation.reason
-        );
+  const name = namedAfterVisible(
+    presentation.stateLabel,
+    presentation.reason === null
+      ? `${presentation.buttonLabel} ${role}`
+      : presentation.reason
+  );
   return React.createElement(
     "div",
     { className: "inline-flex flex-col items-start gap-1" },
@@ -175,7 +176,9 @@ export function AgentEnablementControl({
           "data-enablement": "agent",
           "data-enablement-target": role,
           "data-status": presentation.status,
-          ...(presentation.reason !== null && { "data-enablement-unavailable": "true" }),
+          ...(presentation.reason !== null && {
+            "data-enablement-unavailable": "true"
+          }),
           className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[presentation.state]}`
         },
         presentation.stateLabel

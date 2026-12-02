@@ -41,7 +41,12 @@ test("every status the Console shows is named", async ({ page }) => {
       const statuses = document.querySelectorAll<HTMLElement>("[data-status]");
       for (const element of statuses) {
         const style = getComputedStyle(element);
-        if (style.display === "none" || style.visibility === "hidden" || element.closest("[hidden]")) continue;
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          element.closest("[hidden]")
+        )
+          continue;
         counted += 1;
         // A dot is a mark: it is named by its accessible name, and the word
         // lives in the control beside it.
@@ -101,13 +106,23 @@ test("no status shows the code it was given", async ({ page }) => {
       const statuses = document.querySelectorAll<HTMLElement>("[data-status]");
       for (const element of statuses) {
         const style = getComputedStyle(element);
-        if (style.display === "none" || style.visibility === "hidden" || element.closest("[hidden]")) continue;
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          element.closest("[hidden]")
+        )
+          continue;
         counted += 1;
         if (element.getAttribute("role") === "img") continue;
         const shown = (element.textContent ?? "").trim();
         // The Console's words are sentence-cased. A word that is entirely
         // lower case is the code the service sent.
-        if (shown.length === 0 || shown !== shown.toLowerCase() || !/[a-z]/u.test(shown)) continue;
+        if (
+          shown.length === 0 ||
+          shown !== shown.toLowerCase() ||
+          !/[a-z]/u.test(shown)
+        )
+          continue;
         findings.push(
           `${element.dataset.status ?? "(no status)"} => "${shown}"`
         );

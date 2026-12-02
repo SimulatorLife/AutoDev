@@ -211,3 +211,25 @@ rather than against the whole report it came from.
 export function isQuotaAxiProvider(value: unknown): value is QuotaAxiProvider {
   return quotaAxiProviderSchema.safeParse(value).success;
 }
+
+/**
+The public tier of one provider's quota row.
+
+quota-axi's `--full` reading carries an audit tier -- the account identity,
+the locator and the source attempts -- which AutoDev uses to bind the
+evidence to a credential and then does not publish; its ordinary JSON tier
+omits them. Removing them here is the one definition of what the public
+report leaves out, so the publisher and every consumer that compares against
+it agree instead of each naming the fields for itself.
+*/
+export function publicQuotaEntry(entry: QuotaAxiProvider): QuotaAxiProvider {
+  const {
+    account: _account,
+    accountLocator: _accountLocator,
+    attempts: _attempts,
+    source: _source,
+    ...publicEntry
+  } = entry;
+  const { sourcesTried: _sourcesTried, ...state } = entry.state;
+  return { ...publicEntry, state };
+}

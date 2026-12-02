@@ -2,27 +2,50 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
-import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeSync
+} from "node:fs";
+import {
+  createServer as createHttpServer,
+  type Server as HttpServer
+} from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import {
+  AGENT_METHODS,
+  AgentApp,
+  PROTOCOL_VERSION
+} from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema
+} from "@modelcontextprotocol/sdk/types.js";
 
 import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
-import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import {
+  createGatewayAdmission,
+  ensureLocalAdmission
+} from "../src/mcp/gateway-admission.ts";
 import {
   REQUIRED_XACPX_PEER_TOOLS,
   REQUIRED_XACPX_TOOLS
@@ -87,10 +110,16 @@ async function sendIpc(
         }
       });
       socket.once("error", reject);
-      socket.once("end", () => reject(new Error("IPC socket closed before reply")));
-      socket.setTimeout(10_000, () => reject(new Error(`IPC timed out: ${method}`)));
+      socket.once("end", () =>
+        reject(new Error("IPC socket closed before reply"))
+      );
+      socket.setTimeout(10_000, () =>
+        reject(new Error(`IPC timed out: ${method}`))
+      );
     });
-    socket.write(`${JSON.stringify({ id: `${method}-${Date.now()}`, method, params: parameters })}\n`);
+    socket.write(
+      `${JSON.stringify({ id: `${method}-${Date.now()}`, method, params: parameters })}\n`
+    );
     return await response;
   } finally {
     socket.destroy();
@@ -115,7 +144,11 @@ async function waitForCoordinatorRecovery(
   while (inspect().quarantined && performance.now() < deadline) {
     await delay(25);
   }
-  assert.equal(inspect().quarantined, false, "automatic receipt recovery did not complete");
+  assert.equal(
+    inspect().quarantined,
+    false,
+    "automatic receipt recovery did not complete"
+  );
 }
 
 function createScriptedAcpManager(
@@ -260,11 +293,16 @@ test(
 
     try {
       await client.connect(transport, { timeout: 20_000 });
-      const listed = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
+      const listed = new Map(
+        (await client.listTools()).tools.map((tool) => [tool.name, tool])
+      );
       for (const tool of REQUIRED_XACPX_PEER_TOOLS) {
         assert.ok(listed.has(tool), `xacpx mcp-stdio must expose ${tool}`);
       }
-      assert.match(listed.get("peer_delegate")?.description ?? "", /prefer the unique sessionAlias/u);
+      assert.match(
+        listed.get("peer_delegate")?.description ?? "",
+        /prefer the unique sessionAlias/u
+      );
 
       // Spawn a child worker through delegate_request + task_watch.
       const delegated = await client.callTool({
@@ -283,11 +321,20 @@ test(
       });
       assert.notEqual(watchedTask.isError, true);
 
-      const agents = await client.callTool({ name: "agent_list", arguments: {} });
+      const agents = await client.callTool({
+        name: "agent_list",
+        arguments: {}
+      });
       assert.notEqual(agents.isError, true);
-      const agentList = (agents.structuredContent as {
-        agents: Array<{ sessionAlias: string; displayName: string; workspace: string }>;
-      }).agents;
+      const agentList = (
+        agents.structuredContent as {
+          agents: Array<{
+            sessionAlias: string;
+            displayName: string;
+            workspace: string;
+          }>;
+        }
+      ).agents;
       assert.equal(agentList.length, 1);
       const targetWorker = agentList[0]!;
 
@@ -331,8 +378,11 @@ test(
       });
       assert.notEqual(listedPending.isError, true);
       assert.equal(
-        (listedPending.structuredContent as { requests: XacpxPeerRequestRecord[] })
-          .requests.length,
+        (
+          listedPending.structuredContent as {
+            requests: XacpxPeerRequestRecord[];
+          }
+        ).requests.length,
         1
       );
       const fetched = await client.callTool({
@@ -351,7 +401,8 @@ test(
         arguments: { requestId: "peer-req-1" }
       });
       assert.notEqual(approved.isError, true, JSON.stringify(approved));
-      const approvedRecord = approved.structuredContent as XacpxPeerRequestRecord;
+      const approvedRecord =
+        approved.structuredContent as XacpxPeerRequestRecord;
       assert.equal(approvedRecord.status, "running");
       assert.equal(approvedRecord.approvedBy, coordinatorSession);
 
@@ -373,7 +424,8 @@ test(
         arguments: { requestId: "peer-req-1" }
       });
       assert.notEqual(confirmed.isError, true, JSON.stringify(confirmed));
-      const deliveredRecord = confirmed.structuredContent as XacpxPeerRequestRecord;
+      const deliveredRecord =
+        confirmed.structuredContent as XacpxPeerRequestRecord;
       assert.equal(deliveredRecord.status, "delivered");
       assert.ok(deliveredRecord.deliveredAt);
 
@@ -396,8 +448,14 @@ test(
         (withdrawn.structuredContent as XacpxPeerRequestRecord).status,
         "cancelled"
       );
-      assert.match(JSON.stringify(withdrawn.content), /withdrawn before approval; no target turn was started/u);
-      assert.doesNotMatch(JSON.stringify(withdrawn.content), /target keeps running/u);
+      assert.match(
+        JSON.stringify(withdrawn.content),
+        /withdrawn before approval; no target turn was started/u
+      );
+      assert.doesNotMatch(
+        JSON.stringify(withdrawn.content),
+        /target keeps running/u
+      );
       const approveWithdrawn = await client.callTool({
         name: "peer_approve",
         arguments: { requestId: "peer-req-withdraw" }
@@ -429,14 +487,18 @@ test(
         (cancelled.structuredContent as XacpxPeerRequestRecord).status,
         "cancelled"
       );
-      assert.match(JSON.stringify(cancelled.content), /If the target turn has already started, it is not interrupted/u);
+      assert.match(
+        JSON.stringify(cancelled.content),
+        /If the target turn has already started, it is not interrupted/u
+      );
       const watchCancelled = await client.callTool({
         name: "peer_watch",
         arguments: { requestId: "peer-req-cancel", timeoutMs: 2000 }
       });
       assert.notEqual(watchCancelled.isError, true);
       assert.equal(
-        (watchCancelled.structuredContent as XacpxPeerWatchResult).request.status,
+        (watchCancelled.structuredContent as XacpxPeerWatchResult).request
+          .status,
         "cancelled"
       );
 
@@ -447,7 +509,8 @@ test(
         name: "peer_get",
         arguments: { requestId: "peer-req-cancel" }
       });
-      const finalCancelled = afterLateFinish.structuredContent as XacpxPeerRequestRecord;
+      const finalCancelled =
+        afterLateFinish.structuredContent as XacpxPeerRequestRecord;
       assert.equal(finalCancelled.status, "cancelled");
       assert.equal(finalCancelled.result, undefined);
     } finally {
@@ -480,7 +543,9 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
       return "QUEUED_PEER_OK";
     }
     if (prompt.includes("FAIL_PEER_TASK")) {
-      throw new Error("Boom line 1\n    at internalFrame (file.ts:1:1)\nBoom line 2");
+      throw new Error(
+        "Boom line 1\n    at internalFrame (file.ts:1:1)\nBoom line 2"
+      );
     }
     if (prompt.includes("LARGE_PEER_OUTPUT")) {
       return "😀".repeat(5000);
@@ -508,7 +573,12 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     const workerA = await spawnWorker(socketPath, "coord-a", "explorer", root);
     const workerB = await spawnWorker(socketPath, "coord-a", "validator", root);
     const workerC = await spawnWorker(socketPath, "coord-a", "worker", root);
-    const foreignWorker = await spawnWorker(socketPath, "coord-b", "explorer", root);
+    const foreignWorker = await spawnWorker(
+      socketPath,
+      "coord-b",
+      "explorer",
+      root
+    );
 
     // Self-delegation denied.
     const selfDelegation = await sendIpc(socketPath, "peer.delegate", {
@@ -550,13 +620,17 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     assert.equal(extraParameter.ok, false);
 
     // Worker A delegates to Worker B under coord-a.
-    const created = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
-      originatorAlias: workerA.workerSession,
-      targetAlias: workerB.workerSession,
-      task: "QUEUED_PEER_TASK",
-      requestId: "req-a-to-b",
-      coordinatorSession: "coord-a"
-    });
+    const created = await rpcOk<XacpxPeerRequestRecord>(
+      socketPath,
+      "peer.delegate",
+      {
+        originatorAlias: workerA.workerSession,
+        targetAlias: workerB.workerSession,
+        task: "QUEUED_PEER_TASK",
+        requestId: "req-a-to-b",
+        coordinatorSession: "coord-a"
+      }
+    );
     assert.equal(created.status, "needs_confirmation");
 
     // Conflicting requestId reuse rejected.
@@ -568,7 +642,10 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
       coordinatorSession: "coord-a"
     });
     assert.equal(conflict.ok, false);
-    assert.match(conflict.error!.message, /already used by a different delegation/u);
+    assert.match(
+      conflict.error!.message,
+      /already used by a different delegation/u
+    );
 
     // Visibility: coord-a sees it, workerA & workerB see it, unrelated workerC & coord-b do NOT.
     assert.equal(
@@ -635,7 +712,10 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
       coordinatorSession: "coord-a"
     });
     assert.equal(targetApprove.ok, false);
-    assert.match(targetApprove.error!.message, /cannot approve a delegation addressed to itself/u);
+    assert.match(
+      targetApprove.error!.message,
+      /cannot approve a delegation addressed to itself/u
+    );
     const foreignApprove = await sendIpc(socketPath, "peer.approve", {
       requestId: "req-a-to-b",
       approverAlias: "coord-b",
@@ -652,11 +732,15 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     await activeTurnStarted.promise;
 
     // Coordinator (even with :reset-<digits> suffix) can approve.
-    const approved = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.approve", {
-      requestId: "req-a-to-b",
-      approverAlias: "coord-a:reset-12345",
-      coordinatorSession: "coord-a:reset-12345"
-    });
+    const approved = await rpcOk<XacpxPeerRequestRecord>(
+      socketPath,
+      "peer.approve",
+      {
+        requestId: "req-a-to-b",
+        approverAlias: "coord-a:reset-12345",
+        coordinatorSession: "coord-a:reset-12345"
+      }
+    );
     assert.equal(approved.status, "running");
 
     // Coordinator close is refused while peer work is active.
@@ -671,10 +755,14 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
     const activeSendReply = await activeSend;
     assert.equal(activeSendReply.ok, true);
 
-    const watched = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
-      requestId: "req-a-to-b",
-      timeoutMs: 5000
-    });
+    const watched = await rpcOk<XacpxPeerWatchResult>(
+      socketPath,
+      "peer.watch",
+      {
+        requestId: "req-a-to-b",
+        timeoutMs: 5000
+      }
+    );
     assert.equal(watched.status, "terminal");
     assert.equal(watched.request.status, "completed");
     assert.equal(watched.request.result, "QUEUED_PEER_OK");
@@ -686,10 +774,14 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
       originatorAlias: "coord-a"
     });
     assert.equal(coordConfirm.ok, false);
-    const confirmed = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.confirm", {
-      requestId: "req-a-to-b",
-      originatorAlias: workerA.workerSession
-    });
+    const confirmed = await rpcOk<XacpxPeerRequestRecord>(
+      socketPath,
+      "peer.confirm",
+      {
+        requestId: "req-a-to-b",
+        originatorAlias: workerA.workerSession
+      }
+    );
     assert.equal(confirmed.status, "delivered");
 
     // Large output truncates cleanly on UTF-8 boundary; failure sanitizes stack lines
@@ -706,14 +798,22 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
       approverAlias: "coord-a",
       coordinatorSession: "coord-a"
     });
-    const largeWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
-      requestId: "req-large",
-      timeoutMs: 5000
-    });
+    const largeWatch = await rpcOk<XacpxPeerWatchResult>(
+      socketPath,
+      "peer.watch",
+      {
+        requestId: "req-large",
+        timeoutMs: 5000
+      }
+    );
     assert.equal(largeWatch.request.status, "completed");
     assert.equal(largeWatch.request.resultTruncated, true);
-    assert.ok(Buffer.byteLength(largeWatch.request.result!, "utf8") <= 16 * 1024);
-    assert.ok(largeWatch.request.result!.endsWith("\n[xacpx: result truncated]"));
+    assert.ok(
+      Buffer.byteLength(largeWatch.request.result!, "utf8") <= 16 * 1024
+    );
+    assert.ok(
+      largeWatch.request.result!.endsWith("\n[xacpx: result truncated]")
+    );
 
     await rpcOk(socketPath, "peer.delegate", {
       originatorAlias: "coord-a",
@@ -727,10 +827,14 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
       approverAlias: "coord-a",
       coordinatorSession: "coord-a"
     });
-    const failedWatch = await rpcOk<XacpxPeerWatchResult>(socketPath, "peer.watch", {
-      requestId: "req-fail",
-      timeoutMs: 5000
-    });
+    const failedWatch = await rpcOk<XacpxPeerWatchResult>(
+      socketPath,
+      "peer.watch",
+      {
+        requestId: "req-fail",
+        timeoutMs: 5000
+      }
+    );
     assert.equal(failedWatch.request.status, "failed");
     assert.equal(failedWatch.request.error, "Boom line 1 Boom line 2");
     assert.equal(manager.getPinnedSession(workerB.workerSession), null);
@@ -755,11 +859,15 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
 
 test("peer coordinator affinity pins all seven peer RPCs to the owning worker generation across cutover", async () => {
   assert.equal(
-    orchestrationCoordinatorSession("peer.delegate", { coordinatorSession: "c1:reset-42" }),
+    orchestrationCoordinatorSession("peer.delegate", {
+      coordinatorSession: "c1:reset-42"
+    }),
     "c1"
   );
   assert.equal(
-    orchestrationCoordinatorSession("peer.approve", { coordinatorSession: "c1" }),
+    orchestrationCoordinatorSession("peer.approve", {
+      coordinatorSession: "c1"
+    }),
     "c1"
   );
   assert.equal(
@@ -770,17 +878,32 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
     orchestrationCoordinatorSession("peer.get", { coordinatorSession: "c1" }),
     "c1"
   );
-  assert.equal(orchestrationCoordinatorSession("peer.watch", { requestId: "r1" }), null);
-  assert.equal(orchestrationPeerRequestId("peer.watch", { requestId: "r1" }), "r1");
-  assert.equal(orchestrationPeerRequestId("peer.confirm", { requestId: "r2" }), "r2");
-  assert.equal(orchestrationPeerRequestId("peer.cancel", { requestId: "r3" }), "r3");
+  assert.equal(
+    orchestrationCoordinatorSession("peer.watch", { requestId: "r1" }),
+    null
+  );
+  assert.equal(
+    orchestrationPeerRequestId("peer.watch", { requestId: "r1" }),
+    "r1"
+  );
+  assert.equal(
+    orchestrationPeerRequestId("peer.confirm", { requestId: "r2" }),
+    "r2"
+  );
+  assert.equal(
+    orchestrationPeerRequestId("peer.cancel", { requestId: "r3" }),
+    "r3"
+  );
 
   const root = realpathSync(mkdtempSync("/tmp/autodev-peer-affinity-"));
   const publicSocket = path.join(root, "public.sock");
   const gen1Socket = path.join(root, "gen1.sock");
   const gen2Socket = path.join(root, "gen2.sock");
 
-  const startReadinessHttp = async (): Promise<{ server: HttpServer; port: number }> => {
+  const startReadinessHttp = async (): Promise<{
+    server: HttpServer;
+    port: number;
+  }> => {
     const server = createHttpServer((_request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
@@ -791,7 +914,9 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
         })
       );
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve)
+    );
     const port = (server.address() as AddressInfo).port;
     return { server, port };
   };
@@ -827,64 +952,106 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
   try {
     await router.listen();
     router.registerGeneration("gen-1", gen1Socket);
-    await ingress.activateGeneration({ id: "gen-1", host: "127.0.0.1", port: gen1Http.port });
+    await ingress.activateGeneration({
+      id: "gen-1",
+      host: "127.0.0.1",
+      port: gen1Http.port
+    });
 
     await rpcOk(publicSocket, "coordinator.register_external", {
       coordinatorSession: "coord-gen1",
       workspace: root
     });
-    const workerA = await spawnWorker(publicSocket, "coord-gen1", "explorer", root);
-    const workerB = await spawnWorker(publicSocket, "coord-gen1", "validator", root);
+    const workerA = await spawnWorker(
+      publicSocket,
+      "coord-gen1",
+      "explorer",
+      root
+    );
+    const workerB = await spawnWorker(
+      publicSocket,
+      "coord-gen1",
+      "validator",
+      root
+    );
 
     // Worker-originated peer request so originatorAlias !== coordinatorSession.
-    const request1 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
-      originatorAlias: workerA.workerSession,
-      targetAlias: workerB.workerSession,
-      task: "GEN1_PEER",
-      requestId: "req-cutover-1",
-      coordinatorSession: "coord-gen1"
-    });
+    const request1 = await rpcOk<XacpxPeerRequestRecord>(
+      publicSocket,
+      "peer.delegate",
+      {
+        originatorAlias: workerA.workerSession,
+        targetAlias: workerB.workerSession,
+        task: "GEN1_PEER",
+        requestId: "req-cutover-1",
+        coordinatorSession: "coord-gen1"
+      }
+    );
     assert.equal(request1.status, "needs_confirmation");
 
-    const request2 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
-      originatorAlias: workerA.workerSession,
-      targetAlias: workerB.workerSession,
-      task: "GEN1_PEER_CANCEL",
-      requestId: "req-cutover-2",
-      coordinatorSession: "coord-gen1"
-    });
+    const request2 = await rpcOk<XacpxPeerRequestRecord>(
+      publicSocket,
+      "peer.delegate",
+      {
+        originatorAlias: workerA.workerSession,
+        targetAlias: workerB.workerSession,
+        task: "GEN1_PEER_CANCEL",
+        requestId: "req-cutover-2",
+        coordinatorSession: "coord-gen1"
+      }
+    );
     assert.equal(request2.status, "needs_confirmation");
 
     // Cut over to Generation 2 while coord-gen1 stays pinned on Generation 1.
     router.registerGeneration("gen-2", gen2Socket);
-    await ingress.activateGeneration({ id: "gen-2", host: "127.0.0.1", port: gen2Http.port });
+    await ingress.activateGeneration({
+      id: "gen-2",
+      host: "127.0.0.1",
+      port: gen2Http.port
+    });
 
     // All peer RPCs for coord-gen1 — including peer.watch, peer.confirm, peer.cancel
     // which carry only requestId (no coordinatorSession) — still hit Generation 1!
-    const approved = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.approve", {
-      requestId: "req-cutover-1",
-      approverAlias: "coord-gen1",
-      coordinatorSession: "coord-gen1"
-    });
+    const approved = await rpcOk<XacpxPeerRequestRecord>(
+      publicSocket,
+      "peer.approve",
+      {
+        requestId: "req-cutover-1",
+        approverAlias: "coord-gen1",
+        coordinatorSession: "coord-gen1"
+      }
+    );
     assert.equal(approved.status, "running");
 
-    const watched = await rpcOk<XacpxPeerWatchResult>(publicSocket, "peer.watch", {
-      requestId: "req-cutover-1",
-      timeoutMs: 5000
-    });
+    const watched = await rpcOk<XacpxPeerWatchResult>(
+      publicSocket,
+      "peer.watch",
+      {
+        requestId: "req-cutover-1",
+        timeoutMs: 5000
+      }
+    );
     assert.equal(watched.status, "terminal");
     assert.equal(watched.request.result, "GEN1_PEER_DONE");
 
-    const confirmed = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.confirm", {
-      requestId: "req-cutover-1",
-      originatorAlias: workerA.workerSession
-    });
+    const confirmed = await rpcOk<XacpxPeerRequestRecord>(
+      publicSocket,
+      "peer.confirm",
+      {
+        requestId: "req-cutover-1",
+        originatorAlias: workerA.workerSession
+      }
+    );
     assert.equal(confirmed.status, "delivered");
 
-    const cancelled = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.cancel", {
-      requestId: "req-cutover-2",
-      originatorAlias: workerA.workerSession
-    });
+    const cancelled = await rpcOk<XacpxPeerRequestRecord>(
+      publicSocket,
+      "peer.cancel",
+      {
+        requestId: "req-cutover-2",
+        originatorAlias: workerA.workerSession
+      }
+    );
     assert.equal(cancelled.status, "cancelled");
 
     // Unknown peer requestId routes to active gen-2 without leaking a bogus coordinator pin.
@@ -897,13 +1064,17 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
 
     // If Generation 1 is lost, tracked peer requests fail with SESSION_GENERATION_LOST
     // rather than silently misrouting to Generation 2.
-    const request3 = await rpcOk<XacpxPeerRequestRecord>(publicSocket, "peer.delegate", {
-      originatorAlias: "coord-gen1",
-      targetAlias: workerB.workerSession,
-      task: "GEN1_LOST",
-      requestId: "req-lost-1",
-      coordinatorSession: "coord-gen1"
-    });
+    const request3 = await rpcOk<XacpxPeerRequestRecord>(
+      publicSocket,
+      "peer.delegate",
+      {
+        originatorAlias: "coord-gen1",
+        targetAlias: workerB.workerSession,
+        task: "GEN1_LOST",
+        requestId: "req-lost-1",
+        coordinatorSession: "coord-gen1"
+      }
+    );
     assert.equal(request3.status, "needs_confirmation");
 
     ingress.failGeneration("gen-1");
@@ -911,9 +1082,18 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
 
     for (const [method, parameters] of [
       ["peer.watch", { requestId: "req-lost-1", timeoutMs: 0 }],
-      ["peer.confirm", { requestId: "req-lost-1", originatorAlias: "coord-gen1" }],
-      ["peer.cancel", { requestId: "req-lost-1", originatorAlias: "coord-gen1" }],
-      ["peer.list", { callerAlias: "coord-gen1", coordinatorSession: "coord-gen1" }]
+      [
+        "peer.confirm",
+        { requestId: "req-lost-1", originatorAlias: "coord-gen1" }
+      ],
+      [
+        "peer.cancel",
+        { requestId: "req-lost-1", originatorAlias: "coord-gen1" }
+      ],
+      [
+        "peer.list",
+        { callerAlias: "coord-gen1", coordinatorSession: "coord-gen1" }
+      ]
     ] as const) {
       const lost = await sendIpc(publicSocket, method, { ...parameters });
       assert.equal(lost.ok, false);
@@ -930,11 +1110,12 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
     await gen1Manager.closeAllSessions();
     await gen2Manager.closeAllSessions();
     await Promise.all(
-      [gen1Http, gen2Http].map(({ server }) =>
-        new Promise<void>((resolve, reject) => {
-          server.close((error) => (error ? reject(error) : resolve()));
-          server.closeAllConnections();
-        })
+      [gen1Http, gen2Http].map(
+        ({ server }) =>
+          new Promise<void>((resolve, reject) => {
+            server.close((error) => (error ? reject(error) : resolve()));
+            server.closeAllConnections();
+          })
       )
     );
     rmSync(root, { recursive: true, force: true });
@@ -948,11 +1129,16 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
   mkdirSync(workspace, { recursive: true });
   ensureLocalAdmission(codexHome);
 
-  let mode: "ok" | "missing-peer-tools" | "peer-unsupported" | "unexpected-peer-list" = "ok";
+  let mode:
+    "ok" | "missing-peer-tools" | "peer-unsupported" | "unexpected-peer-list" =
+    "ok";
   const httpServer = createHttpServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined;
+    const body =
+      chunks.length > 0
+        ? JSON.parse(Buffer.concat(chunks).toString("utf8"))
+        : undefined;
 
     const mcpServer = new McpServer(
       { name: "xacpx-readiness-fixture", version: "1.0.0" },
@@ -961,7 +1147,13 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
     mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
       const tools =
         mode === "missing-peer-tools"
-          ? ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel"]
+          ? [
+              "delegate_request",
+              "task_get",
+              "task_list",
+              "task_watch",
+              "task_cancel"
+            ]
           : [...REQUIRED_XACPX_TOOLS];
       return {
         tools: tools.map((name) => ({
@@ -972,13 +1164,21 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
     });
     mcpServer.setRequestHandler(CallToolRequestSchema, async (request_) => {
       if (request_.params.name === "task_list") {
-        return { content: [{ type: "text", text: "[]" }], structuredContent: { tasks: [] } };
+        return {
+          content: [{ type: "text", text: "[]" }],
+          structuredContent: { tasks: [] }
+        };
       }
       if (request_.params.name === "peer_list") {
         if (mode === "peer-unsupported") {
           return {
             isError: true,
-            content: [{ type: "text", text: "Unsupported XACPX orchestration RPC method: peer.list" }]
+            content: [
+              {
+                type: "text",
+                text: "Unsupported XACPX orchestration RPC method: peer.list"
+              }
+            ]
           };
         }
         if (mode === "unexpected-peer-list") {
@@ -987,9 +1187,15 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
             structuredContent: { requests: [{ requestId: "leaked" }] }
           };
         }
-        return { content: [{ type: "text", text: "[]" }], structuredContent: { requests: [] } };
+        return {
+          content: [{ type: "text", text: "[]" }],
+          structuredContent: { requests: [] }
+        };
       }
-      return { isError: true, content: [{ type: "text", text: "unexpected tool" }] };
+      return {
+        isError: true,
+        content: [{ type: "text", text: "unexpected tool" }]
+      };
     });
 
     const transport = new StreamableHTTPServerTransport({
@@ -1000,7 +1206,9 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
     await Promise.allSettled([transport.close(), mcpServer.close()]);
   });
 
-  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) =>
+    httpServer.listen(0, "127.0.0.1", resolve)
+  );
   const port = (httpServer.address() as AddressInfo).port;
 
   try {
@@ -1077,7 +1285,6 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
   }
 });
 
-
 test("coordinator journal preserves completed work across IPC worker restart and quarantines uncertain execution", async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-recovery-"));
   const workspace = path.join(root, "workspace");
@@ -1088,55 +1295,102 @@ test("coordinator journal preserves completed work across IPC worker restart and
   mkdirSync(foreign);
   const coordinatorSession = "recovery-fixture";
   let prompts = 0;
-  const start = () => startXacpxOrchestrationIpcServer({
-    socketPath,
-    manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`),
-    repositoryRoot: REPO_ROOT,
-    coordinatorJournalDirectory: journal
-  });
+  const start = () =>
+    startXacpxOrchestrationIpcServer({
+      socketPath,
+      manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`),
+      repositoryRoot: REPO_ROOT,
+      coordinatorJournalDirectory: journal
+    });
   let ipc = await start();
-  const register = () => rpcOk(socketPath, "coordinator.register_external", {
-    coordinatorSession, workspace
-  });
+  const register = () =>
+    rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession,
+      workspace
+    });
   try {
     await register();
-    assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace), false);
-    const first = await spawnWorker(socketPath, coordinatorSession, "explorer", workspace);
-    const peer = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
-      coordinatorSession, originatorAlias: coordinatorSession,
-      targetAlias: first.workerSession, task: "unapproved work", requestId: "pending-peer"
-    });
+    assert.equal(
+      hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace),
+      false
+    );
+    const first = await spawnWorker(
+      socketPath,
+      coordinatorSession,
+      "explorer",
+      workspace
+    );
+    const peer = await rpcOk<XacpxPeerRequestRecord>(
+      socketPath,
+      "peer.delegate",
+      {
+        coordinatorSession,
+        originatorAlias: coordinatorSession,
+        targetAlias: first.workerSession,
+        task: "unapproved work",
+        requestId: "pending-peer"
+      }
+    );
     assert.equal(peer.status, "needs_confirmation");
     await ipc.close();
-    assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace), true);
-    assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, foreign), false);
+    assert.equal(
+      hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace),
+      true
+    );
+    assert.equal(
+      hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, foreign),
+      false
+    );
     ipc = await start();
     await register();
     const restored = await rpcOk<{ status: string; resultText: string }>(
-      socketPath, "task.get", { coordinatorSession, taskId: first.taskId }
+      socketPath,
+      "task.get",
+      { coordinatorSession, taskId: first.taskId }
     );
     assert.equal(restored.status, "completed");
     assert.equal(restored.resultText, "RESULT_1");
-    const restoredPeer = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.get", {
-      coordinatorSession, callerAlias: coordinatorSession, requestId: peer.requestId
-    });
+    const restoredPeer = await rpcOk<XacpxPeerRequestRecord>(
+      socketPath,
+      "peer.get",
+      {
+        coordinatorSession,
+        callerAlias: coordinatorSession,
+        requestId: peer.requestId
+      }
+    );
     assert.equal(restoredPeer.status, "cancelled");
     assert.equal(prompts, 1, "restoration must not replay a task");
-    const second = await spawnWorker(socketPath, coordinatorSession, "explorer", workspace);
+    const second = await spawnWorker(
+      socketPath,
+      coordinatorSession,
+      "explorer",
+      workspace
+    );
     assert.notEqual(second.workerSession, first.workerSession);
     assert.equal(prompts, 2);
-    const wrongWorkspace = await sendIpc(socketPath, "coordinator.register_external", {
-      coordinatorSession, workspace: foreign
-    });
+    const wrongWorkspace = await sendIpc(
+      socketPath,
+      "coordinator.register_external",
+      {
+        coordinatorSession,
+        workspace: foreign
+      }
+    );
     assert.equal(wrongWorkspace.ok, false);
     await ipc.close();
 
     // A terminal task is not proof its old executor exited. A dirty
     // checkpoint containing only terminal tasks must still be quarantined.
-    const terminalCheckpoint = openXacpxCoordinatorJournal(journal, coordinatorSession, workspace);
+    const terminalCheckpoint = openXacpxCoordinatorJournal(
+      journal,
+      coordinatorSession,
+      workspace
+    );
     try {
       assert.ok(terminalCheckpoint.previous);
-      const { recoveryTickets: _tickets, ...legacy } = terminalCheckpoint.previous;
+      const { recoveryTickets: _tickets, ...legacy } =
+        terminalCheckpoint.previous;
       terminalCheckpoint.save({ ...legacy, mayHaveExecuted: true });
     } finally {
       terminalCheckpoint.close();
@@ -1144,23 +1398,34 @@ test("coordinator journal preserves completed work across IPC worker restart and
     ipc = await start();
     await register();
     const terminalHistory = await rpcOk<{ status: string; resultText: string }>(
-      socketPath, "task.get", { coordinatorSession, taskId: second.taskId }
+      socketPath,
+      "task.get",
+      { coordinatorSession, taskId: second.taskId }
     );
     assert.equal(terminalHistory.status, "completed");
     assert.equal(terminalHistory.resultText, "RESULT_2");
     const deniedTerminal = await sendIpc(socketPath, "delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: workspace, task: "must not execute"
+      sourceHandle: coordinatorSession,
+      targetAgent: "explorer",
+      cwd: workspace,
+      task: "must not execute"
     });
     assert.equal(deniedTerminal.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
     await ipc.close();
 
     // Simulate a crash after durable admission, before terminal acknowledgement.
-    const checkpoint = openXacpxCoordinatorJournal(journal, coordinatorSession, workspace);
+    const checkpoint = openXacpxCoordinatorJournal(
+      journal,
+      coordinatorSession,
+      workspace
+    );
     try {
       assert.ok(checkpoint.previous);
       const snapshot = checkpoint.previous;
       assert.equal(snapshot.mayHaveExecuted, true);
-      const unfinished = snapshot.tasks.find((task) => task.taskId === second.taskId)!;
+      const unfinished = snapshot.tasks.find(
+        (task) => task.taskId === second.taskId
+      )!;
       unfinished.status = "running";
       // A false clean marker cannot make an unfinished record safe.
       checkpoint.save({ ...snapshot, mayHaveExecuted: false });
@@ -1170,12 +1435,17 @@ test("coordinator journal preserves completed work across IPC worker restart and
     ipc = await start();
     await register();
     const uncertain = await rpcOk<{ status: string; summary: string }>(
-      socketPath, "task.get", { coordinatorSession, taskId: second.taskId }
+      socketPath,
+      "task.get",
+      { coordinatorSession, taskId: second.taskId }
     );
     assert.equal(uncertain.status, "failed");
     assert.match(uncertain.summary, /uncertain/u);
     const denied = await sendIpc(socketPath, "delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: workspace, task: "must not execute"
+      sourceHandle: coordinatorSession,
+      targetAgent: "explorer",
+      cwd: workspace,
+      task: "must not execute"
     });
     assert.equal(denied.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
     assert.equal(prompts, 2);
@@ -1193,61 +1463,149 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
   mkdirSync(foreign);
   const coordinatorSession = "legacy-live";
   let prompts = 0;
-  const start = () => startXacpxOrchestrationIpcServer({
-    socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
-    manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
-  });
+  const start = () =>
+    startXacpxOrchestrationIpcServer({
+      socketPath,
+      coordinatorJournalDirectory: journalRoot,
+      repositoryRoot: REPO_ROOT,
+      manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
+    });
   let ipc = await start();
-  const register = (session = coordinatorSession) => rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: session, workspace: root });
+  const register = (session = coordinatorSession) =>
+    rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession: session,
+      workspace: root
+    });
   try {
     await register();
-    const original = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    const original = await spawnWorker(
+      socketPath,
+      coordinatorSession,
+      "explorer",
+      root
+    );
     await ipc.close();
-    const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    const journal = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
     try {
       assert.ok(journal.previous);
       const { recoveryTickets: _tickets, ...legacy } = journal.previous;
       journal.save({ ...legacy, mayHaveExecuted: true });
-    } finally { journal.close(); }
+    } finally {
+      journal.close();
+    }
     ipc = await start();
     await register();
     await register("unrelated");
     const other = await spawnWorker(socketPath, "unrelated", "explorer", root);
     const scope = { coordinatorSession, workspace: root };
     const report = ipc.operatorRecovery({ action: "inspect", ...scope }) as {
-      checkpointDigest: string; legacyDirty: boolean; quarantined: boolean; liveOwner: boolean; tasks: Array<{ taskId: string }>;
+      checkpointDigest: string;
+      legacyDirty: boolean;
+      quarantined: boolean;
+      liveOwner: boolean;
+      tasks: Array<{ taskId: string }>;
     };
     assert.equal(report.legacyDirty, true);
     assert.equal(report.quarantined, true);
     assert.equal(report.liveOwner, true);
     assert.equal(report.tasks[0]?.taskId, original.taskId);
     const ownerCalls: string[] = [];
-    const owner: NonNullable<Parameters<typeof dispatchXacpxRecoveryCommand>[3]> = async (request) => {
+    const owner: NonNullable<
+      Parameters<typeof dispatchXacpxRecoveryCommand>[3]
+    > = async (request) => {
       ownerCalls.push(request.action);
       return ipc.operatorRecovery(request);
     };
-    assert.equal(await dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, owner), 0);
+    assert.equal(
+      await dispatchXacpxRecoveryCommand(
+        "inspect",
+        [coordinatorSession, root],
+        journalRoot,
+        owner
+      ),
+      0
+    );
     assert.deepEqual(ownerCalls, ["inspect"]);
     let rejectedCalls = 0;
-    await assert.rejects(async () => dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, async () => {
-      rejectedCalls++;
-      throw new Error("fixture owner response unavailable");
-    }), /fixture owner response unavailable/u);
-    assert.equal(rejectedCalls, 1, "no alternate owner or retry on ambiguous failure");
-    assert.throws(() => ipc.operatorRecovery({ action: "inspect", ...scope, workspace: foreign }), /matching live coordinator/u);
-    assert.throws(() => ipc.operatorRecovery({ action: "reconcile", ...scope,
-      checkpointDigest: "0".repeat(64), evidence: "test evidence" }), /exact inspected/u);
+    await assert.rejects(
+      async () =>
+        dispatchXacpxRecoveryCommand(
+          "inspect",
+          [coordinatorSession, root],
+          journalRoot,
+          async () => {
+            rejectedCalls++;
+            throw new Error("fixture owner response unavailable");
+          }
+        ),
+      /fixture owner response unavailable/u
+    );
+    assert.equal(
+      rejectedCalls,
+      1,
+      "no alternate owner or retry on ambiguous failure"
+    );
+    assert.throws(
+      () =>
+        ipc.operatorRecovery({
+          action: "inspect",
+          ...scope,
+          workspace: foreign
+        }),
+      /matching live coordinator/u
+    );
+    assert.throws(
+      () =>
+        ipc.operatorRecovery({
+          action: "reconcile",
+          ...scope,
+          checkpointDigest: "0".repeat(64),
+          evidence: "test evidence"
+        }),
+      /exact inspected/u
+    );
     const denied = await sendIpc(socketPath, "coordinator.operator_recovery", {
-      ...scope, action: "reconcile", checkpointDigest: report.checkpointDigest, evidence: "not an operator"
+      ...scope,
+      action: "reconcile",
+      checkpointDigest: report.checkpointDigest,
+      evidence: "not an operator"
     });
-    assert.equal(denied.ok, false, "ordinary orchestration RPC must never expose operator recovery");
-    assert.equal(await dispatchXacpxRecoveryCommand("reconcile", [
-      coordinatorSession, root, report.checkpointDigest, "fixture verified predecessor settlement"
-    ], journalRoot, owner), 0);
+    assert.equal(
+      denied.ok,
+      false,
+      "ordinary orchestration RPC must never expose operator recovery"
+    );
+    assert.equal(
+      await dispatchXacpxRecoveryCommand(
+        "reconcile",
+        [
+          coordinatorSession,
+          root,
+          report.checkpointDigest,
+          "fixture verified predecessor settlement"
+        ],
+        journalRoot,
+        owner
+      ),
+      0
+    );
     assert.deepEqual(ownerCalls, ["inspect", "reconcile"]);
-    const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
+    const restored = await rpcOk<{ resultText: string }>(
+      socketPath,
+      "task.get",
+      { coordinatorSession, taskId: original.taskId }
+    );
     assert.equal(restored.resultText, "RESULT_1");
-    const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    const fresh = await spawnWorker(
+      socketPath,
+      coordinatorSession,
+      "explorer",
+      root
+    );
     assert.notEqual(fresh.workerSession, original.workerSession);
     const reused = await spawnWorker(socketPath, "unrelated", "explorer", root);
     assert.equal(reused.workerSession, other.workerSession);
@@ -1258,75 +1616,162 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
   }
 });
 
-test("ACP launch gate settles even an immediately exiting executor", { timeout: 15_000 }, async () => {
-  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-fast-"));
-  const journalRoot = path.join(root, "journal");
-  const coordinatorSession = "fast-executor";
-  const marker = path.join(root, "provider.json");
-  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
-  const ticket = journal.createAttributedTicket((id) => {
-    journal.save({
-      version: 1, coordinatorSession, workspaceRoot: root,
-      createdAt: new Date().toISOString(), mayHaveExecuted: true,
-      recoveryTickets: [id], tasks: [], groups: [], peers: []
-    });
-  }, { workerSession: "fast-worker", taskId: "fast-task", role: "explorer", provider: "fixture", model: "fixture-model", transport: "acp" });
-  assert.ok(ticket.diagnostics !== undefined);
-  const supervisor = fileURLToPath(new URL("../src/xacpx/executor-supervisor.ts", import.meta.url));
-  const child = spawn(process.execPath, [supervisor, "--receipt", "--diagnostics"], {
-    stdio: ["pipe", "pipe", "ignore", "ipc", ticket.receipt, "ignore", ticket.diagnostics]
-  });
-  closeSync(ticket.receipt);
-  closeSync(ticket.diagnostics);
-  try {
-    const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-    child.send({ type: "start", launch: {
-      program: process.execPath,
-      programArgs: ["-e", "require('node:fs').writeFileSync(process.argv[1], JSON.stringify({ pid: process.pid, hasIpc: typeof process.send === 'function', value: process.env.AUTODEV_GATE_FIXTURE }))"],
-      args: [marker],
-      env: { AUTODEV_GATE_FIXTURE: "literal $HOME ; \"quoted\"" },
-      cwd: root, command: "fixture", provider: "fixture"
-    }});
-    const [code, signal] = await exit;
-    assert.equal(code, 0);
-    assert.equal(signal, null);
-    const provider = JSON.parse(readFileSync(marker, "utf8")) as {
-      pid: number; hasIpc: boolean; value: string
-    };
-    assert.equal(provider.hasIpc, false, "provider must not inherit the private gate channel");
-    assert.equal(provider.value, "literal $HOME ; \"quoted\"");
-    const receipt = journal.inspectTickets(journal.readCurrent()?.recoveryTickets)?.[0];
-    assert.equal(receipt?.state, "settled");
-    const identity = receipt?.diagnostics?.find((event) => event.event === "process_identity");
-    assert.equal(identity?.executorPid, provider.pid, "exec must retain the already observed identity");
-    assert.equal(receipt?.diagnostics?.at(-1)?.event, "settlement");
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    journal.close();
-    rmSync(root, { recursive: true, force: true });
+test(
+  "ACP launch gate settles even an immediately exiting executor",
+  { timeout: 15_000 },
+  async () => {
+    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-fast-"));
+    const journalRoot = path.join(root, "journal");
+    const coordinatorSession = "fast-executor";
+    const marker = path.join(root, "provider.json");
+    const journal = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
+    const ticket = journal.createAttributedTicket(
+      (id) => {
+        journal.save({
+          version: 1,
+          coordinatorSession,
+          workspaceRoot: root,
+          createdAt: new Date().toISOString(),
+          mayHaveExecuted: true,
+          recoveryTickets: [id],
+          tasks: [],
+          groups: [],
+          peers: []
+        });
+      },
+      {
+        workerSession: "fast-worker",
+        taskId: "fast-task",
+        role: "explorer",
+        provider: "fixture",
+        model: "fixture-model",
+        transport: "acp"
+      }
+    );
+    assert.ok(ticket.diagnostics !== undefined);
+    const supervisor = fileURLToPath(
+      new URL("../src/xacpx/executor-supervisor.ts", import.meta.url)
+    );
+    const child = spawn(
+      process.execPath,
+      [supervisor, "--receipt", "--diagnostics"],
+      {
+        stdio: [
+          "pipe",
+          "pipe",
+          "ignore",
+          "ipc",
+          ticket.receipt,
+          "ignore",
+          ticket.diagnostics
+        ]
+      }
+    );
+    closeSync(ticket.receipt);
+    closeSync(ticket.diagnostics);
+    try {
+      const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+      child.send({
+        type: "start",
+        launch: {
+          program: process.execPath,
+          programArgs: [
+            "-e",
+            "require('node:fs').writeFileSync(process.argv[1], JSON.stringify({ pid: process.pid, hasIpc: typeof process.send === 'function', value: process.env.AUTODEV_GATE_FIXTURE }))"
+          ],
+          args: [marker],
+          env: { AUTODEV_GATE_FIXTURE: 'literal $HOME ; "quoted"' },
+          cwd: root,
+          command: "fixture",
+          provider: "fixture"
+        }
+      });
+      const [code, signal] = await exit;
+      assert.equal(code, 0);
+      assert.equal(signal, null);
+      const provider = JSON.parse(readFileSync(marker, "utf8")) as {
+        pid: number;
+        hasIpc: boolean;
+        value: string;
+      };
+      assert.equal(
+        provider.hasIpc,
+        false,
+        "provider must not inherit the private gate channel"
+      );
+      assert.equal(provider.value, 'literal $HOME ; "quoted"');
+      const receipt = journal.inspectTickets(
+        journal.readCurrent()?.recoveryTickets
+      )?.[0];
+      assert.equal(receipt?.state, "settled");
+      const identity = receipt?.diagnostics?.find(
+        (event) => event.event === "process_identity"
+      );
+      assert.equal(
+        identity?.executorPid,
+        provider.pid,
+        "exec must retain the already observed identity"
+      );
+      assert.equal(receipt?.diagnostics?.at(-1)?.event, "settlement");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      journal.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   }
-});
+);
 
-test("independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
-  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-receipts-"));
-  const journalRoot = path.join(root, "journal");
-  const socketPath = path.join(root, "ipc.sock");
-  const coordinatorSession = "receipt-fixture";
-  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
-  const ids: string[] = [];
-  const createdAt = new Date().toISOString();
-  const ticket = journal.createAttributedTicket((id) => {
-    ids.push(id);
-    journal.save({
-      version: 1, coordinatorSession, workspaceRoot: root, createdAt,
-      mayHaveExecuted: true, recoveryTickets: ids, tasks: [], groups: [], peers: []
-    });
-  }, { workerSession: "fixture-worker", taskId: "fixture-task", role: "explorer", provider: "fixture", model: "fixture-model", transport: "acp" });
-  assert.ok(ticket.diagnostics !== undefined);
-  const supervisor = fileURLToPath(new URL("../src/xacpx/executor-supervisor.ts", import.meta.url));
-  // The disposable broker owns IPC, then dies without requesting cleanup.
-  // The actual detached supervisor must settle the real provider process.
-  const brokerSource = `
+test(
+  "independent ACP supervisor settles after broker death and restores coordinator without replay",
+  { timeout: 20_000 },
+  async () => {
+    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-receipts-"));
+    const journalRoot = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    const coordinatorSession = "receipt-fixture";
+    const journal = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
+    const ids: string[] = [];
+    const createdAt = new Date().toISOString();
+    const ticket = journal.createAttributedTicket(
+      (id) => {
+        ids.push(id);
+        journal.save({
+          version: 1,
+          coordinatorSession,
+          workspaceRoot: root,
+          createdAt,
+          mayHaveExecuted: true,
+          recoveryTickets: ids,
+          tasks: [],
+          groups: [],
+          peers: []
+        });
+      },
+      {
+        workerSession: "fixture-worker",
+        taskId: "fixture-task",
+        role: "explorer",
+        provider: "fixture",
+        model: "fixture-model",
+        transport: "acp"
+      }
+    );
+    assert.ok(ticket.diagnostics !== undefined);
+    const supervisor = fileURLToPath(
+      new URL("../src/xacpx/executor-supervisor.ts", import.meta.url)
+    );
+    // The disposable broker owns IPC, then dies without requesting cleanup.
+    // The actual detached supervisor must settle the real provider process.
+    const brokerSource = `
     import { spawn } from "node:child_process";
     const child = spawn(process.execPath, [${JSON.stringify(supervisor)}, "--receipt", "--diagnostics"], {
       detached: true, stdio: ["pipe", "pipe", "ignore", "ipc", 3, "ignore", 4]
@@ -1337,93 +1782,212 @@ test("independent ACP supervisor settles after broker death and restores coordin
       args:[], env:process.env, cwd:${JSON.stringify(root)}, command:"fixture", provider:"fixture"
     }});
   `;
-  const broker = spawn(process.execPath, ["--input-type=module", "-e", brokerSource], {
-    stdio: ["ignore", "pipe", "pipe", ticket.receipt, ticket.diagnostics]
-  });
-  closeSync(ticket.receipt);
-  closeSync(ticket.diagnostics);
-  journal.close();
-  let ipc: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
-  try {
-    const [chunk] = await once(broker.stdout!, "data", { signal: AbortSignal.timeout(5000) });
-    const providerPid = Number(String(chunk).trim());
-    assert.ok(Number.isSafeInteger(providerPid) && providerPid > 0);
-    // Allow the real process-tree observer to establish the provider root.
-    await new Promise<void>((resolve) => setTimeout(resolve, 600));
-    assert.equal(xacpxCheckpointRequiredVersion(journalRoot, coordinatorSession, root), 2);
-    let prompts = 0;
-    ipc = await startXacpxOrchestrationIpcServer({
-      socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
-      manager: createScriptedAcpManager(async () => `FRESH_${++prompts}`)
-    });
-    await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
-    const delegate = () => sendIpc(socketPath, "delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root, task: "fresh only"
-    });
-    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
-    const inspection = ipc.operatorRecovery({ action: "inspect", coordinatorSession, workspace: root }) as {
-      executorReceipts: Array<{ state: string; diagnostics: Array<Record<string, unknown>> }>
-    };
-    const diagnostics = inspection.executorReceipts[0]?.diagnostics ?? [];
-    assert.equal(inspection.executorReceipts[0]?.state, "unrecorded");
-    assert.deepEqual(diagnostics[0]?.attribution, {
-      workerSession: "fixture-worker", taskId: "fixture-task", role: "explorer",
-      provider: "fixture", model: "fixture-model", transport: "acp"
-    });
-    const observed = diagnostics.find((entry) => entry.event === "process_identity");
-    assert.equal(observed?.executorPid, providerPid);
-    assert.equal(typeof observed?.supervisorStart, "string");
-    assert.equal(typeof observed?.executorStart, "string");
-    const exited = once(broker, "exit");
-    broker.kill("SIGKILL");
-    await exited;
-    // The live successor must reconcile without a new delegate request.
-    // Its clean checkpoint retires the settled ticket, so observing the
-    // receipt file after automatic recovery would be inherently racy.
-    const inspect = () => ipc!.operatorRecovery({
-      action: "inspect", coordinatorSession, workspace: root
-    }) as { quarantined: boolean; recoveryTickets: number };
-    await waitForCoordinatorRecovery(inspect, 10_000);
-    assert.equal(inspect().recoveryTickets, 0);
-    assert.throws(() => process.kill(providerPid, 0), { code: "ESRCH" });
-    const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
-    assert.ok(fresh.taskId);
-    assert.equal(prompts, 1);
-  } finally {
-    if (broker.exitCode === null && broker.signalCode === null) broker.kill("SIGKILL");
-    await ipc?.close();
-    rmSync(root, { recursive: true, force: true });
+    const broker = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", brokerSource],
+      {
+        stdio: ["ignore", "pipe", "pipe", ticket.receipt, ticket.diagnostics]
+      }
+    );
+    closeSync(ticket.receipt);
+    closeSync(ticket.diagnostics);
+    journal.close();
+    let ipc:
+      Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
+    try {
+      const [chunk] = await once(broker.stdout!, "data", {
+        signal: AbortSignal.timeout(5000)
+      });
+      const providerPid = Number(String(chunk).trim());
+      assert.ok(Number.isSafeInteger(providerPid) && providerPid > 0);
+      // Allow the real process-tree observer to establish the provider root.
+      await new Promise<void>((resolve) => setTimeout(resolve, 600));
+      assert.equal(
+        xacpxCheckpointRequiredVersion(journalRoot, coordinatorSession, root),
+        2
+      );
+      let prompts = 0;
+      ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        coordinatorJournalDirectory: journalRoot,
+        repositoryRoot: REPO_ROOT,
+        manager: createScriptedAcpManager(async () => `FRESH_${++prompts}`)
+      });
+      await rpcOk(socketPath, "coordinator.register_external", {
+        coordinatorSession,
+        workspace: root
+      });
+      const delegate = () =>
+        sendIpc(socketPath, "delegate.request", {
+          sourceHandle: coordinatorSession,
+          targetAgent: "explorer",
+          cwd: root,
+          task: "fresh only"
+        });
+      assert.equal(
+        (await delegate()).error?.code,
+        "ORCHESTRATION_RECOVERY_REQUIRED"
+      );
+      const inspection = ipc.operatorRecovery({
+        action: "inspect",
+        coordinatorSession,
+        workspace: root
+      }) as {
+        executorReceipts: Array<{
+          state: string;
+          diagnostics: Array<Record<string, unknown>>;
+        }>;
+      };
+      const diagnostics = inspection.executorReceipts[0]?.diagnostics ?? [];
+      assert.equal(inspection.executorReceipts[0]?.state, "unrecorded");
+      assert.deepEqual(diagnostics[0]?.attribution, {
+        workerSession: "fixture-worker",
+        taskId: "fixture-task",
+        role: "explorer",
+        provider: "fixture",
+        model: "fixture-model",
+        transport: "acp"
+      });
+      const observed = diagnostics.find(
+        (entry) => entry.event === "process_identity"
+      );
+      assert.equal(observed?.executorPid, providerPid);
+      assert.equal(typeof observed?.supervisorStart, "string");
+      assert.equal(typeof observed?.executorStart, "string");
+      const exited = once(broker, "exit");
+      broker.kill("SIGKILL");
+      await exited;
+      // The live successor must reconcile without a new delegate request.
+      // Its clean checkpoint retires the settled ticket, so observing the
+      // receipt file after automatic recovery would be inherently racy.
+      const inspect = () =>
+        ipc!.operatorRecovery({
+          action: "inspect",
+          coordinatorSession,
+          workspace: root
+        }) as { quarantined: boolean; recoveryTickets: number };
+      await waitForCoordinatorRecovery(inspect, 10_000);
+      assert.equal(inspect().recoveryTickets, 0);
+      assert.throws(() => process.kill(providerPid, 0), { code: "ESRCH" });
+      const fresh = await spawnWorker(
+        socketPath,
+        coordinatorSession,
+        "explorer",
+        root
+      );
+      assert.ok(fresh.taskId);
+      assert.equal(prompts, 1);
+    } finally {
+      if (broker.exitCode === null && broker.signalCode === null)
+        broker.kill("SIGKILL");
+      await ipc?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   }
-});
+);
 
 test("legacy journal recovery requires an exact offline operator attestation", async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-acp-legacy-"));
   const journalRoot = path.join(root, "journal");
   const coordinatorSession = "legacy-fixture";
-  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+  const journal = openXacpxCoordinatorJournal(
+    journalRoot,
+    coordinatorSession,
+    root
+  );
   const snapshot = {
-    version: 1 as const, coordinatorSession, workspaceRoot: root,
-    createdAt: new Date().toISOString(), mayHaveExecuted: true, tasks: [], groups: [], peers: []
+    version: 1 as const,
+    coordinatorSession,
+    workspaceRoot: root,
+    createdAt: new Date().toISOString(),
+    mayHaveExecuted: true,
+    tasks: [],
+    groups: [],
+    peers: []
   };
   try {
     journal.save(snapshot);
-    assert.throws(() => dispatchXacpxRecoveryCommand("inspect-offline", [coordinatorSession, root], journalRoot), /live owner/u);
+    assert.throws(
+      () =>
+        dispatchXacpxRecoveryCommand(
+          "inspect-offline",
+          [coordinatorSession, root],
+          journalRoot
+        ),
+      /live owner/u
+    );
     journal.close();
-    const unexpectedLive = async () => assert.fail("exclusive offline ownership must not contact the live owner");
-    assert.equal(dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, unexpectedLive), 0);
-    assert.throws(() => dispatchXacpxRecoveryCommand("inspect", [
-      coordinatorSession, journalRoot
-    ], journalRoot, unexpectedLive), /workspace or identity mismatch/u);
-    const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
-    const digest = createHash("sha256").update(JSON.stringify(reopened.previous)).digest("hex");
+    const unexpectedLive = async () =>
+      assert.fail(
+        "exclusive offline ownership must not contact the live owner"
+      );
+    assert.equal(
+      dispatchXacpxRecoveryCommand(
+        "inspect",
+        [coordinatorSession, root],
+        journalRoot,
+        unexpectedLive
+      ),
+      0
+    );
+    assert.throws(
+      () =>
+        dispatchXacpxRecoveryCommand(
+          "inspect",
+          [coordinatorSession, journalRoot],
+          journalRoot,
+          unexpectedLive
+        ),
+      /workspace or identity mismatch/u
+    );
+    const reopened = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
+    const digest = createHash("sha256")
+      .update(JSON.stringify(reopened.previous))
+      .digest("hex");
     reopened.close();
-    assert.throws(() => dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, "wrong", "fixture evidence"], journalRoot), /exact inspected/u);
-    assert.equal(dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, digest, "fixture: prior executor settlement verified"], journalRoot), 0);
-    const reconciled = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    assert.throws(
+      () =>
+        dispatchXacpxRecoveryCommand(
+          "reconcile",
+          [coordinatorSession, root, "wrong", "fixture evidence"],
+          journalRoot
+        ),
+      /exact inspected/u
+    );
+    assert.equal(
+      dispatchXacpxRecoveryCommand(
+        "reconcile",
+        [
+          coordinatorSession,
+          root,
+          digest,
+          "fixture: prior executor settlement verified"
+        ],
+        journalRoot
+      ),
+      0
+    );
+    const reconciled = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
     try {
-      assert.deepEqual(reconciled.previous, { ...snapshot, mayHaveExecuted: false, recoveryTickets: [] });
+      assert.deepEqual(reconciled.previous, {
+        ...snapshot,
+        mayHaveExecuted: false,
+        recoveryTickets: []
+      });
       const [directory] = readdirSync(journalRoot);
-      assert.ok(readdirSync(path.join(journalRoot, directory!)).some((file) => file.startsWith("operator-reconciliation-")));
+      assert.ok(
+        readdirSync(path.join(journalRoot, directory!)).some((file) =>
+          file.startsWith("operator-reconciliation-")
+        )
+      );
     } finally {
       reconciled.close();
     }
@@ -1445,22 +2009,40 @@ test("settled ephemeral and failed persistent turns publish clean checkpoints be
     let closes = 0;
     const manager = createScriptedAcpManager(async () => "fixture result", {
       stopReason: scenario.stopReason,
-      onClose: async () => { closes += 1; }
+      onClose: async () => {
+        closes += 1;
+      }
     });
     const ipc = await startXacpxOrchestrationIpcServer({
-      socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journal
+      socketPath,
+      manager,
+      repositoryRoot: REPO_ROOT,
+      coordinatorJournalDirectory: journal
     });
     try {
-      await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
-      const { taskId, workerSession } = await rpcOk<{ taskId: string; workerSession: string }>(
-        socketPath, "delegate.request", {
-          sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root,
-          task: "settled fixture", parallel: scenario.parallel
+      await rpcOk(socketPath, "coordinator.register_external", {
+        coordinatorSession,
+        workspace: root
+      });
+      const { taskId, workerSession } = await rpcOk<{
+        taskId: string;
+        workerSession: string;
+      }>(socketPath, "delegate.request", {
+        sourceHandle: coordinatorSession,
+        targetAgent: "explorer",
+        cwd: root,
+        task: "settled fixture",
+        parallel: scenario.parallel
+      });
+      const watched = await rpcOk<{ task: { status: string } }>(
+        socketPath,
+        "task.watch",
+        {
+          coordinatorSession,
+          taskId,
+          timeoutMs: 5000
         }
       );
-      const watched = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
-        coordinatorSession, taskId, timeoutMs: 5000
-      });
       assert.equal(watched.task.status, scenario.status);
       assert.equal(closes, 1);
       assert.equal(manager.getPinnedSession(workerSession), null);
@@ -1469,7 +2051,9 @@ test("settled ephemeral and failed persistent turns publish clean checkpoints be
       await rpcOk(socketPath, "task.list", { coordinatorSession });
       const [directory] = readdirSync(journal);
       assert.ok(directory);
-      const checkpoint = JSON.parse(readFileSync(path.join(journal, directory, "checkpoint.json"), "utf8"));
+      const checkpoint = JSON.parse(
+        readFileSync(path.join(journal, directory, "checkpoint.json"), "utf8")
+      );
       assert.equal(checkpoint.mayHaveExecuted, false);
       assert.equal(checkpoint.tasks[0].status, scenario.status);
     } finally {
@@ -1493,23 +2077,39 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
     return "fixture result";
   });
   const ipc = await startXacpxOrchestrationIpcServer({
-    socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journal
+    socketPath,
+    manager,
+    repositoryRoot: REPO_ROOT,
+    coordinatorJournalDirectory: journal
   });
   try {
     for (const coordinatorSession of ["busy", "idle"]) {
-      await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+      await rpcOk(socketPath, "coordinator.register_external", {
+        coordinatorSession,
+        workspace: root
+      });
     }
     const idle = await spawnWorker(socketPath, "idle", "explorer", root);
     await rpcOk(socketPath, "delegate.request", {
-      sourceHandle: "busy", targetAgent: "explorer", cwd: root, task: "HOLD_SHUTDOWN_FIXTURE"
+      sourceHandle: "busy",
+      targetAgent: "explorer",
+      cwd: root,
+      task: "HOLD_SHUTDOWN_FIXTURE"
     });
     await started.promise;
     const closing = ipc.close();
-    assert.equal(ipc.close(), closing, "concurrent shutdown callers share settlement");
+    assert.equal(
+      ipc.close(),
+      closing,
+      "concurrent shutdown callers share settlement"
+    );
     // Wait for the idle owner's lease to be released, while the other
     // coordinator's turn intentionally remains unsettled.
     const deadline = Date.now() + 5000;
-    while (!hasXacpxCoordinatorCheckpoint(journal, "idle", root) && Date.now() < deadline) {
+    while (
+      !hasXacpxCoordinatorCheckpoint(journal, "idle", root) &&
+      Date.now() < deadline
+    ) {
       await new Promise<void>((resolve) => setTimeout(resolve, 10));
     }
     assert.equal(hasXacpxCoordinatorCheckpoint(journal, "idle", root), true);
@@ -1542,7 +2142,11 @@ test("sequential delegation reuses only an idle persistent worker in the same co
       started.resolve();
       await gate.promise;
     }
-    const label = prompt.endsWith("FIRST") ? "FIRST" : prompt.endsWith("SECOND") ? "SECOND" : "OTHER";
+    const label = prompt.endsWith("FIRST")
+      ? "FIRST"
+      : prompt.endsWith("SECOND")
+        ? "SECOND"
+        : "OTHER";
     return `${sessionId}:${label}`;
   });
   const ipc = await startXacpxOrchestrationIpcServer({
@@ -1551,20 +2155,39 @@ test("sequential delegation reuses only an idle persistent worker in the same co
     authorizedWorkspaceRoot: root,
     repositoryRoot: REPO_ROOT
   });
-  const delegate = (coordinatorSession: string, cwd: string, task: string, parallel = false) =>
-    rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd, task, parallel
-    });
+  const delegate = (
+    coordinatorSession: string,
+    cwd: string,
+    task: string,
+    parallel = false
+  ) =>
+    rpcOk<{ taskId: string; workerSession: string }>(
+      socketPath,
+      "delegate.request",
+      {
+        sourceHandle: coordinatorSession,
+        targetAgent: "explorer",
+        cwd,
+        task,
+        parallel
+      }
+    );
   const watch = (coordinatorSession: string, taskId: string) =>
     rpcOk<{ status: string; task: { status: string; resultText: string } }>(
-      socketPath, "task.watch", {
-        coordinatorSession, taskId, mode: "until_attention_or_terminal", timeoutMs: 5000
+      socketPath,
+      "task.watch",
+      {
+        coordinatorSession,
+        taskId,
+        mode: "until_attention_or_terminal",
+        timeoutMs: 5000
       }
     );
   try {
     for (const coordinatorSession of ["reuse-a", "reuse-b"]) {
       await rpcOk(socketPath, "coordinator.register_external", {
-        coordinatorSession, workspace: root
+        coordinatorSession,
+        workspace: root
       });
     }
     const first = await delegate("reuse-a", root, "FIRST");
@@ -1583,33 +2206,53 @@ test("sequential delegation reuses only an idle persistent worker in the same co
     );
     assert.equal(manager.canReuseIdleSession(first.workerSession), true);
     const original = await rpcOk<{ resultText: string; status: string }>(
-      socketPath, "task.get", { coordinatorSession: "reuse-a", taskId: first.taskId }
+      socketPath,
+      "task.get",
+      { coordinatorSession: "reuse-a", taskId: first.taskId }
     );
     assert.equal(original.resultText, firstResult.task.resultText);
     assert.equal(original.status, "completed");
     const parallel = await delegate("reuse-a", root, "PARALLEL", true);
     assert.notEqual(parallel.workerSession, first.workerSession);
-    assert.equal((await watch("reuse-a", parallel.taskId)).task.status, "completed");
+    assert.equal(
+      (await watch("reuse-a", parallel.taskId)).task.status,
+      "completed"
+    );
     assert.equal(manager.getPinnedSession(parallel.workerSession), null);
     const other = await delegate("reuse-a", otherCwd, "OTHER DIRECTORY");
     assert.notEqual(other.workerSession, first.workerSession);
-    assert.equal((await watch("reuse-a", other.taskId)).task.status, "completed");
+    assert.equal(
+      (await watch("reuse-a", other.taskId)).task.status,
+      "completed"
+    );
     const foreign = await delegate("reuse-b", root, "OTHER COORDINATOR");
     assert.notEqual(foreign.workerSession, first.workerSession);
-    assert.equal((await watch("reuse-b", foreign.taskId)).task.status, "completed");
+    assert.equal(
+      (await watch("reuse-b", foreign.taskId)).task.status,
+      "completed"
+    );
     const active = await delegate("reuse-a", root, "HOLD_REUSE_FIXTURE");
     assert.equal(active.workerSession, first.workerSession);
     await started.promise;
     const concurrent = await delegate("reuse-a", root, "CONCURRENT");
     assert.notEqual(concurrent.workerSession, active.workerSession);
     gate.resolve();
-    assert.equal((await watch("reuse-a", active.taskId)).task.status, "completed");
-    assert.equal((await watch("reuse-a", concurrent.taskId)).task.status, "completed");
+    assert.equal(
+      (await watch("reuse-a", active.taskId)).task.status,
+      "completed"
+    );
+    assert.equal(
+      (await watch("reuse-a", concurrent.taskId)).task.status,
+      "completed"
+    );
     await manager.closeSession(first.workerSession);
     assert.equal(manager.canReuseIdleSession(first.workerSession), false);
     const afterClose = await delegate("reuse-a", root, "AFTER CLOSE");
     assert.notEqual(afterClose.workerSession, first.workerSession);
-    assert.equal((await watch("reuse-a", afterClose.taskId)).task.status, "completed");
+    assert.equal(
+      (await watch("reuse-a", afterClose.taskId)).task.status,
+      "completed"
+    );
   } finally {
     gate.resolve();
     await ipc.close();
@@ -1618,54 +2261,88 @@ test("sequential delegation reuses only an idle persistent worker in the same co
   }
 });
 
-
 test("recovered receipt-aware coordinator requires exact trusted attestation and retains receipt evidence", async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-acp-ticket-recovery-"));
   const journalRoot = path.join(root, "journal");
   const socketPath = path.join(root, "ipc.sock");
   const coordinatorSession = "ticket-recovery";
   let prompts = 0;
-  const start = () => startXacpxOrchestrationIpcServer({
-    socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
-    manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
-  });
+  const start = () =>
+    startXacpxOrchestrationIpcServer({
+      socketPath,
+      coordinatorJournalDirectory: journalRoot,
+      repositoryRoot: REPO_ROOT,
+      manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
+    });
   let ipc = await start();
   let descriptor: number | undefined;
   const scope = { coordinatorSession, workspace: root };
-  const register = () => rpcOk(socketPath, "coordinator.register_external", scope);
+  const register = () =>
+    rpcOk(socketPath, "coordinator.register_external", scope);
   try {
     await register();
-    const original = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    const original = await spawnWorker(
+      socketPath,
+      coordinatorSession,
+      "explorer",
+      root
+    );
     await ipc.close();
-    const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    const journal = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
     let ticketId = "";
     try {
       const previous = journal.previous;
       assert.ok(previous);
       descriptor = journal.createTicket((id) => {
         ticketId = id;
-        journal.save({ ...previous, mayHaveExecuted: true, recoveryTickets: [id] });
+        journal.save({
+          ...previous,
+          mayHaveExecuted: true,
+          recoveryTickets: [id]
+        });
       });
     } finally {
       journal.close();
     }
     ipc = await start();
     await register();
-    const delegate = () => sendIpc(socketPath, "delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root, task: "new work"
-    });
-    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    const delegate = () =>
+      sendIpc(socketPath, "delegate.request", {
+        sourceHandle: coordinatorSession,
+        targetAgent: "explorer",
+        cwd: root,
+        task: "new work"
+      });
+    assert.equal(
+      (await delegate()).error?.code,
+      "ORCHESTRATION_RECOVERY_REQUIRED"
+    );
     type Report = {
-      checkpointDigest: string; quarantined: boolean; settledTickets: number;
-      executorReceipts: Array<{ ticketId: string; state: string; reason?: string }>
+      checkpointDigest: string;
+      quarantined: boolean;
+      settledTickets: number;
+      executorReceipts: Array<{
+        ticketId: string;
+        state: string;
+        reason?: string;
+      }>;
     };
-    const inspect = () => ipc.operatorRecovery({ action: "inspect", ...scope }) as Report;
+    const inspect = () =>
+      ipc.operatorRecovery({ action: "inspect", ...scope }) as Report;
     const initial = inspect();
     assert.equal(initial.quarantined, true);
     assert.equal(initial.settledTickets, 0);
     assert.equal(initial.executorReceipts[0]?.state, "unrecorded");
-    const retire = () => sendIpc(socketPath, XACPX_WORKSPACE_RETIRE_METHOD, scope);
-    assert.equal((await retire()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    const retire = () =>
+      sendIpc(socketPath, XACPX_WORKSPACE_RETIRE_METHOD, scope);
+    assert.equal(
+      (await retire()).error?.code,
+      "ORCHESTRATION_RECOVERY_REQUIRED"
+    );
     assert.equal(inspect().checkpointDigest, initial.checkpointDigest);
     // The previous supervisor can still write on its original inode.
     writeSync(descriptor, "failed=observation_failed\n");
@@ -1675,29 +2352,59 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
     assert.notEqual(failed.checkpointDigest, initial.checkpointDigest);
     assert.equal(failed.executorReceipts[0]?.reason, "observation_failed");
     assert.equal(failed.settledTickets, 0);
-    assert.throws(() => ipc.operatorRecovery({
-      action: "reconcile", ...scope, checkpointDigest: initial.checkpointDigest,
-      evidence: "fixture verified predecessor settlement"
-    }), /exact inspected/u);
-    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    assert.throws(
+      () =>
+        ipc.operatorRecovery({
+          action: "reconcile",
+          ...scope,
+          checkpointDigest: initial.checkpointDigest,
+          evidence: "fixture verified predecessor settlement"
+        }),
+      /exact inspected/u
+    );
+    assert.equal(
+      (await delegate()).error?.code,
+      "ORCHESTRATION_RECOVERY_REQUIRED"
+    );
     const denied = await sendIpc(socketPath, "coordinator.operator_recovery", {
-      action: "reconcile", ...scope, checkpointDigest: failed.checkpointDigest,
+      action: "reconcile",
+      ...scope,
+      checkpointDigest: failed.checkpointDigest,
       evidence: "ordinary tool caller"
     });
     assert.equal(denied.ok, false);
-    assert.deepEqual(ipc.operatorRecovery({
-      action: "reconcile", ...scope, checkpointDigest: failed.checkpointDigest,
-      evidence: "fixture independently verified predecessor settlement"
-    }), { reconciled: true, coordinatorSession });
+    assert.deepEqual(
+      ipc.operatorRecovery({
+        action: "reconcile",
+        ...scope,
+        checkpointDigest: failed.checkpointDigest,
+        evidence: "fixture independently verified predecessor settlement"
+      }),
+      { reconciled: true, coordinatorSession }
+    );
     const [directory] = readdirSync(journalRoot);
     const journalDirectory = path.join(journalRoot, directory!);
-    assert.equal(readFileSync(path.join(journalDirectory, `executor-${ticketId}.receipt`), "utf8").trim(), "failed=observation_failed");
-    const auditFile = readdirSync(journalDirectory).find((file) => file.startsWith("operator-reconciliation-"));
+    assert.equal(
+      readFileSync(
+        path.join(journalDirectory, `executor-${ticketId}.receipt`),
+        "utf8"
+      ).trim(),
+      "failed=observation_failed"
+    );
+    const auditFile = readdirSync(journalDirectory).find((file) =>
+      file.startsWith("operator-reconciliation-")
+    );
     assert.ok(auditFile);
-    const audit = JSON.parse(readFileSync(path.join(journalDirectory, auditFile), "utf8"));
+    const audit = JSON.parse(
+      readFileSync(path.join(journalDirectory, auditFile), "utf8")
+    );
     assert.equal(audit.executorReceipts[0].ticketId, ticketId);
     assert.equal(audit.executorReceipts[0].state, "failed");
-    const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
+    const restored = await rpcOk<{ resultText: string }>(
+      socketPath,
+      "task.get",
+      { coordinatorSession, taskId: original.taskId }
+    );
     assert.equal(restored.resultText, "RESULT_1");
     const retired = await sendIpc(socketPath, "coordinator.close", {
       ...scope,
@@ -1705,9 +2412,18 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
     });
     assert.deepEqual(retired.result, { coordinatorSession, closed: true });
     await register();
-    const retained = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
+    const retained = await rpcOk<{ resultText: string }>(
+      socketPath,
+      "task.get",
+      { coordinatorSession, taskId: original.taskId }
+    );
     assert.equal(retained.resultText, "RESULT_1");
-    const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+    const fresh = await spawnWorker(
+      socketPath,
+      coordinatorSession,
+      "explorer",
+      root
+    );
     assert.notEqual(fresh.workerSession, original.workerSession);
     assert.equal(prompts, 2, "no historical work is replayed");
   } finally {
@@ -1721,154 +2437,240 @@ test("offline operator recovery refuses malformed receipts without modifying the
   const root = realpathSync(mkdtempSync("/tmp/autodev-acp-invalid-receipt-"));
   const journalRoot = path.join(root, "journal");
   const coordinatorSession = "invalid-receipt";
-  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+  const journal = openXacpxCoordinatorJournal(
+    journalRoot,
+    coordinatorSession,
+    root
+  );
   try {
-    const descriptor = journal.createTicket((id) => journal.save({
-      version: 1, coordinatorSession, workspaceRoot: root,
-      createdAt: new Date().toISOString(), mayHaveExecuted: true,
-      recoveryTickets: [id], tasks: [], groups: [], peers: []
-    }));
-    try { writeSync(descriptor, "settled=1\ninvalid\n"); }
-    finally { closeSync(descriptor); }
+    const descriptor = journal.createTicket((id) =>
+      journal.save({
+        version: 1,
+        coordinatorSession,
+        workspaceRoot: root,
+        createdAt: new Date().toISOString(),
+        mayHaveExecuted: true,
+        recoveryTickets: [id],
+        tasks: [],
+        groups: [],
+        peers: []
+      })
+    );
+    try {
+      writeSync(descriptor, "settled=1\ninvalid\n");
+    } finally {
+      closeSync(descriptor);
+    }
     const snapshot = journal.readCurrent();
     assert.ok(snapshot);
-    const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets));
+    const report = inspectCoordinatorCheckpoint(
+      snapshot,
+      journal.inspectTickets(snapshot.recoveryTickets)
+    );
     assert.equal(report.executorReceipts?.[0]?.state, "invalid");
     assert.equal(report.settledTickets, 0);
     journal.close();
-    assert.throws(() => dispatchXacpxRecoveryCommand("reconcile", [
-      coordinatorSession, root, report.checkpointDigest, "fixture evidence"
-    ], journalRoot), /readable receipt evidence/u);
-    const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
-    try { assert.deepEqual(reopened.previous, snapshot); }
-    finally { reopened.close(); }
+    assert.throws(
+      () =>
+        dispatchXacpxRecoveryCommand(
+          "reconcile",
+          [
+            coordinatorSession,
+            root,
+            report.checkpointDigest,
+            "fixture evidence"
+          ],
+          journalRoot
+        ),
+      /readable receipt evidence/u
+    );
+    const reopened = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      root
+    );
+    try {
+      assert.deepEqual(reopened.previous, snapshot);
+    } finally {
+      reopened.close();
+    }
   } finally {
     journal.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-
 for (const scenario of ["startup-rejected", "live-close"] as const) {
-  test(`live coordinator automatically recovers late supervisor settlement (${scenario}) without replay`, { timeout: 15_000 }, async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-late-settlement-"));
-    const isLiveCloseFailure = scenario === "live-close";
-    const journalRoot = path.join(root, "journal");
-    const socketPath = path.join(root, "ipc.sock");
-    const coordinatorSession = "late-settlement";
-    let launches = 0;
-    let prompts = 0;
-    const manager = new XacpxSessionManager({
-      acpTransportFactory: () => {
-        const first = ++launches === 1;
-        return {
-          target: new AgentApp({ name: "late-settlement-fixture" })
-            .onRequest(AGENT_METHODS.initialize, async () => ({
-              protocolVersion: PROTOCOL_VERSION,
-              agentCapabilities: { loadSession: false }
-            }))
-            .onRequest(AGENT_METHODS.session_new, async () => {
-              if (first && !isLiveCloseFailure) throw new Error("Fixture rejected startup");
-              return { sessionId: "fresh-after-settlement" };
-            })
-            .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-              prompts++;
-              await client.notify("session/update", {
-                sessionId: params.sessionId,
-                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FRESH" } }
-              });
-              return { stopReason: "end_turn" };
-            })
-            .onRequest(AGENT_METHODS.session_close, async () => ({})),
-          close: async () => {
-            if (first) throw new ExecutorCleanupFailure("supervisor_exit_timeout");
-          }
+  test(
+    `live coordinator automatically recovers late supervisor settlement (${scenario}) without replay`,
+    { timeout: 15_000 },
+    async () => {
+      const root = realpathSync(
+        mkdtempSync("/tmp/autodev-acp-late-settlement-")
+      );
+      const isLiveCloseFailure = scenario === "live-close";
+      const journalRoot = path.join(root, "journal");
+      const socketPath = path.join(root, "ipc.sock");
+      const coordinatorSession = "late-settlement";
+      let launches = 0;
+      let prompts = 0;
+      const manager = new XacpxSessionManager({
+        acpTransportFactory: () => {
+          const isFirst = ++launches === 1;
+          return {
+            target: new AgentApp({ name: "late-settlement-fixture" })
+              .onRequest(AGENT_METHODS.initialize, async () => ({
+                protocolVersion: PROTOCOL_VERSION,
+                agentCapabilities: { loadSession: false }
+              }))
+              .onRequest(AGENT_METHODS.session_new, async () => {
+                if (isFirst && !isLiveCloseFailure)
+                  throw new Error("Fixture rejected startup");
+                return { sessionId: "fresh-after-settlement" };
+              })
+              .onRequest(
+                AGENT_METHODS.session_prompt,
+                async ({ params, client }) => {
+                  prompts++;
+                  await client.notify("session/update", {
+                    sessionId: params.sessionId,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "FRESH" }
+                    }
+                  });
+                  return { stopReason: "end_turn" };
+                }
+              )
+              .onRequest(AGENT_METHODS.session_close, async () => ({})),
+            close: async () => {
+              if (isFirst)
+                throw new ExecutorCleanupFailure("supervisor_exit_timeout");
+            }
+          };
+        }
+      });
+      const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        repositoryRoot: REPO_ROOT,
+        coordinatorJournalDirectory: journalRoot
+      });
+      const scope = { coordinatorSession, workspace: root };
+      const delegate = () =>
+        sendIpc(socketPath, "delegate.request", {
+          sourceHandle: coordinatorSession,
+          targetAgent: "explorer",
+          cwd: root,
+          parallel: true,
+          task: "Fresh work only"
+        });
+      const watch = (taskId: string) =>
+        rpcOk<{ task: { status: string; resultText: string } }>(
+          socketPath,
+          "task.watch",
+          { coordinatorSession, taskId, timeoutMs: 5000 }
+        );
+      const inspect = () =>
+        ipc.operatorRecovery({ action: "inspect", ...scope }) as {
+          quarantined: boolean;
+          recoveryReason: string;
+          recoveryTickets: number;
+          settledTickets: number;
+          executorReceipts: Array<{ ticketId: string; state: string }>;
         };
+      try {
+        await rpcOk(socketPath, "coordinator.register_external", scope);
+        const original = await delegate();
+        assert.equal(original.ok, true);
+        const originalId = (original.result as { taskId: string }).taskId;
+        assert.equal((await watch(originalId)).task.status, "failed");
+        assert.equal(prompts, isLiveCloseFailure ? 1 : 0);
+        if (isLiveCloseFailure) {
+          assert.equal(
+            manager.listPinnedSessions().length,
+            1,
+            "failed close retains its local pin"
+          );
+        }
+        assert.equal(
+          (await delegate()).error?.code,
+          "ORCHESTRATION_RECOVERY_REQUIRED"
+        );
+        const blocked = inspect();
+        assert.equal(blocked.quarantined, true);
+        assert.equal(blocked.recoveryReason, "cleanup_uncertain");
+        assert.equal(blocked.recoveryTickets, 1);
+        assert.equal(blocked.settledTickets, 0);
+        assert.equal(blocked.executorReceipts[0]?.state, "unrecorded");
+        const directory = readdirSync(journalRoot)[0]!;
+        const receiptFile = path.join(
+          journalRoot,
+          directory,
+          `executor-${blocked.executorReceipts[0]!.ticketId}.receipt`
+        );
+        // Simulate a detached supervisor completing its original receipt after
+        // its caller's acknowledgement deadline. Partial evidence never suffices.
+        appendFileSync(receiptFile, "settled=");
+        assert.equal(
+          (await delegate()).error?.code,
+          "ORCHESTRATION_RECOVERY_REQUIRED"
+        );
+        assert.equal(launches, 1);
+        appendFileSync(receiptFile, "1\n");
+        await waitForCoordinatorRecovery(inspect, 5000);
+        assert.equal(inspect().recoveryTickets, 0);
+        assert.equal(manager.listPinnedSessions().length, 0);
+        const fresh = await delegate();
+        assert.equal(fresh.ok, true, fresh.error?.message);
+        const freshId = (fresh.result as { taskId: string }).taskId;
+        assert.notEqual(freshId, originalId);
+        assert.equal((await watch(freshId)).task.resultText, "FRESH");
+        assert.equal((await watch(originalId)).task.status, "failed");
+        assert.equal(
+          prompts,
+          isLiveCloseFailure ? 2 : 1,
+          "original turn was not replayed"
+        );
+        assert.equal(launches, 2);
+        assert.equal(manager.listPinnedSessions().length, 0);
+        await rpcOk(socketPath, "task.list", { coordinatorSession });
+        const clean = inspect();
+        assert.equal(clean.quarantined, false);
+        assert.equal(clean.recoveryReason, "none");
+        assert.equal(clean.recoveryTickets, 0);
+      } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
       }
-    });
-    const ipc = await startXacpxOrchestrationIpcServer({
-      socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journalRoot
-    });
-    const scope = { coordinatorSession, workspace: root };
-    const delegate = () => sendIpc(socketPath, "delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root,
-      parallel: true, task: "Fresh work only"
-    });
-    const watch = (taskId: string) => rpcOk<{ task: { status: string; resultText: string } }>(
-      socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 }
-    );
-    const inspect = () => ipc.operatorRecovery({ action: "inspect", ...scope }) as {
-      quarantined: boolean; recoveryReason: string; recoveryTickets: number;
-      settledTickets: number; executorReceipts: Array<{ ticketId: string; state: string }>
-    };
-    try {
-      await rpcOk(socketPath, "coordinator.register_external", scope);
-      const original = await delegate();
-      assert.equal(original.ok, true);
-      const originalId = (original.result as { taskId: string }).taskId;
-      assert.equal((await watch(originalId)).task.status, "failed");
-      assert.equal(prompts, isLiveCloseFailure ? 1 : 0);
-      if (isLiveCloseFailure) {
-        assert.equal(manager.listPinnedSessions().length, 1, "failed close retains its local pin");
-      }
-      assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
-      const blocked = inspect();
-      assert.equal(blocked.quarantined, true);
-      assert.equal(blocked.recoveryReason, "cleanup_uncertain");
-      assert.equal(blocked.recoveryTickets, 1);
-      assert.equal(blocked.settledTickets, 0);
-      assert.equal(blocked.executorReceipts[0]?.state, "unrecorded");
-      const directory = readdirSync(journalRoot)[0]!;
-      const receiptFile = path.join(journalRoot, directory, `executor-${blocked.executorReceipts[0]!.ticketId}.receipt`);
-      // Simulate a detached supervisor completing its original receipt after
-      // its caller's acknowledgement deadline. Partial evidence never suffices.
-      appendFileSync(receiptFile, "settled=");
-      assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
-      assert.equal(launches, 1);
-      appendFileSync(receiptFile, "1\n");
-      await waitForCoordinatorRecovery(inspect, 5000);
-      assert.equal(inspect().recoveryTickets, 0);
-      assert.equal(manager.listPinnedSessions().length, 0);
-      const fresh = await delegate();
-      assert.equal(fresh.ok, true, fresh.error?.message);
-      const freshId = (fresh.result as { taskId: string }).taskId;
-      assert.notEqual(freshId, originalId);
-      assert.equal((await watch(freshId)).task.resultText, "FRESH");
-      assert.equal((await watch(originalId)).task.status, "failed");
-      assert.equal(prompts, isLiveCloseFailure ? 2 : 1, "original turn was not replayed");
-      assert.equal(launches, 2);
-      assert.equal(manager.listPinnedSessions().length, 0);
-      await rpcOk(socketPath, "task.list", { coordinatorSession });
-      const clean = inspect();
-      assert.equal(clean.quarantined, false);
-      assert.equal(clean.recoveryReason, "none");
-      assert.equal(clean.recoveryTickets, 0);
-    } finally {
-      await ipc.close();
-      await manager.closeAllSessions();
-      rmSync(root, { recursive: true, force: true });
     }
-  });
+  );
 }
 
-
-test("workspace switch requires owner-acknowledged idle close even when MCP task inventory is empty", { timeout: 30_000 }, async () => {
-  const root = realpathSync(mkdtempSync("/tmp/autodev-workspace-settlement-"));
-  const home = path.join(root, "home");
-  const codexHome = path.join(home, ".codex");
-  const projectA = path.join(home, "AutoDev");
-  const projectB = path.join(home, "Desktop", "RacingGame");
-  const journalRoot = path.join(root, "journal");
-  const socketPath = path.join(root, "ipc.sock");
-  for (const project of [projectA, projectB]) mkdirSync(path.join(project, ".git"), { recursive: true });
-  ensureLocalAdmission(codexHome);
-  const raw = "fixture-workspace-retirement";
-  const key = createHash("sha256").update(raw).digest("hex").slice(0, 24);
-  const role = "orchestrator";
-  const meta = { "openai/session": raw };
-  // Deliberately insufficient frontend evidence: no visible active tasks.
-  // The real Router, not this MCP list fixture, owns the recovery decision.
-  const backend = `
+test(
+  "workspace switch requires owner-acknowledged idle close even when MCP task inventory is empty",
+  { timeout: 30_000 },
+  async () => {
+    const root = realpathSync(
+      mkdtempSync("/tmp/autodev-workspace-settlement-")
+    );
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
+    const projectA = path.join(home, "AutoDev");
+    const projectB = path.join(home, "Desktop", "RacingGame");
+    const journalRoot = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    for (const project of [projectA, projectB])
+      mkdirSync(path.join(project, ".git"), { recursive: true });
+    ensureLocalAdmission(codexHome);
+    const raw = "fixture-workspace-retirement";
+    const key = createHash("sha256").update(raw).digest("hex").slice(0, 24);
+    const role = "orchestrator";
+    const meta = { "openai/session": raw };
+    // Deliberately insufficient frontend evidence: no visible active tasks.
+    // The real Router, not this MCP list fixture, owns the recovery decision.
+    const backend = `
     const readline = require("node:readline");
     const send = (id, result) => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,result})+"\\n");
     readline.createInterface({input:process.stdin}).on("line", line => {
@@ -1878,95 +2680,193 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
       if (req.method === "tools/call") send(req.id,{content:[{type:"text",text:"No tasks"}],structuredContent:{tasks:[]}});
     });
   `;
-  const admission = createGatewayAdmission({
-    repositoryRoot: projectA, home, codexHome, node: process.execPath,
-    catalogueWorkspace: projectA, runtimeSource: path.join(REPO_ROOT, "runtime/src"),
-    backend: () => ({ command: process.execPath, args: ["-e", backend] })
-  });
-  const control = admission.workspaceControl!;
-  const old = control.select(key, role, projectA, false);
-  const coordinatorSession = admission.provision("xacpx", role, old.workspace, old.session, "external").env?.AUTODEV_XACPX_COORDINATOR_SESSION;
-  assert.ok(coordinatorSession);
-  const scope = { coordinatorSession, workspace: projectA };
-  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, projectA);
-  const receipt = journal.createTicket((id) => journal.save({
-    version: 1, coordinatorSession, workspaceRoot: projectA,
-    createdAt: new Date().toISOString(), mayHaveExecuted: true,
-    recoveryTickets: [id], tasks: [], groups: [], peers: []
-  }));
-  closeSync(receipt);
-  journal.close();
-  let ipc: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
-  let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
-  const publicSocket = path.join(root, "public.sock");
-  const retirements: string[] = [];
-  let retirementRequests = 0;
-  const proxy = new XacpxOrchestrationSocketRouter(
-    publicSocket,
-    (session, isClosing) => {
-      assert.equal(session, coordinatorSession);
-      assert.equal(isClosing, true);
-      retirementRequests++;
-      return { generationId: "original-owner", signal: new AbortController().signal, finish: () => {} };
-    },
-    (session, generation) => {
-      assert.equal(generation, "original-owner");
-      retirements.push(session);
-    }
-  );
-  const client = new Client({ name: "retirement-test", version: "1" });
-  try {
-    ipc = await startXacpxOrchestrationIpcServer({
-      socketPath, coordinatorJournalDirectory: journalRoot, repositoryRoot: REPO_ROOT,
-      manager: createScriptedAcpManager(async () => assert.fail("workspace switching must not execute a prompt"))
+    const admission = createGatewayAdmission({
+      repositoryRoot: projectA,
+      home,
+      codexHome,
+      node: process.execPath,
+      catalogueWorkspace: projectA,
+      runtimeSource: path.join(REPO_ROOT, "runtime/src"),
+      backend: () => ({ command: process.execPath, args: ["-e", backend] })
     });
-    await rpcOk(socketPath, "coordinator.register_external", scope);
-    const report = ipc.operatorRecovery({ action: "inspect", ...scope }) as { checkpointDigest: string; quarantined: boolean };
-    assert.equal(report.quarantined, true);
-    await proxy.listen();
-    proxy.registerGeneration("original-owner", socketPath);
-    pool = await startChatgptBackendPool({
-      version: 1,
-      servers: {
-        "orchestrator.workspace": { kind: "workspace-control", role, server: "workspace", tools: ["get_workspace", "change_workspace"] },
-        "orchestrator.xacpx": { kind: "external-admitted", role, server: "xacpx", tools: ["task_list"] }
+    const control = admission.workspaceControl!;
+    const old = control.select(key, role, projectA, false);
+    const coordinatorSession = admission.provision(
+      "xacpx",
+      role,
+      old.workspace,
+      old.session,
+      "external"
+    ).env?.AUTODEV_XACPX_COORDINATOR_SESSION;
+    assert.ok(coordinatorSession);
+    const scope = { coordinatorSession, workspace: projectA };
+    const journal = openXacpxCoordinatorJournal(
+      journalRoot,
+      coordinatorSession,
+      projectA
+    );
+    const receipt = journal.createTicket((id) =>
+      journal.save({
+        version: 1,
+        coordinatorSession,
+        workspaceRoot: projectA,
+        createdAt: new Date().toISOString(),
+        mayHaveExecuted: true,
+        recoveryTickets: [id],
+        tasks: [],
+        groups: [],
+        peers: []
+      })
+    );
+    closeSync(receipt);
+    journal.close();
+    let ipc:
+      Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const publicSocket = path.join(root, "public.sock");
+    const retirements: string[] = [];
+    let retirementRequests = 0;
+    const proxy = new XacpxOrchestrationSocketRouter(
+      publicSocket,
+      (session, isClosing) => {
+        assert.equal(session, coordinatorSession);
+        assert.equal(isClosing, true);
+        retirementRequests++;
+        return {
+          generationId: "original-owner",
+          signal: new AbortController().signal,
+          finish: () => {}
+        };
+      },
+      (session, generation) => {
+        assert.equal(generation, "original-owner");
+        retirements.push(session);
       }
-    }, { admission, gatewayEnv: { HOME: home, CODEX_HOME: codexHome, XACPX_ORCHESTRATION_SOCKET: publicSocket } });
-    await client.connect(new StreamableHTTPClientTransport(
-      new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`),
-      { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
-    ));
-    const change = (workspace: string) => client.callTool({ name: "change_workspace", arguments: { workspace }, _meta: meta });
-    assert.equal((await change(projectA)).isError ?? false, false, "same-workspace selection never retires coordinator");
-    assert.equal((await change(root)).isError, true, "invalid destination is rejected before retirement");
-    assert.equal(retirementRequests, 0, "no retirement request for same or invalid destination");
-    assert.equal((await change(projectB)).isError, true, "terminal inventory cannot bypass quarantine");
-    assert.equal(retirementRequests, 1);
-    assert.deepEqual(retirements, [], "failed retirement must not release affinity");
-    assert.equal(control.get(key, role)?.session, old.session);
-    const stillBlocked = ipc.operatorRecovery({ action: "inspect", ...scope }) as typeof report;
-    assert.equal(stillBlocked.checkpointDigest, report.checkpointDigest);
-    ipc.operatorRecovery({
-      action: "reconcile", ...scope, checkpointDigest: report.checkpointDigest,
-      evidence: "fixture independently verified settlement"
-    });
-    const switched = await change(projectB);
-    assert.equal(switched.isError ?? false, false, JSON.stringify(switched));
-    assert.equal(retirementRequests, 2);
-    assert.deepEqual(retirements, [coordinatorSession]);
-    assert.equal(control.get(key, role)?.workspace, projectB);
-    assert.notEqual(control.get(key, role)?.session, old.session);
-    assert.throws(() => ipc!.operatorRecovery({ action: "inspect", ...scope }), /No matching live coordinator/u);
-    const retired = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, projectA);
+    );
+    const client = new Client({ name: "retirement-test", version: "1" });
     try {
-      assert.equal(retired.previous?.mayHaveExecuted, false);
-      assert.deepEqual(retired.previous?.recoveryTickets, []);
-    } finally { retired.close(); }
-  } finally {
-    await client.close().catch(() => undefined);
-    await pool?.close();
-    await proxy.close();
-    await ipc?.close();
-    rmSync(root, { recursive: true, force: true });
+      ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        coordinatorJournalDirectory: journalRoot,
+        repositoryRoot: REPO_ROOT,
+        manager: createScriptedAcpManager(async () =>
+          assert.fail("workspace switching must not execute a prompt")
+        )
+      });
+      await rpcOk(socketPath, "coordinator.register_external", scope);
+      const report = ipc.operatorRecovery({ action: "inspect", ...scope }) as {
+        checkpointDigest: string;
+        quarantined: boolean;
+      };
+      assert.equal(report.quarantined, true);
+      await proxy.listen();
+      proxy.registerGeneration("original-owner", socketPath);
+      pool = await startChatgptBackendPool(
+        {
+          version: 1,
+          servers: {
+            "orchestrator.workspace": {
+              kind: "workspace-control",
+              role,
+              server: "workspace",
+              tools: ["get_workspace", "change_workspace"]
+            },
+            "orchestrator.xacpx": {
+              kind: "external-admitted",
+              role,
+              server: "xacpx",
+              tools: ["task_list"]
+            }
+          }
+        },
+        {
+          admission,
+          gatewayEnv: {
+            HOME: home,
+            CODEX_HOME: codexHome,
+            XACPX_ORCHESTRATION_SOCKET: publicSocket
+          }
+        }
+      );
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`),
+          {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+          }
+        )
+      );
+      const change = (workspace: string) =>
+        client.callTool({
+          name: "change_workspace",
+          arguments: { workspace },
+          _meta: meta
+        });
+      assert.equal(
+        (await change(projectA)).isError ?? false,
+        false,
+        "same-workspace selection never retires coordinator"
+      );
+      assert.equal(
+        (await change(root)).isError,
+        true,
+        "invalid destination is rejected before retirement"
+      );
+      assert.equal(
+        retirementRequests,
+        0,
+        "no retirement request for same or invalid destination"
+      );
+      assert.equal(
+        (await change(projectB)).isError,
+        true,
+        "terminal inventory cannot bypass quarantine"
+      );
+      assert.equal(retirementRequests, 1);
+      assert.deepEqual(
+        retirements,
+        [],
+        "failed retirement must not release affinity"
+      );
+      assert.equal(control.get(key, role)?.session, old.session);
+      const stillBlocked = ipc.operatorRecovery({
+        action: "inspect",
+        ...scope
+      }) as typeof report;
+      assert.equal(stillBlocked.checkpointDigest, report.checkpointDigest);
+      ipc.operatorRecovery({
+        action: "reconcile",
+        ...scope,
+        checkpointDigest: report.checkpointDigest,
+        evidence: "fixture independently verified settlement"
+      });
+      const switched = await change(projectB);
+      assert.equal(switched.isError ?? false, false, JSON.stringify(switched));
+      assert.equal(retirementRequests, 2);
+      assert.deepEqual(retirements, [coordinatorSession]);
+      assert.equal(control.get(key, role)?.workspace, projectB);
+      assert.notEqual(control.get(key, role)?.session, old.session);
+      assert.throws(
+        () => ipc!.operatorRecovery({ action: "inspect", ...scope }),
+        /No matching live coordinator/u
+      );
+      const retired = openXacpxCoordinatorJournal(
+        journalRoot,
+        coordinatorSession,
+        projectA
+      );
+      try {
+        assert.equal(retired.previous?.mayHaveExecuted, false);
+        assert.deepEqual(retired.previous?.recoveryTickets, []);
+      } finally {
+        retired.close();
+      }
+    } finally {
+      await client.close().catch(() => undefined);
+      await pool?.close();
+      await proxy.close();
+      await ipc?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   }
-});
+);

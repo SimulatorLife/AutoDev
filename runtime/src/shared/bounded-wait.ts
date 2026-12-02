@@ -117,7 +117,8 @@ export async function stopChild(
   const group = options.group ?? false;
   const exited = once(child, "exit");
   signalChild(child, "SIGTERM", group);
-  if ((await settledWithin(exited, options.termGraceMs)) || hasExited(child)) return true;
+  if ((await settledWithin(exited, options.termGraceMs)) || hasExited(child))
+    return true;
   signalChild(child, "SIGKILL", group);
   await settledWithin(exited, options.killGraceMs);
   return hasExited(child);

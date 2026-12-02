@@ -874,7 +874,10 @@ test("POST /api/providers/[provider]/agents/[role] refuses forms it did not rend
     { ...valid, role: "worker" },
     { provider: "claude", role: "explorer", returnTo: "/providers/claude" }
   ]) {
-    const response = await postAgentModel(agentModelRequest(fields), parameters);
+    const response = await postAgentModel(
+      agentModelRequest(fields),
+      parameters
+    );
     assert.equal(response.status, 303);
     assert.match(response.headers.get("location") ?? "", /control=failed/u);
   }

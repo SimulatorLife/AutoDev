@@ -203,9 +203,15 @@ function readDiskInstallCache(
       return {
         ...parsed,
         schema: REPO_INSTALL_CACHE_SCHEMA,
-        ...((typeof parsed.rulesyncInstallFingerprint === "string") && { rulesyncInstallFingerprint: parsed.rulesyncInstallFingerprint }),
-        ...((typeof parsed.rulesyncGenerate === "string") && { rulesyncGenerate: parsed.rulesyncGenerate }),
-        ...((typeof parsed.rulesyncGitignore === "string") && { rulesyncGitignore: parsed.rulesyncGitignore })
+        ...(typeof parsed.rulesyncInstallFingerprint === "string" && {
+          rulesyncInstallFingerprint: parsed.rulesyncInstallFingerprint
+        }),
+        ...(typeof parsed.rulesyncGenerate === "string" && {
+          rulesyncGenerate: parsed.rulesyncGenerate
+        }),
+        ...(typeof parsed.rulesyncGitignore === "string" && {
+          rulesyncGitignore: parsed.rulesyncGitignore
+        })
       };
     }
   } catch {
@@ -247,9 +253,15 @@ export function writeRepoInstallCache(
     ...onDisk,
     ...cache,
     schema: REPO_INSTALL_CACHE_SCHEMA,
-    ...(cache.rulesyncInstallFingerprint !== undefined && { rulesyncInstallFingerprint: cache.rulesyncInstallFingerprint }),
-    ...(cache.rulesyncGenerate !== undefined && { rulesyncGenerate: cache.rulesyncGenerate }),
-    ...(cache.rulesyncGitignore !== undefined && { rulesyncGitignore: cache.rulesyncGitignore })
+    ...(cache.rulesyncInstallFingerprint !== undefined && {
+      rulesyncInstallFingerprint: cache.rulesyncInstallFingerprint
+    }),
+    ...(cache.rulesyncGenerate !== undefined && {
+      rulesyncGenerate: cache.rulesyncGenerate
+    }),
+    ...(cache.rulesyncGitignore !== undefined && {
+      rulesyncGitignore: cache.rulesyncGitignore
+    })
   };
   memoryRepositoryInstallCache.set(resolved, next);
   if (!cachePath) return;
@@ -668,7 +680,11 @@ function cli(argv: string[]): number {
     return 0;
   }
   if (command === "copy" && arguments_.length === 3) {
-    materializeRuntimeFile(arguments_[1]!, arguments_[2]!, parseMode(arguments_[0]));
+    materializeRuntimeFile(
+      arguments_[1]!,
+      arguments_[2]!,
+      parseMode(arguments_[0])
+    );
     return 0;
   }
   if (command === "check" && arguments_.length === 2)

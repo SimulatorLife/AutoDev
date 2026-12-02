@@ -343,7 +343,8 @@ async function collectRepositoryPulls(
     MAX_CONCURRENT_GITHUB_METRIC_READS,
     async (fullName) => {
       const [owner, repository] = fullName.split("/", 2);
-      if (!owner || !repository) return { fullName, pulls: [] as PullSummary[] };
+      if (!owner || !repository)
+        return { fullName, pulls: [] as PullSummary[] };
       return {
         fullName,
         pulls: await listRecentPulls({

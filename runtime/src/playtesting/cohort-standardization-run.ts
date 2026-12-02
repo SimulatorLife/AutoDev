@@ -237,7 +237,9 @@ export function standardizePlaytestCohorts(
     const derivation = derivePlaytestCohortObservations({
       episodes: run.episodes,
       metricId: input.metricId,
-      ...(input.metricVersion !== undefined && { metricVersion: input.metricVersion })
+      ...(input.metricVersion !== undefined && {
+        metricVersion: input.metricVersion
+      })
     });
     contributingEpisodesByBuild.set(
       buildId,

@@ -186,7 +186,10 @@ test("an unavailable scope never excludes a candidate", () => {
 
 test("the Antigravity route each quota scope belongs to is AutoDev's own mapping", () => {
   assert.equal(antigravityRouteForScope("gemini"), "antigravity-gemini");
-  assert.equal(antigravityRouteForScope("claude_gpt"), "antigravity-claude-gpt");
+  assert.equal(
+    antigravityRouteForScope("claude_gpt"),
+    "antigravity-claude-gpt"
+  );
   assert.equal(antigravityRouteForScope("gemini_argon"), "antigravity-argon");
   assert.equal(antigravityRouteForScope("all_models"), null);
 });
@@ -210,14 +213,13 @@ test("the windows bound to each Antigravity route are read from the report", () 
     }
   });
   const routes = antigravityRouteWindows(entry);
-  assert.deepEqual(
-    Array.from(routes.get("antigravity-gemini")!),
-    ["gemini_5h", "gemini_weekly"]
-  );
-  assert.deepEqual(
-    Array.from(routes.get("antigravity-argon")!),
-    ["gemini_argon_5h"]
-  );
+  assert.deepEqual(Array.from(routes.get("antigravity-gemini")!), [
+    "gemini_5h",
+    "gemini_weekly"
+  ]);
+  assert.deepEqual(Array.from(routes.get("antigravity-argon")!), [
+    "gemini_argon_5h"
+  ]);
   assert.equal(routes.has("antigravity-claude-gpt"), false);
 });
 
@@ -242,10 +244,7 @@ test("an exhausted Antigravity scope excludes only its own route", () => {
     })
   ]);
   const exhausted = exhaustedQuotaByProvider(published);
-  assert.deepEqual(
-    exhausted.keys().toArray(),
-    ["antigravity-gemini"]
-  );
+  assert.deepEqual(exhausted.keys().toArray(), ["antigravity-gemini"]);
   const lane = quotaEntryForCandidate(published, "antigravity-gemini");
   assert.equal(
     candidateQuotaExclusion(

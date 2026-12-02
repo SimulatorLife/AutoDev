@@ -16,7 +16,12 @@ guard reads that name as well as the socket codes.
 */
 export function isClickHouseUnavailable(error: unknown): boolean {
   for (const candidate of causedErrors(error)) {
-    if ((codeOf(candidate) === "ECONNREFUSED") || (nameOf(candidate) === "TimeoutError") || (nameOf(candidate) === "AbortError")) return true;
+    if (
+      codeOf(candidate) === "ECONNREFUSED" ||
+      nameOf(candidate) === "TimeoutError" ||
+      nameOf(candidate) === "AbortError"
+    )
+      return true;
   }
   return false;
 }

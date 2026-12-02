@@ -40,7 +40,19 @@ Is this a finite, non-degenerate (lower <= upper) numeric interval?
 export function isValidPlaytestInterval(
   interval: PlaytestNumericInterval | null
 ): interval is PlaytestNumericInterval {
-  return !((interval === null) || !Number.isFinite(interval.lower) || !Number.isFinite(interval.upper) || (interval.lower > interval.upper) || !Number.isFinite(interval.confidenceLevel) || interval.confidenceLevel <= 0 || interval.confidenceLevel >= 1 || !interval.method || interval.method.trim().length === 0 || !interval.libraryVersion || interval.libraryVersion.trim().length === 0);
+  return !(
+    interval === null ||
+    !Number.isFinite(interval.lower) ||
+    !Number.isFinite(interval.upper) ||
+    interval.lower > interval.upper ||
+    !Number.isFinite(interval.confidenceLevel) ||
+    interval.confidenceLevel <= 0 ||
+    interval.confidenceLevel >= 1 ||
+    !interval.method ||
+    interval.method.trim().length === 0 ||
+    !interval.libraryVersion ||
+    interval.libraryVersion.trim().length === 0
+  );
 }
 
 /**
@@ -117,9 +129,16 @@ function computeClassification(
 function computeGuardrailStatus(
   input: PlaytestMetricClassificationInput
 ): "passed" | "breached" | "uncertain" | "not-applicable" {
-  if ((input.guardrailMargin === null) || (input.compatibility === PLAYTESTS_NOT_COMPARABLE_MODE))
+  if (
+    input.guardrailMargin === null ||
+    input.compatibility === PLAYTESTS_NOT_COMPARABLE_MODE
+  )
     return "not-applicable";
-  if ((input.missingnessOrPrecisionFailed === true) || !isValidPlaytestInterval(input.interval)) return "uncertain";
+  if (
+    input.missingnessOrPrecisionFailed === true ||
+    !isValidPlaytestInterval(input.interval)
+  )
+    return "uncertain";
   const { lower, upper } = input.interval;
   const guardrail = input.guardrailMargin;
   if (lower > -guardrail) return "passed";
@@ -408,7 +427,9 @@ export function buildPlaytestComparison(arguments_: {
         baseline: input.baselineSemantics,
         candidate: input.candidateSemantics
       },
-      ...((diagnostics.length > 0) && { notes: [classified.notes, ...diagnostics].join(" ") })
+      ...(diagnostics.length > 0 && {
+        notes: [classified.notes, ...diagnostics].join(" ")
+      })
     };
   });
   const decision = decidePlaytestComparisonStatus({

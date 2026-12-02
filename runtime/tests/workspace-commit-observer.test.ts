@@ -827,7 +827,9 @@ test("an XACPX turn whose executor never started is a launch failure, apart from
     const notInstalled = new XacpxSessionManager({
       eventSink: XACPX_TURN_OBSERVATION,
       acpTransportFactory: () => {
-        throw new Error("ACP executor 'codex-acp' for provider 'codex' is not installed.");
+        throw new Error(
+          "ACP executor 'codex-acp' for provider 'codex' is not installed."
+        );
       }
     });
     const failingAgent = new XacpxSessionManager({

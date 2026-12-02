@@ -18,6 +18,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import type { ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
+import { publicQuotaEntry } from "@simulatorlife/autodev-core";
+
+import { quotaAxiArgs as quotaAxiArguments } from "../../runtime/src/router/quota-poll.ts";
 
 const CONTROL_API_TOKEN = "quota-axi-integration-test-token-0123456789";
 const CONTROL_API_ACTOR = "quota-viewer";
@@ -69,23 +72,32 @@ async function stopRouter(child: ChildProcess): Promise<void> {
   await exited;
 }
 
-test("the router publishes quota-axi CLI output unchanged on the providers API", async () => {
+test("the router publishes the quota-axi CLI output with the audit tier removed on the providers API", async () => {
   const temporaryHome = realpathSync(
     mkdtempSync(join(tmpdir(), "autodev-quota-axi-test-"))
   );
+  // The expected reading is the one the Runtime asks for: the same command
+  // line, from the Runtime's own owner of it, and the same public tier the
+  // Runtime publishes. A test that spelled the flags out itself would be a
+  // second answer to "what does the Runtime read?", and the two would drift
+  // the moment the read changed.
   const expectedQuotaAxi = JSON.parse(
-    execFileSync(QUOTA_AXI_BIN, ["--json", "--no-credential-refresh"], {
-      cwd: RUNTIME_ROOT,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        CODEX_HOME: temporaryHome,
-        QUOTA_AXI_SNAPSHOT,
-        PATH: [path.dirname(process.execPath), process.env.PATH]
-          .filter(Boolean)
-          .join(path.delimiter)
+    execFileSync(
+      QUOTA_AXI_BIN,
+      quotaAxiArguments({ providers: null, deferred: new Set() }),
+      {
+        cwd: RUNTIME_ROOT,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CODEX_HOME: temporaryHome,
+          QUOTA_AXI_SNAPSHOT,
+          PATH: [path.dirname(process.execPath), process.env.PATH]
+            .filter(Boolean)
+            .join(path.delimiter)
+        }
       }
-    })
+    )
   ) as NonNullable<ControlApiProvidersResponse["quotaAxi"]>;
   const portReservation = createServer();
   portReservation.listen(0, "127.0.0.1");
@@ -161,7 +173,10 @@ test("the router publishes quota-axi CLI output unchanged on the providers API",
     assert.equal(report.schema, "autodev-control-providers-v5");
     assert.equal(report.quotaAxi?.schemaVersion, 5);
     assert.ok(Number.isFinite(Date.parse(report.quotaAxi!.generatedAt)));
-    assert.deepEqual(report.quotaAxi?.providers, expectedQuotaAxi.providers);
+    assert.deepEqual(
+      report.quotaAxi?.providers,
+      expectedQuotaAxi.providers.map((entry) => publicQuotaEntry(entry))
+    );
     assert.ok(
       report.quotaAxi!.providers.some(({ provider }) => provider === "agy")
     );
@@ -486,7 +501,8 @@ test("a quota read that fails publishes no report and leaves the router serving"
         lastResponse = "200 with null quotaAxi";
       } catch (error) {
         // The router's HTTP listeners are started separately during boot.
-        if (error instanceof Error && error.name === "AssertionError") throw error;
+        if (error instanceof Error && error.name === "AssertionError")
+          throw error;
       }
       if (processOutput.includes("quota-axi read failed")) {
         isFailureObserved = true;

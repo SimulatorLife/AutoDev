@@ -25,7 +25,10 @@ export function dispatchInstallCommand(
 
 if (isEntryPoint(import.meta.url)) {
   try {
-    process.exitCode = await dispatchInstallCommand(undefined, process.argv.slice(2));
+    process.exitCode = await dispatchInstallCommand(
+      undefined,
+      process.argv.slice(2)
+    );
   } catch (error) {
     writeErrorLine(
       `autodev install: ${error instanceof Error ? error.message : String(error)}`

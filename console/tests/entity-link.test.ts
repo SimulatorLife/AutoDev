@@ -88,7 +88,8 @@ test("no entity-link view spells its own hover treatment", () => {
   for (const rel of ENTITY_LINK_VIEWS) {
     const source = readFileSync(join(FEATURES, rel), "utf8");
     const usesShared =
-      source.includes("ENTITY_LINK_CLASS") || source.includes("MONO_ID_LINK_CLASS");
+      source.includes("ENTITY_LINK_CLASS") ||
+      source.includes("MONO_ID_LINK_CLASS");
     if (!usesShared) offenders.push(`${rel}: uses neither shared class`);
     // The hand-spelled form that predates the constant.
     if (/underline-offset-4\s+hover:underline/u.test(source)) {

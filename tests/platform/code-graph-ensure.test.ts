@@ -109,8 +109,14 @@ test("graph reads require a completed healthy index and exclude concurrent refre
   t.after(f.cleanup);
   assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /pending/u);
   f.setRepositories([{ path: f.root, files: 0, codeFiles: 0, symbols: 0 }]);
-  assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_KEEP_INDEXED: "1" }), "failed");
-  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+  assert.equal(
+    runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_KEEP_INDEXED: "1" }),
+    "failed"
+  );
+  assert.throws(
+    () => acquireCodeGraphReadLease(f.root, f.env),
+    /last indexing attempt failed/u
+  );
   assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
   const reader = acquireCodeGraphReadLease(f.root, f.env);
   try {
@@ -126,7 +132,10 @@ test("graph reads require a completed healthy index and exclude concurrent refre
   assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
   const stateDir = codeGraphStateDir(f.root, f.env);
   writeFileSync(join(stateDir, "lock"), String(process.pid));
-  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /in progress or was interrupted/u);
+  assert.throws(
+    () => acquireCodeGraphReadLease(f.root, f.env),
+    /in progress or was interrupted/u
+  );
 });
 
 test("the indexing worker refuses foreign graph membership before modifying a graph", (t) => {
@@ -135,7 +144,10 @@ test("the indexing worker refuses foreign graph membership before modifying a gr
   f.setIndexed([f.root, join(f.root, "..", "foreign")]);
   assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
   assert.equal(f.calls().length, 1);
-  assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+  assert.throws(
+    () => acquireCodeGraphReadLease(f.root, f.env),
+    /last indexing attempt failed/u
+  );
 });
 
 test("a repository the graph does not list is indexed and stamped", (t) => {
@@ -491,9 +503,7 @@ test("zero linked symbols on indexed code files fails readiness and forces refre
 
   // Simulate the FalkorDB occurrence_index bug: files and codeFiles are present,
   // but 0 symbols are linked via `(File)-[:CONTAINS]->(symbol)`.
-  f.setRepositories([
-    { path: f.root, files: 103, codeFiles: 90, symbols: 0 }
-  ]);
+  f.setRepositories([{ path: f.root, files: 103, codeFiles: 90, symbols: 0 }]);
   const summary = inspectCodeGraphRepository(f.root, f.env);
   assert.deepEqual(summary, {
     path: f.root,

@@ -1010,7 +1010,9 @@ test("the CI git credential helper answers from the environment without persisti
   );
   assert.ok(helperMatch);
   const helper = helperMatch[1] ?? "";
-  const repository = await mkdtemp(path.join(tmpdir(), "autodev-credential-helper-"));
+  const repository = await mkdtemp(
+    path.join(tmpdir(), "autodev-credential-helper-")
+  );
   // Isolated from this machine's global/system git config and credential
   // helpers (for example the macOS keychain), so only the workflow's helper can
   // answer and no real credential is ever read.
@@ -1071,7 +1073,10 @@ test("the CI git credential helper answers from the environment without persisti
     assert.equal(fill.status, 0, fill.stderr);
     assert.match(fill.stdout, /^username=x-access-token$/m);
     assert.match(fill.stdout, new RegExp(`^password=${token}$`, "m"));
-    const gitConfig = await readFile(path.join(repository, ".git", "config"), "utf8");
+    const gitConfig = await readFile(
+      path.join(repository, ".git", "config"),
+      "utf8"
+    );
     assert.equal(gitConfig.includes(token), false);
     assert.equal(
       git(["remote", "get-url", "origin"]).stdout.trim(),
@@ -1152,7 +1157,11 @@ test("Node actions use the pnpm-compatible .node-version pin", async () => {
     const package_ = JSON.parse(
       await readFile(path.join(root, directory, "package.json"), "utf8")
     ) as { devDependencies: Record<string, string> };
-    assert.equal(package_.devDependencies["@types/node"], "catalog:", directory);
+    assert.equal(
+      package_.devDependencies["@types/node"],
+      "catalog:",
+      directory
+    );
   }
   assert.equal(existsSync(path.join(root, ".nvmrc")), false);
   for (const name of [

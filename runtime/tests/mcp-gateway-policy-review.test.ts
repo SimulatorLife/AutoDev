@@ -72,10 +72,15 @@ test("delegation requires the complete native XACPX task and peer lifecycle", ()
     "task_cancel",
     ...REQUIRED_XACPX_PEER_TOOLS
   ]);
-  assert.deepEqual(missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "agent_send"]), []);
+  assert.deepEqual(
+    missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "agent_send"]),
+    []
+  );
   for (const tool of REQUIRED_XACPX_TOOLS) {
     assert.deepEqual(
-      missingRequiredXacpxTools(REQUIRED_XACPX_TOOLS.filter((name) => name !== tool)),
+      missingRequiredXacpxTools(
+        REQUIRED_XACPX_TOOLS.filter((name) => name !== tool)
+      ),
       [tool]
     );
   }
@@ -89,14 +94,23 @@ test("default grants follow review; an existing narrow grant remains explicit", 
     reviewed,
     grants: { xacpx: ["task_watch", "delegate_request"] }
   };
-  assert.equal(previousGrantSelection(undefined, base.role, base.policyFile), undefined);
-  assert.equal(previousGrantSelection(base, base.role, base.policyFile), undefined);
+  assert.equal(
+    previousGrantSelection(undefined, base.role, base.policyFile),
+    undefined
+  );
+  assert.equal(
+    previousGrantSelection(base, base.role, base.policyFile),
+    undefined
+  );
   const narrowed = { ...base, grants: { xacpx: ["delegate_request"] } };
   assert.deepEqual(
     previousGrantSelection(narrowed, base.role, base.policyFile),
     narrowed.grants
   );
-  assert.equal(previousGrantSelection(narrowed, "worker", base.policyFile), undefined);
+  assert.equal(
+    previousGrantSelection(narrowed, "worker", base.policyFile),
+    undefined
+  );
 });
 
 test("explicit selection survives temporarily missing tools and never gains new tools", () => {

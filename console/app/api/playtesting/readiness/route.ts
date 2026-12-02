@@ -24,9 +24,9 @@ async function handle(
   const workspaceId =
     request.nextUrl.searchParams.get("workspaceId")?.trim() ?? "";
   if (
-    request.nextUrl.searchParams.keys().some(
-      (key) => !ALLOWED_QUERY_KEYS.has(key)
-    ) ||
+    request.nextUrl.searchParams
+      .keys()
+      .some((key) => !ALLOWED_QUERY_KEYS.has(key)) ||
     !WORKSPACE_ID_PATTERN.test(workspaceId)
   ) {
     return jsonErrorResponse(

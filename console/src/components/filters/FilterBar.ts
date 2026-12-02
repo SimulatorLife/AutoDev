@@ -125,7 +125,7 @@ export function FilterBar({
       ...(action !== undefined && { action }),
       "aria-label": label,
       className: FILTER_BAR_CLASS,
-      ...((submitMode === "on-change") && { "data-submit-mode": "on-change" }),
+      ...(submitMode === "on-change" && { "data-submit-mode": "on-change" }),
       ...dataAttributes
     },
     ...(preserved ?? []).map((field) =>

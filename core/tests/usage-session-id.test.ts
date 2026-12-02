@@ -8,12 +8,15 @@ test("session identity validation accepts bounded opaque IDs and rejects sentine
     safeAutoDevelopmentSessionId("  01a0ba14-d54c-78f2-9367-3f80e9a8f75f  "),
     "01a0ba14-d54c-78f2-9367-3f80e9a8f75f"
   );
-  assert.equal(safeAutoDevelopmentSessionId("session:thread_42"), "session:thread_42");
+  assert.equal(
+    safeAutoDevelopmentSessionId("session:thread_42"),
+    "session:thread_42"
+  );
   for (const value of [
     null,
     undefined,
     "",
-    ' '.repeat(3),
+    " ".repeat(3),
     "unknown",
     "unattributed",
     "process-fallback",

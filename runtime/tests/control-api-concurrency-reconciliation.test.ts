@@ -109,7 +109,10 @@ function harness(): {
   });
   setDefaultConcurrencyManager(manager);
 
-  const restoreEnvironment = (name: string, previous: string | undefined): void => {
+  const restoreEnvironment = (
+    name: string,
+    previous: string | undefined
+  ): void => {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
   };

@@ -109,7 +109,8 @@ export function parseDiagnosticsArgs(
   let isEvents = false;
   let isHooks = false;
   let controlApiUrl =
-    environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || DEFAULT_CONTROL_API_BASE_URL;
+    environment.AUTODEV_CONTROL_API_BASE_URL?.trim() ||
+    DEFAULT_CONTROL_API_BASE_URL;
   let isCustomPaths = false;
 
   for (let index = 0; index < argv.length; index += 1) {

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,17 +15,35 @@ import test from "node:test";
 import { COMMAND_INPUT_PROBE } from "../src/mcp/command-input-revision.ts";
 
 function fixture(): { root: string; workspace: string; dispose(): void } {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "autodev-input-revision-")));
+  const root = realpathSync(
+    mkdtempSync(path.join(os.tmpdir(), "autodev-input-revision-"))
+  );
   const workspace = path.join(root, "workspace");
   mkdirSync(workspace);
-  return { root, workspace, dispose: () => rmSync(root, { recursive: true, force: true }) };
+  return {
+    root,
+    workspace,
+    dispose: () => rmSync(root, { recursive: true, force: true })
+  };
 }
 
-function revision(roots: readonly string[], maxEntries = 1000, maxBytes = 100_000): string {
-  return execFileSync(process.execPath, [
-    "--input-type=module", "--eval", COMMAND_INPUT_PROBE,
-    String(maxEntries), String(maxBytes), ...roots
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function revision(
+  roots: readonly string[],
+  maxEntries = 1000,
+  maxBytes = 100_000
+): string {
+  return execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      COMMAND_INPUT_PROBE,
+      String(maxEntries),
+      String(maxBytes),
+      ...roots
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  );
 }
 
 test("input observation hashes content and includes dirty and untracked files", () => {
@@ -43,10 +68,12 @@ test("uncovered symlink targets and exceeded observation bounds cannot yield a p
   const { root, workspace, dispose } = fixture();
   try {
     writeFileSync(path.join(workspace, "source.ts"), "abc");
-    const reports = (reason: string) => (error: unknown): boolean => {
-      const stderr = (error as { stderr?: string }).stderr;
-      return stderr === reason;
-    };
+    const reports =
+      (reason: string) =>
+      (error: unknown): boolean => {
+        const stderr = (error as { stderr?: string }).stderr;
+        return stderr === reason;
+      };
     assert.throws(() => revision([workspace], 1), reports("entry_limit"));
     assert.throws(() => revision([workspace], 1000, 2), reports("byte_limit"));
     const external = path.join(root, "outside.txt");

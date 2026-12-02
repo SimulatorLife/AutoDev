@@ -9,7 +9,10 @@ export function routerWorkerTree(home: string, source: string) {
   const files = new Map([
     ["router/server.ts", source],
     ["router/ingress-main.ts", ""],
-    ["package.json", '{"name":"@simulatorlife/autodev-runtime","type":"module"}\n']
+    [
+      "package.json",
+      '{"name":"@simulatorlife/autodev-runtime","type":"module"}\n'
+    ]
   ]);
   return { files, nodeModules };
 }

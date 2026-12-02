@@ -130,7 +130,8 @@ export async function ensureConsole(
   dependencies: ConsoleEnsureDeps = defaultDependencies(options)
 ): Promise<number> {
   if (await dependencies.probe()) return 0;
-  if (!dependencies.launchdAvailable()) return startFallback(options, dependencies);
+  if (!dependencies.launchdAvailable())
+    return startFallback(options, dependencies);
 
   if (dependencies.launchd.isLoaded(options.label)) {
     try {

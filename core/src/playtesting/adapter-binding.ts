@@ -199,7 +199,12 @@ const PATH_SEGMENT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const RNG_VERSION_PATTERN = /^[A-Za-z\d][A-Za-z\d._:+@-]{0,127}$/u;
 
 function validReference(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.export !== "string" || !EXPORT_NAME_PATTERN.test(value.export)) return false;
+  if (
+    !isRecord(value) ||
+    typeof value.export !== "string" ||
+    !EXPORT_NAME_PATTERN.test(value.export)
+  )
+    return false;
   if (value.path === undefined) return true;
   if (typeof value.path !== "string" || value.path.length === 0) return false;
   return value.path

@@ -504,9 +504,9 @@ test("a Gemini model's id is its own name, whatever the site writes beside it", 
   // `4-argon-complex-tasks`, then `code--analysis-4-argon`, then
   // `4-argon-limit-resets-nov-9-926-pm`, and every route that named the
   // model was told it did not exist.
-  const utilities = await geminiModule<{ geminiModelIdentityLogic: () => string }>(
-    "utils.js"
-  );
+  const utilities = await geminiModule<{
+    geminiModelIdentityLogic: () => string;
+  }>("utils.js");
   if (utilities === null) return;
   const { geminiModelEntry, geminiModelIdOf } = geminiModelIdentity(
     utilities.geminiModelIdentityLogic()
@@ -903,7 +903,11 @@ test("a Gemini chat's changing sidebar is not taken for the prompt being sent", 
     ["an earlier prompt", ...GEMINI_SIDEBAR_LINES, GEMINI_PROMPT]
   );
   const chat = geminiChat([titled, titled, sent]);
-  const submitted = await utilities.waitForGeminiSubmission(chat.page, before, 10);
+  const submitted = await utilities.waitForGeminiSubmission(
+    chat.page,
+    before,
+    10
+  );
   assert.equal(submitted?.reason, "user_turn");
   assert.equal(chat.polls(), 3);
 });
@@ -1284,7 +1288,10 @@ test("the ChatGPT send baseline reads the last persisted user-message ID", async
       storedConversation(true, "Prior answer", CHATGPT_PROMPT, "prior-user")
     )
   );
-  assert.equal(await utilities.getChatGPTStoredPromptId(chat.page), "prior-user");
+  assert.equal(
+    await utilities.getChatGPTStoredPromptId(chat.page),
+    "prior-user"
+  );
 });
 
 test("ChatGPT waits 12 seconds after generation stops before accepting partial text", async () => {

@@ -8,7 +8,9 @@ import { physicalPath } from "@simulatorlife/autodev-data/files";
 A workspace owns a graph namespace, independent of other indexed checkouts.
 */
 export function codeGraphWorkspaceName(workspace: string): string {
-  const digest = createHash("sha256").update(physicalPath(workspace)).digest("hex");
+  const digest = createHash("sha256")
+    .update(physicalPath(workspace))
+    .digest("hex");
   return `autodev_workspace_${digest}`;
 }
 
@@ -41,13 +43,17 @@ export function scopedCodeGraphArguments(
     throw new Error("Invalid CodeGraphContext tool arguments.");
   const arguments_ = isRecord(input) ? input : {};
   if (arguments_.graph_name !== undefined && arguments_.graph_name !== graph)
-    throw new Error("CodeGraphContext graph is outside the admitted workspace.");
+    throw new Error(
+      "CodeGraphContext graph is outside the admitted workspace."
+    );
   if (
     arguments_.repo_path !== undefined &&
     (typeof arguments_.repo_path !== "string" ||
       physicalPath(path.resolve(root, arguments_.repo_path)) !== root)
   )
-    throw new Error("CodeGraphContext repository is outside the admitted workspace.");
+    throw new Error(
+      "CodeGraphContext repository is outside the admitted workspace."
+    );
 
   switch (tool) {
     case "list_indexed_repositories": {
@@ -64,14 +70,21 @@ export function scopedCodeGraphArguments(
   }
 }
 
-function graphResult(result: unknown, invalid: () => Error): Record<string, unknown> {
+function graphResult(
+  result: unknown,
+  invalid: () => Error
+): Record<string, unknown> {
   if (!isRecord(result) || result.isError === true) throw invalid();
   let listing: unknown = result.structuredContent;
   if (listing === undefined) {
     const content = result.content;
     if (!Array.isArray(content) || content.length !== 1) throw invalid();
     const item: unknown = content[0];
-    if (!isRecord(item) || item.type !== "text" || typeof item.text !== "string")
+    if (
+      !isRecord(item) ||
+      item.type !== "text" ||
+      typeof item.text !== "string"
+    )
       throw invalid();
     try {
       listing = JSON.parse(item.text);
@@ -90,13 +103,18 @@ export function verifyCodeGraphWorkspaceListing(
   workspace: string,
   result: unknown
 ): boolean {
-  const invalid = () => new Error("CodeGraphContext workspace listing could not be verified.");
+  const invalid = () =>
+    new Error("CodeGraphContext workspace listing could not be verified.");
   const listing = graphResult(result, invalid);
   if (!Array.isArray(listing.repositories)) throw invalid();
   const root = physicalPath(workspace);
   for (const entry of listing.repositories) {
-    if (!isRecord(entry) || typeof entry.path !== "string" ||
-        !path.isAbsolute(entry.path) || physicalPath(entry.path) !== root)
+    if (
+      !isRecord(entry) ||
+      typeof entry.path !== "string" ||
+      !path.isAbsolute(entry.path) ||
+      physicalPath(entry.path) !== root
+    )
       throw invalid();
   }
   return listing.repositories.length > 0;
@@ -109,15 +127,21 @@ export function verifyCodeGraphWorkspaceStats(
   workspace: string,
   result: unknown
 ): void {
-  const invalid = () => new Error("CodeGraphContext workspace statistics could not be verified.");
+  const invalid = () =>
+    new Error("CodeGraphContext workspace statistics could not be verified.");
   const payload = graphResult(result, invalid);
-  if (typeof payload.repository !== "string" || !path.isAbsolute(payload.repository) ||
-      physicalPath(payload.repository) !== physicalPath(workspace) ||
-      !isRecord(payload.stats))
+  if (
+    typeof payload.repository !== "string" ||
+    !path.isAbsolute(payload.repository) ||
+    physicalPath(payload.repository) !== physicalPath(workspace) ||
+    !isRecord(payload.stats)
+  )
     throw invalid();
   const files = payload.stats.files;
   if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0)
     throw invalid();
   if (files === 0)
-    throw new Error("CodeGraphContext workspace graph has no indexed files; indexing is incomplete or unhealthy.");
+    throw new Error(
+      "CodeGraphContext workspace graph has no indexed files; indexing is incomplete or unhealthy."
+    );
 }

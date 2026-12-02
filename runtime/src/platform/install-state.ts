@@ -27,7 +27,11 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
-import { ingressControlSocketPath, ingressSocketDirectory, rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
+import {
+  ingressControlSocketPath,
+  ingressSocketDirectory,
+  rotateIngressControlSecret
+} from "../shared/router-ingress-client.ts";
 import {
   controlTokenFileForSocket,
   readControlTokenFile,
@@ -48,7 +52,10 @@ export const BRIDGE_ROUTER_AUTH_VARIABLES = {
 } as const;
 
 const LINE_SPLIT_PATTERN = /\r?\n/u;
-export { ingressControlSocketPath, ingressSocketDirectory } from "../shared/router-ingress-client.ts";
+export {
+  ingressControlSocketPath,
+  ingressSocketDirectory
+} from "../shared/router-ingress-client.ts";
 
 export function ingressControlTokenFile(codexHome: string): string {
   return controlTokenFileForSocket(ingressControlSocketPath(codexHome));
@@ -260,7 +267,9 @@ export function migrateEnvSecretsToKeychain(
   const migrated: KeychainSecretName[] = [];
   for (const [name, value] of extracted) {
     writeKeychainSecret(name, value, environment, dependencies);
-    if (readKeychainSecret(name, environment, { deps: dependencies }) !== value) {
+    if (
+      readKeychainSecret(name, environment, { deps: dependencies }) !== value
+    ) {
       throw new Error(`Keychain verification failed while migrating ${name}`);
     }
     migrated.push(name);
@@ -294,7 +303,8 @@ export function checkRequiredKeychainSecrets(
 ): KeychainSecretName[] {
   if (!keychainAvailable(environment, dependencies)) return [];
   return names.filter(
-    (name) => readKeychainSecret(name, environment, { deps: dependencies }) === null
+    (name) =>
+      readKeychainSecret(name, environment, { deps: dependencies }) === null
   );
 }
 

@@ -675,8 +675,6 @@ export function sanitizeCategoricalLabel(value: unknown): string | null {
   return trimmed;
 }
 
-
-
 /**
 The stages of one agent launch attempt, in order: received; the
 routing/permission decision; the executor result; then the work's outcome

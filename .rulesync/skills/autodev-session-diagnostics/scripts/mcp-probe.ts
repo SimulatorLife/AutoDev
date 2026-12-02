@@ -73,7 +73,10 @@ function formatCallReply(
 
 async function executeCalls(
   calls: ProbeOptions["calls"],
-  rpc: (method: string, parameters: JsonRecord) => Promise<JsonRpcMessage | null>,
+  rpc: (
+    method: string,
+    parameters: JsonRecord
+  ) => Promise<JsonRpcMessage | null>,
   getExited: () => ProbeResult["exited"]
 ): Promise<ProbeResult["calls"]> {
   const results: ProbeResult["calls"] = [];
@@ -213,9 +216,8 @@ function parseArguments(argv: string[]): ProbeOptions | null {
       const tool = argv[++index];
       if (!tool) return null;
       const nextArgument = argv[index + 1];
-      const raw = nextArgument && !nextArgument.startsWith("--")
-        ? argv[++index]!
-        : "{}";
+      const raw =
+        nextArgument && !nextArgument.startsWith("--") ? argv[++index]! : "{}";
       calls.push({ tool, args: JSON.parse(raw) as JsonRecord });
     } else if (!argument.startsWith("--")) server = argument;
   }
@@ -257,5 +259,6 @@ async function runCli(): Promise<void> {
     process.stdout.write(
       `SERVER EXITED code=${result.exited.code} signal=${result.exited.signal}\n--- stderr tail ---\n${result.stderrTail}\n`
     );
-  process.exitCode = result.exited || result.calls.some((call) => !call.ok) ? 1 : 0;
+  process.exitCode =
+    result.exited || result.calls.some((call) => !call.ok) ? 1 : 0;
 }

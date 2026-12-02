@@ -269,13 +269,17 @@ test(
     const policySignal = createRequestSignal();
     const secondPolicySignal = createRequestSignal();
     const thirdPolicySignal = createRequestSignal();
-    const { runDecision, held: heldDecisions } = createFixtureDecisions((index) => {
-      if (index === 1) policySignal.release();
-      if (index === 2) secondPolicySignal.release();
-      if (index === 3) thirdPolicySignal.release();
-    });
+    const { runDecision, held: heldDecisions } = createFixtureDecisions(
+      (index) => {
+        if (index === 1) policySignal.release();
+        if (index === 2) secondPolicySignal.release();
+        if (index === 3) thirdPolicySignal.release();
+      }
+    );
 
-    const temporaryRoot = mkdtempSync(path.join(tmpdir(), "visual-run-live-watch-"));
+    const temporaryRoot = mkdtempSync(
+      path.join(tmpdir(), "visual-run-live-watch-")
+    );
     const artifactRoot = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactRoot, { mode: 0o700 });
     const artifacts = new PlaytestArtifactStore({
@@ -428,14 +432,14 @@ test(
       assert.ok(startControlId);
       firstDecision.answer(
         {
-        decision: "act",
-        intention: "Open the visible race setup control.",
-        prediction: "The race screen may replace the setup screen.",
-        reasonCode: "inspect-setup",
-        action: { kind: "activate-control", controlId: startControlId },
-        stopReason: null,
-        focusReport: null
-      },
+          decision: "act",
+          intention: "Open the visible race setup control.",
+          prediction: "The race screen may replace the setup screen.",
+          reasonCode: "inspect-setup",
+          action: { kind: "activate-control", controlId: startControlId },
+          stopReason: null,
+          focusReport: null
+        },
         { inputTokens: 100, outputTokens: 20 }
       );
 
@@ -469,22 +473,22 @@ test(
       );
       secondDecision.answer(
         {
-        decision: "stop",
-        intention: "The setup remains visible, so stop safely.",
-        prediction: "The setup menu will remain visible.",
-        reasonCode: "objective-achieved",
-        action: null,
-        stopReason: "objective-achieved",
-        focusReport: {
-          objective: "Inspect the race setup screen.",
-          inScope: ["Visible setup menu"],
-          forbiddenScope: ["Starting the race"],
-          stopCriteria: ["Stop with setup menu visible."],
-          outcome: "achieved",
-          summary: "The setup menu is visible; I stopped before racing.",
-          evidenceSteps: [0, 1]
-        }
-      },
+          decision: "stop",
+          intention: "The setup remains visible, so stop safely.",
+          prediction: "The setup menu will remain visible.",
+          reasonCode: "objective-achieved",
+          action: null,
+          stopReason: "objective-achieved",
+          focusReport: {
+            objective: "Inspect the race setup screen.",
+            inScope: ["Visible setup menu"],
+            forbiddenScope: ["Starting the race"],
+            stopCriteria: ["Stop with setup menu visible."],
+            outcome: "achieved",
+            summary: "The setup menu is visible; I stopped before racing.",
+            evidenceSteps: [0, 1]
+          }
+        },
         { inputTokens: 100, outputTokens: 20 }
       );
       const finalStatus = await runControl.waitForRun(

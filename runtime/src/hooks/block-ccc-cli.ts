@@ -109,7 +109,10 @@ export function maskHeredocBodies(command: string): string {
     let lineStart = bodyStart + 1;
     while (lineStart <= command.length) {
       const lineEnd = command.indexOf("\n", lineStart);
-      const line = command.slice(lineStart, lineEnd === -1 ? command.length : lineEnd);
+      const line = command.slice(
+        lineStart,
+        lineEnd === -1 ? command.length : lineEnd
+      );
       if (line.trim() === delimiter) {
         bodyEnd = lineStart;
         break;
@@ -221,7 +224,8 @@ function commandWord(segment: string): string {
 }
 
 export function isCccInvocation(command: string): boolean {
-  if (!command || typeof command !== "string" || !CCC_TOKEN.test(command)) return false;
+  if (!command || typeof command !== "string" || !CCC_TOKEN.test(command))
+    return false;
 
   for (const segment of splitShellSegments(command)) {
     let candidate = withoutEnvironmentAssignments(segment.trim());
@@ -254,13 +258,18 @@ function extractCommandString(payload: JsonObject): string {
 
   const rawArguments = call?.toolInput;
   if (typeof rawArguments === "string") return rawArguments;
-  if (rawArguments && typeof rawArguments === "object" && !Array.isArray(rawArguments)) {
+  if (
+    rawArguments &&
+    typeof rawArguments === "object" &&
+    !Array.isArray(rawArguments)
+  ) {
     const object = rawArguments as JsonObject;
     for (const key of ["cmd", "command", "exec", "input"]) {
       const value = object[key];
       if (typeof value === "string") return value;
       if (value && typeof value === "object" && !Array.isArray(value)) {
-        const nested = (value as JsonObject).cmd ?? (value as JsonObject).command;
+        const nested =
+          (value as JsonObject).cmd ?? (value as JsonObject).command;
         if (typeof nested === "string") return nested;
       }
     }

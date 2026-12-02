@@ -98,12 +98,7 @@ function sessionPendingContent(episodeId: string): React.JSX.Element {
     React.createElement(
       "div",
       { className: "flex flex-wrap items-center justify-between gap-4" },
-      React.createElement(
-        "div",
-        null,
-        heading,
-        description
-      ),
+      React.createElement("div", null, heading, description),
       React.createElement(PlaytestingSessionLiveWatch, { isLive: true })
     )
   );

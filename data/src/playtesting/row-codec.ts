@@ -345,13 +345,19 @@ export function encodeEpisode(
     );
   }
   const frameReference = artifact.frames[0]?.id ?? null;
-  if (frameReference !== null && frameReference.length > MAX_ARTIFACT_REF_LENGTH) {
+  if (
+    frameReference !== null &&
+    frameReference.length > MAX_ARTIFACT_REF_LENGTH
+  ) {
     throw new TypeError(
       "Episode frame reference exceeds the bounded identifier limit"
     );
   }
   return {
-    workspace_id: requiredReference(artifact.identity.workspaceId, "workspaceId"),
+    workspace_id: requiredReference(
+      artifact.identity.workspaceId,
+      "workspaceId"
+    ),
     batch_id: requiredReference(artifact.batchId, "batchId"),
     episode_id: requiredReference(artifact.episodeId, "episodeId"),
     revision: artifact.revision,
@@ -682,7 +688,10 @@ export function encodeComparison(
     );
   }
   return {
-    workspace_id: requiredReference(artifact.provenance.workspaceId, "workspaceId"),
+    workspace_id: requiredReference(
+      artifact.provenance.workspaceId,
+      "workspaceId"
+    ),
     comparison_id: requiredReference(artifact.comparisonId, "comparisonId"),
     version: artifact.version,
     benchmark_id: artifact.benchmarkId,
@@ -1055,13 +1064,12 @@ function assertCompletePacketInventory(
   const selected = artifact.reviewSelection.selected;
   if (
     packetReceipts.length !== selected.length ||
-    selected.some(
-      (session) =>
-        packetReceipts.every(
-          (receipt) =>
-            receipt.assignmentId !== session.assignmentId ||
-            receipt.episodeId !== session.episodeId
-        )
+    selected.some((session) =>
+      packetReceipts.every(
+        (receipt) =>
+          receipt.assignmentId !== session.assignmentId ||
+          receipt.episodeId !== session.episodeId
+      )
     )
   ) {
     throw new TypeError(

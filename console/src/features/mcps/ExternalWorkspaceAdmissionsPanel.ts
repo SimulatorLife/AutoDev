@@ -30,7 +30,8 @@ export interface ExternalWorkspaceAdmissionsPanelProperties {
 }
 
 const ACTION = "/api/mcp-gateway/external-workspaces";
-const FIELD_CLASS = "block w-full rounded border border-border p-2 font-mono text-sm";
+const FIELD_CLASS =
+  "block w-full rounded border border-border p-2 font-mono text-sm";
 
 function admissionsStatus(
   admissions: ExternalWorkspaceAdmissionsStatus | null
@@ -72,7 +73,11 @@ function bindingCard(
       React.createElement(
         DetailValue,
         { label: "Conversation" },
-        React.createElement("span", { className: "font-mono text-sm" }, binding.conversationKey)
+        React.createElement(
+          "span",
+          { className: "font-mono text-sm" },
+          binding.conversationKey
+        )
       ),
       React.createElement(DetailValue, { label: "Role" }, binding.role),
       React.createElement(
@@ -89,11 +94,7 @@ function bindingCard(
           binding.workspace
         )
       ),
-      React.createElement(
-        DetailValue,
-        { label: "Expires" },
-        binding.expiresAt
-      )
+      React.createElement(DetailValue, { label: "Expires" }, binding.expiresAt)
     ),
     React.createElement(
       "form",
@@ -150,13 +151,21 @@ function pendingApprovalForm(
   );
   return React.createElement(
     "form",
-    { method: "POST", action: ACTION, className: "flex flex-wrap items-end gap-3" },
+    {
+      method: "POST",
+      action: ACTION,
+      className: "flex flex-wrap items-end gap-3"
+    },
     hiddenField("action", "admit"),
     hiddenField("expectedRevision", revision),
     hiddenField("conversationKey", request.conversationKey),
     hiddenField("role", request.role),
     workspaceLabel,
-    React.createElement(Button, { type: "submit", variant: "secondary" }, "Authorize workspace")
+    React.createElement(
+      Button,
+      { type: "submit", variant: "secondary" },
+      "Authorize workspace"
+    )
   );
 }
 
@@ -177,7 +186,11 @@ function pendingCard(
       React.createElement(
         DetailValue,
         { label: "Pending conversation" },
-        React.createElement("span", { className: "font-mono text-sm" }, request.conversationKey)
+        React.createElement(
+          "span",
+          { className: "font-mono text-sm" },
+          request.conversationKey
+        )
       ),
       React.createElement(DetailValue, { label: "Role" }, request.role),
       React.createElement(
@@ -314,9 +327,17 @@ export function ExternalWorkspaceAdmissionsPanel({
                 "Role",
                 React.createElement(
                   "select",
-                  { name: "role", className: FIELD_CLASS, defaultValue: selectableRoles[0] },
+                  {
+                    name: "role",
+                    className: FIELD_CLASS,
+                    defaultValue: selectableRoles[0]
+                  },
                   ...selectableRoles.map((role) =>
-                    React.createElement("option", { key: role, value: role }, role)
+                    React.createElement(
+                      "option",
+                      { key: role, value: role },
+                      role
+                    )
                   )
                 )
               ),
@@ -335,7 +356,9 @@ export function ExternalWorkspaceAdmissionsPanel({
             ),
             React.createElement(
               "div",
-              { className: "flex flex-wrap items-center justify-between gap-3" },
+              {
+                className: "flex flex-wrap items-center justify-between gap-3"
+              },
               React.createElement(
                 "label",
                 { className: "flex items-center gap-2 text-sm" },

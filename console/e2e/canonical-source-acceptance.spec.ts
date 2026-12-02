@@ -100,7 +100,10 @@ for (const item of cases) {
 
     const mutations: string[] = [];
     page.on("request", (outgoingRequest) => {
-      if (outgoingRequest.url().includes("/api/") && outgoingRequest.method() !== "GET")
+      if (
+        outgoingRequest.url().includes("/api/") &&
+        outgoingRequest.method() !== "GET"
+      )
         mutations.push(outgoingRequest.url());
     });
     const source = view.getByRole("button", { name: "Source", exact: true });

@@ -110,7 +110,9 @@ export function TabNav({
           readonly "aria-label"?: string | undefined;
         };
         const linkProperties: TabLinkProperties = {
-          href: hrefFor ? hrefFor(tab.id) : tabHref(basePath, tab.id, tabParameter),
+          href: hrefFor
+            ? hrefFor(tab.id)
+            : tabHref(basePath, tab.id, tabParameter),
           "aria-current": isActive ? "page" : undefined,
           "data-tab-item": tab.id,
           ...(tab.ariaLabel !== undefined && { "aria-label": tab.ariaLabel }),

@@ -22,17 +22,23 @@ export function authoritativeQuotaScope(
   availability: QuotaAvailability
 ): boolean {
   return Boolean(
-    availability && typeof availability.scope === "string" &&
+    availability &&
+    typeof availability.scope === "string" &&
     availability.status === "known" &&
     availability.boundConflict === undefined &&
     Array.isArray(availability.boundedBy) &&
     availability.boundedBy.length > 0 &&
-    availability.boundedBy.every((id) =>
-      typeof id === "string" &&
-      !entry.state.untrustedWindowIds?.includes(id) &&
-      entry.windows.some((window) => window?.id === id && window.shareOf === undefined)
+    availability.boundedBy.every(
+      (id) =>
+        typeof id === "string" &&
+        !entry.state.untrustedWindowIds?.includes(id) &&
+        entry.windows.some(
+          (window) => window?.id === id && window.shareOf === undefined
+        )
     ) &&
-    ["exhausted_now", "through_reset", "projected_exhaustion"].includes(availability.runway?.status ?? "") &&
+    ["exhausted_now", "through_reset", "projected_exhaustion"].includes(
+      availability.runway?.status ?? ""
+    ) &&
     (availability.runway?.status !== "exhausted_now" ||
       (typeof availability.runway.limitingWindowId === "string" &&
         availability.boundedBy.includes(availability.runway.limitingWindowId)))
@@ -63,11 +69,12 @@ AutoDev route a scope serves is AutoDev's own routing vocabulary, so that
 mapping stays here; the window ids that bound a scope do not, because quota-axi
 already publishes them as the scope's `boundedBy`.
 */
-const ANTIGRAVITY_SCOPE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
-  gemini: "antigravity-gemini",
-  claude_gpt: "antigravity-claude-gpt",
-  gemini_argon: "antigravity-argon"
-});
+const ANTIGRAVITY_SCOPE_ROUTES: Readonly<Record<string, string>> =
+  Object.freeze({
+    gemini: "antigravity-gemini",
+    claude_gpt: "antigravity-claude-gpt",
+    gemini_argon: "antigravity-argon"
+  });
 
 export function antigravityRouteForScope(scope: string): string | null {
   return ANTIGRAVITY_SCOPE_ROUTES[scope] ?? null;
@@ -243,11 +250,16 @@ export function quotaEntryForCandidate(
   const identity = provider.startsWith("antigravity-") ? "agy" : provider;
   if (!["agy", "claude", "codex", "minimax", "copilot"].includes(identity))
     return null;
-  const matching = report.providers.filter((entry) => entry.provider === identity);
+  const matching = report.providers.filter(
+    (entry) => entry.provider === identity
+  );
   const key = identity === "codex" ? "codex-home" : "default";
-  const bound = matching.filter((entry) =>
-    (Array.isArray(entry.accountKeys) && entry.accountKeys.includes(key)) ||
-    (entry.accountKeys === undefined && !entry.accountKey && matching.length === 1)
+  const bound = matching.filter(
+    (entry) =>
+      (Array.isArray(entry.accountKeys) && entry.accountKeys.includes(key)) ||
+      (entry.accountKeys === undefined &&
+        !entry.accountKey &&
+        matching.length === 1)
   );
   return bound.length === 1 ? bound[0]! : null;
 }
@@ -268,9 +280,13 @@ function doesScopeCoverCandidate(
   if (isProviderWideRoutingScope(scope)) return true;
   const normalized = model.toLowerCase();
   if (provider === "claude") {
-    return ["opus", "sonnet", "haiku", "fable"].some((family) =>
-      scope === `model:${family}` &&
-      (normalized === family || new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u").test(normalized))
+    return ["opus", "sonnet", "haiku", "fable"].some(
+      (family) =>
+        scope === `model:${family}` &&
+        (normalized === family ||
+          new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u").test(
+            normalized
+          ))
     );
   }
   if (provider === "minimax")
@@ -290,9 +306,15 @@ export function candidateQuotaExclusion(
   now: number,
   maxAgeMs: number
 ): CandidateQuotaExclusion | null {
-  if (!entry || !entry.state || !isFreshQuotaEntry(entry) ||
-      !Number.isFinite(observedAt) || observedAt > now ||
-      !Array.isArray(entry.windows)) return null;
+  if (
+    !entry ||
+    !entry.state ||
+    !isFreshQuotaEntry(entry) ||
+    !Number.isFinite(observedAt) ||
+    observedAt > now ||
+    !Array.isArray(entry.windows)
+  )
+    return null;
   const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
   const observation = Number.isFinite(refreshedAt)
     ? Math.min(observedAt, refreshedAt)
@@ -306,13 +328,19 @@ export function candidateQuotaExclusion(
       !doesScopeCoverCandidate(candidate.provider, candidate.model, exhaustion)
     )
       continue;
-    const window = entry.windows.find((item) => item.id === exhaustion.limitingWindowId);
+    const window = entry.windows.find(
+      (item) => item.id === exhaustion.limitingWindowId
+    );
     const resetsAt = window?.resetsAt ?? null;
     const reset = Date.parse(resetsAt ?? "");
     // Only observations fresh when accepted may establish durable exclusion.
     if (Number.isFinite(reset) ? reset <= now : now - observation > maxAgeMs)
       continue;
-    return { ...exhaustion, source: "quota-axi", resetsAt: Number.isFinite(reset) ? resetsAt : null };
+    return {
+      ...exhaustion,
+      source: "quota-axi",
+      resetsAt: Number.isFinite(reset) ? resetsAt : null
+    };
   }
   return null;
 }

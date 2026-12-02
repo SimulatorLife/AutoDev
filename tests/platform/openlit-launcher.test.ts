@@ -73,21 +73,17 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
       { mode: 0o700 }
     );
     chmodSync(fakeNode, 0o700);
-    const result = spawnSync(
-      "bash",
-      [launcher],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          HOME: directory,
-          CODEX_HOME: codexHome,
-          AUTODEV_REPO_ROOT: repositoryRoot,
-          AUTODEV_NODE_BIN: fakeNode,
-          AUTODEV_SKIP_LAUNCHCTL: "1"
-        }
+    const result = spawnSync("bash", [launcher], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: directory,
+        CODEX_HOME: codexHome,
+        AUTODEV_REPO_ROOT: repositoryRoot,
+        AUTODEV_NODE_BIN: fakeNode,
+        AUTODEV_SKIP_LAUNCHCTL: "1"
       }
-    );
+    });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split("\n"), [
       "http://127.0.0.1:4318",
@@ -137,12 +133,12 @@ test("model router launcher preserves explicit MINIMAX_API_KEY over .env and fal
         AUTODEV_DISABLE_KEYCHAIN: "1",
         ...extraEnvironment
       };
-      if (!("MINIMAX_API_KEY" in extraEnvironment)) delete environment.MINIMAX_API_KEY;
-      return spawnSync(
-        "bash",
-        [launcher],
-        { encoding: "utf8", env: environment }
-      );
+      if (!("MINIMAX_API_KEY" in extraEnvironment))
+        delete environment.MINIMAX_API_KEY;
+      return spawnSync("bash", [launcher], {
+        encoding: "utf8",
+        env: environment
+      });
     };
 
     const fromDotenv = runLauncher();
@@ -228,21 +224,17 @@ test("the managed launcher pins ingress and initial worker to one published rele
       { mode: 0o700 }
     );
     chmodSync(fakeNode, 0o700);
-    const result = spawnSync(
-      "bash",
-      [launcher],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          HOME: directory,
-          CODEX_HOME: codexHome,
-          AUTODEV_REPO_ROOT: repositoryRoot,
-          AUTODEV_NODE_BIN: fakeNode,
-          AUTODEV_SKIP_LAUNCHCTL: "1"
-        }
+    const result = spawnSync("bash", [launcher], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: directory,
+        CODEX_HOME: codexHome,
+        AUTODEV_REPO_ROOT: repositoryRoot,
+        AUTODEV_NODE_BIN: fakeNode,
+        AUTODEV_SKIP_LAUNCHCTL: "1"
       }
-    );
+    });
     assert.equal(result.status, 0, result.stderr);
     const lines = result.stdout.trim().split("\n");
     assert.ok(lines[0]?.endsWith(`/.${releaseId}/router/ingress-main.ts`));
@@ -289,7 +281,10 @@ test("the managed Router requires a complete published release inside CODEX_HOME
           PATH: process.env.PATH
         }
       });
-    assert.match(runLauncher().stderr, /no complete published Runtime release/u);
+    assert.match(
+      runLauncher().stderr,
+      /no complete published Runtime release/u
+    );
 
     writeRelease(directory, releaseId);
     symlinkSync(join(directory, `.${releaseId}`), join(codexHome, "src"));

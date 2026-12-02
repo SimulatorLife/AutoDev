@@ -37,7 +37,11 @@ export interface DependencyOptions {
 
 export interface DependencyDeps {
   readonly commandPath: (command: string) => string | null;
-  readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
+  readonly capture: (
+    command: string,
+    arguments_: readonly string[],
+    environment?: NodeJS.ProcessEnv
+  ) => string | null;
   readonly run: (
     command: string,
     arguments_: readonly string[],
@@ -97,7 +101,8 @@ export function resolveDependencyOptions(
     codegraphcontextPackage: DEFAULT_CODEGRAPHCONTEXT_PACKAGE,
     pythonLanguageServerPackage: DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE,
     skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
-    skipCodeGraphContext: environment.AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL === "1",
+    skipCodeGraphContext:
+      environment.AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL === "1",
     skipLanguageServer: environment.AUTODEV_SKIP_LSP_INSTALL === "1",
     codegraphcontextBin: environment.AUTODEV_CODEGRAPHCONTEXT_BIN,
     skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
@@ -116,7 +121,10 @@ Use the native Homebrew architecture even when AutoDev runs under Rosetta.
 export function homebrewInvocation(
   brew: string,
   arguments_: readonly string[],
-  dependencies: Pick<DependencyDeps, "platform" | "capture"> = defaultDependencies()
+  dependencies: Pick<
+    DependencyDeps,
+    "platform" | "capture"
+  > = defaultDependencies()
 ): { command: string; args: string[] } {
   const isTranslated =
     dependencies.platform === "darwin" &&
@@ -131,7 +139,10 @@ export function homebrewInvocation(
   return { command: brew, args: [...arguments_] };
 }
 
-function ensurePipx(options: DependencyOptions, dependencies: DependencyDeps): string {
+function ensurePipx(
+  options: DependencyOptions,
+  dependencies: DependencyDeps
+): string {
   const existing = dependencies.commandPath("pipx");
   if (existing) {
     writeErrorLine(`ok pipx (${existing})`);
@@ -155,12 +166,18 @@ function ensurePipx(options: DependencyOptions, dependencies: DependencyDeps): s
     if (!python)
       fail("cannot install pipx automatically: python3 is unavailable");
     writeErrorLine("installing pipx with pip --user");
-    if (dependencies.run(python, ["-m", "pip", "install", "--user", "pipx"]) !== 0) {
+    if (
+      dependencies.run(python, ["-m", "pip", "install", "--user", "pipx"]) !== 0
+    ) {
       fail(
         "could not install pipx with pip --user; the Python environment may be externally managed (PEP 668)"
       );
     }
-    const userBase = dependencies.capture(python, ["-m", "site", "--user-base"]);
+    const userBase = dependencies.capture(python, [
+      "-m",
+      "site",
+      "--user-base"
+    ]);
     userPipx = userBase ? path.join(userBase, "bin", "pipx") : null;
   }
 
@@ -176,7 +193,9 @@ function ensurePipx(options: DependencyOptions, dependencies: DependencyDeps): s
   return refreshed;
 }
 
-function nativeBuildEnvironment(dependencies: DependencyDeps): NodeJS.ProcessEnv {
+function nativeBuildEnvironment(
+  dependencies: DependencyDeps
+): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   if (!process.env.SDKROOT && dependencies.platform === "darwin") {
     const sdk = dependencies.capture("xcrun", ["--show-sdk-path"]);
@@ -286,18 +305,29 @@ export function installPythonLanguageServer(
   writeErrorLine(
     `installing Python language server with pipx (${options.pythonLanguageServerPackage})`
   );
-  return dependencies.run(pipx, ["install", options.pythonLanguageServerPackage]);
+  return dependencies.run(pipx, [
+    "install",
+    options.pythonLanguageServerPackage
+  ]);
 }
 
 /**
 Probe the resolved native executable without starting its background updater.
 */
-function agyVersion(binary: string, dependencies: DependencyDeps, environment: NodeJS.ProcessEnv): string | null {
+function agyVersion(
+  binary: string,
+  dependencies: DependencyDeps,
+  environment: NodeJS.ProcessEnv
+): string | null {
   if (!dependencies.fileExists(binary)) return null;
-  return AGY_VERSION_PATTERN.exec(dependencies.capture(binary, ["--version"], {
-    ...environment,
-    AGY_CLI_DISABLE_AUTO_UPDATE: "true"
-  }) ?? "")?.[0] ?? null;
+  return (
+    AGY_VERSION_PATTERN.exec(
+      dependencies.capture(binary, ["--version"], {
+        ...environment,
+        AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+      }) ?? ""
+    )?.[0] ?? null
+  );
 }
 
 /**
@@ -311,14 +341,18 @@ export function installAntigravity(
   environment: NodeJS.ProcessEnv = process.env
 ): number {
   if (options.skipAntigravity) {
-    writeErrorLine("skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)");
+    writeErrorLine(
+      "skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)"
+    );
     return 0;
   }
   const binary = resolveAgyBinary(environment);
   const version = agyVersion(binary, dependencies, environment);
   if (environment.AGY_CLI_PATH?.trim()) {
     if (!version) fail(`Antigravity CLI override is not runnable: ${binary}`);
-    writeErrorLine(`ok Antigravity CLI ${version} (${binary}; operator override)`);
+    writeErrorLine(
+      `ok Antigravity CLI ${version} (${binary}; operator override)`
+    );
     return 0;
   }
   if (version && !options.updateAntigravity) {
@@ -327,33 +361,71 @@ export function installAntigravity(
   }
   if (version) {
     writeErrorLine(`updating Antigravity CLI (${version})`);
-    if (dependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0)
+    if (
+      dependencies.run(
+        binary,
+        ["update"],
+        environment,
+        AGY_INSTALL_TIMEOUT_MS
+      ) !== 0
+    )
       fail("Antigravity CLI update failed");
   } else {
     if (dependencies.platform !== "darwin" && dependencies.platform !== "linux")
       fail("automatic Antigravity CLI installation supports macOS and Linux");
     const curl = dependencies.commandPath("curl");
     const bash = dependencies.commandPath("bash");
-    if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
+    if (!curl || !bash)
+      fail("Antigravity CLI installation requires curl and bash");
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
     try {
       const script = path.join(directory, "install.sh");
-      writeErrorLine("installing Antigravity CLI from Google's official installer");
-      if (dependencies.run(curl, [
-        "--fail", "--silent", "--show-error", "--location",
-        "--proto", "=https", "--proto-redir", "=https",
-        "--connect-timeout", "15", "--max-time", "60",
-        "--output", script, AGY_INSTALLER_URL
-      ], environment, 65_000) !== 0)
+      writeErrorLine(
+        "installing Antigravity CLI from Google's official installer"
+      );
+      if (
+        dependencies.run(
+          curl,
+          [
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "60",
+            "--output",
+            script,
+            AGY_INSTALLER_URL
+          ],
+          environment,
+          65_000
+        ) !== 0
+      )
         fail("Antigravity CLI installer download failed");
-      if (dependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0)
+      if (
+        dependencies.run(
+          bash,
+          [script],
+          environment,
+          AGY_INSTALL_TIMEOUT_MS
+        ) !== 0
+      )
         fail("Antigravity CLI installation failed");
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   }
   const installed = agyVersion(binary, dependencies, environment);
-  if (!installed) fail(`Antigravity CLI installation did not produce a runnable executable: ${binary}`);
+  if (!installed)
+    fail(
+      `Antigravity CLI installation did not produce a runnable executable: ${binary}`
+    );
   writeErrorLine(`ok Antigravity CLI ${installed} (${binary})`);
   return 0;
 }
@@ -370,7 +442,9 @@ export function checkAntigravity(
   const binary = resolveAgyBinary(environment);
   const version = agyVersion(binary, dependencies, environment);
   if (!version) {
-    writeLine(`missing or unreadable Antigravity CLI at ${binary}; run the AutoDev installer`);
+    writeLine(
+      `missing or unreadable Antigravity CLI at ${binary}; run the AutoDev installer`
+    );
     return 1;
   }
   writeLine(`ok Antigravity CLI ${version} (${binary})`);

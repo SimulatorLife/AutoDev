@@ -93,8 +93,8 @@ function renderEvaluationsFailure(
       code: controlApiFailureCode(result),
       message: result.message,
       ...(isTimeout && {
-            hint: "The Control API accepted the read and did not answer before the Console gave up. Check whether the evaluations query is slow against the telemetry store."
-          })
+        hint: "The Control API accepted the read and did not answer before the Console gave up. Check whether the evaluations query is slow against the telemetry store."
+      })
     })
   );
 }
@@ -191,7 +191,8 @@ export default async function EvaluationsPage({
       // would spread a selection the page has declared unreadable across the
       // page, and the one link that must keep it -- the drawer's close -- would
       // then be keeping something meaningless.
-      ...(!hasInvalidSpanSelection && requestedSpanId !== undefined && { spanId: requestedSpanId }),
+      ...(!hasInvalidSpanSelection &&
+        requestedSpanId !== undefined && { spanId: requestedSpanId }),
       ...(traceLookup && { traceLookup })
     })
   );

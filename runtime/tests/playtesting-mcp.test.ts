@@ -528,8 +528,10 @@ function episodeForRun(
     policyCohort: options.policy.cohort,
     strategy: options.policy.strategy,
     status,
-    termination:
-      ({ reason: status === "completed" ? "game-terminal" : "cancelled", step: null }),
+    termination: {
+      reason: status === "completed" ? "game-terminal" : "cancelled",
+      step: null
+    },
     outcome: status === "completed" ? "win" : "unknown",
     outcomeMetrics: {},
     completionCounts: {
@@ -924,7 +926,9 @@ test("playtest MCP server: capabilities reports active or absent workspace appro
     workspaceId: WORKSPACE_ID,
     rootDirectory: artifactsDir
   });
-  const approvalRepository = new WorkspacePlaytestApprovalRepository(approvalsDir);
+  const approvalRepository = new WorkspacePlaytestApprovalRepository(
+    approvalsDir
+  );
 
   try {
     let isWorkspaceEnabled = true;
@@ -1276,7 +1280,9 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
                       type: "tutorial-step",
                       phaseId: "tutorial",
                       step:
-                        isMalformedTraceEventStep && step === 7 ? step - 1 : step,
+                        isMalformedTraceEventStep && step === 7
+                          ? step - 1
+                          : step,
                       revision: step + 1
                     }
                   ]
@@ -1289,7 +1295,9 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
           episode: {
             schema: PLAYTESTS_EPISODE_SCHEMA,
             episodeId:
-              options.seed === "seed-exact-1" ? "ep-run-1" : `ep-run-${options.seed}`,
+              options.seed === "seed-exact-1"
+                ? "ep-run-1"
+                : `ep-run-${options.seed}`,
             revision: 1,
             batchId: options.batchId,
             assignmentId: options.assignmentId,

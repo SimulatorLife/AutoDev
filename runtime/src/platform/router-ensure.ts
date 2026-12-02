@@ -126,9 +126,11 @@ function resolveRouterEnsureOptionsFromEnvironment(
   environment: NodeJS.ProcessEnv,
   myPid: number
 ): RouterEnsureOptions {
-  const codexHome = environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+  const codexHome =
+    environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
   const runDir =
-    environment.CODEX_MODEL_ROUTER_RUN_DIR?.trim() || path.join(codexHome, "run");
+    environment.CODEX_MODEL_ROUTER_RUN_DIR?.trim() ||
+    path.join(codexHome, "run");
   const launchdRunDir = path.join(codexHome, "run");
   const ensureLock =
     environment.CODEX_MODEL_ROUTER_ENSURE_LOCK?.trim() ||
@@ -171,7 +173,10 @@ function resolveRouterEnsureOptionsFromEnvironment(
     label,
     domain,
     routerHost: environment.CODEX_MODEL_ROUTER_HOST?.trim() || "127.0.0.1",
-    routerPort: parseNonNegativeInteger(environment.CODEX_MODEL_ROUTER_PORT, 4100),
+    routerPort: parseNonNegativeInteger(
+      environment.CODEX_MODEL_ROUTER_PORT,
+      4100
+    ),
     readyTimeoutMs: parseNonNegativeInteger(
       environment.CODEX_MODEL_ROUTER_READY_TIMEOUT_MS,
       READY_TIMEOUT_MS_DEFAULT
@@ -351,7 +356,12 @@ async function pollRouterReadyWithBackoff(
   if (dependencies.now() >= deadline) return false;
   await dependencies.sleep(backoff);
   const nextBackoff = Math.min(backoff * 2, options.maxBackoffMs);
-  return pollRouterReadyWithBackoff(dependencies, options, deadline, nextBackoff);
+  return pollRouterReadyWithBackoff(
+    dependencies,
+    options,
+    deadline,
+    nextBackoff
+  );
 }
 
 function waitForProbe(
@@ -411,7 +421,8 @@ async function acquireLock(
     })
   );
 
-  if (await tryMakeLockDir(dependencies, paths.lockDir, options.myPid)) return true;
+  if (await tryMakeLockDir(dependencies, paths.lockDir, options.myPid))
+    return true;
 
   const ownerRaw = await dependencies.readFile(path.join(paths.lockDir, "pid"));
   const owner = PID_PATTERN.test(ownerRaw.trim())
@@ -429,7 +440,8 @@ async function acquireLock(
       ignore
       */
     }
-    if (await tryMakeLockDir(dependencies, paths.lockDir, options.myPid)) return true;
+    if (await tryMakeLockDir(dependencies, paths.lockDir, options.myPid))
+      return true;
   }
 
   return false;
@@ -460,7 +472,10 @@ function launchdOwnsListener(
   return listener !== null && listener === launchdPid;
 }
 
-function fallbackPidOwned(dependencies: RouterEnsureDeps, pid: number): boolean {
+function fallbackPidOwned(
+  dependencies: RouterEnsureDeps,
+  pid: number
+): boolean {
   const command = dependencies.pidCommandLine(pid);
   if (command === null) return false;
   return (
@@ -513,7 +528,9 @@ async function ensureViaLaunchd(
 
   if (dependencies.launchd.isLoaded(options.label)) {
     if (await dependencies.probe()) {
-      const ownerPid = parseLaunchdPid(safeLaunchctlPrint(dependencies, options) ?? "");
+      const ownerPid = parseLaunchdPid(
+        safeLaunchctlPrint(dependencies, options) ?? ""
+      );
       if (launchdOwnsListener(dependencies, options, ownerPid)) return 0;
       return 1;
     }
@@ -523,14 +540,18 @@ async function ensureViaLaunchd(
       return 1;
     }
     const started = await waitForProbe(dependencies, options);
-    const ownerPid = parseLaunchdPid(safeLaunchctlPrint(dependencies, options) ?? "");
-    if (started && launchdOwnsListener(dependencies, options, ownerPid)) return 0;
+    const ownerPid = parseLaunchdPid(
+      safeLaunchctlPrint(dependencies, options) ?? ""
+    );
+    if (started && launchdOwnsListener(dependencies, options, ownerPid))
+      return 0;
     return 1;
   }
 
   if (await dependencies.probe()) return 2;
 
-  const isPlistExists = (await dependencies.stat(options.paths.plistLink)) !== null;
+  const isPlistExists =
+    (await dependencies.stat(options.paths.plistLink)) !== null;
   if (!isPlistExists) return 2;
   // RunAtLoad starts the router on bootstrap; kickstart -k here would kill that
   // instance mid-startup and wait out ThrottleInterval before respawning it.
@@ -540,7 +561,9 @@ async function ensureViaLaunchd(
     return 2;
   }
   const started = await waitForProbe(dependencies, options);
-  const ownerPid = parseLaunchdPid(safeLaunchctlPrint(dependencies, options) ?? "");
+  const ownerPid = parseLaunchdPid(
+    safeLaunchctlPrint(dependencies, options) ?? ""
+  );
   if (started && launchdOwnsListener(dependencies, options, ownerPid)) return 0;
   return 1;
 }
@@ -557,7 +580,9 @@ async function ensureViaFallback(
     return 2;
   }
 
-  const existingPidRaw = await dependencies.readFile(options.paths.fallbackPidFile);
+  const existingPidRaw = await dependencies.readFile(
+    options.paths.fallbackPidFile
+  );
   const existingPid = PID_PATTERN.test(existingPidRaw.trim())
     ? Number.parseInt(existingPidRaw.trim())
     : NaN;
@@ -567,7 +592,8 @@ async function ensureViaFallback(
       if (await dependencies.probe()) return 0;
       dependencies.signalPid(existingPid, "SIGTERM");
       await waitForProcessExit(dependencies, existingPid);
-      if (dependencies.pidExists(existingPid)) dependencies.signalPid(existingPid, "SIGKILL");
+      if (dependencies.pidExists(existingPid))
+        dependencies.signalPid(existingPid, "SIGKILL");
     }
     await dependencies.unlink(options.paths.fallbackPidFile);
   } else if (Number.isFinite(existingPid)) {
@@ -576,7 +602,11 @@ async function ensureViaFallback(
 
   if (await dependencies.probe()) return 3;
 
-  await rotateLog(dependencies, options.paths.fallbackLog, options.fallbackLogMaxBytes);
+  await rotateLog(
+    dependencies,
+    options.paths.fallbackLog,
+    options.fallbackLogMaxBytes
+  );
   await dependencies.writeFile(options.paths.fallbackLog, "", 0o600);
 
   const started = dependencies.startLauncher(
@@ -592,7 +622,10 @@ async function ensureViaFallback(
 
   if (await waitForProbe(dependencies, options)) return 0;
 
-  if (dependencies.pidExists(started.pid) && fallbackPidOwned(dependencies, started.pid)) {
+  if (
+    dependencies.pidExists(started.pid) &&
+    fallbackPidOwned(dependencies, started.pid)
+  ) {
     dependencies.signalPid(started.pid, "SIGKILL");
   }
   await dependencies.unlink(options.paths.fallbackPidFile);
@@ -716,7 +749,10 @@ export const __testing = {
 };
 
 if (isEntryPoint(import.meta.url)) {
-  const options = resolveRouterEnsureOptionsFromEnvironment(process.env, process.pid);
+  const options = resolveRouterEnsureOptionsFromEnvironment(
+    process.env,
+    process.pid
+  );
   runRouterEnsure(createDefaultRouterEnsureDeps(options), options)
     .then((result) => {
       if (result.message && result.exitCode !== 0)

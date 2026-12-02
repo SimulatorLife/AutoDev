@@ -61,7 +61,10 @@ function skillEnabled(
   return entry?.enabled as boolean | undefined;
 }
 
-function mcpEnvironmentVariables(servers: Record<string, unknown>, name: string): string[] {
+function mcpEnvironmentVariables(
+  servers: Record<string, unknown>,
+  name: string
+): string[] {
   const server = servers[name];
   assert.ok(
     server && typeof server === "object",
@@ -188,7 +191,10 @@ test("playtest-analyst.toml reuses autodev/smart but overrides to read-only, evi
 
   // The playtest MCP server refuses to start unless the analysis kind reaches
   // it, so the allowlist has to carry the whole analyst session context.
-  const playtestEnvironmentVariables = mcpEnvironmentVariables(servers, "playtest");
+  const playtestEnvironmentVariables = mcpEnvironmentVariables(
+    servers,
+    "playtest"
+  );
   for (const required of [
     "AUTODEV_PLAYTEST_ROLE",
     "AUTODEV_PLAYTEST_WORKSPACE_ID",

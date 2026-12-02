@@ -619,7 +619,9 @@ function VisualPlaytestLaunchCockpit({
                 value: selectedPolicyId,
                 disabled: launchRecovery.pendingLaunch !== null,
                 onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                  setSelectedPolicyId(event.target.value as PlaytestVisualPolicyId),
+                  setSelectedPolicyId(
+                    event.target.value as PlaytestVisualPolicyId
+                  ),
                 className: `${SELECT_CONTROL_CLASS} w-full`,
                 "data-testid": "visual-policy-select"
               },

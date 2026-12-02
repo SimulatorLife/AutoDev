@@ -27,7 +27,9 @@ export async function waitForProbe(
     const remaining = deadline - performance.now();
     if (remaining <= 0) break;
     // eslint-disable-next-line no-await-in-loop -- respect the readiness budget.
-    await dependencies.sleep(Math.min(PROBE_POLL_INTERVAL_MS, Math.ceil(remaining)));
+    await dependencies.sleep(
+      Math.min(PROBE_POLL_INTERVAL_MS, Math.ceil(remaining))
+    );
   }
   return dependencies.probe();
 }

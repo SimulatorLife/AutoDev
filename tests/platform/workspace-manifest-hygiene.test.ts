@@ -266,7 +266,7 @@ test("every import a workspace makes is a dependency its manifest declares", () 
     const manifest = readManifest(workspace.directory);
     for (const { file, specifier } of bareImports(workspace)) {
       const { name } = packageOf(specifier);
-      if (manifest.declared.has(name) || (name === manifest.name)) continue;
+      if (manifest.declared.has(name) || name === manifest.name) continue;
       offenders.push(`${file} imports ${specifier}`);
     }
   }

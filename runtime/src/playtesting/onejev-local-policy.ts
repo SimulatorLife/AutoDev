@@ -1065,19 +1065,16 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await this.fetchImpl(
-        new URL(SYSTEMONE_PATH, this.endpoint).href,
-        {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-            "x-typesafe-request-id": requestId
-          },
-          body,
-          signal: controller.signal
-        }
-      );
+      return await this.fetchImpl(new URL(SYSTEMONE_PATH, this.endpoint).href, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          "x-typesafe-request-id": requestId
+        },
+        body,
+        signal: controller.signal
+      });
     } catch {
       if (controller.signal.aborted) {
         throw new OneJevLocalPolicyError(

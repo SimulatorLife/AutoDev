@@ -120,7 +120,11 @@ test("filesystem MCP calls are the investigation's reads, searches and first edi
   try {
     const dir = path.join(home, "sessions", "2026", "09", "18");
     const file = path.join(dir, `rollout-2026-09-18T17-00-00-${CHILD}.jsonl`);
-    const mcp = (at: string, tool: string, arguments_: Record<string, unknown>) =>
+    const mcp = (
+      at: string,
+      tool: string,
+      arguments_: Record<string, unknown>
+    ) =>
       rolloutLine(at, "event_msg", {
         type: "item_completed",
         item: {

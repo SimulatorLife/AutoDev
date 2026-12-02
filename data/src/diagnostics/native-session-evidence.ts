@@ -64,8 +64,11 @@ function nativeEvent(line: string) {
     const id = safeAutoDevSessionId(raw.thread);
     if (!id?.startsWith(`native:${client}:`)) return null;
     const event = raw.outcome;
-    if (!isNativeSessionEvent(event) || typeof raw.timestamp !== "string" ||
-      !Number.isFinite(Date.parse(raw.timestamp)))
+    if (
+      !isNativeSessionEvent(event) ||
+      typeof raw.timestamp !== "string" ||
+      !Number.isFinite(Date.parse(raw.timestamp))
+    )
       return null;
     const at = new Date(raw.timestamp).toISOString();
     const model =

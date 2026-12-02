@@ -165,7 +165,10 @@ const architectureElements = [
   element("console-app", "console/app/**"),
   element("console-components", "console/src/components/**"),
   element("console-features", "console/src/features/**"),
-  element("console-routes", "console/src/lib/{provider-paths,workspace-paths,routes}.ts"),
+  element(
+    "console-routes",
+    "console/src/lib/{provider-paths,workspace-paths,routes}.ts"
+  ),
   element("console-lib", "console/src/lib/**"),
   element("test", "core/tests/**"),
   element("test", "data/tests/**"),
@@ -333,7 +336,11 @@ const architecturePolicies = [
   ]),
   allowOnly("console-components", ["core", "console-routes", "console-lib"]),
   // Route builders are pure shared contracts, not server-side data access.
-  allowOnly("console-features", ["core", "console-components", "console-routes"]),
+  allowOnly("console-features", [
+    "core",
+    "console-components",
+    "console-routes"
+  ]),
   allowOnly("console-routes", ["core"]),
   allowOnly("console-lib", ["core", "data", "console-routes"]),
   allowFileOnly("runtime-router-status", []),

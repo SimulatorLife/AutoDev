@@ -41,7 +41,11 @@ test("no route shows a moment in a storage or server-zone spelling", async ({
       ];
       const elements = document.querySelectorAll("main *");
       for (const element of elements) {
-        if ((element.children.length > 0) || (element.closest("[data-verbatim='true']") !== null)) continue;
+        if (
+          element.children.length > 0 ||
+          element.closest("[data-verbatim='true']") !== null
+        )
+          continue;
         const text = (element.textContent ?? "").trim();
         if (!text) continue;
         for (const shape of STORAGE_SPELLINGS) {
@@ -54,7 +58,10 @@ test("no route shows a moment in a storage or server-zone spelling", async ({
       // calendar date names a day rather than a moment and stays a date.
       const times = document.querySelectorAll("main time[datetime]");
       for (const time of times) {
-        if ((time.closest("[data-verbatim='true']") !== null) || /^\d{4}-\d{2}-\d{2}$/u.test(time.getAttribute("datetime") ?? ""))
+        if (
+          time.closest("[data-verbatim='true']") !== null ||
+          /^\d{4}-\d{2}-\d{2}$/u.test(time.getAttribute("datetime") ?? "")
+        )
           continue;
         if (
           time.querySelector("[data-inline-display-toggle='instant']") === null

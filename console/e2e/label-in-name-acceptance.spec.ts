@@ -60,7 +60,9 @@ for (const path of ROUTES) {
         return labelledBy
           .split(/\s+/)
           .map(
-            (id) => document.querySelector(`[id="${CSS.escape(id)}"]`)?.textContent ?? ""
+            (id) =>
+              document.querySelector(`[id="${CSS.escape(id)}"]`)?.textContent ??
+              ""
           )
           .join(" ")
           .replaceAll(/\s+/g, " ")
@@ -79,7 +81,8 @@ for (const path of ROUTES) {
       const name = stated[index];
       // No stated name: the control's name is its own content, so it contains
       // it by definition.
-      if (name === null || name === undefined || name.trim().length === 0) continue;
+      if (name === null || name === undefined || name.trim().length === 0)
+        continue;
       const words = visible.replaceAll(/\s+/g, " ").trim();
       if (words.length === 0) continue;
       const spoken = normalize(name);

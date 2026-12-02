@@ -52,21 +52,28 @@ test("peer discovery distinguishes unsupported RPC, failed calls and isolation f
     "unsupported-rpc"
   );
   assert.equal(
-    await probeEmptyXacpxPeerList({
-      callTool: async () => {
-        throw new Error("private upstream failure");
-      }
-    }, 100),
+    await probeEmptyXacpxPeerList(
+      {
+        callTool: async () => {
+          throw new Error("private upstream failure");
+        }
+      },
+      100
+    ),
     "call-failed"
   );
   assert.equal(
-    await probeEmptyXacpxPeerList({
-      callTool: async (request) => {
-        assert.equal(request.name, "peer_list");
-        assert.deepEqual(request._meta, { grant: "fixture-grant" });
-        return { content, structuredContent: { requests: [] } };
-      }
-    }, 100, () => ({ grant: "fixture-grant" })),
+    await probeEmptyXacpxPeerList(
+      {
+        callTool: async (request) => {
+          assert.equal(request.name, "peer_list");
+          assert.deepEqual(request._meta, { grant: "fixture-grant" });
+          return { content, structuredContent: { requests: [] } };
+        }
+      },
+      100,
+      () => ({ grant: "fixture-grant" })
+    ),
     "ok"
   );
 });
@@ -189,7 +196,10 @@ test(
             const missingPeerText = Array.isArray(missingPeer.content)
               ? missingPeer.content
                   .map((item) =>
-                    item && typeof item === "object" && "text" in item && typeof item.text === "string"
+                    item &&
+                    typeof item === "object" &&
+                    "text" in item &&
+                    typeof item.text === "string"
                       ? item.text
                       : ""
                   )
@@ -220,7 +230,10 @@ test(
               }
             });
             assert.equal(denied.isError, true);
-            assert.match(JSON.stringify(denied), /discovery coordinator cannot execute agent operations/u);
+            assert.match(
+              JSON.stringify(denied),
+              /discovery coordinator cannot execute agent operations/u
+            );
           } finally {
             await Promise.allSettled([client.close(), transport.close()]);
           }

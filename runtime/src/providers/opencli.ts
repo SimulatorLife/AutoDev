@@ -35,13 +35,8 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 import { isLoopbackAddress, routerAuthorizationValid } from "../router/auth.ts";
-import {
-  type ProviderRoute
-} from "../router/routing.ts";
-import {
-  ROUTES,
-  ROUTING_POLICY
-} from "../router/routing-state.ts";
+import { type ProviderRoute } from "../router/routing.ts";
+import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import {
   hasRoleContract,
   providerContract
@@ -177,11 +172,18 @@ export function processRunner(
       }
       const dedicatedEndpoint = environment.OPENCLI_CDP_ENDPOINT || null;
       const command = resolveCommand();
-      const child = spawnCommand(command.command, [...command.args, ...arguments_], {
-        detached: process.platform !== "win32",
-        stdio: ["ignore", "pipe", "pipe", "pipe"],
-        env: { ...environment, OPENCLI_PROGRESS_FD: onProgress ? "3" : undefined }
-      }) as ChildProcessByStdio<null, Readable, Readable>;
+      const child = spawnCommand(
+        command.command,
+        [...command.args, ...arguments_],
+        {
+          detached: process.platform !== "win32",
+          stdio: ["ignore", "pipe", "pipe", "pipe"],
+          env: {
+            ...environment,
+            OPENCLI_PROGRESS_FD: onProgress ? "3" : undefined
+          }
+        }
+      ) as ChildProcessByStdio<null, Readable, Readable>;
       live.add(child);
       let stdout = "";
       let stderr = "";
@@ -313,7 +315,12 @@ export function processRunner(
         }
       });
     });
-  const run: OpencliRunner = ({ args, signal, onProgress, existingPageOnly }) => {
+  const run: OpencliRunner = ({
+    args,
+    signal,
+    onProgress,
+    existingPageOnly
+  }) => {
     const site = args[0] as OpencliSite;
     if (!OPENCLI_SITES.includes(site)) {
       return spawnOpencli(args, childEnvironment, signal, onProgress);

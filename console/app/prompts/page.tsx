@@ -58,7 +58,8 @@ export default async function PromptsPage({
   // the second one happened.
   const isRolePromptsObserved = result.data.rolePrompts !== null;
   // The catalogue is fully observed only when both reads were.
-  const isCatalogueObserved = result.data.valid === true && isRolePromptsObserved;
+  const isCatalogueObserved =
+    result.data.valid === true && isRolePromptsObserved;
   return React.createElement(
     ConsolePageShell,
     {

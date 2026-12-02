@@ -7,7 +7,10 @@ export interface CommandResult {
   stderr: string;
   status: number | null;
 }
-export type CommandRunner = (command: string, arguments_: string[]) => CommandResult;
+export type CommandRunner = (
+  command: string,
+  arguments_: string[]
+) => CommandResult;
 
 export class LaunchdError extends Error {
   readonly result: CommandResult | undefined;
@@ -55,7 +58,7 @@ export interface LaunchdClientOptions {
 // Cover the longest managed ExitTimeOut plus a short unload margin.
 const UNLOAD_DELAY_MS_DEFAULT = 100;
 const UNLOAD_ATTEMPTS_DEFAULT = Math.ceil(
-  (ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS + 5) * 1000 / UNLOAD_DELAY_MS_DEFAULT
+  ((ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS + 5) * 1000) / UNLOAD_DELAY_MS_DEFAULT
 );
 
 /**

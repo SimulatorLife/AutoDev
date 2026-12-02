@@ -6,7 +6,8 @@ import {
   ruleSyncValidationIssueListSchema
 } from "./shared.ts";
 
-export const CONTROL_API_SKILLS_SCHEMA_ID = "autodev-control-skills-v2" as const;
+export const CONTROL_API_SKILLS_SCHEMA_ID =
+  "autodev-control-skills-v2" as const;
 export const CONTROL_API_SKILL_CONTENT_SCHEMA_ID =
   "autodev-control-skill-content-v2" as const;
 

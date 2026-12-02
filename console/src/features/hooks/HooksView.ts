@@ -244,7 +244,10 @@ export function HooksView({
   applied,
   appliedUnavailable = null
 }: HooksViewProperties): React.JSX.Element {
-  const totalActions = hooks.reduce((accumulator, h) => accumulator + h.actions.length, 0);
+  const totalActions = hooks.reduce(
+    (accumulator, h) => accumulator + h.actions.length,
+    0
+  );
   // The declaration's own counts. An invalid or unreadable source publishes
   // an empty list of events, and the two cards above the table counted it as
   // a target that declares nothing -- a claim about the read rather than

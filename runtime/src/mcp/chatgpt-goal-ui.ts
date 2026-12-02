@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import type { ChatgptGoalScope } from "./chatgpt-goals.ts";
 
 /**
- * Reviewed, static MCP App for qualifying the host's follow-up message bridge.
- * No workspace data, network access, production continuation or readiness claims.
- */
+Reviewed, static MCP App for qualifying the host's follow-up message bridge.
+No workspace data, network access, production continuation or readiness claims.
+*/
 export const GOAL_UI_TOOL = "render_goal_probe";
 export const GOAL_UI_CLAIM_TOOL = "claim_goal_probe";
 export const GOAL_UI_URI = "ui://autodev/goal-probe-v2.html";
@@ -16,18 +16,22 @@ const PROBE_TTL_MS = 60_000;
 const MAX_PROBE_PERMITS = 256;
 
 /**
- * Single-use diagnostic permits survive UI/backend remounts within the
- * gateway generation. A restart discards all outstanding permits, so an
- * old rendered component cannot send after recovery. No retries or goals
- * are scheduled by this diagnostic.
- */
+Single-use diagnostic permits survive UI/backend remounts within the
+gateway generation. A restart discards outstanding unclaimed permits,
+so an old rendered component cannot obtain a new claim after recovery.
+No retries or goals are scheduled by this diagnostic.
+*/
 export function createGoalProbePermits(now: () => number = Date.now) {
-  const permits = new Map<string, {
-    token: string;
-    scope: string;
-    expiresAt: number;
-    consumed: boolean;
-  }>();
+  const permits = new Map<
+    string,
+    {
+      token: string;
+      scope: string;
+      revision: number;
+      expiresAt: number;
+      consumed: boolean;
+    }
+  >();
   const scopeKey = (scope: ChatgptGoalScope) =>
     JSON.stringify([scope.role, scope.workspace, scope.session]);
   const prune = (time: number) => {
@@ -36,29 +40,36 @@ export function createGoalProbePermits(now: () => number = Date.now) {
     }
   };
   return {
-    issue(scope: ChatgptGoalScope): string {
+    issue(scope: ChatgptGoalScope, revision: number): string {
       const time = now();
       prune(time);
       if (permits.has(scope.conversationKey))
-        throw new Error("A recent probe already exists; do not retry automatically.");
+        throw new Error(
+          "A recent probe already exists; do not retry automatically."
+        );
       if (permits.size >= MAX_PROBE_PERMITS)
         throw new Error("The goal probe permit limit is reached.");
       const token = randomUUID();
       permits.set(scope.conversationKey, {
         token,
         scope: scopeKey(scope),
+        revision,
         expiresAt: time + PROBE_TTL_MS,
         consumed: false
       });
       return token;
     },
-    claim(scope: ChatgptGoalScope, token: string): boolean {
+    claim(scope: ChatgptGoalScope, token: string, revision: number): boolean {
       prune(now());
       const permit = permits.get(scope.conversationKey);
       if (
-        !permit || permit.consumed || permit.token !== token ||
-        permit.scope !== scopeKey(scope)
-      ) return false;
+        !permit ||
+        permit.consumed ||
+        permit.token !== token ||
+        permit.scope !== scopeKey(scope) ||
+        permit.revision !== revision
+      )
+        return false;
       permit.consumed = true;
       return true;
     }

@@ -38,6 +38,9 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
 import {
+  readProcessStartIdentitySync
+} from "./command-process-tree.ts";
+import {
   recordLeaseTransition,
   SUPERVISED_NOT_STARTED_KEY,
   SUPERVISED_SETTLED_KEY
@@ -329,7 +332,9 @@ that the executor finished its descendant cleanup.
 */
 interface CommandLeaseRecord {
   readonly holder: number;
+  readonly holderStart: string | null;
   readonly command: number | null;
+  readonly commandStart: string | null;
   readonly prepared: boolean;
   readonly settled: boolean;
   readonly cleanupUncertain: boolean;
@@ -355,13 +360,16 @@ const LEASE_KEY_ORDER = new Intl.Collator();
 const LEASE_FILE_PREFIX = "command-";
 const LEASE_FILE_SUFFIX = ".lock";
 const LEASE_HOLDER_KEY = "holder";
+const LEASE_HOLDER_START_KEY = "holder-start";
 const LEASE_COMMAND_KEY = "command";
+const LEASE_COMMAND_START_KEY = "command-start";
 // This marker is written only by the gated supervisor protocol. The
 // supervisor PID must be durably registered before the start message.
 const LEASE_PREPARED_KEY = "prepared";
 const LEASE_SETTLED_KEY = "settled";
 const LEASE_UNCERTAIN_KEY = "uncertain";
 const LEASE_WORKSPACE_KEY = /^[A-Za-z0-9._-]{1,128}$/u;
+const LEASE_START_VALUE = /^[^\r\n=]{1,128}$/u;
 const MAX_LEASE_BYTES = 1024;
 const LEASE_RECOVERY_SUFFIX = ".recovery";
 
@@ -375,19 +383,26 @@ function leaseRecoveryGuardPresent(lockPath: string): boolean {
 }
 
 /**
-Whether a process is still running.
-
-`kill(pid, 0)` asks the operating system without signalling anything:
-`ESRCH` means there is no such process, and `EPERM` means there is one this
-process may not signal. A process id that has been reused names a different,
-live process, which keeps a lease closed -- the direction that is safe.
+Whether a recorded process is still running, verifying OS start identity when
+available so PID reuse cannot keep an abandoned settled lease closed forever.
+Fails closed (`true`) if the OS process table cannot be read while `kill(pid, 0)`
+reports a live PID.
 */
-function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number, expectedStart: string | null = null): boolean {
+  let exists = false;
   try {
     process.kill(pid, 0);
-    return true;
+    exists = true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+    exists = (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+  if (!exists) return false;
+  if (!expectedStart) return true;
+  try {
+    const currentStart = readProcessStartIdentitySync(pid);
+    return currentStart !== null && currentStart === expectedStart;
+  } catch {
+    return true;
   }
 }
 
@@ -399,7 +414,9 @@ whose provenance is unknown is never reclaimed.
 */
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
   let holder: number | null = null;
+  let holderStart: string | null = null;
   let command: number | null = null;
+  let commandStart: string | null = null;
   let isPrepared = false;
   let isSettled = false;
   let isSupervisedSettled = false;
@@ -418,17 +435,27 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
     // valid even when the broker already recorded uncertainty.
     if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) {
       if (
-        value !== "1" || holder === null || isSupervisedSettled || isSupervisedNotStarted ||
+        value !== "1" ||
+        holder === null ||
+        isSupervisedSettled ||
+        isSupervisedNotStarted ||
         (key === SUPERVISED_SETTLED_KEY && command === null) ||
         (key === SUPERVISED_NOT_STARTED_KEY && !isPrepared)
-      ) return null;
+      )
+        return null;
       isSupervisedSettled = key === SUPERVISED_SETTLED_KEY;
       isSupervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
       continue;
     }
     if (isSettled || isCleanupUncertain) return null;
     if (key === LEASE_PREPARED_KEY) {
-      if (value !== "1" || holder === null || isPrepared || command !== null || isSupervisedSettled)
+      if (
+        value !== "1" ||
+        holder === null ||
+        isPrepared ||
+        command !== null ||
+        isSupervisedSettled
+      )
         return null;
       isPrepared = true;
       continue;
@@ -437,6 +464,18 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
       if (value !== "1" || holder === null) return null;
       isSettled = key === LEASE_SETTLED_KEY;
       isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
+      continue;
+    }
+    if (key === LEASE_HOLDER_START_KEY) {
+      if (holder === null || holderStart !== null || !LEASE_START_VALUE.test(value))
+        return null;
+      holderStart = value;
+      continue;
+    }
+    if (key === LEASE_COMMAND_START_KEY) {
+      if (command === null || commandStart !== null || !LEASE_START_VALUE.test(value))
+        return null;
+      commandStart = value;
       continue;
     }
     if (isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
@@ -454,9 +493,14 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
   }
   if (holder === null) return null;
   return {
-    holder, command, prepared: isPrepared,
+    holder,
+    holderStart,
+    command,
+    commandStart,
+    prepared: isPrepared,
     settled: isSettled || isSupervisedSettled || isSupervisedNotStarted,
-    cleanupUncertain: isCleanupUncertain && !isSupervisedSettled && !isSupervisedNotStarted
+    cleanupUncertain:
+      isCleanupUncertain && !isSupervisedSettled && !isSupervisedNotStarted
   };
 }
 
@@ -525,11 +569,7 @@ interface CommandLeaseAssessment {
   readonly isHolderAlive: boolean;
   readonly isCommandAlive: boolean;
   readonly settlement:
-    | "not_started"
-    | "settled"
-    | "uncertain"
-    | "unrecorded"
-    | "unreadable";
+    "not_started" | "settled" | "uncertain" | "unrecorded" | "unreadable";
 }
 
 /**
@@ -549,15 +589,17 @@ function assessLease(
       settlement: "unreadable"
     };
   }
-  const isHolderAlive = isProcessAlive(record.holder);
+  const isHolderAlive = isProcessAlive(record.holder, record.holderStart);
   const isCommandAlive =
-    record.command !== null && isProcessAlive(record.command);
+    record.command !== null && isProcessAlive(record.command, record.commandStart);
   // A complete prepared record with no registered supervisor proves
   // that the new protocol never sent a start message. A legacy record
   // with a missing PID cannot establish the same fact.
   const notStarted =
-    record.prepared && record.command === null &&
-    !record.settled && !record.cleanupUncertain;
+    record.prepared &&
+    record.command === null &&
+    !record.settled &&
+    !record.cleanupUncertain;
   return {
     state: isHolderAlive
       ? "held"
@@ -680,11 +722,67 @@ export function createWorkspaceLease(
 ): {
   tryAcquire(): CommandWorkspaceLease | null;
   describeBlock(): string;
+  reconcileSettled(): boolean;
 } {
   const physicalRun = ensureCommandRunDirectory(runDirectory);
   const runIdentity = commandDirectoryIdentity(physicalRun, false);
   const lockPath = commandWorkspaceLeasePath(physicalRun, workspaceKey);
   return {
+    /**
+    Check whether a previously uncertain workspace lease has since received
+    authoritative detached supervisor settlement (`supervised-settled=1` or
+    `supervised-not-started=1`) and its command is gone. If so, remove the
+    settled lock safely so the live scheduler can resume admitting work.
+    */
+    reconcileSettled(): boolean {
+      if (!sameDirectory(physicalRun, runIdentity)) return false;
+      const snapshot = readLeaseSnapshot(lockPath);
+      if (!snapshot) {
+        try {
+          lstatSync(lockPath);
+          return false; // unreadable/malformed lock must stay blocked
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code === "ENOENT";
+        }
+      }
+      const assessment = assessLease(snapshot.record);
+      if (assessment.settlement !== "settled" || assessment.isCommandAlive) {
+        return false;
+      }
+      // If the live broker (ourselves) still owns this settled lock because
+      // a detached supervisor wrote `supervised-settled=1` after our wait
+      // timed out, we can safely reclaim it now that the supervisor exited.
+      if (snapshot.record.holder === process.pid) {
+        const recoveryPath = `${lockPath}${LEASE_RECOVERY_SUFFIX}`;
+        try {
+          mkdirSync(recoveryPath, { mode: 0o700 });
+        } catch {
+          return false;
+        }
+        try {
+          const current = readLeaseSnapshot(lockPath);
+          if (
+            !current ||
+            current.identity.dev !== snapshot.identity.dev ||
+            current.identity.ino !== snapshot.identity.ino ||
+            current.record.holder !== process.pid ||
+            assessLease(current.record).settlement !== "settled" ||
+            assessLease(current.record).isCommandAlive
+          ) {
+            return false;
+          }
+          unlinkSync(lockPath);
+          return true;
+        } catch {
+          return false;
+        } finally {
+          try {
+            rmdirSync(recoveryPath);
+          } catch { /* retain interrupted guard */ }
+        }
+      }
+      return assessment.state === "abandoned" && removeObservedLease(lockPath, snapshot);
+    },
     describeBlock(): string {
       if (!sameDirectory(physicalRun, runIdentity))
         return "Command state directory changed; execution refused.";
@@ -721,9 +819,19 @@ export function createWorkspaceLease(
       let identity: ReturnType<typeof fstatSync>;
       try {
         identity = fstatSync(descriptor);
+        let holderStart: string | null = null;
+        try {
+          holderStart = readProcessStartIdentitySync(process.pid);
+        } catch {
+          // Process start identity is optional; kill(pid, 0) remains fail-closed.
+        }
+        const startLine =
+          holderStart && LEASE_START_VALUE.test(holderStart)
+            ? `${LEASE_HOLDER_START_KEY}=${holderStart}\n`
+            : "";
         recordLeaseTransition(
           descriptor,
-          `${LEASE_HOLDER_KEY}=${process.pid}\n${LEASE_PREPARED_KEY}=1\n`
+          `${LEASE_HOLDER_KEY}=${process.pid}\n${startLine}${LEASE_PREPARED_KEY}=1\n`
         );
       } catch {
         closeSync(descriptor);
@@ -735,14 +843,37 @@ export function createWorkspaceLease(
       return {
         supervisorDescriptor: descriptor,
         noteCommand(pid: number): void {
-          if (isReleased || isCommandRecorded || !Number.isSafeInteger(pid) || pid <= 0)
+          if (
+            isReleased ||
+            isCommandRecorded ||
+            !Number.isSafeInteger(pid) ||
+            pid <= 0
+          )
             throw new Error("Cannot record the command process.");
           // Refuse launch if the guard was replaced while preparing inputs.
           const current = lstatSync(lockPath);
-          if (!sameDirectory(physicalRun, runIdentity) ||
-              current.dev !== identity.dev || current.ino !== identity.ino)
-            throw new Error("Command recovery guard identity changed before launch.");
-          recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n`);
+          if (
+            !sameDirectory(physicalRun, runIdentity) ||
+            current.dev !== identity.dev ||
+            current.ino !== identity.ino
+          )
+            throw new Error(
+              "Command recovery guard identity changed before launch."
+            );
+          let commandStart: string | null = null;
+          try {
+            commandStart = readProcessStartIdentitySync(pid);
+          } catch {
+            // Optional start identity; kill(pid, 0) remains fail-closed.
+          }
+          const startLine =
+            commandStart && LEASE_START_VALUE.test(commandStart)
+              ? `${LEASE_COMMAND_START_KEY}=${commandStart}\n`
+              : "";
+          recordLeaseTransition(
+            descriptor,
+            `${LEASE_COMMAND_KEY}=${pid}\n${startLine}`
+          );
           isCommandRecorded = true;
         },
         release(cleanupVerified = true): void {
@@ -1166,6 +1297,7 @@ export async function startCommandsServer(
       isAuthorized: resolved.isAuthorized,
       tryAcquireWorkspace: lease.tryAcquire,
       describeWorkspaceBlock: lease.describeBlock,
+      reconcileWorkspaceLease: lease.reconcileSettled,
       ...(scheduler && { scheduler })
     });
     await created.server.connect(transport);
@@ -1208,7 +1340,10 @@ async function runCommandsMain(): Promise<void> {
       args: process.argv.slice(2)
     });
     configureCommandExecutionTelemetry(resolved.role, resolved.workspaceId);
-    const running = await startCommandsServer(resolved, new StdioServerTransport());
+    const running = await startCommandsServer(
+      resolved,
+      new StdioServerTransport()
+    );
     const registered = new Set(running.server.commandIds);
     const unavailable = [...effectiveCommands(resolved).keys()].filter(
       (id) => !registered.has(id)

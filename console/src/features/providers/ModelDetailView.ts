@@ -29,9 +29,13 @@ import {
   MUTED_META_CLASS,
   MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
+import {
+  modelPath,
+  providerPath,
+  PROVIDERS_PATH
+} from "../../lib/provider-paths.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
-import { modelPath, providerPath, PROVIDERS_PATH } from "../../lib/provider-paths.ts";
 import {
   providerModelAvailability,
   type ProviderModelDiscoveryState

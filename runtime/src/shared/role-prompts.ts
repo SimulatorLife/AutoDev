@@ -58,7 +58,9 @@ export function composeRoleSystemPrompt(
   const normalized = role.trim().toLowerCase();
   const contract = roleContract(normalized);
   const promptDirectory = path.join(repositoryRoot, "agents", "prompts");
-  const shared = loadSharedRolePromptParts(promptDirectory, { required: false });
+  const shared = loadSharedRolePromptParts(promptDirectory, {
+    required: false
+  });
   const parts: string[] = [];
   if (shared.base) parts.push(shared.base);
   if (contract.kind !== "orchestrator" && shared.leaf) {

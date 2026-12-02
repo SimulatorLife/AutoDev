@@ -13,12 +13,12 @@ import {
   workspaceApprovalBadgeVariant,
   workspaceApprovalStatus
 } from "../src/features/workspaces/approval-status.ts";
+import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import {
   isWorkspaceId,
   isWorkspacesReturnPath,
   workspacePath
 } from "../src/lib/workspace-paths.ts";
-import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 

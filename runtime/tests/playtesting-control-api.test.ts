@@ -63,9 +63,7 @@ import {
   type PlaytestRunCapabilities,
   type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
-import {
-  isSmartDirectVisualPolicyAvailable
-} from "../src/playtesting/smart-direct-policy.ts";
+import { isSmartDirectVisualPolicyAvailable } from "../src/playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -2423,7 +2421,9 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
     "AUTODEV_OPENLIT_SECRET_FILE",
     "AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN"
   ] as const;
-  const previous = new Map(environmentKeys.map((key) => [key, process.env[key]]));
+  const previous = new Map(
+    environmentKeys.map((key) => [key, process.env[key]])
+  );
   try {
     process.env.AUTODEV_CONTROL_API_TOKEN = "console-control-secret";
     process.env.AUTODEV_CONTROL_VIEWERS = "";

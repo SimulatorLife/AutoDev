@@ -694,11 +694,11 @@ function projectBaseMcpServer(
     enabled: config.disabled !== true,
     transport: mcpTransport(config),
     targetOverrides: [],
-    ...((typeof config.command === "string") && { command: config.command }),
+    ...(typeof config.command === "string" && { command: config.command }),
     ...(arguments_ && { args: arguments_ }),
-    ...((typeof config.url === "string") && { url: config.url }),
+    ...(typeof config.url === "string" && { url: config.url }),
     ...(environmentKeys && { envKeys: environmentKeys }),
-    ...((typeof config.cwd === "string") && { cwd: config.cwd }),
+    ...(typeof config.cwd === "string" && { cwd: config.cwd }),
     ...(defaultToolsApprovalMode && { defaultToolsApprovalMode })
   };
 }
@@ -840,7 +840,9 @@ function projectMcpDefinitions(
     ...(definition.url && { url: definition.url }),
     ...(definition.envKeys && { envKeys: definition.envKeys }),
     ...(definition.cwd && { cwd: definition.cwd }),
-    ...(definition.defaultToolsApprovalMode && { defaultToolsApprovalMode: definition.defaultToolsApprovalMode })
+    ...(definition.defaultToolsApprovalMode && {
+      defaultToolsApprovalMode: definition.defaultToolsApprovalMode
+    })
   })).sort((left, right) => COLLATOR.compare(left.name, right.name));
 }
 
@@ -1102,7 +1104,10 @@ function mcpLaunchArgumentsValue(
   | { readonly kind: "invalid" } {
   if (raw === undefined) return { kind: "absent" };
   if (raw === null) return { kind: "remove" };
-  if (!Array.isArray(raw) || raw.some((argument) => typeof argument !== "string"))
+  if (
+    !Array.isArray(raw) ||
+    raw.some((argument) => typeof argument !== "string")
+  )
     return { kind: "invalid" };
   return { kind: "set", value: raw as string[] };
 }
@@ -1324,8 +1329,10 @@ function parseHookAction(value: unknown): HookAction | null {
   return {
     type: "command",
     command: value.command,
-    ...((typeof value.matcher === "string") && { matcher: value.matcher }),
-    ...((typeof value.statusMessage === "string") && { statusMessage: value.statusMessage })
+    ...(typeof value.matcher === "string" && { matcher: value.matcher }),
+    ...(typeof value.statusMessage === "string" && {
+      statusMessage: value.statusMessage
+    })
   };
 }
 
@@ -2165,7 +2172,15 @@ export class RuleSyncRepository {
         actions
       });
     }
-    return { source, valid: true, issues: [], target, events, content, revision };
+    return {
+      source,
+      valid: true,
+      issues: [],
+      target,
+      events,
+      content,
+      revision
+    };
   }
 
   loadMcpState(): RuleSyncMcpState {
@@ -2257,7 +2272,13 @@ export class RuleSyncRepository {
     const base = isRecord(document.mcpServers) ? document.mcpServers : {};
     const overrides: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(document)) {
-      if (name === "$schema" || name === "mcpServers" || !isRecord(value) || !isRecord(value.mcpServers)) continue;
+      if (
+        name === "$schema" ||
+        name === "mcpServers" ||
+        !isRecord(value) ||
+        !isRecord(value.mcpServers)
+      )
+        continue;
       overrides[name] = value.mcpServers;
     }
     const targetOverrides = isRecord(overrides[target])

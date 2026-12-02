@@ -134,7 +134,10 @@ export function readDevOpenLITUsageConfig(
   const consoleEnvironment = path.join(root, "console", ".env.local");
   const serviceToken =
     environment.AUTODEV_OPENLIT_USAGE_TOKEN?.trim() ||
-    parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
+    parseEnvironmentFileToken(
+      consoleEnvironment,
+      "AUTODEV_OPENLIT_USAGE_TOKEN"
+    );
   if (!serviceToken) {
     throw new Error(
       "OpenLIT Usage credentials are missing. Run the Console secret bootstrap before starting the dev server."
@@ -288,7 +291,8 @@ export async function ensureModelRouter(
     );
   } else {
     const isListening =
-      (await dependencies.isPortListening(4100)) && (await dependencies.isPortListening(4101));
+      (await dependencies.isPortListening(4100)) &&
+      (await dependencies.isPortListening(4101));
     if (isListening) {
       dependencies.writeLine(
         "[dev] ✔ AutoDev Model Router is active (ports 4100, 4101)."
@@ -346,7 +350,9 @@ export async function ensureModelRouter(
       });
     }
   } else {
-    dependencies.writeLine("[dev] Starting AutoDev Model Router via router-ensure...");
+    dependencies.writeLine(
+      "[dev] Starting AutoDev Model Router via router-ensure..."
+    );
     const ensureScript = path.join(
       dependencies.repoRoot,
       "runtime",
@@ -374,7 +380,9 @@ export async function ensureModelRouter(
     15_000
   );
   if (ready) {
-    dependencies.writeLine("[dev] ✔ AutoDev Model Router is ready (ports 4100, 4101).");
+    dependencies.writeLine(
+      "[dev] ✔ AutoDev Model Router is ready (ports 4100, 4101)."
+    );
     return true;
   }
 
@@ -478,7 +486,9 @@ export async function startDev(): Promise<void> {
         probeError instanceof Error ? probeError.message : String(probeError);
       if (
         probeMessage.includes("is not compatible with this Console checkout") ||
-        probeMessage.includes("Control API contract revision is missing or stale")
+        probeMessage.includes(
+          "Control API contract revision is missing or stale"
+        )
       ) {
         writeLine(
           "[dev] Incompatible Control API contract detected; refreshing runtime integration and restarting router..."

@@ -23,12 +23,8 @@ import {
 import { MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
-import {
-  RoutingPolicy
-} from "../src/router/routing.ts";
-import {
-  ROUTING_POLICY
-} from "../src/router/routing-state.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import {
@@ -57,7 +53,9 @@ async function sendIpcRequest(
     let buffer = "";
     socket.on("error", reject);
     socket.on("connect", () => {
-      socket.write(`${JSON.stringify({ id: "req-1", method, params: parameters })}\n`);
+      socket.write(
+        `${JSON.stringify({ id: "req-1", method, params: parameters })}\n`
+      );
     });
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
@@ -131,10 +129,7 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
     assert.equal(spec.command, "copilot");
     assert.ok(spec.args.includes("--acp"));
     assert.ok(spec.args.includes("--stdio"));
-    assert.equal(
-      spec.args[spec.args.indexOf("--model") + 1],
-      COPILOT_MODEL
-    );
+    assert.equal(spec.args[spec.args.indexOf("--model") + 1], COPILOT_MODEL);
     assert.ok(spec.args.includes("--no-custom-instructions"));
     assert.ok(spec.args.includes("--disable-builtin-mcps"));
     assert.ok(spec.args.includes("--excluded-tools"));
@@ -302,7 +297,10 @@ test("Copilot pins enforce enablement for the pinned model after a role assignme
     () => manager.planDispatch(request),
     /pinned model .* disabled/iu
   );
-  assert.equal(manager.getPinnedSession(request.sessionId)?.model, COPILOT_MODEL);
+  assert.equal(
+    manager.getPinnedSession(request.sessionId)?.model,
+    COPILOT_MODEL
+  );
 
   restorePinnedModel();
   assert.ok(policy.setModelEnabled("copilot", replacement, false));
@@ -315,499 +313,832 @@ test("Copilot pins enforce enablement for the pinned model after a role assignme
   );
 });
 
-test("Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host visibility, cancellation, and typed failure", { timeout: 15_000 }, async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-"));
-  const workspace = path.join(root, "workspace");
-  const outside = path.join(root, "outside");
-  mkdirSync(workspace, { recursive: true });
-  mkdirSync(outside, { recursive: true });
+test(
+  "Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host visibility, cancellation, and typed failure",
+  { timeout: 15_000 },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-"));
+    const workspace = path.join(root, "workspace");
+    const outside = path.join(root, "outside");
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(outside, { recursive: true });
 
-  const policy = copilotOnlyPolicy();
-  const observedLaunches: Array<{
-    readonly provider: string;
-    readonly role: string;
-    readonly mcpServers: readonly string[];
-    readonly modelArg: string | undefined;
-  }> = [];
-  const observedPermissionDecisions: Array<{
-    readonly role: string;
-    readonly tool: string;
-    readonly outcome: string;
-  }> = [];
-  let createdAcpSessions = 0;
-  let cancelledAcpSessions = 0;
+    const policy = copilotOnlyPolicy();
+    const observedLaunches: Array<{
+      readonly provider: string;
+      readonly role: string;
+      readonly mcpServers: readonly string[];
+      readonly modelArg: string | undefined;
+    }> = [];
+    const observedPermissionDecisions: Array<{
+      readonly role: string;
+      readonly tool: string;
+      readonly outcome: string;
+    }> = [];
+    let createdAcpSessions = 0;
+    let cancelledAcpSessions = 0;
 
-  const followUpStarted = Promise.withResolvers<void>();
-  const releaseFollowUp = Promise.withResolvers<void>();
-  const cancelCleanupStarted = Promise.withResolvers<void>();
-  const releaseCancelCleanup = Promise.withResolvers<void>();
-  let isCancelCleanupHeld = false;
-  let releaseHangingTurn: (() => void) | null = null;
-  let notifyHangingTurnStarted: (() => void) | null = null;
-  const hangingTurnStarted = new Promise<void>((resolve) => {
-    notifyHangingTurnStarted = resolve;
-  });
+    const followUpStarted = Promise.withResolvers<void>();
+    const releaseFollowUp = Promise.withResolvers<void>();
+    const cancelCleanupStarted = Promise.withResolvers<void>();
+    const releaseCancelCleanup = Promise.withResolvers<void>();
+    let isCancelCleanupHeld = false;
+    let releaseHangingTurn: (() => void) | null = null;
+    let notifyHangingTurnStarted: (() => void) | null = null;
+    const hangingTurnStarted = new Promise<void>((resolve) => {
+      notifyHangingTurnStarted = resolve;
+    });
 
-  const manager = new XacpxSessionManager({
-    policy,
-    acpTransportFactory: (launch) => {
-      observedLaunches.push({
-        provider: launch.provider,
-        role: launch.role,
-        mcpServers: launch.acpMcpServers.map((server) => server.name),
-        modelArg: launch.args[launch.args.indexOf("--model") + 1]
+    const manager = new XacpxSessionManager({
+      policy,
+      acpTransportFactory: (launch) => {
+        observedLaunches.push({
+          provider: launch.provider,
+          role: launch.role,
+          mcpServers: launch.acpMcpServers.map((server) => server.name),
+          modelArg: launch.args[launch.args.indexOf("--model") + 1]
+        });
+        return {
+          target: new AgentApp({ name: `mock-copilot-${launch.role}` })
+            .onRequest(AGENT_METHODS.initialize, async () => ({
+              protocolVersion: PROTOCOL_VERSION,
+              agentCapabilities: { loadSession: false }
+            }))
+            .onRequest(AGENT_METHODS.session_new, async () => {
+              createdAcpSessions += 1;
+              return { sessionId: `copilot-acp-${createdAcpSessions}` };
+            })
+            .onRequest(
+              AGENT_METHODS.session_prompt,
+              async ({ params, client }) => {
+                const promptText = params.prompt
+                  .map((block) => (block.type === "text" ? block.text : ""))
+                  .join("");
+
+                if (promptText.includes("TRIGGER_FAILURE")) {
+                  throw new Error("simulated copilot acp turn error");
+                }
+
+                if (promptText.includes("WAIT_FOR_FOLLOW_UP")) {
+                  followUpStarted.resolve();
+                  await releaseFollowUp.promise;
+                }
+
+                if (promptText.includes("WAIT_FOR_CANCEL")) {
+                  notifyHangingTurnStarted?.();
+                  await new Promise<void>((resolve) => {
+                    releaseHangingTurn = resolve;
+                  });
+                  return { stopReason: "cancelled" };
+                }
+
+                // Exercise native delegation denial + authorized MCP grant inside live ACP turn.
+                for (const toolName of [
+                  "task",
+                  launch.role === "orchestrator"
+                    ? "mcp__xacpx__delegate_request"
+                    : "mcp__filesystem__read_text_file"
+                ]) {
+                  const permission = await client.request(
+                    CLIENT_METHODS.session_request_permission,
+                    {
+                      sessionId: params.sessionId,
+                      toolCall: {
+                        toolCallId: `tc-${toolName}`,
+                        name: toolName,
+                        rawInput: { path: path.join(workspace, "README.md") }
+                      },
+                      options: [
+                        {
+                          optionId: "allow",
+                          name: "Allow",
+                          kind: "allow_once"
+                        },
+                        {
+                          optionId: "reject",
+                          name: "Reject",
+                          kind: "reject_once"
+                        }
+                      ]
+                    }
+                  );
+                  observedPermissionDecisions.push({
+                    role: launch.role,
+                    tool: toolName,
+                    outcome:
+                      permission.outcome.outcome === "selected"
+                        ? permission.outcome.optionId
+                        : permission.outcome.outcome
+                  });
+                }
+
+                await client.notify("session/update", {
+                  sessionId: params.sessionId,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: {
+                      type: "text",
+                      text: `[copilot:${launch.role}] completed`
+                    }
+                  }
+                });
+                return { stopReason: "end_turn" };
+              }
+            )
+            .onNotification(AGENT_METHODS.session_cancel, () => {
+              cancelledAcpSessions += 1;
+              releaseHangingTurn?.();
+            })
+            .onRequest(AGENT_METHODS.session_close, async () => {
+              if (isCancelCleanupHeld && launch.role === "explorer") {
+                cancelCleanupStarted.resolve();
+                await releaseCancelCleanup.promise;
+              }
+              return {};
+            })
+        };
+      }
+    });
+
+    const socketPath = path.join(root, "xacpx-copilot.sock");
+    const ipc = await startXacpxOrchestrationIpcServer({
+      socketPath,
+      manager,
+      authorizedWorkspaceRoot: workspace,
+      repositoryRoot: REPO_ROOT,
+      maxConcurrentChildrenPerCoordinator: 2
+    });
+
+    const httpServer = createServer((request, response) => {
+      const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+      void (async () => {
+        const handled = await didHandleAcpRoute(
+          request,
+          response,
+          pathname,
+          manager
+        );
+        if (!handled) response.writeHead(404).end();
+      })();
+    });
+    httpServer.listen(0, "127.0.0.1");
+    await once(httpServer, "listening");
+    const httpPort = (httpServer.address() as AddressInfo).port;
+
+    try {
+      // 1. Root orchestrator turn pins to Copilot with xacpx MCP granted and native task denied.
+      const rootTurn = await manager.executeTurn({
+        sessionId: "copilot-root-1",
+        role: "orchestrator",
+        cwd: workspace,
+        systemPrompt: "Orchestrator prompt",
+        promptOrTask: "Coordinate work"
       });
-      return {
-        target: new AgentApp({ name: `mock-copilot-${launch.role}` })
+      assert.equal(rootTurn.kind, "acp");
+      assert.equal(rootTurn.session.provider, "copilot");
+      assert.equal(rootTurn.session.model, COPILOT_MODEL);
+      assert.equal(rootTurn.outputText, "[copilot:orchestrator] completed");
+
+      // 2. Register coordinator & delegate a worker child via XACPX IPC.
+      const register = await sendIpcRequest(
+        socketPath,
+        "coordinator.register_external",
+        {
+          coordinatorSession: "copilot-root-1",
+          workspace: "copilot-parity",
+          cwd: workspace
+        }
+      );
+      assert.equal(register.error, undefined);
+
+      const group = await sendIpcRequest(socketPath, "group.new", {
+        coordinatorSession: "copilot-root-1",
+        title: "Copilot parity batch"
+      });
+      const groupId = (group.result as { groupId: string }).groupId;
+      assert.ok(groupId);
+
+      const delegated = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: "copilot-root-1",
+        targetAgent: "worker",
+        role: "worker",
+        task: "Inspect workspace",
+        cwd: workspace,
+        groupId
+      });
+      assert.equal(delegated.error, undefined);
+      const taskId = (delegated.result as { taskId: string }).taskId;
+      const workerSession = (delegated.result as { workerSession: string })
+        .workerSession;
+
+      // Wait for worker completion via task.watch.
+      const watched = await sendIpcRequest(socketPath, "task.watch", {
+        coordinatorSession: "copilot-root-1",
+        taskId,
+        timeoutMs: 5000
+      });
+      assert.equal(watched.error, undefined);
+      assert.equal(
+        (watched.result as { task: { status: string; resultText: string } })
+          .task.status,
+        "completed"
+      );
+      assert.equal(
+        (watched.result as { task: { resultText: string } }).task.resultText,
+        "[copilot:worker] completed"
+      );
+
+      // 3. Follow-up message reuses the exact pinned Copilot ACP session (no second session/new).
+      const sessionsBeforeFollowUp = createdAcpSessions;
+      const followUp = sendIpcRequest(socketPath, "agent.send", {
+        coordinatorSession: "copilot-root-1",
+        to: workerSession,
+        message: "WAIT_FOR_FOLLOW_UP"
+      });
+      try {
+        await followUpStarted.promise;
+        const closingDuringFollowUp = await sendIpcRequest(
+          socketPath,
+          "coordinator.close",
+          { coordinatorSession: "copilot-root-1" }
+        );
+        assert.equal(
+          closingDuringFollowUp.error?.code,
+          "ORCHESTRATION_COORDINATOR_BUSY"
+        );
+      } finally {
+        releaseFollowUp.resolve();
+      }
+      assert.equal((await followUp).error, undefined);
+      assert.equal(createdAcpSessions, sessionsBeforeFollowUp);
+
+      // 4. In-host visibility via agent.list, task.list, and GET /v1/acp/sessions.
+      const agentList = await sendIpcRequest(socketPath, "agent.list", {
+        coordinatorSession: "copilot-root-1"
+      });
+      assert.equal(
+        (
+          agentList.result as Array<{ handle: string; displayName: string }>
+        ).some(
+          (agent) =>
+            agent.handle === workerSession &&
+            agent.displayName.includes("copilot/")
+        ),
+        true
+      );
+
+      const taskList = await sendIpcRequest(socketPath, "task.list", {
+        coordinatorSession: "copilot-root-1"
+      });
+      assert.equal(
+        (taskList.result as Array<{ taskId: string; status: string }>).some(
+          (task) => task.taskId === taskId && task.status === "completed"
+        ),
+        true
+      );
+
+      const sessionsResponse = await fetch(
+        `http://127.0.0.1:${httpPort}/v1/acp/sessions`
+      );
+      assert.equal(sessionsResponse.status, 200);
+      const sessionsBody = (await sessionsResponse.json()) as {
+        sessions: Array<{ sessionId: string; provider: string; role: string }>;
+      };
+      assert.ok(
+        sessionsBody.sessions.some(
+          (session) =>
+            session.sessionId === "copilot-root-1" &&
+            session.provider === "copilot" &&
+            session.role === "orchestrator"
+        )
+      );
+      assert.ok(
+        sessionsBody.sessions.some(
+          (session) =>
+            session.sessionId === workerSession &&
+            session.provider === "copilot" &&
+            session.role === "worker"
+        )
+      );
+
+      // 5. Cooperative cancellation propagates to ACP session/cancel.
+      const cancelTask = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: "copilot-root-1",
+        targetAgent: "explorer",
+        role: "explorer",
+        task: "WAIT_FOR_CANCEL",
+        cwd: workspace
+      });
+      const cancelTaskId = (cancelTask.result as { taskId: string }).taskId;
+      await hangingTurnStarted;
+
+      const closingActiveCoordinator = await sendIpcRequest(
+        socketPath,
+        "coordinator.close",
+        { coordinatorSession: "copilot-root-1" }
+      );
+      assert.equal(
+        closingActiveCoordinator.error?.code,
+        "ORCHESTRATION_COORDINATOR_BUSY"
+      );
+      const retainedTask = await sendIpcRequest(socketPath, "task.get", {
+        coordinatorSession: "copilot-root-1",
+        taskId: cancelTaskId
+      });
+      assert.equal(
+        (retainedTask.result as { status: string }).status,
+        "running"
+      );
+      const beforeCancelSeq = (retainedTask.result as { eventSeq: number })
+        .eventSeq;
+      assert.ok(beforeCancelSeq > 1);
+
+      isCancelCleanupHeld = true;
+      const cancellation = sendIpcRequest(socketPath, "task.cancel", {
+        coordinatorSession: "copilot-root-1",
+        taskId: cancelTaskId
+      });
+      try {
+        await cancelCleanupStarted.promise;
+        const duringCleanup = await sendIpcRequest(socketPath, "task.watch", {
+          coordinatorSession: "copilot-root-1",
+          taskId: cancelTaskId,
+          mode: "next_event",
+          afterSeq: beforeCancelSeq,
+          timeoutMs: 0
+        });
+        const pending = duringCleanup.result as {
+          status: string;
+          task: {
+            status: string;
+            cancelRequestedAt?: string;
+            cancelCompletedAt?: string;
+          };
+          events: Array<{ type: string }>;
+        };
+        assert.equal(pending.status, "event");
+        assert.equal(pending.task.status, "running");
+        assert.ok(pending.task.cancelRequestedAt);
+        assert.equal(pending.task.cancelCompletedAt, undefined);
+        assert.deepEqual(
+          pending.events.map(({ type }) => type),
+          ["cancel_requested"]
+        );
+
+        const unregisterDuringCleanup = await sendIpcRequest(
+          socketPath,
+          "coordinator.unregister_external",
+          { coordinatorSession: "copilot-root-1" }
+        );
+        assert.equal(
+          unregisterDuringCleanup.error?.code,
+          "ORCHESTRATION_COORDINATOR_BUSY"
+        );
+      } finally {
+        isCancelCleanupHeld = false;
+        releaseCancelCleanup.resolve();
+      }
+      assert.equal((await cancellation).error, undefined);
+      assert.ok(cancelledAcpSessions >= 1);
+      const cancelledState = await sendIpcRequest(socketPath, "task.get", {
+        coordinatorSession: "copilot-root-1",
+        taskId: cancelTaskId
+      });
+      const cancelled = cancelledState.result as {
+        status: string;
+        cancelRequestedAt: string;
+        cancelCompletedAt: string;
+        events: Array<{ type: string }>;
+      };
+      assert.equal(cancelled.status, "cancelled");
+      assert.ok(cancelled.cancelCompletedAt >= cancelled.cancelRequestedAt);
+      assert.deepEqual(
+        cancelled.events
+          .filter(({ type }) => type !== "progress")
+          .map(({ type }) => type),
+        ["created", "cancel_requested", "status_changed"]
+      );
+
+      // 6. Typed failures: role escalation, workspace escape, unknown role, and ACP turn error.
+      const escalation = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: "copilot-root-1",
+        targetAgent: "orchestrator",
+        role: "orchestrator",
+        task: "Escalate",
+        cwd: workspace
+      });
+      assert.equal(escalation.error?.code, "ORCHESTRATION_INVALID_REQUEST");
+      assert.match(escalation.error?.message ?? "", /escalation/iu);
+
+      const escape = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: "copilot-root-1",
+        targetAgent: "worker",
+        role: "worker",
+        task: "Escape workspace",
+        cwd: outside
+      });
+      assert.equal(escape.error?.code, "ORCHESTRATION_INVALID_REQUEST");
+      assert.match(escape.error?.message ?? "", /confinement/iu);
+
+      const unknownRole = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: "copilot-root-1",
+        targetAgent: "nonexistent",
+        role: "nonexistent",
+        task: "Unknown",
+        cwd: workspace
+      });
+      assert.equal(unknownRole.error?.code, "ORCHESTRATION_INVALID_REQUEST");
+      assert.match(unknownRole.error?.message ?? "", /Unknown/iu);
+
+      const failingTask = await sendIpcRequest(socketPath, "delegate.request", {
+        sourceHandle: "copilot-root-1",
+        targetAgent: "worker",
+        role: "worker",
+        task: "TRIGGER_FAILURE",
+        cwd: workspace
+      });
+      const failingTaskId = (failingTask.result as { taskId: string }).taskId;
+      const watchedFail = await sendIpcRequest(socketPath, "task.watch", {
+        coordinatorSession: "copilot-root-1",
+        taskId: failingTaskId,
+        timeoutMs: 5000
+      });
+      assert.equal(
+        (watchedFail.result as { task: { status: string; summary: string } })
+          .task.status,
+        "failed"
+      );
+      assert.match(
+        (watchedFail.result as { task: { summary: string } }).task.summary,
+        /Delegated worker task failed:/iu
+      );
+
+      const closed = await sendIpcRequest(socketPath, "coordinator.close", {
+        coordinatorSession: "copilot-root-1"
+      });
+      assert.deepEqual(closed.result, {
+        coordinatorSession: "copilot-root-1",
+        closed: true
+      });
+
+      // Verify permission decisions across both root orchestrator and worker turns.
+      assert.deepEqual(
+        observedPermissionDecisions.filter((d) => d.tool === "task"),
+        observedPermissionDecisions
+          .filter((d) => d.tool === "task")
+          .map((d) => ({ ...d, outcome: "reject" }))
+      );
+      assert.ok(
+        observedPermissionDecisions.some(
+          (d) =>
+            d.role === "orchestrator" &&
+            d.tool === "mcp__xacpx__delegate_request" &&
+            d.outcome === "allow"
+        )
+      );
+      assert.ok(
+        observedLaunches.every(
+          (launch) =>
+            launch.provider === "copilot" && launch.modelArg === COPILOT_MODEL
+        )
+      );
+    } finally {
+      httpServer.close();
+      await ipc.close();
+      await manager.closeAllSessions();
+      COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+for (const failCleanup of [false, true]) {
+  test(
+    `cancelling during ACP startup reports ${failCleanup ? "failed cleanup" : "completed cancellation"} without dispatching the prompt`,
+    { timeout: 10_000 },
+    async () => {
+      const startupEntered = Promise.withResolvers<void>();
+      const releaseStartup = Promise.withResolvers<void>();
+      let promptCount = 0;
+      let transportCloseCount = 0;
+      const manager = new XacpxSessionManager({
+        policy: copilotOnlyPolicy(),
+        acpTransportFactory: () => ({
+          target: new AgentApp({ name: "cancelled-startup-fixture" })
+            .onRequest(AGENT_METHODS.initialize, async () => ({
+              protocolVersion: PROTOCOL_VERSION,
+              agentCapabilities: { loadSession: false }
+            }))
+            .onRequest(AGENT_METHODS.session_new, async () => {
+              startupEntered.resolve();
+              await releaseStartup.promise;
+              return { sessionId: "cancelled-startup-acp" };
+            })
+            .onRequest(AGENT_METHODS.session_prompt, async () => {
+              promptCount += 1;
+              return { stopReason: "end_turn" };
+            })
+            .onRequest(AGENT_METHODS.session_close, async () => ({})),
+          close: () => {
+            transportCloseCount += 1;
+            if (failCleanup)
+              throw new Error("Fixture transport cleanup failed");
+          }
+        })
+      });
+      const root = mkdtempSync("/tmp/ad-acp-cancel-");
+      const socketPath = path.join(root, "ipc.sock");
+      const server = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        repositoryRoot: REPO_ROOT
+      });
+      try {
+        const coordinatorSession = "starting-child";
+        const register = await sendIpcRequest(
+          socketPath,
+          "coordinator.register_external",
+          {
+            coordinatorSession,
+            workspace: root
+          }
+        );
+        assert.equal(register.error, undefined);
+        const delegated = await sendIpcRequest(socketPath, "delegate.request", {
+          sourceHandle: coordinatorSession,
+          targetAgent: "worker",
+          cwd: root,
+          task: "Fixture prompt"
+        });
+        assert.equal(delegated.error, undefined);
+        const { taskId } = delegated.result as { taskId: string };
+        await startupEntered.promise;
+
+        const identity = { coordinatorSession, taskId };
+        const beforeCancel = await sendIpcRequest(
+          socketPath,
+          "task.get",
+          identity
+        );
+        const startupTask = beforeCancel.result as {
+          eventSeq: number;
+          lastProgressSummary: string;
+        };
+        const beforeCancelSeq = startupTask.eventSeq;
+        assert.match(startupTask.lastProgressSummary, /ACP session\/new/u);
+        const cancellation = sendIpcRequest(
+          socketPath,
+          "task.cancel",
+          identity
+        );
+        const repeatedCancellation = sendIpcRequest(
+          socketPath,
+          "task.cancel",
+          identity
+        );
+        const pending = await sendIpcRequest(socketPath, "task.watch", {
+          ...identity,
+          mode: "next_event",
+          afterSeq: beforeCancelSeq,
+          timeoutMs: 2000
+        });
+        assert.equal((pending.result as { status: string }).status, "event");
+        releaseStartup.resolve();
+
+        const [first, second] = await Promise.all([
+          cancellation,
+          repeatedCancellation
+        ]);
+        assert.equal(first.error, undefined);
+        assert.deepEqual(second.result, first.result);
+        const task = first.result as {
+          status: string;
+          cancelCompletedAt?: string;
+          events: Array<{ type: string; message?: string }>;
+        };
+        assert.equal(task.status, failCleanup ? "failed" : "cancelled");
+        if (failCleanup) {
+          assert.match(
+            task.events.at(-1)?.message ?? "",
+            /cleanup_unverified.*session_new cancelled/u
+          );
+          assert.doesNotMatch(
+            task.events.at(-1)?.message ?? "",
+            /Fixture transport cleanup failed/u
+          );
+        }
+        assert.equal(Boolean(task.cancelCompletedAt), !failCleanup);
+        assert.deepEqual(
+          task.events
+            .filter(({ type }) => type !== "progress")
+            .map(({ type }) => type),
+          ["created", "cancel_requested", "status_changed"]
+        );
+        assert.equal(promptCount, 0);
+        assert.equal(transportCloseCount, 1);
+      } finally {
+        releaseStartup.resolve();
+        await server.close();
+        await manager.closeAllSessions();
+        COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  );
+}
+
+test(
+  "XACPX reports real ACP progress, distinguishes silence, and filters stuck tasks",
+  { timeout: 15_000 },
+  async (t) => {
+    const root = mkdtempSync("/tmp/ad-acp-progress-");
+    const socketPath = path.join(root, "ipc.sock");
+    const entered = Promise.withResolvers<void>();
+    const releaseUpdate = Promise.withResolvers<void>();
+    const releaseTurn = Promise.withResolvers<void>();
+    const manager = new XacpxSessionManager({
+      policy: copilotOnlyPolicy(),
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "progress-fixture" })
           .onRequest(AGENT_METHODS.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
             agentCapabilities: { loadSession: false }
           }))
-          .onRequest(AGENT_METHODS.session_new, async () => {
-            createdAcpSessions += 1;
-            return { sessionId: `copilot-acp-${createdAcpSessions}` };
-          })
+          .onRequest(AGENT_METHODS.session_new, async () => ({
+            sessionId: "progress-acp"
+          }))
           .onRequest(
             AGENT_METHODS.session_prompt,
             async ({ params, client }) => {
-              const promptText = params.prompt
-                .map((block) => (block.type === "text" ? block.text : ""))
-                .join("");
-
-              if (promptText.includes("TRIGGER_FAILURE")) {
-                throw new Error("simulated copilot acp turn error");
-              }
-
-              if (promptText.includes("WAIT_FOR_FOLLOW_UP")) {
-                followUpStarted.resolve();
-                await releaseFollowUp.promise;
-              }
-
-              if (promptText.includes("WAIT_FOR_CANCEL")) {
-                notifyHangingTurnStarted?.();
-                await new Promise<void>((resolve) => {
-                  releaseHangingTurn = resolve;
-                });
-                return { stopReason: "cancelled" };
-              }
-
-              // Exercise native delegation denial + authorized MCP grant inside live ACP turn.
-              for (const toolName of [
-                "task",
-                launch.role === "orchestrator"
-                  ? "mcp__xacpx__delegate_request"
-                  : "mcp__filesystem__read_text_file"
-              ]) {
-                const permission = await client.request(
-                  CLIENT_METHODS.session_request_permission,
-                  {
-                    sessionId: params.sessionId,
-                    toolCall: {
-                      toolCallId: `tc-${toolName}`,
-                      name: toolName,
-                      rawInput: { path: path.join(workspace, "README.md") }
-                    },
-                    options: [
-                      { optionId: "allow", name: "Allow", kind: "allow_once" },
-                      {
-                        optionId: "reject",
-                        name: "Reject",
-                        kind: "reject_once"
-                      }
-                    ]
-                  }
-                );
-                observedPermissionDecisions.push({
-                  role: launch.role,
-                  tool: toolName,
-                  outcome:
-                    permission.outcome.outcome === "selected"
-                      ? permission.outcome.optionId
-                      : permission.outcome.outcome
-                });
-              }
-
-              await client.notify("session/update", {
+              entered.resolve();
+              await releaseUpdate.promise;
+              await client.notify(CLIENT_METHODS.session_update, {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "fixture-call",
+                  title: "PRIVATE_TOOL_ARGUMENT",
+                  status: "in_progress"
+                }
+              });
+              await releaseTurn.promise;
+              await client.notify(CLIENT_METHODS.session_update, {
                 sessionId: params.sessionId,
                 update: {
                   sessionUpdate: "agent_message_chunk",
-                  content: {
-                    type: "text",
-                    text: `[copilot:${launch.role}] completed`
-                  }
+                  content: { type: "text", text: "PONG" }
                 }
               });
               return { stopReason: "end_turn" };
             }
           )
-          .onNotification(AGENT_METHODS.session_cancel, () => {
-            cancelledAcpSessions += 1;
-            releaseHangingTurn?.();
-          })
-          .onRequest(AGENT_METHODS.session_close, async () => {
-            if (isCancelCleanupHeld && launch.role === "explorer") {
-              cancelCleanupStarted.resolve();
-              await releaseCancelCleanup.promise;
-            }
-            return {};
-          })
-      };
-    }
-  });
-
-  const socketPath = path.join(root, "xacpx-copilot.sock");
-  const ipc = await startXacpxOrchestrationIpcServer({
-    socketPath,
-    manager,
-    authorizedWorkspaceRoot: workspace,
-    repositoryRoot: REPO_ROOT,
-    maxConcurrentChildrenPerCoordinator: 2
-  });
-
-  const httpServer = createServer((request, response) => {
-    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-    void (async () => {
-      const handled = await didHandleAcpRoute(
-        request,
-        response,
-        pathname,
-        manager
-      );
-      if (!handled) response.writeHead(404).end();
-    })();
-  });
-  httpServer.listen(0, "127.0.0.1");
-  await once(httpServer, "listening");
-  const httpPort = (httpServer.address() as AddressInfo).port;
-
-  try {
-    // 1. Root orchestrator turn pins to Copilot with xacpx MCP granted and native task denied.
-    const rootTurn = await manager.executeTurn({
-      sessionId: "copilot-root-1",
-      role: "orchestrator",
-      cwd: workspace,
-      systemPrompt: "Orchestrator prompt",
-      promptOrTask: "Coordinate work"
+          .onRequest(AGENT_METHODS.session_close, async () => ({}))
+      })
     });
-    assert.equal(rootTurn.kind, "acp");
-    assert.equal(rootTurn.session.provider, "copilot");
-    assert.equal(rootTurn.session.model, COPILOT_MODEL);
-    assert.equal(rootTurn.outputText, "[copilot:orchestrator] completed");
-
-    // 2. Register coordinator & delegate a worker child via XACPX IPC.
-    const register = await sendIpcRequest(
+    const server = await startXacpxOrchestrationIpcServer({
       socketPath,
-      "coordinator.register_external",
-      {
-        coordinatorSession: "copilot-root-1",
-        workspace: "copilot-parity",
-        cwd: workspace
-      }
-    );
-    assert.equal(register.error, undefined);
-
-    const group = await sendIpcRequest(socketPath, "group.new", {
-      coordinatorSession: "copilot-root-1",
-      title: "Copilot parity batch"
+      manager,
+      authorizedWorkspaceRoot: root,
+      repositoryRoot: REPO_ROOT
     });
-    const groupId = (group.result as { groupId: string }).groupId;
-    assert.ok(groupId);
-
-    const delegated = await sendIpcRequest(socketPath, "delegate.request", {
-      sourceHandle: "copilot-root-1",
-      targetAgent: "worker",
-      role: "worker",
-      task: "Inspect workspace",
-      cwd: workspace,
-      groupId
-    });
-    assert.equal(delegated.error, undefined);
-    const taskId = (delegated.result as { taskId: string }).taskId;
-    const workerSession = (delegated.result as { workerSession: string })
-      .workerSession;
-
-    // Wait for worker completion via task.watch.
-    const watched = await sendIpcRequest(socketPath, "task.watch", {
-      coordinatorSession: "copilot-root-1",
-      taskId,
-      timeoutMs: 5000
-    });
-    assert.equal(watched.error, undefined);
-    assert.equal(
-      (watched.result as { task: { status: string; resultText: string } }).task
-        .status,
-      "completed"
-    );
-    assert.equal(
-      (watched.result as { task: { resultText: string } }).task.resultText,
-      "[copilot:worker] completed"
-    );
-
-    // 3. Follow-up message reuses the exact pinned Copilot ACP session (no second session/new).
-    const sessionsBeforeFollowUp = createdAcpSessions;
-    const followUp = sendIpcRequest(socketPath, "agent.send", {
-      coordinatorSession: "copilot-root-1",
-      to: workerSession,
-      message: "WAIT_FOR_FOLLOW_UP"
-    });
+    const coordinatorSession = "progress-coordinator";
+    const call = (method: string, parameters: Record<string, unknown> = {}) =>
+      sendIpcRequest(socketPath, method, { coordinatorSession, ...parameters });
     try {
-      await followUpStarted.promise;
-      const closingDuringFollowUp = await sendIpcRequest(
-        socketPath,
-        "coordinator.close",
-        { coordinatorSession: "copilot-root-1" }
+      assert.equal(
+        (await call("coordinator.register_external", { workspace: root }))
+          .error,
+        undefined
       );
-      assert.equal(closingDuringFollowUp.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
-    } finally {
-      releaseFollowUp.resolve();
-    }
-    assert.equal((await followUp).error, undefined);
-    assert.equal(createdAcpSessions, sessionsBeforeFollowUp);
-
-    // 4. In-host visibility via agent.list, task.list, and GET /v1/acp/sessions.
-    const agentList = await sendIpcRequest(socketPath, "agent.list", {
-      coordinatorSession: "copilot-root-1"
-    });
-    assert.equal(
-      (agentList.result as Array<{ handle: string; displayName: string }>).some(
-        (agent) =>
-          agent.handle === workerSession &&
-          agent.displayName.includes("copilot/")
-      ),
-      true
-    );
-
-    const taskList = await sendIpcRequest(socketPath, "task.list", {
-      coordinatorSession: "copilot-root-1"
-    });
-    assert.equal(
-      (taskList.result as Array<{ taskId: string; status: string }>).some(
-        (task) => task.taskId === taskId && task.status === "completed"
-      ),
-      true
-    );
-
-    const sessionsResponse = await fetch(
-      `http://127.0.0.1:${httpPort}/v1/acp/sessions`
-    );
-    assert.equal(sessionsResponse.status, 200);
-    const sessionsBody = (await sessionsResponse.json()) as {
-      sessions: Array<{ sessionId: string; provider: string; role: string }>;
-    };
-    assert.ok(
-      sessionsBody.sessions.some(
-        (session) =>
-          session.sessionId === "copilot-root-1" &&
-          session.provider === "copilot" &&
-          session.role === "orchestrator"
-      )
-    );
-    assert.ok(
-      sessionsBody.sessions.some(
-        (session) =>
-          session.sessionId === workerSession &&
-          session.provider === "copilot" &&
-          session.role === "worker"
-      )
-    );
-
-    // 5. Cooperative cancellation propagates to ACP session/cancel.
-    const cancelTask = await sendIpcRequest(socketPath, "delegate.request", {
-      sourceHandle: "copilot-root-1",
-      targetAgent: "explorer",
-      role: "explorer",
-      task: "WAIT_FOR_CANCEL",
-      cwd: workspace
-    });
-    const cancelTaskId = (cancelTask.result as { taskId: string }).taskId;
-    await hangingTurnStarted;
-
-    const closingActiveCoordinator = await sendIpcRequest(
-      socketPath, "coordinator.close", { coordinatorSession: "copilot-root-1" }
-    );
-    assert.equal(closingActiveCoordinator.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
-    const retainedTask = await sendIpcRequest(socketPath, "task.get", {
-      coordinatorSession: "copilot-root-1",
-      taskId: cancelTaskId
-    });
-    assert.equal((retainedTask.result as { status: string }).status, "running");
-    const beforeCancelSeq = (retainedTask.result as { eventSeq: number }).eventSeq;
-    assert.ok(beforeCancelSeq > 1);
-
-    isCancelCleanupHeld = true;
-    const cancellation = sendIpcRequest(socketPath, "task.cancel", {
-      coordinatorSession: "copilot-root-1",
-      taskId: cancelTaskId
-    });
-    try {
-      await cancelCleanupStarted.promise;
-      const duringCleanup = await sendIpcRequest(socketPath, "task.watch", {
-        coordinatorSession: "copilot-root-1",
-        taskId: cancelTaskId,
-        mode: "next_event",
-        afterSeq: beforeCancelSeq,
-        timeoutMs: 0
+      const delegated = await call("delegate.request", {
+        sourceHandle: coordinatorSession,
+        targetAgent: "worker",
+        cwd: root,
+        task: "Observe progress"
       });
-      const pending = duringCleanup.result as {
-        status: string;
-        task: { status: string; cancelRequestedAt?: string; cancelCompletedAt?: string };
-        events: Array<{ type: string }>;
+      assert.equal(delegated.error, undefined);
+      const { taskId, workerSession } = delegated.result as {
+        taskId: string;
+        workerSession: string;
       };
-      assert.equal(pending.status, "event");
-      assert.equal(pending.task.status, "running");
-      assert.ok(pending.task.cancelRequestedAt);
-      assert.equal(pending.task.cancelCompletedAt, undefined);
-      assert.deepEqual(pending.events.map(({ type }) => type), ["cancel_requested"]);
-
-      const unregisterDuringCleanup = await sendIpcRequest(
-        socketPath, "coordinator.unregister_external", { coordinatorSession: "copilot-root-1" }
+      await entered.promise;
+      const initial = (await call("task.get", { taskId })).result as {
+        eventSeq: number;
+        lastProgressAt: string;
+        lastProgressSummary: string;
+      };
+      assert.ok(initial.eventSeq > 1);
+      assert.match(initial.lastProgressSummary, /awaiting provider/);
+      assert.equal(
+        manager.describeSessionActivity(workerSession).activity.status,
+        "waiting"
       );
-      assert.equal(unregisterDuringCleanup.error?.code, "ORCHESTRATION_COORDINATOR_BUSY");
+      assert.deepEqual((await call("task.list", { stuck: true })).result, []);
+      const watching = call("task.watch", {
+        taskId,
+        afterSeq: initial.eventSeq,
+        mode: "next_event",
+        timeoutMs: 5000
+      });
+      releaseUpdate.resolve();
+      const observed = (await watching).result as {
+        status: string;
+        nextAfterSeq: number;
+        events: Array<{ type: string; summary: string }>;
+        task: { lastProgressSummary: string; lastProgressAt: string };
+      };
+      assert.equal(observed.status, "event");
+      assert.ok(observed.nextAfterSeq > initial.eventSeq);
+      assert.equal(
+        observed.task.lastProgressSummary,
+        "Provider reported a tool call"
+      );
+      assert.equal(observed.events[0]?.type, "progress");
+      assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_TOOL_ARGUMENT/);
+      assert.equal(
+        manager.describeSessionActivity(workerSession).activity.status,
+        "working"
+      );
+      const now = Date.now();
+      const clock = t.mock.method(Date, "now", () => now + 6 * 60_000);
+      try {
+        const stale = (await call("task.list", { stuck: true }))
+          .result as Array<{ taskId: string }>;
+        assert.deepEqual(
+          stale.map((task) => task.taskId),
+          [taskId]
+        );
+        const agents = (await call("agent.list")).result as Array<{
+          handle: string;
+          activity: { status: string; summary: string };
+        }>;
+        const agent = agents.find((entry) => entry.handle === workerSession);
+        assert.equal(agent?.activity.status, "waiting");
+        assert.match(agent?.activity.summary ?? "", /no recent progress/);
+      } finally {
+        clock.mock.restore();
+      }
+      releaseTurn.resolve();
+      const terminal = (
+        await call("task.watch", {
+          taskId,
+          afterSeq: observed.nextAfterSeq,
+          timeoutMs: 5000
+        })
+      ).result as {
+        status: string;
+        task: { status: string; resultText: string };
+      };
+      assert.equal(terminal.status, "terminal");
+      assert.equal(terminal.task.status, "completed");
+      assert.equal(terminal.task.resultText, "PONG");
+      assert.deepEqual(
+        (await call("task.list", { stuck: true, status: "completed" })).result,
+        []
+      );
     } finally {
-      isCancelCleanupHeld = false;
-      releaseCancelCleanup.resolve();
+      releaseUpdate.resolve();
+      releaseTurn.resolve();
+      await server.close();
+      await manager.closeAllSessions();
+      COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+      rmSync(root, { recursive: true, force: true });
     }
-    assert.equal((await cancellation).error, undefined);
-    assert.ok(cancelledAcpSessions >= 1);
-    const cancelledState = await sendIpcRequest(socketPath, "task.get", {
-      coordinatorSession: "copilot-root-1",
-      taskId: cancelTaskId
-    });
-    const cancelled = cancelledState.result as {
-      status: string;
-      cancelRequestedAt: string;
-      cancelCompletedAt: string;
-      events: Array<{ type: string }>;
-    };
-    assert.equal(cancelled.status, "cancelled");
-    assert.ok(cancelled.cancelCompletedAt >= cancelled.cancelRequestedAt);
-    assert.deepEqual(cancelled.events.filter(({ type }) => type !== "progress").map(({ type }) => type), [
-      "created", "cancel_requested", "status_changed"
-    ]);
-
-    // 6. Typed failures: role escalation, workspace escape, unknown role, and ACP turn error.
-    const escalation = await sendIpcRequest(socketPath, "delegate.request", {
-      sourceHandle: "copilot-root-1",
-      targetAgent: "orchestrator",
-      role: "orchestrator",
-      task: "Escalate",
-      cwd: workspace
-    });
-    assert.equal(escalation.error?.code, "ORCHESTRATION_INVALID_REQUEST");
-    assert.match(escalation.error?.message ?? "", /escalation/iu);
-
-    const escape = await sendIpcRequest(socketPath, "delegate.request", {
-      sourceHandle: "copilot-root-1",
-      targetAgent: "worker",
-      role: "worker",
-      task: "Escape workspace",
-      cwd: outside
-    });
-    assert.equal(escape.error?.code, "ORCHESTRATION_INVALID_REQUEST");
-    assert.match(escape.error?.message ?? "", /confinement/iu);
-
-    const unknownRole = await sendIpcRequest(socketPath, "delegate.request", {
-      sourceHandle: "copilot-root-1",
-      targetAgent: "nonexistent",
-      role: "nonexistent",
-      task: "Unknown",
-      cwd: workspace
-    });
-    assert.equal(unknownRole.error?.code, "ORCHESTRATION_INVALID_REQUEST");
-    assert.match(unknownRole.error?.message ?? "", /Unknown/iu);
-
-    const failingTask = await sendIpcRequest(socketPath, "delegate.request", {
-      sourceHandle: "copilot-root-1",
-      targetAgent: "worker",
-      role: "worker",
-      task: "TRIGGER_FAILURE",
-      cwd: workspace
-    });
-    const failingTaskId = (failingTask.result as { taskId: string }).taskId;
-    const watchedFail = await sendIpcRequest(socketPath, "task.watch", {
-      coordinatorSession: "copilot-root-1",
-      taskId: failingTaskId,
-      timeoutMs: 5000
-    });
-    assert.equal(
-      (watchedFail.result as { task: { status: string; summary: string } }).task
-        .status,
-      "failed"
-    );
-    assert.match(
-      (watchedFail.result as { task: { summary: string } }).task.summary,
-      /Delegated worker task failed:/iu
-    );
-
-    const closed = await sendIpcRequest(
-      socketPath, "coordinator.close", { coordinatorSession: "copilot-root-1" }
-    );
-    assert.deepEqual(closed.result, {
-      coordinatorSession: "copilot-root-1",
-      closed: true
-    });
-
-    // Verify permission decisions across both root orchestrator and worker turns.
-    assert.deepEqual(
-      observedPermissionDecisions.filter((d) => d.tool === "task"),
-      observedPermissionDecisions
-        .filter((d) => d.tool === "task")
-        .map((d) => ({ ...d, outcome: "reject" }))
-    );
-    assert.ok(
-      observedPermissionDecisions.some(
-        (d) =>
-          d.role === "orchestrator" &&
-          d.tool === "mcp__xacpx__delegate_request" &&
-          d.outcome === "allow"
-      )
-    );
-    assert.ok(
-      observedLaunches.every(
-        (launch) =>
-          launch.provider === "copilot" && launch.modelArg === COPILOT_MODEL
-      )
-    );
-  } finally {
-    httpServer.close();
-    await ipc.close();
-    await manager.closeAllSessions();
-    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
-    rmSync(root, { recursive: true, force: true });
   }
-});
+);
 
-for (const failCleanup of [false, true]) {
-  test(`cancelling during ACP startup reports ${failCleanup ? "failed cleanup" : "completed cancellation"} without dispatching the prompt`, { timeout: 10_000 }, async () => {
-    const startupEntered = Promise.withResolvers<void>();
-    const releaseStartup = Promise.withResolvers<void>();
-    let promptCount = 0;
-    let transportCloseCount = 0;
+test(
+  "unresponsive ACP prompt cancellation settles through transport cleanup",
+  { timeout: 15_000 },
+  async () => {
+    const root = mkdtempSync("/tmp/ad-acp-no-cancel-");
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let closed = 0;
     const manager = new XacpxSessionManager({
       policy: copilotOnlyPolicy(),
       acpTransportFactory: () => ({
-        target: new AgentApp({ name: "cancelled-startup-fixture" })
+        target: new AgentApp({ name: "unresponsive-cancel-fixture" })
           .onRequest(AGENT_METHODS.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
             agentCapabilities: { loadSession: false }
           }))
-          .onRequest(AGENT_METHODS.session_new, async () => {
-            startupEntered.resolve();
-            await releaseStartup.promise;
-            return { sessionId: "cancelled-startup-acp" };
-          })
+          .onRequest(AGENT_METHODS.session_new, async () => ({
+            sessionId: "no-cancel-acp"
+          }))
           .onRequest(AGENT_METHODS.session_prompt, async () => {
-            promptCount += 1;
+            entered.resolve();
+            await release.promise;
             return { stopReason: "end_turn" };
           })
+          .onNotification(AGENT_METHODS.session_cancel, () => {})
           .onRequest(AGENT_METHODS.session_close, async () => ({})),
         close: () => {
-          transportCloseCount += 1;
-          if (failCleanup) throw new Error("Fixture transport cleanup failed");
+          closed += 1;
         }
       })
     });
-    const root = mkdtempSync("/tmp/ad-acp-cancel-");
     const socketPath = path.join(root, "ipc.sock");
     const server = await startXacpxOrchestrationIpcServer({
       socketPath,
@@ -815,217 +1146,47 @@ for (const failCleanup of [false, true]) {
       authorizedWorkspaceRoot: root,
       repositoryRoot: REPO_ROOT
     });
+    const coordinatorSession = "cancel-unresponsive";
     try {
-      const coordinatorSession = "starting-child";
-      const register = await sendIpcRequest(socketPath, "coordinator.register_external", {
-        coordinatorSession,
-        workspace: root
-      });
-      assert.equal(register.error, undefined);
+      assert.equal(
+        (
+          await sendIpcRequest(socketPath, "coordinator.register_external", {
+            coordinatorSession,
+            workspace: root
+          })
+        ).error,
+        undefined
+      );
       const delegated = await sendIpcRequest(socketPath, "delegate.request", {
+        coordinatorSession,
         sourceHandle: coordinatorSession,
         targetAgent: "worker",
         cwd: root,
-        task: "Fixture prompt"
+        task: "Never acknowledge cancellation"
       });
       assert.equal(delegated.error, undefined);
-      const { taskId } = delegated.result as { taskId: string };
-      await startupEntered.promise;
-
-      const identity = { coordinatorSession, taskId };
-      const beforeCancel = await sendIpcRequest(socketPath, "task.get", identity);
-      const startupTask = beforeCancel.result as { eventSeq: number; lastProgressSummary: string };
-      const beforeCancelSeq = startupTask.eventSeq;
-      assert.match(startupTask.lastProgressSummary, /ACP session\/new/u);
-      const cancellation = sendIpcRequest(socketPath, "task.cancel", identity);
-      const repeatedCancellation = sendIpcRequest(socketPath, "task.cancel", identity);
-      const pending = await sendIpcRequest(socketPath, "task.watch", {
-        ...identity,
-        mode: "next_event",
-        afterSeq: beforeCancelSeq,
-        timeoutMs: 2000
-      });
-      assert.equal((pending.result as { status: string }).status, "event");
-      releaseStartup.resolve();
-
-      const [first, second] = await Promise.all([cancellation, repeatedCancellation]);
-      assert.equal(first.error, undefined);
-      assert.deepEqual(second.result, first.result);
-      const task = first.result as {
-        status: string;
-        cancelCompletedAt?: string;
-        events: Array<{ type: string; message?: string }>;
+      const { taskId, workerSession } = delegated.result as {
+        taskId: string;
+        workerSession: string;
       };
-      assert.equal(task.status, failCleanup ? "failed" : "cancelled");
-      if (failCleanup) {
-        assert.match(task.events.at(-1)?.message ?? "", /cleanup_unverified.*session_new cancelled/u);
-        assert.doesNotMatch(task.events.at(-1)?.message ?? "", /Fixture transport cleanup failed/u);
-      }
-      assert.equal(Boolean(task.cancelCompletedAt), !failCleanup);
-      assert.deepEqual(task.events.filter(({ type }) => type !== "progress").map(({ type }) => type), [
-        "created", "cancel_requested", "status_changed"
-      ]);
-      assert.equal(promptCount, 0);
-      assert.equal(transportCloseCount, 1);
+      await entered.promise;
+      const cancelled = await sendIpcRequest(socketPath, "task.cancel", {
+        coordinatorSession,
+        taskId
+      });
+      assert.equal(cancelled.error, undefined);
+      assert.equal(
+        (cancelled.result as { status: string }).status,
+        "cancelled"
+      );
+      assert.equal(closed, 1);
+      assert.equal(manager.getPinnedSession(workerSession), null);
     } finally {
-      releaseStartup.resolve();
+      release.resolve();
       await server.close();
       await manager.closeAllSessions();
       COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
       rmSync(root, { recursive: true, force: true });
     }
-  });
-}
-
-
-test("XACPX reports real ACP progress, distinguishes silence, and filters stuck tasks", { timeout: 15_000 }, async (t) => {
-  const root = mkdtempSync("/tmp/ad-acp-progress-");
-  const socketPath = path.join(root, "ipc.sock");
-  const entered = Promise.withResolvers<void>();
-  const releaseUpdate = Promise.withResolvers<void>();
-  const releaseTurn = Promise.withResolvers<void>();
-  const manager = new XacpxSessionManager({
-    policy: copilotOnlyPolicy(),
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "progress-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => ({
-          protocolVersion: PROTOCOL_VERSION,
-          agentCapabilities: { loadSession: false }
-        }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "progress-acp" }))
-        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-          entered.resolve();
-          await releaseUpdate.promise;
-          await client.notify(CLIENT_METHODS.session_update, {
-            sessionId: params.sessionId,
-            update: {
-              sessionUpdate: "tool_call",
-              toolCallId: "fixture-call",
-              title: "PRIVATE_TOOL_ARGUMENT",
-              status: "in_progress"
-            }
-          });
-          await releaseTurn.promise;
-          await client.notify(CLIENT_METHODS.session_update, {
-            sessionId: params.sessionId,
-            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
-          });
-          return { stopReason: "end_turn" };
-        })
-        .onRequest(AGENT_METHODS.session_close, async () => ({}))
-    })
-  });
-  const server = await startXacpxOrchestrationIpcServer({
-    socketPath, manager, authorizedWorkspaceRoot: root, repositoryRoot: REPO_ROOT
-  });
-  const coordinatorSession = "progress-coordinator";
-  const call = (method: string, parameters: Record<string, unknown> = {}) =>
-    sendIpcRequest(socketPath, method, { coordinatorSession, ...parameters });
-  try {
-    assert.equal((await call("coordinator.register_external", { workspace: root })).error, undefined);
-    const delegated = await call("delegate.request", {
-      sourceHandle: coordinatorSession, targetAgent: "worker", cwd: root, task: "Observe progress"
-    });
-    assert.equal(delegated.error, undefined);
-    const { taskId, workerSession } = delegated.result as { taskId: string; workerSession: string };
-    await entered.promise;
-    const initial = (await call("task.get", { taskId })).result as {
-      eventSeq: number; lastProgressAt: string; lastProgressSummary: string;
-    };
-    assert.ok(initial.eventSeq > 1);
-    assert.match(initial.lastProgressSummary, /awaiting provider/);
-    assert.equal(manager.describeSessionActivity(workerSession).activity.status, "waiting");
-    assert.deepEqual((await call("task.list", { stuck: true })).result, []);
-    const watching = call("task.watch", { taskId, afterSeq: initial.eventSeq, mode: "next_event", timeoutMs: 5000 });
-    releaseUpdate.resolve();
-    const observed = (await watching).result as {
-      status: string; nextAfterSeq: number; events: Array<{ type: string; summary: string }>;
-      task: { lastProgressSummary: string; lastProgressAt: string }
-    };
-    assert.equal(observed.status, "event");
-    assert.ok(observed.nextAfterSeq > initial.eventSeq);
-    assert.equal(observed.task.lastProgressSummary, "Provider reported a tool call");
-    assert.equal(observed.events[0]?.type, "progress");
-    assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_TOOL_ARGUMENT/);
-    assert.equal(manager.describeSessionActivity(workerSession).activity.status, "working");
-    const now = Date.now();
-    const clock = t.mock.method(Date, "now", () => now + 6 * 60_000);
-    try {
-      const stale = (await call("task.list", { stuck: true })).result as Array<{ taskId: string }>;
-      assert.deepEqual(stale.map((task) => task.taskId), [taskId]);
-      const agents = (await call("agent.list")).result as Array<{ handle: string; activity: { status: string; summary: string } }>;
-      const agent = agents.find((entry) => entry.handle === workerSession);
-      assert.equal(agent?.activity.status, "waiting");
-      assert.match(agent?.activity.summary ?? "", /no recent progress/);
-    } finally {
-      clock.mock.restore();
-    }
-    releaseTurn.resolve();
-    const terminal = (await call("task.watch", { taskId, afterSeq: observed.nextAfterSeq, timeoutMs: 5000 })).result as {
-      status: string; task: { status: string; resultText: string }
-    };
-    assert.equal(terminal.status, "terminal");
-    assert.equal(terminal.task.status, "completed");
-    assert.equal(terminal.task.resultText, "PONG");
-    assert.deepEqual((await call("task.list", { stuck: true, status: "completed" })).result, []);
-  } finally {
-    releaseUpdate.resolve();
-    releaseTurn.resolve();
-    await server.close();
-    await manager.closeAllSessions();
-    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
-    rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("unresponsive ACP prompt cancellation settles through transport cleanup", { timeout: 15_000 }, async () => {
-  const root = mkdtempSync("/tmp/ad-acp-no-cancel-");
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  let closed = 0;
-  const manager = new XacpxSessionManager({
-    policy: copilotOnlyPolicy(),
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "unresponsive-cancel-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => ({
-          protocolVersion: PROTOCOL_VERSION,
-          agentCapabilities: { loadSession: false }
-        }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "no-cancel-acp" }))
-        .onRequest(AGENT_METHODS.session_prompt, async () => {
-          entered.resolve();
-          await release.promise;
-          return { stopReason: "end_turn" };
-        })
-        .onNotification(AGENT_METHODS.session_cancel, () => {})
-        .onRequest(AGENT_METHODS.session_close, async () => ({})),
-      close: () => { closed += 1; }
-    })
-  });
-  const socketPath = path.join(root, "ipc.sock");
-  const server = await startXacpxOrchestrationIpcServer({
-    socketPath, manager, authorizedWorkspaceRoot: root, repositoryRoot: REPO_ROOT
-  });
-  const coordinatorSession = "cancel-unresponsive";
-  try {
-    assert.equal((await sendIpcRequest(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root })).error, undefined);
-    const delegated = await sendIpcRequest(socketPath, "delegate.request", {
-      coordinatorSession, sourceHandle: coordinatorSession, targetAgent: "worker",
-      cwd: root, task: "Never acknowledge cancellation"
-    });
-    assert.equal(delegated.error, undefined);
-    const { taskId, workerSession } = delegated.result as { taskId: string; workerSession: string };
-    await entered.promise;
-    const cancelled = await sendIpcRequest(socketPath, "task.cancel", { coordinatorSession, taskId });
-    assert.equal(cancelled.error, undefined);
-    assert.equal((cancelled.result as { status: string }).status, "cancelled");
-    assert.equal(closed, 1);
-    assert.equal(manager.getPinnedSession(workerSession), null);
-  } finally {
-    release.resolve();
-    await server.close();
-    await manager.closeAllSessions();
-    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+);

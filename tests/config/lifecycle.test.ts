@@ -65,7 +65,11 @@ test("bootout throws when the job is still loaded after the bounded wait, so no 
   const calls: string[][] = [];
   const runner = (_command: string, arguments_: string[]): CommandResult => {
     calls.push(arguments_);
-    return ({ stdout: arguments_[0] === "print" ? "gui/501/com.autodev.router" : "", stderr: "", status: 0 });
+    return {
+      stdout: arguments_[0] === "print" ? "gui/501/com.autodev.router" : "",
+      stderr: "",
+      status: 0
+    };
   };
   const sleeps: number[] = [];
   const client = new LaunchdClient({

@@ -48,7 +48,10 @@ test("external workspace admissions panel renders active bindings, pending reque
   assert.match(html, /fedcba9876543210fedcba98/u);
   assert.match(html, /action="\/api\/mcp-gateway\/external-workspaces"/u);
   assert.match(html, /name="rebind"/u);
-  assert.match(html, /name="conversationKey" value="fedcba9876543210fedcba98"/u);
+  assert.match(
+    html,
+    /name="conversationKey" value="fedcba9876543210fedcba98"/u
+  );
   assert.match(html, /Authorize workspace/u);
 });
 
@@ -74,8 +77,7 @@ test("fetchExternalWorkspaceAdmissions validates schema and fails closed on inva
   assert.equal(ok.kind, "ok");
 
   const bad = await fetchExternalWorkspaceAdmissions(config, {
-    fetchImpl: async () =>
-      Response.json({ ...STATUS, schema: "wrong-schema" })
+    fetchImpl: async () => Response.json({ ...STATUS, schema: "wrong-schema" })
   });
   assert.equal(bad.kind, "invalid-response");
 });

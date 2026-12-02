@@ -22,7 +22,10 @@ import {
   linkCodexLogin,
   operatorCodexHome
 } from "@simulatorlife/autodev-runtime/shared/codex-login";
-import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
+import {
+  resolveCodexBinary,
+  runtimeNodePath
+} from "@simulatorlife/autodev-runtime/shared/executables";
 
 const CATALOG_FILE = "decision-model-catalog.json";
 const KILL_GRACE_MS = 2000;
@@ -107,10 +110,7 @@ export interface CodexDecisionResult {
 }
 
 export type CodexDecisionFailure =
-  | "unavailable"
-  | "failed"
-  | "too-large"
-  | "aborted";
+  "unavailable" | "failed" | "too-large" | "aborted";
 
 export class CodexDecisionError extends Error {
   readonly failure: CodexDecisionFailure;
@@ -200,7 +200,10 @@ function codexDecisionArguments(
     // made outside the policy that owns it.
     ...(request.reasoningEffort === null
       ? []
-      : ["-c", `model_reasoning_effort=${tomlString(request.reasoningEffort)}`]),
+      : [
+          "-c",
+          `model_reasoning_effort=${tomlString(request.reasoningEffort)}`
+        ]),
     ...TOOL_LESS_OVERRIDES.flatMap((override) => ["-c", override]),
     "--image",
     files.image,
@@ -349,7 +352,10 @@ export async function runCodexDecision(
   try {
     binary = resolveCodexBinary();
   } catch {
-    throw new CodexDecisionError("unavailable", "The Codex CLI is not installed.");
+    throw new CodexDecisionError(
+      "unavailable",
+      "The Codex CLI is not installed."
+    );
   }
   const scratch = mkdtempSync(path.join(tmpdir(), "autodev-codex-decision-"));
   try {

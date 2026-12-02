@@ -386,7 +386,9 @@ export function McpServerNativeTaskActivity({
   );
 }
 
-/** Real scheduler evidence, distinct from RPC counts and retained native Tasks. */
+/**
+Real scheduler evidence, distinct from RPC counts and retained native Tasks.
+*/
 export function McpCommandSchedulerEvidence({
   runtime
 }: {
@@ -434,7 +436,9 @@ export function McpCommandSchedulerEvidence({
   );
 }
 
-/** Pending scopes retain only the attribution the gateway verified. */
+/**
+Pending scopes retain only the attribution the gateway verified.
+*/
 export function McpPendingActivity({
   runtime,
   server

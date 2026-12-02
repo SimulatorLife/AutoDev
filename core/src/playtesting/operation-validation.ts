@@ -116,7 +116,10 @@ function assertArtifactReference(
     field
   );
   nonEmptyString(reference.artifactId, field + ".artifactId");
-  if (typeof reference.sha256 !== "string" || !SHA256_PATTERN.test(reference.sha256)) {
+  if (
+    typeof reference.sha256 !== "string" ||
+    !SHA256_PATTERN.test(reference.sha256)
+  ) {
     throw new TypeError(field + ".sha256 must be a SHA-256 digest.");
   }
   nonNegativeInteger(reference.bytes, field + ".bytes");

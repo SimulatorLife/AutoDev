@@ -150,7 +150,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           params: {
             name: "echo",
             arguments: { label },
-            ...(withProgress && { _meta: { progressToken: 0, "openai/session": "platform-private-conversation" } })
+            ...(withProgress && {
+              _meta: {
+                progressToken: 0,
+                "openai/session": "platform-private-conversation"
+              }
+            })
           }
         });
       const [first, second] = await Promise.all([
@@ -197,10 +202,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ]);
       assert.equal(pool.stats().fixture?.spawns, 1);
       await setImmediate();
-      const digest = createHash("sha256").update("platform-private-conversation").digest("hex").slice(0, 24);
-      assert.deepEqual(observations, ["tool_start", "tool_stop"].map((event) => ({
-        client: "chatgpt", sessionId: digest, event, model: null, workspace: null
-      })));
+      const digest = createHash("sha256")
+        .update("platform-private-conversation")
+        .digest("hex")
+        .slice(0, 24);
+      assert.deepEqual(
+        observations,
+        ["tool_start", "tool_stop"].map((event) => ({
+          client: "chatgpt",
+          sessionId: digest,
+          event,
+          model: null,
+          workspace: null
+        }))
+      );
     } finally {
       abort.abort();
       await pool?.close();
@@ -279,7 +294,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ) =>
         fetch(url, {
           method: "POST",
-          headers: session ? { ...headers, "mcp-session-id": session } : headers,
+          headers: session
+            ? { ...headers, "mcp-session-id": session }
+            : headers,
           body: JSON.stringify(body),
           signal
         });
@@ -321,7 +338,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           signal
         );
       const abandoned = assert.rejects(
-        call(first, "disconnect", AbortSignal.any([disconnect.signal, t.signal]))
+        call(
+          first,
+          "disconnect",
+          AbortSignal.any([disconnect.signal, t.signal])
+        )
       );
       const surviving = call(second, "survive");
       void surviving.catch(() => undefined);

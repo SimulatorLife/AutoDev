@@ -794,7 +794,10 @@ Never overwrites. A game that has started implementing must not have its work
 replaced by a fresh set of stubs, so a second `--scaffold` is reported rather
 than silently regenerating over the top.
 */
-function reportScaffold(checkoutRoot: string, arguments_: readonly string[]): number {
+function reportScaffold(
+  checkoutRoot: string,
+  arguments_: readonly string[]
+): number {
   const root = integrationRoot(checkoutRoot);
   const factory = scaffoldFactoryFrom(arguments_);
   const fileName = "adapter.js";
@@ -862,8 +865,12 @@ export const defaultPlaytestBackend: PlaytestCommandBackend = {
       ? reportScaffold(checkoutRootFrom(arguments_), arguments_)
       : initPlaytestIntegration(checkoutRootFrom(arguments_)),
   check: (arguments_ = []) =>
-    reportCheck(checkoutRootFrom(arguments_), arguments_.includes("--write-hashes")),
-  conformance: (arguments_ = []) => reportConformance(checkoutRootFrom(arguments_))
+    reportCheck(
+      checkoutRootFrom(arguments_),
+      arguments_.includes("--write-hashes")
+    ),
+  conformance: (arguments_ = []) =>
+    reportConformance(checkoutRootFrom(arguments_))
 };
 
 /**

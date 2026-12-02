@@ -91,6 +91,12 @@ test("changing model in a single config field dynamically propagates through Rou
 
   // 3. Concrete models remain available on the explicitly selected provider.
   assert.equal(dynamicPolicy.providerRoute("codex")?.provider, "codex");
-  assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", customOrchestrator), true);
-  assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", customSmart), true);
+  assert.equal(
+    dynamicPolicy.isModelAvailableForProvider("codex", customOrchestrator),
+    true
+  );
+  assert.equal(
+    dynamicPolicy.isModelAvailableForProvider("codex", customSmart),
+    true
+  );
 });

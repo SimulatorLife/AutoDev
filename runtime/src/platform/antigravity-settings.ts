@@ -314,7 +314,8 @@ export function missingAntigravityPermissions(
   const missingDeny = baseline.deny.filter((denial) => !deny.includes(denial));
   const missingOverrides = Object.entries(baseline.topLevelOverrides)
     .filter(
-      ([key, expected]) => JSON.stringify(object[key]) !== JSON.stringify(expected)
+      ([key, expected]) =>
+        JSON.stringify(object[key]) !== JSON.stringify(expected)
     )
     .map(([key, expected]) => `${key}=${JSON.stringify(expected)}`);
   return [...missingAllow, ...missingDeny, ...missingOverrides];

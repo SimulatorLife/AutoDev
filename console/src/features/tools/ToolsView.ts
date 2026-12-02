@@ -742,13 +742,17 @@ export function ToolsView({
               // The label is the console's word for the source, not the value
               // capitalised: the value is "mcp", and the Console says "MCP".
               className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
-                requestedSource === source || (source === "all" && !requestedSource)
+                requestedSource === source ||
+                (source === "all" && !requestedSource)
                   ? "bg-surface-raised text-accent"
                   : `${MUTED_TEXT_CLASS} hover:text-fg`
               }`,
               // The selected chip is otherwise distinguishable only by its
               // background, which is no way to read a selection aloud.
-              ...((requestedSource === source || (source === "all" && !requestedSource)) && { "aria-current": "true" })
+              ...((requestedSource === source ||
+                (source === "all" && !requestedSource)) && {
+                "aria-current": "true"
+              })
             },
             TOOL_SOURCE_LABEL[source]
           )
@@ -796,7 +800,7 @@ export function ToolsView({
                   }`,
                   // The selected chip is otherwise distinguishable only by its
                   // background, which is no way to read a selection aloud.
-                  ...((requestedRole === role) && { "aria-current": "true" })
+                  ...(requestedRole === role && { "aria-current": "true" })
                 },
                 role
               )

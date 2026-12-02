@@ -293,7 +293,9 @@ export async function captureCliVersion(
       env: {
         ...(environment ?? process.env),
         PATH: runtimeNodePath(environment ?? process.env),
-        ...(command.command === "agy" && { AGY_CLI_DISABLE_AUTO_UPDATE: "true" })
+        ...(command.command === "agy" && {
+          AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+        })
       },
       extendEnv: false
     });

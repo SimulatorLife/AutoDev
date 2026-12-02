@@ -73,7 +73,10 @@ export async function expectRouteHeading(
   } catch (error) {
     let isBoundaryVisible = false;
     try {
-      isBoundaryVisible = await page.locator("text=Application error").first().isVisible();
+      isBoundaryVisible = await page
+        .locator("text=Application error")
+        .first()
+        .isVisible();
     } catch {
       // Preserve the original assertion error if the fallback cannot be read.
     }
@@ -357,8 +360,12 @@ export function illegibleText(
         // hides its content with `content-visibility`, and the hidden content
         // still reports a box and a colour -- so a sweep that measures it is
         // measuring something no operator can see.
-        if (style.visibility === "hidden" || !element.checkVisibility() ||
-          style.webkitTextFillColor === "transparent" || isInactive(element)) {
+        if (
+          style.visibility === "hidden" ||
+          !element.checkVisibility() ||
+          style.webkitTextFillColor === "transparent" ||
+          isInactive(element)
+        ) {
           return null;
         }
         const foreground = parse(style.color);

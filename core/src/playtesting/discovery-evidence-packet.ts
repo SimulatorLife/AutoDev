@@ -1556,10 +1556,11 @@ function assertSelectedWindow(
     value.endStep < value.startStep ||
     !Array.isArray(value.selectionReasons) ||
     value.selectionReasons.length === 0 ||
-    value.selectionReasons.some((reason) =>
-      !["event-bearing-step", "terminal", "ordinary-sample"].includes(
-        String(reason)
-      )
+    value.selectionReasons.some(
+      (reason) =>
+        !["event-bearing-step", "terminal", "ordinary-sample"].includes(
+          String(reason)
+        )
     ) ||
     !Array.isArray(value.steps)
   ) {

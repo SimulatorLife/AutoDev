@@ -40,8 +40,14 @@ import {
   resetTelemetryExporter,
   setTelemetryExporter
 } from "../src/router/telemetry.ts";
-import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
-import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
+import {
+  queryIngressStatus,
+  uniqueGenerationId
+} from "../src/shared/router-ingress-client.ts";
+import {
+  publishRouterWorker,
+  routerWorkerTree
+} from "./support/router-worker-release.ts";
 
 const TOKEN = "isolated-ingress-management-secret-0123456789";
 
@@ -68,10 +74,10 @@ function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
     "  }",
     '  if (req.url === "/v1/acp/sessions" && req.method === "POST") {',
     '    res.setHeader("x-autodev-session-id", req.headers["x-autodev-session-id"]);',
-    '  }',
+    "  }",
     '  if (req.url.startsWith("/v1/acp/sessions/") && req.method === "DELETE") {',
     '    res.setHeader("x-autodev-session-ended", "1");',
-    '  }',
+    "  }",
     '  if (req.url === "/pid") { res.end(String(process.pid)); return; }',
     '  if (req.url === "/crash") { process.exit(3); }',
     '  if (req.url === "/stream") {',
@@ -87,9 +93,9 @@ function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
     'process.on("message", (message) => {',
     '  if (message?.type === "autodev-xacpx-operator-recovery") {',
     '    process.send?.({ type:"autodev-xacpx-operator-recovery-result", id:message.id, ok:true, result:{ generationId:id, request:message.request } });',
-    '  }',
-    '});',
-    'process.channel?.unref();',
+    "  }",
+    "});",
+    "process.channel?.unref();",
     'process.on("SIGTERM", () => {',
     '  writeFileSync(new URL("../../" + id + ".sigterm", import.meta.url), "received");',
     '  if (id !== "generation-b") server.close();',
@@ -100,13 +106,18 @@ function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
 async function startIngress(
   directory: string,
   releases: string,
-  { drainMs = 750, initial }: {
+  {
+    drainMs = 750,
+    initial
+  }: {
     drainMs?: number;
     initial?: { id: string; entry: string };
   } = {}
 ) {
   const socket = path.join(directory, "control.sock");
-  await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+  await writeFile(path.join(directory, "control-token"), TOKEN, {
+    mode: 0o600
+  });
   const started = await startRouterIngressProcess({
     AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: socket,
     AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
@@ -209,25 +220,59 @@ async function waitForWorkerRetirement(
 }
 
 test("XACPX recovery uses authenticated control IPC and never claims an unknown coordinator", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-xacpx-control-"));
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "autodev-ingress-xacpx-control-")
+  );
   const releases = path.join(directory, "releases");
   await mkdir(releases);
   const entry = publishRouterWorker(releases, workerSource());
   const { ingress, close, socket } = await startIngress(directory, releases, {
     initial: { id: "generation-a", entry }
   });
-  const payload = { action: "inspect", coordinatorSession: "owner-fixture", workspace: directory };
+  const payload = {
+    action: "inspect",
+    coordinatorSession: "owner-fixture",
+    workspace: directory
+  };
   try {
     const endpoint = "/v1/xacpx/recovery";
-    assert.equal((await controlRequest(socket, "POST", endpoint, undefined, payload)).status, 401);
-    assert.equal((await controlRequest(socket, "POST", endpoint, TOKEN, { ...payload, workspace: "relative" })).status, 400);
-    assert.equal((await controlRequest(socket, "POST", endpoint, TOKEN, payload)).status, 409);
-    const admission = ingress.admitXacpxRequest(payload.coordinatorSession, false, { registrationWorkspace: directory, readOnly: false });
+    assert.equal(
+      (await controlRequest(socket, "POST", endpoint, undefined, payload))
+        .status,
+      401
+    );
+    assert.equal(
+      (
+        await controlRequest(socket, "POST", endpoint, TOKEN, {
+          ...payload,
+          workspace: "relative"
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (await controlRequest(socket, "POST", endpoint, TOKEN, payload)).status,
+      409
+    );
+    const admission = ingress.admitXacpxRequest(
+      payload.coordinatorSession,
+      false,
+      { registrationWorkspace: directory, readOnly: false }
+    );
     assert.ok(admission && typeof admission !== "symbol");
     admission.finish();
-    const result = await controlRequest(socket, "POST", endpoint, TOKEN, payload);
+    const result = await controlRequest(
+      socket,
+      "POST",
+      endpoint,
+      TOKEN,
+      payload
+    );
     assert.equal(result.status, 200);
-    assert.deepEqual(result.body, { generationId: "generation-a", request: payload });
+    assert.deepEqual(result.body, {
+      generationId: "generation-a",
+      request: payload
+    });
     assert.equal(ingress.getStatus().generations[0]?.inFlight, 0);
   } finally {
     await close();
@@ -407,7 +452,10 @@ test("activation and rollback reject changed releases and preserve the active wo
   const releases = path.join(directory, "releases");
   const worker = workerSource();
   const prior = publishRouterWorker(releases, worker);
-  const current = publishRouterWorker(releases, worker + "\n// Current release");
+  const current = publishRouterWorker(
+    releases,
+    worker + "\n// Current release"
+  );
   const externalModules = path.join(directory, "checkout", "node_modules");
   await mkdir(externalModules, { recursive: true });
   const unprotected = materializeRuntimeSourceGeneration(releases, {
@@ -422,46 +470,87 @@ test("activation and rollback reject changed releases and preserve the active wo
       await rm(directory, { recursive: true, force: true });
     }
   });
-  for (const [id, entry] of [["prior", prior], ["current", current]] as const) {
-    const accepted = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-      id,
-      entry
-    });
+  for (const [id, entry] of [
+    ["prior", prior],
+    ["current", current]
+  ] as const) {
+    const accepted = await controlRequest(
+      handle.socket,
+      "POST",
+      "/v1/generations",
+      TOKEN,
+      {
+        id,
+        entry
+      }
+    );
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   }
   await waitForWorkerRetirement(handle.socket, "prior");
 
-  const escaped = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-    id: "unprotected",
-    entry: path.join(releases, unprotected.generation, "router", "server.ts")
-  });
+  const escaped = await controlRequest(
+    handle.socket,
+    "POST",
+    "/v1/generations",
+    TOKEN,
+    {
+      id: "unprotected",
+      entry: path.join(releases, unprotected.generation, "router", "server.ts")
+    }
+  );
   assert.equal(escaped.status, 422);
   assert.match(String(escaped.body.message), /protected dependency closure/u);
 
   await writeFile(prior, worker + "\n// Modified after publication");
-  const altered = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-    id: "altered",
-    entry: prior
-  });
-  const rollback = await controlRequest(handle.socket, "POST", "/v1/rollback", TOKEN, {
-    id: "rollback"
-  });
+  const altered = await controlRequest(
+    handle.socket,
+    "POST",
+    "/v1/generations",
+    TOKEN,
+    {
+      id: "altered",
+      entry: prior
+    }
+  );
+  const rollback = await controlRequest(
+    handle.socket,
+    "POST",
+    "/v1/rollback",
+    TOKEN,
+    {
+      id: "rollback"
+    }
+  );
   for (const rejected of [altered, rollback]) {
     assert.equal(rejected.status, 422);
-    assert.match(String(rejected.body.message), /content does not match its name/u);
+    assert.match(
+      String(rejected.body.message),
+      /content does not match its name/u
+    );
   }
   const editable = path.join(directory, "editable.ts");
   await writeFile(editable, worker);
   await unlink(prior);
   await link(editable, prior);
-  const linked = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-    id: "linked",
-    entry: prior
-  });
+  const linked = await controlRequest(
+    handle.socket,
+    "POST",
+    "/v1/generations",
+    TOKEN,
+    {
+      id: "linked",
+      entry: prior
+    }
+  );
   assert.equal(linked.status, 422);
   assert.match(String(linked.body.message), /independent regular file/u);
 
-  const { body } = await controlRequest(handle.socket, "GET", "/v1/status", TOKEN);
+  const { body } = await controlRequest(
+    handle.socket,
+    "GET",
+    "/v1/status",
+    TOKEN
+  );
   assert.equal(body.activeGenerationId, "current");
   const currentDirectory = path.dirname(path.dirname(current));
   assert.equal(body.activeReleaseName, path.basename(currentDirectory));
@@ -504,14 +593,23 @@ test(
       }
     });
 
-    const activation = controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-      id: "candidate",
-      entry: path.join(releases, old.generation, "router", "server.ts")
-    });
-    const starting = await waitForProbe({
-      probe: async () => existsSync(started),
-      sleep: delay
-    }, 5000);
+    const activation = controlRequest(
+      handle.socket,
+      "POST",
+      "/v1/generations",
+      TOKEN,
+      {
+        id: "candidate",
+        entry: path.join(releases, old.generation, "router", "server.ts")
+      }
+    );
+    const starting = await waitForProbe(
+      {
+        probe: async () => existsSync(started),
+        sleep: delay
+      },
+      5000
+    );
     assert.ok(starting, "the candidate started before collection");
     const result = materializeRuntimeSourceGeneration(
       releases,
@@ -547,7 +645,10 @@ test("collection reclaims the release of a worker that fails before readiness", 
     "POST",
     "/v1/generations",
     TOKEN,
-    { id: "failed-candidate", entry: path.join(releases, old.generation, "router", "server.ts") }
+    {
+      id: "failed-candidate",
+      entry: path.join(releases, old.generation, "router", "server.ts")
+    }
   );
   assert.equal(response.status, 422);
   assert.match(String(response.body.message), /exited before announcing/u);
@@ -559,44 +660,68 @@ test("collection reclaims the release of a worker that fails before readiness", 
   assert.deepEqual(result.collected, [old.generation]);
 });
 
-test("three overlapping releases stay protected until the oldest worker exits", { timeout: 20_000 }, async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "autodev-release-retention-"));
-  const releases = path.join(directory, "releases");
-  const entries = ["old", "middle", "new"].map((name) =>
-    publishRouterWorker(releases, workerSource() + "\n// " + name)
-  );
-  const names = entries.map((entry) => path.basename(path.dirname(path.dirname(entry))));
-  const handle = await startIngress(directory, releases, { drainMs: 3000 });
-  const protectedReleases = async (): Promise<string[]> => {
-    const state = JSON.parse(await readFile(path.join(directory, "generations-state.json"), "utf8")) as { protectedReleases: string[] };
-    return state.protectedReleases;
-  };
-  const activate = async (id: string, entry: string) => {
-    assert.equal((await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, { id, entry })).status, 200);
-  };
-  try {
-    // The fixture named generation-b deliberately ignores SIGTERM.
-    await activate("generation-b", entries[0]!);
-    const response = await fetch(handle.base + "/stream");
-    const reader = response.body!.getReader();
-    await reader.read();
-    const aborted = assert.rejects(reader.read());
-    await activate("generation-middle", entries[1]!);
-    await activate("generation-new", entries[2]!);
-    assert.deepEqual(await protectedReleases(), [...names].sort());
-    await aborted;
-    // Traffic retirement is not process retirement; retain the closure while
-    // the supervisor is still waiting for graceful shutdown/escalation.
-    assert.ok((await protectedReleases()).includes(names[0]!));
-    await waitForWorkerRetirement(handle.socket, "generation-b");
-    const byName = new Intl.Collator("en");
-    assert.deepEqual(await protectedReleases(), names.slice(1).sort(byName.compare));
-    assert.equal(await (await fetch(handle.base)).text(), "generation-new");
-  } finally {
-    await handle.close();
-    await rm(directory, { recursive: true, force: true });
+test(
+  "three overlapping releases stay protected until the oldest worker exits",
+  { timeout: 20_000 },
+  async () => {
+    const directory = await mkdtemp(
+      path.join(tmpdir(), "autodev-release-retention-")
+    );
+    const releases = path.join(directory, "releases");
+    const entries = ["old", "middle", "new"].map((name) =>
+      publishRouterWorker(releases, workerSource() + "\n// " + name)
+    );
+    const names = entries.map((entry) =>
+      path.basename(path.dirname(path.dirname(entry)))
+    );
+    const handle = await startIngress(directory, releases, { drainMs: 3000 });
+    const protectedReleases = async (): Promise<string[]> => {
+      const state = JSON.parse(
+        await readFile(path.join(directory, "generations-state.json"), "utf8")
+      ) as { protectedReleases: string[] };
+      return state.protectedReleases;
+    };
+    const activate = async (id: string, entry: string) => {
+      assert.equal(
+        (
+          await controlRequest(
+            handle.socket,
+            "POST",
+            "/v1/generations",
+            TOKEN,
+            { id, entry }
+          )
+        ).status,
+        200
+      );
+    };
+    try {
+      // The fixture named generation-b deliberately ignores SIGTERM.
+      await activate("generation-b", entries[0]!);
+      const response = await fetch(handle.base + "/stream");
+      const reader = response.body!.getReader();
+      await reader.read();
+      const aborted = assert.rejects(reader.read());
+      await activate("generation-middle", entries[1]!);
+      await activate("generation-new", entries[2]!);
+      assert.deepEqual(await protectedReleases(), [...names].sort());
+      await aborted;
+      // Traffic retirement is not process retirement; retain the closure while
+      // the supervisor is still waiting for graceful shutdown/escalation.
+      assert.ok((await protectedReleases()).includes(names[0]!));
+      await waitForWorkerRetirement(handle.socket, "generation-b");
+      const byName = new Intl.Collator("en");
+      assert.deepEqual(
+        await protectedReleases(),
+        names.slice(1).sort(byName.compare)
+      );
+      assert.equal(await (await fetch(handle.base)).text(), "generation-new");
+    } finally {
+      await handle.close();
+      await rm(directory, { recursive: true, force: true });
+    }
   }
-});
+);
 
 test(
   "the installed ingress keeps its release after its initial worker retires",
@@ -607,11 +732,17 @@ test(
     const socket = ingressControlSocketPath(home);
     const repositoryRoot = path.resolve(import.meta.dirname, "../..");
     const { nodeModules } = routerWorkerTree(home, "");
-    const workspaceModules = path.join(repositoryRoot, "runtime", "node_modules");
+    const workspaceModules = path.join(
+      repositoryRoot,
+      "runtime",
+      "node_modules"
+    );
     // Build the fixture's closure directory while reusing test dependencies.
-    await Promise.all((await readdir(workspaceModules)).map((name) =>
-      symlink(path.join(workspaceModules, name), path.join(nodeModules, name))
-    ));
+    await Promise.all(
+      (await readdir(workspaceModules)).map((name) =>
+        symlink(path.join(workspaceModules, name), path.join(nodeModules, name))
+      )
+    );
     const source = runtimeSourceTree(repositoryRoot, home, nodeModules);
     const initialTree = {
       ...source,
@@ -630,7 +761,9 @@ test(
     const initial = materializeRuntimeSourceGeneration(home, initialTree, now);
     const initialDirectory = path.join(home, initial.generation, "router");
     await mkdir(path.dirname(socket), { recursive: true, mode: 0o700 });
-    await writeFile(path.join(path.dirname(socket), "control-token"), TOKEN, { mode: 0o600 });
+    await writeFile(path.join(path.dirname(socket), "control-token"), TOKEN, {
+      mode: 0o600
+    });
     const ingressEntry = path.join(initialDirectory, "ingress-main.ts");
     const child = spawn(process.execPath, [ingressEntry], {
       stdio: "ignore",
@@ -674,19 +807,27 @@ test(
         10_000
       );
       assert.ok(ready, "installed ingress did not activate its initial worker");
-      const next = (id: string) => routerWorkerTree(home, workerSource() + "\n// " + id);
+      const next = (id: string) =>
+        routerWorkerTree(home, workerSource() + "\n// " + id);
       const latestTree = next("latest");
       for (const [id, candidate] of [
         ["successor", next("successor")],
         ["latest", latestTree]
       ] as const) {
-        const release = materializeRuntimeSourceGeneration(home, candidate, now);
+        const release = materializeRuntimeSourceGeneration(
+          home,
+          candidate,
+          now
+        );
         const result = await controlRequest(
           socket,
           "POST",
           "/v1/generations",
           TOKEN,
-          { id, entry: path.join(home, release.generation, "router", "server.ts") }
+          {
+            id,
+            entry: path.join(home, release.generation, "router", "server.ts")
+          }
         );
         assert.equal(result.status, 200);
       }
@@ -778,8 +919,14 @@ test("ingress restart restores the committed release and its rollback", async (t
   const directory = await mkdtemp("/tmp/adi-restore-");
   const releases = path.join(directory, "releases");
   const prior = publishRouterWorker(releases, workerSource());
-  const selected = publishRouterWorker(releases, workerSource() + "\n// Selected");
-  const published = publishRouterWorker(releases, workerSource() + "\n// Published");
+  const selected = publishRouterWorker(
+    releases,
+    workerSource() + "\n// Selected"
+  );
+  const published = publishRouterWorker(
+    releases,
+    workerSource() + "\n// Published"
+  );
   const opened: Array<Awaited<ReturnType<typeof startIngress>>> = [];
   const start = async (options?: Parameters<typeof startIngress>[2]) => {
     const server = await startIngress(directory, releases, options);
@@ -795,15 +942,27 @@ test("ingress restart restores the committed release and its rollback", async (t
   });
 
   const first = await start();
-  for (const [id, entry] of [["prior", prior], ["selected", selected]] as const) {
-    const activation = await controlRequest(first.socket, "POST", "/v1/generations", TOKEN, {
-      id,
-      entry
-    });
+  for (const [id, entry] of [
+    ["prior", prior],
+    ["selected", selected]
+  ] as const) {
+    const activation = await controlRequest(
+      first.socket,
+      "POST",
+      "/v1/generations",
+      TOKEN,
+      {
+        id,
+        entry
+      }
+    );
     assert.equal(activation.status, 200, JSON.stringify(activation.body));
   }
   const priorHeaders = { "session-id": "existing-session-before-ingress-loss" };
-  assert.equal(await (await fetch(first.base, { headers: priorHeaders })).text(), "selected");
+  assert.equal(
+    await (await fetch(first.base, { headers: priorHeaders })).text(),
+    "selected"
+  );
 
   const acp = (base: string, id: string) =>
     fetch(base + "/v1/acp/sessions", {
@@ -815,7 +974,9 @@ test("ingress restart restores the committed release and its rollback", async (t
     assert.equal(session.headers.get("x-autodev-session-id"), id);
     assert.equal(await session.text(), "selected");
   }
-  const closed = await fetch(first.base + "/v1/acp/sessions/closed-acp", { method: "DELETE" });
+  const closed = await fetch(first.base + "/v1/acp/sessions/closed-acp", {
+    method: "DELETE"
+  });
   assert.equal(closed.status, 200);
 
   await first.close();
@@ -840,13 +1001,24 @@ test("ingress restart restores the committed release and its rollback", async (t
   assert.equal(reopened.headers.get("x-autodev-session-id"), "closed-acp");
   assert.equal(await reopened.text(), resumed.activeGenerationId);
 
-  const rollback = await controlRequest(restarted.socket, "POST", "/v1/rollback", TOKEN, {
-    id: uniqueGenerationId(resumed.rollbackGenerationId, resumed)
-  });
+  const rollback = await controlRequest(
+    restarted.socket,
+    "POST",
+    "/v1/rollback",
+    TOKEN,
+    {
+      id: uniqueGenerationId(resumed.rollbackGenerationId, resumed)
+    }
+  );
   assert.equal(rollback.status, 200, JSON.stringify(rollback.body));
   await restarted.close();
   const afterRollback = await start(boot);
-  const restored = await controlRequest(afterRollback.socket, "GET", "/v1/status", TOKEN);
+  const restored = await controlRequest(
+    afterRollback.socket,
+    "GET",
+    "/v1/status",
+    TOKEN
+  );
   const priorDirectory = path.dirname(path.dirname(prior));
   assert.equal(restored.body.activeReleaseName, path.basename(priorDirectory));
   assert.equal(restored.body.rollbackGenerationId, resumed.activeGenerationId);
@@ -857,9 +1029,15 @@ test("ingress restart restores the committed release and its rollback", async (t
   const unavailable = await queryIngressStatus(afterCorruption.socket, TOKEN);
   assert.equal(unavailable?.activeGenerationId, null);
   assert.equal(unavailable.rollbackGenerationId, resumed.activeGenerationId);
-  const recovered = await controlRequest(afterCorruption.socket, "POST", "/v1/rollback", TOKEN, {
-    id: "recovered"
-  });
+  const recovered = await controlRequest(
+    afterCorruption.socket,
+    "POST",
+    "/v1/rollback",
+    TOKEN,
+    {
+      id: "recovered"
+    }
+  );
   assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
   assert.equal(await (await fetch(afterCorruption.base)).text(), "recovered");
 });
@@ -868,7 +1046,9 @@ test("an unavailable session history prevents fresh admission until writes recov
   const directory = await mkdtemp("/tmp/adi-history-");
   const releases = path.join(directory, "releases");
   const entry = publishRouterWorker(releases, workerSource());
-  const ingress = await startIngress(directory, releases, { initial: { id: "serving", entry } });
+  const ingress = await startIngress(directory, releases, {
+    initial: { id: "serving", entry }
+  });
   t.after(async () => {
     try {
       await ingress.close();
@@ -878,8 +1058,16 @@ test("an unavailable session history prevents fresh admission until writes recov
   });
 
   const existing = { "session-id": "committed-owner" };
-  assert.equal(await (await fetch(ingress.base, { headers: existing })).text(), "serving");
-  const historyFile = path.join(releases, "run", "router-session-affinity", "sessions.sqlite");
+  assert.equal(
+    await (await fetch(ingress.base, { headers: existing })).text(),
+    "serving"
+  );
+  const historyFile = path.join(
+    releases,
+    "run",
+    "router-session-affinity",
+    "sessions.sqlite"
+  );
   assert.equal((await stat(historyFile)).mode & 0o777, 0o600);
 
   const history = new DatabaseSync(historyFile);
@@ -891,11 +1079,17 @@ test("an unavailable session history prevents fresh admission until writes recov
     assert.deepEqual(await blocked.json(), {
       error: { code: "router_session_affinity_unavailable" }
     });
-    assert.equal(await (await fetch(ingress.base, { headers: existing })).text(), "serving");
+    assert.equal(
+      await (await fetch(ingress.base, { headers: existing })).text(),
+      "serving"
+    );
   } finally {
     history.close();
   }
-  assert.equal(await (await fetch(ingress.base, { headers: fresh })).text(), "serving");
+  assert.equal(
+    await (await fetch(ingress.base, { headers: fresh })).text(),
+    "serving"
+  );
 });
 
 test("a cutover with an unwritable selection record leaves the active worker serving", async (t) => {
@@ -910,20 +1104,32 @@ test("a cutover with an unwritable selection record leaves the active worker ser
       await rm(directory, { recursive: true, force: true });
     }
   });
-  const first = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-    id: "first",
-    entry
-  });
+  const first = await controlRequest(
+    handle.socket,
+    "POST",
+    "/v1/generations",
+    TOKEN,
+    {
+      id: "first",
+      entry
+    }
+  );
   assert.equal(first.status, 200);
   const state = path.join(directory, "generations-state.json");
   const saved = path.join(directory, "saved-state.json");
   await rename(state, saved);
   await mkdir(state);
   try {
-    const rejected = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
-      id: "rejected",
-      entry
-    });
+    const rejected = await controlRequest(
+      handle.socket,
+      "POST",
+      "/v1/generations",
+      TOKEN,
+      {
+        id: "rejected",
+        entry
+      }
+    );
     assert.equal(rejected.status, 422);
     assert.equal(await (await fetch(handle.base)).text(), "first");
   } finally {
@@ -968,7 +1174,9 @@ test(
         "generation-a"
       );
 
-      const sessionHeaders = { "session-id": "session-owned-by-crashed-worker" };
+      const sessionHeaders = {
+        "session-id": "session-owned-by-crashed-worker"
+      };
       const pinned = await fetch(ingress.base, { headers: sessionHeaders });
       assert.equal(await pinned.text(), "generation-b");
 
@@ -1012,7 +1220,9 @@ test(
         await (await fetch(ingress.base)).text(),
         "generation-a.rollback"
       );
-      const afterRollback = await fetch(ingress.base, { headers: sessionHeaders });
+      const afterRollback = await fetch(ingress.base, {
+        headers: sessionHeaders
+      });
       assert.equal(afterRollback.status, 410);
       await waitForWorkerRetirement(ingress.socket, "generation-b.restart-1");
       assert.equal(
@@ -1068,7 +1278,10 @@ test(
     );
     const releases = path.join(directory, "releases");
     await mkdir(releases);
-    const entry = publishRouterWorker(releases, workerSource({ exitAfterReadiness: true }));
+    const entry = publishRouterWorker(
+      releases,
+      workerSource({ exitAfterReadiness: true })
+    );
     const ingress = await startIngress(directory, releases);
     try {
       const activated = await controlRequest(

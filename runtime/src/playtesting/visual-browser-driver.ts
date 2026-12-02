@@ -629,7 +629,8 @@ function pageHasRenderedInBrowser(): Promise<boolean> {
         );
       };
       for (const canvas of document.querySelectorAll("canvas")) {
-        if (!visible(canvas) || canvas.width === 0 || canvas.height === 0) continue;
+        if (!visible(canvas) || canvas.width === 0 || canvas.height === 0)
+          continue;
         const probe = document.createElement("canvas");
         probe.width = 16;
         probe.height = 16;
@@ -864,7 +865,9 @@ function pageReadInBrowser(patterns: PageReadPatterns): RawPageReport {
     const value =
       element.getAttribute("aria-valuetext") ??
       element.getAttribute("aria-valuenow") ??
-      ((element instanceof HTMLProgressElement) && element.hasAttribute("value") ? String(element.value) : null);
+      (element instanceof HTMLProgressElement && element.hasAttribute("value")
+        ? String(element.value)
+        : null);
     if (value === null || value.trim().length === 0) {
       return {
         progress: null,
@@ -1015,7 +1018,8 @@ function browserProcessEnvironment(profileRoot: string): NodeJS.ProcessEnv {
     TEMP: path.join(profileRoot, "tmp"),
     TMP: path.join(profileRoot, "tmp"),
     LANG: "en_US.UTF-8",
-    ...(process.platform === "win32" && process.env.SystemRoot && { SystemRoot: process.env.SystemRoot })
+    ...(process.platform === "win32" &&
+      process.env.SystemRoot && { SystemRoot: process.env.SystemRoot })
   };
 }
 
@@ -1133,10 +1137,11 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
       );
     }
     if (
-      options.target.inputCapabilities.every((capability) =>
-        !SUPPORTED_INPUTS.includes(
-          capability as (typeof SUPPORTED_INPUTS)[number]
-        )
+      options.target.inputCapabilities.every(
+        (capability) =>
+          !SUPPORTED_INPUTS.includes(
+            capability as (typeof SUPPORTED_INPUTS)[number]
+          )
       )
     ) {
       throw new PlaytestVisualBrowserDriverError(
@@ -1255,7 +1260,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         void popup.close().catch(() => undefined);
       });
       mainPage.on("framenavigated", (frame) => {
-        if (!driver?.entryLoaded || (frame !== mainPage.mainFrame())) return;
+        if (!driver?.entryLoaded || frame !== mainPage.mainFrame()) return;
         const origin = safeOrigin(frame.url());
         if (!origin || !options.target.allowedOrigins.includes(origin)) {
           driver?.blockForOriginEscape();

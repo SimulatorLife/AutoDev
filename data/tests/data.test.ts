@@ -32,7 +32,9 @@ import {
 } from "../src/index.ts";
 
 function git(repositoryRoot: string, arguments_: readonly string[]): void {
-  execFileSync("git", ["-C", repositoryRoot, ...arguments_], { stdio: "ignore" });
+  execFileSync("git", ["-C", repositoryRoot, ...arguments_], {
+    stdio: "ignore"
+  });
 }
 
 test("the canonical parser answers what a command's source says", () => {
@@ -171,7 +173,10 @@ test("RuleSyncRepository reads bounded Git command history and compares it with 
 
     const previous = history.versions[1];
     assert.ok(previous);
-    const version = repository.loadCommandVersion("audit", previous.versionHash);
+    const version = repository.loadCommandVersion(
+      "audit",
+      previous.versionHash
+    );
     assert.equal(version.status, "found");
     assert.equal(
       version.status === "found" ? version.version.content : "",
@@ -287,7 +292,10 @@ test("RuleSyncRepository pages a command's committed history and opens a revisio
     assert.equal(newest.hasMore, true);
     assert.equal(newest.versions[0]?.versionHash, revisions[24]);
 
-    const older = repository.loadCommandHistory("audit", { offset: 20, limit: 20 });
+    const older = repository.loadCommandHistory("audit", {
+      offset: 20,
+      limit: 20
+    });
     assert.ok(older);
     assert.equal(older.status, "available");
     assert.equal(older.versions.length, 5);
@@ -779,7 +787,9 @@ test("RuleSync catalogs name the canonical directory fault, not just an invalid 
 
     // A repository root that does not exist is not observed and carries no
     // fault: nothing about its contents was observed to be wrong.
-    const absentRepository = new RuleSyncRepository(path.join(holder, "absent"));
+    const absentRepository = new RuleSyncRepository(
+      path.join(holder, "absent")
+    );
     assert.deepEqual(absentRepository.loadCommands(), {
       source: ".rulesync/commands",
       valid: null,

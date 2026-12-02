@@ -82,46 +82,95 @@ export function AppShell({
   const titleRow = React.createElement(
     "div",
     { className: "flex items-center gap-3" },
-    React.createElement("span", {
-      className: `hidden ${SECTION_LABEL_CLASS} font-semibold sm:inline`
-    }, "AutoDev Console"),
-    React.createElement("span", { className: `hidden sm:inline ${MUTED_TEXT_CLASS}` }, "/"),
-    React.createElement("h1", {
-      className: "text-base sm:text-lg font-bold text-fg truncate",
-      title: heading,
-      tabIndex: -1
-    }, heading)
+    React.createElement(
+      "span",
+      {
+        className: `hidden ${SECTION_LABEL_CLASS} font-semibold sm:inline`
+      },
+      "AutoDev Console"
+    ),
+    React.createElement(
+      "span",
+      { className: `hidden sm:inline ${MUTED_TEXT_CLASS}` },
+      "/"
+    ),
+    React.createElement(
+      "h1",
+      {
+        className: "text-base sm:text-lg font-bold text-fg truncate",
+        title: heading,
+        tabIndex: -1
+      },
+      heading
+    )
   );
-  const purpose = description === undefined
-    ? null
-    : React.createElement("p", {
-        className: "line-clamp-2 text-xs leading-snug text-fg-muted break-words",
-        title: description,
-        "data-page-purpose": activeSection ?? ""
-      }, description);
+  const purpose =
+    description === undefined
+      ? null
+      : React.createElement(
+          "p",
+          {
+            className:
+              "line-clamp-2 text-xs leading-snug text-fg-muted break-words",
+            title: description,
+            "data-page-purpose": activeSection ?? ""
+          },
+          description
+        );
   const titleBlock = React.createElement(
-    "div", { className: "flex min-w-0 flex-col gap-0.5" }, titleRow, purpose
+    "div",
+    { className: "flex min-w-0 flex-col gap-0.5" },
+    titleRow,
+    purpose
   );
-  const actionBlock = actions === undefined
-    ? null
-    : React.createElement("div", {
-        className: "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-3"
-      }, actions);
+  const actionBlock =
+    actions === undefined
+      ? null
+      : React.createElement(
+          "div",
+          {
+            className:
+              "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-3"
+          },
+          actions
+        );
   // Wrapping keeps the title and actions readable at phone widths.
-  const header = React.createElement("header", {
-    className: "min-h-16 border-b border-border bg-surface/50 backdrop-blur px-4 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-6 shrink-0"
-  }, titleBlock, actionBlock);
-  const main = React.createElement("main", {
-    id: "main-content",
-    // The skip link and navigation owner can focus the main region.
-    tabIndex: -1,
-    // Reserve space at the edge for the focus ring.
-    className: "flex-1 flex flex-col min-w-0 overflow-y-auto scroll-pb-1.5"
-  }, header, React.createElement("div", { className: "flex-1 p-4 xl:p-8 min-w-0" }, children));
-  return React.createElement("div", {
-    // w-full excludes the classic vertical scrollbar gutter.
-    className: "relative flex h-screen w-full bg-background text-fg overflow-hidden font-sans"
-  }, React.createElement(SkipLink), React.createElement(AppNav, { activeSection, counts }), main);
+  const header = React.createElement(
+    "header",
+    {
+      className:
+        "min-h-16 border-b border-border bg-surface/50 backdrop-blur px-4 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-6 shrink-0"
+    },
+    titleBlock,
+    actionBlock
+  );
+  const main = React.createElement(
+    "main",
+    {
+      id: "main-content",
+      // The skip link and navigation owner can focus the main region.
+      tabIndex: -1,
+      // Reserve space at the edge for the focus ring.
+      className: "flex-1 flex flex-col min-w-0 overflow-y-auto scroll-pb-1.5"
+    },
+    header,
+    React.createElement(
+      "div",
+      { className: "flex-1 p-4 xl:p-8 min-w-0" },
+      children
+    )
+  );
+  return React.createElement(
+    "div",
+    {
+      // w-full excludes the classic vertical scrollbar gutter.
+      className:
+        "relative flex h-screen w-full bg-background text-fg overflow-hidden font-sans"
+    },
+    React.createElement(SkipLink),
+    React.createElement(AppNav, { activeSection, counts }),
+    main
+  );
 }
 
 /**
@@ -151,22 +200,38 @@ export function ConsoleLoadingPage({
       className: "h-24 rounded-lg border border-border bg-surface/60"
     })
   );
-  const label = React.createElement("p", {
-    role: "status",
-    "aria-live": "polite",
-    className: MUTED_TEXT_CLASS
-  }, activeSection === undefined ? "Loading…" : `Loading ${activeSection.toLowerCase()}…`);
-  const content = React.createElement("div", {
-    "data-console-loading": activeSection,
-    "aria-busy": true,
-    className: "flex flex-col gap-4"
-  }, label, React.createElement("div", {
-    "aria-hidden": true,
-    className: "grid grid-cols-1 gap-4 sm:grid-cols-3"
-  }, ...placeholders), React.createElement("div", {
-    "aria-hidden": true,
-    className: "h-80 rounded-lg border border-border bg-surface/60"
-  }));
+  const label = React.createElement(
+    "p",
+    {
+      role: "status",
+      "aria-live": "polite",
+      className: MUTED_TEXT_CLASS
+    },
+    activeSection === undefined
+      ? "Loading…"
+      : `Loading ${activeSection.toLowerCase()}…`
+  );
+  const content = React.createElement(
+    "div",
+    {
+      "data-console-loading": activeSection,
+      "aria-busy": true,
+      className: "flex flex-col gap-4"
+    },
+    label,
+    React.createElement(
+      "div",
+      {
+        "aria-hidden": true,
+        className: "grid grid-cols-1 gap-4 sm:grid-cols-3"
+      },
+      ...placeholders
+    ),
+    React.createElement("div", {
+      "aria-hidden": true,
+      className: "h-80 rounded-lg border border-border bg-surface/60"
+    })
+  );
   return React.createElement(AppShell, { activeSection }, content);
 }
 
@@ -243,36 +308,62 @@ export function ConsoleNotFoundPage({
     (other) => other !== section
   );
   const otherLinks = others.map((other) =>
-    React.createElement(NavigationLink, {
-      key: other,
-      href: canonicalNavPath(other),
-      className: SECONDARY_BUTTON_CLASS
-    }, other)
+    React.createElement(
+      NavigationLink,
+      {
+        key: other,
+        href: canonicalNavPath(other),
+        className: SECONDARY_BUTTON_CLASS
+      },
+      other
+    )
   );
-  const links = React.createElement("div", {
-    className: "mt-6 flex flex-wrap items-center justify-center gap-3"
-  }, React.createElement(NavigationLink, {
-    href: escape.href,
-    className: PRIMARY_BUTTON_CLASS
-  }, escape.label), ...otherLinks);
-  const panel = React.createElement("div", {
-    className: `${DETAIL_PANEL_CLASS} flex flex-col items-center justify-center py-16 text-center`,
-    "data-testid": "not-found-page"
-  },
-    React.createElement("span", {
-      className: "mb-2 font-mono text-4xl font-bold tracking-tight text-fg-muted"
-    }, "404"),
-    React.createElement("p", { className: `mt-2 max-w-md text-sm ${MUTED_TEXT_CLASS}` },
+  const links = React.createElement(
+    "div",
+    {
+      className: "mt-6 flex flex-wrap items-center justify-center gap-3"
+    },
+    React.createElement(
+      NavigationLink,
+      {
+        href: escape.href,
+        className: PRIMARY_BUTTON_CLASS
+      },
+      escape.label
+    ),
+    ...otherLinks
+  );
+  const panel = React.createElement(
+    "div",
+    {
+      className: `${DETAIL_PANEL_CLASS} flex flex-col items-center justify-center py-16 text-center`,
+      "data-testid": "not-found-page"
+    },
+    React.createElement(
+      "span",
+      {
+        className:
+          "mb-2 font-mono text-4xl font-bold tracking-tight text-fg-muted"
+      },
+      "404"
+    ),
+    React.createElement(
+      "p",
+      { className: `mt-2 max-w-md text-sm ${MUTED_TEXT_CLASS}` },
       "The address you followed does not map to any active AutoDev Console view or resource."
     ),
     links
   );
-  return React.createElement(AppShell, {
-    title,
-    description: "The requested Console route or resource does not exist."
-  }, React.createElement(PageBody, { feature: "not-found" }, panel),
-  // Failed routes publish the same hydration marker as successful routes.
-  React.createElement(HydrationMarker));
+  return React.createElement(
+    AppShell,
+    {
+      title,
+      description: "The requested Console route or resource does not exist."
+    },
+    React.createElement(PageBody, { feature: "not-found" }, panel),
+    // Failed routes publish the same hydration marker as successful routes.
+    React.createElement(HydrationMarker)
+  );
 }
 
 export interface ConsoleErrorPageProperties {
@@ -328,41 +419,85 @@ export function ConsoleErrorPage({
   // section to borrow a name from.
   const heading =
     title ?? (activeSection === undefined ? "Render failure" : undefined);
-  const digest = error.digest === undefined
-    ? null
-    : React.createElement("span", {
-        className: "rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
-      }, `digest: ${error.digest}`);
-  const failureHeading = React.createElement("div", {
-    className: "flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
-  }, React.createElement("h2", {
-    className: "text-base font-semibold text-error tracking-tight"
-  }, "Console render failure"), digest);
-  const actions = React.createElement("div", {
-    className: "mt-2 flex flex-wrap items-center gap-3"
-  }, React.createElement("button", {
-    type: "button",
-    onClick: () => { reset(); },
-    className: PRIMARY_BUTTON_CLASS
-  }, "Try again"), React.createElement(NavigationLink, {
-    href: escape.href,
-    className: SECONDARY_BUTTON_CLASS
-  }, escape.label));
-  const panel = React.createElement("div", {
-    role: "alert",
-    className: `${DETAIL_PANEL_SHAPE} flex flex-col gap-4 border-error/60 bg-error/10`,
-    "data-testid": "console-error-boundary"
-  }, failureHeading,
-  React.createElement("p", { className: "text-sm text-fg-secondary leading-relaxed" },
-    error.message || "An unexpected error occurred while rendering this page."
-  ),
-  React.createElement("p", { className: MUTED_META_CLASS },
-    "Verify that the AutoDev services are running and check browser/server logs."
-  ), actions);
-  return React.createElement(AppShell, {
-    activeSection,
-    title: heading,
-    description: "An unexpected error occurred while rendering this Console view."
-  }, React.createElement(PageBody, { feature: "error-boundary" }, panel),
-  React.createElement(HydrationMarker));
+  const digest =
+    error.digest === undefined
+      ? null
+      : React.createElement(
+          "span",
+          {
+            className:
+              "rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
+          },
+          `digest: ${error.digest}`
+        );
+  const failureHeading = React.createElement(
+    "div",
+    {
+      className: "flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
+    },
+    React.createElement(
+      "h2",
+      {
+        className: "text-base font-semibold text-error tracking-tight"
+      },
+      "Console render failure"
+    ),
+    digest
+  );
+  const actions = React.createElement(
+    "div",
+    {
+      className: "mt-2 flex flex-wrap items-center gap-3"
+    },
+    React.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => {
+          reset();
+        },
+        className: PRIMARY_BUTTON_CLASS
+      },
+      "Try again"
+    ),
+    React.createElement(
+      NavigationLink,
+      {
+        href: escape.href,
+        className: SECONDARY_BUTTON_CLASS
+      },
+      escape.label
+    )
+  );
+  const panel = React.createElement(
+    "div",
+    {
+      role: "alert",
+      className: `${DETAIL_PANEL_SHAPE} flex flex-col gap-4 border-error/60 bg-error/10`,
+      "data-testid": "console-error-boundary"
+    },
+    failureHeading,
+    React.createElement(
+      "p",
+      { className: "text-sm text-fg-secondary leading-relaxed" },
+      error.message || "An unexpected error occurred while rendering this page."
+    ),
+    React.createElement(
+      "p",
+      { className: MUTED_META_CLASS },
+      "Verify that the AutoDev services are running and check browser/server logs."
+    ),
+    actions
+  );
+  return React.createElement(
+    AppShell,
+    {
+      activeSection,
+      title: heading,
+      description:
+        "An unexpected error occurred while rendering this Console view."
+    },
+    React.createElement(PageBody, { feature: "error-boundary" }, panel),
+    React.createElement(HydrationMarker)
+  );
 }

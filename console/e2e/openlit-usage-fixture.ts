@@ -710,8 +710,8 @@ const server = createServer((request, response) => {
   }
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => {
-      chunks.push(chunk);
-    });
+    chunks.push(chunk);
+  });
   request.on("end", () => {
     respond(requestedScope(Buffer.concat(chunks).toString("utf8")), response);
   });

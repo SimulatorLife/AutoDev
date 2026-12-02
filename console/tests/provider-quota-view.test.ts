@@ -1203,18 +1203,23 @@ test("Runtime routing quota decisions supersede the raw report for provider stat
   const blocked = {
     ...provider,
     routingQuota: {
-      models: [{
-        model: "claude-opus-4-7",
-        exclusion: {
-          source: "quota-axi" as const,
-          scope: "all_models",
-          limitingWindowId: "seven_day",
-          resetsAt: futureIso(60 * 60 * 1000)
+      models: [
+        {
+          model: "claude-opus-4-7",
+          exclusion: {
+            source: "quota-axi" as const,
+            scope: "all_models",
+            limitingWindowId: "seven_day",
+            resetsAt: futureIso(60 * 60 * 1000)
+          }
         }
-      }]
+      ]
     }
   };
-  const blockedRow = rowFor(renderProvidersView(null, ["claude"], [blocked]), "claude");
+  const blockedRow = rowFor(
+    renderProvidersView(null, ["claude"], [blocked]),
+    "claude"
+  );
   assert.match(blockedRow, />Quota exhausted</u);
   assert.doesNotMatch(blockedRow, />Ready</u);
 
@@ -1223,7 +1228,11 @@ test("Runtime routing quota decisions supersede the raw report for provider stat
     routingQuota: { models: [{ model: "claude-opus-4-7", exclusion: null }] }
   };
   const allowedRow = rowFor(
-    renderProvidersView(quotaReport([exhaustedQuotaProvider()]), ["claude"], [allowed]),
+    renderProvidersView(
+      quotaReport([exhaustedQuotaProvider()]),
+      ["claude"],
+      [allowed]
+    ),
     "claude"
   );
   assert.match(allowedRow, />Ready</u);

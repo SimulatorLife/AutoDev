@@ -79,7 +79,9 @@ export async function checkRouterSocketInactive(socketPath: string) {
   await new Promise<void>((resolve, reject) => {
     const probe = createConnection(socketPath);
     probe.setTimeout(1500, () =>
-      probe.destroy(new Error("Timed out checking Router socket: " + socketPath))
+      probe.destroy(
+        new Error("Timed out checking Router socket: " + socketPath)
+      )
     );
     probe.once("connect", () =>
       probe.destroy(

@@ -31,7 +31,9 @@ const SECOND = "abcdef1234567890abcdef12";
 const ROLE = "orchestrator";
 
 test("contended external admission mutations cannot overwrite or resurrect a binding", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-external-lock-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-external-lock-")
+  );
   const home = path.join(root.path, "home");
   const codexHome = path.join(home, ".codex");
   const workspace = path.join(home, "project");
@@ -57,12 +59,14 @@ test("contended external admission mutations cannot overwrite or resurrect a bin
   const before = readExternalWorkspaceState(codexHome);
   assert.throws(
     () => revokeExternalWorkspace(options),
-    (error) => error instanceof ExternalWorkspaceAdmissionError &&
+    (error) =>
+      error instanceof ExternalWorkspaceAdmissionError &&
       error.code === "revision_mismatch"
   );
   assert.throws(
     () => admitExternalWorkspace({ ...options, conversationKey: SECOND }),
-    (error) => error instanceof ExternalWorkspaceAdmissionError &&
+    (error) =>
+      error instanceof ExternalWorkspaceAdmissionError &&
       error.code === "revision_mismatch"
   );
   recordPendingExternalAdmission(codexHome, {
@@ -70,7 +74,10 @@ test("contended external admission mutations cannot overwrite or resurrect a bin
     role: ROLE
   });
   assert.deepEqual(readExternalWorkspaceState(codexHome), before);
-  assert.equal(resolveExternalWorkspaceGrant(codexHome, keys.secret, options), null);
+  assert.equal(
+    resolveExternalWorkspaceGrant(codexHome, keys.secret, options),
+    null
+  );
 
   rmdirSync(lock);
   assert.ok(resolveExternalWorkspaceGrant(codexHome, keys.secret, options));
@@ -80,7 +87,10 @@ test("contended external admission mutations cannot overwrite or resurrect a bin
     conversationKey: SECOND,
     role: ROLE
   });
-  assert.equal(resolveExternalWorkspaceGrant(codexHome, keys.secret, options), null);
+  assert.equal(
+    resolveExternalWorkspaceGrant(codexHome, keys.secret, options),
+    null
+  );
   const final = readExternalWorkspaceState(codexHome);
   assert.deepEqual(final.bindings, []);
   assert.equal(final.pending[0]?.conversationKey, SECOND);
@@ -88,7 +98,9 @@ test("contended external admission mutations cannot overwrite or resurrect a bin
 });
 
 test("a replaced workspace symlink does not transfer its authorization", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-external-path-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-external-path-")
+  );
   const home = root.path;
   const codexHome = path.join(home, ".codex");
   const workspace = path.join(home, "project");
@@ -110,22 +122,32 @@ test("a replaced workspace symlink does not transfer its authorization", () => {
   assert.ok(resolveExternalWorkspaceGrant(codexHome, keys.secret, options));
   renameSync(workspace, path.join(home, "moved-project"));
   symlinkSync(other, workspace, "dir");
-  assert.equal(resolveExternalWorkspaceGrant(codexHome, keys.secret, options), null);
+  assert.equal(
+    resolveExternalWorkspaceGrant(codexHome, keys.secret, options),
+    null
+  );
 });
 
 test("a failed mutation releases the external writer lock", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-external-lock-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-external-lock-")
+  );
   const home = root.path;
   const codexHome = path.join(home, ".codex");
   ensureLocalAdmission(codexHome);
-  assert.throws(() => admitExternalWorkspace({
-    codexHome,
-    env: { HOME: home, CODEX_HOME: codexHome },
-    conversationKey: FIRST,
-    role: ROLE,
-    workspace: home,
-    admittedBy: "test"
-  }), (error) => error instanceof ExternalWorkspaceAdmissionError &&
-    error.code === "workspace_refused");
+  assert.throws(
+    () =>
+      admitExternalWorkspace({
+        codexHome,
+        env: { HOME: home, CODEX_HOME: codexHome },
+        conversationKey: FIRST,
+        role: ROLE,
+        workspace: home,
+        admittedBy: "test"
+      }),
+    (error) =>
+      error instanceof ExternalWorkspaceAdmissionError &&
+      error.code === "workspace_refused"
+  );
   assert.equal(existsSync(externalWorkspacesFile(codexHome) + ".lock"), false);
 });

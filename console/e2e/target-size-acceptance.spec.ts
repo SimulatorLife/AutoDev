@@ -52,16 +52,24 @@ test("every interactive target meets the 24px floor", async ({ page }) => {
         "[role='switch']"
       ].join(",");
 
-      const targets = Array.from(document.querySelectorAll(selector), (element) => {
+      const targets = Array.from(
+        document.querySelectorAll(selector),
+        (element) => {
           const style = getComputedStyle(element);
           const rect = element.getBoundingClientRect();
           return { element, rect, style };
-        })
-        .filter((target) => {
-          const { style, rect, element } = target;
-          if (style.display === "none" || style.visibility === "hidden" || element.closest("[hidden]") || (style.pointerEvents === "none")) return false;
-          return rect.width !== 0 || rect.height !== 0;
-        });
+        }
+      ).filter((target) => {
+        const { style, rect, element } = target;
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          element.closest("[hidden]") ||
+          style.pointerEvents === "none"
+        )
+          return false;
+        return rect.width !== 0 || rect.height !== 0;
+      });
 
       /**
       A target whose size is the line's, or that is not visible at all.

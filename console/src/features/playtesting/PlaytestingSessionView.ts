@@ -1566,7 +1566,12 @@ function spectatorOfferSummary(
   const offered = facts?.offeredCandidates ?? null;
   const actionable = facts?.actionableControls ?? null;
   const notOffered = facts?.controlsNotOffered ?? null;
-  if (offered === null || actionable === null || notOffered === null || (notOffered === 0)) {
+  if (
+    offered === null ||
+    actionable === null ||
+    notOffered === null ||
+    notOffered === 0
+  ) {
     return null;
   }
   return React.createElement(
@@ -1783,7 +1788,13 @@ function visualGameSpectatorStage(
             className:
               "inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent"
           },
-          React.createElement(Icon, ({ name: episode.executionProvenance.mode === "adapter-accelerated" ? "bolt" : "globe", size: 14 })),
+          React.createElement(Icon, {
+            name:
+              episode.executionProvenance.mode === "adapter-accelerated"
+                ? "bolt"
+                : "globe",
+            size: 14
+          }),
           episode.executionProvenance.mode === "adapter-accelerated"
             ? "Fast Engine Simulation"
             : "Autonomous Visual AI Player"
@@ -2232,11 +2243,18 @@ function aiGameplayCriticScorecard(
                       React.createElement(
                         NavigationLink,
                         {
-                          key: reference.kind + ":" + reference.id + ":" + String(referenceIndex),
+                          key:
+                            reference.kind +
+                            ":" +
+                            reference.id +
+                            ":" +
+                            String(referenceIndex),
                           href: playtestingEpisodeHref(
                             scope,
                             episode.episodeId,
-                            typeof reference.step === "number" ? reference.step : null
+                            typeof reference.step === "number"
+                              ? reference.step
+                              : null
                           ),
                           className: EVIDENCE_LINK_CLASS,
                           dataAttributes: {
@@ -2384,11 +2402,18 @@ function discoveryAnalystReview(
                       React.createElement(
                         NavigationLink,
                         {
-                          key: reference.kind + ":" + reference.id + ":" + String(referenceIndex),
+                          key:
+                            reference.kind +
+                            ":" +
+                            reference.id +
+                            ":" +
+                            String(referenceIndex),
                           href: playtestingEpisodeHref(
                             scope,
                             review.episodeId,
-                            typeof reference.step === "number" ? reference.step : null
+                            typeof reference.step === "number"
+                              ? reference.step
+                              : null
                           ),
                           className: EVIDENCE_LINK_CLASS,
                           dataAttributes: {
@@ -2445,11 +2470,18 @@ function discoveryAnalystReview(
                     React.createElement(
                       NavigationLink,
                       {
-                        key: reference.kind + ":" + reference.id + ":" + String(referenceIndex),
+                        key:
+                          reference.kind +
+                          ":" +
+                          reference.id +
+                          ":" +
+                          String(referenceIndex),
                         href: playtestingEpisodeHref(
                           scope,
                           review.episodeId,
-                          typeof reference.step === "number" ? reference.step : null
+                          typeof reference.step === "number"
+                            ? reference.step
+                            : null
                         ),
                         className: EVIDENCE_LINK_CLASS
                       },
@@ -2987,7 +3019,10 @@ export function PlaytestingSessionView({
                     { className: "flex flex-col gap-1" },
                     React.createElement(
                       "div",
-                      { className: "flex flex-wrap items-center justify-between gap-2" },
+                      {
+                        className:
+                          "flex flex-wrap items-center justify-between gap-2"
+                      },
                       React.createElement(
                         "span",
                         { className: "text-sm font-medium text-fg" },
@@ -3003,7 +3038,9 @@ export function PlaytestingSessionView({
                     ),
                     React.createElement(
                       "div",
-                      { className: `flex flex-wrap items-center justify-between gap-2 ${MUTED_META_CLASS}` },
+                      {
+                        className: `flex flex-wrap items-center justify-between gap-2 ${MUTED_META_CLASS}`
+                      },
                       React.createElement(
                         "span",
                         null,

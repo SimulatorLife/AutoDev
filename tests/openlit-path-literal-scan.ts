@@ -134,7 +134,11 @@ function matches(target: string, routes: Set<string>): boolean {
       }
       continue;
     }
-    if (routeSegs.every((seg, index) => seg.startsWith("[") || seg === segs[index])) {
+    if (
+      routeSegs.every(
+        (seg, index) => seg.startsWith("[") || seg === segs[index]
+      )
+    ) {
       return true;
     }
   }
@@ -182,7 +186,10 @@ function matchesApi(target: string, routes: Set<string>): boolean {
     }
     if (
       routeSegs.length >= segs.length &&
-      segs.every((s, index) => routeSegs[index]?.startsWith("[") || routeSegs[index] === s)
+      segs.every(
+        (s, index) =>
+          routeSegs[index]?.startsWith("[") || routeSegs[index] === s
+      )
     ) {
       return true;
     }
@@ -260,7 +267,9 @@ export function deadPathLiterals(client: string): string[] {
   const files = walk(source).filter(
     (file) => /\.tsx?$/u.test(file) && !file.includes("__tests__")
   );
-  return files.flatMap((file) => deadPathLiteralsInFile(file, source, pages, api));
+  return files.flatMap((file) =>
+    deadPathLiteralsInFile(file, source, pages, api)
+  );
 }
 
 /**
@@ -301,9 +310,8 @@ export function pagesOutsideMiddleware(client: string): string[] {
     throw new Error("no page patterns parsed from config.matcher");
   return [...pages]
     .filter((page) => page !== "/")
-    .filter(
-      (page) =>
-        patterns.every((p) => !matchesAsMatcherPrefix(p, new Set([page])))
+    .filter((page) =>
+      patterns.every((p) => !matchesAsMatcherPrefix(p, new Set([page])))
     )
     .sort();
 }

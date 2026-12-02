@@ -283,15 +283,17 @@ function sumObserved(
   field: "observedExposure" | "observedUse" | "observedError"
 ): number | null {
   let total = 0;
-  let observedAny = false;
+  let isObservedAny = false;
   for (const skill of skills) {
     const value = telemetry.bySkill.get(skill.name)?.[field] ?? null;
-    if (value !== null) {
-      total += value;
-      observedAny = true;
+    if (value === null) {
+      continue;
     }
+
+    total += value;
+    isObservedAny = true;
   }
-  return observedAny ? total : null;
+  return isObservedAny ? total : null;
 }
 
 export function SkillsView({

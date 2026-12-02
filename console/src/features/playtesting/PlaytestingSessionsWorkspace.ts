@@ -51,8 +51,12 @@ function selectionFromLocation(): {
   const scope = parsePlaytestingScope({
     ...(parameters.has("view") && { view: parameters.get("view") ?? "" }),
     ...(parameters.has("layout") && { layout: parameters.get("layout") ?? "" }),
-    ...(parameters.has("workspaceId") && { workspaceId: parameters.get("workspaceId") ?? "" }),
-    ...(parameters.has("sessions") && { sessions: parameters.getAll("sessions") })
+    ...(parameters.has("workspaceId") && {
+      workspaceId: parameters.get("workspaceId") ?? ""
+    }),
+    ...(parameters.has("sessions") && {
+      sessions: parameters.getAll("sessions")
+    })
   });
   return {
     ids: scope.selectedEpisodeIds,
@@ -264,7 +268,10 @@ export function PlaytestingSessionsWorkspace({
                 React.createElement(
                   "span",
                   { className: "inline-flex items-center gap-1.5" },
-                  React.createElement(Icon, ({ name: option === "list" ? "list" : "grid", size: 14 })),
+                  React.createElement(Icon, {
+                    name: option === "list" ? "list" : "grid",
+                    size: 14
+                  }),
                   option === "list" ? "List" : "Grid"
                 )
               )
@@ -315,9 +322,9 @@ export function PlaytestingSessionsWorkspace({
                 selectedEpisodeIds.length >= PLAYTESTS_MAX_ANALYSIS_SESSIONS;
               const primaryHighlight = episode.highlightClips?.[0] ?? null;
               const highlightSource =
-                primaryHighlight !== null
-                  ? `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(primaryHighlight.id)}?workspaceId=${encodeURIComponent(episode.identity.workspaceId)}`
-                  : null;
+                primaryHighlight === null
+                  ? null
+                  : `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(primaryHighlight.id)}?workspaceId=${encodeURIComponent(episode.identity.workspaceId)}`;
               return React.createElement(
                 "li",
                 {
@@ -337,8 +344,9 @@ export function PlaytestingSessionsWorkspace({
                   "aria-label": `Include session ${episode.episodeId} in analyst review`,
                   "data-playtesting-session-select": episode.episodeId
                 }),
-                highlightSource !== null && primaryHighlight !== null
-                  ? React.createElement(
+                highlightSource === null || primaryHighlight === null
+                  ? null
+                  : React.createElement(
                       NavigationLink,
                       {
                         href: playtestingEpisodeHref(
@@ -363,8 +371,7 @@ export function PlaytestingSessionsWorkspace({
                             : "h-12 w-20 object-cover",
                         "data-playtest-highlight-thumb": primaryHighlight.id
                       })
-                    )
-                  : null,
+                    ),
                 React.createElement(
                   "div",
                   { className: "min-w-0 flex-1" },

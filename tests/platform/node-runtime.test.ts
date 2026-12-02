@@ -39,7 +39,10 @@ test("the supported Node range rejects malformed policy and honors prereleases",
     const manifest = join(repositoryRoot, "package.json");
     for (const node of [undefined, "", "not a version range"]) {
       writeFileSync(manifest, JSON.stringify({ engines: { node } }));
-      assert.throws(() => readNodeRuntimeRange(repositoryRoot), /engines\.node/u);
+      assert.throws(
+        () => readNodeRuntimeRange(repositoryRoot),
+        /engines\.node/u
+      );
     }
     writeFileSync(
       manifest,

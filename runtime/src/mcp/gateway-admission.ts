@@ -231,7 +231,10 @@ export function createGatewayAdmission(
     policy: createExternalProjectPolicy(context)
   };
   const resolveExternal = (conversationKey: string, role: string) =>
-    resolveSelectedExternalWorkspace(selection, admission.secret, { conversationKey, role });
+    resolveSelectedExternalWorkspace(selection, admission.secret, {
+      conversationKey,
+      role
+    });
   const goals = createChatgptGoalStore(
     path.join(mcpGatewayDirectory(context.codexHome), "goals")
   );
@@ -249,16 +252,28 @@ export function createGatewayAdmission(
       goals,
       select(conversationKey, role, nomination, change, canChange) {
         return selectExternalWorkspace(selection, {
-          conversationKey, role, nomination, change,
+          conversationKey,
+          role,
+          nomination,
+          change,
           ...(canChange && { canChange })
         });
       }
     },
     selectExternalForPath(conversationKey, role, paths) {
-      const workspaces = new Set(paths.map((candidate) => selection.policy.resolve(candidate, true)));
-      if (workspaces.size !== 1) throw new Error("The supplied paths do not identify one eligible project.");
+      const workspaces = new Set(
+        paths.map((candidate) => selection.policy.resolve(candidate, true))
+      );
+      if (workspaces.size !== 1)
+        throw new Error(
+          "The supplied paths do not identify one eligible project."
+        );
       const workspace = [...workspaces][0]!;
-      selectExternalWorkspace(selection, { conversationKey, role, nomination: workspace });
+      selectExternalWorkspace(selection, {
+        conversationKey,
+        role,
+        nomination: workspace
+      });
       return resolveExternal(conversationKey, role);
     },
     recordPendingExternal(conversationKey, role) {

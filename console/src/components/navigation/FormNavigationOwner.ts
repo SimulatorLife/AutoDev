@@ -730,8 +730,9 @@ function formFeedbackMessage(
 ): string {
   const fromAttribute = form.getAttribute?.(attribute)?.trim();
   if (fromAttribute) return fromAttribute;
-  const fromDataset = (form as { readonly dataset?: Record<string, string | undefined> })
-    .dataset?.[datasetKey]?.trim();
+  const fromDataset = (
+    form as { readonly dataset?: Record<string, string | undefined> }
+  ).dataset?.[datasetKey]?.trim();
   return fromDataset || fallback;
 }
 
@@ -1034,7 +1035,11 @@ export function registerFormNavigation(
 
   const handleClick = (event: Event): void => {
     const targetElement = (event as MouseEvent).target;
-    if (!targetElement || typeof (targetElement as Element).closest !== "function") return;
+    if (
+      !targetElement ||
+      typeof (targetElement as Element).closest !== "function"
+    )
+      return;
     const submitter = (targetElement as Element).closest(
       'button[type="submit"], input[type="submit"], button:not([type]), input[type="image"]'
     );
@@ -1249,7 +1254,10 @@ export function FormNavigationOwner({
       } catch {
         return;
       }
-      if (parsed.origin !== globalThis.location.origin || parsed.hash.length < 2) {
+      if (
+        parsed.origin !== globalThis.location.origin ||
+        parsed.hash.length < 2
+      ) {
         return;
       }
       let fragmentId: string;

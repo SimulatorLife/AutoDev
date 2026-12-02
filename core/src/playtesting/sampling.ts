@@ -102,7 +102,7 @@ export function allocatePlaytestSurveillanceStrata(
   groups: readonly StratumGroup[],
   budget: number
 ): readonly PlaytestStratumAllocation[] {
-  if (!Number.isInteger(budget) || budget < 0) {
+  if (!Number.isSafeInteger(budget) || budget < 0) {
     throw new TypeError("Surveillance budget must be a non-negative integer.");
   }
   const seenStrata = new Set<string>();
@@ -192,7 +192,7 @@ export function samplePlaytestSurveillance(
   budget: number,
   seed: string
 ): PlaytestSurveillanceSample {
-  if (!Number.isInteger(budget) || budget < 0) {
+  if (!Number.isSafeInteger(budget) || budget < 0) {
     throw new TypeError("Surveillance budget must be a non-negative integer.");
   }
   if (!seed.trim()) throw new TypeError("Surveillance seed must be non-empty.");
@@ -325,7 +325,7 @@ export function samplePlaytestDiscovery(
   seed: string,
   rankedBy: string
 ): PlaytestDiscoverySample {
-  if (!Number.isInteger(budget) || budget < 0) {
+  if (!Number.isSafeInteger(budget) || budget < 0) {
     throw new TypeError("Discovery budget must be a non-negative integer.");
   }
   if (!seed.trim() || !rankedBy.trim()) {

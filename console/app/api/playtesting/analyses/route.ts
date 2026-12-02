@@ -43,10 +43,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
   const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
-  if (
-    form === null ||
-    form.keys().some((key) => !ALLOWED_FIELDS.has(key))
-  ) {
+  if (form === null || form.keys().some((key) => !ALLOWED_FIELDS.has(key))) {
     return jsonErrorResponse(
       400,
       "autodev_console_playtesting_invalid_request",

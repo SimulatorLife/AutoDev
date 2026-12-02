@@ -1097,7 +1097,10 @@ test("extractFormData extracts synthetic form fields and appends submitter entry
   };
 
   const parameters = extractFormData(form, submitter);
-  assert.equal(parameters.toString(), "token=xyz&option=two&flag=on&action=save");
+  assert.equal(
+    parameters.toString(),
+    "token=xyz&option=two&flag=on&action=save"
+  );
 });
 
 test("scroll and focus: preserves window scroll position and restores element focus with preventScroll", async () => {
@@ -1146,7 +1149,7 @@ test("scroll and focus: preserves window scroll position and restores element fo
       value: mockDocument,
       configurable: true,
       writable: true
-    },
+    }
   });
 
   try {
@@ -1186,7 +1189,7 @@ test("scroll and focus: preserves window scroll position and restores element fo
         value: originalDocument,
         configurable: true,
         writable: true
-      },
+      }
     });
   }
 });

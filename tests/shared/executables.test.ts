@@ -179,10 +179,30 @@ test("OPENCLI_BIN still wins over the package", async (t) => {
 });
 
 const managedClis = [
-  { name: "codex", packageName: "@openai/codex", override: "CODEX_BIN", lookup: "findCodexBinary" },
-  { name: "claude", packageName: "@anthropic-ai/claude-code", override: "CLAUDE_BIN", lookup: "findClaudeBinary" },
-  { name: "copilot", packageName: "@github/copilot", override: "COPILOT_BIN", lookup: "findCopilotBinary" },
-  { name: "mcode", packageName: "@minimax-ai/code", override: "MCODE_BIN", lookup: "findMcodeBinary" }
+  {
+    name: "codex",
+    packageName: "@openai/codex",
+    override: "CODEX_BIN",
+    lookup: "findCodexBinary"
+  },
+  {
+    name: "claude",
+    packageName: "@anthropic-ai/claude-code",
+    override: "CLAUDE_BIN",
+    lookup: "findClaudeBinary"
+  },
+  {
+    name: "copilot",
+    packageName: "@github/copilot",
+    override: "COPILOT_BIN",
+    lookup: "findCopilotBinary"
+  },
+  {
+    name: "mcode",
+    packageName: "@minimax-ai/code",
+    override: "MCODE_BIN",
+    lookup: "findMcodeBinary"
+  }
 ] as const;
 
 test("agent CLIs resolve only their Runtime package, with explicit overrides", async (t) => {
@@ -199,21 +219,37 @@ test("agent CLIs resolve only their Runtime package, with explicit overrides", a
     const global = installExecutable(join(external, cli.name));
     installExecutable(join(pnpmHome, "bin", cli.name));
     installExecutable(join(home, ".local", "bin", cli.name));
-    assert.equal(lookup(environment), null, `${cli.name} must not fall back to global executables`);
+    assert.equal(
+      lookup(environment),
+      null,
+      `${cli.name} must not fall back to global executables`
+    );
 
-    const directory = join(fixture.root, "runtime", "node_modules", cli.packageName);
+    const directory = join(
+      fixture.root,
+      "runtime",
+      "node_modules",
+      cli.packageName
+    );
     const entry = installExecutable(join(directory, "bin", cli.name));
-    writeFileSync(join(directory, "package.json"), JSON.stringify({
-      name: cli.packageName,
-      bin: { [cli.name]: `bin/${cli.name}` }
-    }));
+    writeFileSync(
+      join(directory, "package.json"),
+      JSON.stringify({
+        name: cli.packageName,
+        bin: { [cli.name]: `bin/${cli.name}` }
+      })
+    );
     assert.equal(lookup(environment), realpathSync(entry));
     assert.equal(lookup({ PATH: "", HOME: home }), realpathSync(entry));
     assert.equal(lookup({ ...environment, [cli.override]: global }), global);
     assert.equal(lookup({ ...environment, [cli.override]: cli.name }), global);
 
     rmSync(entry);
-    assert.equal(lookup(environment), null, "missing package entry is not installed");
+    assert.equal(
+      lookup(environment),
+      null,
+      "missing package entry is not installed"
+    );
   }
 });
 
@@ -222,8 +258,14 @@ test("an invalid explicit agent CLI never falls back to another installation", a
   t.after(fixture.cleanup);
   const runtime = await fixture.load();
   const missing = join(fixture.root, "missing");
-  assert.throws(() => runtime.findCodexBinary({ CODEX_BIN: missing }), /codex CLI is not executable/);
-  assert.throws(() => runtime.resolveCodexBinary({ PATH: "" }), /Codex CLI not found/);
+  assert.throws(
+    () => runtime.findCodexBinary({ CODEX_BIN: missing }),
+    /codex CLI is not executable/
+  );
+  assert.throws(
+    () => runtime.resolveCodexBinary({ PATH: "" }),
+    /Codex CLI not found/
+  );
   assert.equal(runtime.findClaudeBinary({ CLAUDE_BIN: missing }), null);
   assert.equal(runtime.findCopilotBinary({ COPILOT_BIN: missing }), null);
   assert.equal(runtime.findMcodeBinary({ MCODE_BIN: missing }), null);
@@ -234,5 +276,8 @@ test("pnpm global lookup is available for separately managed development tools",
   t.after(fixture.cleanup);
   const pnpmHome = join(fixture.home, "pnpm-home");
   const binary = installExecutable(join(pnpmHome, "bin", "pnpm"));
-  assert.equal(findPnpmGlobalBinary("pnpm", fixture.home, { PNPM_HOME: pnpmHome }), binary);
+  assert.equal(
+    findPnpmGlobalBinary("pnpm", fixture.home, { PNPM_HOME: pnpmHome }),
+    binary
+  );
 });

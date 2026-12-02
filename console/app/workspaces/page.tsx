@@ -115,7 +115,9 @@ export default async function WorkspacesPage({
   // answers. The page itself is about the workspace catalogue, and the
   // Control API answers that in milliseconds.
   const approvals = await readApprovals(workspaceIds, config);
-  const saveOutcome = workspaceSaveOutcomeFromQuery(resolvedSearchParameters.save);
+  const saveOutcome = workspaceSaveOutcomeFromQuery(
+    resolvedSearchParameters.save
+  );
   // A refused write leaves the control based on the revision it was filled
   // from, so the operator's edit is not silently paired with a catalog that
   // has since moved.

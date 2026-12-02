@@ -107,7 +107,11 @@ export function isSearchDestinationMatch(
   result: SearchableDestination,
   query: string
 ): boolean {
-  const words = query.toLowerCase().trim().split(SEARCH_WORD_SEPARATOR).filter(Boolean);
+  const words = query
+    .toLowerCase()
+    .trim()
+    .split(SEARCH_WORD_SEPARATOR)
+    .filter(Boolean);
   const text = `${result.title} ${result.detail} ${result.type}`.toLowerCase();
   return words.every((word) => text.includes(word));
 }

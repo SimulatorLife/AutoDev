@@ -454,10 +454,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         JSON.parse((await call(token, 43, "status")).result.content[0].text);
       const waitForStatus = async (token: string, expected: string[]) => {
         for (let index = 0; index < 100; index += 1) {
-           
           const actual = await status(token);
           if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-           
+
           await delay(20);
         }
         assert.fail("fixture never reached expected pending state");

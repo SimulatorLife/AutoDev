@@ -50,7 +50,9 @@ export function buildEpisodeWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.query !== undefined) {
     // The search is a substring match over the columns that identify the
@@ -117,7 +119,9 @@ export function buildFindingWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.fingerprint !== undefined) {
     if (
@@ -167,7 +171,9 @@ export function buildBatchWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.buildSha !== undefined) {
     clauses.push("build_sha = {buildSha:String}");
@@ -185,7 +191,9 @@ export function buildComparisonWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.benchmarkId !== undefined) {
     clauses.push("benchmark_id = {benchmarkId:String}");
@@ -207,7 +215,9 @@ export function buildBenchmarkWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.referenceBuildSha !== undefined) {
     clauses.push("reference_build_sha = {referenceBuildSha:String}");
@@ -225,7 +235,9 @@ export function buildExperimentWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.benchmarkId !== undefined) {
     clauses.push("benchmark_id = {benchmarkId:String}");
@@ -243,7 +255,9 @@ export function buildHumanStudyWhereClause(
 ): BoundWhereClause {
   const base = requireWorkspace(filter.workspaceId);
   const clauses = [...base.clauses];
-  const parameters: Record<string, ClickHouseParameterValue> = { ...base.params };
+  const parameters: Record<string, ClickHouseParameterValue> = {
+    ...base.params
+  };
 
   if (filter.benchmarkId !== undefined) {
     clauses.push("benchmark_id = {benchmarkId:String}");

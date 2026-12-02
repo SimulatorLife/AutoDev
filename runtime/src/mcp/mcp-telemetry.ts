@@ -256,10 +256,13 @@ function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
       description: "Command subscriber scheduling lifecycle events.",
       unit: "{event}"
     }),
-    commandSchedulingWait: meter.createHistogram("autodev.command.scheduling.wait", {
-      description: "Time from submission to execution or joining.",
-      unit: "ms"
-    }),
+    commandSchedulingWait: meter.createHistogram(
+      "autodev.command.scheduling.wait",
+      {
+        description: "Time from submission to execution or joining.",
+        unit: "ms"
+      }
+    ),
     commandCleanups: meter.createCounter("autodev.command.cleanups", {
       description:
         "Descendant process cleanup verification outcomes for Commands MCP.",
@@ -846,7 +849,10 @@ export function recordCommandScheduling(
     };
     state.instruments?.commandScheduling.add(1, attributes);
     if (event === "execute" || event === "join")
-      state.instruments?.commandSchedulingWait.record(Math.max(0, elapsedMs), attributes);
+      state.instruments?.commandSchedulingWait.record(
+        Math.max(0, elapsedMs),
+        attributes
+      );
   } catch {
     // Scheduling never depends on telemetry.
   }
@@ -900,10 +906,14 @@ export async function recordCommandExecutionSpan(
           "autodev.command.id": safeCommandId,
           "autodev.command.class": executionClass,
           ...(safeAutoDevAgentRole(executionContext.role) && {
-            [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevAgentRole(executionContext.role)!
+            [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevAgentRole(
+              executionContext.role
+            )!
           }),
           ...(safeAutoDevWorkspaceKey(executionContext.workspace) && {
-            [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(executionContext.workspace)!
+            [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(
+              executionContext.workspace
+            )!
           })
         }
       },

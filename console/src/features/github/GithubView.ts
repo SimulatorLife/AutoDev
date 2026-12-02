@@ -162,7 +162,7 @@ function facetRow<Option extends string>({
             }`,
             // The selected chip is otherwise distinguishable only by its
             // colour, which is no way to read a selection aloud.
-            ...((option.value === selected) && { "aria-current": "true" })
+            ...(option.value === selected && { "aria-current": "true" })
           },
           option.count === undefined
             ? option.label
@@ -316,12 +316,15 @@ function workflowDefinitionsSection({
             : null
         )
       : null,
-    React.createElement<DataTableProperties<GithubWorkflowDefinition>>(DataTable, {
-      data: narrowed,
-      columns,
-      keyExtractor: (workflow: GithubWorkflowDefinition) => workflow.id,
-      emptyMessage
-    })
+    React.createElement<DataTableProperties<GithubWorkflowDefinition>>(
+      DataTable,
+      {
+        data: narrowed,
+        columns,
+        keyExtractor: (workflow: GithubWorkflowDefinition) => workflow.id,
+        emptyMessage
+      }
+    )
   );
 }
 

@@ -146,11 +146,20 @@ nothing -- the browser is keeping that record either way -- and it is an
 event rather than a question, so it does not need a clock to ask it with.
 */
 function installAnswerObserver(): void {
-  if ((typeof PerformanceObserver === "undefined") || (navigationState.answerObserver !== null)) return;
+  if (
+    typeof PerformanceObserver === "undefined" ||
+    navigationState.answerObserver !== null
+  )
+    return;
   navigationState.answerObserver = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       const key = destinationKeyOf(entry.name);
-      if ((key === null) || (navigationState.activeWaiter === null) || (navigationState.activeWaiter.key !== key)) continue;
+      if (
+        key === null ||
+        navigationState.activeWaiter === null ||
+        navigationState.activeWaiter.key !== key
+      )
+        continue;
       navigationState.activeWaiter.run();
     }
   });
@@ -218,7 +227,8 @@ export function navigateToWholePage(
   page in the router's cache by then, is what commits it.
   */
   const leave = (isFirst: boolean): void => {
-    if ((navigationState.pendingNavigation !== token) || (attempts >= MAX_ATTEMPTS)) return;
+    if (navigationState.pendingNavigation !== token || attempts >= MAX_ATTEMPTS)
+      return;
     if (!isFirst && isAtDestination(href)) return;
     attempts += 1;
     dispatch(router, href, mode, { scroll: options.scroll ?? false });

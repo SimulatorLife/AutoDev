@@ -13,7 +13,9 @@ import {
 
 type JsonRecord = Record<string, unknown>;
 
-export type OpencliExec = (arguments_: readonly string[]) => Promise<JsonRecord[]>;
+export type OpencliExec = (
+  arguments_: readonly string[]
+) => Promise<JsonRecord[]>;
 
 export interface OpencliReply {
   readonly response: string;

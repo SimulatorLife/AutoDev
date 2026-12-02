@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,13 +26,17 @@ import {
 const WORKSPACE = "handshake-fixture";
 
 function deadPid(): number {
-  return Number(execFileSync(process.execPath, ["-p", "process.pid"], {
-    encoding: "utf8"
-  }).trim());
+  return Number(
+    execFileSync(process.execPath, ["-p", "process.pid"], {
+      encoding: "utf8"
+    }).trim()
+  );
 }
 
 function fixture() {
-  const directory = mkdtempSync(path.join(tmpdir(), "autodev-recovery-handshake-"));
+  const directory = mkdtempSync(
+    path.join(tmpdir(), "autodev-recovery-handshake-")
+  );
   const guard = path.join(directory, `command-${WORKSPACE}.lock`);
   return {
     directory,
@@ -56,7 +66,9 @@ test("abandoned preparation is recoverable only with explicit no-launch evidence
     next.release();
 
     writeFileSync(f.guard, `holder=${holder}\nprepared=1\n`, { mode: 0o600 });
-    const released = releaseCommandLease(f.directory, WORKSPACE, { force: false });
+    const released = releaseCommandLease(f.directory, WORKSPACE, {
+      force: false
+    });
     assert.equal(released.released, true);
     assert.match(released.reason, /before registering/u);
 
@@ -66,10 +78,17 @@ test("abandoned preparation is recoverable only with explicit no-launch evidence
     assert.equal(f.lease.tryAcquire(), null);
 
     // Registration alone does not prove that the start gate closed.
-    writeFileSync(f.guard, `holder=${holder}\nprepared=1\ncommand=${deadPid()}\n`, { mode: 0o600 });
+    writeFileSync(
+      f.guard,
+      `holder=${holder}\nprepared=1\ncommand=${deadPid()}\n`,
+      { mode: 0o600 }
+    );
     assert.equal(f.inspect()?.settlement, "unrecorded");
     assert.equal(f.lease.tryAcquire(), null);
-    assert.equal(releaseCommandLease(f.directory, WORKSPACE, { force: false }).released, false);
+    assert.equal(
+      releaseCommandLease(f.directory, WORKSPACE, { force: false }).released,
+      false
+    );
   } finally {
     f.dispose();
   }
@@ -100,40 +119,49 @@ test("supervisor settlement remains authoritative after broker reply timeout", (
   }
 });
 
-test("real supervisor records a closed start gate when IPC disconnects before launch", { timeout: 15_000 }, async () => {
-  const f = fixture();
-  const held = f.lease.tryAcquire();
-  assert.ok(held);
-  assert.notEqual(held.supervisorDescriptor, undefined);
-  const supervisor = fork(
-    fileURLToPath(new URL("../src/mcp/command-supervisor.ts", import.meta.url)),
-    ["--recovery"],
-    {
-      detached: true,
-      execArgv: [],
-      env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
-      stdio: ["ignore", "ignore", "ignore", "ipc", held.supervisorDescriptor!]
+test(
+  "real supervisor records a closed start gate when IPC disconnects before launch",
+  { timeout: 15_000 },
+  async () => {
+    const f = fixture();
+    const held = f.lease.tryAcquire();
+    assert.ok(held);
+    assert.notEqual(held.supervisorDescriptor, undefined);
+    const supervisor = fork(
+      fileURLToPath(
+        new URL("../src/mcp/command-supervisor.ts", import.meta.url)
+      ),
+      ["--recovery"],
+      {
+        detached: true,
+        execArgv: [],
+        env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
+        stdio: ["ignore", "ignore", "ignore", "ipc", held.supervisorDescriptor!]
+      }
+    );
+    const exited = once(supervisor, "exit");
+    try {
+      assert.ok(supervisor.pid);
+      held.noteCommand(supervisor.pid);
+      supervisor.disconnect();
+      await exited;
+      assert.match(
+        readFileSync(f.guard, "utf8"),
+        /supervised-not-started=1\n/u
+      );
+      assert.equal(f.inspect()?.settlement, "settled");
+      assert.equal(f.inspect()?.isCommandAlive, false);
+      assert.equal(f.lease.tryAcquire(), null);
+      held.release();
+      assert.equal(f.inspect(), undefined);
+    } finally {
+      if (supervisor.connected) supervisor.disconnect();
+      await exited.catch(() => {});
+      held.release();
+      f.dispose();
     }
-  );
-  const exited = once(supervisor, "exit");
-  try {
-    assert.ok(supervisor.pid);
-    held.noteCommand(supervisor.pid);
-    supervisor.disconnect();
-    await exited;
-    assert.match(readFileSync(f.guard, "utf8"), /supervised-not-started=1\n/u);
-    assert.equal(f.inspect()?.settlement, "settled");
-    assert.equal(f.inspect()?.isCommandAlive, false);
-    assert.equal(f.lease.tryAcquire(), null);
-    held.release();
-    assert.equal(f.inspect(), undefined);
-  } finally {
-    if (supervisor.connected) supervisor.disconnect();
-    await exited.catch(() => {});
-    held.release();
-    f.dispose();
   }
-});
+);
 
 test("a replaced guard cannot authorize supervisor registration", () => {
   const f = fixture();
@@ -142,7 +170,10 @@ test("a replaced guard cannot authorize supervisor registration", () => {
     assert.ok(held);
     renameSync(f.guard, f.guard + ".old");
     writeFileSync(f.guard, "replacement\n", { mode: 0o600 });
-    assert.throws(() => held.noteCommand(process.pid), /identity changed before launch/u);
+    assert.throws(
+      () => held.noteCommand(process.pid),
+      /identity changed before launch/u
+    );
     assert.throws(() => held.release(), /guard could not be settled/u);
     assert.equal(readFileSync(f.guard, "utf8"), "replacement\n");
   } finally {

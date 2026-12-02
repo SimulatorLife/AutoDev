@@ -117,7 +117,10 @@ test("a finished task keeps its result when the backend that ran it is gone", as
       authorize: () => {}
     });
     assert.equal((await later.getTask(task.taskId))?.status, "completed");
-    assert.equal((await later.getTask(task.taskId))?.statusMessage, "Command completed.");
+    assert.equal(
+      (await later.getTask(task.taskId))?.statusMessage,
+      "Command completed."
+    );
     assert.deepEqual(await later.getTaskResult(task.taskId), result);
   } finally {
     rmSync(directory, { recursive: true, force: true });

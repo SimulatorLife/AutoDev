@@ -11,9 +11,7 @@ import {
   type RouterPersistence,
   setDefaultPersistenceManager
 } from "../src/router/persistence/index.ts";
-import {
-  ROUTING_POLICY
-} from "../src/router/routing-state.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
@@ -87,7 +85,10 @@ function harness(): {
     }
   } as unknown as RouterPersistence);
 
-  const restoreEnvironment = (name: string, previous: string | undefined): void => {
+  const restoreEnvironment = (
+    name: string,
+    previous: string | undefined
+  ): void => {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
   };

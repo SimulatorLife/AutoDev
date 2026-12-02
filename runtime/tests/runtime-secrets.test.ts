@@ -73,11 +73,23 @@ test("Keychain writes reject control characters without calling security", () =>
   for (const code of [0, 9, 10, 13, 31, 127]) {
     const control = String.fromCharCode(code);
     assert.throws(
-      () => writeKeychainSecret(`service${control}`, "value", environment, dependencies),
+      () =>
+        writeKeychainSecret(
+          `service${control}`,
+          "value",
+          environment,
+          dependencies
+        ),
       /Invalid Keychain service name/u
     );
     assert.throws(
-      () => writeKeychainSecret("service", `value${control}`, environment, dependencies),
+      () =>
+        writeKeychainSecret(
+          "service",
+          `value${control}`,
+          environment,
+          dependencies
+        ),
       /free of control characters/u
     );
   }
@@ -109,7 +121,10 @@ test("resolveManagedSecret prefers explicit environment overrides over Keychain"
   );
   assert.equal(calls.length, 1);
 
-  assert.equal(resolveManagedSecret("UNMANAGED_SECRET", environment, dependencies), null);
+  assert.equal(
+    resolveManagedSecret("UNMANAGED_SECRET", environment, dependencies),
+    null
+  );
   assert.equal(calls.length, 1);
 });
 
@@ -152,19 +167,32 @@ test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr
   };
   const environment = { USER: "tester", AUTODEV_DISABLE_KEYCHAIN: "0" };
   const secretValue = 'sk-secret_"quoted" $val';
-  writeKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", secretValue, environment, dependencies);
+  writeKeychainSecret(
+    "AUTODEV_CHATGPT_TUNNEL_API_KEY",
+    secretValue,
+    environment,
+    dependencies
+  );
   assert.deepEqual(invocations[0]?.args, ["-i"]);
   assert.match(invocations[0]?.input ?? "", /-T "\/usr\/bin\/security"/u);
   assert.equal(
-    readKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, { deps: dependencies }),
+    readKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, {
+      deps: dependencies
+    }),
     secretValue
   );
   assert.equal(
-    deleteKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, dependencies),
+    deleteKeychainSecret(
+      "AUTODEV_CHATGPT_TUNNEL_API_KEY",
+      environment,
+      dependencies
+    ),
     true
   );
   assert.equal(
-    readKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, { deps: dependencies }),
+    readKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, {
+      deps: dependencies
+    }),
     null
   );
 });
@@ -202,7 +230,10 @@ test(
         writeKeychainSecret(name, value, environment);
         assert.equal(readKeychainSecret(name, environment), value);
         assert.equal(
-          resolveManagedSecret(name, { ...environment, [name]: "override-val" }),
+          resolveManagedSecret(name, {
+            ...environment,
+            [name]: "override-val"
+          }),
           "override-val"
         );
         assert.equal(deleteKeychainSecret(name, environment), true);

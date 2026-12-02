@@ -191,7 +191,10 @@ export async function runInstallCommand(
         installCocoIndex(dependencyOptions) !== 0 ||
         installCodeGraphContext(dependencyOptions) !== 0 ||
         installPythonLanguageServer(dependencyOptions) !== 0 ||
-        installAntigravity(dependencyOptions, undefined, { ...process.env, HOME: home }) !== 0 ||
+        installAntigravity(dependencyOptions, undefined, {
+          ...process.env,
+          HOME: home
+        }) !== 0 ||
         installOpencliBrowser({ repositoryRoot, codexHome }) !== 0
       )
         return 1;

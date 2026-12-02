@@ -15,9 +15,13 @@ import {
   MUTED_META_CLASS,
   NUMERIC_VALUE_CLASS
 } from "../../components/ui/text-classes.ts";
+import {
+  modelPath,
+  providerPath,
+  providersPath
+} from "../../lib/provider-paths.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
-import { modelPath, providerPath, providersPath } from "../../lib/provider-paths.ts";
 import {
   type ProviderCliVersionState,
   ProviderCliVersionText,

@@ -160,7 +160,8 @@ function boundedVisibleState(input: {
   let truncatedNameCount = 0;
   const controls = carried.map((control) => {
     const name = control.name as string;
-    const isTruncated = name.length > PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH;
+    const isTruncated =
+      name.length > PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH;
     if (isTruncated) truncatedNameCount += 1;
     return {
       controlId: control.controlId as string,
@@ -659,7 +660,13 @@ export function preparePlaytestDiscoveryEvidencePacket(input: {
   }
   const trace = readTrace({ episode, artifacts });
   const traceRowsByStep = new Map(trace.rows.map((row) => [row.step, row]));
-  const {frames, frameHashes, frameIdsByStep, omittedFrames, omittedArtifacts} = collectFrameEvidence({
+  const {
+    frames,
+    frameHashes,
+    frameIdsByStep,
+    omittedFrames,
+    omittedArtifacts
+  } = collectFrameEvidence({
     episode,
     artifacts,
     traceRowsByStep

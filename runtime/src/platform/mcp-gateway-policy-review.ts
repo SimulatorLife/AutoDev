@@ -58,25 +58,27 @@ export function computePolicyDigest(
   runtimeGeneration: string,
   workspace: string
 ): string {
-  return createHash("sha256")
-    .update(role)
-    .update("\n")
-    .update(rawContract)
-    .update("\n")
-    .update(rawPolicy)
-    .update("\n")
-    .update(JSON.stringify(catalogue))
-    .update("\n")
-    .update(JSON.stringify(secretAvailability))
-    .update("\n")
-    .update(commandCatalogue ?? "")
-    // The discovered surface belongs to the installed immutable backend
-    // release and workspace, not just the policy that authorizes it.
-    .update("\n")
-    .update(runtimeGeneration)
-    .update("\n")
-    .update(workspace)
-    .digest("hex");
+  return (
+    createHash("sha256")
+      .update(role)
+      .update("\n")
+      .update(rawContract)
+      .update("\n")
+      .update(rawPolicy)
+      .update("\n")
+      .update(JSON.stringify(catalogue))
+      .update("\n")
+      .update(JSON.stringify(secretAvailability))
+      .update("\n")
+      .update(commandCatalogue ?? "")
+      // The discovered surface belongs to the installed immutable backend
+      // release and workspace, not just the policy that authorizes it.
+      .update("\n")
+      .update(runtimeGeneration)
+      .update("\n")
+      .update(workspace)
+      .digest("hex")
+  );
 }
 
 /**

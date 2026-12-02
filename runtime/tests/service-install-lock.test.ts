@@ -18,18 +18,25 @@ test("service installation records its owner and rejects concurrent installs", a
   const lock = path.join(directory, "install.lock");
   try {
     await withInstallLock(directory, async () => {
-      const owner = JSON.parse(readFileSync(path.join(lock, "owner.json"), "utf8"));
+      const owner = JSON.parse(
+        readFileSync(path.join(lock, "owner.json"), "utf8")
+      );
       assert.equal(owner.pid, process.pid);
       assert.ok(Number.isFinite(Date.parse(owner.createdAt)));
       await assert.rejects(
-        withInstallLock(directory, async () => assert.fail("concurrent install entered")),
+        withInstallLock(directory, async () =>
+          assert.fail("concurrent install entered")
+        ),
         /recorded PID \d+ is live/u
       );
     });
     assert.equal(existsSync(lock), false);
-    await assert.rejects(withInstallLock(directory, async () => {
-      throw new Error("fixture failure");
-    }), /fixture failure/u);
+    await assert.rejects(
+      withInstallLock(directory, async () => {
+        throw new Error("fixture failure");
+      }),
+      /fixture failure/u
+    );
     assert.equal(existsSync(lock), false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -42,7 +49,9 @@ test("unrecorded install locks remain protected and explain recovery", async () 
   try {
     mkdirSync(lock, { mode: 0o700 });
     await assert.rejects(
-      withInstallLock(directory, async () => assert.fail("unknown lock was taken over")),
+      withInstallLock(directory, async () =>
+        assert.fail("unknown lock was taken over")
+      ),
       /lock has no recorded owner/u
     );
     assert.equal(existsSync(lock), true);

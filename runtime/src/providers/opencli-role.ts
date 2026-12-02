@@ -99,9 +99,9 @@ export type OpencliRunner = (
 ) => Promise<OpencliRunResult>;
 
 /** A definitive local or authenticated service admission rejection.
- * No browser turn was submitted. Ordinary transport errors are not proof
- * of non-start, even when their provider error code is the same.
- */
+No browser turn was submitted. Ordinary transport errors are not proof
+of non-start, even when their provider error code is the same.
+*/
 export class OpencliRoleTurnRejected extends OpencliCommandError {}
 
 /**
@@ -355,7 +355,11 @@ export async function runOpencliRoleTurn(
   signal?: AbortSignal
 ): Promise<OpencliRunResult> {
   if (signal?.aborted) {
-    throw new OpencliRoleTurnRejected("OpenCLI turn cancelled before admission.", "CANCELLED", null);
+    throw new OpencliRoleTurnRejected(
+      "OpenCLI turn cancelled before admission.",
+      "CANCELLED",
+      null
+    );
   }
   const token = process.env[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
   if (!token) {
@@ -377,7 +381,11 @@ export async function runOpencliRoleTurn(
     process.env.CODEX_OPENCLI_PROXY_PORT || OPENCLI_DEFAULT_PORT
   );
   if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-    throw new OpencliRoleTurnRejected("Invalid OpenCLI service port.", "COMMAND_EXEC", null);
+    throw new OpencliRoleTurnRejected(
+      "Invalid OpenCLI service port.",
+      "COMMAND_EXEC",
+      null
+    );
   }
   const parsedBody = opencliRoleTurnSchema.safeParse({
     role: task.role,
@@ -390,7 +398,11 @@ export async function runOpencliRoleTurn(
     timeoutSeconds: task.timeoutSeconds
   });
   if (!parsedBody.success) {
-    throw new OpencliRoleTurnRejected("Invalid OpenCLI role turn body.", "INVALID_OUTPUT", null);
+    throw new OpencliRoleTurnRejected(
+      "Invalid OpenCLI role turn body.",
+      "INVALID_OUTPUT",
+      null
+    );
   }
   const body = parsedBody.data;
   const deadline = AbortSignal.timeout(
@@ -439,7 +451,11 @@ export async function runOpencliRoleTurn(
     // executing the site command. A 502 or lost response may follow a
     // submitted turn and must never be classified as non-start.
     if ([400, 401, 403].includes(response.status)) {
-      throw new OpencliRoleTurnRejected(error.message, error.code, error.exitCode);
+      throw new OpencliRoleTurnRejected(
+        error.message,
+        error.code,
+        error.exitCode
+      );
     }
     throw new OpencliCommandError(error.message, error.code, error.exitCode);
   }

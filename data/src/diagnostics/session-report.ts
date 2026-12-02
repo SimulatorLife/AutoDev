@@ -7,8 +7,9 @@ live runtime state, and the persisted router state. The result is the single
 report the Console, the CLI and the skill wrapper all read.
 */
 
-import {   classifyToolFailure,
-compareStrings, 
+import {
+  classifyToolFailure,
+  compareStrings,
   extractCoordinatorThreadId,
   SESSION_DIAGNOSTICS_SCHEMA,
   type SessionDiagnosticsAggregates,

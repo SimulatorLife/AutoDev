@@ -66,7 +66,8 @@ import {
   type CommandWorkspaceLease,
   createCommandsMcpServer,
   effectiveCommands,
-  isCommandEligibleInWorkspace} from "../src/mcp/commands-server.ts";
+  isCommandEligibleInWorkspace
+} from "../src/mcp/commands-server.ts";
 import {
   configureCommandExecutionTelemetry,
   recordCommandExecutionSpan,
@@ -269,8 +270,16 @@ test("the catalogue is strict, and a parameter is only ever a whole argument", (
     { ...fixture, env: { SECRET: "value" } },
     { ...fixture, timeoutMs: 0 },
     { ...fixture, concurrency: "unbounded" },
-    { ...fixture, executionClass: "workspace_mutation", coalescing: "verified_inputs" },
-    { ...fixture, executionClass: "dependency_install", coalescing: "verified_inputs" },
+    {
+      ...fixture,
+      executionClass: "workspace_mutation",
+      coalescing: "verified_inputs"
+    },
+    {
+      ...fixture,
+      executionClass: "dependency_install",
+      coalescing: "verified_inputs"
+    },
     { ...fixture, executable: "git", coalescing: "verified_inputs" }
   ]) {
     assert.throws(() =>
@@ -826,11 +835,18 @@ test(
     timeout: 40_000
   },
   async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-shared-")));
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "autodev-command-shared-"))
+    );
     const base = scopeFixture(root);
     const scope = {
       ...base,
-      toolchainRoots: [...new Set([...base.toolchainRoots, path.dirname(realpathSync(process.execPath))])]
+      toolchainRoots: [
+        ...new Set([
+          ...base.toolchainRoots,
+          path.dirname(realpathSync(process.execPath))
+        ])
+      ]
     };
     const scheduler = new CommandScheduler();
     const running = Promise.withResolvers<void>();
@@ -870,7 +886,8 @@ test(
           };
         }
       });
-      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
       const client = new Client({ name, version: "1.0.0" });
       return { created, client, clientTransport, serverTransport };
     });
@@ -881,13 +898,14 @@ test(
       }
       const first = frontends[0]!.client;
       const second = frontends[1]!.client;
-      const submit = (client: Client) => client.request(
-        {
-          method: "tools/call",
-          params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
-        },
-        createdTask
-      );
+      const submit = (client: Client) =>
+        client.request(
+          {
+            method: "tools/call",
+            params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
+          },
+          createdTask
+        );
       const one = await submit(first);
       await running.promise;
       const two = await submit(second);
@@ -895,8 +913,14 @@ test(
       // The second independent store cannot retrieve the first task.
       await assert.rejects(second.experimental.tasks.getTask(one.task.taskId));
       const results = await Promise.all([
-        first.experimental.tasks.getTaskResult(one.task.taskId, CallToolResultSchema),
-        second.experimental.tasks.getTaskResult(two.task.taskId, CallToolResultSchema)
+        first.experimental.tasks.getTaskResult(
+          one.task.taskId,
+          CallToolResultSchema
+        ),
+        second.experimental.tasks.getTaskResult(
+          two.task.taskId,
+          CallToolResultSchema
+        )
       ]);
       for (const response of results) {
         const result = response.structuredContent as CommandResult;
@@ -907,10 +931,12 @@ test(
       assert.equal(launches, 1);
       assert.equal(acquisitions, 1);
     } finally {
-      await Promise.allSettled(frontends.map(async ({ created, client }) => {
-        await created.close();
-        await client.close();
-      }));
+      await Promise.allSettled(
+        frontends.map(async ({ created, client }) => {
+          await created.close();
+          await client.close();
+        })
+      );
       rmSync(root, { recursive: true, force: true });
     }
   }
@@ -2161,7 +2187,15 @@ test("the installed catalogue is a valid, generic catalogue", () => {
   assert.equal(parsed.commands.build!.executionClass, "workspace_mutation");
   assert.equal(parsed.commands.build!.concurrency, "exclusive");
   assert.equal(parsed.commands.build!.coalescing, undefined);
-  for (const id of ["typecheck", "test", "lint", "knip", "knip_production", "duplicates", "duplicates_similar"]) {
+  for (const id of [
+    "typecheck",
+    "test",
+    "lint",
+    "knip",
+    "knip_production",
+    "duplicates",
+    "duplicates_similar"
+  ]) {
     assert.equal(parsed.commands[id]!.coalescing, "verified_inputs");
   }
   assert.equal(Object.hasOwn(parsed.commands, "format_check"), false);
@@ -2240,7 +2274,9 @@ test(
     const preparedScope = {
       ...scope,
       executables: { ...scope.executables, ...git.executables },
-      toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
+      toolchainRoots: [
+        ...new Set([...scope.toolchainRoots, ...git.toolchainRoots])
+      ]
     };
     const guard = createWorkspaceLease(path.join(root, "run"), "fixture");
     const held = guard.tryAcquire();
@@ -2315,7 +2351,8 @@ test(
       await client.connect(clientTransport);
       const { tools } = await client.listTools();
       assert.equal(
-        tools.find((tool) => tool.name === "git_status")?.annotations?.readOnlyHint,
+        tools.find((tool) => tool.name === "git_status")?.annotations
+          ?.readOnlyHint,
         true
       );
       const [status, confinement] = await Promise.all([
@@ -2333,7 +2370,11 @@ test(
       assert.equal(acquisitions, 0);
       for (const directory of [scope.workspace, scope.scratch, scope.cache])
         assert.equal(existsSync(path.join(directory, "forbidden")), false);
-      assert.equal(guard.tryAcquire(), null, "inspection released the writer's guard");
+      assert.equal(
+        guard.tryAcquire(),
+        null,
+        "inspection released the writer's guard"
+      );
     } finally {
       await created.close();
       await client.close();

@@ -93,7 +93,12 @@ import {
 import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { xacpxRpcResponseSchema } from "../xacpx/orchestration-contracts.ts";
-import { GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_TOOL, GOAL_UI_URI } from "./chatgpt-goal-ui.ts";
+import {
+  GOAL_UI_HTML,
+  GOAL_UI_MIME,
+  GOAL_UI_TOOL,
+  GOAL_UI_URI
+} from "./chatgpt-goal-ui.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
@@ -105,7 +110,8 @@ import {
   mergeNativeTaskCounts,
   nativeTaskCounts,
   type NativeTaskEvidence,
-  type NativeTaskObservation} from "./gateway-observations.ts";
+  type NativeTaskObservation
+} from "./gateway-observations.ts";
 import type {
   McpToolCallCorrelation,
   ToolCallOutcome
@@ -125,7 +131,8 @@ import {
   nominatedWorkspacePaths,
   WORKSPACE_CONTROL_SERVER,
   WORKSPACE_CONTROL_TOOLS,
-  type WorkspaceControl} from "./workspace-control.ts";
+  type WorkspaceControl
+} from "./workspace-control.ts";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRpcId = string | number;
@@ -156,7 +163,10 @@ export function commandRequestTimeout(
 ): number {
   return approvedTimeoutMs === undefined
     ? ordinaryTimeoutMs
-    : Math.max(ordinaryTimeoutMs, approvedTimeoutMs + COMMAND_SETTLEMENT_ALLOWANCE_MS);
+    : Math.max(
+        ordinaryTimeoutMs,
+        approvedTimeoutMs + COMMAND_SETTLEMENT_ALLOWANCE_MS
+      );
 }
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_SESSIONS_PER_SERVER = 256;
@@ -171,25 +181,49 @@ Never return arbitrary upstream stderr, which can include private paths,
 coordinator identifiers or credential material.
 */
 export function classifyXacpxStartupFailure(stderr: string): string {
-  if (/No live router worker generation is available for XACPX orchestration\./u.test(stderr))
+  if (
+    /No live router worker generation is available for XACPX orchestration\./u.test(
+      stderr
+    )
+  )
     return "Router has no live XACPX worker generation";
-  if (/xacpx daemon orchestration IPC is unavailable|connect (?:ENOENT|ECONNREFUSED|ECONNRESET)\b/u.test(stderr))
+  if (
+    /xacpx daemon orchestration IPC is unavailable|connect (?:ENOENT|ECONNREFUSED|ECONNRESET)\b/u.test(
+      stderr
+    )
+  )
     return "Router XACPX orchestration IPC is unavailable";
   if (/connect (?:EACCES|EPERM)\b/u.test(stderr))
     return "Router XACPX IPC connection was denied";
   if (/workspace "[^"\r\n]*" is not configured/u.test(stderr))
     return "XACPX coordinator workspace configuration was rejected";
-  if (/conflicts with an existing logical session|already bound to workspace/u.test(stderr))
+  if (
+    /conflicts with an existing logical session|already bound to workspace/u.test(
+      stderr
+    )
+  )
     return "XACPX coordinator identity conflicts with its registered workspace";
   if (/ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u.test(stderr))
     return "The XACPX worker did not confirm the coordinator request";
-  if (/ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u.test(stderr))
+  if (
+    /ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u.test(
+      stderr
+    )
+  )
     return "The Router could not record XACPX coordinator ownership";
-  if (/ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u.test(stderr))
+  if (
+    /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u.test(
+      stderr
+    )
+  )
     return "The Router worker that owned this XACPX coordinator is gone";
   if (/ORCHESTRATION_UNAVAILABLE/u.test(stderr))
     return "Router XACPX orchestration is unavailable";
-  if (/\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u.test(stderr))
+  if (
+    /\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u.test(
+      stderr
+    )
+  )
     return "XACPX startup encountered a filesystem or process permission denial";
   return "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics";
 }
@@ -296,12 +330,14 @@ type ExternalAdmittedBackendSpec = z.infer<
   typeof externalAdmittedBackendSchema
 >;
 
-const workspaceControlBackendSchema = z.object({
-  kind: z.literal("workspace-control"),
-  server: z.literal(WORKSPACE_CONTROL_SERVER),
-  role: z.string().regex(/^[a-z0-9-]+$/u),
-  tools: z.array(z.enum(WORKSPACE_CONTROL_TOOLS)).min(1)
-}).strict();
+const workspaceControlBackendSchema = z
+  .object({
+    kind: z.literal("workspace-control"),
+    server: z.literal(WORKSPACE_CONTROL_SERVER),
+    role: z.string().regex(/^[a-z0-9-]+$/u),
+    tools: z.array(z.enum(WORKSPACE_CONTROL_TOOLS)).min(1)
+  })
+  .strict();
 
 export const chatgptBackendPoolConfigSchema = z
   .object({
@@ -343,7 +379,9 @@ export interface ChatgptBackendPoolOptions {
   /**
   A production graph query holds this lease until all backend reads settle.
   */
-  readonly acquireCodeGraphReadLease?: (workspace: string) => { release(): void };
+  readonly acquireCodeGraphReadLease?: (workspace: string) => {
+    release(): void;
+  };
   /**
   Ensure the unsandboxed host `ccc run-daemon` is listening before starting or calling a Seatbelt-confined CocoIndex backend.
   */
@@ -384,7 +422,12 @@ export interface ChatgptBackendPoolOptions {
   Pool-owned switch fence and settlement verification.
   */
   readonly isExternalSwitching?: (key: string, role: string) => boolean;
-  readonly changeExternalWorkspace?: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
+  readonly changeExternalWorkspace?: (
+    key: string,
+    role: string,
+    nomination: string,
+    metadata: unknown
+  ) => Promise<{ workspace: string; session: string }>;
   /**
   The gateway's ledger of the tool calls it served.
   */
@@ -667,7 +710,8 @@ class PooledBackendController {
   private readonly shareDiscovery: boolean;
   private readonly observations: GatewayCallObservations | null;
   private readonly chatgptSessions: ChatgptSessionObserver | undefined;
-  private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
+  private readonly ensureCodeGraphWorkspace:
+    ((workspace: string) => void) | undefined;
   private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
   private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
 
@@ -764,9 +808,13 @@ class PooledBackendController {
 
   busyForOwner(owner: string): boolean {
     this.pruneTaskPins();
-    return this.uncertainTaskBackend !== null ||
-      [...this.pending.values()].some((request) => request.taskOwner === owner) ||
-      [...this.taskPins.values()].some((pin) => pin.owner === owner);
+    return (
+      this.uncertainTaskBackend !== null ||
+      [...this.pending.values()].some(
+        (request) => request.taskOwner === owner
+      ) ||
+      [...this.taskPins.values()].some((pin) => pin.owner === owner)
+    );
   }
 
   private canCreateTask(): boolean {
@@ -844,8 +892,7 @@ class PooledBackendController {
       id,
       result: value
     });
-    if (JSONRPCErrorResponseSchema.safeParse(message).success)
-      return failure();
+    if (JSONRPCErrorResponseSchema.safeParse(message).success) return failure();
     if (pending.createsTask) {
       const parsed = CreateTaskResultSchema.safeParse(message.result);
       const task = parsed.success ? parsed.data.task : null;
@@ -927,8 +974,7 @@ class PooledBackendController {
       )
         return failure();
       const related = parsed.data._meta?.[RELATED_TASK_META_KEY];
-      if (related !== undefined && related.taskId !== taskId)
-        return failure();
+      if (related !== undefined && related.taskId !== taskId) return failure();
       this.markTaskTerminal(pin);
       return result(parsed.data);
     }
@@ -1281,15 +1327,17 @@ class PooledBackendController {
         });
       },
       close,
-      kill: () => { void close().catch(() => {}); }
+      kill: () => {
+        void close().catch(() => {});
+      }
     };
     client.onmessage = (message) =>
       this.handleBackendMessage(live, message as unknown as JsonRecord);
-    client.onclose = () => {
+    client.addEventListener("close", () => {
       if (closing) return;
       this.handleBackendExit(live, failureMessage);
       void close().catch(() => {});
-    };
+    });
     try {
       await client.start();
       return live;
@@ -1302,18 +1350,29 @@ class PooledBackendController {
   private async spawnLiveBackend(): Promise<LiveBackend> {
     this.spawns += 1;
     if (this.spec.kind === "workspace-control") {
-      if (!this.workspaceControl) throw new Error("Workspace control is unavailable.");
+      if (!this.workspaceControl)
+        throw new Error("Workspace control is unavailable.");
       const [client, transport] = InMemoryTransport.createLinkedPair();
       const server = createWorkspaceControlServer({
         role: this.spec.role,
         tools: this.spec.tools,
         control: this.workspaceControl,
         conversationKey: chatgptConversationKey,
-        ...(this.isExternalSwitching && { isWorkspaceChanging: this.isExternalSwitching }),
-        changeWorkspace: this.changeExternalWorkspace ?? (async () => { throw new Error("Workspace switching is unavailable."); })
+        ...(this.isExternalSwitching && {
+          isWorkspaceChanging: this.isExternalSwitching
+        }),
+        changeWorkspace:
+          this.changeExternalWorkspace ??
+          (async () => {
+            throw new Error("Workspace switching is unavailable.");
+          })
       });
       await server.connect(transport);
-      return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
+      return this.inMemoryBackend(
+        client,
+        () => server.close(),
+        "Workspace control transport closed"
+      );
     }
     if (this.spec.kind === "remote") {
       const transport = createRemoteMcpTransport(
@@ -1408,7 +1467,10 @@ class PooledBackendController {
         client,
         () => running.close(),
         "Commands transport closed",
-        (tool) => registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined
+        (tool) =>
+          registered.has(tool)
+            ? resolved.catalogue.commands[tool]?.timeoutMs
+            : undefined
       );
     }
     const child = spawn(this.spec.command, this.spec.args, {
@@ -1647,7 +1709,9 @@ class PooledBackendController {
           typeof backendProtocol !== "string" ||
           !SUPPORTED_PROTOCOL_VERSIONS.includes(backendProtocol)
         ) {
-          throw new Error("Backend negotiated an unsupported MCP protocol version");
+          throw new Error(
+            "Backend negotiated an unsupported MCP protocol version"
+          );
         }
         backend.setProtocolVersion?.(backendProtocol);
         const rawCaps = isRecord(initResp.result.capabilities)
@@ -1740,7 +1804,9 @@ class PooledBackendController {
           : undefined;
       if (!next) break;
       if (seenCursors.has(next))
-        throw new Error(`Backend "${this.name}" repeated a tool discovery cursor`);
+        throw new Error(
+          `Backend "${this.name}" repeated a tool discovery cursor`
+        );
       seenCursors.add(next);
       cursor = next;
     } while (cursor);
@@ -1895,7 +1961,8 @@ class PooledBackendController {
       // the client and backend handshakes separately; pinning either to an
       // old revision prevents native Tasks negotiation.
       const negotiatedProtocol =
-        requestedProtocol && SUPPORTED_PROTOCOL_VERSIONS.includes(requestedProtocol)
+        requestedProtocol &&
+        SUPPORTED_PROTOCOL_VERSIONS.includes(requestedProtocol)
           ? requestedProtocol
           : LATEST_PROTOCOL_VERSION;
       if (!this.cachedInitialize) {
@@ -1972,25 +2039,33 @@ class PooledBackendController {
           if (!parsed.success || parsed.data.nextCursor !== undefined)
             return errorResponse(id, "Invalid static resource catalogue");
           const resources = parsed.data.resources.filter(
-            (resource) => resource.uri === GOAL_UI_URI && resource.mimeType === GOAL_UI_MIME
+            (resource) =>
+              resource.uri === GOAL_UI_URI && resource.mimeType === GOAL_UI_MIME
           );
           if (resources.length !== 1)
             return errorResponse(id, "Approved UI resource is unavailable");
           return { jsonrpc: "2.0", id, result: { resources } };
         }
         const parsed = ReadResourceResultSchema.safeParse(response.result);
-        const item = parsed.success && parsed.data.contents.length === 1
-          ? parsed.data.contents[0]
-          : undefined;
-        if (!item || item.uri !== GOAL_UI_URI ||
-            item.mimeType !== GOAL_UI_MIME || !("text" in item) ||
-            item.text !== GOAL_UI_HTML)
+        const item =
+          parsed.success && parsed.data.contents.length === 1
+            ? parsed.data.contents[0]
+            : undefined;
+        if (
+          !item ||
+          item.uri !== GOAL_UI_URI ||
+          item.mimeType !== GOAL_UI_MIME ||
+          !("text" in item) ||
+          item.text !== GOAL_UI_HTML
+        )
           return errorResponse(id, "Unexpected static UI resource content");
         return { jsonrpc: "2.0", id, result: { contents: [item] } };
       } catch (error) {
         return errorResponse(
           id,
-          error instanceof Error ? error.message : "Failed to read approved UI resource"
+          error instanceof Error
+            ? error.message
+            : "Failed to read approved UI resource"
         );
       } finally {
         this.activeCalls = Math.max(0, this.activeCalls - 1);
@@ -2007,7 +2082,8 @@ class PooledBackendController {
       }
       let forwardedParameters = parameters;
       const graphWorkspace =
-        this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_CODEGRAPHCONTEXT
+        this.spec.kind === "stdio" &&
+        this.spec.server === MCP_SERVER_CODEGRAPHCONTEXT
           ? this.spec.cwd
           : undefined;
       if (graphWorkspace !== undefined) {
@@ -2015,11 +2091,17 @@ class PooledBackendController {
           forwardedParameters = {
             ...parameters,
             arguments: scopedCodeGraphArguments(
-              graphWorkspace, toolName, parameters?.arguments
+              graphWorkspace,
+              toolName,
+              parameters?.arguments
             )
           };
         } catch (error) {
-          return errorResponse(id, error instanceof Error ? error.message : "Invalid graph scope", -32_602);
+          return errorResponse(
+            id,
+            error instanceof Error ? error.message : "Invalid graph scope",
+            -32_602
+          );
         }
       }
       if (parameters?.task !== undefined && owner === null) {
@@ -2060,9 +2142,10 @@ class PooledBackendController {
         }> => {
           if (graphWorkspace !== undefined)
             this.ensureCodeGraphWorkspace?.(graphWorkspace);
-          const graphLease = graphWorkspace === undefined
-            ? undefined
-            : this.acquireCodeGraphReadLease?.(graphWorkspace);
+          const graphLease =
+            graphWorkspace === undefined
+              ? undefined
+              : this.acquireCodeGraphReadLease?.(graphWorkspace);
           try {
             if (
               this.spec.kind === "stdio" &&
@@ -2072,20 +2155,36 @@ class PooledBackendController {
               await this.ensureCocoIndexDaemon?.();
             }
             const backend = await this.ensureStarted();
-            if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
-              const preflight = (name: string) => this.sendRawRequest(
-                backend,
-                "tools/call",
-                { name, arguments: scopedCodeGraphArguments(graphWorkspace, name, {}) },
-                id,
-                sessionId,
-                this.toolCallTimeoutMs,
-                owner,
-                signal
-              );
+            if (
+              graphWorkspace !== undefined &&
+              toolName !== "list_indexed_repositories"
+            ) {
+              const preflight = (name: string) =>
+                this.sendRawRequest(
+                  backend,
+                  "tools/call",
+                  {
+                    name,
+                    arguments: scopedCodeGraphArguments(
+                      graphWorkspace,
+                      name,
+                      {}
+                    )
+                  },
+                  id,
+                  sessionId,
+                  this.toolCallTimeoutMs,
+                  owner,
+                  signal
+                );
               const listing = await preflight("list_indexed_repositories");
-              if (listing.error || !verifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
-                throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+              if (
+                listing.error ||
+                !verifyCodeGraphWorkspaceListing(graphWorkspace, listing.result)
+              )
+                throw new Error(
+                  "CodeGraphContext workspace is not indexed or its scope cannot be verified."
+                );
               if (toolName !== "get_repository_stats") {
                 const stats = await preflight("get_repository_stats");
                 verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
@@ -2110,9 +2209,14 @@ class PooledBackendController {
             );
             if (graphWorkspace !== undefined) {
               if (toolName === "list_indexed_repositories") {
-                const listed = verifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
+                const listed = verifyCodeGraphWorkspaceListing(
+                  graphWorkspace,
+                  response.result
+                );
                 if (graphLease && !listed)
-                  throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
+                  throw new Error(
+                    "CodeGraphContext workspace graph disappeared; indexing must be repaired."
+                  );
               } else if (toolName === "get_repository_stats") {
                 verifyCodeGraphWorkspaceStats(graphWorkspace, response.result);
               }
@@ -2324,13 +2428,19 @@ class ScopedController {
   private readonly catalogue: PooledBackendController;
   private readonly scopes = new Map<string, PooledBackendController>();
   private readonly activeOwners = new Map<string, number>();
-  private readonly resolve: (message: JsonRecord, settlementProbe?: boolean) => ScopeResolution;
+  private readonly resolve: (
+    message: JsonRecord,
+    settlementProbe?: boolean
+  ) => ScopeResolution;
   readonly name: string;
 
   constructor(
     name: string,
     catalogueSpec: PooledBackendSpec,
-    resolve: (message: JsonRecord, settlementProbe?: boolean) => ScopeResolution,
+    resolve: (
+      message: JsonRecord,
+      settlementProbe?: boolean
+    ) => ScopeResolution,
     options: ChatgptBackendPoolOptions,
     catalogueDiscovery?: ControllerDiscoveryOptions
   ) {
@@ -2456,7 +2566,8 @@ class ScopedController {
             `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`
           );
     const owner = resolution.owner;
-    if (owner) this.activeOwners.set(owner, (this.activeOwners.get(owner) ?? 0) + 1);
+    if (owner)
+      this.activeOwners.set(owner, (this.activeOwners.get(owner) ?? 0) + 1);
     try {
       return await controller.handleRequest(
         resolution.message,
@@ -2475,8 +2586,12 @@ class ScopedController {
   }
 
   busyForOwner(owner: string): boolean {
-    return (this.activeOwners.get(owner) ?? 0) > 0 ||
-      [...this.scopes.values()].some((controller) => controller.busyForOwner(owner));
+    return (
+      (this.activeOwners.get(owner) ?? 0) > 0 ||
+      [...this.scopes.values()].some((controller) =>
+        controller.busyForOwner(owner)
+      )
+    );
   }
 
   /** Retire the frontend after the Router has acknowledged coordinator close.
@@ -2485,7 +2600,8 @@ class ScopedController {
   async retireScope(key: string): Promise<void> {
     const controller = this.scopes.get(key);
     if (!controller) return;
-    if (controller.busy()) throw new Error("The previous workspace frontend is busy.");
+    if (controller.busy())
+      throw new Error("The previous workspace frontend is busy.");
     this.scopes.delete(key);
     await controller.close();
   }
@@ -2606,20 +2722,44 @@ function admitted(
       if (isExternal) {
         conversationKey = chatgptConversationKey(meta);
         if (!conversationKey)
-          return refuse(`${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`);
-        if (!settlementProbe && options.isExternalSwitching?.(conversationKey, spec.role)) {
-          return refuse("This conversation is changing workspace; retry after selection settles.");
+          return refuse(
+            `${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`
+          );
+        if (
+          !settlementProbe &&
+          options.isExternalSwitching?.(conversationKey, spec.role)
+        ) {
+          return refuse(
+            "This conversation is changing workspace; retry after selection settles."
+          );
         }
-        claims = admission.resolveExternal?.(conversationKey, spec.role) ?? null;
-        if (!claims && message.method === "tools/call" && admission.selectExternalForPath) {
+        claims =
+          admission.resolveExternal?.(conversationKey, spec.role) ?? null;
+        if (
+          !claims &&
+          message.method === "tools/call" &&
+          admission.selectExternalForPath
+        ) {
           const name = parameters.name;
           if (typeof name === "string" && spec.tools.includes(name)) {
-            const paths = nominatedWorkspacePaths(spec.server, name, parameters.arguments);
+            const paths = nominatedWorkspacePaths(
+              spec.server,
+              name,
+              parameters.arguments
+            );
             if (paths.length > 0) {
               try {
-                claims = admission.selectExternalForPath(conversationKey, spec.role, paths);
+                claims = admission.selectExternalForPath(
+                  conversationKey,
+                  spec.role,
+                  paths
+                );
               } catch (error) {
-                return refuse(error instanceof Error ? error.message : "Workspace selection failed.");
+                return refuse(
+                  error instanceof Error
+                    ? error.message
+                    : "Workspace selection failed."
+                );
               }
             }
           }
@@ -2629,20 +2769,30 @@ function admitted(
           // not as a prerequisite to ordinary in-policy assignment.
           if (message.method === "tools/call")
             admission.recordPendingExternal?.(conversationKey, spec.role);
-          return refuse(`External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`);
+          return refuse(
+            `External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`
+          );
         }
       } else {
-        claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
+        claims = verifySessionGrant(
+          admission.secret,
+          meta[SESSION_GRANT_META_KEY]
+        );
         if (!claims)
-          return refuse(`${name} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`);
+          return refuse(
+            `${name} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`
+          );
       }
       if (claims.role !== spec.role)
-        return refuse(`This session's grant is for the ${claims.role} role, not ${spec.role}.`);
+        return refuse(
+          `This session's grant is for the ${claims.role} role, not ${spec.role}.`
+        );
       // Neither a local signed grant nor any caller-supplied grant on an
       // external route is forwarded to the backend.
       const { [SESSION_GRANT_META_KEY]: _grant, ...forwardedMeta } = meta;
       const { workspace, session, role, runtimeSession } = claims;
-      const coordinator = spec.server === MCP_SERVER_XACPX ? session : undefined;
+      const coordinator =
+        spec.server === MCP_SERVER_XACPX ? session : undefined;
       return {
         key: JSON.stringify([workspace, coordinator ?? null]),
         spec: () => provisioned(workspace, coordinator),
@@ -2705,10 +2855,15 @@ async function closeIdleWorkspaceCoordinator(
     const deadline = setTimeout(() => finish(false), 45_000);
     deadline.unref();
     socket.setEncoding("utf8");
-    socket.once("connect", () => socket.write(JSON.stringify({
-      id, method: XACPX_WORKSPACE_RETIRE_METHOD,
-      params: { coordinatorSession, workspace }
-    }) + "\n"));
+    socket.once("connect", () =>
+      socket.write(
+        JSON.stringify({
+          id,
+          method: XACPX_WORKSPACE_RETIRE_METHOD,
+          params: { coordinatorSession, workspace }
+        }) + "\n"
+      )
+    );
     socket.on("data", (chunk: string) => {
       buffer += chunk;
       if (Buffer.byteLength(buffer, "utf8") > 16_384) {
@@ -2716,11 +2871,18 @@ async function closeIdleWorkspaceCoordinator(
         return;
       }
       const newline = buffer.indexOf("\n");
-      if (newline < 0) return;
+      if (newline === -1) return;
       try {
-        const reply = xacpxRpcResponseSchema.parse(JSON.parse(buffer.slice(0, newline)));
-        finish(reply.id === id && reply.ok && isRecord(reply.result) &&
-          reply.result.coordinatorSession === coordinatorSession && reply.result.closed === true);
+        const reply = xacpxRpcResponseSchema.parse(
+          JSON.parse(buffer.slice(0, newline))
+        );
+        finish(
+          reply.id === id &&
+            reply.ok &&
+            isRecord(reply.result) &&
+            reply.result.coordinatorSession === coordinatorSession &&
+            reply.result.closed === true
+        );
       } catch {
         finish(false);
       }
@@ -2761,8 +2923,10 @@ export async function startChatgptBackendPool(
   const switchKey = (key: string, role: string) => JSON.stringify([key, role]);
   const idle = (key: string, session: string) => {
     const owner = `external:${key}:${session}`;
-    return [...controllers.values()].every((controller) =>
-      !(controller instanceof ScopedController) || !controller.busyForOwner(owner)
+    return [...controllers.values()].every(
+      (controller) =>
+        !(controller instanceof ScopedController) ||
+        !controller.busyForOwner(owner)
     );
   };
 
@@ -2770,7 +2934,10 @@ export async function startChatgptBackendPool(
   // coordinator. Lists are not evidence of settlement: only its owning
   // Router generation can acknowledge an idle close.
   async function delegationSettled(
-    key: string, role: string, previous: { workspace: string; session: string }, meta: unknown
+    key: string,
+    role: string,
+    previous: { workspace: string; session: string },
+    meta: unknown
   ): Promise<boolean> {
     const controller = controllers.get(`${role}.${MCP_SERVER_XACPX}`);
     if (!controller) return true;
@@ -2778,29 +2945,62 @@ export async function startChatgptBackendPool(
     if (!(controller instanceof ScopedController) || !admission) return false;
     const bindingIsCurrent = () => {
       const claims = admission.resolveExternal?.(key, role);
-      return claims?.workspace === previous.workspace &&
-        claims.session === previous.session && claims.role === role;
+      return (
+        claims?.workspace === previous.workspace &&
+        claims.session === previous.session &&
+        claims.role === role
+      );
     };
     if (!bindingIsCurrent()) return false;
-    const provision = admission.provision(MCP_SERVER_XACPX, role, previous.workspace, previous.session, "external");
+    const provision = admission.provision(
+      MCP_SERVER_XACPX,
+      role,
+      previous.workspace,
+      previous.session,
+      "external"
+    );
     const environment = { ...options.gatewayEnv, ...provision.env };
     const coordinator = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
     if (!coordinator) return false;
     const session = controller.createSession();
     try {
-      const reply = await controller.handleRequest({
-        jsonrpc: "2.0", id: "task_list", method: "tools/call",
-        params: { name: "task_list", arguments: {}, _meta: meta }
-      }, session.id, undefined, true);
+      const reply = await controller.handleRequest(
+        {
+          jsonrpc: "2.0",
+          id: "task_list",
+          method: "tools/call",
+          params: { name: "task_list", arguments: {}, _meta: meta }
+        },
+        session.id,
+        undefined,
+        true
+      );
       const result = isRecord(reply?.result) ? reply.result : null;
-      const structured = isRecord(result?.structuredContent) ? result.structuredContent : null;
-      if (!result || result.isError === true || !structured || !Array.isArray(structured.tasks)) return false;
-      if (!idle(key, previous.session) || !bindingIsCurrent()) return false;
+      const structured = isRecord(result?.structuredContent)
+        ? result.structuredContent
+        : null;
+      if (
+        !result ||
+        result.isError === true ||
+        !structured ||
+        !Array.isArray(structured.tasks) ||
+        !idle(key, previous.session) ||
+        !bindingIsCurrent()
+      )
+        return false;
       // Use the same environment and socket resolver as the scoped launcher.
       // No caller-provided coordinator or socket is accepted.
-      if (!await closeIdleWorkspaceCoordinator(resolveXacpxOrchestrationSocketPath(undefined, environment), coordinator, previous.workspace))
+      if (
+        !(await closeIdleWorkspaceCoordinator(
+          resolveXacpxOrchestrationSocketPath(undefined, environment),
+          coordinator,
+          previous.workspace
+        ))
+      )
         return false;
-      await controller.retireScope(JSON.stringify([previous.workspace, previous.session]));
+      await controller.retireScope(
+        JSON.stringify([previous.workspace, previous.session])
+      );
       return true;
     } catch {
       return false;
@@ -2809,11 +3009,17 @@ export async function startChatgptBackendPool(
     }
   }
 
-  async function changeExternalWorkspace(key: string, role: string, nomination: string, metadata: unknown) {
+  async function changeExternalWorkspace(
+    key: string,
+    role: string,
+    nomination: string,
+    metadata: unknown
+  ) {
     const control = options.admission?.workspaceControl;
     if (!control) throw new Error("Workspace control is unavailable.");
     const fence = switchKey(key, role);
-    if (switching.has(fence)) throw new Error("A workspace change is already in progress.");
+    if (switching.has(fence))
+      throw new Error("A workspace change is already in progress.");
     switching.add(fence);
     try {
       const previous = control.get(key, role);
@@ -2821,20 +3027,34 @@ export async function startChatgptBackendPool(
       if (previous?.workspace === destination)
         return control.select(key, role, destination, false);
       const goalIsClear = () =>
-        !previous || control.goals.get({
+        !previous ||
+        control.goals.get({
           conversationKey: key,
           role,
           workspace: previous.workspace,
           session: previous.session
         }).goal === null;
       if (!goalIsClear()) {
-        throw new Error("Clear the current goal before changing workspace; goal ownership never moves.");
+        throw new Error(
+          "Clear the current goal before changing workspace; goal ownership never moves."
+        );
       }
-      if (previous && (!idle(key, previous.session) || !await delegationSettled(key, role, previous, metadata))) {
-        throw new Error("The previous workspace has active or unverified delegation or task activity; settle it before changing workspace.");
+      if (
+        previous &&
+        (!idle(key, previous.session) ||
+          !(await delegationSettled(key, role, previous, metadata)))
+      ) {
+        throw new Error(
+          "The previous workspace has active or unverified delegation or task activity; settle it before changing workspace."
+        );
       }
-      return control.select(key, role, destination, true, (session) =>
-        session === previous?.session && idle(key, session) && goalIsClear()
+      return control.select(
+        key,
+        role,
+        destination,
+        true,
+        (session) =>
+          session === previous?.session && idle(key, session) && goalIsClear()
       );
     } finally {
       switching.delete(fence);
@@ -2848,12 +3068,21 @@ export async function startChatgptBackendPool(
     options.ensureCocoIndexDaemon ?? (() => cocoIndexDaemon!.ensureRunning());
 
   for (const [name, spec] of Object.entries(config.servers)) {
-    controllers.set(name, backendRoute(name, spec, {
-      ...options,
-      ensureCocoIndexDaemon,
-      isExternalSwitching: (key, role) => switching.has(switchKey(key, role)),
-      changeExternalWorkspace
-    }, discoveryCache));
+    controllers.set(
+      name,
+      backendRoute(
+        name,
+        spec,
+        {
+          ...options,
+          ensureCocoIndexDaemon,
+          isExternalSwitching: (key, role) =>
+            switching.has(switchKey(key, role)),
+          changeExternalWorkspace
+        },
+        discoveryCache
+      )
+    );
   }
 
   const server = createServer((request, response) => {

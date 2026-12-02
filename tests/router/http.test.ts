@@ -10,12 +10,8 @@ import {
   requestSession,
   workspaceContextFromRequest
 } from "@simulatorlife/autodev-runtime/router/http";
-import {
-  RoutingPolicy
-} from "@simulatorlife/autodev-runtime/router/routing";
-import {
-  ROUTING_POLICY
-} from "@simulatorlife/autodev-runtime/router/routing-state";
+import { RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { didHandleAcpRoute } from "@simulatorlife/autodev-runtime/xacpx/http";
 import { XacpxSessionManager } from "@simulatorlife/autodev-runtime/xacpx/manager";
 
@@ -277,13 +273,18 @@ test(
       });
       const bodyIdentityResponse = responseRecorder();
       await didHandleAcpRoute(
-        new FakeRequest("POST", "/v1/acp/sessions", { sessionId: "cooled-session-1" }) as any,
+        new FakeRequest("POST", "/v1/acp/sessions", {
+          sessionId: "cooled-session-1"
+        }) as any,
         bodyIdentityResponse,
         "/v1/acp/sessions",
         manager
       );
       assert.equal(bodyIdentityResponse.statusCode, 400);
-      assert.match(JSON.parse(bodyIdentityResponse.body).error, /x-autodev-session-id/u);
+      assert.match(
+        JSON.parse(bodyIdentityResponse.body).error,
+        /x-autodev-session-id/u
+      );
 
       const response = responseRecorder();
       const request = new FakeRequest("POST", "/v1/acp/sessions", {

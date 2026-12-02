@@ -595,20 +595,28 @@ test("a rules entry loads only when it resolves to a file directly in the rules 
     writeFileSync(join(rulesDirectory, "default.rules"), "allow git\n");
     writeFileSync(outside, "allow git\n");
     symlinkSync(outside, join(rulesDirectory, "linked.rules"));
-    writeFileSync(join(rulesDirectory, "nested", "default.rules"), "allow git\n");
+    writeFileSync(
+      join(rulesDirectory, "nested", "default.rules"),
+      "allow git\n"
+    );
 
     assert.equal(
-      ruleEntryLoads(rulesDirectory, join(rulesDirectory, "default.rules")).loads,
+      ruleEntryLoads(rulesDirectory, join(rulesDirectory, "default.rules"))
+        .loads,
       true,
       "a regular file directly in the rules directory is loaded"
     );
     assert.equal(
-      ruleEntryLoads(rulesDirectory, join(rulesDirectory, "linked.rules")).loads,
+      ruleEntryLoads(rulesDirectory, join(rulesDirectory, "linked.rules"))
+        .loads,
       false,
       "a symlink is skipped by Codex, so the entry never lifts the sandbox"
     );
     assert.equal(
-      ruleEntryLoads(rulesDirectory, join(rulesDirectory, "nested", "default.rules")).loads,
+      ruleEntryLoads(
+        rulesDirectory,
+        join(rulesDirectory, "nested", "default.rules")
+      ).loads,
       false,
       "a file below the rules directory is not an entry Codex resolves"
     );

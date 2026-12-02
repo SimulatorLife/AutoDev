@@ -225,7 +225,8 @@ export type PlaytestAdapterFailure = {
 };
 
 export type PlaytestAdapterCallResult =
-  PlaytestAdapterFailure | { readonly ok: true; readonly result: unknown; readonly id: string };
+  | PlaytestAdapterFailure
+  | { readonly ok: true; readonly result: unknown; readonly id: string };
 
 /**
 Summary of protocol cancellation attempts.
@@ -810,7 +811,9 @@ export class PlaytestAdapterClient {
         at: this.now()
       });
       this.failClosed(
-        isOversized ? "Oversized inbound line." : "Invalid inbound line framing.",
+        isOversized
+          ? "Oversized inbound line."
+          : "Invalid inbound line framing.",
         isOversized
           ? PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.quota
           : STANDARD_INVALID_REQUEST
@@ -998,7 +1001,7 @@ export class PlaytestAdapterClient {
         message:
           "game.progress must name an issued request and bounded completed/total counts.",
         at: this.now(),
-        ...((typeof requestId === "string") && { id: requestId })
+        ...(typeof requestId === "string" && { id: requestId })
       });
       this.failClosed(
         "Malformed game.progress notification.",
@@ -1064,7 +1067,7 @@ export class PlaytestAdapterClient {
         kind: "malformed",
         message: "Response received after fail-closed transition.",
         at: this.now(),
-        ...((typeof value.id === "string") && { id: value.id })
+        ...(typeof value.id === "string" && { id: value.id })
       });
       return;
     }
@@ -1075,7 +1078,7 @@ export class PlaytestAdapterClient {
         kind: "malformed",
         message: "Response envelope rejected: " + (error as Error).message,
         at: this.now(),
-        ...((typeof value.id === "string") && { id: value.id })
+        ...(typeof value.id === "string" && { id: value.id })
       });
       this.failClosed("Malformed response envelope.", STANDARD_INVALID_REQUEST);
       return;

@@ -43,30 +43,38 @@ test("overlapping workspaces queue fairly while disjoint workspaces proceed", as
   const scheduler = new CommandScheduler();
   const finish = Promise.withResolvers<CommandResult>();
   const launches: string[] = [];
-  const first = scheduler.submit(request("/workspace/a", "build", {
-    run: () => {
-      launches.push("build");
-      return finish.promise;
-    }
-  }));
-  const second = scheduler.submit(request("/workspace/a/subdir", "test", {
-    run: async () => {
-      launches.push("test");
-      return result("test");
-    }
-  }));
-  const third = scheduler.submit(request("/workspace/a", "lint", {
-    run: async () => {
-      launches.push("lint");
-      return result("lint");
-    }
-  }));
-  const disjoint = scheduler.submit(request("/workspace/b", "other", {
-    run: async () => {
-      launches.push("other");
-      return result("other");
-    }
-  }));
+  const first = scheduler.submit(
+    request("/workspace/a", "build", {
+      run: () => {
+        launches.push("build");
+        return finish.promise;
+      }
+    })
+  );
+  const second = scheduler.submit(
+    request("/workspace/a/subdir", "test", {
+      run: async () => {
+        launches.push("test");
+        return result("test");
+      }
+    })
+  );
+  const third = scheduler.submit(
+    request("/workspace/a", "lint", {
+      run: async () => {
+        launches.push("lint");
+        return result("lint");
+      }
+    })
+  );
+  const disjoint = scheduler.submit(
+    request("/workspace/b", "other", {
+      run: async () => {
+        launches.push("other");
+        return result("other");
+      }
+    })
+  );
   try {
     assert.equal((await disjoint).result.status, "succeeded");
     assert.deepEqual(launches, ["build", "other"]);
@@ -80,28 +88,34 @@ test("overlapping workspaces queue fairly while disjoint workspaces proceed", as
 test("queued cancellation and revocation do not launch another subprocess", async () => {
   const scheduler = new CommandScheduler();
   const finish = Promise.withResolvers<CommandResult>();
-  const first = scheduler.submit(request("/workspace/a", "build", {
-    run: () => finish.promise
-  }));
+  const first = scheduler.submit(
+    request("/workspace/a", "build", {
+      run: () => finish.promise
+    })
+  );
   const controller = new AbortController();
   let launches = 0;
   let isRevoked = false;
-  const cancelled = scheduler.submit(request("/workspace/a", "test", {
-    signal: controller.signal,
-    run: async () => {
-      launches++;
-      return result("test");
-    }
-  }));
-  const revocable = scheduler.submit(request("/workspace/a", "lint", {
-    authorize: () => {
-      if (isRevoked) throw new Error("revoked");
-    },
-    run: async () => {
-      launches++;
-      return result("lint");
-    }
-  }));
+  const cancelled = scheduler.submit(
+    request("/workspace/a", "test", {
+      signal: controller.signal,
+      run: async () => {
+        launches++;
+        return result("test");
+      }
+    })
+  );
+  const revocable = scheduler.submit(
+    request("/workspace/a", "lint", {
+      authorize: () => {
+        if (isRevoked) throw new Error("revoked");
+      },
+      run: async () => {
+        launches++;
+        return result("lint");
+      }
+    })
+  );
   try {
     controller.abort();
     isRevoked = true;
@@ -118,30 +132,39 @@ test("uncertain execution cleanup prevents conflicting launches, not disjoint wo
   const scheduler = new CommandScheduler();
   const finish = Promise.withResolvers<CommandResult>();
   const releases: (boolean | undefined)[] = [];
-  const first = scheduler.submit(request("/workspace/a", "build", {
-    acquire: () => ({
-      noteCommand() {},
-      release: (verified) => { releases.push(verified); }
-    }),
-    run: async (_signal, _lease, uncertain) => {
-      const outcome = await finish.promise;
-      uncertain();
-      return outcome;
-    }
-  }));
+  const first = scheduler.submit(
+    request("/workspace/a", "build", {
+      acquire: () => ({
+        noteCommand() {},
+        release: (verified) => {
+          releases.push(verified);
+        }
+      }),
+      run: async (_signal, _lease, uncertain) => {
+        const outcome = await finish.promise;
+        uncertain();
+        return outcome;
+      }
+    })
+  );
   let conflictLaunches = 0;
-  const conflicting = scheduler.submit(request("/workspace/a/subdir", "test", {
-    run: async () => {
-      conflictLaunches++;
-      return result("test");
-    }
-  }));
+  const conflicting = scheduler.submit(
+    request("/workspace/a/subdir", "test", {
+      run: async () => {
+        conflictLaunches++;
+        return result("test");
+      }
+    })
+  );
   finish.resolve(result("build", "failed"));
   assert.equal((await first).cleanupVerified, false);
   assert.deepEqual(releases, [false]);
   assert.equal((await conflicting).result.status, "infrastructure_error");
   assert.equal(conflictLaunches, 0);
-  assert.equal((await scheduler.submit(request("/workspace/b", "other"))).result.status, "succeeded");
+  assert.equal(
+    (await scheduler.submit(request("/workspace/b", "other"))).result.status,
+    "succeeded"
+  );
 });
 
 test("read-only inspection does not wait for or acquire a mutation guard", async () => {

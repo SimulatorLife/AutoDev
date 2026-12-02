@@ -76,7 +76,12 @@ function verdictPass(verdict: string | undefined): boolean | null {
 The identity and timing every row needs before it can describe a run.
 */
 function hasUsableIdentity(row: RawClickHouseEvaluationRow): boolean {
-  if (typeof row.id !== "string" || row.id.trim().length === 0 || typeof row.created_at !== "string" || row.created_at.trim().length === 0)
+  if (
+    typeof row.id !== "string" ||
+    row.id.trim().length === 0 ||
+    typeof row.created_at !== "string" ||
+    row.created_at.trim().length === 0
+  )
     return false;
   if (
     row.span_id !== undefined &&

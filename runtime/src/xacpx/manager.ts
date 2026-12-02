@@ -344,14 +344,24 @@ type AcpStartupStage =
   "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
 type AcpStartupFailureKind = "deadline" | "cancelled" | "rejected";
 
+export interface AcpCleanupTaskFailure {
+  readonly message: string;
+  readonly failureClass: string | null;
+  readonly partialOutput: string;
+}
+
 export class AcpSessionCleanupFailure extends Error {
+  readonly cleanupReason: string;
+  readonly taskFailure: AcpCleanupTaskFailure | null;
+
   constructor(
     cause: unknown,
     startup?: {
       stage: AcpStartupStage;
       kind: AcpStartupFailureKind;
       error: unknown;
-    }
+    },
+    taskFailure?: AcpCleanupTaskFailure | null
   ) {
     // Only locally generated fixed diagnostics are exposed; arbitrary
     // provider stderr, request data and credentials must not enter history.
@@ -371,6 +381,8 @@ export class AcpSessionCleanupFailure extends Error {
       }
     );
     this.name = "AcpSessionCleanupFailure";
+    this.cleanupReason = cleanup;
+    this.taskFailure = taskFailure ?? null;
   }
 }
 
@@ -494,13 +506,35 @@ function classifyAcpDiagnostic(
       return new AcpTurnFailure(text, limit, "", failureClass);
     }
   }
-  if (
-    resolveAcpProviderId(provider) === "antigravity" &&
-    text.length <= 256 &&
-    ANTIGRAVITY_QUOTA_BANNER.test(text)
-  ) {
-    const limit = classifyCliLimit(text);
-    if (limit) return new AcpTurnFailure(text, limit);
+  if (resolveAcpProviderId(provider) === "antigravity") {
+    if (text.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(text)) {
+      const limit = classifyCliLimit(text);
+      if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
+    }
+    // Antigravity can emit progress text earlier in a turn and then append its
+    // standalone quota banner as the final line before stopping with end_turn.
+    // Ignore banners inside open fenced code blocks or quoted prose.
+    const lines = text.split(/\r?\n/u);
+    let lastNonEmptyIndex = lines.length - 1;
+    while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
+      lastNonEmptyIndex -= 1;
+    }
+    if (lastNonEmptyIndex > 0) {
+      const candidate = lines[lastNonEmptyIndex]!.trim();
+      if (candidate.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(candidate)) {
+        let inFence = false;
+        for (let index = 0; index < lastNonEmptyIndex; index += 1) {
+          if (/^\s*```/u.test(lines[index]!)) inFence = !inFence;
+        }
+        if (!inFence) {
+          const limit = classifyCliLimit(candidate);
+          if (limit) {
+            const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
+            return new AcpTurnFailure(candidate, limit, partialOutput, "quota_exhausted");
+          }
+        }
+      }
+    }
   }
   return null;
 }
@@ -1234,7 +1268,9 @@ async function verifyAcpAuthentication(
     throw RequestError.authRequired();
 }
 
-/** Dispose only local SDK resources; this is not executor settlement. */
+/**
+Dispose only local SDK resources; this is not executor settlement.
+*/
 function disposeAcpClient(
   connection: ClientConnection | undefined,
   activeSession?: ActiveSession,
@@ -1462,6 +1498,7 @@ export class XacpxSessionManager {
   private readonly closingSessions = new Map<string, Promise<boolean>>();
   private readonly activeTurns = new Map<string, ActiveTurn>();
   private readonly uncertainCoordinatorCleanup = new Set<string>();
+  private readonly uncertainWorkerCleanup = new Map<string, string>();
   private readonly recoveryTicketFactories = new Map<
     string,
     (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket
@@ -2314,8 +2351,13 @@ export class XacpxSessionManager {
       if (
         (error instanceof AcpSessionCleanupFailure || opencli?.uncertain) &&
         plan.session.parentSessionId
-      )
+      ) {
+        this.uncertainWorkerCleanup.set(
+          plan.session.sessionId,
+          plan.session.parentSessionId
+        );
         this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
+      }
       const detail = acpErrorDetail(error);
       const cancelled = signal?.aborted === true || isOpencliCancelled;
       const isCleanupFailure = error instanceof AcpSessionCleanupFailure;
@@ -2385,7 +2427,12 @@ export class XacpxSessionManager {
           // Internal failure cleanup must not wait for its own turn to settle.
           await this.closeSessionOnce(plan.session.sessionId);
         } catch (cleanupError) {
-          throw new AcpSessionCleanupFailure(cleanupError);
+          throw new AcpSessionCleanupFailure(cleanupError, undefined, {
+            message: detail,
+            failureClass: effectiveFailureClass,
+            partialOutput:
+              error instanceof AcpTurnFailure ? error.partialOutput : ""
+          });
         }
       }
       if (
@@ -2490,24 +2537,79 @@ export class XacpxSessionManager {
         opencli.active.controller.abort();
         await opencli.active.settled;
       }
-      if (opencli?.uncertain && parent)
+      if (opencli?.uncertain && parent) {
+        this.uncertainWorkerCleanup.set(sessionId, parent);
         this.uncertainCoordinatorCleanup.add(parent);
+      }
       const live = this.liveSessions.get(sessionId);
       if (live) {
         await closeLiveAcpSession(live);
         this.liveSessions.delete(sessionId);
       }
+      this.uncertainWorkerCleanup.delete(sessionId);
       const hadPin = this.clearPinnedSession(sessionId);
       this.finishSessionActivity(sessionId);
       return live !== undefined || hadPin;
     } catch (error) {
-      if (parent) this.uncertainCoordinatorCleanup.add(parent);
+      if (parent) {
+        this.uncertainWorkerCleanup.set(sessionId, parent);
+        this.uncertainCoordinatorCleanup.add(parent);
+      }
       throw error;
     }
   }
 
   hasUncertainCoordinatorCleanup(coordinatorSession: string): boolean {
-    return this.uncertainCoordinatorCleanup.has(coordinatorSession);
+    if (this.uncertainCoordinatorCleanup.has(coordinatorSession)) return true;
+    for (const owner of this.uncertainWorkerCleanup.values()) {
+      if (owner === coordinatorSession) return true;
+    }
+    return false;
+  }
+
+  listUncertainWorkers(coordinatorSession: string): string[] {
+    const workers: string[] = [];
+    for (const [workerSession, owner] of this.uncertainWorkerCleanup) {
+      if (owner === coordinatorSession) workers.push(workerSession);
+    }
+    return workers;
+  }
+
+  /**
+  Retire one specific worker whose durable settlement has been verified,
+  without disturbing unrelated healthy persistent workers on the same
+  coordinator.
+  */
+  retireVerifiedSettledWorker(
+    coordinatorSession: string,
+    workerSession: string
+  ): boolean {
+    const pinned = this.pins.get(workerSession);
+    if (
+      pinned &&
+      pinned.parentSessionId !== coordinatorSession
+    ) {
+      return false;
+    }
+    if (
+      this.activeTurns.has(workerSession) ||
+      this.closingSessions.has(workerSession) ||
+      this.opencliSessions.get(workerSession)?.active
+    ) {
+      return false;
+    }
+    const live = this.liveSessions.get(workerSession);
+    if (live) {
+      disposeAcpClient(live.connection, live.activeSession);
+      this.liveSessions.delete(workerSession);
+    }
+    this.uncertainWorkerCleanup.delete(workerSession);
+    this.clearPinnedSession(workerSession);
+    this.finishSessionActivity(workerSession);
+    if (this.listUncertainWorkers(coordinatorSession).length === 0) {
+      this.uncertainCoordinatorCleanup.delete(coordinatorSession);
+    }
+    return true;
   }
 
   /**
@@ -2525,10 +2627,16 @@ export class XacpxSessionManager {
       (session) => session.parentSessionId === coordinatorSession
     );
     const requested = new Set(workerSessions);
-    if (owned.length !== requested.size ||
-        owned.some((session) => !requested.has(session.sessionId)) ||
-        workerSessions.some((id) => this.activeTurns.has(id) ||
-          this.closingSessions.has(id) || this.opencliSessions.get(id)?.active)) {
+    if (
+      owned.length !== requested.size ||
+      owned.some((session) => !requested.has(session.sessionId)) ||
+      workerSessions.some(
+        (id) =>
+          this.activeTurns.has(id) ||
+          this.closingSessions.has(id) ||
+          this.opencliSessions.get(id)?.active
+      )
+    ) {
       return false;
     }
     for (const id of workerSessions) {
@@ -2537,6 +2645,7 @@ export class XacpxSessionManager {
         disposeAcpClient(live.connection, live.activeSession);
         this.liveSessions.delete(id);
       }
+      this.uncertainWorkerCleanup.delete(id);
       this.clearPinnedSession(id);
       this.finishSessionActivity(id);
     }
@@ -2550,6 +2659,9 @@ export class XacpxSessionManager {
   */
   acknowledgeCoordinatorSettlement(coordinatorSession: string): void {
     this.uncertainCoordinatorCleanup.delete(coordinatorSession);
+    for (const [worker, owner] of this.uncertainWorkerCleanup) {
+      if (owner === coordinatorSession) this.uncertainWorkerCleanup.delete(worker);
+    }
   }
 
   async closeAllSessions(): Promise<void> {

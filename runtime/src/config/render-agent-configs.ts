@@ -16,7 +16,10 @@ import {
 import { parse } from "smol-toml";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import {
+  parseArgs as parseArguments,
+  requiredArg as requiredArgument
+} from "./cli-args.ts";
 import {
   ConfigError,
   parseTomlFile,
@@ -155,13 +158,16 @@ export function renderRole(
   ]);
   // A single replacement pass keeps dollar sequences, backslashes, TOML
   // examples and literal marker examples in Markdown exactly as authored.
-  config.developer_instructions = template.replaceAll(PROMPT_MARKER, (marker) => {
-    const replacement = prompts.get(marker);
-    if (replacement === undefined) {
-      throw new ConfigError(`unknown prompt marker ${marker} in ${source}`);
+  config.developer_instructions = template.replaceAll(
+    PROMPT_MARKER,
+    (marker) => {
+      const replacement = prompts.get(marker);
+      if (replacement === undefined) {
+        throw new ConfigError(`unknown prompt marker ${marker} in ${source}`);
+      }
+      return replacement;
     }
-    return replacement;
-  });
+  );
   fillLaunchKeys(config, servers, source);
   validateMcpServers(config, source);
   if (

@@ -270,7 +270,10 @@ export function assertPlaytestExperiment(
   nonEmptyString(experiment.benchmarkId, "PlaytestExperiment.benchmarkId");
 
   assertVersionedReference(experiment.baseline, "PlaytestExperiment.baseline");
-  assertVersionedReference(experiment.treatment, "PlaytestExperiment.treatment");
+  assertVersionedReference(
+    experiment.treatment,
+    "PlaytestExperiment.treatment"
+  );
   if (experiment.baseline.id === experiment.treatment.id) {
     throw new TypeError(
       "PlaytestExperiment baseline and treatment must be distinct approved artifacts."

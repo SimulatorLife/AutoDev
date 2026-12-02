@@ -313,7 +313,9 @@ function readLogTail(
   }
 }
 
-function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps {
+function defaultDependencies(
+  options: ServiceRestartOptions
+): ServiceRestartDeps {
   return {
     launchd: new LaunchdClient(),
     fileExists: existsSync,
@@ -339,10 +341,10 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       try {
         const response = await fetch(url, {
           ...(jsonBody !== undefined && {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: jsonBody
-              }),
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: jsonBody
+          }),
           signal: AbortSignal.timeout(1000)
         });
         return response.ok;
@@ -466,7 +468,8 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       // Check the stable ingress independently from its active worker.
       // An HTTP-ready old ingress must not suppress required IPC repair.
       const expectedSocket = resolveXacpxOrchestrationSocketPath(
-        restartOptions.codexHome, {}
+        restartOptions.codexHome,
+        {}
       );
       const maintenance = await assessRouterIngress(
         status,
@@ -487,11 +490,15 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       // never the active worker's release, before accepting a cutover.
       try {
         if (await ingressReleaseNeedsReplacement(status, release, tree)) {
-          writeErrorLine("Router ingress maintenance required: supervisor executable closure changed.");
+          writeErrorLine(
+            "Router ingress maintenance required: supervisor executable closure changed."
+          );
           return "restart-required";
         }
       } catch (error) {
-        writeErrorLine(`Cannot verify Router ingress release compatibility; keeping the running ingress: ${errorText(error)}`);
+        writeErrorLine(
+          `Cannot verify Router ingress release compatibility; keeping the running ingress: ${errorText(error)}`
+        );
         return "failed";
       }
       if (status.ready && status.activeReleaseName === release.name) {
@@ -543,7 +550,9 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
   };
 }
 
-/** Compare verified immutable ingress code, not worker generation IDs. */
+/**
+Compare verified immutable ingress code, not worker generation IDs.
+*/
 export async function ingressReleaseNeedsReplacement(
   status: IngressStatusResponse,
   publication: RuntimeWorkerRelease,
@@ -555,10 +564,17 @@ export async function ingressReleaseNeedsReplacement(
   if (!isRuntimeSourceGenerationName(running))
     throw new Error("Invalid serving ingress release identity.");
   const root = path.dirname(publication.directory);
-  const release = await resolveRuntimeWorkerRelease(root, path.join(root, running, RUNTIME_WORKER_ENTRY));
-  if (release.name !== running) throw new Error("Serving ingress release identity changed.");
+  const release = await resolveRuntimeWorkerRelease(
+    root,
+    path.join(root, running, RUNTIME_WORKER_ENTRY)
+  );
+  if (release.name !== running)
+    throw new Error("Serving ingress release identity changed.");
   const runningTree = await readVerifiedRuntimeRelease(release);
-  return ingressRuntimeFingerprint(runningTree) !== ingressRuntimeFingerprint(publishedTree);
+  return (
+    ingressRuntimeFingerprint(runningTree) !==
+    ingressRuntimeFingerprint(publishedTree)
+  );
 }
 
 /**
@@ -570,25 +586,43 @@ export async function assessRouterIngress(
   expectedSocket: string,
   expectedSharedStateSocket: string,
   listening: (socket: string, timeoutMs: number) => Promise<boolean>
-): Promise<"compatible" | "older-contract" | "newer-contract" | "socket-mismatch" | "socket-unavailable"> {
+): Promise<
+  | "compatible"
+  | "older-contract"
+  | "newer-contract"
+  | "socket-mismatch"
+  | "socket-unavailable"
+> {
   const version = status.ingressContractVersion;
   const sharedVersion = status.sharedStateContractVersion;
-  if ((typeof version === "number" && version > ROUTER_INGRESS_CONTRACT_VERSION) ||
-      (typeof sharedVersion === "number" && sharedVersion > SHARED_ROUTER_STATE_CONTRACT_VERSION))
+  if (
+    (typeof version === "number" &&
+      version > ROUTER_INGRESS_CONTRACT_VERSION) ||
+    (typeof sharedVersion === "number" &&
+      sharedVersion > SHARED_ROUTER_STATE_CONTRACT_VERSION)
+  )
     return "newer-contract";
-  if (version !== ROUTER_INGRESS_CONTRACT_VERSION ||
-      sharedVersion !== SHARED_ROUTER_STATE_CONTRACT_VERSION) return "older-contract";
+  if (
+    version !== ROUTER_INGRESS_CONTRACT_VERSION ||
+    sharedVersion !== SHARED_ROUTER_STATE_CONTRACT_VERSION
+  )
+    return "older-contract";
   const advertisedCapabilities = Array.isArray(status.sharedStateCapabilities)
     ? new Set(status.sharedStateCapabilities)
     : null;
   if (
     !advertisedCapabilities ||
-    SHARED_ROUTER_STATE_RPC_ACTIONS.some((action) => !advertisedCapabilities.has(action))
+    SHARED_ROUTER_STATE_RPC_ACTIONS.some(
+      (action) => !advertisedCapabilities.has(action)
+    )
   ) {
     return "older-contract";
   }
-  if (status.xacpxSocketPath !== expectedSocket ||
-      status.sharedStateSocketPath !== expectedSharedStateSocket) return "socket-mismatch";
+  if (
+    status.xacpxSocketPath !== expectedSocket ||
+    status.sharedStateSocketPath !== expectedSharedStateSocket
+  )
+    return "socket-mismatch";
   const probes = await Promise.all([
     listening(expectedSocket, 1000),
     listening(expectedSharedStateSocket, 1000)
@@ -658,12 +692,18 @@ function releasePathPatterns(
   }
   const patterns: RegExp[] = [];
   for (const executable of executables) {
-    if (executable[0] !== RUNTIME_SOURCE_LINK || executable.length < 2) continue;
+    if (executable[0] !== RUNTIME_SOURCE_LINK || executable.length < 2)
+      continue;
     const relative = executable.slice(1).join(path.sep);
     for (const root of roots) {
-      const prefix = escapeRegExp(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
+      const prefix = escapeRegExp(
+        root.endsWith(path.sep) ? root : `${root}${path.sep}`
+      );
       patterns.push(
-        new RegExp(`${prefix}\\.src-[0-9a-f]{16}${escapeRegExp(`${path.sep}${relative}`)}(?:\\s|$)`, "u")
+        new RegExp(
+          `${prefix}\\.src-[0-9a-f]{16}${escapeRegExp(`${path.sep}${relative}`)}(?:\\s|$)`,
+          "u"
+        )
       );
     }
   }
@@ -778,8 +818,9 @@ async function reapUnmanaged(
   options: ServiceRestartOptions,
   label: ManagedServiceLabel,
   dependencies: ServiceRestartDeps,
-  pids: readonly number[] = dependencies.listeningPids(servicePort(options, label)) ??
-    []
+  pids: readonly number[] = dependencies.listeningPids(
+    servicePort(options, label)
+  ) ?? []
 ): Promise<boolean> {
   const [pid, ...rest] = pids;
   if (pid === undefined) return true;
@@ -792,9 +833,13 @@ async function reapUnmanaged(
   }
   writeErrorLine(`reaping unmanaged ${label} on port ${port} (pid ${pid})`);
   dependencies.kill(pid, "SIGTERM");
-  if (!(await waitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))) {
+  if (
+    !(await waitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))
+  ) {
     dependencies.kill(pid, "SIGKILL");
-    if (!(await waitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))) {
+    if (
+      !(await waitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))
+    ) {
       writeErrorLine(
         `pid ${pid} still holds port ${port}; ${label} not started`
       );
@@ -901,7 +946,11 @@ KeepAlive service means the process stopped immediately instead of serving,
 and waiting out the readiness budget on it only delays the report.
 */
 function crashLoop(job: JobState): ServiceCheck | null {
-  if ((job.lastExitCode === null) || (job.lastExitCode === SERVICE_TEMPORARY_FAILURE_EXIT_CODE)) return null;
+  if (
+    job.lastExitCode === null ||
+    job.lastExitCode === SERVICE_TEMPORARY_FAILURE_EXIT_CODE
+  )
+    return null;
   return {
     ready: false,
     reason:
@@ -1067,11 +1116,18 @@ function consolePortIsSafeToPublish(
   if (listeners.length === 0) return true;
 
   if (dependencies.launchd.isLoaded(CONSOLE_SERVICE_LABEL)) {
-    const job = parseJobState(readLaunchdJobDump(dependencies, CONSOLE_SERVICE_LABEL));
+    const job = parseJobState(
+      readLaunchdJobDump(dependencies, CONSOLE_SERVICE_LABEL)
+    );
     const foreign = listeners.filter(
       (pid) =>
         pid !== job.pid &&
-        !isOwnedServiceProcess(options, CONSOLE_SERVICE_LABEL, pid, dependencies)
+        !isOwnedServiceProcess(
+          options,
+          CONSOLE_SERVICE_LABEL,
+          pid,
+          dependencies
+        )
     );
     if (foreign.length > 0) {
       writeErrorLine(
@@ -1083,7 +1139,8 @@ function consolePortIsSafeToPublish(
   }
 
   const foreign = listeners.filter(
-    (pid) => !isOwnedServiceProcess(options, CONSOLE_SERVICE_LABEL, pid, dependencies)
+    (pid) =>
+      !isOwnedServiceProcess(options, CONSOLE_SERVICE_LABEL, pid, dependencies)
   );
   if (foreign.length > 0) {
     writeErrorLine(
@@ -1106,7 +1163,9 @@ async function reconcileBootstrappedRouter(
     const result = await activate(options);
     if (result === "activated") return "ok";
     if (result === "restart-required") {
-      writeErrorLine("Router ingress remains incompatible or its required IPC listener is unavailable after bootstrap; refusing another restart.");
+      writeErrorLine(
+        "Router ingress remains incompatible or its required IPC listener is unavailable after bootstrap; refusing another restart."
+      );
       return ACTIVATION_FAILED;
     }
     if (result === "failed") return ACTIVATION_FAILED;
@@ -1115,7 +1174,9 @@ async function reconcileBootstrappedRouter(
       await dependencies.sleep(options.readyDelayMs);
     }
   }
-  writeErrorLine("The Router ingress control socket did not become ready for activation.");
+  writeErrorLine(
+    "The Router ingress control socket did not become ready for activation."
+  );
   return ACTIVATION_FAILED;
 }
 
@@ -1193,7 +1254,9 @@ async function awaitDependency(
   const spec =
     dependency === undefined
       ? undefined
-      : serviceSpecs(options).find((candidate) => candidate.label === dependency);
+      : serviceSpecs(options).find(
+          (candidate) => candidate.label === dependency
+        );
   const [usageReady, dependencyCheck] = await Promise.all([
     label === CONSOLE_SERVICE_LABEL
       ? (usageStackPromise ?? dependencies.ensureUsageStack())
@@ -1326,7 +1389,10 @@ export async function restartServices(
   }
   const consolePlist = plistPath(options, CONSOLE_SERVICE_LABEL);
   const consoleLauncher = servicePaths(options, CONSOLE_SERVICE_LABEL).launcher;
-  if (!dependencies.fileExists(consolePlist) || !dependencies.fileExists(consoleLauncher)) {
+  if (
+    !dependencies.fileExists(consolePlist) ||
+    !dependencies.fileExists(consoleLauncher)
+  ) {
     writeErrorLine(
       "the managed Console LaunchAgent and launcher must be materialized before publishing a production build."
     );

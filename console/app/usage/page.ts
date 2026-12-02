@@ -574,21 +574,21 @@ async function renderSessionScopedPage(
         })
       : (async () => {
           const result = await fetchSessionDiagnostics(
-          sessionId,
-          {
-            includeEfficiency: true,
-            includeFailures: true,
-            includeEvents: true,
-            eventsLimit: viewState.eventsLimit,
-            eventsOffset: viewState.eventsOffset,
-            includeItems: true,
-            itemsLimit: viewState.itemsLimit,
-            itemsOffset: viewState.itemsOffset,
-            ...(viewState.threadId !== undefined && {
-              threadId: viewState.threadId
-            })
-          },
-          config
+            sessionId,
+            {
+              includeEfficiency: true,
+              includeFailures: true,
+              includeEvents: true,
+              eventsLimit: viewState.eventsLimit,
+              eventsOffset: viewState.eventsOffset,
+              includeItems: true,
+              itemsLimit: viewState.itemsLimit,
+              itemsOffset: viewState.itemsOffset,
+              ...(viewState.threadId !== undefined && {
+                threadId: viewState.threadId
+              })
+            },
+            config
           );
           return result.kind === "ok"
             ? { kind: "ok" as const, report: result.data }

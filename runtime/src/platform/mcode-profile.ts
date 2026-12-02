@@ -867,10 +867,18 @@ function mergeOperatorPermissions(
   return { ...current, ...merged };
 }
 
-function isAutoDevelopmentGatewayMcpEntry(serverName: string, entry: unknown): boolean {
-  if (!isRecord(entry) ||
+function isAutoDevelopmentGatewayMcpEntry(
+  serverName: string,
+  entry: unknown
+): boolean {
+  if (
+    !isRecord(entry) ||
     entry.command !== "bash" ||
-    !Array.isArray(entry.args) || entry.args.length !== 2 || entry.args[0] !== "-lc") return false;
+    !Array.isArray(entry.args) ||
+    entry.args.length !== 2 ||
+    entry.args[0] !== "-lc"
+  )
+    return false;
   const script = entry.args[1];
   if (typeof script !== "string") return false;
   return (

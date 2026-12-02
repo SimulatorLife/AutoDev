@@ -51,7 +51,7 @@ deep, and a regex over them trips `security/detect-unsafe-regex` for no gain.
 function advertisedCommands(help: string): Map<string, string[]> {
   const rows = new Map<string, string[]>();
   for (const line of help.split("\n")) {
-    if (!line.startsWith("  ") || line.startsWith(' '.repeat(3))) continue;
+    if (!line.startsWith("  ") || line.startsWith(" ".repeat(3))) continue;
     const parts = line.trim().split(" ");
     const name = parts.at(0);
     if (name === undefined) continue;
@@ -124,8 +124,16 @@ test("a command invoked without its subcommand names the values it accepts", () 
     ["repo", "repo subcommand", "bootstrap"],
     ["playtest", "playtest subcommand", "init, check, or conformance"],
     ["lease", "lease subcommand", "list, or release"],
-    ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, or external"],
-    ["xacpx", "xacpx recovery command", "inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
+    [
+      "gateway",
+      "gateway command",
+      "check-tasks, check-tools, check-xacpx, or external"
+    ],
+    [
+      "xacpx",
+      "xacpx recovery command",
+      "inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"
+    ]
   ] as const) {
     assert.throws(
       () => runMain([command], STUBS),
@@ -355,12 +363,41 @@ test("help documents the gateway's external family", async () => {
 test("gateway task check fails for absent or unqualified surfaces", async () => {
   for (const [roles, expected] of [
     [[], 1],
-    [[{ role: "orchestrator", surface: "combined" as const, status: "method-not-found" as const }], 1],
-    [[{ role: "orchestrator", surface: "combined" as const, status: "ok" as const }], 0],
-    [[
-      { role: "orchestrator", surface: "combined" as const, status: "not-advertised" as const },
-      { role: "orchestrator", surface: "local-commands" as const, status: "ok" as const }
-    ], 1]
+    [
+      [
+        {
+          role: "orchestrator",
+          surface: "combined" as const,
+          status: "method-not-found" as const
+        }
+      ],
+      1
+    ],
+    [
+      [
+        {
+          role: "orchestrator",
+          surface: "combined" as const,
+          status: "ok" as const
+        }
+      ],
+      0
+    ],
+    [
+      [
+        {
+          role: "orchestrator",
+          surface: "combined" as const,
+          status: "not-advertised" as const
+        },
+        {
+          role: "orchestrator",
+          surface: "local-commands" as const,
+          status: "ok" as const
+        }
+      ],
+      1
+    ]
   ] as const) {
     const output: string[] = [];
     const originalWrite = process.stdout.write;
@@ -371,7 +408,10 @@ test("gateway task check fails for absent or unqualified surfaces", async () => 
     try {
       assert.equal(
         await runMain(["gateway", "check-tasks"], {
-          gateway: { ...STUBS.gateway, checkTasks: () => Promise.resolve(roles) }
+          gateway: {
+            ...STUBS.gateway,
+            checkTasks: () => Promise.resolve(roles)
+          }
         }),
         expected
       );
@@ -391,16 +431,18 @@ test("gateway task check fails for absent or unqualified surfaces", async () => 
 
 test("gateway tool check reports incomplete and complete live inventories", async () => {
   for (const status of ["delegation-unavailable", "ok"] as const) {
-    const roles = [{
-      role: "orchestrator",
-      status,
-      expectedTools: ["filesystem__read_text_file"],
-      actualTools: ["filesystem__read_text_file"],
-      missingTools: [],
-      unexpectedTools: [],
-      unpublishedContractServers: status === "ok" ? [] : ["xacpx"],
-      missingDelegationTools: status === "ok" ? [] : ["delegate_request"]
-    }];
+    const roles = [
+      {
+        role: "orchestrator",
+        status,
+        expectedTools: ["filesystem__read_text_file"],
+        actualTools: ["filesystem__read_text_file"],
+        missingTools: [],
+        unexpectedTools: [],
+        unpublishedContractServers: status === "ok" ? [] : ["xacpx"],
+        missingDelegationTools: status === "ok" ? [] : ["delegate_request"]
+      }
+    ];
     const output: string[] = [];
     const originalWrite = process.stdout.write;
     process.stdout.write = ((chunk: string | Uint8Array) => {
@@ -410,11 +452,17 @@ test("gateway tool check reports incomplete and complete live inventories", asyn
     try {
       assert.equal(
         await runMain(["gateway", "check-tools"], {
-          gateway: { ...STUBS.gateway, checkTools: () => Promise.resolve(roles) }
+          gateway: {
+            ...STUBS.gateway,
+            checkTools: () => Promise.resolve(roles)
+          }
         }),
         status === "ok" ? 0 : 1
       );
-      assert.deepEqual(JSON.parse(output.join("")), { ok: status === "ok", roles });
+      assert.deepEqual(JSON.parse(output.join("")), {
+        ok: status === "ok",
+        roles
+      });
     } finally {
       process.stdout.write = originalWrite;
     }
@@ -422,7 +470,11 @@ test("gateway tool check reports incomplete and complete live inventories", asyn
 });
 
 test("gateway scoped XACPX check reports actual qualification rather than discovery", async () => {
-  for (const status of ["scoped-call-failed", "unexpected-task-list", "ok"] as const) {
+  for (const status of [
+    "scoped-call-failed",
+    "unexpected-task-list",
+    "ok"
+  ] as const) {
     const roles = [{ role: "orchestrator", status }];
     const output: string[] = [];
     const originalWrite = process.stdout.write;
@@ -433,11 +485,17 @@ test("gateway scoped XACPX check reports actual qualification rather than discov
     try {
       assert.equal(
         await runMain(["gateway", "check-xacpx"], {
-          gateway: { ...STUBS.gateway, checkXacpx: () => Promise.resolve(roles) }
+          gateway: {
+            ...STUBS.gateway,
+            checkXacpx: () => Promise.resolve(roles)
+          }
         }),
         status === "ok" ? 0 : 1
       );
-      assert.deepEqual(JSON.parse(output.join("")), { ok: status === "ok", roles });
+      assert.deepEqual(JSON.parse(output.join("")), {
+        ok: status === "ok",
+        roles
+      });
     } finally {
       process.stdout.write = originalWrite;
     }

@@ -707,20 +707,24 @@ async function registerStudy(
         })
       ),
       ...(preferencePlan !== undefined && {
-            preferencePlan: {
-              ...preferencePlan,
-              buildA: {
-                id: preferencePlan.buildA.id,
-                version: preferencePlan.buildA.version,
-                ...(preferencePlan.buildA.contentHash !== undefined && { contentHash: preferencePlan.buildA.contentHash })
-              },
-              buildB: {
-                id: preferencePlan.buildB.id,
-                version: preferencePlan.buildB.version,
-                ...(preferencePlan.buildB.contentHash !== undefined && { contentHash: preferencePlan.buildB.contentHash })
-              }
-            }
-          }),
+        preferencePlan: {
+          ...preferencePlan,
+          buildA: {
+            id: preferencePlan.buildA.id,
+            version: preferencePlan.buildA.version,
+            ...(preferencePlan.buildA.contentHash !== undefined && {
+              contentHash: preferencePlan.buildA.contentHash
+            })
+          },
+          buildB: {
+            id: preferencePlan.buildB.id,
+            version: preferencePlan.buildB.version,
+            ...(preferencePlan.buildB.contentHash !== undefined && {
+              contentHash: preferencePlan.buildB.contentHash
+            })
+          }
+        }
+      }),
       approved: true,
       approvedBy: actor.actor
     };
@@ -856,7 +860,12 @@ async function importStudyResponses(
 ): Promise<void> {
   if (!operatorRequired(actor, response)) return;
   const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-  if (!query || !catalogWorkspace(query.workspaceId, options, response, true) || !humanStudyApproval(query.workspaceId, options, response)) return;
+  if (
+    !query ||
+    !catalogWorkspace(query.workspaceId, options, response, true) ||
+    !humanStudyApproval(query.workspaceId, options, response)
+  )
+    return;
   const study = await ensureStudyAvailable(
     query.workspaceId,
     studyId,
@@ -897,7 +906,11 @@ async function importStudyResponses(
       )
     ];
     const repository = repositoryFor(options);
-    const episodes = await episodesByIds(repository, query.workspaceId, episodeIds);
+    const episodes = await episodesByIds(
+      repository,
+      query.workspaceId,
+      episodeIds
+    );
     const validators = validatorsForImport(study, options, episodes);
     const report = responseStore.importRows(
       studyId,
@@ -982,7 +995,12 @@ async function importStudyPreferenceResponses(
 ): Promise<void> {
   if (!operatorRequired(actor, response)) return;
   const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-  if (!query || !catalogWorkspace(query.workspaceId, options, response, true) || !humanStudyApproval(query.workspaceId, options, response)) return;
+  if (
+    !query ||
+    !catalogWorkspace(query.workspaceId, options, response, true) ||
+    !humanStudyApproval(query.workspaceId, options, response)
+  )
+    return;
   const study = await ensureStudyAvailable(
     query.workspaceId,
     studyId,
@@ -1036,7 +1054,11 @@ async function importStudyPreferenceResponses(
       )
     ];
     const repository = repositoryFor(options);
-    const episodes = await episodesByIds(repository, query.workspaceId, episodeIds);
+    const episodes = await episodesByIds(
+      repository,
+      query.workspaceId,
+      episodeIds
+    );
     const validators = validatorsForPreferenceImport(study, options, episodes);
     const report = responseStore.importPreferenceRows(
       studyId,
@@ -1098,7 +1120,12 @@ async function consentParticipant(
 ): Promise<void> {
   if (!operatorRequired(actor, response)) return;
   const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-  if (!query || !catalogWorkspace(query.workspaceId, options, response, true) || !humanStudyApproval(query.workspaceId, options, response)) return;
+  if (
+    !query ||
+    !catalogWorkspace(query.workspaceId, options, response, true) ||
+    !humanStudyApproval(query.workspaceId, options, response)
+  )
+    return;
   const study = await ensureStudyAvailable(
     query.workspaceId,
     studyId,

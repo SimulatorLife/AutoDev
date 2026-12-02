@@ -79,10 +79,7 @@ export function sha256Hex(input: string | Uint8Array): string {
     let h = h7;
 
     for (let t = 0; t < 64; t++) {
-      const s1 =
-        rotr(6, workingE) ^
-        rotr(11, workingE) ^
-        rotr(25, workingE);
+      const s1 = rotr(6, workingE) ^ rotr(11, workingE) ^ rotr(25, workingE);
       const ch = (workingE & f) ^ (~workingE & g);
       const temporary1 = (h + s1 + ch + K[t]! + w[t]!) >>> 0;
       const s0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);

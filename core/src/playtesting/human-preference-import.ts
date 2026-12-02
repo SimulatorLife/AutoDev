@@ -282,7 +282,9 @@ function validateOrderAndExposure(
     return "invalid-exposure";
   }
   const isOrdered = row.order === "A-first" ? aEnd <= bStart : bEnd <= aStart;
-  if (!isOrdered || !validators.isExposureSufficient(
+  if (
+    !isOrdered ||
+    !validators.isExposureSufficient(
       study,
       row.exposureAStartedAt,
       row.exposureAEndedAt
@@ -291,7 +293,8 @@ function validateOrderAndExposure(
       study,
       row.exposureBStartedAt,
       row.exposureBEndedAt
-    )) {
+    )
+  ) {
     return "invalid-exposure";
   }
   const submittedAt = parseDate(row.submittedAt);
@@ -327,7 +330,8 @@ function matchesRow(
   validators: HumanStudyPreferenceImportValidators
 ): HumanStudyPreferenceImportRejectionReason | null {
   const plan = study.preferencePlan!;
-  if (!fields.studyId ||
+  if (
+    !fields.studyId ||
     !RESPONSE_ID_PATTERN.test(fields.responseId) ||
     !fields.participantId ||
     !fields.consentVersion ||
@@ -339,7 +343,10 @@ function matchesRow(
     !fields.exposureAEndedAt ||
     !fields.exposureBStartedAt ||
     !fields.exposureBEndedAt ||
-    !fields.submittedAt || (fields.studyId !== study.studyId)) return "malformed-row";
+    !fields.submittedAt ||
+    fields.studyId !== study.studyId
+  )
+    return "malformed-row";
   if (
     fields.workspaceId !== study.workspaceId ||
     !validators.isWorkspaceAllowed(study, fields.workspaceId)
@@ -365,8 +372,11 @@ function matchesRow(
   ) {
     return "wrong-build";
   }
-  if ((fields.episodeA === fields.episodeB) || !validators.isValidEpisodeLink(study, fields.episodeA, plan.buildA) ||
-    !validators.isValidEpisodeLink(study, fields.episodeB, plan.buildB)) {
+  if (
+    fields.episodeA === fields.episodeB ||
+    !validators.isValidEpisodeLink(study, fields.episodeA, plan.buildA) ||
+    !validators.isValidEpisodeLink(study, fields.episodeB, plan.buildB)
+  ) {
     return "invalid-episode-link";
   }
   if (
@@ -455,7 +465,9 @@ function parseCandidate(
           rowIndex,
           {
             responseId: rawResponseId,
-            ...((typeof row[manifest.studyIdColumn] === "string") && { studyId: row[manifest.studyIdColumn]! })
+            ...(typeof row[manifest.studyIdColumn] === "string" && {
+              studyId: row[manifest.studyIdColumn]!
+            })
           },
           "response-id-conflict",
           "Preference response ID is duplicated in the import."

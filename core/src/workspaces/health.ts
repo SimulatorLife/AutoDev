@@ -1,4 +1,7 @@
-import type { WorkspaceConfigurationHealth as WorkspaceConfigHealth, WorkspaceEntry } from "./types.ts";
+import type {
+  WorkspaceConfigurationHealth as WorkspaceConfigHealth,
+  WorkspaceEntry
+} from "./types.ts";
 
 /**
 Judge one workspace's canonical configuration entry.

@@ -29,6 +29,7 @@ import {
   startChatgptBackendPool
 } from "./chatgpt-backend-pool.ts";
 import {
+  GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_NAME,
@@ -64,11 +65,11 @@ type InventoryClient = Pick<
 >;
 
 /**
- * Validate the actual negotiated surface, not just its tool names. The sole
- * reviewed non-tool capability is the static goal UI on an external
- * workspace-control route. Local and all other surfaces remain tools-only
- * (with native Tasks where applicable).
- */
+Validate the actual negotiated surface, not just its tool names. The sole
+reviewed non-tool capability is the static goal UI on an external
+workspace-control route. Local and all other surfaces remain tools-only
+(with native Tasks where applicable).
+*/
 export async function verifyApprovedMcpInventory(
   client: InventoryClient,
   expectedTools: readonly string[],
@@ -87,9 +88,14 @@ export async function verifyApprovedMcpInventory(
     if (resources !== undefined)
       throw new Error("Unreviewed MCP resource capability is exposed");
   } else if (!isDeepStrictEqual(resources, {})) {
-    throw new Error("Expected only the approved static MCP resource capability");
+    throw new Error(
+      "Expected only the approved static MCP resource capability"
+    );
   }
 
+  const approvedClaimTool = approvedUiTool?.endsWith(GOAL_UI_TOOL)
+    ? approvedUiTool.slice(0, -GOAL_UI_TOOL.length) + GOAL_UI_CLAIM_TOOL
+    : undefined;
   const tools: string[] = [];
   await listPaginatedMcpTools(client, (tool) => {
     tools.push(tool.name);
@@ -99,6 +105,15 @@ export async function verifyApprovedMcpInventory(
       !isDeepStrictEqual(tool._meta?.ui, { resourceUri: GOAL_UI_URI })
     ) {
       throw new Error("Approved goal UI tool metadata is missing or invalid");
+    }
+    if (
+      approvedClaimTool !== undefined &&
+      tool.name === approvedClaimTool &&
+      !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
+    ) {
+      throw new Error(
+        "Approved goal probe claim metadata is missing or invalid"
+      );
     }
   });
   if (
@@ -124,9 +139,11 @@ export async function verifyApprovedMcpInventory(
     descriptor.mimeType !== GOAL_UI_MIME ||
     descriptor.name !== GOAL_UI_NAME ||
     templates.nextCursor !== undefined ||
-    templates.resourceTemplates.length !== 0
+    templates.resourceTemplates.length > 0
   ) {
-    throw new Error("MCP resource catalogue does not match the approved static UI");
+    throw new Error(
+      "MCP resource catalogue does not match the approved static UI"
+    );
   }
   const [content] = resource.contents;
   if (
@@ -140,11 +157,16 @@ export async function verifyApprovedMcpInventory(
       csp: { connectDomains: [], resourceDomains: [] }
     })
   ) {
-    throw new Error("MCP resource content does not match the approved static UI");
+    throw new Error(
+      "MCP resource content does not match the approved static UI"
+    );
   }
 }
 
-function requiredEnvironment(environment: Record<string, string>, name: string): string {
+function requiredEnvironment(
+  environment: Record<string, string>,
+  name: string
+): string {
   const value = environment[name];
   if (!value) throw new Error(`The gateway probe needs ${name}`);
   return value;
@@ -285,16 +307,19 @@ async function probeConfiguredSupergateway(
       commandsScheduler: new CommandScheduler(),
       ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
       secretEnv: environment,
-      ...((localSurfaces.length > 0) && {
-            admission: createGatewayAdmission({
-              repositoryRoot: requiredEnvironment(environment, "AUTODEV_REPO_ROOT"),
-              node: requiredEnvironment(environment, "AUTODEV_NODE_BIN"),
-              home: requiredEnvironment(environment, "HOME"),
-              codexHome: requiredEnvironment(environment, "CODEX_HOME"),
-              catalogueWorkspace: requiredEnvironment(environment, "AUTODEV_MCP_WORKSPACE"),
-              runtimeSource: path.resolve(import.meta.dirname, "..")
-            })
-          })
+      ...(localSurfaces.length > 0 && {
+        admission: createGatewayAdmission({
+          repositoryRoot: requiredEnvironment(environment, "AUTODEV_REPO_ROOT"),
+          node: requiredEnvironment(environment, "AUTODEV_NODE_BIN"),
+          home: requiredEnvironment(environment, "HOME"),
+          codexHome: requiredEnvironment(environment, "CODEX_HOME"),
+          catalogueWorkspace: requiredEnvironment(
+            environment,
+            "AUTODEV_MCP_WORKSPACE"
+          ),
+          runtimeSource: path.resolve(import.meta.dirname, "..")
+        })
+      })
     }
   );
   const gatewayEnvironment = {
@@ -349,9 +374,10 @@ async function probeConfiguredSupergateway(
       // Derive the exception from the reviewed staged role and pool manifests,
       // never from capabilities returned by the upstream server.
       const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-      const controlBackend = poolConfig.servers[
-        chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)
-      ];
+      const controlBackend =
+        poolConfig.servers[
+          chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)
+        ];
       const approvedUiTool =
         control?.tools.includes(GOAL_UI_TOOL) &&
         controlBackend?.kind === "workspace-control" &&

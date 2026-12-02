@@ -548,7 +548,11 @@ function captureEvent(
 
 function captureNotifications(context: EpisodeExecutionContext): void {
   context.unsubscribe = context.client.onNotification((notification) => {
-    if ((notification.method !== "game.event") || !isRecord(notification.params) || !isRecord(notification.params.event))
+    if (
+      notification.method !== "game.event" ||
+      !isRecord(notification.params) ||
+      !isRecord(notification.params.event)
+    )
       return;
     captureEvent(
       context,
@@ -1460,7 +1464,11 @@ async function runStepsRecursively(
   guard: PlaytestLoopGuard,
   step: number
 ): Promise<void> {
-  if ((step >= context.options.maxSteps) || (await runOneStep(context, guard, step))) return;
+  if (
+    step >= context.options.maxSteps ||
+    (await runOneStep(context, guard, step))
+  )
+    return;
   await runStepsRecursively(context, guard, step + 1);
 }
 

@@ -156,16 +156,16 @@ export function SelectField({
       ? reasonId
       : undefined;
   const optionElements = options.map((option) =>
-          React.createElement(
-            "option",
-            {
-              key: option.value,
-              value: option.value,
-              ...(option.disabled !== undefined && { disabled: option.disabled })
-            },
-            option.label
-          )
-        );
+    React.createElement(
+      "option",
+      {
+        key: option.value,
+        value: option.value,
+        ...(option.disabled !== undefined && { disabled: option.disabled })
+      },
+      option.label
+    )
+  );
   return React.createElement(
     "div",
     {
@@ -196,10 +196,11 @@ export function SelectField({
             : { value }),
           ...(disabled !== undefined && { disabled }),
           ...(describedBy !== undefined && { "aria-describedby": describedBy }),
-          ...(disabled === true && disabledReason !== undefined && { title: disabledReason }),
+          ...(disabled === true &&
+            disabledReason !== undefined && { title: disabledReason }),
           // A multi-select collapses to a single row so it reads like a
           // dropdown while still accepting several values.
-          ...((multiple === true) && { multiple: true, size: 1 }),
+          ...(multiple === true && { multiple: true, size: 1 }),
           ...(onChange !== undefined && { onChange }),
           // `tone` only adds color variants; the shared border, dimensions,
           // padding, chevron space and disabled behavior remain on every select.

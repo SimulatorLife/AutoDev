@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  runCommand,
-  runCommandSync
-} from "../src/shared/subprocess.ts";
+import { runCommand, runCommandSync } from "../src/shared/subprocess.ts";
 
 test("a command that succeeds reports its status and output", async () => {
   const result = await runCommand(
@@ -20,11 +17,9 @@ test("a command that succeeds reports its status and output", async () => {
 test("a command that exits with a status is a status, not an error", async () => {
   // The command ran and answered; its own output explains the failure, so the
   // caller is told the exit code rather than handed an exception.
-  const result = await runCommand(
-    process.execPath,
-    ["-e", "process.exit(3)"],
-    { stdio: "ignore" }
-  );
+  const result = await runCommand(process.execPath, ["-e", "process.exit(3)"], {
+    stdio: "ignore"
+  });
   assert.equal(result.status, 3);
   assert.equal(result.error, undefined);
 });

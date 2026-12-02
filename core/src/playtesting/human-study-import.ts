@@ -1183,7 +1183,7 @@ function readPresentItem(
     parsed === null ||
     parsed < scale.minimum ||
     parsed > scale.maximum ||
-    (requiresInteger && !Number.isInteger(parsed))
+    (requiresInteger && !Number.isSafeInteger(parsed))
   ) {
     return {
       problem: {
@@ -1254,10 +1254,14 @@ function mapRowItems(
       nativeMinimum: scale.minimum,
       nativeMaximum: scale.maximum,
       nativeUnit: scale.unit,
-      ...(constructByItem.has(itemColumn.itemId) && { constructId: constructByItem.get(itemColumn.itemId)! }),
+      ...(constructByItem.has(itemColumn.itemId) && {
+        constructId: constructByItem.get(itemColumn.itemId)!
+      }),
       itemId: itemColumn.itemId,
       nativeValue: result.nativeValue,
-      ...(result.missingReason !== undefined && { missingReason: result.missingReason }),
+      ...(result.missingReason !== undefined && {
+        missingReason: result.missingReason
+      }),
       withdrawn: false
     });
   }

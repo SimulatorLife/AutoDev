@@ -175,7 +175,7 @@ export const OPENCLI_SITES = Object.values(
 /**
 An opencli site's own model name: lowercase, digits, dots and dashes.
 */
-const SITE_MODEL = '[a-z0-9][a-z0-9.-]*';
+const SITE_MODEL = "[a-z0-9][a-z0-9.-]*";
 
 /**
 `opencli-chatgpt-<level>`: a ChatGPT model or intelligence level.

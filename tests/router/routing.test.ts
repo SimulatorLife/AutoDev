@@ -1021,30 +1021,42 @@ test("Router candidate selection records selected and excluded policy outcomes",
       outcome: span.attributes["autodev.router.allocation.outcome"],
       reason: span.attributes["autodev.router.allocation.reason"]
     }));
-  assert.ok(decisions.some((decision) =>
-    decision.provider === "codex" &&
-    decision.outcome === "selected" &&
-    decision.reason === "selected"
-  ));
-  assert.ok(decisions.some((decision) =>
-    decision.provider === "claude" &&
-    decision.outcome === "excluded" &&
-    decision.reason === "intent_mismatch"
-  ));
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.provider === "codex" &&
+        decision.outcome === "selected" &&
+        decision.reason === "selected"
+    )
+  );
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.provider === "claude" &&
+        decision.outcome === "excluded" &&
+        decision.reason === "intent_mismatch"
+    )
+  );
 });
 
 test("Router records configured exclusions even when another candidate is selected", () => {
   resetTelemetryExporter();
   const policy = assignmentTestPolicy();
-  policy.setProviderAssignment("opencli-gemini", "subagent", DISABLED_ASSIGNMENT);
+  policy.setProviderAssignment(
+    "opencli-gemini",
+    "subagent",
+    DISABLED_ASSIGNMENT
+  );
   const candidate = policy.selectSessionCandidate("explorer");
   assert.ok(candidate);
 
-  const exclusion = getFinishedSpans().find((span) =>
-    span.name === "autodev.router.allocation" &&
-    span.attributes["gen_ai.provider.name"] === "opencli-gemini" &&
-    span.attributes["autodev.router.allocation.outcome"] === "excluded" &&
-    span.attributes["autodev.router.allocation.reason"] === "provider_ineligible"
+  const exclusion = getFinishedSpans().find(
+    (span) =>
+      span.name === "autodev.router.allocation" &&
+      span.attributes["gen_ai.provider.name"] === "opencli-gemini" &&
+      span.attributes["autodev.router.allocation.outcome"] === "excluded" &&
+      span.attributes["autodev.router.allocation.reason"] ===
+        "provider_ineligible"
   );
   assert.ok(exclusion);
 });
@@ -1064,15 +1076,19 @@ test("pinned candidate selection records its selected and rejected outcomes", ()
     model: candidate.model,
     reasoningEffort: candidate.reasoningEffort ?? null
   };
-  assert.equal(policy.selectSessionCandidate("smart", pin).provider, candidate.provider);
+  assert.equal(
+    policy.selectSessionCandidate("smart", pin).provider,
+    candidate.provider
+  );
   assert.throws(
     () => policy.selectSessionCandidate("smart", { ...pin, role: "validator" }),
     /cannot switch/u
   );
   assert.throws(
-    () => policy.selectSessionCandidate("smart", pin, new Set(), {
-      provider: "not-a-provider"
-    }),
+    () =>
+      policy.selectSessionCandidate("smart", pin, new Set(), {
+        provider: "not-a-provider"
+      }),
     /execution constraints conflict/u
   );
 
@@ -1082,16 +1098,25 @@ test("pinned candidate selection records its selected and rejected outcomes", ()
       outcome: span.attributes["autodev.router.allocation.outcome"],
       reason: span.attributes["autodev.router.allocation.reason"]
     }));
-  assert.ok(decisions.some((decision) =>
-    decision.outcome === "selected" && decision.reason === "selected"
-  ));
-  assert.ok(decisions.some((decision) =>
-    decision.outcome === "excluded" &&
-    decision.reason === "pinned_session_conflict"
-  ));
-  assert.ok(decisions.some((decision) =>
-    decision.outcome === "excluded" && decision.reason === "intent_mismatch"
-  ));
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.outcome === "selected" && decision.reason === "selected"
+    )
+  );
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.outcome === "excluded" &&
+        decision.reason === "pinned_session_conflict"
+    )
+  );
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.outcome === "excluded" && decision.reason === "intent_mismatch"
+    )
+  );
 });
 
 test("admission asks whether the policy could select the candidate at all", () => {
@@ -1114,7 +1139,9 @@ test("admission asks whether the policy could select the candidate at all", () =
   assert.equal(policy.isProviderEnabled("not-a-provider"), true);
   assert.equal(policy.isModelEnabled("codex", "not-a-model"), true);
   assert.match(
-    String(policy.admissionBlocker({ provider: "not-a-provider", model: "sonnet" })),
+    String(
+      policy.admissionBlocker({ provider: "not-a-provider", model: "sonnet" })
+    ),
     /no route for this provider/u
   );
   assert.match(
@@ -1137,7 +1164,9 @@ test("admission asks whether the policy could select the candidate at all", () =
   );
   disabled.setProviderEnabled("codex", false);
   assert.match(
-    String(disabled.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })),
+    String(
+      disabled.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })
+    ),
     /provider is disabled/u
   );
   const disabledModel = new RoutingPolicy(
@@ -1147,7 +1176,9 @@ test("admission asks whether the policy could select the candidate at all", () =
   );
   disabledModel.setModelEnabled("codex", "gpt-6-luna", false);
   assert.match(
-    String(disabledModel.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })),
+    String(
+      disabledModel.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })
+    ),
     /model is disabled/u
   );
 });

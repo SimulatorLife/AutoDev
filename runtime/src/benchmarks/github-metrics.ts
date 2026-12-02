@@ -90,7 +90,10 @@ function createFakeGitHub(delayMs: number): {
     }
   };
   const github: CollectMetricsOptions["github"] = {
-    paginate: async <T>(_method: unknown, _parameters: Record<string, unknown>) =>
+    paginate: async <T>(
+      _method: unknown,
+      _parameters: Record<string, unknown>
+    ) =>
       (await withRead([
         {
           conclusion: "success",

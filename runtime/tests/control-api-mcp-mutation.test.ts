@@ -304,7 +304,7 @@ test("a canonical MCP write preserves header values and publishes only header na
       .join("\n");
   const declaration = DECLARATION.replaceAll(
     /("mcpServers": \{\n)/gu,
-    (opening: string) => opening + probe(' '.repeat(4)) + "\n"
+    (opening: string) => opening + probe(" ".repeat(4)) + "\n"
   );
   const options = fixture(declaration);
   const catalog = await call("GET", "/control/mcps", options);

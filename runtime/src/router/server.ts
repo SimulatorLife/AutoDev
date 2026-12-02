@@ -45,14 +45,17 @@ import { createProviderModelDiscoveryService } from "../providers/model-discover
 import { settledWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
 import {
   startXacpxOrchestrationIpcServer,
   type XacpxOrchestrationIpcHandle
 } from "../xacpx/orchestration-ipc.ts";
-import { configuredControlApiListener, isControlApiPath } from "./control-plane-config.ts";
+import {
+  configuredControlApiListener,
+  isControlApiPath
+} from "./control-plane-config.ts";
 import {
   checkProvider,
   getRouterStatus,
@@ -68,9 +71,7 @@ import {
   transportErrorInfo
 } from "./proxy.ts";
 import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
-import {
-  ROUTING_POLICY
-} from "./routing-state.ts";
+import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
@@ -236,8 +237,10 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         // quota-axi returns 1 when every provider failed, but still emits its
         // authoritative report. Preserve that report instead of interpreting
         // the exit status as a replacement availability model.
-        const codexBefore = plan.providers === null || plan.providers.includes("codex")
-          ? readCodexQuotaCredential() : null;
+        const codexBefore =
+          plan.providers === null || plan.providers.includes("codex")
+            ? readCodexQuotaCredential()
+            : null;
         const outcome = await runCommand(
           quotaAxiExecutable,
           quotaAxiArguments(plan),
@@ -325,7 +328,9 @@ export function startRouterServer(port = PORT, host = HOST): Server {
       xacpxIpcShutdown = (async () => {
         await ipc?.close();
       })().catch(() => {
-        writeErrorLine("XACPX shutdown could not verify all coordinator cleanup.");
+        writeErrorLine(
+          "XACPX shutdown could not verify all coordinator cleanup."
+        );
       });
     }
     return xacpxIpcShutdown;
@@ -361,7 +366,11 @@ export function startRouterServer(port = PORT, host = HOST): Server {
       // HTTP draining. Do not spend the executor cleanup budget waiting
       // for unrelated HTTP requests to finish.
       await Promise.all([
-        getDefaultRouterLifecycle().beginShutdown(signal, server, persistRouterStateNow),
+        getDefaultRouterLifecycle().beginShutdown(
+          signal,
+          server,
+          persistRouterStateNow
+        ),
         closeXacpxIpcSafely()
       ]);
       cleanup();
@@ -369,7 +378,10 @@ export function startRouterServer(port = PORT, host = HOST): Server {
       // its process is gone before this process exits. The provider CLI probes
       // were cancelled the same way, and a CLI that is still installing itself
       // must not outlive the Runtime that asked it for a version.
-      await Promise.all([settleQuotaRead(), cliVersions?.settled() ?? Promise.resolve()]);
+      await Promise.all([
+        settleQuotaRead(),
+        cliVersions?.settled() ?? Promise.resolve()
+      ]);
       // Direct HTTP ACP sessions may be part of the HTTP drain. Close them
       // only after that drain and coordinator-owned cleanup have settled.
       await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
@@ -397,21 +409,43 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
     handleFatalProcessError("unhandled_rejection", reason);
   };
-    // This handler is reachable only from the ingress's private parent IPC,
-    // not the public Router listener or the XACPX orchestration socket.
+  // This handler is reachable only from the ingress's private parent IPC,
+  // not the public Router listener or the XACPX orchestration socket.
   const onOperatorRecovery = (message: unknown): void => {
-      if (!isRecord(message) || message.type !== "autodev-xacpx-operator-recovery" ||
-          typeof message.id !== "string" || !process.connected || !process.send) return;
-      const request = operatorRecoveryRequestSchema.safeParse(message.request);
-      let reply: { ok: boolean; result?: unknown; message?: string };
-      try {
-        if (!request.success || !xacpxIpcServer || processShutdown)
-          throw new Error("Coordinator recovery is unavailable in this worker.");
-        reply = { ok: true, result: xacpxIpcServer.operatorRecovery(request.data) };
-      } catch (error) {
-        reply = { ok: false, message: error instanceof Error ? error.message : "Coordinator recovery refused." };
-      }
-      process.send({ type: "autodev-xacpx-operator-recovery-result", id: message.id, ...reply }, () => {});
+    if (
+      !isRecord(message) ||
+      message.type !== "autodev-xacpx-operator-recovery" ||
+      typeof message.id !== "string" ||
+      !process.connected ||
+      !process.send
+    )
+      return;
+    const request = operatorRecoveryRequestSchema.safeParse(message.request);
+    let reply: { ok: boolean; result?: unknown; message?: string };
+    try {
+      if (!request.success || !xacpxIpcServer || processShutdown)
+        throw new Error("Coordinator recovery is unavailable in this worker.");
+      reply = {
+        ok: true,
+        result: xacpxIpcServer.operatorRecovery(request.data)
+      };
+    } catch (error) {
+      reply = {
+        ok: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : "Coordinator recovery refused."
+      };
+    }
+    process.send(
+      {
+        type: "autodev-xacpx-operator-recovery-result",
+        id: message.id,
+        ...reply
+      },
+      () => {}
+    );
   };
 
   const cleanup = () => {

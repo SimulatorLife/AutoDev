@@ -164,10 +164,7 @@ test("the root orchestrator still integrates and delegates", () => {
     ["exec_command", { cmd: "git add -A && git commit -m 'fix: lint'" }],
     ["exec_command", { cmd: "pnpm test" }],
     ["exec_command", { cmd: "grep -rn 'git log' docs" }],
-    [
-      "mcp__xacpx__delegate_request",
-      { role: "worker", prompt: "git log -p" }
-    ]
+    ["mcp__xacpx__delegate_request", { role: "worker", prompt: "git log -p" }]
   ] as const) {
     const outcome = evaluateInCodex(payload({ toolName, toolInput }));
     assert.equal(
@@ -331,7 +328,8 @@ function runHookCapturing(
     process.stderr.write = originalError;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = previousCodexHome;
-    if (ownedTemporary) rmSync(ownedTemporary, { recursive: true, force: true });
+    if (ownedTemporary)
+      rmSync(ownedTemporary, { recursive: true, force: true });
   }
 }
 

@@ -8,8 +8,9 @@ logs once and then walks the newest sessions, so the whole fleet costs one
 pass over the logs rather than one pass per session.
 */
 
-import {   classifyToolFailure,
-compareStrings, 
+import {
+  classifyToolFailure,
+  compareStrings,
   type FleetScanTotals,
   type FleetSessionRow,
   SESSION_FLEET_SCAN_SCHEMA,

@@ -1576,7 +1576,9 @@ async function handleNativeSessionObservation(
       thread: sessionId,
       clientSurface: observed.client,
       origin: "native_session",
-      ...(observed.client === "chatgpt" && { provider: CHATGPT_OBSERVED_PROVIDER }),
+      ...(observed.client === "chatgpt" && {
+        provider: CHATGPT_OBSERVED_PROVIDER
+      }),
       model: observed.model,
       workspace: observed.workspace,
       outcome: observed.event
@@ -1707,7 +1709,10 @@ function applySharedStateSnapshot(
     fromSync: true
   });
   COOLDOWNS.restoreSyncState(snapshot.cooldowns);
-  const quotaPoll = mergeQuotaPollPersistence(QUOTA_POLL.persistenceSnapshot(), snapshot.persistedSections.quotaPoll);
+  const quotaPoll = mergeQuotaPollPersistence(
+    QUOTA_POLL.persistenceSnapshot(),
+    snapshot.persistedSections.quotaPoll
+  );
   if (quotaPoll) QUOTA_POLL.restore(quotaPoll);
   concurrencyManager.applySharedSyncState({
     ...snapshot.concurrency,
@@ -1724,7 +1729,11 @@ function applySharedStateSnapshot(
   );
   if (options.isInitial) {
     for (const [section, value] of Object.entries(snapshot.persistedSections)) {
-      if (ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section) || section === "quotaPoll") continue;
+      if (
+        ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section) ||
+        section === "quotaPoll"
+      )
+        continue;
       if (Object.hasOwn(PERSISTED_SECTION_RESTORERS, section)) {
         PERSISTED_SECTION_RESTORERS[section]!(
           value,
@@ -1765,14 +1774,23 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
 
   ROUTING_POLICY.setManagedTurnAdmission({
     acquire: async (reservation) => {
-      const response = await client.call("reserve_managed_turn", { ...reservation });
-      if (!isRecord(response) || ![
-        null, "agent_limit_per_session", "agent_limit_across_sessions",
-        "session_turn_in_progress", "candidate_unavailable"
-      ].includes(response.reason as string | null)) {
+      const response = await client.call("reserve_managed_turn", {
+        ...reservation
+      });
+      if (
+        !isRecord(response) ||
+        ![
+          null,
+          "agent_limit_per_session",
+          "agent_limit_across_sessions",
+          "session_turn_in_progress",
+          "candidate_unavailable"
+        ].includes(response.reason as string | null)
+      ) {
         throw new Error("Invalid shared managed turn admission response.");
       }
-      return response.reason as import("@simulatorlife/autodev-core").ManagedTurnDenial | null;
+      return response.reason as
+        import("@simulatorlife/autodev-core").ManagedTurnDenial | null;
     },
     release: async (id) => {
       await client.call("release_managed_turn", { id });

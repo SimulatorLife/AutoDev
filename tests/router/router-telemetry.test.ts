@@ -791,7 +791,7 @@ test("an unidentified session is not published as a session identity", () => {
     null,
     undefined,
     "",
-    ' '.repeat(3),
+    " ".repeat(3),
     "unknown",
     "process-scope",
     "/Users/someone/workspace",

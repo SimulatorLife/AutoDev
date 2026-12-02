@@ -47,7 +47,14 @@ function recordHookLogLine(
   } catch {
     return;
   }
-  if (!isRecord(parsed) || typeof parsed.time !== "string" || (parsed.time < cutoff) || parsed.event !== "PreToolUse" || parsed.decision !== "deny") return;
+  if (
+    !isRecord(parsed) ||
+    typeof parsed.time !== "string" ||
+    parsed.time < cutoff ||
+    parsed.event !== "PreToolUse" ||
+    parsed.decision !== "deny"
+  )
+    return;
   accumulator.preToolUseDenials += 1;
   const policy =
     typeof parsed.policy === "string" ? parsed.policy : UNKNOWN_LABEL;
@@ -56,7 +63,10 @@ function recordHookLogLine(
     typeof parsed.reason === "string" ? parsed.reason : UNKNOWN_LABEL;
   accumulator.byPolicy[policy] = (accumulator.byPolicy[policy] ?? 0) + 1;
   accumulator.byRole[role] = (accumulator.byRole[role] ?? 0) + 1;
-  accumulator.reasonCounts.set(reason, (accumulator.reasonCounts.get(reason) ?? 0) + 1);
+  accumulator.reasonCounts.set(
+    reason,
+    (accumulator.reasonCounts.get(reason) ?? 0) + 1
+  );
   if (typeof parsed.commandHead !== "string" || !parsed.commandHead) return;
   const key = `${policy}\0${parsed.commandHead}`;
   const previous = accumulator.commandCounts.get(key);

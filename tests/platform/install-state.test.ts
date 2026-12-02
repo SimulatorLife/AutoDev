@@ -20,8 +20,7 @@ test("bridge auth token is private and stable across installs", () =>
     assert.match(tokens.opencli, /^[0-9a-f]{64}$/u);
     assert.equal("Copilot" in tokens, false);
     const contents =
-      `OTHER=value\n` +
-      `CODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
+      `OTHER=value\n` + `CODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
     assert.equal(readFileSync(path, "utf8"), contents);
     assert.equal(lstatSync(path).mode & 0o777, 0o600);
     assert.deepEqual(ensureBridgeRouterAuth(path), tokens);
@@ -70,7 +69,9 @@ test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env whi
       "CONTEXT7_API_KEY",
       "AUTODEV_CHATGPT_TUNNEL_API_KEY"
     ]);
-    const migrated = migrateEnvSecretsToKeychain(environmentPath, environment, { deps: dependencies });
+    const migrated = migrateEnvSecretsToKeychain(environmentPath, environment, {
+      deps: dependencies
+    });
     assert.deepEqual(migrated, [
       "MINIMAX_API_KEY",
       "CONTEXT7_API_KEY",
@@ -92,9 +93,13 @@ test("migrateEnvSecretsToKeychain moves Keychain-managed secrets out of .env whi
       ].join("\n") + "\n"
     );
     assert.equal(lstatSync(environmentPath).mode & 0o777, 0o600);
-    assert.deepEqual(checkRequiredKeychainSecrets(undefined, environment, dependencies), []);
+    assert.deepEqual(
+      checkRequiredKeychainSecrets(undefined, environment, dependencies),
+      []
+    );
     store.delete("CONTEXT7_API_KEY");
-    assert.deepEqual(checkRequiredKeychainSecrets(undefined, environment, dependencies), [
-      "CONTEXT7_API_KEY"
-    ]);
+    assert.deepEqual(
+      checkRequiredKeychainSecrets(undefined, environment, dependencies),
+      ["CONTEXT7_API_KEY"]
+    );
   }));

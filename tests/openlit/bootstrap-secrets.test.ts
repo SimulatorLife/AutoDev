@@ -102,7 +102,11 @@ test("OpenLIT bootstrap materializes server-only Console tokens into console/.en
   );
   const repositoryRoot_ = ephemeralRepositoryRoot();
   const secretFile = join(secretDirectory, "openlit-secrets.env");
-  const consoleEnvironmentLocal = join(repositoryRoot_, "console", ".env.local");
+  const consoleEnvironmentLocal = join(
+    repositoryRoot_,
+    "console",
+    ".env.local"
+  );
   try {
     const result = runBootstrap(repositoryRoot_, secretFile);
     assert.equal(result.status, 0, result.stderr);
@@ -176,7 +180,11 @@ test("OpenLIT bootstrap overwrites stale console/.env.local and enforces mode 06
   );
   const repositoryRoot_ = ephemeralRepositoryRoot();
   const secretFile = join(secretDirectory, "openlit-secrets.env");
-  const consoleEnvironmentLocal = join(repositoryRoot_, "console", ".env.local");
+  const consoleEnvironmentLocal = join(
+    repositoryRoot_,
+    "console",
+    ".env.local"
+  );
   try {
     writeFileSync(
       consoleEnvironmentLocal,
@@ -225,7 +233,11 @@ test("OpenLIT bootstrap with non-canonical secret-file does not touch repository
     join(tmpdir(), "autodev-openlit-secrets-custom-")
   );
   const secretFile = join(secretDirectory, "isolated-secrets.env");
-  const repositoryConsoleEnvironment = join(repositoryRoot, "console", ".env.local");
+  const repositoryConsoleEnvironment = join(
+    repositoryRoot,
+    "console",
+    ".env.local"
+  );
   // The repository's Console environment file is a local, gitignored artifact:
   // a checkout without it has nothing to compare, and the claim under test is
   // that the bootstrap leaves it exactly as it found it.
@@ -254,7 +266,10 @@ test("OpenLIT bootstrap with non-canonical secret-file does not touch repository
       "the bootstrap must not create the repository console/.env.local"
     );
     if (previousContent !== null)
-      assert.equal(readFileSync(repositoryConsoleEnvironment, "utf8"), previousContent);
+      assert.equal(
+        readFileSync(repositoryConsoleEnvironment, "utf8"),
+        previousContent
+      );
   } finally {
     rmSync(secretDirectory, { recursive: true, force: true });
   }

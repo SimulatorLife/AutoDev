@@ -62,7 +62,7 @@ test("only the navigation owner drives the router", () => {
   const offenders: string[] = [];
   for (const root of SOURCE_ROOTS) {
     for (const path of consoleSources(join(consoleRoot, root))) {
-      const relativePath = relative(consoleRoot, path).replaceAll('\\', '/');
+      const relativePath = relative(consoleRoot, path).replaceAll("\\", "/");
       if (
         OTHER_SESSION_PATHS.some((excluded) =>
           relativePath.startsWith(excluded)

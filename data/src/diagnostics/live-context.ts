@@ -25,7 +25,8 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { compareStrings, 
+import {
+  compareStrings,
   isRecord,
   type SessionBridgeLogAlert,
   type SessionEfficiencySummary,
@@ -102,7 +103,10 @@ export function parseRouterStatus(raw: unknown): RouterStatusBody | null {
 
 function run(command: string, arguments_: string[]): string {
   try {
-    return execFileSync(command, arguments_, { encoding: "utf8", timeout: 5000 });
+    return execFileSync(command, arguments_, {
+      encoding: "utf8",
+      timeout: 5000
+    });
   } catch {
     return "";
   }
@@ -199,7 +203,9 @@ export function deploymentDrift(
   repositoryRoot: string | null | undefined
 ): SessionLiveReport["drift"] {
   const installedRoot = path.join(codexHome, "src");
-  const checkoutSourceRoot = repositoryRoot ? checkoutRuntimeSourceRoot(repositoryRoot) : null;
+  const checkoutSourceRoot = repositoryRoot
+    ? checkoutRuntimeSourceRoot(repositoryRoot)
+    : null;
   if (!checkoutSourceRoot || !existsSync(installedRoot)) return null;
   const differing: string[] = [];
   const missing: string[] = [];
@@ -357,7 +363,7 @@ export function buildEfficiencySummary(
   return {
     disabledProviders,
     nullRoleModels,
-    ...((providerLastFailures.length > 0) && { providerLastFailures })
+    ...(providerLastFailures.length > 0 && { providerLastFailures })
   };
 }
 

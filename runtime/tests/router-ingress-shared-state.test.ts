@@ -9,7 +9,10 @@ import {
   writeFile
 } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { connect as connectUnixSocket, createServer as createUnixServer } from "node:net";
+import {
+  connect as connectUnixSocket,
+  createServer as createUnixServer
+} from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,7 +20,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
-import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import {
+  SharedRouterStateClient,
+  SharedRouterStateServer
+} from "../src/router/shared-state-ipc.ts";
 import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
@@ -105,17 +111,23 @@ function watchFixtureTask(
   startedFile: string,
   signal?: AbortSignal
 ) {
-  const response = xacpxRpc(socketPath, "task.watch", {
-    coordinatorSession,
-    taskId: path.basename(startedFile),
-    fixtureStartedFile: startedFile
-  }, signal);
+  const response = xacpxRpc(
+    socketPath,
+    "task.watch",
+    {
+      coordinatorSession,
+      taskId: path.basename(startedFile),
+      fixtureStartedFile: startedFile
+    },
+    signal
+  );
   return {
     response,
-    started: () => waitForProbe(
-      { sleep: delay, probe: async () => existsSync(startedFile) },
-      2000
-    ),
+    started: () =>
+      waitForProbe(
+        { sleep: delay, probe: async () => existsSync(startedFile) },
+        2000
+      ),
     release: () => writeFile(startedFile + ".release", "")
   };
 }
@@ -173,7 +185,9 @@ function workerHarnessSource(
     "  });",
     "}",
     "const xacpxSocket = process.env.AUTODEV_WORKER_XACPX_SOCKET;",
-    options.xacpxAnnouncement === "unbound" ? "if (false) {" : "if (xacpxSocket) {",
+    options.xacpxAnnouncement === "unbound"
+      ? "if (false) {"
+      : "if (xacpxSocket) {",
     "  const sessions = new Set();",
     "  const ipc = createUnixServer((sock) => {",
     "    let buf = '';",
@@ -270,10 +284,15 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
   await mkdir(codexHome, { recursive: true });
   await mkdir(releases, { recursive: true });
   const entryA = publishRouterWorker(releases, workerHarnessSource());
-  const entryB = publishRouterWorker(releases, workerHarnessSource() + "\n// Generation B");
+  const entryB = publishRouterWorker(
+    releases,
+    workerHarnessSource() + "\n// Generation B"
+  );
 
   const token = "shared-state-test-token-0123456789abcdef0123456789";
-  await writeFile(path.join(socketDir, "control-token"), token, { mode: 0o600 });
+  await writeFile(path.join(socketDir, "control-token"), token, {
+    mode: 0o600
+  });
   const controlSocket = path.join(socketDir, "control.sock");
   const xacpxSocket = path.join(socketDir, "xacpx.sock");
   const stateFile = path.join(codexHome, "codex-router-state.json");
@@ -503,7 +522,10 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     );
     const interruptedWatch = await deadlineWatch.response;
     assert.equal(interruptedWatch.ok, false);
-    assert.equal(interruptedWatch.error?.code, "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN");
+    assert.equal(
+      interruptedWatch.error?.code,
+      "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN"
+    );
 
     const staleCoordinator = await xacpxRpc(xacpxSocket, "delegate.request", {
       sourceHandle: "coord-a",
@@ -512,11 +534,17 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
       task: "fixture only"
     });
     assert.equal(staleCoordinator.ok, false);
-    assert.equal(staleCoordinator.error?.code, "ORCHESTRATION_SESSION_GENERATION_LOST");
+    assert.equal(
+      staleCoordinator.error?.code,
+      "ORCHESTRATION_SESSION_GENERATION_LOST"
+    );
     const staleTaskList = await xacpxRpc(xacpxSocket, "task.list", {
       filter: { coordinatorSession: "coord-a" }
     });
-    assert.equal(staleTaskList.error?.code, "ORCHESTRATION_SESSION_GENERATION_LOST");
+    assert.equal(
+      staleTaskList.error?.code,
+      "ORCHESTRATION_SESSION_GENERATION_LOST"
+    );
     const survivingCoordinator = await xacpxRpc(xacpxSocket, "agent.list", {
       coordinatorSession: "coord-b"
     });
@@ -548,7 +576,8 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
     );
     void REPO_ROOT;
   } finally {
-    if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+    if (previousStateFile === undefined)
+      delete process.env.CODEX_ROUTER_STATE_FILE;
     else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await handle.close();
     await rm(root, { recursive: true, force: true });
@@ -556,61 +585,105 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
   }
 });
 
-test("a worker without its assigned listening XACPX endpoint cannot replace a healthy generation", { timeout: 30_000 }, async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "autodev-xacpx-readiness-"));
-  const socketDir = await mkdtemp("/tmp/adxr-");
-  const controlSocket = path.join(socketDir, "control.sock");
-  const xacpxSocket = path.join(socketDir, "xacpx.sock");
-  const releases = path.join(root, "releases");
-  const token = "xacpx-readiness-fixture-0123456789abcdef";
-  const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
-  process.env.CODEX_ROUTER_STATE_FILE = path.join(root, "router-state.json");
-  let handle: Awaited<ReturnType<typeof startRouterIngressProcess>> | undefined;
-  try {
-    await chmod(socketDir, 0o700);
-    await mkdir(releases, { recursive: true });
-    await writeFile(path.join(socketDir, "control-token"), token, { mode: 0o600 });
-    const healthy = publishRouterWorker(releases, workerHarnessSource());
-    handle = await startRouterIngressProcess({
-      AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
-      AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
-      AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
-      AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
-      AUTODEV_CONTROL_API_DISABLED: "1",
-      CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-      CODEX_MODEL_ROUTER_PORT: "0"
-    });
-    const activate = (id: string, entry: string) =>
-      controlCall(controlSocket, token, "POST", "/v1/generations", { id, entry });
-    assert.equal((await activate("healthy", healthy)).status, 200);
-    const initialStatus = await controlCall(controlSocket, token, "GET", "/v1/status");
-    assert.equal(initialStatus.body.ingressContractVersion, ROUTER_INGRESS_CONTRACT_VERSION);
-    assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
-    assert.equal(initialStatus.body.sharedStateSocketPath, path.join(path.dirname(controlSocket), "shared-state.sock"));
-    assert.equal(initialStatus.body.sharedStateContractVersion, SHARED_ROUTER_STATE_CONTRACT_VERSION);
-
-    for (const mode of ["missing", "wrong", "unbound"] as const) {
-      const candidate = publishRouterWorker(releases, workerHarnessSource({ xacpxAnnouncement: mode }));
-      const rejected = await activate(mode, candidate);
-      assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
-      assert.match(String(rejected.body.message),
-        mode === "unbound" ? /XACPX socket is not listening/u : /assigned XACPX socket/u);
-      const status = await controlCall(controlSocket, token, "GET", "/v1/status");
-      assert.equal(status.body.activeGenerationId, "healthy");
-      const reply = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
-        coordinatorSession: "readiness-" + mode
+test(
+  "a worker without its assigned listening XACPX endpoint cannot replace a healthy generation",
+  { timeout: 30_000 },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "autodev-xacpx-readiness-"));
+    const socketDir = await mkdtemp("/tmp/adxr-");
+    const controlSocket = path.join(socketDir, "control.sock");
+    const xacpxSocket = path.join(socketDir, "xacpx.sock");
+    const releases = path.join(root, "releases");
+    const token = "xacpx-readiness-fixture-0123456789abcdef";
+    const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+    process.env.CODEX_ROUTER_STATE_FILE = path.join(root, "router-state.json");
+    let handle:
+      Awaited<ReturnType<typeof startRouterIngressProcess>> | undefined;
+    try {
+      await chmod(socketDir, 0o700);
+      await mkdir(releases, { recursive: true });
+      await writeFile(path.join(socketDir, "control-token"), token, {
+        mode: 0o600
       });
-      assert.equal(reply.ok, true);
-      assert.equal((reply.result as { generationId: string }).generationId, "healthy");
+      const healthy = publishRouterWorker(releases, workerHarnessSource());
+      handle = await startRouterIngressProcess({
+        AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+        AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+        AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
+        AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
+        AUTODEV_CONTROL_API_DISABLED: "1",
+        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+        CODEX_MODEL_ROUTER_PORT: "0"
+      });
+      const activate = (id: string, entry: string) =>
+        controlCall(controlSocket, token, "POST", "/v1/generations", {
+          id,
+          entry
+        });
+      assert.equal((await activate("healthy", healthy)).status, 200);
+      const initialStatus = await controlCall(
+        controlSocket,
+        token,
+        "GET",
+        "/v1/status"
+      );
+      assert.equal(
+        initialStatus.body.ingressContractVersion,
+        ROUTER_INGRESS_CONTRACT_VERSION
+      );
+      assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
+      assert.equal(
+        initialStatus.body.sharedStateSocketPath,
+        path.join(path.dirname(controlSocket), "shared-state.sock")
+      );
+      assert.equal(
+        initialStatus.body.sharedStateContractVersion,
+        SHARED_ROUTER_STATE_CONTRACT_VERSION
+      );
+
+      for (const mode of ["missing", "wrong", "unbound"] as const) {
+        const candidate = publishRouterWorker(
+          releases,
+          workerHarnessSource({ xacpxAnnouncement: mode })
+        );
+        const rejected = await activate(mode, candidate);
+        assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
+        assert.match(
+          String(rejected.body.message),
+          mode === "unbound"
+            ? /XACPX socket is not listening/u
+            : /assigned XACPX socket/u
+        );
+        const status = await controlCall(
+          controlSocket,
+          token,
+          "GET",
+          "/v1/status"
+        );
+        assert.equal(status.body.activeGenerationId, "healthy");
+        const reply = await xacpxRpc(
+          xacpxSocket,
+          "coordinator.register_external",
+          {
+            coordinatorSession: "readiness-" + mode
+          }
+        );
+        assert.equal(reply.ok, true);
+        assert.equal(
+          (reply.result as { generationId: string }).generationId,
+          "healthy"
+        );
+      }
+    } finally {
+      await handle?.close();
+      if (previousStateFile === undefined)
+        delete process.env.CODEX_ROUTER_STATE_FILE;
+      else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
+      await rm(root, { recursive: true, force: true });
+      await rm(socketDir, { recursive: true, force: true });
     }
-  } finally {
-    await handle?.close();
-    if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
-    else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
-    await rm(root, { recursive: true, force: true });
-    await rm(socketDir, { recursive: true, force: true });
   }
-});
+);
 
 test("atomic cross-generation slot admission, explicit XACPX coordinator close, and control-secret rotation", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "autodev-ingress-atomic-"));
@@ -620,7 +693,10 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
   const releasesDirectory = path.join(root, "releases");
   await mkdir(codexHome, { recursive: true });
   await mkdir(releasesDirectory, { recursive: true });
-  const workerEntry = publishRouterWorker(releasesDirectory, workerHarnessSource());
+  const workerEntry = publishRouterWorker(
+    releasesDirectory,
+    workerHarnessSource()
+  );
 
   const controlSocket = path.join(socketDir, "control.sock");
   const sharedStateSocket = path.join(socketDir, "shared-state.sock");
@@ -719,8 +795,15 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
       controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate"),
       controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate")
     ]);
-    assert.deepEqual(rotations.map(({ status }) => status).sort((first, second) => first - second), [200, 401]);
-    assert.deepEqual(rotations.find(({ status }) => status === 200)?.body, { rotated: true });
+    assert.deepEqual(
+      rotations
+        .map(({ status }) => status)
+        .sort((first, second) => first - second),
+      [200, 401]
+    );
+    assert.deepEqual(rotations.find(({ status }) => status === 200)?.body, {
+      rotated: true
+    });
     const token2 = (await readFile(tokenFile, "utf8")).trim();
     assert.match(token2, /^[0-9a-f]{64}$/u);
     assert.notEqual(token2, token1);
@@ -784,7 +867,9 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
       path.join(root, "detached-watch-started"),
       client.signal
     );
-    const disconnected = assert.rejects(detachedWatch.response, { code: "ABORT_ERR" });
+    const disconnected = assert.rejects(detachedWatch.response, {
+      code: "ABORT_ERR"
+    });
     assert.ok(await detachedWatch.started());
     client.abort();
     await disconnected;
@@ -797,21 +882,43 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
       (closed.result as { generationId: string }).generationId,
       "gen-a"
     );
-    const afterClose = await controlCall(controlSocket, token2, "GET", "/v1/status");
-    const predecessor = (afterClose.body.generations as Array<{
-      id: string;
-      inFlight: number;
-      state: string;
-    }>).find(({ id }) => id === "gen-a");
-    assert.deepEqual(predecessor, { id: "gen-a", state: "retiring", inFlight: 2 });
+    const afterClose = await controlCall(
+      controlSocket,
+      token2,
+      "GET",
+      "/v1/status"
+    );
+    const predecessor = (
+      afterClose.body.generations as Array<{
+        id: string;
+        inFlight: number;
+        state: string;
+      }>
+    ).find(({ id }) => id === "gen-a");
+    assert.deepEqual(predecessor, {
+      id: "gen-a",
+      state: "retiring",
+      inFlight: 2
+    });
     await pendingWatch.release();
     assert.deepEqual(await pendingWatch.response, {
       id: "rpc-1",
       ok: true,
-      result: { generationId: "gen-a", coordinatorSession: "coord-close-test", known: true }
+      result: {
+        generationId: "gen-a",
+        coordinatorSession: "coord-close-test",
+        known: true
+      }
     });
     assert.equal(
-      (await controlCall(controlSocket, token2, "GET", "/v1/generations/gen-a/retirement")).status,
+      (
+        await controlCall(
+          controlSocket,
+          token2,
+          "GET",
+          "/v1/generations/gen-a/retirement"
+        )
+      ).status,
       202,
       "the disconnected client's request still owns a worker admission"
     );
@@ -843,7 +950,8 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
   } finally {
     clientA.close();
     clientB.close();
-    if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+    if (previousStateFile === undefined)
+      delete process.env.CODEX_ROUTER_STATE_FILE;
     else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
     await handle.close();
     await rm(root, { recursive: true, force: true });
@@ -870,24 +978,43 @@ test("workers reject unversioned shared state before applying a snapshot or admi
       actions.push(message.action);
       // A pre-reservation ingress ignores the worker's requested version
       // and returns a normal state snapshot. It can even broadcast first.
-      socket.write(JSON.stringify({ type: "sync", snapshot }) + "\n" +
-        JSON.stringify({ type: "rpc_result", id: message.id, ok: true, result: snapshot }) + "\n");
+      socket.write(
+        JSON.stringify({ type: "sync", snapshot }) +
+          "\n" +
+          JSON.stringify({
+            type: "rpc_result",
+            id: message.id,
+            ok: true,
+            result: snapshot
+          }) +
+          "\n"
+      );
       buffer = buffer.slice(end + 1);
     });
   });
   let applied = 0;
   const client = new SharedRouterStateClient({
-    socketPath, generationId: "new-worker", onSync: () => { applied++; }
+    socketPath,
+    generationId: "new-worker",
+    onSync: () => {
+      applied++;
+    }
   });
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(socketPath, resolve);
     });
-    await assert.rejects(client.connectAndSync(), /Incompatible Router shared-state contract.*legacy \(unversioned\)/u);
+    await assert.rejects(
+      client.connectAndSync(),
+      /Incompatible Router shared-state contract.*legacy \(unversioned\)/u
+    );
     assert.equal(applied, 0);
     assert.equal(client.currentSnapshot, null);
-    await assert.rejects(client.call("reserve_managed_turn", {}), /not connected/u);
+    await assert.rejects(
+      client.call("reserve_managed_turn", {}),
+      /not connected/u
+    );
     assert.deepEqual(actions, ["hello"]);
   } finally {
     client.close();
@@ -954,8 +1081,16 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     socketPath,
     stateFile: () => path.join(directory, "state.json")
   });
-  const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
-  const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+  const a = new SharedRouterStateClient({
+    socketPath,
+    generationId: "a",
+    onSync: () => {}
+  });
+  const b = new SharedRouterStateClient({
+    socketPath,
+    generationId: "b",
+    onSync: () => {}
+  });
   // Each provider carries a model its own route can carry: the admission
   // gate asks the policy whether the Runtime could route the pair at all, so
   // a fixture that pairs a provider with another provider's model would be
@@ -964,9 +1099,19 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     claude: "sonnet",
     codex: "gpt-6-luna"
   };
-  const reserve = (client: SharedRouterStateClient, id: string, subject: string, sessionId = "parent", provider = "claude") =>
+  const reserve = (
+    client: SharedRouterStateClient,
+    id: string,
+    subject: string,
+    sessionId = "parent",
+    provider = "claude"
+  ) =>
     client.call("reserve_managed_turn", {
-      id, subject, sessionId, provider, model: MODELS_BY_PROVIDER[provider] ?? "sonnet"
+      id,
+      subject,
+      sessionId,
+      provider,
+      model: MODELS_BY_PROVIDER[provider] ?? "sonnet"
     });
   try {
     await server.listen();
@@ -974,63 +1119,144 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     // New ingress still accepts the older hello shape for retained workers,
     // but refuses a worker requiring an unsupported future wire contract.
     const legacyHello = await a.call("hello", { generationId: "a" });
-    assert.equal((legacyHello as { sharedStateContractVersion: number }).sharedStateContractVersion,
-      SHARED_ROUTER_STATE_CONTRACT_VERSION);
-    await assert.rejects(a.call("hello", {
-      generationId: "a", minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
-    }), /Incompatible Router shared-state contract/u);
-    await assert.rejects(a.call("hello", {
-      generationId: "a", requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
-    }), /Incompatible Router shared-state capabilities/u);
+    assert.equal(
+      (legacyHello as { sharedStateContractVersion: number })
+        .sharedStateContractVersion,
+      SHARED_ROUTER_STATE_CONTRACT_VERSION
+    );
+    await assert.rejects(
+      a.call("hello", {
+        generationId: "a",
+        minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
+      }),
+      /Incompatible Router shared-state contract/u
+    );
+    await assert.rejects(
+      a.call("hello", {
+        generationId: "a",
+        requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
+      }),
+      /Incompatible Router shared-state capabilities/u
+    );
     await a.call("patch_routing_policy", {
-      routingPolicy: { providerLimits: { claude: { perSession: 1, acrossSessions: 2 } } }
+      routingPolicy: {
+        providerLimits: { claude: { perSession: 1, acrossSessions: 2 } }
+      }
     });
-    const attempts = await Promise.all([
+    const attempts = (await Promise.all([
       reserve(a, "one", "child-one"),
       reserve(b, "two", "child-two")
-    ]) as Array<{ reason: string | null }>;
+    ])) as Array<{ reason: string | null }>;
     assert.equal(attempts.filter(({ reason }) => reason === null).length, 1);
-    assert.equal(attempts.filter(({ reason }) => reason === "agent_limit_per_session").length, 1);
+    assert.equal(
+      attempts.filter(({ reason }) => reason === "agent_limit_per_session")
+        .length,
+      1
+    );
     const winner = attempts[0]?.reason === null ? a : b;
     const loser = winner === a ? b : a;
     const winnerId = winner === a ? "one" : "two";
     const winnerSubject = winner === a ? "child-one" : "child-two";
-    assert.deepEqual(await loser.call("release_managed_turn", { id: winnerId }), { ok: false });
-    assert.deepEqual(await reserve(loser, "duplicate", winnerSubject, "different-parent", "codex"), {
-      reason: "session_turn_in_progress"
-    });
-    assert.deepEqual(await reserve(loser, "other", "other-child", "another-parent"), { reason: null });
-    assert.deepEqual(await reserve(loser, "full", "third-child", "third-parent"), {
-      reason: "agent_limit_across_sessions"
-    });
+    assert.deepEqual(
+      await loser.call("release_managed_turn", { id: winnerId }),
+      { ok: false }
+    );
+    assert.deepEqual(
+      await reserve(
+        loser,
+        "duplicate",
+        winnerSubject,
+        "different-parent",
+        "codex"
+      ),
+      {
+        reason: "session_turn_in_progress"
+      }
+    );
+    assert.deepEqual(
+      await reserve(loser, "other", "other-child", "another-parent"),
+      { reason: null }
+    );
+    assert.deepEqual(
+      await reserve(loser, "full", "third-child", "third-parent"),
+      {
+        reason: "agent_limit_across_sessions"
+      }
+    );
     server.purgeGeneration(winner.generationId);
-    assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), { reason: null });
-    assert.deepEqual(await loser.call("release_managed_turn", { id: "replacement" }), { ok: true });
-    assert.deepEqual(await loser.call("release_managed_turn", { id: "other" }), { ok: true });
+    assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), {
+      reason: null
+    });
+    assert.deepEqual(
+      await loser.call("release_managed_turn", { id: "replacement" }),
+      { ok: true }
+    );
+    assert.deepEqual(
+      await loser.call("release_managed_turn", { id: "other" }),
+      { ok: true }
+    );
 
     // A newly published provider exhaustion vetoes an otherwise available slot.
     const now = Date.now();
     const resetsAt = new Date(now + 60_000).toISOString();
-    await loser.call("update_cooldowns", { cooldowns: {
-      cooldowns: { claude: { kind: "hard", failureClass: "quota_exhausted", resetsAt, since: now, until: now + 60_000 } },
-      modelCooldowns: {}, failureStreaks: {}, probeStreaks: {}
-    } });
-    assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), { reason: "candidate_unavailable" });
-    assert.deepEqual(await reserve(loser, "unrelated", "fresh-child", "parent", "codex"), { reason: null });
+    await loser.call("update_cooldowns", {
+      cooldowns: {
+        cooldowns: {
+          claude: {
+            kind: "hard",
+            failureClass: "quota_exhausted",
+            resetsAt,
+            since: now,
+            until: now + 60_000
+          }
+        },
+        modelCooldowns: {},
+        failureStreaks: {},
+        probeStreaks: {}
+      }
+    });
+    assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), {
+      reason: "candidate_unavailable"
+    });
+    assert.deepEqual(
+      await reserve(loser, "unrelated", "fresh-child", "parent", "codex"),
+      { reason: null }
+    );
 
     // Disabled providers and disabled models are rejected atomically by reserve_managed_turn.
     await loser.call("patch_routing_policy", {
       routingPolicy: { disabledProviders: ["codex"] }
     });
-    assert.deepEqual(await reserve(loser, "disabled-provider", "child-disabled-p", "parent", "codex"), {
-      reason: "candidate_unavailable"
-    });
+    assert.deepEqual(
+      await reserve(
+        loser,
+        "disabled-provider",
+        "child-disabled-p",
+        "parent",
+        "codex"
+      ),
+      {
+        reason: "candidate_unavailable"
+      }
+    );
     await loser.call("patch_routing_policy", {
-      routingPolicy: { disabledProviders: [], disabledModels: ["codex/gpt-6-luna"] }
+      routingPolicy: {
+        disabledProviders: [],
+        disabledModels: ["codex/gpt-6-luna"]
+      }
     });
-    assert.deepEqual(await reserve(loser, "disabled-model", "child-disabled-m", "parent", "codex"), {
-      reason: "candidate_unavailable"
-    });
+    assert.deepEqual(
+      await reserve(
+        loser,
+        "disabled-model",
+        "child-disabled-m",
+        "parent",
+        "codex"
+      ),
+      {
+        reason: "candidate_unavailable"
+      }
+    );
     await loser.call("patch_routing_policy", {
       routingPolicy: { disabledProviders: [], disabledModels: [] }
     });
@@ -1039,30 +1265,79 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     // Runtime has no route for, and a model its provider's route cannot
     // carry. Enablement answers only the operator's switch, so it answers
     // yes for names the Runtime has never heard of.
-    assert.deepEqual(await loser.call("reserve_managed_turn", {
-      id: "unknown-provider", provider: "not-a-provider", model: "sonnet",
-      subject: "child-unknown-p", sessionId: "parent"
-    }), { reason: "candidate_unavailable" });
-    assert.deepEqual(await loser.call("reserve_managed_turn", {
-      id: "unroutable-model", provider: "codex", model: "sonnet",
-      subject: "child-unroutable-m", sessionId: "parent"
-    }), { reason: "candidate_unavailable" });
+    assert.deepEqual(
+      await loser.call("reserve_managed_turn", {
+        id: "unknown-provider",
+        provider: "not-a-provider",
+        model: "sonnet",
+        subject: "child-unknown-p",
+        sessionId: "parent"
+      }),
+      { reason: "candidate_unavailable" }
+    );
+    assert.deepEqual(
+      await loser.call("reserve_managed_turn", {
+        id: "unroutable-model",
+        provider: "codex",
+        model: "sonnet",
+        subject: "child-unroutable-m",
+        sessionId: "parent"
+      }),
+      { reason: "candidate_unavailable" }
+    );
     // The refused candidates took no reservation, so the slot is still free.
-    assert.deepEqual(await reserve(loser, "after-refusals", "child-after-refusals", "parent", "codex"), { reason: null });
-    assert.deepEqual(await loser.call("release_managed_turn", { id: "after-refusals" }), { ok: true });
+    assert.deepEqual(
+      await reserve(
+        loser,
+        "after-refusals",
+        "child-after-refusals",
+        "parent",
+        "codex"
+      ),
+      { reason: null }
+    );
+    assert.deepEqual(
+      await loser.call("release_managed_turn", { id: "after-refusals" }),
+      { ok: true }
+    );
 
     // Disconnecting a worker immediately purges its owned managed-turn reservations.
-    const crashClient = new SharedRouterStateClient({ socketPath, generationId: "crashed-gen", onSync: () => {} });
-    await crashClient.connectAndSync();
-    assert.deepEqual(await reserve(crashClient, "crash-turn", "crash-subject", "parent", "codex"), { reason: null });
-    assert.deepEqual(await reserve(loser, "dup-crash", "crash-subject", "parent", "codex"), {
-      reason: "session_turn_in_progress"
+    const crashClient = new SharedRouterStateClient({
+      socketPath,
+      generationId: "crashed-gen",
+      onSync: () => {}
     });
+    await crashClient.connectAndSync();
+    assert.deepEqual(
+      await reserve(
+        crashClient,
+        "crash-turn",
+        "crash-subject",
+        "parent",
+        "codex"
+      ),
+      { reason: null }
+    );
+    assert.deepEqual(
+      await reserve(loser, "dup-crash", "crash-subject", "parent", "codex"),
+      {
+        reason: "session_turn_in_progress"
+      }
+    );
     crashClient.close();
     await delay(50);
-    assert.deepEqual(await reserve(loser, "after-crash", "crash-subject", "parent", "codex"), { reason: null });
-    assert.deepEqual(await loser.call("release_managed_turn", { id: "after-crash" }), { ok: true });
-    assert.deepEqual(await loser.call("release_managed_turn", { id: "unrelated" }), { ok: true });
+    assert.deepEqual(
+      await reserve(loser, "after-crash", "crash-subject", "parent", "codex"),
+      { reason: null }
+    );
+    assert.deepEqual(
+      await loser.call("release_managed_turn", { id: "after-crash" }),
+      { ok: true }
+    );
+    assert.deepEqual(
+      await loser.call("release_managed_turn", { id: "unrelated" }),
+      { ok: true }
+    );
   } finally {
     a.close();
     b.close();

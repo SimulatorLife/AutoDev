@@ -157,7 +157,8 @@ test("the remembered-id ring stays bounded and drops the oldest first", () => {
   };
 
   unknownId("oldest");
-  for (let index = 0; index < MAX_UNKNOWN_WORKSPACE_IDS; index++) unknownId(`ws-${index}`);
+  for (let index = 0; index < MAX_UNKNOWN_WORKSPACE_IDS; index++)
+    unknownId(`ws-${index}`);
 
   const ids = tracker.attributionDiagnosticsStatus().unknownWorkspaceIds;
   assert.equal(ids.length, MAX_UNKNOWN_WORKSPACE_IDS);

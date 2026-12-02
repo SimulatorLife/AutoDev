@@ -40,7 +40,10 @@ const KEYCHAIN_SECRET_SET = new Set<string>(KEYCHAIN_SECRET_NAMES);
 
 export interface KeychainDeps {
   readonly platform?: NodeJS.Platform;
-  readonly runSecurity?: (arguments_: readonly string[], input?: string) => string;
+  readonly runSecurity?: (
+    arguments_: readonly string[],
+    input?: string
+  ) => string;
 }
 
 export function isKeychainSecretName(name: string): name is KeychainSecretName {
@@ -50,7 +53,9 @@ export function isKeychainSecretName(name: string): name is KeychainSecretName {
 /**
 The Keychain item account; launchd may omit USER and inherit LOGNAME=root.
 */
-export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): string {
+export function keychainAccount(
+  environment: NodeJS.ProcessEnv = process.env
+): string {
   return environment.USER?.trim() || userInfo().username;
 }
 
@@ -69,7 +74,10 @@ export function keychainAvailable(
   return (dependencies.platform ?? process.platform) === "darwin";
 }
 
-function defaultRunSecurity(arguments_: readonly string[], input?: string): string {
+function defaultRunSecurity(
+  arguments_: readonly string[],
+  input?: string
+): string {
   return execFileSync(SECURITY_CLI, [...arguments_], {
     encoding: "utf8",
     input,
@@ -144,11 +152,7 @@ export function writeKeychainSecret(
   if (!keychainAvailable(environment, dependencies)) {
     throw new Error(`macOS Keychain is unavailable for storing ${service}`);
   }
-  if (
-    !service.trim() ||
-    /\s/u.test(service) ||
-    hasControlCharacters(service)
-  ) {
+  if (!service.trim() || /\s/u.test(service) || hasControlCharacters(service)) {
     throw new Error("Invalid Keychain service name");
   }
   if (!value || hasControlCharacters(value)) {

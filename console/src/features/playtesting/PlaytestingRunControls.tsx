@@ -1185,10 +1185,7 @@ async function submitPlaytestLaunch(input: {
   input.setNotice(null);
   try {
     if (input.storageKey) {
-      localStorage.setItem(
-        input.storageKey,
-        JSON.stringify(launchRequest)
-      );
+      localStorage.setItem(input.storageKey, JSON.stringify(launchRequest));
     }
   } catch {
     input.requestIdRef.current = null;
@@ -1315,10 +1312,7 @@ async function beginPlaytestLaunch(input: {
             )
           : null;
         if (shared) {
-          localStorage.setItem(
-            input.storageKey,
-            JSON.stringify(shared)
-          );
+          localStorage.setItem(input.storageKey, JSON.stringify(shared));
           input.requestIdRef.current = shared.requestId;
           input.setPendingLaunch(shared);
           input.setNotice(

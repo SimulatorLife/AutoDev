@@ -33,7 +33,8 @@ for (const route of ROUTES) {
     await waitForPageContent(page);
 
     const strips = await page.evaluate(() =>
-      Array.from(document.querySelectorAll("[data-provider-roles]"),
+      Array.from(
+        document.querySelectorAll("[data-provider-roles]"),
         (strip) => {
           const rows = Array.from(strip.querySelectorAll(":scope > li"));
           const leftsOf = (name: string): number[] =>

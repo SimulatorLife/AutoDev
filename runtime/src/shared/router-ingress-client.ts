@@ -45,7 +45,10 @@ Canonical private ingress directory, including the macOS Unix path limit.
 export function ingressSocketDirectory(codexHome: string): string {
   const preferred = path.join(codexHome, "run", "router-ingress");
   if (Buffer.byteLength(preferred, "utf8") <= 76) return preferred;
-  const digest = createHash("sha256").update(preferred).digest("hex").slice(0, 16);
+  const digest = createHash("sha256")
+    .update(preferred)
+    .digest("hex")
+    .slice(0, 16);
   return path.join("/tmp", `autodev-router-ingress-${digest}`);
 }
 
@@ -166,11 +169,19 @@ export async function requestLiveXacpxRecovery(
   request: XacpxOperatorRecoveryRequest
 ): Promise<unknown> {
   const result = await controlRequest<{ error?: string; message?: string }>({
-    controlSocket, controlToken, method: "POST", pathname: "/v1/xacpx/recovery",
-    body: request, timeoutMs: 10_000
+    controlSocket,
+    controlToken,
+    method: "POST",
+    pathname: "/v1/xacpx/recovery",
+    body: request,
+    timeoutMs: 10_000
   });
   if (result.status !== 200)
-    throw new Error(result.body.message ?? result.body.error ?? `XACPX owner recovery failed (${result.status})`);
+    throw new Error(
+      result.body.message ??
+        result.body.error ??
+        `XACPX owner recovery failed (${result.status})`
+    );
   return result.body;
 }
 

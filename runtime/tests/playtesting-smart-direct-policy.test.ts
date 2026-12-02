@@ -28,12 +28,8 @@ import {
 } from "../src/playtesting/smart-direct-policy.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { QUOTA_POLL } from "../src/router/quota-poll.ts";
-import {
-  RoutingPolicy
-} from "../src/router/routing.ts";
-import {
-  ROUTING_POLICY
-} from "../src/router/routing-state.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
 const WORKSPACE_ID = "fixture/racing-game";
 const ORIGIN = "http://127.0.0.1:5173";
@@ -727,14 +723,13 @@ test("Smart-direct tells the backend which refusals continue the episode and whi
 });
 
 test("Smart-direct reports each way its Codex turn can fail under its own code", async () => {
-  const cases: ReadonlyArray<
-    readonly [CodexDecisionError["failure"], string]
-  > = [
-    ["unavailable", "codex-unavailable"],
-    ["failed", "codex-turn-failed"],
-    ["too-large", "response-too-large"],
-    ["aborted", "decision-deadline-exceeded"]
-  ];
+  const cases: ReadonlyArray<readonly [CodexDecisionError["failure"], string]> =
+    [
+      ["unavailable", "codex-unavailable"],
+      ["failed", "codex-turn-failed"],
+      ["too-large", "response-too-large"],
+      ["aborted", "decision-deadline-exceeded"]
+    ];
   for (const [failure, code] of cases) {
     const policy = createPolicy({
       runDecision: async () => {
@@ -831,30 +826,49 @@ test("an unspecified Router effort leaves the decision turn's own default alone"
 });
 
 test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity decisions", async () => {
-  const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const routingPolicy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
   routingPolicy.setProviderAssignment("codex", "subagent", {
-    priority: 1, model: "gpt-6-sol", reasoningEffort: "high"
+    priority: 1,
+    model: "gpt-6-sol",
+    reasoningEffort: "high"
   });
-  routingPolicy.setProviderLimits("codex", { acrossSessions: 1, perSession: null });
+  routingPolicy.setProviderLimits("codex", {
+    acrossSessions: 1,
+    perSession: null
+  });
   const requests: CodexDecisionRequest[] = [];
-  const makePolicy = (model?: string) => new SmartDirectVisualPolicy(target(), {
-    routingPolicy,
-    ...(model !== undefined && { model }),
-    workspacePath: POLICY_WORKSPACE,
-    runDecision: async (request) => {
-      requests.push(request);
-      return response(actDecision());
-    }
-  });
+  const makePolicy = (model?: string) =>
+    new SmartDirectVisualPolicy(target(), {
+      routingPolicy,
+      ...(model !== undefined && { model }),
+      workspacePath: POLICY_WORKSPACE,
+      runDecision: async (request) => {
+        requests.push(request);
+        return response(actDecision());
+      }
+    });
   const input = {
-    target: target(), observation: observation(), frameBytes: FRAME_BYTES,
-    areasOfFocus: null, history: [], candidates: [],
-    deadlineMonotonicMs: performance.now() + 60_000, progress: progressReading()
+    target: target(),
+    observation: observation(),
+    frameBytes: FRAME_BYTES,
+    areasOfFocus: null,
+    history: [],
+    candidates: [],
+    deadlineMonotonicMs: performance.now() + 60_000,
+    progress: progressReading()
   };
   const denied = async (policy: SmartDirectVisualPolicy, reason: RegExp) => {
-    await assert.rejects(policy.decide(input), (error: unknown) =>
-      error instanceof SmartDirectPolicyError && error.code === "codex-unavailable" &&
-      reason.test(error.message));
+    await assert.rejects(
+      policy.decide(input),
+      (error: unknown) =>
+        error instanceof SmartDirectPolicyError &&
+        error.code === "codex-unavailable" &&
+        reason.test(error.message)
+    );
     assert.equal(policy.usage().providerAttempts, 0);
     assert.equal(policy.usage().tokenUsageComplete, true);
     assert.equal(requests.length, 0);
@@ -871,28 +885,52 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     routingPolicy.setModelEnabled("codex", "gpt-6-sol", true);
     await denied(makePolicy("gpt-6-luna"), /execution constraints/u);
     const now = Date.now();
-    QUOTA_POLL.accept({
-      schemaVersion: 5,
-      generatedAt: new Date(now).toISOString(),
-      providers: [{
-        provider: "codex",
-        accountKeys: ["codex-home"],
-        windows: [{ id: "weekly", label: "Weekly", kind: "weekly",
-          resetsAt: new Date(now + 60_000).toISOString() }],
-        state: { status: "fresh", stale: false },
-        quotaSemantics: { status: "known", effectiveAvailability: [{
-          scope: "all_models", status: "known", boundedBy: ["weekly"],
-          runway: { status: "exhausted_now", limitingWindowId: "weekly" }
-        }] }
-      }]
-    }, { providers: null, deferred: new Set() }, now);
+    QUOTA_POLL.accept(
+      {
+        schemaVersion: 5,
+        generatedAt: new Date(now).toISOString(),
+        providers: [
+          {
+            provider: "codex",
+            accountKeys: ["codex-home"],
+            windows: [
+              {
+                id: "weekly",
+                label: "Weekly",
+                kind: "weekly",
+                resetsAt: new Date(now + 60_000).toISOString()
+              }
+            ],
+            state: { status: "fresh", stale: false },
+            quotaSemantics: {
+              status: "known",
+              effectiveAvailability: [
+                {
+                  scope: "all_models",
+                  status: "known",
+                  boundedBy: ["weekly"],
+                  runway: {
+                    status: "exhausted_now",
+                    limitingWindowId: "weekly"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      { providers: null, deferred: new Set() },
+      now
+    );
     await denied(makePolicy(), /quota exhausted/u);
     QUOTA_POLL.restore(null);
     COOLDOWNS.cooldownProvider("codex", { failureClass: "quota_exhausted" });
     await denied(makePolicy(), /cooling down/u);
     COOLDOWNS.clear("codex");
     const release = await routingPolicy.reserveManagedTurn(
-      { provider: "codex", model: "gpt-6-sol" }, "existing-turn", "another-episode"
+      { provider: "codex", model: "gpt-6-sol" },
+      "existing-turn",
+      "another-episode"
     );
     try {
       await denied(makePolicy(), /agent_limit_across_sessions/u);
@@ -904,9 +942,13 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     assert.equal(requests.length, 1);
     assert.equal(requests[0]?.reasoningEffort, "high");
     // A completed tool-less decision releases the same provider slot.
-    await (await routingPolicy.reserveManagedTurn(
-      { provider: "codex", model: "gpt-6-sol" }, "next-turn", "another-episode"
-    ))();
+    await (
+      await routingPolicy.reserveManagedTurn(
+        { provider: "codex", model: "gpt-6-sol" },
+        "next-turn",
+        "another-episode"
+      )
+    )();
   } finally {
     QUOTA_POLL.restore(originalQuota);
     COOLDOWNS.clear("codex");

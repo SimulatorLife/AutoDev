@@ -48,7 +48,7 @@ export function isPlaytestAdapterErrorCode(
 ): value is PlaytestAdapterErrorCode {
   return (
     typeof value === "number" &&
-    Number.isInteger(value) &&
+    Number.isSafeInteger(value) &&
     (PLAYTESTS_ADAPTER_ERROR_CODES as readonly number[]).includes(value)
   );
 }
@@ -116,7 +116,7 @@ function isNonNegativeInteger(value: unknown): value is number {
   return (
     typeof value === "number" &&
     Number.isFinite(value) &&
-    Number.isInteger(value) &&
+    Number.isSafeInteger(value) &&
     value >= 0
   );
 }
@@ -258,7 +258,7 @@ export function assertPlaytestJsonRpcError(
   }
   if (
     typeof error.code !== "number" ||
-    !Number.isInteger(error.code) ||
+    !Number.isSafeInteger(error.code) ||
     !(PLAYTESTS_ADAPTER_ERROR_CODES as readonly number[]).includes(error.code)
   ) {
     throw new TypeError(
@@ -539,7 +539,12 @@ export function normaliseMiniPxiEnjValue(value: unknown): {
   if (value === null || value === undefined) {
     return { value: null, missingReason: "missing-ENJ" };
   }
-  if (typeof value !== "number" || !Number.isInteger(value) || value < PLAYTESTS_MINIPXI_ENJ_MIN || value > PLAYTESTS_MINIPXI_ENJ_MAX) {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < PLAYTESTS_MINIPXI_ENJ_MIN ||
+    value > PLAYTESTS_MINIPXI_ENJ_MAX
+  ) {
     return { value: null, missingReason: "wrong-instrument" };
   }
   return { value, missingReason: null };

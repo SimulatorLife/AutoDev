@@ -26,7 +26,9 @@ function options(
   };
 }
 
-function dependencies(overrides: Partial<ConsoleEnsureDeps> = {}): ConsoleEnsureDeps {
+function dependencies(
+  overrides: Partial<ConsoleEnsureDeps> = {}
+): ConsoleEnsureDeps {
   let isLoaded = false;
   return {
     launchd: {

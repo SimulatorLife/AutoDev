@@ -72,7 +72,10 @@ export function readAdapterContext(integrationDirectory: string): EntryContext {
   // schemas live in the binding, because they describe the protocol surface
   // rather than the observation contract.
   const observation = JSON.parse(
-    readFileSync(path.join(integrationDirectory, "playtest.observation.json"), "utf8")
+    readFileSync(
+      path.join(integrationDirectory, "playtest.observation.json"),
+      "utf8"
+    )
   );
   assertPlaytestObservationContract(observation);
   const record = (binding as { schemas: Readonly<Record<string, unknown>> })

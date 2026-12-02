@@ -85,16 +85,18 @@ export async function POST(
   const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
   if (
     !form ||
-    form.keys().some(
-      (key) =>
-        ![
-          "returnTo",
-          "workspaceId",
-          "expectedRevision",
-          "approvalId",
-          "reason"
-        ].includes(key)
-    ) ||
+    form
+      .keys()
+      .some(
+        (key) =>
+          ![
+            "returnTo",
+            "workspaceId",
+            "expectedRevision",
+            "approvalId",
+            "reason"
+          ].includes(key)
+      ) ||
     new Set(form.keys()).values().some((key) => form.getAll(key).length !== 1)
   ) {
     return failed();

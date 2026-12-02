@@ -130,7 +130,10 @@ function harness(
     autodevHome,
     codexHome,
     restore: () => {
-      const restoreEnvironment = (name: string, previous: string | undefined): void => {
+      const restoreEnvironment = (
+        name: string,
+        previous: string | undefined
+      ): void => {
         if (previous === undefined) delete process.env[name];
         else process.env[name] = previous;
       };
@@ -201,7 +204,10 @@ test("the Commands backend publishes the approval state of each Runtime home", a
     const autoDevelopment = publications(response.body)[0];
     assert.equal(autoDevelopment?.home, h.autodevHome);
     assert.equal(typeof autoDevelopment?.approvedDigest, "string");
-    assert.equal(autoDevelopment?.approvedDigest, autoDevelopment?.proposedDigest);
+    assert.equal(
+      autoDevelopment?.approvedDigest,
+      autoDevelopment?.proposedDigest
+    );
     assert.equal(
       autoDevelopment?.approvedPath,
       join(h.autodevHome, "config", "commands.json")
@@ -237,7 +243,10 @@ test("an installed catalogue that is not the checkout's proposal is pending appr
     assert.equal(response.status, 200);
     const autoDevelopment = publications(response.body)[0];
     assert.equal(autoDevelopment?.state, "pending");
-    assert.notEqual(autoDevelopment?.approvedDigest, autoDevelopment?.proposedDigest);
+    assert.notEqual(
+      autoDevelopment?.approvedDigest,
+      autoDevelopment?.proposedDigest
+    );
   } finally {
     h.restore();
   }

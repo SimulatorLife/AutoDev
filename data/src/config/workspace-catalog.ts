@@ -772,7 +772,10 @@ export function resolveTarget(
       readonly ok: false;
       readonly reason: string;
     } {
-  if (typeof repositoryId !== "string" || !WORKSPACE_ID_PATTERN.test(repositoryId)) {
+  if (
+    typeof repositoryId !== "string" ||
+    !WORKSPACE_ID_PATTERN.test(repositoryId)
+  ) {
     return {
       ok: false,
       reason: "target_repository must use the owner/name form."
@@ -780,7 +783,10 @@ export function resolveTarget(
   }
   const workspace = catalog.workspaces.get(repositoryId);
   if (!workspace) {
-    return { ok: false, reason: `Unconfigured target repository: ${repositoryId}` };
+    return {
+      ok: false,
+      reason: `Unconfigured target repository: ${repositoryId}`
+    };
   }
   if (!workspace.enabled) {
     return {
@@ -824,7 +830,10 @@ export function resolvePrompt(
       readonly ok: false;
       readonly reason: string;
     } {
-  if (typeof repositoryId !== "string" || !WORKSPACE_ID_PATTERN.test(repositoryId)) {
+  if (
+    typeof repositoryId !== "string" ||
+    !WORKSPACE_ID_PATTERN.test(repositoryId)
+  ) {
     return {
       ok: false,
       reason: "prompt_repository must use the owner/name form."

@@ -266,8 +266,7 @@ test("a breadcrumb ancestor leads back to its list without remounting the docume
   await expect(breadcrumbTrail(page)).toHaveCount(0);
   expect(
     await page.evaluate(
-      () =>
-        document.documentElement.dataset.autodevNavigationMountToken
+      () => document.documentElement.dataset.autodevNavigationMountToken
     )
   ).toBe(MOUNTED_DOCUMENT_TOKEN);
 });

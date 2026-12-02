@@ -62,7 +62,8 @@ export function StatCard({
   // rather than printed twice. A real value -- including a measured zero -- is
   // untouched.
   const isValueUnobserved = isUnobserved(value);
-  const isRedundantSubtitle = isValueUnobserved && subtitle === NOT_OBSERVED_LABEL;
+  const isRedundantSubtitle =
+    isValueUnobserved && subtitle === NOT_OBSERVED_LABEL;
 
   // A card is a labelled fact, and this module already says what a labelled fact
   // is: `DetailGrid` is "the <dl> behind a row of label/value pairs" and
@@ -83,7 +84,11 @@ export function StatCard({
   const heading = React.createElement(
     "div",
     { className: "flex items-center justify-between mb-2" },
-    React.createElement("dt", { className: `${SECTION_LABEL_CLASS} font-medium` }, title),
+    React.createElement(
+      "dt",
+      { className: `${SECTION_LABEL_CLASS} font-medium` },
+      title
+    ),
     badge
   );
   const measurement = React.createElement(
@@ -99,16 +104,27 @@ export function StatCard({
   const trendLabel = trend
     ? React.createElement(
         "span",
-        { className: `text-xs font-semibold ${trend.isPositive ? "text-success" : "text-error"}` },
+        {
+          className: `text-xs font-semibold ${trend.isPositive ? "text-success" : "text-error"}`
+        },
         `${trend.isPositive ? "+" : ""}${trend.value}%`
       )
     : null;
   const description = React.createElement(
     "dd",
     { className: "mt-auto" },
-    React.createElement("div", { className: "flex items-baseline gap-2" }, measurement, trendLabel),
+    React.createElement(
+      "div",
+      { className: "flex items-baseline gap-2" },
+      measurement,
+      trendLabel
+    ),
     subtitle && !isRedundantSubtitle
-      ? React.createElement("p", { className: "mt-1 text-xs text-fg-muted" }, subtitle)
+      ? React.createElement(
+          "p",
+          { className: "mt-1 text-xs text-fg-muted" },
+          subtitle
+        )
       : null
   );
   return React.createElement(

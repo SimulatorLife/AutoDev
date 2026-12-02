@@ -90,7 +90,10 @@ function assertRequestWithinTimeout(
   startedAt: number,
   timeoutMs: number
 ): void {
-  if (!controller.signal.aborted && !(performance.now() - startedAt >= timeoutMs)) {
+  if (
+    !controller.signal.aborted &&
+    !(performance.now() - startedAt >= timeoutMs)
+  ) {
     return;
   }
 

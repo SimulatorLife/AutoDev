@@ -234,11 +234,9 @@ test("playtest-analyst runs on Codex's own models without inheriting smart permi
   assert.equal(smartTools?.web_search, false);
   assert.equal(analystTools?.web_search, false);
   const smartMcps = smartRole.mcp_servers as
-    | Record<string, { enabled?: boolean }>
-    | undefined;
+    Record<string, { enabled?: boolean }> | undefined;
   const analystMcps = analystRole.mcp_servers as
-    | Record<string, { enabled?: boolean }>
-    | undefined;
+    Record<string, { enabled?: boolean }> | undefined;
   assert.equal(smartMcps?.exa?.enabled, true);
   assert.notEqual(analystMcps?.exa?.enabled, true);
   assert.equal(

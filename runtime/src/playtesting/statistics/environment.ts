@@ -200,7 +200,7 @@ Parse `name = "value"` style scalar assignments.
 */
 function readStringAssignment(source: string, name: string): string {
   const re = new RegExp(
-    '^' + name + String.raw`\s*=\s*["']([^"']*)["']\s*$`,
+    "^" + name + String.raw`\s*=\s*["']([^"']*)["']\s*$`,
     "mu"
   );
   const match = re.exec(source);

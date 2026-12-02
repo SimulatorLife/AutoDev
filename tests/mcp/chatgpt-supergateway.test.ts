@@ -16,7 +16,12 @@ const catalogue = {
   filesystem: { command: "bash", args: ["-lc", "exec launcher filesystem"] }
 };
 const http = { port: 3312, apiKeyFile: "/var/run/autodev/supergateway.key" };
-const workspaceTools = ["list_workspaces", "get_workspace", "set_workspace", "change_workspace"];
+const workspaceTools = [
+  "list_workspaces",
+  "get_workspace",
+  "set_workspace",
+  "change_workspace"
+];
 const workspaceMember = {
   url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.workspace",
   type: "streamableHttp",
@@ -377,8 +382,7 @@ test("Supergateway receives an explicit credential-free role-aware process envir
     AUTODEV_AGENT_ROLE: "orchestrator",
     AUTODEV_XACPX_WORKSPACE: "/project",
     AUTODEV_XACPX_COORDINATOR_SESSION: "chatgpt:orchestrator:project",
-    XACPX_ORCHESTRATION_SOCKET:
-      "/home/test/.codex/run/xacpx-orchestration.sock"
+    XACPX_ORCHESTRATION_SOCKET: "/home/test/.codex/run/xacpx-orchestration.sock"
   });
   assert.equal("AUTODEV_MCP_READ_ONLY" in orchestratorEnvironment, false);
   assert.equal("AUTODEV_MCP_WORKSPACE_ONLY" in orchestratorEnvironment, false);

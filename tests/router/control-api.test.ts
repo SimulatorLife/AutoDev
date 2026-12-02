@@ -2140,9 +2140,8 @@ test("Copilot declared models support assignment and independent enablement for 
     const discoveryRead = await call("GET", "/control/provider-models", {
       actor: "viewer-a"
     });
-    const { providers: reported } = controlApiProviderModelsResponseSchema.parse(
-      discoveryRead.body
-    );
+    const { providers: reported } =
+      controlApiProviderModelsResponseSchema.parse(discoveryRead.body);
     assert.equal(reported[0]?.discovery.status, "declared");
 
     const rolePath = `${CONTROL_API_PATHS.providers}/copilot/roles/subagent`;
@@ -2158,8 +2157,9 @@ test("Copilot declared models support assignment and independent enablement for 
     assert.equal(assigned.response.statusCode, 200);
     assert.equal(assigned.body.model, model);
     assert.equal(
-      ROUTING_POLICY.roleCandidates("worker").find(({ provider }) => provider === "copilot")
-        ?.model,
+      ROUTING_POLICY.roleCandidates("worker").find(
+        ({ provider }) => provider === "copilot"
+      )?.model,
       model
     );
     const agent = await call(
@@ -2199,13 +2199,19 @@ test("Copilot declared models support assignment and independent enablement for 
         ["copilot", null, false, true, "converged"]
       ]
     );
-    const stale = await call("PATCH", `${CONTROL_API_PATHS.models}/codex/${model}`, {
-      actor: "operator-a",
-      body: { enabled: false }
-    });
+    const stale = await call(
+      "PATCH",
+      `${CONTROL_API_PATHS.models}/codex/${model}`,
+      {
+        actor: "operator-a",
+        body: { enabled: false }
+      }
+    );
     assert.equal(stale.response.statusCode, 409);
     assert.equal(
-      ROUTING_POLICY.roleCandidates("worker").some(({ provider }) => provider === "copilot"),
+      ROUTING_POLICY.roleCandidates("worker").some(
+        ({ provider }) => provider === "copilot"
+      ),
       false
     );
     isFailPersist = true;
@@ -3465,7 +3471,9 @@ test("Control API surfaces all 13 typed resource families", async () => {
     // provider would serve a role, and why every other one was refused.
     const routingResponse = controlApiRoutingResponseSchema.parse(routing.body);
     assert.ok(routingResponse.allocation.length > 0);
-    const roles = new Set(routingResponse.allocation.map((entry) => entry.role));
+    const roles = new Set(
+      routingResponse.allocation.map((entry) => entry.role)
+    );
     assert.ok(roles.has("orchestrator"));
     assert.ok(roles.has("smart"));
     for (const entry of routingResponse.allocation) {
@@ -3627,7 +3635,9 @@ test("Control API prompts listing projects the canonical RuleSyncRepository.load
     const expectedCommands = commandState.commands.map((command) => ({
       name: command.name,
       path: command.path,
-      ...(command.description !== undefined && { description: command.description })
+      ...(command.description !== undefined && {
+        description: command.description
+      })
     }));
     assert.ok(expectedCommands.length > 0);
 

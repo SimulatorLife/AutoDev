@@ -112,7 +112,14 @@ test("Antigravity bootstraps once through the official installer and verifies th
   assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
   assert.equal(installAntigravity(options(), dependencies_, environment), 0);
   assert.equal(calls.length, 2, "healthy installations are reused");
-  assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+  assert.equal(
+    installAntigravity(
+      options({ updateAntigravity: true }),
+      dependencies_,
+      environment
+    ),
+    0
+  );
   assert.deepEqual(calls[2], [binary, "update"]);
 });
 
@@ -121,15 +128,33 @@ test("Antigravity overrides are operator-owned, and checks and skips never insta
   const dependencies_ = dependencies({
     fileExists: (file) => file === environment.AGY_CLI_PATH,
     capture: () => "1.5.15",
-    run: () => { assert.fail("must not install or update"); }
+    run: () => {
+      assert.fail("must not install or update");
+    }
   });
-  assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+  assert.equal(
+    installAntigravity(
+      options({ updateAntigravity: true }),
+      dependencies_,
+      environment
+    ),
+    0
+  );
   assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
   const absent = dependencies({ run: dependencies_.run });
-  assert.throws(() => installAntigravity(options(), absent, environment), /override is not runnable/);
+  assert.throws(
+    () => installAntigravity(options(), absent, environment),
+    /override is not runnable/
+  );
   assert.equal(checkAntigravity(options(), absent, environment), 1);
-  assert.equal(installAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
-  assert.equal(checkAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
+  assert.equal(
+    installAntigravity(options({ skipAntigravity: true }), absent, environment),
+    0
+  );
+  assert.equal(
+    checkAntigravity(options({ skipAntigravity: true }), absent, environment),
+    0
+  );
 });
 
 test("Antigravity installer fails closed on download or post-install verification failure", () => {
@@ -138,8 +163,19 @@ test("Antigravity installer fails closed on download or post-install verificatio
     commandPath: (command) => `/usr/bin/${command}`,
     run: () => 1
   });
-  assert.throws(() => installAntigravity(options(), dependencies_, environment), /download failed/);
-  assert.throws(() => installAntigravity(options(), { ...dependencies_, run: () => 0 }, environment), /did not produce a runnable executable/);
+  assert.throws(
+    () => installAntigravity(options(), dependencies_, environment),
+    /download failed/
+  );
+  assert.throws(
+    () =>
+      installAntigravity(
+        options(),
+        { ...dependencies_, run: () => 0 },
+        environment
+      ),
+    /did not produce a runnable executable/
+  );
 });
 
 test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {
@@ -171,7 +207,10 @@ test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {
 
 test("CodeGraphContext installation uses typed pipx and respects skip and bin override", () => {
   assert.equal(
-    installCodeGraphContext(options({ skipCodeGraphContext: true }), dependencies()),
+    installCodeGraphContext(
+      options({ skipCodeGraphContext: true }),
+      dependencies()
+    ),
     0
   );
   assert.equal(
@@ -258,7 +297,8 @@ test("Python language-server installation falls back to python user installs whe
             : null,
       run: (command, arguments_) => {
         calls.push([command, ...arguments_]);
-        if (arguments_.join(" ") === "-m pip install --user pipx") isPipx = true;
+        if (arguments_.join(" ") === "-m pip install --user pipx")
+          isPipx = true;
         return 0;
       }
     })
@@ -278,10 +318,16 @@ test("dependency checks honor explicit skips and fail closed when tools are miss
   );
   assert.equal(checkCocoIndex(options(), emptyEnvironment()), 1);
   assert.equal(
-    checkCodeGraphContext(options({ skipCodeGraphContext: true }), dependencies()),
+    checkCodeGraphContext(
+      options({ skipCodeGraphContext: true }),
+      dependencies()
+    ),
     0
   );
-  assert.equal(checkCodeGraphContext(options(), dependencies(), emptyEnvironment()), 1);
+  assert.equal(
+    checkCodeGraphContext(options(), dependencies(), emptyEnvironment()),
+    1
+  );
   assert.equal(
     checkCodeGraphContext(
       options({ codegraphcontextBin: "/custom/cgc" }),
@@ -310,7 +356,10 @@ test("the dependency checks find the pipx installs the MCP launcher finds", () =
     writeFileSync(join(bin, command), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   }
   const environment: NodeJS.ProcessEnv = { PATH: "", HOME: home };
-  assert.equal(checkCodeGraphContext(options(), dependencies(), environment), 0);
+  assert.equal(
+    checkCodeGraphContext(options(), dependencies(), environment),
+    0
+  );
   assert.equal(checkCocoIndex(options(), environment), 0);
   rmSync(home, { recursive: true, force: true });
 });

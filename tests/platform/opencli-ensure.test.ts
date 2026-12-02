@@ -8,7 +8,9 @@ import {
   resolveOpencliEnsureOptions
 } from "@simulatorlife/autodev-runtime/platform/opencli-ensure";
 
-function dependencies(overrides: Partial<OpencliEnsureDeps> = {}): OpencliEnsureDeps {
+function dependencies(
+  overrides: Partial<OpencliEnsureDeps> = {}
+): OpencliEnsureDeps {
   return {
     launchd: {
       isLoaded: () => false,

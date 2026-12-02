@@ -609,7 +609,9 @@ export function installedGlobalMcpTargets(
   isInstalled: (command: string) => boolean = (command) =>
     command === "copilot"
       ? findCopilotBinary() !== null
-      : command === "agy" ? findAgyBinary() !== null : commandAvailable(command)
+      : command === "agy"
+        ? findAgyBinary() !== null
+        : commandAvailable(command)
 ): string[] {
   return (
     [
@@ -1025,8 +1027,7 @@ export function patchCodeGraphContextFalkorDb(cgcDir: string): void {
       "atexit.register(self.shutdown)",
       "atexit.register(self.close_driver)"
     );
-    if (updated !== original)
-      atomicWriteSync(databaseFalkorFile, updated);
+    if (updated !== original) atomicWriteSync(databaseFalkorFile, updated);
   }
   const workerFile = path.join(cgcDir, "core", "falkor_worker.py");
   if (exists(workerFile)) {

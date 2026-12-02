@@ -23,8 +23,7 @@ A conflict and a refused update are different facts, and so is a write whose
 result could not be confirmed: the page says which one happened rather than
 reporting one generic failure for all of them.
 */
-export type WorkspaceConfigSaveOutcome =
-  "conflict" | "validation" | "failed";
+export type WorkspaceConfigSaveOutcome = "conflict" | "validation" | "failed";
 
 /**
 The outcome a query value names, when it names one.

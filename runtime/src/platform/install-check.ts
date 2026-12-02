@@ -22,7 +22,10 @@ import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home"
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import {
+  findAgyBinary,
+  resolveCommandOnPath
+} from "@simulatorlife/autodev-runtime/shared/executables";
 import {
   writeErrorLine,
   writeLine
@@ -126,7 +129,13 @@ function privateOpenlitSecretsReady(codexHome: string): boolean {
   const secretPath = path.join(codexHome, "openlit-secrets.env");
   const producerKeyPath = path.join(codexHome, "openlit-otlp-api-key");
   try {
-    if (lstatSync(secretPath).isSymbolicLink() || lstatSync(producerKeyPath).isSymbolicLink() || ((statSync(secretPath).mode & 0o077) !== 0) || ((statSync(producerKeyPath).mode & 0o077) !== 0)) return false;
+    if (
+      lstatSync(secretPath).isSymbolicLink() ||
+      lstatSync(producerKeyPath).isSymbolicLink() ||
+      (statSync(secretPath).mode & 0o077) !== 0 ||
+      (statSync(producerKeyPath).mode & 0o077) !== 0
+    )
+      return false;
     const values = new Map<string, string>();
     for (const line of readFileSync(secretPath, "utf8").split(
       LINE_SPLIT_PATTERN
@@ -897,7 +906,10 @@ function checkAntigravityCli(
   paths: RunInstallPaths,
   failures: { value: number }
 ): void {
-  if (!findAgyBinary({ ...process.env, HOME: paths.home }) || process.env.AUTODEV_SKIP_AGY_MCP === "1")
+  if (
+    !findAgyBinary({ ...process.env, HOME: paths.home }) ||
+    process.env.AUTODEV_SKIP_AGY_MCP === "1"
+  )
     return;
   const home = paths.home;
   const settingsPath = path.join(
@@ -1124,12 +1136,17 @@ function checkGlobalExcludes(
     const cgcEnvironment = path.join(cgcDir, ".env");
     const cgcIgnore = path.join(cgcDir, ".cgcignore");
     const environmentOk =
-      lstatSafe(cgcEnvironment) && readFileSync(cgcEnvironment, "utf8").includes("repomix");
+      lstatSafe(cgcEnvironment) &&
+      readFileSync(cgcEnvironment, "utf8").includes("repomix");
     const ignoreOk =
       lstatSafe(cgcIgnore) &&
       readFileSync(cgcIgnore, "utf8").includes("repomix-output.*") &&
       readFileSync(cgcIgnore, "utf8").includes("CGC_REPORT.md");
-    check("global CodeGraphContext configuration", environmentOk && ignoreOk, failures);
+    check(
+      "global CodeGraphContext configuration",
+      environmentOk && ignoreOk,
+      failures
+    );
   } catch {
     check("global CodeGraphContext configuration", false, failures);
   }
@@ -1155,7 +1172,13 @@ function checkDependencies(
   if (checkCocoIndex(options) !== 0) failures.value = 1;
   if (checkCodeGraphContext(options) !== 0) failures.value = 1;
   if (checkPythonLanguageServer(options) !== 0) failures.value = 1;
-  if (checkAntigravity(options, undefined, { ...process.env, HOME: paths.home }) !== 0) failures.value = 1;
+  if (
+    checkAntigravity(options, undefined, {
+      ...process.env,
+      HOME: paths.home
+    }) !== 0
+  )
+    failures.value = 1;
   // The graph database is the other half of the CodeGraphContext dependency:
   // the executable being installed says nothing about whether the server can
   // reach the graph it answers queries from. Without this the only symptom is

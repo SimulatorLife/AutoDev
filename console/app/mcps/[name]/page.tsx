@@ -163,7 +163,9 @@ export default async function McpDetailPage({
       // an empty list, and a badge with that list's length would claim the
       // target declares no MCP servers -- a claim about the read, not about
       // the target. The list page draws the badge the same way.
-      ...((result.data.valid === true) && { counts: { MCPs: result.data.servers.length } })
+      ...(result.data.valid === true && {
+        counts: { MCPs: result.data.servers.length }
+      })
     },
     React.createElement(McpDetailView, {
       server,

@@ -2,7 +2,10 @@
 
 import React from "react";
 
-import { SelectField, type SelectFieldProperties as SelectFieldProperties } from "./SelectField.ts";
+import {
+  SelectField,
+  type SelectFieldProperties as SelectFieldProperties
+} from "./SelectField.ts";
 import { SUBMIT_ON_CHANGE_ATTRIBUTE } from "./submit-on-change.ts";
 
 /**
@@ -40,7 +43,8 @@ which is how a refused write is told apart from no write at all.
 export function AutoSubmitSelectField(
   properties: AutoSubmitSelectFieldProperties
 ): React.JSX.Element {
-  const { dataAttributes, defaultValue, options, ...fieldProperties } = properties;
+  const { dataAttributes, defaultValue, options, ...fieldProperties } =
+    properties;
   const confirmed = typeof defaultValue === "string" ? defaultValue : undefined;
   const [pending, setPending] = React.useState<string | null>(null);
   React.useEffect(() => {

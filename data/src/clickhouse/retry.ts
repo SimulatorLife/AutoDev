@@ -55,8 +55,9 @@ it. The wait grows with the attempt, so a socket that keeps resetting backs
 off instead of being hammered.
 */
 function linearBackoffDelays(baseDelayMs: number, attempts: number): number[] {
-  return Array.from({ length: Math.max(attempts, 1) }, (_, index) =>
-    baseDelayMs * (index + 1)
+  return Array.from(
+    { length: Math.max(attempts, 1) },
+    (_, index) => baseDelayMs * (index + 1)
   );
 }
 

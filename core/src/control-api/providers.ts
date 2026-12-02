@@ -6,7 +6,10 @@ import {
   canonicalTimestampSchema,
   providerModelDiscoverySchema
 } from "./provider-model-discovery.ts";
-import { reconciliationStatusSchema, reconciliationViewSchema } from "./shared.ts";
+import {
+  reconciliationStatusSchema,
+  reconciliationViewSchema
+} from "./shared.ts";
 
 export const CONTROL_API_PROVIDERS_SCHEMA_ID =
   "autodev-control-providers-v5" as const;
@@ -144,34 +147,31 @@ export const controlApiProviderLinksSchema = z
   })
   .readonly();
 
-export const controlApiProviderCliVersionSchema = z.discriminatedUnion("status", [
-  z
-    .object({
-      status: z.literal("observed"),
-      command: z
-        .string()
-        .refine((value) => value.trim().length > 0),
-      version: z
-        .string()
-        .refine((value) => value.trim().length > 0),
-      observedAt: canonicalTimestampSchema
-    })
-    .readonly(),
-  z
-    .object({
-      status: z.literal("unavailable"),
-      kind: z.enum(["not-installed", "not-readable"]),
-      command: z
-        .string()
-        .refine((value) => value.trim().length > 0)
-        .nullable(),
-      reason: z
-        .string()
-        .refine((value) => value.trim().length > 0),
-      lastAttemptAt: canonicalTimestampSchema.nullable()
-    })
-    .readonly()
-]);
+export const controlApiProviderCliVersionSchema = z.discriminatedUnion(
+  "status",
+  [
+    z
+      .object({
+        status: z.literal("observed"),
+        command: z.string().refine((value) => value.trim().length > 0),
+        version: z.string().refine((value) => value.trim().length > 0),
+        observedAt: canonicalTimestampSchema
+      })
+      .readonly(),
+    z
+      .object({
+        status: z.literal("unavailable"),
+        kind: z.enum(["not-installed", "not-readable"]),
+        command: z
+          .string()
+          .refine((value) => value.trim().length > 0)
+          .nullable(),
+        reason: z.string().refine((value) => value.trim().length > 0),
+        lastAttemptAt: canonicalTimestampSchema.nullable()
+      })
+      .readonly()
+  ]
+);
 
 export const controlApiProviderVersionEntrySchema = z
   .object({

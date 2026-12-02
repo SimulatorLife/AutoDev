@@ -96,8 +96,12 @@ export function deriveReconciliationStatus(
       observed: evidence.observedGeneration
     },
     {
-      ...(options.hasObservation !== undefined && { hasObservation: options.hasObservation }),
-      ...(options.restartRequired !== undefined && { restartRequired: options.restartRequired }),
+      ...(options.hasObservation !== undefined && {
+        hasObservation: options.hasObservation
+      }),
+      ...(options.restartRequired !== undefined && {
+        restartRequired: options.restartRequired
+      }),
       lastError: evidence.lastError
     }
   );
@@ -137,8 +141,12 @@ export function buildReconciliationView(arguments_: {
 }): ReconciliationView {
   return {
     status: deriveReconciliationStatus(arguments_.evidence, {
-      ...(arguments_.hasObservation !== undefined && { hasObservation: arguments_.hasObservation }),
-      ...(arguments_.restartRequired !== undefined && { restartRequired: arguments_.restartRequired })
+      ...(arguments_.hasObservation !== undefined && {
+        hasObservation: arguments_.hasObservation
+      }),
+      ...(arguments_.restartRequired !== undefined && {
+        restartRequired: arguments_.restartRequired
+      })
     }),
     history: trimOperationHistory(arguments_.history)
   };

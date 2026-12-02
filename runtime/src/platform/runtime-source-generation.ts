@@ -117,7 +117,9 @@ export function materializeRuntimeSourceGeneration(
       "shared"
     );
     if (lease === null) {
-      throw new Error("Runtime release is unavailable for publication: " + generation);
+      throw new Error(
+        "Runtime release is unavailable for publication: " + generation
+      );
     }
     try {
       swapCurrentGeneration(codexHome, generation, now);
@@ -257,7 +259,8 @@ function collectGenerations(
   for (const name of readdirSync(codexHome)) {
     const entry = path.join(codexHome, name);
     const abandoned =
-      (name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) && name.includes(BUILD_MARKER)) ||
+      (name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) &&
+        name.includes(BUILD_MARKER)) ||
       name.startsWith(SWAP_PREFIX);
     if (abandoned) {
       if (processAlive(Number(name.slice(name.lastIndexOf("-") + 1)))) continue;
@@ -281,7 +284,8 @@ function didCollectExpiredGeneration(
   now: number
 ): boolean {
   const directory = path.join(codexHome, name);
-  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return false;
+  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory())
+    return false;
   const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
   if (lease === null) return false;
   try {

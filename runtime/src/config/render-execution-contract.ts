@@ -14,7 +14,10 @@ import {
 import { parse as parseToml } from "smol-toml";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import {
+  parseArgs as parseArguments,
+  requiredArg as requiredArgument
+} from "./cli-args.ts";
 import { ConfigError, readJsonFile } from "./config-files.ts";
 
 const MCP_ORDER: Record<string, number> = {
@@ -177,7 +180,8 @@ function readRole(source: string): RoleProjection {
       mcpApprovalMode[name] = serverConfig.default_tools_approval_mode.trim();
     }
     const environmentVariables = stringArray(serverConfig.env_vars);
-    if (environmentVariables.length > 0) mcpEnvironmentVariables[name] = environmentVariables;
+    if (environmentVariables.length > 0)
+      mcpEnvironmentVariables[name] = environmentVariables;
   }
 
   const skillsTable = record(config.skills);
@@ -240,7 +244,8 @@ function readRole(source: string): RoleProjection {
   const readOnly =
     lines.some((line) => line.trim() === "# role-access: read-only") ||
     record(record(servers.filesystem).env).AUTODEV_MCP_READ_ONLY === "1" ||
-    mcpEnvironmentVariables.filesystem?.includes("AUTODEV_MCP_READ_ONLY") === true;
+    mcpEnvironmentVariables.filesystem?.includes("AUTODEV_MCP_READ_ONLY") ===
+      true;
   const projection: RoleProjection = {
     kind,
     readOnly,
@@ -253,7 +258,8 @@ function readRole(source: string): RoleProjection {
   if (Object.keys(mcpApprovalMode).length > 0) {
     projection.mcpApprovalMode = mcpApprovalMode;
   }
-  if (Object.keys(mcpEnvironmentVariables).length > 0) projection.mcpEnvVars = mcpEnvironmentVariables;
+  if (Object.keys(mcpEnvironmentVariables).length > 0)
+    projection.mcpEnvVars = mcpEnvironmentVariables;
   if (Object.keys(skillsPolicy).length > 0) {
     projection.skillsPolicy = skillsPolicy;
   }

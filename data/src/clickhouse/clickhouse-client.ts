@@ -178,11 +178,11 @@ export function runParameterizedClickHouseStatement(
       const res = await fetchImpl(url.toString(), {
         method: "POST",
         ...(options.body !== undefined && {
-              headers: {
-                "Content-Type": options.contentType ?? "application/json"
-              },
-              body: options.body
-            }),
+          headers: {
+            "Content-Type": options.contentType ?? "application/json"
+          },
+          body: options.body
+        }),
         signal: requestSignal(
           options.timeoutMs ?? DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS
         )

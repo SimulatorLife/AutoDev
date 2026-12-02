@@ -102,7 +102,11 @@ function matches(target: string, routes: Set<string>): boolean {
       }
       continue;
     }
-    if (routeSegs.every((seg, index) => seg.startsWith("[") || seg === segs[index]))
+    if (
+      routeSegs.every(
+        (seg, index) => seg.startsWith("[") || seg === segs[index]
+      )
+    )
       return true;
   }
   return false;

@@ -328,10 +328,12 @@ function runUp(fixture: Fixture, options: RunOptions = {}) {
         STUB_COMPOSE_FAILURES: String(options.composeFailures ?? 0),
         STUB_COMPOSE_ERROR:
           options.composeError ?? ENGINE_TIMEOUT_COMPOSE_ERROR,
-        ...(options.systemLogRows !== undefined && { STUB_SYSTEM_LOG_ROWS: options.systemLogRows }),
+        ...(options.systemLogRows !== undefined && {
+          STUB_SYSTEM_LOG_ROWS: options.systemLogRows
+        }),
         ...(options.verifyScript !== undefined && {
-              STUB_VERIFY_SCRIPT: join(fixture.state, "verify-stub.sh")
-            }),
+          STUB_VERIFY_SCRIPT: join(fixture.state, "verify-stub.sh")
+        }),
         AUTODEV_OPENLIT_COMPOSE_ATTEMPTS: "3",
         AUTODEV_OPENLIT_ENGINE_TIMEOUT_SECONDS: "2",
         AUTODEV_OPENLIT_CLICKHOUSE_TIMEOUT_SECONDS: "2",

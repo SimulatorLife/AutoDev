@@ -52,7 +52,11 @@ async function findProblems(page: Page): Promise<readonly string[]> {
   return page.evaluate(() => {
     const problems: string[] = [];
     function hasPaddedBorderedAncestor(region: Element): boolean {
-      for (let ancestor = region.parentElement; ancestor !== null; ancestor = ancestor.parentElement) {
+      for (
+        let ancestor = region.parentElement;
+        ancestor !== null;
+        ancestor = ancestor.parentElement
+      ) {
         const style = getComputedStyle(ancestor);
         const isBordered = Number(style.borderTopWidth.slice(0, -2)) > 0;
         const isPadded = Number(style.paddingLeft.slice(0, -2)) >= 16;

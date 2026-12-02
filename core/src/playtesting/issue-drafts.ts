@@ -184,7 +184,11 @@ the finding is closed out.
 export function buildPlaytestIssueDrafts(
   input: BuildPlaytestIssueDraftsInput
 ): readonly PlaytestIssueDraft[] {
-  if ((input.configuredReporting !== "review") || (input.approvedReporting !== "review")) return [];
+  if (
+    input.configuredReporting !== "review" ||
+    input.approvedReporting !== "review"
+  )
+    return [];
   return input.findings
     .map((finding) => ({ finding, disposition: dispositionFor(finding) }))
     .filter(

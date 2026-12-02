@@ -41,12 +41,14 @@ export function resolveOpenLitClickHouseConnection(
     options.clickhouseUrl ||
     environment.CLICKHOUSE_URL ||
     DEFAULT_CLICKHOUSE_URL;
-  const databaseUser = options.dbUser || environment.OPENLIT_DB_USER || "default";
+  const databaseUser =
+    options.dbUser || environment.OPENLIT_DB_USER || "default";
   const databasePassword =
     options.dbPassword ||
     environment.OPENLIT_DB_PASSWORD ||
     readDatabasePassword(codexHome);
-  const databaseName = options.dbName || environment.OPENLIT_DB_NAME || "openlit";
+  const databaseName =
+    options.dbName || environment.OPENLIT_DB_NAME || "openlit";
   const endpoint = `${clickhouseUrl}/?user=${encodeURIComponent(
     databaseUser
   )}&password=${encodeURIComponent(databasePassword)}&database=${encodeURIComponent(

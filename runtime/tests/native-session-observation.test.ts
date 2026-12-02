@@ -151,7 +151,9 @@ test("external ChatGPT tool activity is correlated across overlapping calls, iso
   const events: string[] = [];
   const observer = createChatgptSessionObserver(async (observation) => {
     events.push(observation.event);
-    tracker.observeNativeSession(nativeSessionObservationSchema.parse(observation));
+    tracker.observeNativeSession(
+      nativeSessionObservationSchema.parse(observation)
+    );
   });
   const key = "a".repeat(24);
   const first = observer.begin(key)!;
@@ -162,7 +164,9 @@ test("external ChatGPT tool activity is correlated across overlapping calls, iso
   assert.equal(first.sessionId, "native:chatgpt:" + key);
   assert.equal(second.sessionId, first.sessionId);
   assert.notEqual(other.sessionId, first.sessionId);
-  const row = usage.listLiveSessions(now)?.identitiesObserved.find((row) => row.sessionId === first.sessionId);
+  const row = usage
+    .listLiveSessions(now)
+    ?.identitiesObserved.find((row) => row.sessionId === first.sessionId);
   assert.equal(row?.provider, "opencli-chatgpt");
   assert.equal(row?.clientSurface, "chatgpt");
   assert.equal(row?.state, "active");
@@ -177,7 +181,12 @@ test("external ChatGPT tool activity is correlated across overlapping calls, iso
   assert.equal(tracker.getState(other.sessionId), "active");
   other.finish();
   await setImmediate();
-  assert.deepEqual(events, ["tool_start", "tool_start", "tool_stop", "tool_stop"]);
+  assert.deepEqual(events, [
+    "tool_start",
+    "tool_start",
+    "tool_stop",
+    "tool_stop"
+  ]);
   now += 100;
   assert.equal(usage.listLiveSessions(now)?.identifiedSessionCount, 0);
   const resumed = observer.begin(key)!;
@@ -225,11 +234,36 @@ test("ChatGPT workspace observations preserve ordering, enrich overlapping calls
 
 test("ChatGPT observations accept bounded workspace labels but not native lifecycle, model or raw paths", () => {
   const observation = {
-    client: "chatgpt", sessionId: "a".repeat(24), event: "tool_start", model: null, workspace: null
+    client: "chatgpt",
+    sessionId: "a".repeat(24),
+    event: "tool_start",
+    model: null,
+    workspace: null
   };
-  assert.equal(nativeSessionObservationSchema.safeParse(observation).success, true);
-  assert.equal(nativeSessionObservationSchema.safeParse({ ...observation, workspace: "project" }).success, true);
-  for (const override of [{ event: "prompt" }, { event: "end" }, { model: "gpt-6" }, { workspace: "/private/project" }, { workspace: "x".repeat(129) }, { sessionId: "raw" }, { client: "claude_code" }]) {
-    assert.equal(nativeSessionObservationSchema.safeParse({ ...observation, ...override }).success, false);
+  assert.equal(
+    nativeSessionObservationSchema.safeParse(observation).success,
+    true
+  );
+  assert.equal(
+    nativeSessionObservationSchema.safeParse({
+      ...observation,
+      workspace: "project"
+    }).success,
+    true
+  );
+  for (const override of [
+    { event: "prompt" },
+    { event: "end" },
+    { model: "gpt-6" },
+    { workspace: "/private/project" },
+    { workspace: "x".repeat(129) },
+    { sessionId: "raw" },
+    { client: "claude_code" }
+  ]) {
+    assert.equal(
+      nativeSessionObservationSchema.safeParse({ ...observation, ...override })
+        .success,
+      false
+    );
   }
 });

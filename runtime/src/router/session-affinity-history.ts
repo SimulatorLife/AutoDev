@@ -19,7 +19,9 @@ function assertPrivateFile(file: string, stat: Stats): void {
     (stat.mode & 0o077) !== 0 ||
     stat.uid !== process.getuid?.()
   ) {
-    throw new Error("Router session history must be a private owned file: " + file);
+    throw new Error(
+      "Router session history must be a private owned file: " + file
+    );
   }
 }
 
@@ -45,7 +47,9 @@ export class SessionAffinityHistory {
     const file = path.join(directory, "sessions.sqlite");
     const descriptor = openSync(
       file,
-      constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW |
+      constants.O_RDWR |
+        constants.O_CREAT |
+        constants.O_NOFOLLOW |
         constants.O_NONBLOCK,
       0o600
     );
@@ -73,18 +77,24 @@ export class SessionAffinityHistory {
           workspace_digest BLOB NOT NULL CHECK (length(workspace_digest) = 32)
         ) STRICT, WITHOUT ROWID;
       `);
-      this.lookup = this.database.prepare("SELECT 1 FROM session_claim WHERE digest = ?");
+      this.lookup = this.database.prepare(
+        "SELECT 1 FROM session_claim WHERE digest = ?"
+      );
       this.insert = this.database.prepare(
         "INSERT INTO session_claim(digest) VALUES (?) ON CONFLICT DO NOTHING"
       );
-      this.remove = this.database.prepare("DELETE FROM session_claim WHERE digest = ?");
+      this.remove = this.database.prepare(
+        "DELETE FROM session_claim WHERE digest = ?"
+      );
       this.idleLookup = this.database.prepare(
         "SELECT 1 FROM xacpx_idle_coordinator WHERE digest = ? AND workspace_digest = ?"
       );
       this.idleInsert = this.database.prepare(
         "INSERT INTO xacpx_idle_coordinator(digest, workspace_digest) VALUES (?, ?) ON CONFLICT(digest) DO UPDATE SET workspace_digest = excluded.workspace_digest"
       );
-      this.idleRemove = this.database.prepare("DELETE FROM xacpx_idle_coordinator WHERE digest = ?");
+      this.idleRemove = this.database.prepare(
+        "DELETE FROM xacpx_idle_coordinator WHERE digest = ?"
+      );
     } catch (error) {
       this.database.close();
       throw error;

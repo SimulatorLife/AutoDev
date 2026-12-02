@@ -254,23 +254,26 @@ export function PermissionsView({
         },
         "Effective Role Capability Matrix"
       ),
-      React.createElement<DataTableProperties<RoleCapabilityMatrix>>(DataTable, {
-        data: roleMatrices,
-        columns,
-        keyExtractor: (r: RoleCapabilityMatrix) => r.role,
-        // Observed and genuinely empty: the policy's own read fails closed, so
-        // reaching here with a readable policy means the contract declared no
-        // role. A contract nobody read is a different claim, and the page says
-        // which of the two it is showing.
-        emptyMessage: executionContractObserved
-          ? "No role capability matrices were observed."
-          : "The execution contract was not read, so no role capability matrix is known.",
-        // The heading above already names the matrix; the region says so too,
-        // because the matrix is the one table on this page whose cells hold
-        // nothing focusable, and a named, focusable region is the only way a
-        // keyboard operator reaches its right-hand columns.
-        label: "Effective role capability matrix"
-      })
+      React.createElement<DataTableProperties<RoleCapabilityMatrix>>(
+        DataTable,
+        {
+          data: roleMatrices,
+          columns,
+          keyExtractor: (r: RoleCapabilityMatrix) => r.role,
+          // Observed and genuinely empty: the policy's own read fails closed, so
+          // reaching here with a readable policy means the contract declared no
+          // role. A contract nobody read is a different claim, and the page says
+          // which of the two it is showing.
+          emptyMessage: executionContractObserved
+            ? "No role capability matrices were observed."
+            : "The execution contract was not read, so no role capability matrix is known.",
+          // The heading above already names the matrix; the region says so too,
+          // because the matrix is the one table on this page whose cells hold
+          // nothing focusable, and a named, focusable region is the only way a
+          // keyboard operator reaches its right-hand columns.
+          label: "Effective role capability matrix"
+        }
+      )
     ),
     // Below the matrix rather than as a fifth column: a role's tool grants run
     // to a dozen names per server, and the Console measures every table header

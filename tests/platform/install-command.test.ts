@@ -118,7 +118,11 @@ test("tunnel disable rejects options that require installation", async () => {
     /Choose only one/
   );
   await assert.rejects(
-    () => runInstallCommand(["--rotate-ingress-secret", "--disable-chatgpt-tunnel"]),
+    () =>
+      runInstallCommand([
+        "--rotate-ingress-secret",
+        "--disable-chatgpt-tunnel"
+      ]),
     /Router ingress secret rotation cannot be combined/
   );
 });
@@ -174,13 +178,21 @@ function withInstallerFixture(
         PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         ...extraEnvironment
       };
-      return spawnSync("bash", [path.join(scriptsDir, "install.sh"), ...arguments_], {
-        cwd: root,
-        env: baseEnvironment,
-        encoding: "utf8"
-      });
+      return spawnSync(
+        "bash",
+        [path.join(scriptsDir, "install.sh"), ...arguments_],
+        {
+          cwd: root,
+          env: baseEnvironment,
+          encoding: "utf8"
+        }
+      );
     };
-    run({ repoRoot: repositoryRoot_, envOutputFile: environmentOutputFile, execInstall });
+    run({
+      repoRoot: repositoryRoot_,
+      envOutputFile: environmentOutputFile,
+      execInstall
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -278,7 +290,9 @@ test("normal install checks required Keychain API keys without migrating or over
       runSecurity: (arguments_: readonly string[]) => {
         calls.push([...arguments_]);
         if (arguments_[0] !== "find-generic-password") {
-          throw new Error(`Unexpected Keychain mutation: ${arguments_.join(" ")}`);
+          throw new Error(
+            `Unexpected Keychain mutation: ${arguments_.join(" ")}`
+          );
         }
         const service = arguments_[arguments_.indexOf("-s") + 1];
         if (service === "MINIMAX_API_KEY") return "kc-minimax\n";
@@ -325,17 +339,26 @@ test("package installer forwards check and explicit tunnel options unchanged", (
         scripts: { "install:autodev": manifest.scripts["install:autodev"] }
       })
     );
-    for (const arguments_ of [[], ["--check"], ["--enable-chatgpt-tunnel"], ["--disable-chatgpt-tunnel"]]) {
-      const result = spawnSync("pnpm", ["run", "install:autodev", ...arguments_], {
-        cwd: repoRoot,
-        env: {
-          ...process.env,
-          NODE_OPTIONS: "",
-          PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
-        },
-        encoding: "utf8",
-        timeout: 30_000
-      });
+    for (const arguments_ of [
+      [],
+      ["--check"],
+      ["--enable-chatgpt-tunnel"],
+      ["--disable-chatgpt-tunnel"]
+    ]) {
+      const result = spawnSync(
+        "pnpm",
+        ["run", "install:autodev", ...arguments_],
+        {
+          cwd: repoRoot,
+          env: {
+            ...process.env,
+            NODE_OPTIONS: "",
+            PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
+          },
+          encoding: "utf8",
+          timeout: 30_000
+        }
+      );
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr);
       const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {

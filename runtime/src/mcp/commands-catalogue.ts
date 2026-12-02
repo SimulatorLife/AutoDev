@@ -85,7 +85,10 @@ const commandDefinitionSchema = z
     workspaces: z.array(z.string().min(1).max(200)).max(64).optional()
   })
   .superRefine((definition, context) => {
-    if (definition.concurrency === "read_only" && definition.executionClass !== "validation") {
+    if (
+      definition.concurrency === "read_only" &&
+      definition.executionClass !== "validation"
+    ) {
       context.addIssue({
         code: "custom",
         path: ["concurrency"],
@@ -94,12 +97,14 @@ const commandDefinitionSchema = z
     }
     if (
       definition.coalescing &&
-      (definition.executionClass !== "validation" || definition.executable === "git")
+      (definition.executionClass !== "validation" ||
+        definition.executable === "git")
     ) {
       context.addIssue({
         code: "custom",
         path: ["coalescing"],
-        message: "Only explicitly qualified non-Git validation commands can share executions"
+        message:
+          "Only explicitly qualified non-Git validation commands can share executions"
       });
     }
     for (const [name, parameter] of Object.entries(definition.parameters)) {

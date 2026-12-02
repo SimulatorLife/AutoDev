@@ -14,7 +14,10 @@ import {
 } from "../src/lib/build-output.ts";
 
 test("Console build, dev, and production server artifacts have distinct ownership", () => {
-  assert.equal(consoleDistributionDirectory(PHASE_DEVELOPMENT_SERVER), CONSOLE_DEV_DIST_DIR);
+  assert.equal(
+    consoleDistributionDirectory(PHASE_DEVELOPMENT_SERVER),
+    CONSOLE_DEV_DIST_DIR
+  );
   assert.equal(
     consoleDistributionDirectory(PHASE_PRODUCTION_BUILD, ".next-staging-123"),
     ".next-staging-123"
@@ -28,11 +31,19 @@ test("Console build, dev, and production server artifacts have distinct ownershi
     CONSOLE_BUILD_DIST_DIR
   );
   assert.equal(
-    consoleDistributionDirectory(PHASE_PRODUCTION_SERVER, undefined, ".next-staging-e2e-123"),
+    consoleDistributionDirectory(
+      PHASE_PRODUCTION_SERVER,
+      undefined,
+      ".next-staging-e2e-123"
+    ),
     ".next-staging-e2e-123"
   );
   assert.equal(
-    consoleDistributionDirectory(PHASE_PRODUCTION_SERVER, undefined, "../outside"),
+    consoleDistributionDirectory(
+      PHASE_PRODUCTION_SERVER,
+      undefined,
+      "../outside"
+    ),
     CONSOLE_BUILD_DIST_DIR
   );
 });

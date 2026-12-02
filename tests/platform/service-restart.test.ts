@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -21,7 +28,11 @@ import {
   SHARED_ROUTER_STATE_CONTRACT_VERSION,
   SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
-import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
+
+import {
+  runtimeSourceGenerationName,
+  type RuntimeSourceTree
+} from "../../runtime/src/shared/runtime-source-release.ts";
 
 const PORTS: Record<ManagedServiceLabel, number> = {
   [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -689,7 +700,9 @@ test("a missing Console LaunchAgent or launcher prevents build publication", asy
     "/home/Library/LaunchAgents/com.codex.autodev-console.plist",
     "/home/.codex/hooks/run-autodev-console.sh"
   ]) {
-    const base = dependencies({ fileExists: (filePath) => filePath !== missingPath });
+    const base = dependencies({
+      fileExists: (filePath) => filePath !== missingPath
+    });
     const [status, stderr] = await captureStderr(() =>
       restartServices(options(), base)
     );
@@ -1050,11 +1063,15 @@ test("failure log tailing is scoped to output written after reload instead of re
           ? `<plist><dict><key>StandardErrorPath</key><string>${errorPath}</string></dict></plist>`
           : "",
       fileSize: (filePath) =>
-        filePath === errorPath ? Buffer.byteLength(consoleErrorContent, "utf8") : 0,
+        filePath === errorPath
+          ? Buffer.byteLength(consoleErrorContent, "utf8")
+          : 0,
       logTail: (filePath, lines, afterByte) => {
         observedOffsets.push(afterByte);
         const raw =
-          filePath === errorPath ? consoleErrorContent.slice(afterByte ?? 0) : "";
+          filePath === errorPath
+            ? consoleErrorContent.slice(afterByte ?? 0)
+            : "";
         return raw
           .split(/\r?\n/u)
           .filter((line) => line.trim().length > 0)
@@ -1065,7 +1082,8 @@ test("failure log tailing is scoped to output written after reload instead of re
         bootstrap: (plist) => {
           base.launchd.bootstrap(plist);
           if (plist.endsWith(`${LABEL_AUTODEV_CONSOLE}.plist`)) {
-            consoleErrorContent += "[console] fresh failure during this reload\n";
+            consoleErrorContent +=
+              "[console] fresh failure during this reload\n";
           }
         },
         print: (label) =>
@@ -1129,9 +1147,13 @@ test("a bootstrapped Router reconciles the publication once its control socket a
   );
   assert.equal(status, 0, stderr);
   assert.equal(attempts, 2);
-  assert.equal(fake.calls.filter((call) =>
-    call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
-  ).length, 1);
+  assert.equal(
+    fake.calls.filter(
+      (call) =>
+        call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
+    ).length,
+    1
+  );
 });
 
 test("zero-downtime Router generation activation skips launchd restart when ingress succeeds", async () => {
@@ -1154,7 +1176,10 @@ test("zero-downtime Router generation activation skips launchd restart when ingr
     "running ingress must never be restarted when generation cutover succeeds"
   );
   assert.ok(
-    fake.calls.every((call) => !call.includes(`bootstrap:`) || !call.includes(LABEL_MODEL_ROUTER)),
+    fake.calls.every(
+      (call) =>
+        !call.includes(`bootstrap:`) || !call.includes(LABEL_MODEL_ROUTER)
+    ),
     "running ingress must not be re-bootstrapped on zero-downtime activation"
   );
 });
@@ -1182,11 +1207,18 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
   const assess = (value: Parameters<typeof assessRouterIngress>[0]) =>
     assessRouterIngress(value, socket, sharedSocket, listening);
   assert.equal(await assess(status), "compatible");
-  assert.equal(await assess({ ...status, activeReleaseName: ".src-new-worker" }), "compatible");
-  assert.equal(await assess({ ...status, ingressContractVersion: 0 }), "older-contract");
+  assert.equal(
+    await assess({ ...status, activeReleaseName: ".src-new-worker" }),
+    "compatible"
+  );
+  assert.equal(
+    await assess({ ...status, ingressContractVersion: 0 }),
+    "older-contract"
+  );
   const { ingressContractVersion: _version, ...oldStatus } = status;
   assert.equal(await assess(oldStatus), "older-contract");
-  const { sharedStateContractVersion: _sharedVersion, ...unversionedState } = status;
+  const { sharedStateContractVersion: _sharedVersion, ...unversionedState } =
+    status;
   assert.equal(await assess(unversionedState), "older-contract");
   const { sharedStateCapabilities: _caps, ...missingCapabilities } = status;
   assert.equal(await assess(missingCapabilities), "older-contract");
@@ -1199,16 +1231,47 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
     }),
     "older-contract"
   );
-  assert.equal(await assess({ ...status, ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION + 1 }), "newer-contract");
-  assert.equal(await assess({ ...status, sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1 }), "newer-contract");
-  assert.equal(await assess({ ...status, xacpxSocketPath: null }), "socket-mismatch");
-  assert.equal(await assess({ ...status, xacpxSocketPath: "/tmp/wrong.sock" }), "socket-mismatch");
-  assert.equal(await assess({ ...status, sharedStateSocketPath: null }), "socket-mismatch");
-  assert.equal(await assess({ ...status, sharedStateSocketPath: "/tmp/wrong-state.sock" }), "socket-mismatch");
+  assert.equal(
+    await assess({
+      ...status,
+      ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION + 1
+    }),
+    "newer-contract"
+  );
+  assert.equal(
+    await assess({
+      ...status,
+      sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
+    }),
+    "newer-contract"
+  );
+  assert.equal(
+    await assess({ ...status, xacpxSocketPath: null }),
+    "socket-mismatch"
+  );
+  assert.equal(
+    await assess({ ...status, xacpxSocketPath: "/tmp/wrong.sock" }),
+    "socket-mismatch"
+  );
+  assert.equal(
+    await assess({ ...status, sharedStateSocketPath: null }),
+    "socket-mismatch"
+  );
+  assert.equal(
+    await assess({ ...status, sharedStateSocketPath: "/tmp/wrong-state.sock" }),
+    "socket-mismatch"
+  );
   assert.deepEqual(probes, [socket, sharedSocket, socket, sharedSocket]);
   for (const unavailable of [socket, sharedSocket]) {
-    assert.equal(await assessRouterIngress(status, socket, sharedSocket,
-      async (endpoint) => endpoint !== unavailable), "socket-unavailable");
+    assert.equal(
+      await assessRouterIngress(
+        status,
+        socket,
+        sharedSocket,
+        async (endpoint) => endpoint !== unavailable
+      ),
+      "socket-unavailable"
+    );
   }
 });
 
@@ -1248,7 +1311,10 @@ test("service ownership recognizes content-addressed Router ingress releases dur
   );
   assert.equal(status, 0, stderr);
   assert.equal(isReaped, true);
-  assert.match(stderr, /reaping unmanaged com\.codex\.model-router on port 4100/u);
+  assert.match(
+    stderr,
+    /reaping unmanaged com\.codex\.model-router on port 4100/u
+  );
 });
 
 test("required ingress maintenance automatically replaces the managed Router once", async () => {
@@ -1271,9 +1337,13 @@ test("required ingress maintenance automatically replaces the managed Router onc
   );
   assert.equal(status, 0, stderr);
   assert.equal(activations, 2);
-  assert.equal(fake.calls.filter((call) =>
-    call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
-  ).length, 1);
+  assert.equal(
+    fake.calls.filter(
+      (call) =>
+        call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)
+    ).length,
+    1
+  );
   assert.match(stderr, /Automatically replacing the managed Router ingress/u);
 });
 
@@ -1291,7 +1361,11 @@ test("an incompatible replacement fails without another restart", async () => {
   );
   assert.equal(status, 1);
   assert.equal(activations, 2);
-  assert.equal(fake.calls.filter((call) => call === `bootout:${LABEL_MODEL_ROUTER}`).length, 1);
+  assert.equal(
+    fake.calls.filter((call) => call === `bootout:${LABEL_MODEL_ROUTER}`)
+      .length,
+    1
+  );
   assert.match(stderr, /refusing another restart/u);
 });
 
@@ -1309,7 +1383,6 @@ test("failed zero-downtime Router generation activation preserves running job in
   assert.equal(fake.runs.length, 0);
 });
 
-
 test("installer compares serving ingress release rather than its active worker", async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-ingress-code-"));
   const closure = path.join(root, ".deps-0000000000000000", "node_modules");
@@ -1318,7 +1391,14 @@ test("installer compares serving ingress release rather than its active worker",
     const tree: RuntimeSourceTree = {
       nodeModules: closure,
       files: new Map([
-        ["package.json", JSON.stringify({ name: "@simulatorlife/autodev-runtime", type: "module", exports: {} })],
+        [
+          "package.json",
+          JSON.stringify({
+            name: "@simulatorlife/autodev-runtime",
+            type: "module",
+            exports: {}
+          })
+        ],
         ["router/ingress-main.ts", 'import "./shared-state-ipc.ts";'],
         ["router/shared-state-ipc.ts", policy],
         ["router/server.ts", worker]
@@ -1332,23 +1412,81 @@ test("installer compares serving ingress release rather than its active worker",
       writeFileSync(file, content);
     }
     symlinkSync(closure, path.join(directory, "node_modules"));
-    return { tree, release: { name, directory, entry: path.join(directory, "router/server.ts") } };
+    return {
+      tree,
+      release: {
+        name,
+        directory,
+        entry: path.join(directory, "router/server.ts")
+      }
+    };
   };
   try {
     const old = publish("export const policy = 1;", "export const worker = 1;");
-    const workerOnly = publish("export const policy = 1;", "export const worker = 2;");
-    const changed = publish("export const policy = 2;", "export const worker = 2;");
+    const workerOnly = publish(
+      "export const policy = 1;",
+      "export const worker = 2;"
+    );
+    const changed = publish(
+      "export const policy = 2;",
+      "export const worker = 2;"
+    );
     const status = {
-      ingressReleaseName: old.release.name, activeReleaseName: changed.release.name,
-      activeGenerationId: "worker.resume-fixture", rollbackGenerationId: null, ready: true, generations: []
+      ingressReleaseName: old.release.name,
+      activeReleaseName: changed.release.name,
+      activeGenerationId: "worker.resume-fixture",
+      rollbackGenerationId: null,
+      ready: true,
+      generations: []
     } satisfies Parameters<typeof ingressReleaseNeedsReplacement>[0];
-    assert.equal(await ingressReleaseNeedsReplacement(status, workerOnly.release, workerOnly.tree), false);
-    assert.equal(await ingressReleaseNeedsReplacement(status, changed.release, changed.tree), true);
-    assert.equal(await ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: changed.release.name }, changed.release, changed.tree), false);
-    assert.equal(await ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: null }, changed.release, changed.tree), true);
-    await assert.rejects(ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: "../invalid" }, changed.release, changed.tree), /Invalid serving ingress release identity/u);
-    writeFileSync(path.join(old.release.directory, "router/shared-state-ipc.ts"), "tampered");
-    await assert.rejects(ingressReleaseNeedsReplacement(status, changed.release, changed.tree), /content does not match/u);
+    assert.equal(
+      await ingressReleaseNeedsReplacement(
+        status,
+        workerOnly.release,
+        workerOnly.tree
+      ),
+      false
+    );
+    assert.equal(
+      await ingressReleaseNeedsReplacement(
+        status,
+        changed.release,
+        changed.tree
+      ),
+      true
+    );
+    assert.equal(
+      await ingressReleaseNeedsReplacement(
+        { ...status, ingressReleaseName: changed.release.name },
+        changed.release,
+        changed.tree
+      ),
+      false
+    );
+    assert.equal(
+      await ingressReleaseNeedsReplacement(
+        { ...status, ingressReleaseName: null },
+        changed.release,
+        changed.tree
+      ),
+      true
+    );
+    await assert.rejects(
+      ingressReleaseNeedsReplacement(
+        { ...status, ingressReleaseName: "../invalid" },
+        changed.release,
+        changed.tree
+      ),
+      /Invalid serving ingress release identity/u
+    );
+    writeFileSync(
+      path.join(old.release.directory, "router/shared-state-ipc.ts"),
+      "tampered"
+    );
+    await assert.rejects(
+      ingressReleaseNeedsReplacement(status, changed.release, changed.tree),
+      /content does not match/u
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

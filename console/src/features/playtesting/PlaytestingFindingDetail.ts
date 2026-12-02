@@ -142,7 +142,8 @@ function evidenceReferenceLabel(reference: {
   readonly id: string;
   readonly step?: number | undefined;
 }): string {
-  const step = reference.step === undefined ? "" : ` · step ${String(reference.step)}`;
+  const step =
+    reference.step === undefined ? "" : ` · step ${String(reference.step)}`;
   return `${evidenceKindLabel(reference.kind)} · ${reference.id}${step}`;
 }
 

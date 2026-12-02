@@ -119,8 +119,7 @@ test("Tools source/role filters and resource/tab links navigate in place without
   }, MOUNTED_DOCUMENT_TOKEN);
   const readMountToken = (): Promise<string | undefined> =>
     page.evaluate(
-      () =>
-        document.documentElement.dataset.autodevNavigationMountToken
+      () => document.documentElement.dataset.autodevNavigationMountToken
     );
 
   await page.locator('[data-source-filter="mcp"]').click();
@@ -340,8 +339,7 @@ test("Provider detail reuses provider-wide controls and navigates in place", asy
   ).toBeVisible();
   expect(
     await page.evaluate(
-      () =>
-        document.documentElement.dataset.autodevProviderDetailDocumentToken
+      () => document.documentElement.dataset.autodevProviderDetailDocumentToken
     )
   ).toBe(MOUNTED_DOCUMENT_TOKEN);
   expect(await doesDocumentFitViewport(page)).toBe(true);

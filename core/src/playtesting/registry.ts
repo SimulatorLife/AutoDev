@@ -330,7 +330,7 @@ function assertNonNegativeInteger(
   value: unknown,
   field: string
 ): asserts value is number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new TypeError(
       `Registry field "${field}" must be a non-negative integer.`
     );
@@ -615,7 +615,10 @@ function assertMetricIdentity(
   field: string
 ): void {
   assertNonEmptyString(value.metricId, `${field}.metricId`);
-  if (typeof value.version !== "number" || !Number.isInteger(value.version)) {
+  if (
+    typeof value.version !== "number" ||
+    !Number.isSafeInteger(value.version)
+  ) {
     throw new TypeError(`${field}.version must be an integer.`);
   }
   assertNonEmptyString(value.mechanicKey, `${field}.mechanicKey`);
@@ -1023,9 +1026,13 @@ export function makePlaytestProvenance(
     workspaceId,
     measurementVersion,
     ...(options.buildSha !== undefined && { buildSha: options.buildSha }),
-    ...(options.evaluatorHash !== undefined && { evaluatorHash: options.evaluatorHash }),
+    ...(options.evaluatorHash !== undefined && {
+      evaluatorHash: options.evaluatorHash
+    }),
     ...(options.rubricHash !== undefined && { rubricHash: options.rubricHash }),
-    ...(options.instrumentVersion !== undefined && { instrumentVersion: options.instrumentVersion }),
+    ...(options.instrumentVersion !== undefined && {
+      instrumentVersion: options.instrumentVersion
+    }),
     generatedAt
   };
 }

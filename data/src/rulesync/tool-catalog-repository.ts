@@ -326,13 +326,13 @@ function projectNativeItem(name: string, entry: RoleEntry): ToolCatalogItem {
     sourceAuthority: entry.sourceAuthority,
     exposedRoles: Array.from(entry.roles).sort(COLLATOR.compare),
     availability: CODEX_NATIVE_TOOLS.has(name) ? "configured" : "not-observed",
-    ...((entry.sourceAuthority === CODEX_NATIVE_AUTHORITY) && {
-          canonicalEditSurface: {
-            section: "agents",
-            identifier: "any",
-            label: "Provider role exposure"
-          }
-        })
+    ...(entry.sourceAuthority === CODEX_NATIVE_AUTHORITY && {
+      canonicalEditSurface: {
+        section: "agents",
+        identifier: "any",
+        label: "Provider role exposure"
+      }
+    })
   };
 }
 

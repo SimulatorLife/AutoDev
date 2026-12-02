@@ -35,12 +35,18 @@ const ROLE_ASSIGNMENT = {
 const PROVIDER_ROW = {
   id: "codex",
   links: { usage: "https://usage.example.test", documentation: null },
-  route: { pattern: "^codex/", baseUrl: "http://127.0.0.1:4100", healthUrl: null },
+  route: {
+    pattern: "^codex/",
+    baseUrl: "http://127.0.0.1:4100",
+    healthUrl: null
+  },
   credential: { envKey: "OPENAI_API_KEY", configured: true },
   disabled: false,
   roles: { orchestrator: ROLE_ASSIGNMENT, subagent: ROLE_ASSIGNMENT },
   agentLimits: { perSession: null, acrossSessions: 4 },
-  agentModels: [{ role: "coder", tier: "balanced", model: null, tierModel: "gpt-5" }],
+  agentModels: [
+    { role: "coder", tier: "balanced", model: null, tierModel: "gpt-5" }
+  ],
   models: [{ tier: "balanced", model: "gpt-5" }],
   priorities: [{ tier: "balanced", group: 1 }],
   orchestratorReasoningEffort: "medium",
@@ -56,7 +62,10 @@ test("providers response rejects duplicate provider ids and validates role conve
     tiers: [{ tier: "balanced", groups: [["codex"]] }],
     providers: [PROVIDER_ROW]
   };
-  assert.equal(controlApiProvidersResponseSchema.safeParse(valid).success, true);
+  assert.equal(
+    controlApiProvidersResponseSchema.safeParse(valid).success,
+    true
+  );
   const { route: _omittedRoute, ...providerWithoutRoute } = PROVIDER_ROW;
   const parsedWithoutRoute = controlApiProvidersResponseSchema.safeParse({
     ...valid,
@@ -64,7 +73,8 @@ test("providers response rejects duplicate provider ids and validates role conve
   });
   assert.equal(parsedWithoutRoute.success, true);
   assert.equal(
-    parsedWithoutRoute.success && "route" in parsedWithoutRoute.data.providers[0]!,
+    parsedWithoutRoute.success &&
+      "route" in parsedWithoutRoute.data.providers[0]!,
     false
   );
   assert.equal(

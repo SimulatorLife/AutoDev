@@ -145,7 +145,10 @@ A transport proved that no task was submitted and its executor settled.
 export class AllocationAttemptRejected extends Error {
   readonly candidate: Pick<Candidate, "provider" | "model">;
 
-  constructor(candidate: Pick<Candidate, "provider" | "model">, cause: unknown) {
+  constructor(
+    candidate: Pick<Candidate, "provider" | "model">,
+    cause: unknown
+  ) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "AllocationAttemptRejected";
     this.candidate = candidate;
@@ -169,7 +172,15 @@ a negative number, a float, a string — normalises to `null` rather than being
 stored, so an unrecognised persisted value cannot become an active limit.
 */
 function normaliseLimit(value: unknown): number | null {
-  if (value === null || value === undefined || typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) || value < 1) return null;
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    !Number.isInteger(value) ||
+    value < 1
+  )
+    return null;
   return value;
 }
 
@@ -204,10 +215,15 @@ export type ProviderCapability = "specialized_executor";
 /**
 Which of a provider's operator-set agent limits refuses a new agent.
 */
-export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev-core";
+export type {
+  AgentLimitReason,
+  LiveProviderAgent
+} from "@simulatorlife/autodev-core";
 
 export interface ManagedTurnAdmission {
-  acquire(reservation: ManagedTurnReservation): Promise<ManagedTurnDenial | null>;
+  acquire(
+    reservation: ManagedTurnReservation
+  ): Promise<ManagedTurnDenial | null>;
   release(id: string): Promise<void>;
 }
 
@@ -646,7 +662,9 @@ function buildRoutes(
         : route.baseUrl,
     ...(route.healthUrl !== undefined && { healthUrl: route.healthUrl }),
     ...(route.envKey !== undefined && { envKey: route.envKey }),
-    ...(route.maxConcurrentRequests !== undefined && { maxConcurrentRequests: route.maxConcurrentRequests })
+    ...(route.maxConcurrentRequests !== undefined && {
+      maxConcurrentRequests: route.maxConcurrentRequests
+    })
   }));
 }
 
@@ -714,7 +732,8 @@ export class RoutingPolicy {
       );
     }
     const blocker = this.allocationBlocker(candidate);
-    if (blocker) throw new AllocationAttemptRejected(candidate, new Error(blocker));
+    if (blocker)
+      throw new AllocationAttemptRejected(candidate, new Error(blocker));
     const reservation: ManagedTurnReservation = {
       id: randomUUID(),
       owner: "local",
@@ -726,7 +745,10 @@ export class RoutingPolicy {
     const admission = this.managedTurnAdmission;
     const reason = admission
       ? await admission.acquire(reservation)
-      : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider));
+      : this.localManagedTurns.acquire(
+          reservation,
+          this.limitsFor(candidate.provider)
+        );
     if (reason) throw new ManagedTurnAdmissionDenied(reason);
     return async () => {
       if (admission) await admission.release(reservation.id);
@@ -922,7 +944,9 @@ export class RoutingPolicy {
     existing[role] = {
       priority: assignment.priority,
       model: assignment.model,
-      ...(assignment.reasoningEffort && { reasoningEffort: assignment.reasoningEffort })
+      ...(assignment.reasoningEffort && {
+        reasoningEffort: assignment.reasoningEffort
+      })
     };
     this.roleAssignments.set(key, existing);
     this.emitMutation();
@@ -1059,10 +1083,19 @@ export class RoutingPolicy {
     agentRole: unknown,
     model: string | null
   ): void {
-    if (typeof provider !== "string" || !provider.trim() || (typeof agentRole !== "string")) return;
+    if (
+      typeof provider !== "string" ||
+      !provider.trim() ||
+      typeof agentRole !== "string"
+    )
+      return;
     const key = this.providerKey(provider);
     const role = agentRole.trim().toLowerCase();
-    if (!Object.hasOwn(this.config.providers, key) || !Object.hasOwn(this.config.roles, role)) return;
+    if (
+      !Object.hasOwn(this.config.providers, key) ||
+      !Object.hasOwn(this.config.roles, role)
+    )
+      return;
     const next = { ...this.agentModels.get(key) };
     if (model === null || !model.trim()) delete next[role];
     else next[role] = model.trim();
@@ -1104,7 +1137,9 @@ export class RoutingPolicy {
         assignments[role] = {
           priority: assignment.priority,
           model: null,
-          ...(assignment.reasoningEffort && { reasoningEffort: assignment.reasoningEffort })
+          ...(assignment.reasoningEffort && {
+            reasoningEffort: assignment.reasoningEffort
+          })
         };
         isForgot = true;
       }
@@ -1266,7 +1301,12 @@ export class RoutingPolicy {
   }
 
   isModelEnabled(provider: unknown, model: unknown): boolean {
-    if (typeof provider !== "string" || typeof model !== "string" || (model.trim().length === 0)) return false;
+    if (
+      typeof provider !== "string" ||
+      typeof model !== "string" ||
+      model.trim().length === 0
+    )
+      return false;
     return !this.disabledModels.has(
       providerModelKey(this.providerKey(provider), model.trim())
     );
@@ -1352,7 +1392,10 @@ export class RoutingPolicy {
     };
   }
 
-  restoreRuntimeState(state: unknown, options: { fromSync?: boolean } = {}): void {
+  restoreRuntimeState(
+    state: unknown,
+    options: { fromSync?: boolean } = {}
+  ): void {
     const previousApplying = this.isApplyingRemoteSync;
     this.isApplyingRemoteSync = true;
     try {
@@ -1421,7 +1464,10 @@ export class RoutingPolicy {
       // Model enablement survives provider-list outages and router restarts.
       // It is harmless to retain a disabled unknown model: routing still
       // requires a configured or currently listed provider model.
-      if (typeof key === "string" && PERSISTED_PROVIDER_MODEL_KEY_PATTERN.test(key))
+      if (
+        typeof key === "string" &&
+        PERSISTED_PROVIDER_MODEL_KEY_PATTERN.test(key)
+      )
         this.disabledModels.add(key);
     }
   }
@@ -1828,7 +1874,9 @@ export class RoutingPolicy {
         {
           ...route,
           model,
-          ...(configuredEffort !== null && { reasoningEffort: configuredEffort })
+          ...(configuredEffort !== null && {
+            reasoningEffort: configuredEffort
+          })
         }
       ];
     });
@@ -1841,7 +1889,9 @@ export class RoutingPolicy {
     const models = new Set<string>();
     for (const candidate of [
       ...this.orchestratorCandidates(() => 0),
-      ...Object.keys(this.config.roles).flatMap((role) => this.roleCandidates(role, () => 0))
+      ...Object.keys(this.config.roles).flatMap((role) =>
+        this.roleCandidates(role, () => 0)
+      )
     ]) {
       if (candidate.provider === provider) models.add(candidate.model);
     }
@@ -1919,10 +1969,13 @@ export class RoutingPolicy {
     return (
       (constraints.provider === undefined ||
         candidate.provider === constraints.provider) &&
-      (constraints.model === undefined || candidate.model === constraints.model) &&
+      (constraints.model === undefined ||
+        candidate.model === constraints.model) &&
       (constraints.capability === undefined ||
-        this.providerCapabilityReason(candidate.provider, constraints.capability) ===
-          null)
+        this.providerCapabilityReason(
+          candidate.provider,
+          constraints.capability
+        ) === null)
     );
   }
 
@@ -1934,15 +1987,15 @@ export class RoutingPolicy {
     now: number
   ):
     | {
-      readonly eligible: boolean;
-      readonly blocker: null;
-      readonly reason: "selected";
-    }
+        readonly eligible: boolean;
+        readonly blocker: null;
+        readonly reason: "selected";
+      }
     | {
-      readonly eligible: boolean;
-      readonly blocker: string;
-      readonly reason: Exclude<RouterAllocationReason, "selected">;
-    } {
+        readonly eligible: boolean;
+        readonly blocker: string;
+        readonly reason: Exclude<RouterAllocationReason, "selected">;
+      } {
     if (!isIntentMatched)
       return {
         eligible: false,
@@ -2043,9 +2096,9 @@ export class RoutingPolicy {
     const route = this.providerRoute(provider);
     const isRanked =
       tier !== null &&
-      this
-        .effectiveProviderGroups(tier, scope)
-        .some((group) => group.includes(provider));
+      this.effectiveProviderGroups(tier, scope).some((group) =>
+        group.includes(provider)
+      );
     if (!route || disabledReason !== null || !isRanked) {
       recordExcluded("provider_ineligible");
       throw new Error(
@@ -2101,9 +2154,7 @@ export class RoutingPolicy {
     for (const provider of blockers.servable) {
       if (!reasons.has(provider)) reasons.set(provider, genericReason);
     }
-    const tierProviders = this
-      .effectiveProviderGroups(tier, scope)
-      .flat();
+    const tierProviders = this.effectiveProviderGroups(tier, scope).flat();
     for (const provider of tierProviders) {
       const known = reasons.get(provider);
       if (known !== undefined && known !== genericReason) continue;
@@ -2176,7 +2227,9 @@ export class RoutingPolicy {
     // that reached the chain: a provider that is switched off, or whose
     // role is disabled, never becomes a candidate, and a verdict that
     // omitted it would answer "why is claude not serving?" with silence.
-    const universe = tier ? this.effectiveProviderGroups(tier, scope).flat() : [];
+    const universe = tier
+      ? this.effectiveProviderGroups(tier, scope).flat()
+      : [];
     const configured = tier ? this.excludedProviders(tier, scope) : [];
     const blockers = tier ? this.tierServingBlockers(tier, scope) : null;
     const verdicts: AllocationCandidateVerdict[] = [];
@@ -2261,7 +2314,9 @@ export class RoutingPolicy {
           outcome: "excluded",
           reason: "intent_mismatch"
         });
-        throw new AllocationUnavailableError("Requested execution constraints conflict with the established session pin.");
+        throw new AllocationUnavailableError(
+          "Requested execution constraints conflict with the established session pin."
+        );
       }
       return this.selectPinnedCandidate(pinned, role, tier, scope);
     }
@@ -2292,7 +2347,9 @@ export class RoutingPolicy {
       });
       if (!decision.blocker) return candidate;
       if (decision.eligible)
-        rejected.push(`${candidate.provider}/${candidate.model}: ${decision.blocker}`);
+        rejected.push(
+          `${candidate.provider}/${candidate.model}: ${decision.blocker}`
+        );
     }
     if (eligibleCount > 0) {
       throw new AllocationUnavailableError(
@@ -2317,7 +2374,6 @@ export class RoutingPolicy {
     );
   }
 
-
   /**
   One bounded allocation fallback loop. The executor alone can attest to
   safe rejection; arbitrary prompt/transport failures are never replayed.
@@ -2338,16 +2394,24 @@ export class RoutingPolicy {
         return await attempt(excluded);
       } catch (error) {
         if (lastRejection && error instanceof AllocationUnavailableError) {
-          throw new Error(`${lastRejection.message}; ${error.message}`, { cause: lastRejection.cause });
+          throw new Error(`${lastRejection.message}; ${error.message}`, {
+            cause: lastRejection.cause
+          });
         }
         if (!(error instanceof AllocationAttemptRejected)) throw error;
         lastRejection = error;
-        const key = providerModelKey(error.candidate.provider, error.candidate.model);
+        const key = providerModelKey(
+          error.candidate.provider,
+          error.candidate.model
+        );
         if (excluded.has(key)) throw error.cause;
         excluded.add(key);
       }
     }
-    throw lastRejection?.cause ?? new Error(`No provider allocation for role '${role}'.`);
+    throw (
+      lastRejection?.cause ??
+      new Error(`No provider allocation for role '${role}'.`)
+    );
   }
 
   roleCandidates(

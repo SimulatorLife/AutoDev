@@ -14,7 +14,9 @@ export interface RepoCommandBackend {
   bootstrap(arguments_?: readonly string[]): number;
 }
 
-const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
+const repositoryRoot = path.resolve(
+  resolveRuntimeSourceRoot(import.meta.dirname)
+);
 
 const defaultRepositoryBackend: RepoCommandBackend = {
   bootstrap: (arguments_ = []) => {

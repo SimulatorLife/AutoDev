@@ -203,7 +203,10 @@ export interface SharedConcurrencyMutator {
     | { ok: false; conflict: true; currentRevision: number }
     | { ok: false; persistenceFailed: true }
   >;
-  recordDenial?(input: string | ConcurrencyDenialRecord, at: number | string): void;
+  recordDenial?(
+    input: string | ConcurrencyDenialRecord,
+    at: number | string
+  ): void;
   resetTelemetry?(): void;
   syncLocalSlots?(slotsBySession: Record<string, number>): void;
 }
@@ -316,7 +319,8 @@ export class ConcurrencyManager {
   }
 
   private emitLocalSlots(): void {
-    if (this.isApplyingSharedSync || !this.sharedMutator?.syncLocalSlots) return;
+    if (this.isApplyingSharedSync || !this.sharedMutator?.syncLocalSlots)
+      return;
     const summary: Record<string, number> = {};
     for (const [sessionKey, stack] of this.openSubagentSlots) {
       if (stack.length > 0) summary[sessionKey] = stack.length;
@@ -543,7 +547,9 @@ export class ConcurrencyManager {
       // is a file that declares no limit -- and the difference is the
       // difference between "the operator configured no cap" and "nobody read
       // the cap the operator configured".
-      ...(configuredLimit !== undefined && { maxConcurrentThreadsPerSession: configuredLimit }),
+      ...(configuredLimit !== undefined && {
+        maxConcurrentThreadsPerSession: configuredLimit
+      }),
       effectivePerSessionLimit: this.effectivePerSessionLimit(),
       activeSubagentThreads: this.activeSubagentThreads(at),
       activeSessions: combinedSessions.size,

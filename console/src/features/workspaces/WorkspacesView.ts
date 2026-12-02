@@ -29,6 +29,7 @@ import {
   ENTITY_LINK_CLASS,
   MONO_ID_CLASS
 } from "../../components/ui/text-classes.ts";
+import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceApprovalBadgeLabel,
   workspaceApprovalBadgeVariant,
@@ -39,7 +40,6 @@ import {
   workspaceConfigSaveNotice,
   type WorkspaceConfigSaveOutcome
 } from "./config.ts";
-import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceAvailabilityBadgeLabel,
   workspaceAvailabilityBadgeVariant

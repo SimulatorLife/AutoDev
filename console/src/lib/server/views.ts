@@ -90,7 +90,8 @@ export function agentFromControlApi(
     // A prompt nobody could read is not an empty prompt: the field is left off
     // rather than set to "", and the detail page says the prompt is
     // unavailable instead of showing an empty one.
-    ...(agent.systemPrompt !== undefined && agent.systemPrompt !== null && { systemPrompt: agent.systemPrompt })
+    ...(agent.systemPrompt !== undefined &&
+      agent.systemPrompt !== null && { systemPrompt: agent.systemPrompt })
   };
 }
 
@@ -254,7 +255,9 @@ export function promptsFromControlApi(
       name: command.name,
       path: command.path,
       kind: "command" as const,
-      ...(command.description !== undefined && { description: command.description })
+      ...(command.description !== undefined && {
+        description: command.description
+      })
     })),
     // The role prompts are a read of their own, and a read that did not happen
     // contributes no entries. The catalogue's size is not known in that case,

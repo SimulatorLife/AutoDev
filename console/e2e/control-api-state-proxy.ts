@@ -299,24 +299,24 @@ const server = createServer(
     let upstream: Response | null;
     try {
       upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
-      method: request.method ?? "GET",
-      headers: {
-        authorization: headerValue(request.headers.authorization),
-        "x-autodev-actor": headerValue(request.headers["x-autodev-actor"]),
-        "content-type":
-          headerValue(request.headers["content-type"]) || "application/json",
-        // One connection per forwarded request. A pooled connection can be one
-        // the service has already closed, and a request written into a closed
-        // connection is never answered -- the caller waits for an answer that
-        // cannot arrive. The traffic here is a test fixture's, so the
-        // connection cost is not worth a hang.
-        connection: "close"
-      },
-      body:
-        request.method === "GET" || request.method === "HEAD"
-          ? null
-          : await readBody(request),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+        method: request.method ?? "GET",
+        headers: {
+          authorization: headerValue(request.headers.authorization),
+          "x-autodev-actor": headerValue(request.headers["x-autodev-actor"]),
+          "content-type":
+            headerValue(request.headers["content-type"]) || "application/json",
+          // One connection per forwarded request. A pooled connection can be one
+          // the service has already closed, and a request written into a closed
+          // connection is never answered -- the caller waits for an answer that
+          // cannot arrive. The traffic here is a test fixture's, so the
+          // connection cost is not worth a hang.
+          connection: "close"
+        },
+        body:
+          request.method === "GET" || request.method === "HEAD"
+            ? null
+            : await readBody(request),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
       });
     } catch {
       upstream = null;

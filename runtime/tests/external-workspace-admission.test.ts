@@ -164,16 +164,23 @@ async function postPool(
   route: string,
   body: Record<string, unknown>,
   sessionId?: string
-): Promise<{ status: number; sessionId: string | null; json: Record<string, unknown> }> {
-  const response = await fetch(`http://127.0.0.1:${String(port)}/mcp/${route}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${token}`,
-      ...(sessionId && { "mcp-session-id": sessionId })
-    },
-    body: JSON.stringify(body)
-  });
+): Promise<{
+  status: number;
+  sessionId: string | null;
+  json: Record<string, unknown>;
+}> {
+  const response = await fetch(
+    `http://127.0.0.1:${String(port)}/mcp/${route}`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+        ...(sessionId && { "mcp-session-id": sessionId })
+      },
+      body: JSON.stringify(body)
+    }
+  );
   return {
     status: response.status,
     sessionId: response.headers.get("mcp-session-id"),
@@ -207,7 +214,12 @@ test("external workspace admission rejects protected roots, tampered files, forg
   const conversationKey = digestFor("chatgpt-conv-policy");
 
   // Protected roots (home, ancestors, codexHome, relative paths) are refused.
-  for (const forbidden of [home, path.dirname(home), codexHome, "relative/path"]) {
+  for (const forbidden of [
+    home,
+    path.dirname(home),
+    codexHome,
+    "relative/path"
+  ]) {
     assert.throws(
       () =>
         admitExternalWorkspace({
@@ -381,12 +393,21 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
   let pool = await startPool();
   try {
     // 1. Unbound external conversation can discover tools (initialize + tools/list).
-    const initFs = await postPool(pool.port, pool.token, "orchestrator.filesystem", {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "chatgpt", version: "1.0" } }
-    });
+    const initFs = await postPool(
+      pool.port,
+      pool.token,
+      "orchestrator.filesystem",
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "chatgpt", version: "1.0" }
+        }
+      }
+    );
     assert.equal(initFs.status, 200);
     assert.ok(initFs.sessionId);
     const listFs = await postPool(
@@ -478,12 +499,21 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
       admittedBy: "operator"
     });
 
-    const initXacpx = await postPool(pool.port, pool.token, "orchestrator.xacpx", {
-      jsonrpc: "2.0",
-      id: 10,
-      method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "chatgpt", version: "1.0" } }
-    });
+    const initXacpx = await postPool(
+      pool.port,
+      pool.token,
+      "orchestrator.xacpx",
+      {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "chatgpt", version: "1.0" }
+        }
+      }
+    );
     assert.ok(initXacpx.sessionId);
 
     // Concurrent calls across both conversations on filesystem + xacpx.
@@ -578,8 +608,14 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     // XACPX coordinators are isolated per conversation & carry chatgpt: namespace.
     assert.equal(payloadXacpxA.cwd, projectA);
     assert.equal(payloadXacpxB.cwd, projectB);
-    assert.match(payloadXacpxA.coordinator ?? "", /^chatgpt:orchestrator:AutoDev-repo:/u);
-    assert.match(payloadXacpxB.coordinator ?? "", /^chatgpt:orchestrator:adhoc-other-project:/u);
+    assert.match(
+      payloadXacpxA.coordinator ?? "",
+      /^chatgpt:orchestrator:AutoDev-repo:/u
+    );
+    assert.match(
+      payloadXacpxB.coordinator ?? "",
+      /^chatgpt:orchestrator:adhoc-other-project:/u
+    );
     assert.notEqual(payloadXacpxA.coordinator, payloadXacpxB.coordinator);
 
     // Verify OTel span workspace attribution and session observation workspace labels.
@@ -591,7 +627,9 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     assert.ok(workspacesObserved.has("adhoc-other-project"));
     assert.ok(!workspacesObserved.has("autodev-catalogue"));
     assert.ok(observations.some((obs) => obs.workspace === "AutoDev-repo"));
-    assert.ok(observations.some((obs) => obs.workspace === "adhoc-other-project"));
+    assert.ok(
+      observations.some((obs) => obs.workspace === "adhoc-other-project")
+    );
 
     // 5. Task isolation across concurrent conversations & rebind isolation.
     const createdTaskA = await postPool(
@@ -739,7 +777,11 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
         jsonrpc: "2.0",
         id: 30,
         method: "initialize",
-        params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "chatgpt", version: "1.0" } }
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "chatgpt", version: "1.0" }
+        }
       }
     );
     assert.ok(initAfterRestart.sessionId);
@@ -800,9 +842,9 @@ test("Control API external workspace admissions route enforces operator auth, re
           authorization: `Bearer ${SERVICE_TOKEN}`,
           "x-autodev-actor": actor,
           ...(payload && {
-                "content-type": "application/json",
-                "content-length": String(Buffer.byteLength(payload))
-              })
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(payload))
+          })
         }
       }) as unknown as IncomingMessage;
       const res = responseRecorder();
@@ -814,7 +856,8 @@ test("Control API external workspace admissions route enforces operator auth, re
       );
       return { status: res.statusCode, body: responseBody(res) };
     } finally {
-      if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+      if (previousToken === undefined)
+        delete process.env.AUTODEV_CONTROL_API_TOKEN;
       else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
       if (previousOperators === undefined)
         delete process.env.AUTODEV_CONTROL_OPERATORS;

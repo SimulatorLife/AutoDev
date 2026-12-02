@@ -46,10 +46,10 @@ export async function GET(): Promise<NextResponse> {
     const successfulReads = 4 - unavailableSources.length;
     return NextResponse.json(
       {
-        ...((providers.kind === "ok") && { providers: providers.data }),
-        ...((models.kind === "ok") && { models: models.data }),
-        ...((agents.kind === "ok") && { agents: agents.data }),
-        ...((workspaces.kind === "ok") && { workspaces: workspaces.data }),
+        ...(providers.kind === "ok" && { providers: providers.data }),
+        ...(models.kind === "ok" && { models: models.data }),
+        ...(agents.kind === "ok" && { agents: agents.data }),
+        ...(workspaces.kind === "ok" && { workspaces: workspaces.data }),
         unavailableSources
       },
       { status: successfulReads === 0 ? 503 : 200 }

@@ -405,7 +405,7 @@ test("an unnamed observer is not a verified observer", () => {
 
 test("an unusable observer reference is refused rather than counted", () => {
   const base = ladderBase();
-  for (const ids of [[' '.repeat(3)], [""], ["observer-1", "  "]]) {
+  for (const ids of [[" ".repeat(3)], [""], ["observer-1", "  "]]) {
     const result = evaluateDiagnosticLadder({
       ...base,
       stage2VerifiedObserverIds: ids

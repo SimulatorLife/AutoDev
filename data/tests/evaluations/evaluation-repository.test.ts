@@ -99,7 +99,8 @@ test("EvaluationRepository distinguishes empty history from malformed rows", () 
     EvaluationSourceUnavailableError
   );
   assert.throws(
-    () => repository.parseEvaluationRows(JSON.stringify({ id: "missing-time" })),
+    () =>
+      repository.parseEvaluationRows(JSON.stringify({ id: "missing-time" })),
     EvaluationSourceUnavailableError
   );
   assert.throws(
@@ -329,12 +330,17 @@ test("EvaluationRepository reports fetch failure and non-ok response as unavaila
     throw new Error("ECONNREFUSED");
   };
 
-  const repositoryThrowing = new EvaluationRepository({ fetchImpl: throwingFetch });
-  await assert.rejects(repositoryThrowing.listEvaluations(), (error: unknown) => {
-    assert.ok(error instanceof EvaluationSourceUnavailableError);
-    assert.doesNotMatch(error.message, /ECONNREFUSED/u);
-    return true;
+  const repositoryThrowing = new EvaluationRepository({
+    fetchImpl: throwingFetch
   });
+  await assert.rejects(
+    repositoryThrowing.listEvaluations(),
+    (error: unknown) => {
+      assert.ok(error instanceof EvaluationSourceUnavailableError);
+      assert.doesNotMatch(error.message, /ECONNREFUSED/u);
+      return true;
+    }
+  );
 });
 
 test("EvaluationRepository refuses a score that is not a finite number", () => {

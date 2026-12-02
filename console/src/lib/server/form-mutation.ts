@@ -59,7 +59,11 @@ export async function readStrictUrlEncodedFormBody(
   request: Request,
   maxBytes: number
 ): Promise<URLSearchParams | null> {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !isUrlEncodedFormRequest(request)) {
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1 ||
+    !isUrlEncodedFormRequest(request)
+  ) {
     return null;
   }
 

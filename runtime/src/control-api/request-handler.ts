@@ -148,9 +148,7 @@ import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/rou
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { getDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
-import {
-  providerModelKey
-} from "@simulatorlife/autodev-runtime/router/routing";
+import { providerModelKey } from "@simulatorlife/autodev-runtime/router/routing";
 import {
   ROUTES,
   ROUTING_POLICY
@@ -1624,7 +1622,10 @@ function publicMcpLaunch(
   entry: McpLaunchEntry
 ): ControlApiMcpDeclaredServer & ControlApiMcpAppliedServer {
   const { httpHeaders, ...launch } = entry;
-  return { ...launch, httpHeaderNames: Object.keys(httpHeaders).sort(compareStrings) };
+  return {
+    ...launch,
+    httpHeaderNames: Object.keys(httpHeaders).sort(compareStrings)
+  };
 }
 
 function mcpAppliedView(
@@ -2966,10 +2967,7 @@ function providerDiscoveryFor(
   );
 }
 
-function hasSelectableProviderModel(
-  provider: string,
-  model: string
-): boolean {
+function hasSelectableProviderModel(provider: string, model: string): boolean {
   const discovery = providerDiscoveryFor(provider);
   return (
     isSelectableProviderModelDiscovery(discovery) &&
@@ -3982,7 +3980,12 @@ function allocationVerdicts(now: number): ControlApiAllocation[] {
     ...Object.keys(ROUTING_POLICY.config.roles).sort(compareStrings)
   ];
   return roles.map((role) => {
-    const verdict = ROUTING_POLICY.allocationRoleVerdict(role, {}, new Set(), now);
+    const verdict = ROUTING_POLICY.allocationRoleVerdict(
+      role,
+      {},
+      new Set(),
+      now
+    );
     return {
       role: verdict.role,
       tier: verdict.tier,
@@ -4140,9 +4143,7 @@ interface EnablementMutation {
   whose enablement is a compare-and-swap names the revision it was decided on;
   one that is not carries the flag alone.
   */
-  readonly parseRequest: (
-    body: Record<string, unknown>
-  ) => {
+  readonly parseRequest: (body: Record<string, unknown>) => {
     readonly enabled: boolean;
     readonly expectedRevision?: string | undefined;
   } | null;
@@ -5457,7 +5458,8 @@ function patchAgentEnablement(
           },
     current: () => ROUTING_POLICY.isAgentEnabled(role) === true,
     parseRequest: (body) => {
-      const parsed = controlApiAgentEnablementPatchRequestSchema.safeParse(body);
+      const parsed =
+        controlApiAgentEnablementPatchRequestSchema.safeParse(body);
       return parsed.success ? parsed.data : null;
     },
     currentRevision: () => {
@@ -5554,7 +5556,8 @@ function patchModel(
     },
     current: () => ROUTING_POLICY.isModelEnabled(provider, model),
     parseRequest: (body) => {
-      const parsed = controlApiModelEnablementPatchRequestSchema.safeParse(body);
+      const parsed =
+        controlApiModelEnablementPatchRequestSchema.safeParse(body);
       return parsed.success ? parsed.data : null;
     },
     serializeKey: ROUTER_STATE_MUTATION_KEY,

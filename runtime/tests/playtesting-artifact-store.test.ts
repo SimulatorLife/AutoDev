@@ -591,7 +591,9 @@ test("partial evidence preservation on failed window writes", () => {
     // A .tmp scratch file must exist in windows directory containing the first 2 lines
     const windowsDir = path.join(root, "partial", "evidence", "windows");
     assert.ok(existsSync(windowsDir));
-    const temporaryFiles = readdirSync(windowsDir).filter((f) => f.includes(".tmp."));
+    const temporaryFiles = readdirSync(windowsDir).filter((f) =>
+      f.includes(".tmp.")
+    );
     assert.ok(
       temporaryFiles.length > 0,
       "At least one .tmp scratch file must be preserved"
@@ -681,12 +683,18 @@ test("missing and expired states with explicit error classes", () => {
     unlinkSync(blobFile);
 
     assert.equal(store.state(reference), "missing");
-    assert.throws(() => store.readArtifact(reference), PlaytestArtifactMissingError);
+    assert.throws(
+      () => store.readArtifact(reference),
+      PlaytestArtifactMissingError
+    );
 
     // Advance clock past retention window
     now = 1_060_000;
     assert.equal(store.state(reference), "expired");
-    assert.throws(() => store.readArtifact(reference), PlaytestArtifactExpiredError);
+    assert.throws(
+      () => store.readArtifact(reference),
+      PlaytestArtifactExpiredError
+    );
   } finally {
     cleanup();
   }

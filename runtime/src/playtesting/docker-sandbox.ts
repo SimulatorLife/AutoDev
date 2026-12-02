@@ -328,7 +328,12 @@ function checkoutCommit(
   const indexFile = destination + ".index";
   const environment = { ...process.env, GIT_INDEX_FILE: indexFile };
   try {
-    runGit(sourceRoot, ["read-tree", sha], environment, SNAPSHOT_COMMAND_TIMEOUT_MS);
+    runGit(
+      sourceRoot,
+      ["read-tree", sha],
+      environment,
+      SNAPSHOT_COMMAND_TIMEOUT_MS
+    );
     runGit(
       sourceRoot,
       ["checkout-index", "--all", "--force", "--prefix=" + destination + "/"],
@@ -623,8 +628,7 @@ export function verifyLocalDockerImage(
   imageDigest: string,
   socket: string,
   dockerConfigDirectory: string,
-  execFileFunction: PlaytestExecFileCallback =
-    execFileSync as unknown as PlaytestExecFileCallback
+  execFileFunction: PlaytestExecFileCallback = execFileSync as unknown as PlaytestExecFileCallback
 ): void {
   try {
     const output = execFileFunction(

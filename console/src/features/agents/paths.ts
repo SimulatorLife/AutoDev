@@ -7,10 +7,7 @@ handlers agree on one URL shape.
 export const AGENTS_PATH = "/agents";
 
 const SEGMENT = "[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
-const RETURN_PATH_PATTERN = new RegExp(
-  `^/agents(?:/${SEGMENT})?$`,
-  "u"
-);
+const RETURN_PATH_PATTERN = new RegExp(`^/agents(?:/${SEGMENT})?$`, "u");
 
 export function agentPath(role: string): string {
   return `${AGENTS_PATH}/${encodeURIComponent(role)}`;

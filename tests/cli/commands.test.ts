@@ -130,17 +130,15 @@ test("documented pnpm argument separator reaches the check command", async () =>
 });
 
 const runningNodeVersion = process.versions.node;
-const nextNodeMajor = Number(runningNodeVersion.slice(0, runningNodeVersion.indexOf("."))) + 1;
+const nextNodeMajor =
+  Number(runningNodeVersion.slice(0, runningNodeVersion.indexOf("."))) + 1;
 for (const unsupportedNode of ["24.12.0", `${nextNodeMajor}.0.0`]) {
-  test(
-    `repository check rejects Node ${unsupportedNode} outside the manifest range`,
-    (t) => {
-      t.mock.property(process.versions, "node", unsupportedNode);
-      assert.throws(() => runMain(["--", "check"]), {
-        message: `AutoDev requires Node.js ${manifest.engines.node} (package.json engines.node). Found ${unsupportedNode}.`
-      });
-    }
-  );
+  test(`repository check rejects Node ${unsupportedNode} outside the manifest range`, (t) => {
+    t.mock.property(process.versions, "node", unsupportedNode);
+    assert.throws(() => runMain(["--", "check"]), {
+      message: `AutoDev requires Node.js ${manifest.engines.node} (package.json engines.node). Found ${unsupportedNode}.`
+    });
+  });
 }
 
 test("runMain reads process arguments when argv is omitted", async () => {

@@ -12,7 +12,9 @@ import {
   encodeExecutorLaunch,
   observedExecutorGate,
   observeExecutorGate,
-  releaseObservedExecutor
+  PROCESS_OBSERVATION_INTERVAL_MS,
+  releaseObservedExecutor,
+  startProcessTreeObserver
 } from "./command-process-tree.ts";
 import {
   recordLeaseTransition,
@@ -24,14 +26,16 @@ import type { PreparedCommand } from "./commands-execution.ts";
 
 const OUTPUT_LIMIT_BYTES = 256 * 1024;
 const OUTPUT_HEAD_BYTES = 64 * 1024;
-const OUTPUT_TRUNCATION_MARKER = "\n...[output truncated; preserving head and tail]...\n";
+const OUTPUT_TRUNCATION_MARKER =
+  "\n...[output truncated; preserving head and tail]...\n";
 const OUTPUT_TAIL_BYTES =
-  OUTPUT_LIMIT_BYTES - OUTPUT_HEAD_BYTES - Buffer.byteLength(OUTPUT_TRUNCATION_MARKER, "utf8");
+  OUTPUT_LIMIT_BYTES -
+  OUTPUT_HEAD_BYTES -
+  Buffer.byteLength(OUTPUT_TRUNCATION_MARKER, "utf8");
 // Commands that emit bounded multi-hundred-KB validation logs (e.g. full test
 // or lint suites) should complete and report their real exit status with head+tail
 // truncation, while runaway/infinite output floods (e.g. `yes`) are terminated.
 const RUNAWAY_OUTPUT_BYTES = 4 * 1024 * 1024;
-const PROCESS_OBSERVATION_INTERVAL_MS = 250;
 const OUTPUT_SETTLEMENT_GRACE_MS = 1000;
 const STARTUP_TIMEOUT_MS = 10_000;
 
@@ -82,7 +86,9 @@ class BoundedOutputCollector {
 
   private pushTail(chunk: Buffer): void {
     if (chunk.length >= OUTPUT_TAIL_BYTES) {
-      this.tailChunks = [Buffer.from(chunk.subarray(chunk.length - OUTPUT_TAIL_BYTES))];
+      this.tailChunks = [
+        Buffer.from(chunk.subarray(chunk.length - OUTPUT_TAIL_BYTES))
+      ];
       this.tailBytes = OUTPUT_TAIL_BYTES;
       return;
     }
@@ -105,9 +111,16 @@ class BoundedOutputCollector {
     if (!this.overflowed) {
       return Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
     }
-    const head = Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
-    const tail = Buffer.concat(this.tailChunks, this.tailBytes).toString("utf8");
-    return `${head}${OUTPUT_TRUNCATION_MARKER}${tail}`.slice(0, OUTPUT_LIMIT_BYTES);
+    const head = Buffer.concat(this.headChunks, this.headBytes).toString(
+      "utf8"
+    );
+    const tail = Buffer.concat(this.tailChunks, this.tailBytes).toString(
+      "utf8"
+    );
+    return `${head}${OUTPUT_TRUNCATION_MARKER}${tail}`.slice(
+      0,
+      OUTPUT_LIMIT_BYTES
+    );
   }
 }
 
@@ -134,7 +147,9 @@ async function executePreparedCommand(
 ): Promise<CommandResult> {
   const started = performance.now();
   const payload = encodeExecutorLaunch({
-    program: prepared.executable, args: prepared.args, env: prepared.env
+    program: prepared.executable,
+    args: prepared.args,
+    env: prepared.env
   });
   const gate = observedExecutorGate();
   const child = spawn(gate.program, gate.args, {
@@ -152,8 +167,8 @@ async function executePreparedCommand(
   let isRootExited = false;
   let isLaunchReleased = false;
   let isLaunchFailed = false;
-  let isObserving = false;
   let cleanup: Promise<void> | undefined;
+  let observer: ReturnType<typeof startProcessTreeObserver> | undefined;
   let settlementTimer: ReturnType<typeof setTimeout> | undefined;
   const unsettled = Promise.withResolvers<undefined>();
   const completed = Promise.withResolvers<{ exitCode: number | null }>();
@@ -181,7 +196,8 @@ async function executePreparedCommand(
       child.stdio[3]?.destroy();
       killUnsettledRoot();
     }
-    cleanup ??= (isLaunchReleased ? tree.terminate() : Promise.resolve())
+    cleanup ??= (observer ? observer.stop() : Promise.resolve())
+      .then(() => (isLaunchReleased ? tree.terminate() : Promise.resolve()))
       .catch(() => {
         isCleanupFailed = true;
         // A failed host process inspection must not leave the root running.
@@ -200,7 +216,9 @@ async function executePreparedCommand(
       });
     return cleanup;
   };
-  const requestTermination = (reason: "cancelled" | "timed_out" | "output_limit"): void => {
+  const requestTermination = (
+    reason: "cancelled" | "timed_out" | "output_limit"
+  ): void => {
     if (termination !== null || isRootExited) return;
     termination = reason;
     void terminate();
@@ -217,19 +235,6 @@ async function executePreparedCommand(
   child.stderr?.on("data", (chunk: Buffer | string) => {
     stderrCollector.append(chunk);
   });
-  const observe = (): void => {
-    if (cleanup || isObserving || !isLaunchReleased || child.pid === undefined) return;
-    isObserving = true;
-    void tree
-      .observe()
-      .catch(() => {
-        isCleanupFailed = true;
-        void terminate();
-      })
-      .finally(() => {
-        isObserving = false;
-      });
-  };
   // The exit event precedes stream settlement. Reap known descendants
   // immediately, including those holding the command's output pipes open.
   child.once("exit", () => {
@@ -245,25 +250,47 @@ async function executePreparedCommand(
   };
   signal.addEventListener("abort", onAbort, { once: true });
   if (signal.aborted) onAbort();
-  const observations = setInterval(observe, PROCESS_OBSERVATION_INTERVAL_MS);
-  observations.unref();
   let result: { exitCode: number | null } | undefined;
   try {
     if (!cleanup && child.pid !== undefined) {
       try {
-        await observeExecutorGate(tree, () => !cleanup && !signal.aborted && !isRootExited);
-        releaseObservedExecutor(child, tree, payload,
+        await observeExecutorGate(
+          tree,
+          () => !cleanup && !signal.aborted && !isRootExited
+        );
+        releaseObservedExecutor(
+          child,
+          tree,
+          payload,
           () => !cleanup && !signal.aborted && !isRootExited,
-          () => { isLaunchReleased = true; });
+          () => {
+            isLaunchReleased = true;
+          }
+        );
       } catch {
         isLaunchFailed = true;
       }
-      if (!isLaunchReleased || isLaunchFailed) void terminate();
+      if (!isLaunchReleased || isLaunchFailed) {
+        void terminate();
+      } else if (!cleanup && !isRootExited) {
+        observer = startProcessTreeObserver(tree, {
+          intervalMs: PROCESS_OBSERVATION_INTERVAL_MS,
+          isActive: () =>
+            !cleanup &&
+            isLaunchReleased &&
+            !isRootExited &&
+            child.pid !== undefined,
+          onPersistentFailure: () => {
+            isCleanupFailed = true;
+            void terminate();
+          }
+        });
+      }
     }
     result = await Promise.race([completed.promise, unsettled.promise]);
   } finally {
     clearTimeout(deadline);
-    clearInterval(observations);
+    await observer?.stop();
     signal.removeEventListener("abort", onAbort);
     // The exit listener, not promise settlement, proves root exit.
     await terminate();
@@ -278,7 +305,8 @@ async function executePreparedCommand(
       exitCode: child.exitCode,
       durationMs: Math.round(performance.now() - started),
       stdout: "",
-      stderr: "Command output did not settle after process cleanup; workspace lease retained.",
+      stderr:
+        "Command output did not settle after process cleanup; workspace lease retained.",
       outputTruncated: true
     };
   }
@@ -297,19 +325,19 @@ async function executePreparedCommand(
               : result.exitCode === null
                 ? "infrastructure_error"
                 : "failed";
-  const outputTruncated = stdoutCollector.truncated || stderrCollector.truncated;
+  const outputTruncated =
+    stdoutCollector.truncated || stderrCollector.truncated;
   return {
     commandId,
     status,
     exitCode: result.exitCode ?? null,
     durationMs: Math.round(performance.now() - started),
     stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
-    stderr: (
-      isCleanupFailed
-        ? "Command descendant cleanup could not be verified."
-        : isLaunchFailed || (!isLaunchReleased && termination === null)
-          ? "Command launch gate could not establish executor ownership."
-          : stderrCollector.toString()
+    stderr: (isCleanupFailed
+      ? "Command descendant cleanup could not be verified."
+      : isLaunchFailed || (!isLaunchReleased && termination === null)
+        ? "Command launch gate could not establish executor ownership."
+        : stderrCollector.toString()
     ).slice(0, OUTPUT_LIMIT_BYTES),
     outputTruncated
   };
@@ -370,64 +398,90 @@ function supervise(): void {
   process.once("disconnect", disconnect);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
-  process.on("message", (message: SupervisedCommandStart | { type: "cancel" }) => {
-    if (message?.type === "cancel") {
-      stop();
-      return;
-    }
-    if (isStarted || !process.connected || controller.signal.aborted ||
-        message?.type !== "start") return;
-    isStarted = true;
-    clearTimeout(startup);
-    void (async () => {
-      let isCleanupVerified = true;
-      let result: CommandResult;
-      try {
-        // Only the broker's fixed sandbox launcher is ever executed here.
-        if (
-          message.recovery !== isRecovery ||
-          message.prepared.executable !== "/usr/bin/sandbox-exec"
-        )
-          throw new Error("Invalid prepared command.");
-        result = await executePreparedCommand(
-          message.commandId, message.prepared, message.timeoutMs,
-          controller.signal, () => { isCleanupVerified = false; }
-        );
-      } catch {
-        isCleanupVerified = false;
-        result = {
-          commandId: message.commandId, status: "infrastructure_error",
-          exitCode: null, durationMs: 0, stdout: "",
-          stderr: "Independent command supervision failed.", outputTruncated: false
-        };
+  process.on(
+    "message",
+    (message: SupervisedCommandStart | { type: "cancel" }) => {
+      if (message?.type === "cancel") {
+        stop();
+        return;
       }
-      // The inherited descriptor refers to the original recovery inode.
-      // Never open a path or unlink a guard from the supervisor. The parent
-      // still owns normal admission and final release; after a crash the
-      // next generation may reclaim only with both PIDs gone and this proof.
-      if (message.recovery && isCleanupVerified) {
+      if (
+        isStarted ||
+        !process.connected ||
+        controller.signal.aborted ||
+        message?.type !== "start"
+      )
+        return;
+      isStarted = true;
+      clearTimeout(startup);
+      void (async () => {
+        let isCleanupVerified = true;
+        let result: CommandResult;
         try {
-          recordLeaseTransition(4, `${SUPERVISED_SETTLED_KEY}=1\n`);
+          // Only the broker's fixed sandbox launcher is ever executed here.
+          if (
+            message.recovery !== isRecovery ||
+            message.prepared.executable !== "/usr/bin/sandbox-exec"
+          )
+            throw new Error("Invalid prepared command.");
+          result = await executePreparedCommand(
+            message.commandId,
+            message.prepared,
+            message.timeoutMs,
+            controller.signal,
+            () => {
+              isCleanupVerified = false;
+            }
+          );
         } catch {
           isCleanupVerified = false;
           result = {
-            ...result, status: "infrastructure_error",
-            stderr: "Independent command settlement could not be recorded."
+            commandId: message.commandId,
+            status: "infrastructure_error",
+            exitCode: null,
+            durationMs: 0,
+            stdout: "",
+            stderr: "Independent command supervision failed.",
+            outputTruncated: false
           };
         }
-      }
-      if (process.connected && process.send) {
-        const reply: SupervisedCommandResult = { type: "result", result, cleanupVerified: isCleanupVerified };
-        await new Promise<void>((resolve) => {
-          try { process.send!(reply, () => resolve()); } catch { resolve(); }
-        });
-      }
-      closeChannel();
-    })().catch(() => {
-      process.exitCode = 2;
-      closeChannel();
-    });
-  });
+        // The inherited descriptor refers to the original recovery inode.
+        // Never open a path or unlink a guard from the supervisor. The parent
+        // still owns normal admission and final release; after a crash the
+        // next generation may reclaim only with both PIDs gone and this proof.
+        if (message.recovery && isCleanupVerified) {
+          try {
+            recordLeaseTransition(4, `${SUPERVISED_SETTLED_KEY}=1\n`);
+          } catch {
+            isCleanupVerified = false;
+            result = {
+              ...result,
+              status: "infrastructure_error",
+              stderr: "Independent command settlement could not be recorded."
+            };
+          }
+        }
+        if (process.connected && process.send) {
+          const reply: SupervisedCommandResult = {
+            type: "result",
+            result,
+            cleanupVerified: isCleanupVerified
+          };
+          await new Promise<void>((resolve) => {
+            try {
+              process.send!(reply, () => resolve());
+            } catch {
+              resolve();
+            }
+          });
+        }
+        closeChannel();
+      })().catch(() => {
+        process.exitCode = 2;
+        closeChannel();
+      });
+    }
+  );
 }
 
 if (isEntryPoint(import.meta.url)) supervise();

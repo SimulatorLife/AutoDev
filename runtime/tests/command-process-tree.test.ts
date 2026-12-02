@@ -213,32 +213,31 @@ async function waitForPids(
   throw new Error("The confined command never recorded its descendants.");
 }
 
-test(
-  "an already cancelled command never launches or records a process",
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pre-abort-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const controller = new AbortController();
-    controller.abort();
-    const result = await runApprovedCommand(
-      "cancelled",
-      fixture,
-      fixture.args,
-      scope,
-      controller.signal,
-      () => assert.fail("a cancelled command started")
-    );
-    assert.equal(result.status, "cancelled");
-    assert.equal(result.exitCode, null);
-  }
-);
+test("an already cancelled command never launches or records a process", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pre-abort-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const scope = scopeFixture(root);
+  const controller = new AbortController();
+  controller.abort();
+  const result = await runApprovedCommand(
+    "cancelled",
+    fixture,
+    fixture.args,
+    scope,
+    controller.signal,
+    () => assert.fail("a cancelled command started")
+  );
+  assert.equal(result.status, "cancelled");
+  assert.equal(result.exitCode, null);
+});
 
 test(
   "a failed lease registration stops the spawned command before returning",
   { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
   async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-registration-"));
+    const root = mkdtempSync(
+      path.join(tmpdir(), "autodev-command-registration-")
+    );
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const scope = scopeFixture(root);
     const launched = path.join(scope.workspace, "launched");
@@ -265,7 +264,11 @@ test(
     assert.equal(result.status, "infrastructure_error");
     assert.match(result.stderr, /workspace lease/u);
     assert.equal(isAlive(startedPid), false);
-    assert.equal(existsSync(launched), false, "registration must precede command launch");
+    assert.equal(
+      existsSync(launched),
+      false,
+      "registration must precede command launch"
+    );
   }
 );
 
@@ -407,7 +410,9 @@ test(
     skip: process.platform !== "darwin" || !existsSync(SANDBOX)
   },
   async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-completion-"));
+    const root = mkdtempSync(
+      path.join(tmpdir(), "autodev-command-completion-")
+    );
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const scope = scopeFixture(root);
     const pidFile = path.join(scope.workspace, "leftover.pid");
@@ -415,7 +420,7 @@ test(
       'const { spawn } = require("node:child_process");',
       'const { writeFileSync } = require("node:fs");',
       'const leftover = spawn("/bin/sleep", ["120"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });',
-      'leftover.unref();',
+      "leftover.unref();",
       `writeFileSync(${JSON.stringify(pidFile)}, String(leftover.pid));`,
       'const work = spawn("/bin/sleep", ["1"], { detached: true, stdio: "ignore" });',
       'work.on("exit", (code, signal) => { if (code !== 0 || signal) process.exitCode = 1; else console.log("awaited work finished"); });'
@@ -547,7 +552,9 @@ test(
     timeout: 45_000
   },
   async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-broker-crash-")));
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "autodev-broker-crash-"))
+    );
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const scope = scopeFixture(root);
     const run = path.join(root, "run");
@@ -568,9 +575,13 @@ test(
       `await runApprovedCommand("crash_fixture", definition, definition.args, ${JSON.stringify(scope)}, new AbortController().signal, (pid) => lease.noteCommand(pid), undefined, lease.supervisorDescriptor);`,
       "lease.release();"
     ].join("\n");
-    const broker = spawn(NODE, ["--input-type=module", "--eval", brokerScript], {
-      stdio: "ignore"
-    });
+    const broker = spawn(
+      NODE,
+      ["--input-type=module", "--eval", brokerScript],
+      {
+        stdio: "ignore"
+      }
+    );
     const exited = once(broker, "exit");
     void exited.catch(() => {});
     let pids: { group: number; detached: number } | undefined;
@@ -592,8 +603,10 @@ test(
         const current = inspectCommandLeases(run)[0];
         if (
           current?.state === "abandoned" &&
-          !isAlive(pids.group) && !isAlive(pids.detached)
-        ) break;
+          !isAlive(pids.group) &&
+          !isAlive(pids.detached)
+        )
+          break;
         await new Promise<void>((resolve) => setTimeout(resolve, 50));
       }
       const recovered = inspectCommandLeases(run)[0];
@@ -604,11 +617,15 @@ test(
       assert.equal(isAlive(pids.group), false);
       assert.equal(isAlive(pids.detached), false);
       const next = createWorkspaceLease(run, workspaceKey).tryAcquire();
-      assert.ok(next, "verified crash settlement must not require force release");
+      assert.ok(
+        next,
+        "verified crash settlement must not require force release"
+      );
       next.release();
       assert.deepEqual(inspectCommandLeases(run), []);
     } finally {
-      if (broker.exitCode === null && broker.signalCode === null) broker.kill("SIGKILL");
+      if (broker.exitCode === null && broker.signalCode === null)
+        broker.kill("SIGKILL");
       await exited.catch(() => {});
       if (pids) {
         killIfAlive(pids.group);
@@ -622,29 +639,45 @@ test(
   "confined command cannot inherit the supervisor recovery descriptor",
   { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
   async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-supervisor-fd-")));
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "autodev-supervisor-fd-"))
+    );
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const scope = scopeFixture(root);
     const run = path.join(root, "run");
-    const lease = createWorkspaceLease(run, "descriptor-isolation").tryAcquire();
+    const lease = createWorkspaceLease(
+      run,
+      "descriptor-isolation"
+    ).tryAcquire();
     assert.ok(lease);
-    const identity = statSync(path.join(run, "command-descriptor-isolation.lock"));
+    const identity = statSync(
+      path.join(run, "command-descriptor-isolation.lock")
+    );
     const script = [
       'const { fstatSync } = require("node:fs");',
-      'for (const fd of [3, 4]) {',
-      '  let stat; try { stat = fstatSync(fd); } catch { continue; }',
+      "for (const fd of [3, 4]) {",
+      "  let stat; try { stat = fstatSync(fd); } catch { continue; }",
       `  if (stat.dev === ${identity.dev} && stat.ino === ${identity.ino}) process.exitCode = 9;`,
-      '}'
+      "}"
     ].join("\n");
     const definition = {
-      ...fixture, executable: "node", args: ["-e", script]
+      ...fixture,
+      executable: "node",
+      args: ["-e", script]
     } satisfies CommandDefinition;
     let isVerified = true;
     try {
       const result = await runApprovedCommand(
-        "descriptor_isolation", definition, definition.args, scope,
-        AbortSignal.timeout(10_000), (pid) => lease.noteCommand(pid),
-        () => { isVerified = false; }, lease.supervisorDescriptor
+        "descriptor_isolation",
+        definition,
+        definition.args,
+        scope,
+        AbortSignal.timeout(10_000),
+        (pid) => lease.noteCommand(pid),
+        () => {
+          isVerified = false;
+        },
+        lease.supervisorDescriptor
       );
       assert.equal(result.status, "succeeded", result.stderr);
       assert.equal(isVerified, true);

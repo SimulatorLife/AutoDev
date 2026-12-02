@@ -18,9 +18,10 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {   classifyToolFailure,
+import {
+  classifyToolFailure,
   clientSurfaceFromOriginator,
-compareStrings, 
+  compareStrings,
   isRecord,
   type SessionInvestigation,
   type SessionThreadEfficiency,
@@ -311,7 +312,9 @@ function isResponseItemPayload(
   );
 }
 
-function isEventMessagePayload(payload: unknown): payload is EventMessagePayload {
+function isEventMessagePayload(
+  payload: unknown
+): payload is EventMessagePayload {
   return isRecord(payload) && typeof payload.type === "string";
 }
 
@@ -638,7 +641,8 @@ function recordTraceGap(
 ): void {
   if (!at) return;
   if (accumulator.previous && accumulator.open.size > 0) {
-    const seconds = (Date.parse(at) - Date.parse(accumulator.previous.at)) / 1000;
+    const seconds =
+      (Date.parse(at) - Date.parse(accumulator.previous.at)) / 1000;
     if (seconds >= GAP_SECONDS)
       accumulator.gaps.push({
         seconds: Math.round(seconds),
@@ -694,7 +698,10 @@ function recordTagOnlyAssistantMessage(
   const match = TAG_ONLY_ASSISTANT_MESSAGE_REGEX.exec(text);
   if (!match || match[1]?.toLowerCase() !== match[2]?.toLowerCase()) return;
   accumulator.tagOnlyMessages += 1;
-  if (accumulator.tagOnlySamples.length < 3 && !accumulator.tagOnlySamples.includes(text)) {
+  if (
+    accumulator.tagOnlySamples.length < 3 &&
+    !accumulator.tagOnlySamples.includes(text)
+  ) {
     accumulator.tagOnlySamples.push(text);
   }
 }
@@ -817,7 +824,8 @@ function recordInitialDeveloperPrompt(
   payload: Extract<ResponseItemPayload, { type: "message" }>,
   accumulator: ThreadTraceAccumulator
 ): void {
-  if (accumulator.prompt.seenAgentOutput || payload.role !== "developer") return;
+  if (accumulator.prompt.seenAgentOutput || payload.role !== "developer")
+    return;
   const text = (payload.content ?? [])
     .map((part) => (typeof part.text === "string" ? part.text : ""))
     .join("\n");
@@ -826,15 +834,20 @@ function recordInitialDeveloperPrompt(
   accumulator.prompt.initialDeveloperChars += countCodePoints(text);
   const skillsBlock = SKILLS_INSTRUCTIONS_REGEX.exec(text);
   if (skillsBlock) {
-    accumulator.prompt.skillsCatalogBytes += Buffer.byteLength(skillsBlock[0], "utf8");
+    accumulator.prompt.skillsCatalogBytes += Buffer.byteLength(
+      skillsBlock[0],
+      "utf8"
+    );
   }
   for (const match of text.matchAll(SKILL_CATALOG_LINE_REGEX)) {
     const name = match[1];
     const skillPath = match[2];
-    if (!name || !skillPath || accumulator.prompt.loadedSkills.has(name)) continue;
+    if (!name || !skillPath || accumulator.prompt.loadedSkills.has(name))
+      continue;
     accumulator.prompt.loadedSkills.add(name);
     const root = normalizeSkillRoot(skillPath, accumulator.cwd);
-    accumulator.prompt.skillsByRoot[root] = (accumulator.prompt.skillsByRoot[root] ?? 0) + 1;
+    accumulator.prompt.skillsByRoot[root] =
+      (accumulator.prompt.skillsByRoot[root] ?? 0) + 1;
   }
 }
 
@@ -859,7 +872,8 @@ function recordToolUsage(
     accumulator.prompt.seenAgentOutput = true;
     recordPromptSkillReads(payload, accumulator);
     const reached = toolsOfCall(payload);
-    for (const tool of reached) accumulator.tools[tool] = (accumulator.tools[tool] ?? 0) + 1;
+    for (const tool of reached)
+      accumulator.tools[tool] = (accumulator.tools[tool] ?? 0) + 1;
     if (typeof payload.call_id !== "string") return;
     accumulator.callTools.set(payload.call_id, reached.join("+"));
     const rawInput = callInputText(payload);
@@ -893,7 +907,8 @@ function recordSearchInvestigation(
 ): void {
   const key = `${query}\0${path.resolve(cwd, sourcePath)}`;
   accumulator.investigation.searches += 1;
-  if (accumulator.searchKeys.has(key)) accumulator.investigation.repeatedSearches += 1;
+  if (accumulator.searchKeys.has(key))
+    accumulator.investigation.repeatedSearches += 1;
   accumulator.searchKeys.add(key);
 }
 
@@ -944,7 +959,8 @@ function recordInvestigation(
   }
   if (NON_TOOL_ITEMS.has(kind)) return;
   investigation.toolCalls += 1;
-  if (kind === "CommandExecution") recordCommandInvestigation(item, accumulator);
+  if (kind === "CommandExecution")
+    recordCommandInvestigation(item, accumulator);
   else if (kind === "McpToolCall" && typeof item.server === "string") {
     if (item.server === FILESYSTEM_SERVER)
       recordFilesystemInvestigation(item, accumulator);
@@ -975,12 +991,17 @@ function recordFilesystemInvestigation(
   const tool = typeof item.tool === "string" ? item.tool : "";
   const arguments_ = isRecord(item.arguments) ? item.arguments : {};
   if (FILESYSTEM_READ_TOOLS.has(tool)) {
-    const paths = Array.isArray(arguments_.paths) ? arguments_.paths : [arguments_.path];
+    const paths = Array.isArray(arguments_.paths)
+      ? arguments_.paths
+      : [arguments_.path];
     for (const file of paths)
-      if (typeof file === "string") recordReadInvestigation(accumulator.cwd, file, accumulator);
+      if (typeof file === "string")
+        recordReadInvestigation(accumulator.cwd, file, accumulator);
   } else if (FILESYSTEM_SEARCH_TOOLS.has(tool)) {
-    const query = typeof arguments_.pattern === "string" ? arguments_.pattern : "";
-    const searchPath = typeof arguments_.path === "string" ? arguments_.path : ".";
+    const query =
+      typeof arguments_.pattern === "string" ? arguments_.pattern : "";
+    const searchPath =
+      typeof arguments_.path === "string" ? arguments_.path : ".";
     recordSearchInvestigation(accumulator.cwd, query, searchPath, accumulator);
   }
 }
@@ -1165,7 +1186,10 @@ function recordCompactionRecord(
   }
 }
 
-function incrementCount(accumulator: ThreadTraceAccumulator, key: string): void {
+function incrementCount(
+  accumulator: ThreadTraceAccumulator,
+  key: string
+): void {
   accumulator.counts[key] = (accumulator.counts[key] ?? 0) + 1;
 }
 
@@ -1318,18 +1342,22 @@ function buildThreadTrace(
     end,
     counts: accumulator.counts,
     turns: accumulator.turns,
-    gaps: [...accumulator.gaps].sort((a, b) => b.seconds - a.seconds).slice(0, 5),
+    gaps: [...accumulator.gaps]
+      .sort((a, b) => b.seconds - a.seconds)
+      .slice(0, 5),
     tools: accumulator.tools,
     toolFailures: accumulator.toolFailures,
-    ...((accumulator.tagOnlyMessages > 0) && {
-          anomalies: {
-            tagOnlyMessages: accumulator.tagOnlyMessages,
-            samples: accumulator.tagOnlySamples
-          }
-        }),
+    ...(accumulator.tagOnlyMessages > 0 && {
+      anomalies: {
+        tagOnlyMessages: accumulator.tagOnlyMessages,
+        samples: accumulator.tagOnlySamples
+      }
+    }),
     efficiency: buildThreadEfficiency(accumulator),
     investigation: accumulator.investigation,
-    ...(options.withItems && { items: accumulator.items.map((item) => ({ ...item, threadId: id })) })
+    ...(options.withItems && {
+      items: accumulator.items.map((item) => ({ ...item, threadId: id }))
+    })
   };
 }
 

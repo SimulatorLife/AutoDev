@@ -113,7 +113,9 @@ function evalOps(
         break;
       }
       case "status_shape": {
-        const target = op.field ? getPath(context.status, op.field) : context.status;
+        const target = op.field
+          ? getPath(context.status, op.field)
+          : context.status;
         const keys = Object.keys(
           (target as Record<string, unknown>) ?? {}
         ).sort();

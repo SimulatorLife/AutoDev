@@ -33,9 +33,14 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length, false);
-  for (let index = 0; index < 4; index += 1) out[4 + index] = type.charCodeAt(index);
+  for (let index = 0; index < 4; index += 1)
+    out[4 + index] = type.charCodeAt(index);
   out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+  view.setUint32(
+    8 + data.length,
+    crc32(out.subarray(4, 8 + data.length)),
+    false
+  );
   return out;
 }
 
@@ -104,13 +109,15 @@ test("decodePngRgba and encodeAnimatedGif produce a valid looping GIF89a", () =>
 });
 
 test("selectHighlightClipWindows prioritizes anomalies, events, milestones, and summary", () => {
-  const locators: PlaytestEvidenceLocator[] =
-    Array.from({ length: 10 }, (_, step) => ({
+  const locators: PlaytestEvidenceLocator[] = Array.from(
+    { length: 10 },
+    (_, step) => ({
       kind: "frame",
       id: `frame-${step}`,
       step,
       frameIndex: step
-    }));
+    })
+  );
   const windows = selectHighlightClipWindows(locators, [
     { step: 8, isAnomaly: true, label: "Stuck loop at step 8" },
     { step: 3, isEventTransition: true, label: "Phase transition at step 3" }
@@ -142,8 +149,18 @@ test("buildEpisodeHighlightClips persists verified GIF89a artifacts in PlaytestA
       bytes: makeSolidPng(24, 18, 40, 120, 240)
     });
     const locators: PlaytestEvidenceLocator[] = [
-      { kind: "frame", id: frame1.reference.artifactId, step: 0, frameIndex: 0 },
-      { kind: "frame", id: frame2.reference.artifactId, step: 1, frameIndex: 1 },
+      {
+        kind: "frame",
+        id: frame1.reference.artifactId,
+        step: 0,
+        frameIndex: 0
+      },
+      {
+        kind: "frame",
+        id: frame2.reference.artifactId,
+        step: 1,
+        frameIndex: 1
+      },
       { kind: "frame", id: frame3.reference.artifactId, step: 2, frameIndex: 2 }
     ];
 

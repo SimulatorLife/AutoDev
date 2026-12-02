@@ -99,7 +99,9 @@ export async function startRouterIngressProcess(
     }
     if (ingress.server.listening) {
       ingress.server.closeAllConnections();
-      await new Promise<void>((resolve) => ingress.server.close(() => resolve()));
+      await new Promise<void>((resolve) =>
+        ingress.server.close(() => resolve())
+      );
     }
     await supervisor.close().catch(() => undefined);
     throw error;
@@ -117,7 +119,9 @@ export async function startRouterIngressProcess(
     }
     if (ingress.server.listening) {
       ingress.server.closeAllConnections();
-      await new Promise<void>((resolve) => ingress.server.close(() => resolve()));
+      await new Promise<void>((resolve) =>
+        ingress.server.close(() => resolve())
+      );
     }
     await supervisor.close();
   };
@@ -135,9 +139,11 @@ export async function startRouterIngressProcess(
   const initialWorkerEntry =
     environment.AUTODEV_ROUTER_INITIAL_WORKER_ENTRY?.trim();
   try {
-    await supervisor.startInitialWorker(initialGenerationId && initialWorkerEntry
-      ? { id: initialGenerationId, entry: initialWorkerEntry }
-      : null);
+    await supervisor.startInitialWorker(
+      initialGenerationId && initialWorkerEntry
+        ? { id: initialGenerationId, entry: initialWorkerEntry }
+        : null
+    );
   } catch (error) {
     try {
       await close();

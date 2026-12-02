@@ -29,6 +29,7 @@ import {
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceApprovalBadgeLabel,
   workspaceApprovalBadgeVariant,
@@ -39,7 +40,6 @@ import {
   type WorkspaceConfigSaveOutcome
 } from "./config.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
-import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
 import {
   workspaceAvailabilityBadgeLabel,
   workspaceAvailabilityBadgeVariant

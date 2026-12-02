@@ -284,8 +284,10 @@ redacted: the id is in the link, and a link's own href is not the same as a
 table cell that prints an identity in full.
 */
 function isPluginObservedChatgpt(session: UsageActiveSessionIdentity): boolean {
-  return session.clientSurface === "chatgpt" &&
-    isChatgptObservedSessionId(session.sessionId);
+  return (
+    session.clientSurface === "chatgpt" &&
+    isChatgptObservedSessionId(session.sessionId)
+  );
 }
 
 function liveSessionActivity(session: UsageActiveSessionIdentity): string {
@@ -331,8 +333,7 @@ function liveSessionColumns(
     {
       id: "activity",
       header: "Activity",
-      cell: ({ row: { original: session } }) =>
-        liveSessionActivity(session),
+      cell: ({ row: { original: session } }) => liveSessionActivity(session),
       meta: {
         weight: 120
       }
@@ -364,7 +365,9 @@ function liveSessionColumns(
       cell: ({ row: { original: session } }) =>
         React.createElement(
           "span",
-          { "data-session-native-tasks": redactedSessionLabel(session.sessionId) },
+          {
+            "data-session-native-tasks": redactedSessionLabel(session.sessionId)
+          },
           mcpNativeTasksSummaryLabel(
             mcpRuntime,
             (scope) => scope.sessionId === session.sessionId
@@ -2882,9 +2885,9 @@ export function UsageView({
             .join(", ")}) are not applied. Clear the session to use them.`
         )
       : null,
-    !isSessionScoped && freshness !== undefined
-      ? React.createElement(UsageFreshnessControls, freshness)
-      : null,
+    isSessionScoped || freshness === undefined
+      ? null
+      : React.createElement(UsageFreshnessControls, freshness),
     isSessionScoped
       ? sessionView
       : React.createElement(

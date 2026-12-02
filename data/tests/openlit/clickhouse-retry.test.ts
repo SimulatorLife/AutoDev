@@ -52,7 +52,9 @@ test("a failure that is not a transport error is surfaced at once", async () => 
 });
 
 test("the retries are exhausted and the last failure is surfaced", async () => {
-  const reset = new Error("Connection reset", { cause: { code: "ECONNRESET" } });
+  const reset = new Error("Connection reset", {
+    cause: { code: "ECONNRESET" }
+  });
   let attempts = 0;
   await assert.rejects(
     withClickHouseConnectionRetry(

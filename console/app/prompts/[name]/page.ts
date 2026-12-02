@@ -124,7 +124,9 @@ export default async function PromptDetailPage({
       prompt,
       reconciliation: result.data.reconciliation,
       history,
-      ...(selection.selectedVersion && { selectedVersion: selection.selectedVersion }),
+      ...(selection.selectedVersion && {
+        selectedVersion: selection.selectedVersion
+      }),
       ...(selection.error && { versionSelectionError: selection.error })
     })
   );

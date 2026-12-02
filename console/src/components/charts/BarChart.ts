@@ -104,51 +104,55 @@ export function BarChart({
   const bars = data.map((item) => {
     const width = `${scale(item.value)}%`;
     return React.createElement(
-        "li",
+      "li",
+      {
+        key: item.label,
+        // The bar column is capped rather than allowed to fill its panel. A bar
+        // length only means something against a fixed scale, and these widgets
+        // sit in panels of different widths; without a cap the same value
+        // draws a longer bar in the wider panel, and a single-entry chart
+        // stretches one bar across the whole page. The value column is
+        // `max-content` rather than `auto` because an `auto` track absorbs the
+        // panel's free space, which strands the number far from its own bar.
+        className:
+          "grid grid-cols-[minmax(0,7rem)_minmax(0,22rem)_max-content] items-center gap-3 text-xs"
+      },
+      React.createElement(
+        "span",
         {
-          key: item.label,
-          // The bar column is capped rather than allowed to fill its panel. A bar
-          // length only means something against a fixed scale, and these widgets
-          // sit in panels of different widths; without a cap the same value
-          // draws a longer bar in the wider panel, and a single-entry chart
-          // stretches one bar across the whole page. The value column is
-          // `max-content` rather than `auto` because an `auto` track absorbs the
-          // panel's free space, which strands the number far from its own bar.
-          className:
-            "grid grid-cols-[minmax(0,7rem)_minmax(0,22rem)_max-content] items-center gap-3 text-xs"
+          // Reserve 4px inside the overflow-hidden truncation box so an
+          // interactive InstantDisplay focus ring (2px width + 2px offset)
+          // is never clipped by the label track edge.
+          className: "truncate p-1 -m-1 font-mono text-fg",
+          // The label column is deliberately narrow so the bars keep their
+          // length; the untruncated value stays reachable on hover.
+          title: item.displayLabel === undefined ? item.label : undefined
         },
-        React.createElement(
-          "span",
-          {
-            // Reserve 4px inside the overflow-hidden truncation box so an
-            // interactive InstantDisplay focus ring (2px width + 2px offset)
-            // is never clipped by the label track edge.
-            className: "truncate p-1 -m-1 font-mono text-fg",
-            // The label column is deliberately narrow so the bars keep their
-            // length; the untruncated value stays reachable on hover.
-            title: item.displayLabel === undefined ? item.label : undefined
-          },
-          item.displayLabel ?? item.label
-        ),
-        React.createElement(
-          "span",
-          {
-            className: "h-2 overflow-hidden rounded-sm bg-surface-raised",
-            "aria-hidden": true
-          },
-          React.createElement("span", {
-            className: `block h-full rounded-sm ${barClass}`,
-            style: { width }
-          })
-        ),
-        React.createElement(
-          "span",
-          {
-            className: `text-right tabular-nums font-semibold ${valueClass}`
-          },
-          item.valueText
-        )
-      );
+        item.displayLabel ?? item.label
+      ),
+      React.createElement(
+        "span",
+        {
+          className: "h-2 overflow-hidden rounded-sm bg-surface-raised",
+          "aria-hidden": true
+        },
+        React.createElement("span", {
+          className: `block h-full rounded-sm ${barClass}`,
+          style: { width }
+        })
+      ),
+      React.createElement(
+        "span",
+        {
+          className: `text-right tabular-nums font-semibold ${valueClass}`
+        },
+        item.valueText
+      )
+    );
   });
-  return React.createElement("ul", { className: "flex flex-col gap-1.5", "aria-label": label }, ...bars);
+  return React.createElement(
+    "ul",
+    { className: "flex flex-col gap-1.5", "aria-label": label },
+    ...bars
+  );
 }

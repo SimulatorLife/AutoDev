@@ -58,7 +58,11 @@ function run(
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"]
   });
-  return { status: processResult.status ?? -1, stdout: processResult.stdout, stderr: processResult.stderr };
+  return {
+    status: processResult.status ?? -1,
+    stdout: processResult.stdout,
+    stderr: processResult.stderr
+  };
 }
 
 function patchRangeCount(range: string): number | null {
@@ -122,7 +126,9 @@ function assertPatchHunkCounts(patchPath: string): void {
 }
 
 function freshClone(): string {
-  const cloneDirectory = mkdtempSync(join(tmpdir(), "autodev-openlit-patch-check-"));
+  const cloneDirectory = mkdtempSync(
+    join(tmpdir(), "autodev-openlit-patch-check-")
+  );
   const clone = run(
     "git",
     [
@@ -137,7 +143,11 @@ function freshClone(): string {
   if (clone.status !== 0) {
     throw new Error(`git clone failed: ${clone.stderr}`);
   }
-  const checkout = run("git", ["checkout", "--quiet", PINNED_COMMIT], cloneDirectory);
+  const checkout = run(
+    "git",
+    ["checkout", "--quiet", PINNED_COMMIT],
+    cloneDirectory
+  );
   if (checkout.status !== 0) {
     throw new Error(`git checkout ${PINNED_COMMIT} failed: ${checkout.stderr}`);
   }
@@ -509,7 +519,10 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     "session IDs must not become Usage filter dimensions"
   );
   const usageRouteTests = readFileSync(
-    join(directory, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"),
+    join(
+      directory,
+      "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"
+    ),
     "utf8"
   );
   assert.match(usageRouteTests, /autodev-openlit-usage-v5/u);
@@ -580,7 +593,10 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
   // the tables behind leaves a store with no owner: something that believes
   // it is looking at prompts can still read rows out of it.
   const dropPrompt = readFileSync(
-    join(directory, "src/client/src/clickhouse/migrations/drop-prompt-migration.ts"),
+    join(
+      directory,
+      "src/client/src/clickhouse/migrations/drop-prompt-migration.ts"
+    ),
     "utf8"
   );
   for (const table of [
@@ -611,7 +627,10 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
   // registered. The tables are dropped for the same reason the prompt tables
   // are: storage with no owner is still a place something can read rows from.
   const dropAgents = readFileSync(
-    join(directory, "src/client/src/clickhouse/migrations/drop-agents-migration.ts"),
+    join(
+      directory,
+      "src/client/src/clickhouse/migrations/drop-agents-migration.ts"
+    ),
     "utf8"
   );
   for (const table of ["openlit_agents_summary", "openlit_agent_versions"]) {
@@ -711,7 +730,9 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     "Vault administration removal"
   );
   assert.equal(
-    existsSync(join(directory, "src/client/src/app/api/vault/get-secrets/route.ts")),
+    existsSync(
+      join(directory, "src/client/src/app/api/vault/get-secrets/route.ts")
+    ),
     true,
     "the SDK read endpoint backs both bundled OpenLIT SDKs and must survive"
   );
@@ -848,7 +869,9 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     "the agent scope provider moved to its only surviving consumer"
   );
   assert.equal(
-    existsSync(join(directory, "src/client/src/app/api/agents/materialize/route.ts")),
+    existsSync(
+      join(directory, "src/client/src/app/api/agents/materialize/route.ts")
+    ),
     false,
     "the materialize cron goes with the Agents Hub: it refreshed tables nothing reads"
   );
@@ -1135,7 +1158,9 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     "retired OpenLIT Memory proxy routes"
   );
   assert.equal(
-    existsSync(join(directory, "src/client/src/components/(playground)/memory")),
+    existsSync(
+      join(directory, "src/client/src/components/(playground)/memory")
+    ),
     false,
     "OpenLIT Memory UI-only components must be removed after Console parity"
   );
@@ -1470,12 +1495,18 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
   // the logs signal linked to a detail page nobody ever created.
   assert.ok(
     existsSync(
-      join(directory, "src/client/src/app/(playground)/telemetry/logs/[id]/page.tsx")
+      join(
+        directory,
+        "src/client/src/app/(playground)/telemetry/logs/[id]/page.tsx"
+      )
     ),
     "the logs signal pushes getDetailHref() on row select and from the sheet's full-screen button; /telemetry/logs/<id> 404'd"
   );
   assert.doesNotMatch(
-    readFileSync(join(directory, "src/client/src/utils/breadcrumbs.ts"), "utf8"),
+    readFileSync(
+      join(directory, "src/client/src/utils/breadcrumbs.ts"),
+      "utf8"
+    ),
     /\/dashboards|\/d\\\/|\\\/agents|\\\/coding-agents|\/settings\/profile|\/evaluations\/manual|\/home\$/u,
     "breadcrumb configs for pages that no longer exist must not outlive them"
   );
@@ -1491,13 +1522,19 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
   );
   assert.equal(
     existsSync(
-      join(directory, "src/client/src/app/api/user/complete-onboarding/route.ts")
+      join(
+        directory,
+        "src/client/src/app/api/user/complete-onboarding/route.ts"
+      )
     ),
     false,
     "the onboarding endpoint had no caller left"
   );
   assert.doesNotMatch(
-    readFileSync(join(directory, "src/client/src/middleware/check-auth.ts"), "utf8"),
+    readFileSync(
+      join(directory, "src/client/src/middleware/check-auth.ts"),
+      "utf8"
+    ),
     /isOnboardingWhitelisted/u,
     "a computed-and-discarded onboarding branch is dead weight in the auth chain"
   );
@@ -1856,7 +1893,10 @@ the service states -- so the two have to be the same number.
 */
 function assertClickHouseRequestTimeoutStated(directory: string): void {
   const client = readFileSync(
-    join(directory, "src/client/src/lib/platform/clickhouse/clickhouse-client.ts"),
+    join(
+      directory,
+      "src/client/src/lib/platform/clickhouse/clickhouse-client.ts"
+    ),
     "utf8"
   );
   assert.match(
@@ -1925,7 +1965,10 @@ function assertDockerfileBuildCacheOptimized(directory: string): void {
     "final stage must run apt-get update only once"
   );
 
-  const dockerignore = readFileSync(join(directory, "src/.dockerignore"), "utf8");
+  const dockerignore = readFileSync(
+    join(directory, "src/.dockerignore"),
+    "utf8"
+  );
   assert.match(dockerignore, /^client\/\*\*\/__tests__$/mu);
 }
 
@@ -2128,7 +2171,10 @@ test(
     // Verify the expected files exist after patching and public types are
     // exported from the dashboard-variable module's supported entrypoint.
     const variableTypes = readFileSync(
-      join(directory, "src/client/src/lib/platform/dashboard-variables/types.ts"),
+      join(
+        directory,
+        "src/client/src/lib/platform/dashboard-variables/types.ts"
+      ),
       "utf8"
     );
     assert.match(
@@ -2248,7 +2294,10 @@ test(
     // Memory connector to the CE UI's visible-connector allowlist so it can
     // be created through the canonical Add Connector UI.
     const visibleConnectorTypes = readFileSync(
-      join(directory, "src/client/src/lib/platform/connectors/visible-types.ts"),
+      join(
+        directory,
+        "src/client/src/lib/platform/connectors/visible-types.ts"
+      ),
       "utf8"
     );
     assert.match(
@@ -2287,7 +2336,10 @@ test(
       "utf8"
     );
     const usageRouteTest = readFileSync(
-      join(directory, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"),
+      join(
+        directory,
+        "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"
+      ),
       "utf8"
     );
     assert.match(dashboardVariableLookup, /aiSelector\?: boolean/u);
@@ -2298,7 +2350,10 @@ test(
     );
 
     const memoryConnectorReadme = readFileSync(
-      join(directory, "src/client/src/lib/platform/connectors/memory/README.md"),
+      join(
+        directory,
+        "src/client/src/lib/platform/connectors/memory/README.md"
+      ),
       "utf8"
     );
     assert.match(
@@ -2307,7 +2362,10 @@ test(
     );
     assert.match(memoryConnectorReadme, /governed `why` route/u);
     const memoryBootstrap = readFileSync(
-      join(directory, "src/client/src/lib/platform/connectors/memory/bootstrap.ts"),
+      join(
+        directory,
+        "src/client/src/lib/platform/connectors/memory/bootstrap.ts"
+      ),
       "utf8"
     );
     assert.match(memoryBootstrap, /autoDevMemoryAdapterFactory/u);
@@ -2749,7 +2807,10 @@ test(
     );
 
     const sidebarBrand = readFileSync(
-      join(directory, "src/client/src/components/(playground)/sidebar-brand.tsx"),
+      join(
+        directory,
+        "src/client/src/components/(playground)/sidebar-brand.tsx"
+      ),
       "utf8"
     );
     assert.match(
@@ -2759,7 +2820,10 @@ test(
     );
 
     const sidebarIndex = readFileSync(
-      join(directory, "src/client/src/components/(playground)/sidebar/index.tsx"),
+      join(
+        directory,
+        "src/client/src/components/(playground)/sidebar/index.tsx"
+      ),
       "utf8"
     );
     assert.match(
@@ -2770,7 +2834,10 @@ test(
 
     assert.equal(
       existsSync(
-        join(directory, "src/client/src/components/(playground)/version-Info.tsx")
+        join(
+          directory,
+          "src/client/src/components/(playground)/version-Info.tsx"
+        )
       ),
       false,
       "patch 36 removes the dead version-info surface instead of retaining a branded shell"
@@ -2811,7 +2878,10 @@ test(
       );
     }
     const dashboardType = readFileSync(
-      join(directory, "src/client/src/app/(playground)/dashboard/dashboard-type.tsx"),
+      join(
+        directory,
+        "src/client/src/app/(playground)/dashboard/dashboard-type.tsx"
+      ),
       "utf8"
     );
     assert.doesNotMatch(
@@ -2940,7 +3010,10 @@ test(
     }
 
     if (patches.some((p) => p.startsWith("19-"))) {
-      const dockerfile = readFileSync(join(directory, "src/Dockerfile"), "utf8");
+      const dockerfile = readFileSync(
+        join(directory, "src/Dockerfile"),
+        "utf8"
+      );
       assert.doesNotMatch(
         dockerfile,
         /go-builder|opamp-server|opampsupervisor|OPAMP_SUPERVISOR_VERSION|\/app\/opamp/u,
@@ -2963,7 +3036,10 @@ test(
         /telemetry\\.useOtelForInternalMetrics/u,
         "patch 19 must not pass a feature gate unsupported by the pinned receiver"
       );
-      const compose = readFileSync(join(directory, "docker-compose.yml"), "utf8");
+      const compose = readFileSync(
+        join(directory, "docker-compose.yml"),
+        "utf8"
+      );
       assert.doesNotMatch(
         compose,
         /^\u{20}{2}(?:otel-collector|otelcol|autodev-collector):/mu,

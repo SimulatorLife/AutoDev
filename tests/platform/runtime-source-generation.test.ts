@@ -408,7 +408,11 @@ test("protected live and rollback generations are never garbage-collected regard
 test("generation collection fails closed on an unreadable protection snapshot", () => {
   const home = codexHome();
   try {
-    const old = materializeRuntimeSourceGeneration(home, tree({ "a.ts": "1" }), 0);
+    const old = materializeRuntimeSourceGeneration(
+      home,
+      tree({ "a.ts": "1" }),
+      0
+    );
     const currentTree = tree({ "a.ts": "2" });
     const current = materializeRuntimeSourceGeneration(home, currentTree, 1000);
     const stateFile = ingressGenerationsStateFile(home);
@@ -462,7 +466,10 @@ test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supp
     assert.equal(rotated.rotated, true);
     assert.notEqual(rotated.token, first.token);
     assert.equal(readIngressControlSecret(home), rotated.token);
-    assert.equal(lstatSync(path.dirname(rotated.tokenFile)).mode & 0o777, 0o700);
+    assert.equal(
+      lstatSync(path.dirname(rotated.tokenFile)).mode & 0o777,
+      0o700
+    );
     assert.equal(lstatSync(rotated.tokenFile).mode & 0o777, 0o600);
   } finally {
     rmSync(ingressSocketDirectory(home), { recursive: true, force: true });

@@ -31,7 +31,10 @@ test("GitHub metrics bound independent reads and preserve aggregation order", as
     }
   };
   const github: CollectMetricsOptions["github"] = {
-    paginate: async <T>(_method: unknown, _parameters: Record<string, unknown>) => {
+    paginate: async <T>(
+      _method: unknown,
+      _parameters: Record<string, unknown>
+    ) => {
       const repository = repositories[0];
       return (await withRead([
         {

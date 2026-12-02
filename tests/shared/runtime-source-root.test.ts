@@ -37,7 +37,7 @@ test("resolveRuntimeSourceRoot uses a trimmed configured root", () => {
 test("resolveRuntimeSourceRoot ignores a whitespace-only configured root", () => {
   withTemporaryRoot((root) => {
     assert.equal(
-      resolveRuntimeSourceRoot(path.join(root, "src", "shared"), ' '.repeat(3)),
+      resolveRuntimeSourceRoot(path.join(root, "src", "shared"), " ".repeat(3)),
       root
     );
   });

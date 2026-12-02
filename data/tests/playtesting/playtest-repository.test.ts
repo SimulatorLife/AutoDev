@@ -180,8 +180,10 @@ function episode(
     policyCohort: index % 4 ? "novice" : "expert",
     strategy: "baseline",
     status: index % 5 ? "completed" : "crashed",
-    termination:
-      ({ reason: index % 5 ? "game-terminal" : "runtime-failure", step: null }),
+    termination: {
+      reason: index % 5 ? "game-terminal" : "runtime-failure",
+      step: null
+    },
     outcome: index % 5 ? "win" : "dnf",
     outcomeMetrics: { score: index },
     completionCounts: counts(),
@@ -664,7 +666,10 @@ test("discovery and confirmatory reviews have separate latest-read paths", async
   await repository.insertDiscoveryReview(discovery);
 
   assert.deepEqual(
-    await repository.getLatestReviewForEpisode("workspace-a/game", "ep-visual-1"),
+    await repository.getLatestReviewForEpisode(
+      "workspace-a/game",
+      "ep-visual-1"
+    ),
     confirmatory
   );
   assert.deepEqual(
@@ -2104,7 +2109,10 @@ test("batch artifact state sees historical receipt refs and current status with 
     );
   };
   const repository = new PlaytestRepository({ fetchImpl });
-  const state = await repository.getBatchArtifactState("workspace-a/game", "batch-0");
+  const state = await repository.getBatchArtifactState(
+    "workspace-a/game",
+    "batch-0"
+  );
   assert.equal(state.latestStatus, "failed");
   assert.deepEqual(state.packetArtifacts, [packetArtifact]);
   assert.equal(
@@ -3471,7 +3479,11 @@ test("Data persists actor/workspace-scoped launch receipts and detects conflicti
   assert.equal(persisted?.created_at, "2026-10-16 12:00:00.000");
   assert.equal(persisted?.expires_at, "2026-11-15 12:00:00.000");
   assert.deepEqual(
-    await repository.getLaunchIntent("workspace-a/game", "operator-a", "request-1"),
+    await repository.getLaunchIntent(
+      "workspace-a/game",
+      "operator-a",
+      "request-1"
+    ),
     intent
   );
   const reopened = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
@@ -3485,11 +3497,19 @@ test("Data persists actor/workspace-scoped launch receipts and detects conflicti
     "the receipt remains recoverable from a new Data repository instance"
   );
   assert.equal(
-    await repository.getLaunchIntent("workspace-a/game", "operator-b", "request-1"),
+    await repository.getLaunchIntent(
+      "workspace-a/game",
+      "operator-b",
+      "request-1"
+    ),
     null
   );
   assert.equal(
-    await repository.getLaunchIntent("workspace-b/game", "operator-a", "request-1"),
+    await repository.getLaunchIntent(
+      "workspace-b/game",
+      "operator-a",
+      "request-1"
+    ),
     null
   );
 
@@ -3857,7 +3877,9 @@ test("withdrawals and tombstone revisions remove prior summary from active reads
   const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
 
   // Revision 1: active unsuppressed summary with 6 retained participants
-  await repository.insertHumanSummary(humanSummary("study-tombstone", 6, 1, false));
+  await repository.insertHumanSummary(
+    humanSummary("study-tombstone", 6, 1, false)
+  );
 
   const beforeWithdrawal = await repository.getHumanValidationSummary(
     "workspace-a/game",
@@ -3867,7 +3889,9 @@ test("withdrawals and tombstone revisions remove prior summary from active reads
   assert.equal(beforeWithdrawal.suppressionState, "unsuppressed");
 
   // Revision 2: participant withdrawal / tombstone revision
-  await repository.insertHumanSummary(humanSummary("study-tombstone", 0, 2, true));
+  await repository.insertHumanSummary(
+    humanSummary("study-tombstone", 0, 2, true)
+  );
 
   const afterWithdrawal = await repository.getHumanValidationSummary(
     "workspace-a/game",
@@ -3876,7 +3900,10 @@ test("withdrawals and tombstone revisions remove prior summary from active reads
   assert.equal(afterWithdrawal, null);
 
   assert.equal(
-    await repository.getLatestHumanSummary("workspace-a/game", "study-tombstone"),
+    await repository.getLatestHumanSummary(
+      "workspace-a/game",
+      "study-tombstone"
+    ),
     null
   );
 });

@@ -11,7 +11,8 @@ export {
   readAntigravityCliPermissionDefaults,
   readAppliedPermissionPolicyFile,
   readPermissionPolicyFile,
-  readPermissionPolicySource} from "./config/permission-policy.ts";
+  readPermissionPolicySource
+} from "./config/permission-policy.ts";
 export {
   readWorkspaceCatalogRevision,
   updateWorkspaceCatalogEntry,

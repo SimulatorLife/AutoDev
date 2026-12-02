@@ -26,7 +26,10 @@ export interface OpencliBrowserInstallDeps {
 function defaultDependencies(): OpencliBrowserInstallDeps {
   return {
     run: (command, arguments_, environment) =>
-      spawnSync(command, [...arguments_], { env: environment, stdio: "inherit" }).status ?? 1,
+      spawnSync(command, [...arguments_], {
+        env: environment,
+        stdio: "inherit"
+      }).status ?? 1,
     fileExists: existsSync,
     createDirectory: (directory) =>
       mkdirSync(directory, { recursive: true, mode: 0o700 }),
@@ -49,7 +52,8 @@ function isPinnedChromiumInstalled(
 ): boolean {
   const manifestPath = path.join(playwrightRoot, "browsers.json");
   const readFile =
-    dependencies.readFile ?? ((filePath: string) => readFileSync(filePath, "utf8"));
+    dependencies.readFile ??
+    ((filePath: string) => readFileSync(filePath, "utf8"));
   let parsed: PlaywrightBrowsersManifest;
   try {
     parsed = JSON.parse(readFile(manifestPath)) as PlaywrightBrowsersManifest;
@@ -78,7 +82,9 @@ function isPinnedChromiumInstalled(
     requiredDirectories.push(`ffmpeg-${ffmpeg.revision}`);
   }
   return requiredDirectories.every((directory) =>
-    dependencies.fileExists(path.join(browserCache, directory, "INSTALLATION_COMPLETE"))
+    dependencies.fileExists(
+      path.join(browserCache, directory, "INSTALLATION_COMPLETE")
+    )
   );
 }
 

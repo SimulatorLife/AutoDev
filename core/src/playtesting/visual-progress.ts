@@ -126,7 +126,13 @@ export function playtestVisualProgressOutcome(
   current: PlaytestVisualProgressState
 ): PlaytestVisualProgressOutcome {
   if (current.loading) return "loading";
-  if ((previous === null) || (previous.phase !== current.phase) || (previous.progress !== current.progress) || !sameControls(previous.controls, current.controls)) return "advanced";
+  if (
+    previous === null ||
+    previous.phase !== current.phase ||
+    previous.progress !== current.progress ||
+    !sameControls(previous.controls, current.controls)
+  )
+    return "advanced";
   return "unchanged";
 }
 

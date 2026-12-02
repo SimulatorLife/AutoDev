@@ -43,7 +43,10 @@ export function playtestWorkspaceCatalogRoot(
   environment: NodeJS.ProcessEnv = process.env,
   moduleDirectory: string = import.meta.dirname
 ): string {
-  return resolveRuntimeSourceRoot(moduleDirectory, environment.AUTODEV_REPO_ROOT);
+  return resolveRuntimeSourceRoot(
+    moduleDirectory,
+    environment.AUTODEV_REPO_ROOT
+  );
 }
 
 export function assertPlaytestStdioSessionBinding(
@@ -108,7 +111,10 @@ const ANALYST_SELECTION_ERROR =
   "The trusted analyst session selection is missing or invalid.";
 const PRIVILEGED_CONTROL_ROLES = new Set(["root", "operator"]);
 
-function requiredSessionValue(environment: NodeJS.ProcessEnv, key: string): string {
+function requiredSessionValue(
+  environment: NodeJS.ProcessEnv,
+  key: string
+): string {
   const value = environment[key]?.trim();
   const isValid =
     key === "AUTODEV_PLAYTEST_WORKSPACE_ID"
@@ -197,13 +203,16 @@ export function playtestStdioConfig(
   if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
     throw new Error("The trusted playtesting workspace identity is invalid.");
   }
-  const repositoryRoot = environment.AUTODEV_PLAYTEST_REPOSITORY_ROOT?.trim() || null;
+  const repositoryRoot =
+    environment.AUTODEV_PLAYTEST_REPOSITORY_ROOT?.trim() || null;
   const analysisId =
     role === ANALYST_ROLE
       ? requiredSessionValue(environment, "AUTODEV_PLAYTEST_ANALYSIS_ID")
       : undefined;
   const selectedEpisodeIds =
-    role === ANALYST_ROLE ? selectedEpisodeIdsFromEnvironment(environment) : undefined;
+    role === ANALYST_ROLE
+      ? selectedEpisodeIdsFromEnvironment(environment)
+      : undefined;
   const analysisKind =
     role === ANALYST_ROLE
       ? environment.AUTODEV_PLAYTEST_ANALYSIS_KIND?.trim()
@@ -234,7 +243,9 @@ export function playtestStdioConfig(
     repositoryRoot,
     ...(analysisId !== undefined && { analysisId }),
     ...(selectedEpisodeIds !== undefined && { selectedEpisodeIds }),
-    ...(analysisKind !== undefined && { analysisKind: analysisKind as "confirmatory" | "discovery" }),
+    ...(analysisKind !== undefined && {
+      analysisKind: analysisKind as "confirmatory" | "discovery"
+    }),
     ...(metricAggregation !== undefined && { metricAggregation })
   };
 }
@@ -250,9 +261,15 @@ export function playtestMcpSessionProvider(
     runId: config.runId,
     repositoryRoot: config.repositoryRoot,
     ...(config.analysisId !== undefined && { analysisId: config.analysisId }),
-    ...(config.selectedEpisodeIds !== undefined && { selectedEpisodeIds: config.selectedEpisodeIds }),
-    ...(config.analysisKind !== undefined && { analysisKind: config.analysisKind }),
-    ...(config.metricAggregation !== undefined && { metricAggregation: config.metricAggregation })
+    ...(config.selectedEpisodeIds !== undefined && {
+      selectedEpisodeIds: config.selectedEpisodeIds
+    }),
+    ...(config.analysisKind !== undefined && {
+      analysisKind: config.analysisKind
+    }),
+    ...(config.metricAggregation !== undefined && {
+      metricAggregation: config.metricAggregation
+    })
   };
   return {
     current: () => session

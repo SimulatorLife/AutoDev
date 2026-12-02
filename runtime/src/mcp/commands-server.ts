@@ -98,8 +98,11 @@ export interface CommandsServerGrant {
   /**
   Existing Runtime admission owner must serialize across workspace sessions.
   */
-  readonly tryAcquireWorkspace: (definition: CommandDefinition) => CommandWorkspaceLease | null;
+  readonly tryAcquireWorkspace: (
+    definition: CommandDefinition
+  ) => CommandWorkspaceLease | null;
   readonly describeWorkspaceBlock?: () => string;
+  readonly reconcileWorkspaceLease?: () => boolean;
   readonly scheduler?: CommandScheduler;
 }
 
@@ -214,7 +217,8 @@ export function createCommandsMcpServer(
   let isRevoked = false;
   const active = new Map<string, ActiveCommand>();
   const scheduler = grant.scheduler ?? new CommandScheduler();
-  const catalogueRevision = grant.catalogueRevision ??
+  const catalogueRevision =
+    grant.catalogueRevision ??
     createHash("sha256").update(JSON.stringify(grant.catalogue)).digest("hex");
   const admittedContext = grant.scheduler
     ? { role: grant.role, workspace: grant.workspaceId }
@@ -281,7 +285,8 @@ export function createCommandsMcpServer(
       commandId,
       {
         description: definition.coalescing
-          ? definition.description + " Input freshness is reported separately: changed or unverified inputs do not establish validation of newer edits."
+          ? definition.description +
+            " Input freshness is reported separately: changed or unverified inputs do not establish validation of newer edits."
           : definition.description,
         inputSchema,
         outputSchema: commandResultSchema,
@@ -357,7 +362,11 @@ export function createCommandsMcpServer(
             execution.done = (async () => {
               try {
                 const equivalence = commandInputEquivalence(
-                  catalogueRevision, commandId, definition, argv, grant.scope
+                  catalogueRevision,
+                  commandId,
+                  definition,
+                  argv,
+                  grant.scope
                 );
                 const outcome = await scheduler.submit({
                   workspace: grant.scope.workspace,
@@ -370,6 +379,9 @@ export function createCommandsMcpServer(
                   acquire: () => grant.tryAcquireWorkspace(definition),
                   ...(grant.describeWorkspaceBlock && {
                     describeBlock: grant.describeWorkspaceBlock
+                  }),
+                  ...(grant.reconcileWorkspaceLease && {
+                    reconcileSettled: grant.reconcileWorkspaceLease
                   }),
                   run: (signal, lease, cleanupUncertain) =>
                     recordCommandExecutionSpan(
@@ -402,7 +414,8 @@ export function createCommandsMcpServer(
                       !phase ||
                       execution.controller.signal.aborted ||
                       !isAuthorized()
-                    ) return;
+                    )
+                      return;
                     // Keep native Task status useful even for clients that
                     // did not request a progress token. The SDK owns routing
                     // and the store independently rechecks authorization.
@@ -465,7 +478,10 @@ export function createCommandsMcpServer(
                 }
               } catch {
                 // A lost or revoked task cannot be replayed or left working.
-                store.interrupt(task.taskId, "Command subscription could not be settled.");
+                store.interrupt(
+                  task.taskId,
+                  "Command subscription could not be settled."
+                );
               } finally {
                 clearInterval(revocationCheck);
                 extra.signal.removeEventListener("abort", abortRequest);

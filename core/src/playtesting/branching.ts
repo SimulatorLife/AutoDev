@@ -43,7 +43,13 @@ function assertArtifactReference(
 } {
   if (!isRecord(value))
     throw new TypeError(field + " must be an artifact reference.");
-  const allowed = new Set(["artifactId", "sha256", "bytes", "mediaType", "revision"]);
+  const allowed = new Set([
+    "artifactId",
+    "sha256",
+    "bytes",
+    "mediaType",
+    "revision"
+  ]);
   if (
     Object.keys(value).length < 4 ||
     Object.keys(value).length > allowed.size ||
@@ -82,7 +88,12 @@ export function assertPlaytestRngCheckpoint(
   field = "rngCheckpoint"
 ): asserts value is GameRngCheckpoint {
   if (!isRecord(value)) throw new TypeError(field + " must be an object.");
-  const expected = new Set(["algorithm", "version", "stateHash", "reproducible"]);
+  const expected = new Set([
+    "algorithm",
+    "version",
+    "stateHash",
+    "reproducible"
+  ]);
   if (
     Object.keys(value).length !== expected.size ||
     Object.keys(value).some((key) => !expected.has(key))

@@ -160,8 +160,7 @@ export function launchPlaytestAnalystProcess(
   // The service that dispatches the analyst knows the authoritative checkout;
   // the Runtime source root is the materialized tree the child actually runs
   // from.
-  const configRoot =
-    environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot;
+  const configRoot = environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot;
   const providerAgent = resolveRuntimeSourcePath(
     repositoryRoot,
     "cli/provider-agent.ts"
@@ -245,10 +244,10 @@ export function launchPlaytestAnalystProcess(
     AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(input.episodeIds),
     AUTODEV_PLAYTEST_ANALYSIS_KIND: input.analysisKind,
     ...(input.metricAggregation !== null && {
-          AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION: JSON.stringify(
-            input.metricAggregation
-          )
-        }),
+      AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION: JSON.stringify(
+        input.metricAggregation
+      )
+    }),
     AUTODEV_PLAYTEST_REPOSITORY_ROOT: repositoryRoot,
     AUTODEV_MEMORY_MODE: "disabled"
   };

@@ -1,4 +1,8 @@
-import { isRecord, type ProviderRole, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
+import {
+  isRecord,
+  type ProviderRole,
+  SIGN_IN_REQUIRED_FAILURE_CLASS
+} from "@simulatorlife/autodev-core";
 import {
   isHardLimitClass,
   normalizeResetsAt
@@ -198,12 +202,16 @@ export class ProviderCooldowns {
       this.modelCooldowns.clear();
       this.failureStreaks.clear();
       this.probeStreaks.clear();
-      for (const [provider, entry] of Object.entries(snapshot.cooldowns ?? {})) {
+      for (const [provider, entry] of Object.entries(
+        snapshot.cooldowns ?? {}
+      )) {
         if (entry && typeof entry.until === "number") {
           this.cooldowns.set(provider, { ...entry });
         }
       }
-      for (const [key, entry] of Object.entries(snapshot.modelCooldowns ?? {})) {
+      for (const [key, entry] of Object.entries(
+        snapshot.modelCooldowns ?? {}
+      )) {
         if (entry && typeof entry.until === "number") {
           this.modelCooldowns.set(key, { ...entry });
         }
@@ -399,7 +407,11 @@ export class ProviderCooldowns {
       };
     };
 
-    if (failureClass === "authentication" || failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS || failureClass === "invalid_model") {
+    if (
+      failureClass === "authentication" ||
+      failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS ||
+      failureClass === "invalid_model"
+    ) {
       return record("config", this.config.providerCooldownMs);
     }
     if (failureClass === PROBE_FAILURE_CLASS) {

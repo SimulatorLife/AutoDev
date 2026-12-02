@@ -259,7 +259,8 @@ export function evaluateJudgeCalibration(
     );
   }
 
-  const isPassed = failures.length === 0 && !isUnmeasured && !isRecordedUnusable;
+  const isPassed =
+    failures.length === 0 && !isUnmeasured && !isRecordedUnusable;
 
   return {
     passed: isPassed,

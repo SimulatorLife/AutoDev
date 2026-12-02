@@ -20,7 +20,8 @@ import {
   type GenerationRequestAdmission,
   SESSION_AFFINITY_UNAVAILABLE,
   SESSION_GENERATION_LOST,
-  type SessionAffinityFailure} from "./ingress.ts";
+  type SessionAffinityFailure
+} from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
 const MAX_TRACKED_PEER_REQUESTS = 4096;
@@ -28,7 +29,10 @@ const MAX_TRACKED_PEER_REQUESTS = 4096;
 type AdmitXacpxRequest = (
   coordinatorSession: string | null,
   isClosingSession: boolean,
-  request: { readonly registrationWorkspace?: string; readonly readOnly: boolean }
+  request: {
+    readonly registrationWorkspace?: string;
+    readonly readOnly: boolean;
+  }
 ) => GenerationRequestAdmission | SessionAffinityFailure | null;
 
 interface RpcEnvelope {
@@ -36,8 +40,6 @@ interface RpcEnvelope {
   method?: string;
   params?: Record<string, unknown>;
 }
-
-
 
 function writeRpcLine(socket: Socket, line: string): void {
   if (socket.destroyed || socket.writableEnded || !socket.writable) return;
@@ -70,8 +72,7 @@ export class XacpxOrchestrationSocketRouter {
   private readonly upstreamSockets = new Set<Socket>();
   private readonly admitRequest: AdmitXacpxRequest;
   private readonly onCoordinatorClosed:
-    | ((coordinatorSession: string, generationId: string) => void)
-    | undefined;
+    ((coordinatorSession: string, generationId: string) => void) | undefined;
 
   constructor(
     socketPath: string,
@@ -102,9 +103,7 @@ export class XacpxOrchestrationSocketRouter {
     if (!requestId || !normalized) return;
     if (this.peerRequestCoordinators.has(requestId)) {
       this.peerRequestCoordinators.delete(requestId);
-    } else if (
-      this.peerRequestCoordinators.size >= MAX_TRACKED_PEER_REQUESTS
-    ) {
+    } else if (this.peerRequestCoordinators.size >= MAX_TRACKED_PEER_REQUESTS) {
       const oldest = this.peerRequestCoordinators.keys().next().value;
       if (oldest !== undefined) this.peerRequestCoordinators.delete(oldest);
     }
@@ -211,7 +210,8 @@ export class XacpxOrchestrationSocketRouter {
       );
       return;
     }
-    const workerSocket = admission && this.workerSockets.get(admission.generationId);
+    const workerSocket =
+      admission && this.workerSockets.get(admission.generationId);
     if (!admission || !workerSocket) {
       admission?.finish();
       writeRpcError(
@@ -295,12 +295,22 @@ export class XacpxOrchestrationSocketRouter {
             coordinatorSession
           );
         }
-        const retirementConfirmed = parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
-          (isRecord(reply?.result) && reply.result.coordinatorSession === coordinatorSession &&
+        const retirementConfirmed =
+          parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
+          (isRecord(reply?.result) &&
+            reply.result.coordinatorSession === coordinatorSession &&
             reply.result.closed === true);
-        if (isAcknowledged && isCloseMethod && coordinatorSession && retirementConfirmed) {
+        if (
+          isAcknowledged &&
+          isCloseMethod &&
+          coordinatorSession &&
+          retirementConfirmed
+        ) {
           try {
-            this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
+            this.onCoordinatorClosed?.(
+              coordinatorSession,
+              admission.generationId
+            );
           } catch {
             finish();
             writeRpcError(

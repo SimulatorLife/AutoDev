@@ -262,9 +262,7 @@ function assertMatchesApproval(
     );
   }
   if (
-    approval.allowedPolicies.some(
-      (policy) => !config.policies.includes(policy)
-    )
+    approval.allowedPolicies.some((policy) => !config.policies.includes(policy))
   ) {
     fail(
       "policy-mismatch",
@@ -273,11 +271,9 @@ function assertMatchesApproval(
   }
   if (
     approval.limits.episodeCount > config.budget.episodes ||
-    approval.limits.maxStepsPerEpisode >
-      config.budget.maxStepsPerEpisode ||
+    approval.limits.maxStepsPerEpisode > config.budget.maxStepsPerEpisode ||
     approval.limits.workerCount > config.budget.workers ||
-    approval.limits.wallTimeMs >
-      config.budget.wallTimeMinutes * 60_000 ||
+    approval.limits.wallTimeMs > config.budget.wallTimeMinutes * 60_000 ||
     config.analysis.maxReviewedSessions > approval.limits.critiqueCount
   ) {
     fail(
@@ -580,8 +576,10 @@ export function loadApprovedPlaytestDefinition(
   }
 
   const root = resolveSnapshotRoot(snapshotRoot);
-  const { configuration, configHash, configDirectory } =
-    loadCommittedConfig(root, approval);
+  const { configuration, configHash, configDirectory } = loadCommittedConfig(
+    root,
+    approval
+  );
   const binding = loadApprovedAdapterBinding(root);
   const observationContract = loadApprovedObservationContract(
     root,

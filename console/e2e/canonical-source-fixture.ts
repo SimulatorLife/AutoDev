@@ -79,7 +79,8 @@ const INITIAL_SOURCES: readonly {
   }
 ];
 
-const fixture: { current?: { root: string; repository: RuleSyncRepository } } = {};
+const fixture: { current?: { root: string; repository: RuleSyncRepository } } =
+  {};
 function canonicalRoot(): string {
   if (fixture.current) return fixture.current.root;
   const root = mkdtempSync(path.join(tmpdir(), "autodev-canonical-source-"));
@@ -96,8 +97,7 @@ function canonicalRoot(): string {
 
 function canonicalRepository(): RuleSyncRepository {
   canonicalRoot();
-  if (!fixture.current)
-    throw new Error("The canonical source is unreachable.");
+  if (!fixture.current) throw new Error("The canonical source is unreachable.");
   return fixture.current.repository;
 }
 

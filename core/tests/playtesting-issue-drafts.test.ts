@@ -262,7 +262,10 @@ test("a draft carries the finding's evidence verbatim, not a summary of it", () 
   assert.match(draft.body, new RegExp(draft.findingId, "u"));
   assert.match(draft.body, new RegExp(draft.fingerprint, "u"));
   assert.deepEqual(
-    draft.evidenceRefs.map((reference) => `${reference.kind} ${reference.id} @ step ${reference.step}`),
+    draft.evidenceRefs.map(
+      (reference) =>
+        `${reference.kind} ${reference.id} @ step ${reference.step}`
+    ),
     ["episode episode-17 @ step 23"]
   );
 });

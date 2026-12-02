@@ -458,16 +458,23 @@ test("the mount the sandbox builds is the path the adapter resolves against", as
       socket
     );
     assert.ok(
-      containerArguments.includes("AUTODEV_PLAYTEST_ENGINE_BUILD=fixture-engine-v1"),
+      containerArguments.includes(
+        "AUTODEV_PLAYTEST_ENGINE_BUILD=fixture-engine-v1"
+      ),
       "the generic adapter must receive the exact approved game-build identity"
     );
-    const mounted = containerArguments.find((argument) => argument.startsWith("type=bind,"));
+    const mounted = containerArguments.find((argument) =>
+      argument.startsWith("type=bind,")
+    );
     assert.ok(
       mounted?.includes(`target=${PLAYTESTS_ADAPTER_CHECKOUT_ROOT},readonly`),
       `the checkout must be mounted where the adapter looks: ${String(mounted)}`
     );
     assert.equal(
-      integrationDirectoryFrom(["--integration-dir", PLAYTESTS_INTEGRATION_DIR]),
+      integrationDirectoryFrom([
+        "--integration-dir",
+        PLAYTESTS_INTEGRATION_DIR
+      ]),
       `${PLAYTESTS_ADAPTER_CHECKOUT_ROOT}/${PLAYTESTS_INTEGRATION_DIR}`
     );
     // The integration directory is checkout-root relative, never working

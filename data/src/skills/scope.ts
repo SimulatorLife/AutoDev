@@ -187,7 +187,12 @@ export function projectIdFromRemoteUrl(url: string): string | null {
   if (segments.length < 2) return null;
   const owner = segments.at(-2);
   const repository = segments.at(-1);
-  if (owner === undefined || repository === undefined || !SEGMENT_PATTERN.test(owner) || !SEGMENT_PATTERN.test(repository)) {
+  if (
+    owner === undefined ||
+    repository === undefined ||
+    !SEGMENT_PATTERN.test(owner) ||
+    !SEGMENT_PATTERN.test(repository)
+  ) {
     return null;
   }
   return `${owner}/${repository}`;

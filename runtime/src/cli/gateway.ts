@@ -174,7 +174,9 @@ function dispatchExternalCommand(
     if (rest.length > 0) {
       throw new ConfigError("gateway external list does not accept arguments");
     }
-    const result = (backend.externalList ?? defaultGatewayBackend.externalList!)();
+    const result = (
+      backend.externalList ?? defaultGatewayBackend.externalList!
+    )();
     writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
     return 0;
   }
@@ -227,7 +229,9 @@ export function dispatchGatewayCommand(
     return Promise.resolve(dispatchExternalCommand(arguments_, backend));
   }
   if (arguments_.length > 0)
-    throw new ConfigError("gateway commands do not accept positional arguments");
+    throw new ConfigError(
+      "gateway commands do not accept positional arguments"
+    );
   return printGatewayReport(
     command === "check-tasks"
       ? backend.checkTasks()
@@ -240,9 +244,7 @@ export function dispatchGatewayCommand(
 async function printGatewayReport(
   report: Promise<
     readonly (
-      | GatewayTaskListingReport
-      | GatewayToolListingReport
-      | GatewayXacpxReport
+      GatewayTaskListingReport | GatewayToolListingReport | GatewayXacpxReport
     )[]
   >
 ): Promise<number> {

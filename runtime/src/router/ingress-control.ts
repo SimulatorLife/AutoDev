@@ -27,7 +27,10 @@ import {
   readControlTokenFile,
   replaceControlTokenFile
 } from "../shared/router-ingress-secret.ts";
-import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
+import {
+  ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
+  ROUTER_WORKER_STARTUP_TIMEOUT_MS
+} from "../shared/router-shutdown-budget.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
   isRuntimeSourceGenerationName,
@@ -169,7 +172,11 @@ export class RouterIngressSupervisor {
     );
     this.controlTokenFile = controlTokenFileForSocket(this.controlSocket);
     this.releasesDirectory = options.releasesDirectory;
-    this.xacpxJournalDirectory = path.join(this.releasesDirectory, "run", "xacpx-coordinators");
+    this.xacpxJournalDirectory = path.join(
+      this.releasesDirectory,
+      "run",
+      "xacpx-coordinators"
+    );
     // The loaded module identifies the ingress release independently of
     // the worker generations it supervises.
     const releaseDirectory = path.dirname(import.meta.dirname);
@@ -190,7 +197,8 @@ export class RouterIngressSupervisor {
     // exceed 10 seconds under CPU contention; 20 seconds avoids false startup
     // timeouts while still failing fast on real hangs (crash/syntax errors exit
     // immediately via the child `exit` listener).
-    this.startupTimeoutMs = options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
+    this.startupTimeoutMs =
+      options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
     this.shutdownTimeoutMs =
       options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
     if (
@@ -216,7 +224,10 @@ export class RouterIngressSupervisor {
             let isJournalExists = false;
             if (coordinatorSession) {
               try {
-                isJournalExists = hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, coordinatorSession);
+                isJournalExists = hasXacpxCoordinatorJournal(
+                  this.xacpxJournalDirectory,
+                  coordinatorSession
+                );
               } catch {
                 isJournalExists = true; // an inaccessible journal is not absent
               }
@@ -224,16 +235,24 @@ export class RouterIngressSupervisor {
             if (coordinatorSession && request.registrationWorkspace) {
               try {
                 checkpointVersion = xacpxCheckpointRequiredVersion(
-                  this.xacpxJournalDirectory, coordinatorSession, request.registrationWorkspace
+                  this.xacpxJournalDirectory,
+                  coordinatorSession,
+                  request.registrationWorkspace
                 );
               } catch {
                 // Corrupt, inaccessible or still-owned checkpoints never grant recovery.
               }
             }
-            return this.ingress.admitXacpxRequest(coordinatorSession, isClosingSession, {
-              ...request, checkpointAvailable: checkpointVersion !== null, journalExists: isJournalExists,
-              ...(checkpointVersion !== null && { checkpointVersion })
-            });
+            return this.ingress.admitXacpxRequest(
+              coordinatorSession,
+              isClosingSession,
+              {
+                ...request,
+                checkpointAvailable: checkpointVersion !== null,
+                journalExists: isJournalExists,
+                ...(checkpointVersion !== null && { checkpointVersion })
+              }
+            );
           },
           (coordinatorSession, generationId) =>
             this.ingress.releaseXacpxCoordinator(
@@ -282,7 +301,8 @@ export class RouterIngressSupervisor {
       await this.sharedStateServer?.listen();
       await this.xacpxSocketRouter?.listen();
       await this.restoreSelection();
-      if (this.ingressReleaseName) this.persistGenerationsState({ required: true });
+      if (this.ingressReleaseName)
+        this.persistGenerationsState({ required: true });
       this.acceptingControlRequests = true;
     } catch (error) {
       try {
@@ -295,7 +315,11 @@ export class RouterIngressSupervisor {
   }
 
   private selectionEntry(selection: GenerationSelection): string {
-    return path.join(this.releasesDirectory, selection.releaseName, RUNTIME_WORKER_ENTRY);
+    return path.join(
+      this.releasesDirectory,
+      selection.releaseName,
+      RUNTIME_WORKER_ENTRY
+    );
   }
 
   private async restoreSelection(): Promise<void> {
@@ -315,10 +339,16 @@ export class RouterIngressSupervisor {
         this.selectionEntry(rollback)
       );
       if (release.name !== rollback.releaseName) {
-        throw new Error("Saved rollback release resolves to a different publication");
+        throw new Error(
+          "Saved rollback release resolves to a different publication"
+        );
       }
-      const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
-      if (lease === null) throw new Error("Saved rollback release is unavailable");
+      const lease = tryAcquireRuntimeDirectoryLease(
+        release.directory,
+        "shared"
+      );
+      if (lease === null)
+        throw new Error("Saved rollback release is unavailable");
       this.releases.set(rollback.id, { ...release, lease });
       this.rollbackGenerationId = rollback.id;
     } catch (error) {
@@ -328,7 +358,9 @@ export class RouterIngressSupervisor {
     }
   }
 
-  async startInitialWorker(initial: { id: string; entry: string } | null): Promise<void> {
+  async startInitialWorker(
+    initial: { id: string; entry: string } | null
+  ): Promise<void> {
     await this.serialized(async () => {
       if (this.ingress.getStatus().activeGenerationId) return;
       const selected = this.selected;
@@ -336,7 +368,10 @@ export class RouterIngressSupervisor {
         if (initial) await this.activateNow(initial.id, initial.entry);
         return;
       }
-      const id = selected.releaseName.slice(1) + ".resume-" + randomBytes(6).toString("hex");
+      const id =
+        selected.releaseName.slice(1) +
+        ".resume-" +
+        randomBytes(6).toString("hex");
       try {
         await this.activateNow(id, this.selectionEntry(selected), {
           expectedReleaseName: selected.releaseName
@@ -494,10 +529,15 @@ export class RouterIngressSupervisor {
         // XACPX. Accept only the exact assigned socket and a live listener.
         // A candidate must not cut over to a missing or unrelated endpoint.
         if (!error && reportedXacpxSocket !== workerXacpxSocket) {
-          error = new Error("Worker did not announce its assigned XACPX socket");
+          error = new Error(
+            "Worker did not announce its assigned XACPX socket"
+          );
         }
-        if (!error && workerXacpxSocket &&
-            !(await isUnixSocketListening(workerXacpxSocket, 1000))) {
+        if (
+          !error &&
+          workerXacpxSocket &&
+          !(await isUnixSocketListening(workerXacpxSocket, 1000))
+        ) {
           error = new Error("Worker XACPX socket is not listening");
         }
         if (!error && (child.exitCode !== null || child.signalCode !== null)) {
@@ -509,7 +549,14 @@ export class RouterIngressSupervisor {
         } else {
           resolve({
             child,
-            endpoint: { id, host: "127.0.0.1", port, ...((xacpxJournalVersion === 1 || xacpxJournalVersion === 2) && { xacpxJournalVersion }) },
+            endpoint: {
+              id,
+              host: "127.0.0.1",
+              port,
+              ...((xacpxJournalVersion === 1 || xacpxJournalVersion === 2) && {
+                xacpxJournalVersion
+              })
+            },
             xacpxSocket: reportedXacpxSocket ?? null
           });
         }
@@ -533,8 +580,15 @@ export class RouterIngressSupervisor {
             payload.xacpxSocket.trim().length > 0
               ? payload.xacpxSocket.trim()
               : null;
-          void finish(undefined, payload.port, announcedXacpx,
-            payload.xacpxJournalVersion === 1 || payload.xacpxJournalVersion === 2 ? payload.xacpxJournalVersion : undefined);
+          void finish(
+            undefined,
+            payload.port,
+            announcedXacpx,
+            payload.xacpxJournalVersion === 1 ||
+              payload.xacpxJournalVersion === 2
+              ? payload.xacpxJournalVersion
+              : undefined
+          );
         }
       };
       const timer = setTimeout(
@@ -554,7 +608,10 @@ export class RouterIngressSupervisor {
     return this.serialized(async () => {
       const active = this.releases.get(id);
       if (active && this.ingress.getStatus().activeGenerationId === id) {
-        const requested = await resolveRuntimeWorkerRelease(this.releasesDirectory, entry);
+        const requested = await resolveRuntimeWorkerRelease(
+          this.releasesDirectory,
+          entry
+        );
         if (requested.entry === active.entry) {
           await verifyRuntimeWorkerRelease(requested);
           if (this.ingress.getStatus().activeGenerationId === id) {
@@ -617,7 +674,7 @@ export class RouterIngressSupervisor {
         ? [...SHARED_ROUTER_STATE_RPC_ACTIONS]
         : null,
       activeReleaseName: status.activeGenerationId
-        ? this.releases.get(status.activeGenerationId)?.name ?? null
+        ? (this.releases.get(status.activeGenerationId)?.name ?? null)
         : null,
       rollbackGenerationId: this.rollbackGenerationId
     };
@@ -626,7 +683,10 @@ export class RouterIngressSupervisor {
   private async activateNow(
     id: string,
     entry: string,
-    { expectedReleaseName, isRollback = false }: {
+    {
+      expectedReleaseName,
+      isRollback = false
+    }: {
       expectedReleaseName?: string;
       isRollback?: boolean;
     } = {}
@@ -646,7 +706,9 @@ export class RouterIngressSupervisor {
       entry
     );
     if (expectedReleaseName && release.name !== expectedReleaseName) {
-      throw new Error("Saved Router selection resolves to a different publication");
+      throw new Error(
+        "Saved Router selection resolves to a different publication"
+      );
     }
     const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
     if (lease === null) {
@@ -670,14 +732,18 @@ export class RouterIngressSupervisor {
       let previous: string | null;
       let rollbackId = this.rollbackGenerationId;
       try {
-        previous = await this.ingress.activateGeneration(endpoint, (previousId) => {
-          this.lifetime.signal.throwIfAborted();
-          rollbackId = previousId ?? (isRollback ? null : this.rollbackGenerationId);
-          this.persistGenerationsState({
-            required: true,
-            cutover: { selected, previousId, rollbackId }
-          });
-        });
+        previous = await this.ingress.activateGeneration(
+          endpoint,
+          (previousId) => {
+            this.lifetime.signal.throwIfAborted();
+            rollbackId =
+              previousId ?? (isRollback ? null : this.rollbackGenerationId);
+            this.persistGenerationsState({
+              required: true,
+              cutover: { selected, previousId, rollbackId }
+            });
+          }
+        );
       } catch (error) {
         await this.stopWorker(child);
         this.cleanupGenerationResources(id);
@@ -701,11 +767,13 @@ export class RouterIngressSupervisor {
   private pruneReleasedGenerations(): void {
     const activeId = this.ingress.getStatus().activeGenerationId;
     for (const [generationId, release] of this.releases) {
-      if (generationId === activeId ||
+      if (
+        generationId === activeId ||
         generationId === this.selected?.id ||
         generationId === this.rollbackGenerationId ||
         this.workers.has(generationId) ||
-        this.recoveringReleases.has(generationId)) {
+        this.recoveringReleases.has(generationId)
+      ) {
         continue;
       }
 
@@ -714,7 +782,10 @@ export class RouterIngressSupervisor {
     }
   }
 
-  private persistGenerationsState({ required = false, cutover }: {
+  private persistGenerationsState({
+    required = false,
+    cutover
+  }: {
     required?: boolean;
     cutover?: {
       selected: GenerationSelection;
@@ -726,7 +797,9 @@ export class RouterIngressSupervisor {
     const status = this.ingress.getStatus();
     const selected = cutover?.selected ?? this.selected;
     const rollbackId = cutover ? cutover.rollbackId : this.rollbackGenerationId;
-    const rollbackRelease = rollbackId ? this.releases.get(rollbackId) : undefined;
+    const rollbackRelease = rollbackId
+      ? this.releases.get(rollbackId)
+      : undefined;
     const retiringGenerationIds = status.generations
       .filter((item) => item.state === "retiring")
       .map((item) => item.id);
@@ -742,11 +815,13 @@ export class RouterIngressSupervisor {
         this.generationsStateFile,
         `${JSON.stringify(
           {
-            activeGenerationId: cutover?.selected.id ?? status.activeGenerationId,
+            activeGenerationId:
+              cutover?.selected.id ?? status.activeGenerationId,
             selected,
-            rollback: rollbackId && rollbackRelease
-              ? { id: rollbackId, releaseName: rollbackRelease.name }
-              : null,
+            rollback:
+              rollbackId && rollbackRelease
+                ? { id: rollbackId, releaseName: rollbackRelease.name }
+                : null,
             retiringGenerationIds,
             protectedReleases: [...protectedReleases].sort(compareStrings),
             updatedAt: new Date().toISOString()
@@ -863,7 +938,11 @@ export class RouterIngressSupervisor {
   private stopWorker(child: ChildProcess): Promise<void> {
     const existing = this.stoppingWorkers.get(child);
     if (existing) return existing;
-    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+    if (
+      child.pid === undefined ||
+      child.exitCode !== null ||
+      child.signalCode !== null
+    ) {
       return Promise.resolve();
     }
 
@@ -961,31 +1040,56 @@ export class RouterIngressSupervisor {
     request: IncomingMessage,
     response: ServerResponse
   ): Promise<void> {
-    const input = operatorRecoveryRequestSchema.safeParse(await this.readBody(request).catch(() => null));
+    const input = operatorRecoveryRequestSchema.safeParse(
+      await this.readBody(request).catch(() => null)
+    );
     if (!input.success) {
       this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
       return;
     }
-    const admission = this.ingress.admitXacpxOwnerControl(input.data.coordinatorSession);
+    const admission = this.ingress.admitXacpxOwnerControl(
+      input.data.coordinatorSession
+    );
     if (!admission) {
-      this.json(response, 409, { error: "no_live_owner", message: "No live coordinator owner; use the offline recovery command." });
+      this.json(response, 409, {
+        error: "no_live_owner",
+        message: "No live coordinator owner; use the offline recovery command."
+      });
       return;
     }
     try {
       const worker = this.workers.get(admission.generationId);
       if (!worker?.connected)
         throw new Error("Coordinator worker is no longer connected.");
-      const reply = await this.requestXacpxOwnerRecovery(worker, input.data, admission.signal);
-      this.json(response, reply.ok ? 200 : 409, reply.ok ? reply.result : { error: "recovery_refused", message: reply.message });
+      const reply = await this.requestXacpxOwnerRecovery(
+        worker,
+        input.data,
+        admission.signal
+      );
+      this.json(
+        response,
+        reply.ok ? 200 : 409,
+        reply.ok
+          ? reply.result
+          : { error: "recovery_refused", message: reply.message }
+      );
     } catch (error) {
-      this.json(response, 503, { error: "recovery_outcome_unknown", message: error instanceof Error ? error.message : "Owner recovery outcome unknown; inspect again before retrying." });
+      this.json(response, 503, {
+        error: "recovery_outcome_unknown",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Owner recovery outcome unknown; inspect again before retrying."
+      });
     } finally {
       admission.finish();
     }
   }
 
   private requestXacpxOwnerRecovery(
-    worker: ChildProcess, request: XacpxOperatorRecoveryRequest, signal: AbortSignal
+    worker: ChildProcess,
+    request: XacpxOperatorRecoveryRequest,
+    signal: AbortSignal
   ): Promise<{ ok: boolean; result?: unknown; message?: string }> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
@@ -998,27 +1102,47 @@ export class RouterIngressSupervisor {
       };
       const onDisconnect = () => {
         cleanup();
-        reject(new Error("Coordinator owner disconnected; inspect again before retrying."));
+        reject(
+          new Error(
+            "Coordinator owner disconnected; inspect again before retrying."
+          )
+        );
       };
       const onMessage = (message: unknown) => {
-        if (!isRecord(message) || message.type !== "autodev-xacpx-operator-recovery-result" ||
-            message.id !== id || typeof message.ok !== "boolean") return;
+        if (
+          !isRecord(message) ||
+          message.type !== "autodev-xacpx-operator-recovery-result" ||
+          message.id !== id ||
+          typeof message.ok !== "boolean"
+        )
+          return;
         cleanup();
-        resolve({ ok: message.ok, result: message.result,
-          ...(typeof message.message === "string" && { message: message.message }) });
+        resolve({
+          ok: message.ok,
+          result: message.result,
+          ...(typeof message.message === "string" && {
+            message: message.message
+          })
+        });
       };
       const timer = setTimeout(onDisconnect, 5000);
       worker.on("message", onMessage);
       worker.once("disconnect", onDisconnect);
       worker.once("exit", onDisconnect);
       signal.addEventListener("abort", onDisconnect, { once: true });
-      if (signal.aborted || !worker.connected) { onDisconnect(); return; }
+      if (signal.aborted || !worker.connected) {
+        onDisconnect();
+        return;
+      }
       // Only the authenticated control ingress can send this message on
       // the private parent-child channel; no gateway RPC exposes it.
       try {
-        worker.send({ type: "autodev-xacpx-operator-recovery", id, request }, (error) => {
-          if (error) onDisconnect();
-        });
+        worker.send(
+          { type: "autodev-xacpx-operator-recovery", id, request },
+          (error) => {
+            if (error) onDisconnect();
+          }
+        );
       } catch {
         onDisconnect();
       }

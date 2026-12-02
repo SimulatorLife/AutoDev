@@ -2626,7 +2626,7 @@ test("workspace approval binds a local checkout (not a commit), immutable image,
     () =>
       assertWorkspacePlaytestApproval({
         ...approval,
-        workingDirectory: 'C:outside'
+        workingDirectory: "C:outside"
       }),
     /remain inside checkout/u
   );
@@ -2777,7 +2777,7 @@ test("playtest.config.json validates a bounded target-owned adapter and analysis
         ...config,
         analysis: {
           ...config.analysis,
-          observationContract: 'C:outside.json'
+          observationContract: "C:outside.json"
         }
       }),
     /analysis.observationContract.*workspace-relative/u

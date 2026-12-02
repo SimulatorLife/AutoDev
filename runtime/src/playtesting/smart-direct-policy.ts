@@ -27,13 +27,8 @@ import {
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import {
-  type Candidate,
-  type RoutingPolicy
-} from "../router/routing.ts";
-import {
-  ROUTING_POLICY
-} from "../router/routing-state.ts";
+import { type Candidate, type RoutingPolicy } from "../router/routing.ts";
+import { ROUTING_POLICY } from "../router/routing-state.ts";
 import {
   CodexDecisionError,
   type CodexDecisionRequest,
@@ -284,7 +279,10 @@ Whether Smart-direct can decide: the Codex CLI is installed, the operator is
 logged in to Codex, and a Codex smart-tier model is configured. Reads only
 local state; it never starts a turn.
 */
-function selectSmartDirectCandidate(policy: RoutingPolicy, model?: string): Candidate {
+function selectSmartDirectCandidate(
+  policy: RoutingPolicy,
+  model?: string
+): Candidate {
   // The decision executor is the only qualified tool-less, image +
   // structured-output executor today. Which provider can serve it is a
   // capability the execution contract declares, not a provider name chosen
@@ -304,12 +302,16 @@ own default rather than with an effort chosen here: a second place that picks
 an effort is a second policy, and it is one the Console cannot explain when
 the turn runs harder or softer than the operator configured.
 */
-function decisionEffort(candidate: Candidate): CodexDecisionRequest["reasoningEffort"] {
+function decisionEffort(
+  candidate: Candidate
+): CodexDecisionRequest["reasoningEffort"] {
   const effort = candidate.reasoningEffort;
   if (effort === null || effort === undefined) return null;
   if (effort !== "low" && effort !== "medium" && effort !== "high") {
-    throw new SmartDirectPolicyError("codex-unavailable",
-      "The assigned reasoning effort is not supported by the tool-less decision executor.");
+    throw new SmartDirectPolicyError(
+      "codex-unavailable",
+      "The assigned reasoning effort is not supported by the tool-less decision executor."
+    );
   }
   return effort;
 }
@@ -883,7 +885,10 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
   }
 
   private prepareRequest(input: SmartDirectDecisionInput): {
-    readonly request: Omit<CodexDecisionRequest, "signal" | "model" | "reasoningEffort">;
+    readonly request: Omit<
+      CodexDecisionRequest,
+      "signal" | "model" | "reasoningEffort"
+    >;
     readonly timeoutMs: number;
   } {
     assertWorkspaceVisualPlaytestTargetApproval(this.target);
@@ -991,14 +996,20 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
   private async requestDecision(
     input: SmartDirectDecisionInput,
     prepared: {
-      readonly request: Omit<CodexDecisionRequest, "signal" | "model" | "reasoningEffort">;
+      readonly request: Omit<
+        CodexDecisionRequest,
+        "signal" | "model" | "reasoningEffort"
+      >;
       readonly timeoutMs: number;
     }
   ): Promise<DecisionResponse> {
     let isUsageRecorded = false;
     const previousAttempts = this.providerAttempts;
     try {
-      const { result: answered, modelId } = await this.answer(prepared, input.observation.episodeId);
+      const { result: answered, modelId } = await this.answer(
+        prepared,
+        input.observation.episodeId
+      );
       const usage = decisionUsage(answered.usage);
       isUsageRecorded = true;
       this.tokensUsed += usage.totalTokens;
@@ -1042,14 +1053,22 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
   /**
   Run the Codex turn, translating its failures into the policy's codes.
   */
-  private async answer(prepared: {
-    readonly request: Omit<CodexDecisionRequest, "signal" | "model" | "reasoningEffort">;
-    readonly timeoutMs: number;
-  }, episodeId: string): Promise<{
+  private async answer(
+    prepared: {
+      readonly request: Omit<
+        CodexDecisionRequest,
+        "signal" | "model" | "reasoningEffort"
+      >;
+      readonly timeoutMs: number;
+    },
+    episodeId: string
+  ): Promise<{
     result: Awaited<ReturnType<CodexDecisionRunner>>;
     modelId: string;
   }> {
-    const signal = AbortSignal.timeout(Math.max(1, Math.ceil(prepared.timeoutMs)));
+    const signal = AbortSignal.timeout(
+      Math.max(1, Math.ceil(prepared.timeoutMs))
+    );
     let candidate: Candidate;
     let reasoningEffort: CodexDecisionRequest["reasoningEffort"];
     let release: () => Promise<void>;
@@ -1057,16 +1076,25 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
       candidate = selectSmartDirectCandidate(this.routingPolicy, this.model);
       reasoningEffort = decisionEffort(candidate);
       const subject = `smart-direct:${episodeId}`;
-      release = await this.routingPolicy.reserveManagedTurn(candidate, subject, episodeId);
+      release = await this.routingPolicy.reserveManagedTurn(
+        candidate,
+        subject,
+        episodeId
+      );
     } catch (error) {
-      throw new SmartDirectPolicyError("codex-unavailable",
-        `Smart-direct allocation rejected: ${error instanceof Error ? error.message : String(error)}`);
+      throw new SmartDirectPolicyError(
+        "codex-unavailable",
+        `Smart-direct allocation rejected: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
     try {
       if (signal.aborted) throw CODEX_FAILURES.aborted();
       this.providerAttempts += 1;
       const result = await this.runDecision({
-        ...prepared.request, model: candidate.model, reasoningEffort, signal
+        ...prepared.request,
+        model: candidate.model,
+        reasoningEffort,
+        signal
       });
       return { result, modelId: candidate.model };
     } catch (error) {
@@ -1074,7 +1102,9 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
       if (!(error instanceof CodexDecisionError)) throw CODEX_FAILURES.failed();
       throw CODEX_FAILURES[error.failure]();
     } finally {
-      await release().catch(() => writeErrorLine("Smart-direct admission release failed."));
+      await release().catch(() =>
+        writeErrorLine("Smart-direct admission release failed.")
+      );
     }
   }
 

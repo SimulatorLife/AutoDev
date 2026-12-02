@@ -186,7 +186,9 @@ test("a running gateway that has served nothing is an observation of nothing", a
 
 test("the MCP runtime read exposes pending first calls independently of completed history", async () => {
   const home = gatewayHome();
-  const ledger = publishedGatewayCallObservations(home.codexHome, { delayMs: 0 });
+  const ledger = publishedGatewayCallObservations(home.codexHome, {
+    delayMs: 0
+  });
   const h = harness(home.codexHome);
   try {
     const identity = {
@@ -330,11 +332,12 @@ test("a ledger whose gateway has exited describes the past, not a server that is
     status: "ok",
     durationMs: 5
   });
-  const [server] = mcpRuntimeServersFromGateway(
-    observations.snapshot(),
-    () => false,
-    AT.getTime()
-  ) ?? [];
+  const [server] =
+    mcpRuntimeServersFromGateway(
+      observations.snapshot(),
+      () => false,
+      AT.getTime()
+    ) ?? [];
   assert.equal(server?.health, "stale");
   assert.equal(server?.roles[0]?.health, "stale");
   assert.equal(server?.toolCalls, 1);
@@ -344,13 +347,22 @@ test("freshness requires a running recent publisher, including when its PID is r
   const observations = new GatewayCallObservations({ now: () => AT });
   const empty = observations.snapshot();
   const now = AT.getTime();
-  assert.deepEqual(mcpRuntimeServersFromGateway(empty, () => true, now), []);
-  assert.equal(mcpRuntimeServersFromGateway(empty, () => false, now), null);
+  assert.deepEqual(
+    mcpRuntimeServersFromGateway(empty, () => true, now),
+    []
+  );
+  assert.equal(
+    mcpRuntimeServersFromGateway(empty, () => false, now),
+    null
+  );
   assert.equal(
     mcpRuntimeServersFromGateway(empty, () => true, now + 10_001),
     null
   );
-  assert.equal(mcpRuntimeServersFromGateway(empty, () => true, now - 1), null);
+  assert.equal(
+    mcpRuntimeServersFromGateway(empty, () => true, now - 1),
+    null
+  );
   observations.record({
     server: "lsp",
     tool: "lsp_hover",
@@ -399,7 +411,10 @@ test("pending invocations are distinct from completed calls and settle exactly o
   assert.equal(ledger.snapshot().servers[0]?.calls, 1);
   foreign("error");
   second("ok");
-  assert.deepEqual(ledger.snapshot().inFlight, { scopes: [], overflowCalls: 0 });
+  assert.deepEqual(ledger.snapshot().inFlight, {
+    scopes: [],
+    overflowCalls: 0
+  });
   assert.equal(ledger.snapshot().servers[0]?.calls, 3);
   assert.equal(ledger.snapshot().servers[0]?.failures, 1);
 });
@@ -436,7 +451,10 @@ test("pending invocation scope is bounded, validated and never silently dropped"
   assert.equal(ledger.snapshot().inFlight?.scopes.length, 1023);
   assert.equal(ledger.snapshot().inFlight?.overflowCalls, 0);
   for (const end of ends) end("ok");
-  assert.deepEqual(ledger.snapshot().inFlight, { scopes: [], overflowCalls: 0 });
+  assert.deepEqual(ledger.snapshot().inFlight, {
+    scopes: [],
+    overflowCalls: 0
+  });
   assert.equal(ledger.snapshot().servers[0]?.calls, 1025);
   assert.equal(ledger.snapshot().servers[0]?.failures, 1);
 });
@@ -538,15 +556,21 @@ test("inconsistent Task scope totals cannot be read as gateway evidence", () => 
     );
     privateWrite(file, JSON.stringify(snapshot));
     assert.ok(readMcpGatewayObservations(home.codexHome));
-    privateWrite(file, JSON.stringify({
-      ...snapshot,
-      nativeTasks: { ...evidence.counts, working: 0 }
-    }));
+    privateWrite(
+      file,
+      JSON.stringify({
+        ...snapshot,
+        nativeTasks: { ...evidence.counts, working: 0 }
+      })
+    );
     assert.equal(readMcpGatewayObservations(home.codexHome), null);
-    privateWrite(file, JSON.stringify({
-      ...snapshot,
-      nativeTaskScopes: null
-    }));
+    privateWrite(
+      file,
+      JSON.stringify({
+        ...snapshot,
+        nativeTaskScopes: null
+      })
+    );
     assert.equal(readMcpGatewayObservations(home.codexHome), null);
   } finally {
     home.remove();
@@ -565,7 +589,10 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
   });
   try {
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
-    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
+    assert.equal(
+      readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes,
+      null
+    );
     const initial = await h.call("GET", "/control/mcp-runtime");
     assert.equal(initial.status, 200);
     assert.equal(initial.body?.nativeTasks, null);
@@ -599,7 +626,10 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     assert.deepEqual(published.body?.nativeTasks, evidence.counts);
     assert.deepEqual(published.body?.nativeTaskScopes, evidence.attribution);
     assert.equal(published.body?.observedServers, 0);
-    assert.deepEqual(published.body?.inFlight, { scopes: [], overflowCalls: 0 });
+    assert.deepEqual(published.body?.inFlight, {
+      scopes: [],
+      overflowCalls: 0
+    });
     assert.equal(published.body?.publishedAt, active?.publishedAt);
     evidence = collectNativeTaskEvidence([]);
     await delay(30);
@@ -613,7 +643,10 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     now = new Date(0);
     await delay(30);
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
-    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
+    assert.equal(
+      readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes,
+      null
+    );
     const expired = await h.call("GET", "/control/mcp-runtime");
     assert.equal(expired.body?.nativeTasks, null);
     assert.equal(expired.body?.nativeTaskScopes, null);
@@ -625,7 +658,10 @@ test("native Task pin evidence is independent of RPCs and becomes unavailable on
     );
     ledger.close();
     assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTasks, null);
-    assert.equal(readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes, null);
+    assert.equal(
+      readMcpGatewayObservations(home.codexHome)?.nativeTaskScopes,
+      null
+    );
     const stopped = await h.call("GET", "/control/mcp-runtime");
     assert.equal(stopped.body?.nativeTasks, null);
     assert.equal(stopped.body?.nativeTaskScopes, null);

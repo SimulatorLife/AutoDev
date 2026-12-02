@@ -109,9 +109,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const workspaceId =
     request.nextUrl.searchParams.get("workspaceId")?.trim() ?? "";
   if (
-    request.nextUrl.searchParams.keys().some(
-      (key) => key !== "workspaceId"
-    ) ||
+    request.nextUrl.searchParams.keys().some((key) => key !== "workspaceId") ||
     !WORKSPACE_ID_PATTERN.test(workspaceId)
   ) {
     return jsonErrorResponse(

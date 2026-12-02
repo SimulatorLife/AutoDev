@@ -92,7 +92,10 @@ test("leaves the Rulesync exclusion to `rulesync gitignore`, and is idempotent",
     mkdirSync(join(repository, ".agents"), { recursive: true });
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const first = runScript(repository, { args: [repository], env: environment });
+    const first = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(first.status, 0, first.stderr);
     // `rulesync gitignore` owns the exclusion of the generated `.agents/skills/`
     // tree: it writes it to `.git/info/exclude`, because Antigravity refuses to
@@ -101,12 +104,22 @@ test("leaves the Rulesync exclusion to `rulesync gitignore`, and is idempotent",
     assert.doesNotMatch(readExclude(repository), /\.agents\/skills/);
 
     const before = readExclude(repository);
-    const second = runScript(repository, { args: [repository], env: environment });
+    const second = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(second.status, 0, second.stderr);
     assert.match(second.stdout, /already up to date/);
-    assert.equal(readExclude(repository), before, "rerun must not change the file");
+    assert.equal(
+      readExclude(repository),
+      before,
+      "rerun must not change the file"
+    );
 
-    const check = runScript(repository, { args: ["--check", repository], env: environment });
+    const check = runScript(repository, {
+      args: ["--check", repository],
+      env: environment
+    });
     assert.equal(check.status, 0, "clean repo must report no pending changes");
   } finally {
     rmSync(repository, { recursive: true, force: true });
@@ -117,7 +130,10 @@ test("falls back to a machine-local tool-config entry only when global excludes 
   const repository = makeRepository("autodev-bootstrap-no-global-");
   try {
     const environment = withoutEffectiveGlobalExcludes(repository);
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /no effective global excludes file/);
     assert.match(readExclude(repository), /^\.claude\/settings\.local\.json$/m);
@@ -131,7 +147,10 @@ test("skips the machine-local fallback once an effective global excludes file ex
   const repository = makeRepository("autodev-bootstrap-global-present-");
   try {
     const environment = withEffectiveGlobalExcludes(repository);
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(readExclude(repository), /settings\.local\.json/);
   } finally {
@@ -146,7 +165,10 @@ test("does not duplicate an entry the tracked .gitignore already declares", () =
     writeFileSync(join(repository, ".gitignore"), ".cgcignore\n");
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /already up to date/);
     assert.doesNotMatch(readExclude(repository), /cgcignore/);
@@ -159,11 +181,17 @@ test("preserves pre-existing info/exclude content and only appends missing entri
   const repository = makeRepository("autodev-bootstrap-preserve-");
   try {
     mkdirSync(join(repository, ".git", "info"), { recursive: true });
-    writeFileSync(excludePath(repository), "# operator note\n/local-scratch/\n");
+    writeFileSync(
+      excludePath(repository),
+      "# operator note\n/local-scratch/\n"
+    );
     writeFileSync(join(repository, ".cgcignore"), "*.log\n");
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
     const content = readExclude(repository);
     assert.match(content, /# operator note/);
@@ -181,7 +209,10 @@ test("--check reports pending changes without writing and exits non-zero", () =>
     const environment = withEffectiveGlobalExcludes(repository);
     const before = readExclude(repository);
 
-    const check = runScript(repository, { args: ["--check", repository], env: environment });
+    const check = runScript(repository, {
+      args: ["--check", repository],
+      env: environment
+    });
     assert.equal(check.status, 1);
     assert.match(check.stderr, /would add/);
     assert.equal(
@@ -225,7 +256,10 @@ test("CGC per-repo mode creates .cgcignore and keeps it untracked in info/exclud
     mkdirSync(join(repository, ".codegraphcontext"), { recursive: true });
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
 
     const cgcignorePath = join(repository, ".cgcignore");
@@ -239,7 +273,10 @@ test("CGC per-repo mode creates .cgcignore and keeps it untracked in info/exclud
 
     // Idempotent: running again leaves .cgcignore identical
     const before = readFileSync(cgcignorePath, "utf8");
-    const second = runScript(repository, { args: [repository], env: environment });
+    const second = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(second.status, 0, second.stderr);
     assert.equal(readFileSync(cgcignorePath, "utf8"), before);
   } finally {
@@ -255,7 +292,10 @@ test("CGC per-repo mode safely merges existing .cgcignore without overwriting us
     writeFileSync(cgcignorePath, "# Custom user rule\nmy-custom-build/\n");
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
 
     const content = readFileSync(cgcignorePath, "utf8");
@@ -304,7 +344,10 @@ test("Repomix with useGitignore:false creates .repomixignore and keeps it untrac
     );
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
 
     const repomixignorePath = join(repository, ".repomixignore");
@@ -319,7 +362,10 @@ test("Repomix with useGitignore:false creates .repomixignore and keeps it untrac
 
     // Idempotent
     const before = readFileSync(repomixignorePath, "utf8");
-    const second = runScript(repository, { args: [repository], env: environment });
+    const second = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(second.status, 0, second.stderr);
     assert.equal(readFileSync(repomixignorePath, "utf8"), before);
   } finally {
@@ -336,7 +382,10 @@ test("Repomix with default settings does not create repo-local .repomixignore", 
     );
     const environment = withEffectiveGlobalExcludes(repository);
 
-    const result = runScript(repository, { args: [repository], env: environment });
+    const result = runScript(repository, {
+      args: [repository],
+      env: environment
+    });
     assert.equal(result.status, 0, result.stderr);
 
     const repomixignorePath = join(repository, ".repomixignore");

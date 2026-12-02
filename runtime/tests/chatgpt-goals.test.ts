@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  readdirSync,
+  readFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -74,10 +80,7 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
     continuationRequest: "requested"
   });
   const updated = store.update(BINDING_A, updateInput);
-  assert.deepEqual(
-    store.update(BINDING_A, updateInput),
-    updated
-  );
+  assert.deepEqual(store.update(BINDING_A, updateInput), updated);
   assert.equal(updated.revision, 2);
 
   const restarted = createChatgptGoalStore(directory);
@@ -132,10 +135,7 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
     idempotencyKey: "clear-goal-key-000001"
   };
   const cleared = restarted.clear(BINDING_A, clearInput);
-  assert.deepEqual(
-    restarted.clear(BINDING_A, clearInput),
-    cleared
-  );
+  assert.deepEqual(restarted.clear(BINDING_A, clearInput), cleared);
   assert.deepEqual(restarted.get(BINDING_A), {
     status: "empty",
     revision: 3,
@@ -155,7 +155,9 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
 });
 
 test("goal writes respect the live lease and recover after a writer exits", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-lease-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-goal-lease-")
+  );
   const directory = path.join(root.path, "goals");
   mkdirSync(directory, { mode: 0o700 });
   const store = createChatgptGoalStore(directory);
@@ -171,25 +173,38 @@ test("goal writes respect the live lease and recover after a writer exits", () =
 
   // Exit while holding the kernel lease without running a release callback.
   // No real service processes or operator state are touched.
-  const leaseModule = new URL("../src/shared/runtime-directory-lease.ts", import.meta.url).href;
-  const child = spawnSync(process.execPath, [
-    "--input-type=module", "-e",
-    `import { tryAcquireRuntimeDirectoryLease } from ${JSON.stringify(leaseModule)};
+  const leaseModule = new URL(
+    "../src/shared/runtime-directory-lease.ts",
+    import.meta.url
+  ).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { tryAcquireRuntimeDirectoryLease } from ${JSON.stringify(leaseModule)};
       if (tryAcquireRuntimeDirectoryLease(process.argv[1], "exclusive") === null) process.exit(1);
       process.exit(0);`,
-    directory
-  ], { encoding: "utf8", timeout: 10_000 });
+      directory
+    ],
+    { encoding: "utf8", timeout: 10_000 }
+  );
   assert.equal(child.status, 0, child.stderr);
   assert.equal(store.set(BINDING_A, setInput).revision, 1);
 });
 
 test("an unsettled older goal writer sentinel is not silently removed", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-legacy-lock-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-goal-legacy-lock-")
+  );
   const directory = path.join(root.path, "goals");
   mkdirSync(directory, { mode: 0o700 });
   mkdirSync(path.join(directory, ".write.lock"), { mode: 0o700 });
   const store = createChatgptGoalStore(directory);
-  assert.throws(() => store.set(BINDING_A, setInput), /prior goal writer lock is unsettled/u);
+  assert.throws(
+    () => store.set(BINDING_A, setInput),
+    /prior goal writer lock is unsettled/u
+  );
   assert.equal(store.get(BINDING_A).revision, 0);
   assert.ok(readdirSync(directory).includes(".write.lock"));
 });

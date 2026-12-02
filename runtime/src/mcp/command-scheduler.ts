@@ -28,12 +28,7 @@ export interface CommandEquivalence {
 }
 
 export type CommandSchedulingEvent =
-  | "queued"
-  | "execute"
-  | "join"
-  | "reject"
-  | "detach"
-  | "settle";
+  "queued" | "execute" | "join" | "reject" | "detach" | "settle";
 
 export interface ScheduledCommand {
   readonly workspace: string;
@@ -45,13 +40,17 @@ export interface ScheduledCommand {
   readonly authorize: () => void;
   readonly acquire: () => CommandWorkspaceLease | null;
   readonly describeBlock?: () => string;
+  readonly reconcileSettled?: () => boolean;
   readonly run: (
     signal: AbortSignal,
     lease: CommandWorkspaceLease,
     cleanupUncertain: () => void
   ) => Promise<CommandResult>;
   readonly observeCleanup?: (verified: boolean) => void;
-  readonly observeScheduling?: (event: CommandSchedulingEvent, elapsedMs: number) => void;
+  readonly observeScheduling?: (
+    event: CommandSchedulingEvent,
+    elapsedMs: number
+  ) => void;
 }
 
 export interface ScheduledCommandOutcome {
@@ -112,13 +111,23 @@ Confined inspection cannot mutate workspace, scratch or cache. It observes
 the live tree, not a transactional snapshot, and need not wait for writers.
 */
 function conflicts(left: ScheduledCommand, right: ScheduledCommand): boolean {
-  return !left.readOnly && !right.readOnly &&
-    pathsOverlap(left.workspace, right.workspace);
+  return (
+    !left.readOnly &&
+    !right.readOnly &&
+    pathsOverlap(left.workspace, right.workspace)
+  );
 }
 
-function observe(request: ScheduledCommand, event: CommandSchedulingEvent, started: number): void {
+function observe(
+  request: ScheduledCommand,
+  event: CommandSchedulingEvent,
+  started: number
+): void {
   try {
-    request.observeScheduling?.(event, Math.max(0, performance.now() - started));
+    request.observeScheduling?.(
+      event,
+      Math.max(0, performance.now() - started)
+    );
   } catch {
     // Observation must never alter admission or ownership.
   }
@@ -154,7 +163,9 @@ async function readRevision(
   signal: AbortSignal
 ): Promise<string | null> {
   try {
-    return signal.aborted ? null : await request.equivalence?.revision(signal) ?? null;
+    return signal.aborted
+      ? null
+      : ((await request.equivalence?.revision(signal)) ?? null);
   } catch {
     return null;
   }
@@ -222,32 +233,49 @@ export class CommandScheduler {
       this.pendingCount === 0 &&
       this.running.size === 0 &&
       this.joinChecks === 0
-    ) this.closing.resolve();
+    )
+      this.closing.resolve();
   }
 
   submit(request: ScheduledCommand): Promise<ScheduledCommandOutcome> {
     const started = performance.now();
     if (this.closing) {
       observe(request, "reject", started);
-      return Promise.resolve(failure(
-        request, "cancelled", "Command scheduler is shutting down.", started
-      ));
+      return Promise.resolve(
+        failure(
+          request,
+          "cancelled",
+          "Command scheduler is shutting down.",
+          started
+        )
+      );
     }
-    if (request.signal.aborted || !canAuthorize(request) || this.pendingCount >= MAX_PENDING) {
+    if (
+      request.signal.aborted ||
+      !canAuthorize(request) ||
+      this.pendingCount >= MAX_PENDING
+    ) {
       observe(request, "reject", started);
       const cancelled = request.signal.aborted;
-      return Promise.resolve(failure(
-        request,
-        cancelled ? "cancelled" : "infrastructure_error",
-        cancelled ? "Command cancelled before admission." :
-          this.pendingCount >= MAX_PENDING ? "Command admission capacity reached." :
-          "Command authorization is unavailable.",
-        started
-      ));
+      return Promise.resolve(
+        failure(
+          request,
+          cancelled ? "cancelled" : "infrastructure_error",
+          cancelled
+            ? "Command cancelled before admission."
+            : this.pendingCount >= MAX_PENDING
+              ? "Command admission capacity reached."
+              : "Command authorization is unavailable.",
+          started
+        )
+      );
     }
     return new Promise((resolve) => {
       const cancel = (): void => this.cancel(pending, "cancelled");
-      const timer = setTimeout(() => this.cancel(pending, "timed_out"), request.timeoutMs);
+      const timer = setTimeout(
+        () => this.cancel(pending, "timed_out"),
+        request.timeoutMs
+      );
       const pending: PendingCommand = {
         request,
         started,
@@ -269,7 +297,10 @@ export class CommandScheduler {
     });
   }
 
-  private finish(pending: PendingCommand, outcome: ScheduledCommandOutcome): void {
+  private finish(
+    pending: PendingCommand,
+    outcome: ScheduledCommandOutcome
+  ): void {
     if (pending.settled) return;
     pending.settled = true;
     pending.observation.abort();
@@ -285,7 +316,10 @@ export class CommandScheduler {
     if (index !== -1) this.queued.splice(index, 1);
   }
 
-  private cancel(pending: PendingCommand, status: "cancelled" | "timed_out"): void {
+  private cancel(
+    pending: PendingCommand,
+    status: "cancelled" | "timed_out"
+  ): void {
     if (pending.settled || pending.cancellation) return;
     pending.cancellation = status;
     pending.observation.abort();
@@ -299,33 +333,48 @@ export class CommandScheduler {
     this.dequeue(pending);
     execution?.members.delete(pending);
     observe(pending.request, "detach", pending.started);
-    this.finish(pending, failure(pending.request, status,
-      execution ? "Command subscription ended; shared execution continues." : "Command ended while queued.",
-      pending.started));
+    this.finish(
+      pending,
+      failure(
+        pending.request,
+        status,
+        execution
+          ? "Command subscription ended; shared execution continues."
+          : "Command ended while queued.",
+        pending.started
+      )
+    );
     this.drain();
   }
 
   private joinCandidate(pending: PendingCommand): RunningCommand | undefined {
     const equivalence = pending.request.equivalence;
     if (!equivalence) return undefined;
-    return [...this.running].find((execution) =>
-      execution.accepting &&
-      execution.revision !== null &&
-      execution.members.size < MAX_SUBSCRIBERS &&
-      execution.first.request.workspace === pending.request.workspace &&
-      execution.first.request.commandId === pending.request.commandId &&
-      execution.first.request.equivalence?.key === equivalence.key &&
-      execution.first.request.readOnly === pending.request.readOnly &&
-      pending.attemptedJoin !== execution
+    return [...this.running].find(
+      (execution) =>
+        execution.accepting &&
+        execution.revision !== null &&
+        execution.members.size < MAX_SUBSCRIBERS &&
+        execution.first.request.workspace === pending.request.workspace &&
+        execution.first.request.commandId === pending.request.commandId &&
+        execution.first.request.equivalence?.key === equivalence.key &&
+        execution.first.request.readOnly === pending.request.readOnly &&
+        pending.attemptedJoin !== execution
     );
   }
 
-  private async tryJoin(pending: PendingCommand, execution: RunningCommand): Promise<void> {
+  private async tryJoin(
+    pending: PendingCommand,
+    execution: RunningCommand
+  ): Promise<void> {
     pending.checking = true;
     this.joinChecks++;
     pending.attemptedJoin = execution;
     try {
-      const revision = await readRevision(pending.request, pending.observation.signal);
+      const revision = await readRevision(
+        pending.request,
+        pending.observation.signal
+      );
       const index = this.queued.indexOf(pending);
       if (index === -1 || pending.settled) return;
       if (
@@ -337,7 +386,9 @@ export class CommandScheduler {
         canAuthorize(pending.request) &&
         !pending.settled &&
         !pending.cancellation &&
-        this.queued.slice(0, index).every((item) => !conflicts(item.request, pending.request))
+        this.queued
+          .slice(0, index)
+          .every((item) => !conflicts(item.request, pending.request))
       ) {
         this.dequeue(pending);
         pending.execution = execution;
@@ -363,16 +414,53 @@ export class CommandScheduler {
         const { request } = pending;
         if (!canAuthorize(request)) {
           this.dequeue(pending);
-          this.finish(pending, failure(request, "infrastructure_error", "Command authorization is unavailable.", pending.started));
+          this.finish(
+            pending,
+            failure(
+              request,
+              "infrastructure_error",
+              "Command authorization is unavailable.",
+              pending.started
+            )
+          );
           continue;
         }
         if (pending.settled || pending.cancellation) continue;
-        if (!request.readOnly && [...this.uncertain].some((workspace) => pathsOverlap(workspace, request.workspace))) {
-          this.dequeue(pending);
-          this.finish(pending, failure(request, "infrastructure_error", "Conflicting command cleanup is uncertain; operator reconciliation required.", pending.started));
-          continue;
+        if (
+          !request.readOnly &&
+          [...this.uncertain].some((workspace) =>
+            pathsOverlap(workspace, request.workspace)
+          )
+        ) {
+          const conflicting = [...this.uncertain].filter((workspace) =>
+            pathsOverlap(workspace, request.workspace)
+          );
+          if (
+            conflicting.length === 1 &&
+            conflicting[0] === request.workspace &&
+            request.reconcileSettled?.() === true
+          ) {
+            this.uncertain.delete(request.workspace);
+          } else {
+            this.dequeue(pending);
+            this.finish(
+              pending,
+              failure(
+                request,
+                "infrastructure_error",
+                "Conflicting command cleanup is uncertain; operator reconciliation required.",
+                pending.started
+              )
+            );
+            continue;
+          }
         }
-        if (this.queued.slice(0, index).some((item) => conflicts(item.request, request))) continue;
+        if (
+          this.queued
+            .slice(0, index)
+            .some((item) => conflicts(item.request, request))
+        )
+          continue;
         const candidate = this.joinCandidate(pending);
         if (candidate) {
           void this.tryJoin(pending, candidate);
@@ -380,8 +468,11 @@ export class CommandScheduler {
         }
         if (
           this.running.size >= MAX_RUNNING ||
-          [...this.running].some((item) => conflicts(item.first.request, request))
-        ) continue;
+          [...this.running].some((item) =>
+            conflicts(item.first.request, request)
+          )
+        )
+          continue;
         this.dequeue(pending);
         const execution: RunningCommand = {
           first: pending,
@@ -404,7 +495,12 @@ export class CommandScheduler {
     const { request, started } = first;
     let lease: CommandWorkspaceLease | null = null;
     let isCleanupVerified = true;
-    let outcome = failure(request, "infrastructure_error", "Command execution could not be verified.", started);
+    let outcome = failure(
+      request,
+      "infrastructure_error",
+      "Command execution could not be verified.",
+      started
+    );
     let timer: ReturnType<typeof setTimeout> | undefined;
     let isDeadlineExpired = false;
     let isCommandStarted = false;
@@ -412,7 +508,12 @@ export class CommandScheduler {
       request.authorize();
       const remaining = request.timeoutMs - (performance.now() - started);
       if (controller.signal.aborted || remaining <= 0) {
-        outcome = failure(request, controller.signal.aborted ? "cancelled" : "timed_out", "Command ended before launch.", started);
+        outcome = failure(
+          request,
+          controller.signal.aborted ? "cancelled" : "timed_out",
+          "Command ended before launch.",
+          started
+        );
       } else {
         lease = request.readOnly ? inspectionGuard : request.acquire();
         if (lease) {
@@ -421,13 +522,19 @@ export class CommandScheduler {
             controller.abort();
           }, remaining);
           execution.revision = await readRevision(request, controller.signal);
-          const initialFailure = execution.revision === null
-            ? request.equivalence?.failure?.()
-            : undefined;
+          const initialFailure =
+            execution.revision === null
+              ? request.equivalence?.failure?.()
+              : undefined;
           // Recheck the actual launching subscriber after asynchronous observation.
           request.authorize();
           if (controller.signal.aborted) {
-            outcome = failure(request, isDeadlineExpired ? "timed_out" : "cancelled", "Command ended before launch.", started);
+            outcome = failure(
+              request,
+              isDeadlineExpired ? "timed_out" : "cancelled",
+              "Command ended before launch.",
+              started
+            );
           } else {
             isCommandStarted = true;
             this.executionStarts++;
@@ -446,31 +553,42 @@ export class CommandScheduler {
               // while an independently authorized subscriber kept the process
               // alive. Observe completion under a still-authorized member,
               // never under the former owner's grant.
-              const observer = execution.revision === null || controller.signal.aborted
-                ? undefined
-                : [...execution.members].find((member) =>
-                    authorizedMember(execution, member)
-                  );
+              const observer =
+                execution.revision === null || controller.signal.aborted
+                  ? undefined
+                  : [...execution.members].find((member) =>
+                      authorizedMember(execution, member)
+                    );
               const observationSignal = observer
-                ? AbortSignal.any([controller.signal, observer.observation.signal])
+                ? AbortSignal.any([
+                    controller.signal,
+                    observer.observation.signal
+                  ])
                 : controller.signal;
-              const observed = observer && !observationSignal.aborted
-                ? await readRevision(observer.request, observationSignal)
-                : null;
+              const observed =
+                observer && !observationSignal.aborted
+                  ? await readRevision(observer.request, observationSignal)
+                  : null;
               const after =
                 observer &&
                 authorizedMember(execution, observer) &&
                 !observationSignal.aborted
                   ? observed
                   : null;
-              const inputFreshness = execution.revision === null || after === null
-                ? "unverified"
-                : execution.revision === after ? "unchanged" : "changed";
-              const inputObservationFailure = inputFreshness === "unverified"
-                ? initialFailure ?? (!observer || observationSignal.aborted
-                  ? "observation_cancelled"
-                  : observer.request.equivalence?.failure?.() ?? "observation_failed")
-                : undefined;
+              const inputFreshness =
+                execution.revision === null || after === null
+                  ? "unverified"
+                  : execution.revision === after
+                    ? "unchanged"
+                    : "changed";
+              const inputObservationFailure =
+                inputFreshness === "unverified"
+                  ? (initialFailure ??
+                    (!observer || observationSignal.aborted
+                      ? "observation_cancelled"
+                      : (observer.request.equivalence?.failure?.() ??
+                        "observation_failed")))
+                  : undefined;
               result = {
                 ...result,
                 inputFreshness,
@@ -479,13 +597,21 @@ export class CommandScheduler {
             }
             outcome = {
               cleanupVerified: isCleanupVerified,
-              result: isDeadlineExpired && isCleanupVerified && result.status === "cancelled"
-                ? { ...result, status: "timed_out" }
-                : result
+              result:
+                isDeadlineExpired &&
+                isCleanupVerified &&
+                result.status === "cancelled"
+                  ? { ...result, status: "timed_out" }
+                  : result
             };
           }
         } else {
-          outcome = failure(request, "infrastructure_error", request.describeBlock?.() ?? "Command recovery guard unavailable.", started);
+          outcome = failure(
+            request,
+            "infrastructure_error",
+            request.describeBlock?.() ?? "Command recovery guard unavailable.",
+            started
+          );
         }
       }
     } catch {
@@ -493,7 +619,12 @@ export class CommandScheduler {
       // recovery protection until its owner can prove settlement.
       if (isCommandStarted) isCleanupVerified = false;
       outcome = {
-        ...failure(request, "infrastructure_error", "Command execution could not be verified.", started),
+        ...failure(
+          request,
+          "infrastructure_error",
+          "Command execution could not be verified.",
+          started
+        ),
         cleanupVerified: isCleanupVerified
       };
     } finally {
@@ -503,20 +634,40 @@ export class CommandScheduler {
         lease?.release(isCleanupVerified);
       } catch {
         isCleanupVerified = false;
-        outcome = failure(request, "infrastructure_error", "Command recovery guard could not be settled.", started);
+        outcome = failure(
+          request,
+          "infrastructure_error",
+          "Command recovery guard could not be settled.",
+          started
+        );
       }
-      if (!isCleanupVerified && !request.readOnly) this.uncertain.add(request.workspace);
+      if (!isCleanupVerified && !request.readOnly)
+        this.uncertain.add(request.workspace);
       if (isCommandStarted) {
-        try { request.observeCleanup?.(isCleanupVerified); } catch { /* telemetry is not authority */ }
+        try {
+          request.observeCleanup?.(isCleanupVerified);
+        } catch {
+          /* telemetry is not authority */
+        }
       }
       this.running.delete(execution);
     }
     for (const pending of execution.members) {
       const result = pending.cancellation
-        ? failure(pending.request, pending.cancellation, "Command subscription ended.", pending.started)
+        ? failure(
+            pending.request,
+            pending.cancellation,
+            "Command subscription ended.",
+            pending.started
+          )
         : canAuthorize(pending.request)
           ? outcome
-          : failure(pending.request, "infrastructure_error", "Command authorization is unavailable.", pending.started);
+          : failure(
+              pending.request,
+              "infrastructure_error",
+              "Command authorization is unavailable.",
+              pending.started
+            );
       this.finish(pending, { ...result, cleanupVerified: isCleanupVerified });
     }
     this.drain();

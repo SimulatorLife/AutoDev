@@ -341,7 +341,10 @@ test("console launcher adheres to loopback binding contract, exact-key tokens, a
 
     // Verify next binary invocation arguments: must bind to loopback 127.0.0.1 and port 3300
     const arguments_ = lines.ARGS;
-    assert.ok(arguments_, "fake Node process must report the launched arguments");
+    assert.ok(
+      arguments_,
+      "fake Node process must report the launched arguments"
+    );
     assert.match(
       arguments_,
       /next start --hostname 127\.0\.0\.1 --port 3300/,

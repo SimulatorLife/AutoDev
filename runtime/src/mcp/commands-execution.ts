@@ -29,7 +29,8 @@ import {
   commandExecutableNameSchema,
   type CommandResult,
   commandResultSchema,
-  isPackageRegistryRequired} from "./commands-catalogue.ts";
+  isPackageRegistryRequired
+} from "./commands-catalogue.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 /**
@@ -300,7 +301,9 @@ export function commandSandboxProfile(
       ")",
     "(allow file-write* " +
       [
-        ...(options.readOnly ? [] : [subtree(workspace), subtree(scratch), subtree(cache)]),
+        ...(options.readOnly
+          ? []
+          : [subtree(workspace), subtree(scratch), subtree(cache)]),
         literal("/dev/null")
       ].join(" ") +
       ")",
@@ -662,7 +665,13 @@ export async function runApprovedCommand(
       execArgv: [],
       cwd: path.dirname(fileURLToPath(import.meta.url)),
       env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
-      stdio: ["ignore", "ignore", "ignore", "ipc", recoveryDescriptor ?? "ignore"]
+      stdio: [
+        "ignore",
+        "ignore",
+        "ignore",
+        "ipc",
+        recoveryDescriptor ?? "ignore"
+      ]
     }
   );
   return new Promise<CommandResult>((resolve) => {
@@ -672,9 +681,13 @@ export async function runApprovedCommand(
     let reply: { result: CommandResult; cleanupVerified: boolean } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const failure = (stderr: string): CommandResult => ({
-      commandId, status: "infrastructure_error", exitCode: null,
+      commandId,
+      status: "infrastructure_error",
+      exitCode: null,
       durationMs: Math.round(performance.now() - started),
-      stdout: "", stderr, outputTruncated: false
+      stdout: "",
+      stderr,
+      outputTruncated: false
     });
     const finish = (result: CommandResult, verified: boolean): void => {
       if (isFinished) return;
@@ -686,7 +699,11 @@ export async function runApprovedCommand(
     };
     const disconnect = (): void => {
       if (supervisor.connected) {
-        try { supervisor.disconnect(); } catch { /* exit handler settles */ }
+        try {
+          supervisor.disconnect();
+        } catch {
+          /* exit handler settles */
+        }
       }
     };
     const arm = (milliseconds: number): void => {
@@ -696,7 +713,10 @@ export async function runApprovedCommand(
         disconnect();
         // Never kill a supervisor that may still be settling descendants.
         supervisor.unref();
-        finish(failure("Independent command supervision did not settle."), !isStartedCommand);
+        finish(
+          failure("Independent command supervision did not settle."),
+          !isStartedCommand
+        );
       }, milliseconds);
     };
     const cancel = (): void => {
@@ -717,27 +737,50 @@ export async function runApprovedCommand(
     };
     supervisor.on("error", () => {
       disconnect();
-      if (isStartedCommand) {arm(SUPERVISOR_GRACE_MS);}
-      else {finish(failure("Independent command supervisor failed to start."), true);}
+      if (isStartedCommand) {
+        arm(SUPERVISOR_GRACE_MS);
+      } else {
+        finish(
+          failure("Independent command supervisor failed to start."),
+          true
+        );
+      }
     });
     supervisor.on("message", (message: unknown) => {
-      if (typeof message !== "object" || message === null || !("type" in message) ||
-          message.type !== "result" || !("result" in message) ||
-          !("cleanupVerified" in message) || typeof message.cleanupVerified !== "boolean" ||
-          reply) return;
+      if (
+        typeof message !== "object" ||
+        message === null ||
+        !("type" in message) ||
+        message.type !== "result" ||
+        !("result" in message) ||
+        !("cleanupVerified" in message) ||
+        typeof message.cleanupVerified !== "boolean" ||
+        reply
+      )
+        return;
       const parsed = commandResultSchema.safeParse(message.result);
       if (parsed.success && parsed.data.commandId === commandId)
-        reply = { result: parsed.data, cleanupVerified: message.cleanupVerified };
+        reply = {
+          result: parsed.data,
+          cleanupVerified: message.cleanupVerified
+        };
     });
     supervisor.once("exit", (code) => {
       if (code === 0 && reply) {
         finish(reply.result, reply.cleanupVerified);
       } else if (isStartedCommand) {
-        finish(failure("Independent command supervisor exited without verified settlement."), false);
+        finish(
+          failure(
+            "Independent command supervisor exited without verified settlement."
+          ),
+          false
+        );
       } else {
         finish(
           isRecordingFailed
-            ? failure("Command supervisor could not be recorded in the workspace lease.")
+            ? failure(
+                "Command supervisor could not be recorded in the workspace lease."
+              )
             : signal.aborted
               ? { ...failure(""), status: "cancelled" }
               : failure("Independent command supervisor failed before launch."),
@@ -762,7 +805,10 @@ export async function runApprovedCommand(
       return;
     }
     const message: SupervisedCommandStart = {
-      type: "start", commandId, prepared, timeoutMs: definition.timeoutMs,
+      type: "start",
+      commandId,
+      prepared,
+      timeoutMs: definition.timeoutMs,
       recovery: recoveryDescriptor !== undefined
     };
     isStartedCommand = true;

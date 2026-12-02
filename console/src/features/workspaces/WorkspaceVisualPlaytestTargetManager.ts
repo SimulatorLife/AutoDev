@@ -31,12 +31,12 @@ import {
   MUTED_BODY_CLASS,
   MUTED_META_CLASS
 } from "../../components/ui/text-classes.ts";
-import { responseMessage } from "../playtesting/playtesting-run-messages.ts";
 import {
   workspacePath,
   workspaceVisualPlaytestTargetRevocationPath,
   workspaceVisualPlaytestTargetsPath
 } from "../../lib/workspace-paths.ts";
+import { responseMessage } from "../playtesting/playtesting-run-messages.ts";
 
 export interface WorkspaceVisualTargetUnavailable {
   readonly code: string;

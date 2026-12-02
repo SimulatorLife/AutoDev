@@ -72,7 +72,7 @@ test("a module Node loads may not import a module that carries JSX", () => {
   const offenders: string[] = [];
   for (const root of SOURCE_ROOTS) {
     for (const path of consoleSources(join(consoleRoot, root))) {
-      const relativePath = relative(consoleRoot, path).replaceAll('\\', '/');
+      const relativePath = relative(consoleRoot, path).replaceAll("\\", "/");
       const source = withoutComments(readFileSync(path, "utf8"));
       if (!TSX_IMPORT.test(source)) continue;
       offenders.push(relativePath);

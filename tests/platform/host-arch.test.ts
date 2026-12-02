@@ -143,7 +143,11 @@ test("service Node pins a supported binary and prefers native architecture", () 
       "a supported emulated binary is usable when native Node is incompatible"
     );
     assert.throws(
-      () => resolveServiceNode({ ...paths, candidates: [outdated, tooNew, invalid] }),
+      () =>
+        resolveServiceNode({
+          ...paths,
+          candidates: [outdated, tooNew, invalid]
+        }),
       /No service Node.js binary satisfies >=26\.13\.1 <27/u
     );
   }));

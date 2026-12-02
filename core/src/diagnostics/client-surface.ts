@@ -73,8 +73,10 @@ Identify a gateway-observed session without claiming how the chat opened.
 */
 export function isChatgptObservedSessionId(value: string): boolean {
   const prefix = "native:chatgpt:";
-  return value.startsWith(prefix) &&
-    isChatgptConversationDigest(value.slice(prefix.length));
+  return (
+    value.startsWith(prefix) &&
+    isChatgptConversationDigest(value.slice(prefix.length))
+  );
 }
 
 /**

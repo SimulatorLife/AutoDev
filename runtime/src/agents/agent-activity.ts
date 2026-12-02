@@ -805,7 +805,8 @@ export function createAgentActivityTracker({
     }
     rec.origin = "native_session";
     rec.clientSurface = observation.client;
-    if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
+    if (observation.client === "chatgpt")
+      rec.provider = CHATGPT_OBSERVED_PROVIDER;
     rec.model = observation.model ?? rec.model;
     rec.workspace = observation.workspace ?? rec.workspace;
     transition(

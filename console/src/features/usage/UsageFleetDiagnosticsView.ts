@@ -405,29 +405,28 @@ function renderHookDenials(
     ),
     panel(
       "Top denial reasons",
-      React.createElement<DataTableProperties<{ reason: string; count: number }>>(
-        DataTable,
-        {
-          data: summary.byReason,
-          columns: [
-            {
-              id: "reason",
-              header: "Reason",
-              cell: ({ row: { original: row } }) => row.reason,
-              meta: { weight: 380, align: "tokens" }
-            },
-            {
-              id: "count",
-              header: "Denials",
-              cell: ({ row: { original: row } }) => String(row.count),
-              meta: { weight: 90, align: "tokens" }
-            }
-          ],
-          keyExtractor: (row) => row.reason,
-          emptyMessage: "No denial reason was observed in this window.",
-          label: "Denial reasons"
-        }
-      )
+      React.createElement<
+        DataTableProperties<{ reason: string; count: number }>
+      >(DataTable, {
+        data: summary.byReason,
+        columns: [
+          {
+            id: "reason",
+            header: "Reason",
+            cell: ({ row: { original: row } }) => row.reason,
+            meta: { weight: 380, align: "tokens" }
+          },
+          {
+            id: "count",
+            header: "Denials",
+            cell: ({ row: { original: row } }) => String(row.count),
+            meta: { weight: 90, align: "tokens" }
+          }
+        ],
+        keyExtractor: (row) => row.reason,
+        emptyMessage: "No denial reason was observed in this window.",
+        label: "Denial reasons"
+      })
     ),
     panel(
       "Top blocked commands",

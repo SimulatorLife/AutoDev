@@ -36,7 +36,12 @@ function canonicalNavSurface(document: string): {
   const fencePattern = /(?:~~~|```)(?:text)?\n([\s\S]*?)\n(?:~~~|```)/gu;
   for (const fence of document.matchAll(fencePattern)) {
     const block = fence[1] ?? "";
-    if (!/\bConfigure\b/.test(block) || !/\bObserve\b/.test(block) || !/\bOperate\b/.test(block)) continue;
+    if (
+      !/\bConfigure\b/.test(block) ||
+      !/\bObserve\b/.test(block) ||
+      !/\bOperate\b/.test(block)
+    )
+      continue;
     let currentGroup: keyof typeof groups | null = null;
     const groupHeaderRegex = /^[ \t]*(Configure|Observe|Operate)[ \t]*$/;
     const treeEntryRegex = /^[ \t]*[├└]──\s+(\S+?)\s*$/;
@@ -2020,7 +2025,9 @@ test("resilience and ACP gates have reviewable structural tables", () => {
   const document = readFileSync(targetStatePath, "utf8");
   const policy = document.slice(
     document.indexOf("### Resilience mechanics and provider cooldown policy"),
-    document.indexOf("### Agent execution transport contract: ACP, MCP, and OpenCLI")
+    document.indexOf(
+      "### Agent execution transport contract: ACP, MCP, and OpenCLI"
+    )
   );
   assert.match(
     policy,
@@ -2202,7 +2209,10 @@ test("canonical target treats ChatGPT as a first-class role-governed participant
     new URL("docs/chatgpt-secure-mcp-tunnel.md", repositoryRoot),
     "utf8"
   );
-  assert.doesNotMatch(tunnelDocument, /restricted to stateless, read-only tools/u);
+  assert.doesNotMatch(
+    tunnelDocument,
+    /restricted to stateless, read-only tools/u
+  );
   assert.match(tunnelDocument, /Role-driven MCP access policy/u);
 });
 

@@ -65,7 +65,14 @@ Type guard for the redacted audit envelope.
 export function isControlApiAuditEnvelope(
   value: unknown
 ): value is ControlApiAuditEnvelope {
-  if (!isRecord(value) || (value.schema !== AUDIT_SCHEMA) || (typeof value.timestamp !== "string") || (typeof value.action !== "string") || (typeof value.resource !== "string")) return false;
+  if (
+    !isRecord(value) ||
+    value.schema !== AUDIT_SCHEMA ||
+    typeof value.timestamp !== "string" ||
+    typeof value.action !== "string" ||
+    typeof value.resource !== "string"
+  )
+    return false;
   if (typeof value.actor !== "string" && value.actor !== null) return false;
   if (readOutcome(value.outcome) === null) return false;
   // `auditMutation` only adds `reason` when one exists, so an absent key is

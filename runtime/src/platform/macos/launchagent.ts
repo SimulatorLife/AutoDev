@@ -3,7 +3,10 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { findCodexBinary, resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import {
+  findCodexBinary,
+  resolveAgyBinary
+} from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
@@ -81,8 +84,12 @@ export function resolveLaunchAgentValues(
       home: paths.home,
       environment
     }),
-    codexBin: environment.CODEX_BIN?.trim() ? (findCodexBinary(environment) ?? "") : "",
-    agyBin: environment.AGY_CLI_PATH?.trim() ? resolveAgyBinary(environment) : "",
+    codexBin: environment.CODEX_BIN?.trim()
+      ? (findCodexBinary(environment) ?? "")
+      : "",
+    agyBin: environment.AGY_CLI_PATH?.trim()
+      ? resolveAgyBinary(environment)
+      : "",
     consolePort: String(resolveConsolePort(environment.AUTODEV_CONSOLE_PORT))
   };
 }
@@ -107,7 +114,10 @@ function renderedTemplate(
     .replaceAll("__CODEX_BIN__", () => values.codexBin)
     .replaceAll("__AGY_CLI_PATH__", () => escapeXml(values.agyBin ?? ""))
     .replaceAll("__AUTODEV_CONSOLE_PORT__", () => values.consolePort)
-    .replaceAll("__AUTODEV_ROUTER_EXIT_TIMEOUT__", String(ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS))
+    .replaceAll(
+      "__AUTODEV_ROUTER_EXIT_TIMEOUT__",
+      String(ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS)
+    )
     .replaceAll("__SERVICE_HOME__", () => escapeXml(values.home))
     .replaceAll(/__SERVICE_([A-Z_]+)__/gu, (placeholder, name: string) => {
       const field = SERVICE_PLACEHOLDERS[name];
@@ -183,7 +193,9 @@ function parseLaunchAgentValues(argv: string[]): LaunchAgentValues {
     repositoryRoot,
     nodeBin,
     codexBin,
-    agyBin: process.env.AGY_CLI_PATH?.trim() ? resolveAgyBinary(process.env) : "",
+    agyBin: process.env.AGY_CLI_PATH?.trim()
+      ? resolveAgyBinary(process.env)
+      : "",
     consolePort: String(resolveConsolePort(consolePort))
   };
 }

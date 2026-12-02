@@ -190,10 +190,16 @@ function parseSubmission(
   form: URLSearchParams,
   workspaceId: string
 ): TargetSubmission | null {
-  if (form.keys().some((key) => !FORM_KEYS.has(key)) ||
-    new Set(form.keys()).values().some(
-      (key) => key !== "inputCapabilities" && form.getAll(key).length !== 1
-    ) || (form.get("workspaceId") !== workspaceId)) return null;
+  if (
+    form.keys().some((key) => !FORM_KEYS.has(key)) ||
+    new Set(form.keys())
+      .values()
+      .some(
+        (key) => key !== "inputCapabilities" && form.getAll(key).length !== 1
+      ) ||
+    form.get("workspaceId") !== workspaceId
+  )
+    return null;
   const expectedRevision = parseExpectedRevision(form.get("expectedRevision"));
   const targetId = form.get("targetId")?.trim() ?? "";
   const name = form.get("name")?.trim() ?? "";
@@ -216,8 +222,9 @@ function parseSubmission(
     entryUrl.length === 0 ||
     entryUrl.length > 2048 ||
     inputCapabilities.length === 0 ||
-    inputCapabilities.some((value) =>
-      !(WORKSPACE_VISUAL_PLAYTEST_INPUTS as readonly string[]).includes(value)
+    inputCapabilities.some(
+      (value) =>
+        !(WORKSPACE_VISUAL_PLAYTEST_INPUTS as readonly string[]).includes(value)
     ) ||
     !(WORKSPACE_VISUAL_PLAYTEST_TIMING_CLASSES as readonly string[]).includes(
       controlTimingClass

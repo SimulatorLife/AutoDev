@@ -132,7 +132,9 @@ export async function resolveRuntimeWorkerRelease(
   return { name: releaseName, directory, entry: resolved };
 }
 
-/** Read and verify the same source bytes used for release comparisons. */
+/**
+Read and verify the same source bytes used for release comparisons.
+*/
 export async function readVerifiedRuntimeRelease(
   release: RuntimeWorkerRelease
 ): Promise<RuntimeSourceTree> {
@@ -157,9 +159,7 @@ export async function readVerifiedRuntimeRelease(
     throw new Error("Incomplete Runtime release: " + name);
   }
   if (runtimeSourceGenerationName({ files, nodeModules }) !== name) {
-    throw new Error(
-      "Runtime release content does not match its name: " + name
-    );
+    throw new Error("Runtime release content does not match its name: " + name);
   }
   return { files, nodeModules };
 }

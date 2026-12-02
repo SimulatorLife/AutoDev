@@ -253,7 +253,10 @@ test("empty required fields are rejected", () => {
   const base = chestInvariantInput();
   for (const mutate of [
     (input: PlaytestFindingIdentityInput) => ({ ...input, workspaceId: "" }),
-    (input: PlaytestFindingIdentityInput) => ({ ...input, mechanicKey: ' '.repeat(3) }),
+    (input: PlaytestFindingIdentityInput) => ({
+      ...input,
+      mechanicKey: " ".repeat(3)
+    }),
     (input: PlaytestFindingIdentityInput) => ({
       ...input,
       failureSignature: { ...input.failureSignature, witness: "" }

@@ -147,7 +147,7 @@ export function runtimeRejection(
   if (result.kind === "unreachable") return { cause: "runtime_unreachable" };
   return {
     cause: "runtime_rejected",
-    ...(("status" in result) && { status: result.status }),
+    ...("status" in result && { status: result.status }),
     code: result.code
   };
 }

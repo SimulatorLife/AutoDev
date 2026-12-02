@@ -29,15 +29,23 @@ export interface EligibleExternalProject {
 }
 
 const DEVELOPMENT_DIRECTORIES = [
-  "Desktop", "Developer", "Documents", "Projects", "Code", "GitHub", "src"
+  "Desktop",
+  "Developer",
+  "Documents",
+  "Projects",
+  "Code",
+  "GitHub",
+  "src"
 ] as const;
 const MAX_SCAN_ENTRIES = 512;
 const MAX_PROJECTS = 128;
 const STANDING_ROOTS_FILE = "external-workspace-roots.json";
-const rootsSchema = z.object({
-  version: z.literal(1),
-  roots: z.array(z.string().refine(path.isAbsolute)).max(32)
-}).strict();
+const rootsSchema = z
+  .object({
+    version: z.literal(1),
+    roots: z.array(z.string().refine(path.isAbsolute)).max(32)
+  })
+  .strict();
 
 function physicalDirectory(directory: string): string | null {
   try {
@@ -49,17 +57,34 @@ function physicalDirectory(directory: string): string | null {
 }
 
 function visibleDirectoryName(name: string): boolean {
-  return !name.startsWith(".") && ![
-    "Library", "Applications", "Downloads", "Movies", "Music", "Pictures",
-    "Public", "node_modules", "vendor"
-  ].includes(name);
+  return (
+    !name.startsWith(".") &&
+    ![
+      "Library",
+      "Applications",
+      "Downloads",
+      "Movies",
+      "Music",
+      "Pictures",
+      "Public",
+      "node_modules",
+      "vendor"
+    ].includes(name)
+  );
 }
 
 function hasProjectMarker(directory: string): boolean {
-  for (const marker of [".git", "package.json", "pyproject.toml", "Cargo.toml", "go.mod"]) {
+  for (const marker of [
+    ".git",
+    "package.json",
+    "pyproject.toml",
+    "Cargo.toml",
+    "go.mod"
+  ]) {
     try {
       const stat = lstatSync(path.join(directory, marker));
-      if (stat.isFile() || (marker === ".git" && stat.isDirectory())) return true;
+      if (stat.isFile() || (marker === ".git" && stat.isDirectory()))
+        return true;
     } catch {
       // A missing marker does not establish project eligibility.
     }
@@ -90,18 +115,36 @@ function directories(parent: string, budget: { remaining: number }): string[] {
   return result.sort((a, b) => a.localeCompare(b));
 }
 
-export function createExternalProjectPolicy(context: ExternalProjectPolicyContext) {
+export function createExternalProjectPolicy(
+  context: ExternalProjectPolicyContext
+) {
   const home = realpathSync(context.home);
   const protectedRoots = {
     home,
     configuration: [
       context.codexHome,
-      autodevHome({ ...process.env, HOME: home, CODEX_HOME: context.codexHome }),
-      ...[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", "Library"].map((name) => path.join(home, name))
+      autodevHome({
+        ...process.env,
+        HOME: home,
+        CODEX_HOME: context.codexHome
+      }),
+      ...[
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
+        ".docker",
+        ".config",
+        "Library"
+      ].map((name) => path.join(home, name))
     ]
   };
   const trustedRepository = physicalDirectory(context.repositoryRoot);
-  const policyFile = path.join(context.codexHome, "mcp-gateway", STANDING_ROOTS_FILE);
+  const policyFile = path.join(
+    context.codexHome,
+    "mcp-gateway",
+    STANDING_ROOTS_FILE
+  );
 
   function admittedDirectory(directory: string): string | null {
     const physical = physicalDirectory(directory);
@@ -127,16 +170,22 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
     if (workspace === trustedRepository) return true;
     if (!hasProjectMarker(workspace)) return false;
     const withinDepth = (parent: string, depth: number): boolean => {
-      if (workspace === parent || !isPathWithin(parent, workspace)) return false;
+      if (workspace === parent || !isPathWithin(parent, workspace))
+        return false;
       const segments = path.relative(parent, workspace).split(path.sep);
       return segments.length <= depth && segments.every(visibleDirectoryName);
     };
     // A root selected as a container must never be admitted as a project.
     if (parents.includes(workspace)) return false;
-    return withinDepth(home, 1) || parents.some((parent) => withinDepth(parent, 2));
+    return (
+      withinDepth(home, 1) || parents.some((parent) => withinDepth(parent, 2))
+    );
   }
 
-  function discover(): { projects: EligibleExternalProject[]; complete: boolean } {
+  function discover(): {
+    projects: EligibleExternalProject[];
+    complete: boolean;
+  } {
     const parents = developmentParents();
     const projects = new Set<string>();
     const budget = { remaining: MAX_SCAN_ENTRIES };
@@ -158,17 +207,20 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
       if (projects.size >= MAX_PROJECTS || budget.remaining <= 0) break;
     }
     return {
-      projects: [...projects].sort((a, b) => a.localeCompare(b)).map((workspace) => ({
-        name: path.basename(workspace),
-        workspace
-      })),
+      projects: [...projects]
+        .sort((a, b) => a.localeCompare(b))
+        .map((workspace) => ({
+          name: path.basename(workspace),
+          workspace
+        })),
       complete: budget.remaining > 0 && projects.size < MAX_PROJECTS
     };
   }
 
   function resolve(nomination: string, containing = false): string {
     const value = nomination.trim();
-    if (!value || value.length > 4096) throw new Error("A project name or absolute workspace path is required.");
+    if (!value || value.length > 4096)
+      throw new Error("A project name or absolute workspace path is required.");
     let matches: string[] = [];
     if (path.isAbsolute(value)) {
       const parents = developmentParents();
@@ -179,7 +231,8 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         throw new Error("The nominated workspace path could not be resolved.");
       }
       const lexical = path.resolve(value);
-      if (lexical !== physical) throw new Error("Workspace selection cannot follow a redirected path.");
+      if (lexical !== physical)
+        throw new Error("Workspace selection cannot follow a redirected path.");
       if (containing) {
         for (let candidate = lexical; ; candidate = path.dirname(candidate)) {
           if (eligible(candidate, parents)) matches.push(candidate);
@@ -191,14 +244,20 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
     } else if (!containing && !value.includes("/") && !value.includes("\\")) {
       const discovered = discover();
       if (!discovered.complete) {
-        throw new Error("Project discovery reached its bound; use an exact eligible workspace path.");
+        throw new Error(
+          "Project discovery reached its bound; use an exact eligible workspace path."
+        );
       }
-      matches = discovered.projects.filter(({ name }) => name.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
+      matches = discovered.projects
+        .filter(({ name }) => name.toLowerCase() === value.toLowerCase())
+        .map(({ workspace }) => workspace);
     }
     if (matches.length !== 1) {
-      throw new Error(matches.length > 1
-        ? "Workspace selection is ambiguous; use an exact eligible project directory."
-        : "Workspace is not eligible under the standing external project policy; call list_workspaces.");
+      throw new Error(
+        matches.length > 1
+          ? "Workspace selection is ambiguous; use an exact eligible project directory."
+          : "Workspace is not eligible under the standing external project policy; call list_workspaces."
+      );
     }
     return matches[0]!;
   }
@@ -210,4 +269,6 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
   };
 }
 
-export type ExternalProjectPolicy = ReturnType<typeof createExternalProjectPolicy>;
+export type ExternalProjectPolicy = ReturnType<
+  typeof createExternalProjectPolicy
+>;

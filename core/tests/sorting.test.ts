@@ -37,10 +37,12 @@ test("the order is code-unit, so it does not depend on the host's locale", () =>
   // same manifest.
   assert.equal(compareStrings("a", "B"), 1);
   assert.equal(compareStrings("B", "a"), -1);
-  assert.deepEqual(
-    ["b", "A", "a", "B"].sort(compareStrings),
-    ["A", "B", "a", "b"]
-  );
+  assert.deepEqual(["b", "A", "a", "B"].sort(compareStrings), [
+    "A",
+    "B",
+    "a",
+    "b"
+  ]);
 });
 
 test("the order this owner produces is the order a default sort produced", () => {

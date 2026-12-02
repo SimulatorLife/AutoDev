@@ -1,8 +1,7 @@
 import type { ProviderAgentLimits } from "./types.ts";
 
 export type AgentLimitReason =
-  | "agent_limit_per_session"
-  | "agent_limit_across_sessions";
+  "agent_limit_per_session" | "agent_limit_across_sessions";
 
 export interface LiveProviderAgent {
   readonly subject: string;
@@ -14,11 +13,13 @@ export function providerAgentLimitReason(
   agent: LiveProviderAgent,
   live: readonly LiveProviderAgent[]
 ): AgentLimitReason | null {
-  if (!limits || live.some(({ subject }) => subject === agent.subject)) return null;
+  if (!limits || live.some(({ subject }) => subject === agent.subject))
+    return null;
   if (limits.acrossSessions !== null && live.length >= limits.acrossSessions)
     return "agent_limit_across_sessions";
   if (limits.perSession === null || !agent.sessionId) return null;
-  return live.filter(({ sessionId }) => sessionId === agent.sessionId).length >= limits.perSession
+  return live.filter(({ sessionId }) => sessionId === agent.sessionId).length >=
+    limits.perSession
     ? "agent_limit_per_session"
     : null;
 }
@@ -32,9 +33,7 @@ export interface ManagedTurnReservation extends LiveProviderAgent {
 }
 
 export type ManagedTurnDenial =
-  | AgentLimitReason
-  | "session_turn_in_progress"
-  | "candidate_unavailable";
+  AgentLimitReason | "session_turn_in_progress" | "candidate_unavailable";
 
 /**
 In-memory reservation authority. The Router ingress owns this registry in
@@ -50,11 +49,15 @@ export class ManagedTurnReservations {
     limits: ProviderAgentLimits | undefined
   ): ManagedTurnDenial | null {
     const live = this.entries.values().toArray();
-    if (this.entries.has(reservation.id) ||
-        live.some((entry) => entry.subject === reservation.subject))
+    if (
+      this.entries.has(reservation.id) ||
+      live.some((entry) => entry.subject === reservation.subject)
+    )
       return "session_turn_in_progress";
     const reason = providerAgentLimitReason(
-      limits, reservation, live.filter((entry) => entry.provider === reservation.provider)
+      limits,
+      reservation,
+      live.filter((entry) => entry.provider === reservation.provider)
     );
     if (reason) return reason;
     this.entries.set(reservation.id, reservation);

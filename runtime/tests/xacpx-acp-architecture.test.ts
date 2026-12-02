@@ -27,7 +27,6 @@ import {
 } from "@agentclientprotocol/sdk";
 
 import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
-import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { renderBridgeMcpCatalogue } from "../src/config/render-bridge-mcp-catalogue.ts";
 import { evaluatePreToolUse as evaluateBlockCcc } from "../src/hooks/block-ccc-cli.ts";
 import { evaluateFileSurfaceHook } from "../src/hooks/file-surface.ts";
@@ -49,20 +48,17 @@ import {
   OpencliRoleTurnRejected
 } from "../src/providers/opencli-role.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
-import {
-  getRouterStatus,
-  providerState
-} from "../src/router/http.ts";
+import { getRouterStatus, providerState } from "../src/router/http.ts";
 import { QUOTA_POLL } from "../src/router/quota-poll.ts";
-import {
-  RoutingPolicy
-} from "../src/router/routing.ts";
-import {
-  ROUTING_POLICY
-} from "../src/router/routing-state.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
-import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
+import {
+  declaredDelegatedRoleNames,
+  roleContract
+} from "../src/shared/execution-contract.ts";
 import { identifySkillRead } from "../src/shared/skill-reads.ts";
 import {
   didHandleAcpRoute,
@@ -471,7 +467,9 @@ test("XACPX config advertises exactly canonical delegated roles", async () => {
     {},
     declaredDelegatedRoleNames(),
     (environment) => {
-      const projected = JSON.parse(readFileSync(environment.XACPX_CONFIG!, "utf8"));
+      const projected = JSON.parse(
+        readFileSync(environment.XACPX_CONFIG!, "utf8")
+      );
       assert.deepEqual(
         Object.keys(projected.agents),
         declaredDelegatedRoleNames()
@@ -480,7 +478,9 @@ test("XACPX config advertises exactly canonical delegated roles", async () => {
         assert.equal(Object.hasOwn(projected.agents, denied), false);
       }
       const workspace = realpathSync(REPO_ROOT);
-      assert.deepEqual(projected.workspaces, { [workspace]: { cwd: workspace } });
+      assert.deepEqual(projected.workspaces, {
+        [workspace]: { cwd: workspace }
+      });
     }
   );
 });
@@ -513,7 +513,12 @@ test("a vendor ACP executor is spawned from where it is installed, with only the
     assert.equal(spec.program, executor);
     assert.deepEqual(spec.programArgs, []);
     // Runtime Node precedes the executor directory and the remaining search path.
-    assert.equal(spec.env.PATH, [...new Set([path.dirname(process.execPath), bin, "/usr/bin", "/bin"])].join(path.delimiter));
+    assert.equal(
+      spec.env.PATH,
+      [
+        ...new Set([path.dirname(process.execPath), bin, "/usr/bin", "/bin"])
+      ].join(path.delimiter)
+    );
     assert.equal(spec.env.HOME, homedir());
     assert.equal(spec.env.USER, "operator");
     assert.equal(spec.env.LANG, "en_US.UTF-8");
@@ -853,11 +858,17 @@ test("a site without a gateway ingress is refused for roles the gateway owns, wi
 });
 
 test("OpenCLI admission rejection settles its ticket without quarantining the coordinator", async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-admission-")));
+  const root = realpathSync(
+    mkdtempSync(path.join(tmpdir(), "autodev-opencli-admission-"))
+  );
   const provider = "opencli-chatgpt";
   const model = "opencli-chatgpt-balanced";
   const coordinator = "opencli-admission-fixture";
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
   for (const name of policy.providerIds()) {
     policy.setProviderAssignment(name, "subagent", {
       priority: name === provider ? 1 : "disabled",
@@ -871,9 +882,17 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
     policy,
     opencliRunner: async () => {
       if (++calls === 1) {
-        throw new OpencliRoleTurnRejected("Role admission refused.", "AUTH_REQUIRED", null);
+        throw new OpencliRoleTurnRejected(
+          "Role admission refused.",
+          "AUTH_REQUIRED",
+          null
+        );
       }
-      return { outputText: "PONG", exitCode: 0, conversationId: "replacement-chat" };
+      return {
+        outputText: "PONG",
+        exitCode: 0,
+        conversationId: "replacement-chat"
+      };
     }
   });
   manager.registerCoordinatorRecovery(coordinator, () => {
@@ -882,9 +901,13 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
     return { receipt: openSync(file, "wx", 0o600) };
   });
   const request = {
-    sessionId: "rejected-worker", parentSessionId: coordinator,
-    role: GITHUB_WORKER_ROLE, cwd: REPO_ROOT,
-    systemPrompt: "", promptOrTask: "PONG", repository: "SimulatorLife/AutoDev"
+    sessionId: "rejected-worker",
+    parentSessionId: coordinator,
+    role: GITHUB_WORKER_ROLE,
+    cwd: REPO_ROOT,
+    systemPrompt: "",
+    promptOrTask: "PONG",
+    repository: "SimulatorLife/AutoDev"
   };
   try {
     await assert.rejects(manager.executeTurn(request), OpencliRoleTurnRejected);
@@ -892,7 +915,10 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
     await manager.closeSession(request.sessionId);
     assert.equal(manager.hasUncertainCoordinatorCleanup(coordinator), false);
     COOLDOWNS.clear(provider);
-    const result = await manager.executeTurn({ ...request, sessionId: "replacement-worker" });
+    const result = await manager.executeTurn({
+      ...request,
+      sessionId: "replacement-worker"
+    });
     assert.equal(result.outputText, "PONG");
     assert.equal(calls, 2);
     assert.equal(readFileSync(receipts[1]!, "utf8"), "settled=1\n");
@@ -988,7 +1014,8 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
     COOLDOWNS.clearAfterSuccess(provider, model);
   }
 
-  const { promise: runnerStarted, resolve: markRunnerStarted } = Promise.withResolvers<void>();
+  const { promise: runnerStarted, resolve: markRunnerStarted } =
+    Promise.withResolvers<void>();
   const cancellingManager = new XacpxSessionManager({
     policy,
     opencliRunner: (_task, signal) =>
@@ -1023,111 +1050,75 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
 
 test("Codex ACP reports full error envelopes as failed turns, not quoted diagnostic examples", () => {
   const error = JSON.stringify({
-    type: "error", status: 400, error: {
-      type: "invalid_request_error", message: "The requested model is not supported.",
-      code: "model_not_found", subreason: "model_not_in_accessible_catalog"
+    type: "error",
+    status: 400,
+    error: {
+      type: "invalid_request_error",
+      message: "The requested model is not supported.",
+      code: "model_not_found",
+      subreason: "model_not_in_accessible_catalog"
     }
   });
-  const warning = "Warning: Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
+  const warning =
+    "Warning: Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
   for (const output of [error, warning + "\n\n" + error + "\n\n"]) {
-    assert.throws(() => verifyAcpTurnCompletion("codex", "end_turn", output),
-      (failure: unknown) => failure instanceof AcpTurnFailure &&
-        failure.failureClass === "invalid_model" && failure.message === output.trim());
+    assert.throws(
+      () => verifyAcpTurnCompletion("codex", "end_turn", output),
+      (failure: unknown) =>
+        failure instanceof AcpTurnFailure &&
+        failure.failureClass === "invalid_model" &&
+        failure.message === output.trim()
+    );
   }
-  for (const output of ["Example error: " + error, "```json\n" + error + "\n```", "PONG", warning]) {
-    assert.doesNotThrow(() => verifyAcpTurnCompletion("codex", "end_turn", output));
+  for (const output of [
+    "Example error: " + error,
+    "```json\n" + error + "\n```",
+    "PONG",
+    warning
+  ]) {
+    assert.doesNotThrow(() =>
+      verifyAcpTurnCompletion("codex", "end_turn", output)
+    );
   }
-  assert.throws(() => verifyAcpTurnCompletion("claude", "end_turn", "Authentication required"),
-    (failure: unknown) => failure instanceof AcpTurnFailure &&
-      failure.failureClass === "sign_in_required");
-  assert.doesNotThrow(() => verifyAcpTurnCompletion("claude", "end_turn", "Authentication required for the example."));
+  assert.throws(
+    () =>
+      verifyAcpTurnCompletion("claude", "end_turn", "Authentication required"),
+    (failure: unknown) =>
+      failure instanceof AcpTurnFailure &&
+      failure.failureClass === "sign_in_required"
+  );
+  assert.doesNotThrow(() =>
+    verifyAcpTurnCompletion(
+      "claude",
+      "end_turn",
+      "Authentication required for the example."
+    )
+  );
 });
 
 test("Codex ACP launch supplies the selected model and effort without inheriting global overrides", () => {
   const spec = buildAcpProviderLaunchSpec({
-    provider: "codex", role: "explorer", model: "gpt-6-luna", reasoningEffort: "high",
-    cwd: REPO_ROOT, systemPrompt: "read only", sessionId: "codex-allocation",
-    env: { ...process.env, CODEX_CONFIG: '{"model":"unrelated-model","api_key":"do-not-forward"}' }
+    provider: "codex",
+    role: "explorer",
+    model: "gpt-6-luna",
+    reasoningEffort: "high",
+    cwd: REPO_ROOT,
+    systemPrompt: "read only",
+    sessionId: "codex-allocation",
+    env: {
+      ...process.env,
+      CODEX_CONFIG: '{"model":"unrelated-model","api_key":"do-not-forward"}'
+    }
   });
   assert.deepEqual(JSON.parse(spec.env.CODEX_CONFIG!), {
-    model: "gpt-6-luna", model_reasoning_effort: "high"
+    model: "gpt-6-luna",
+    model_reasoning_effort: "high"
   });
   assert.equal(spec.env.AUTODEV_MODEL, spec.model);
 });
 
 test("Codex ACP confirms routed model before prompting and retires a provider-failed worker", async () => {
   const provider = "codex";
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
-  for (const candidate of policy.providerIds()) {
-    policy.setProviderAssignment(candidate, "subagent", {
-      priority: candidate === provider ? 1 : "disabled", model: null
-    });
-  }
-  COOLDOWNS.clear(provider);
-  const selected = policy.roleCandidates("explorer")[0]!;
-  assert.equal(selected.provider, provider);
-  const events: XacpxTurnEvent[] = [];
-  let currentModel = "different-default";
-  const currentEffort = selected.reasoningEffort ?? "medium";
-  let prompts = 0;
-  let closed = 0;
-  const selections: string[] = [];
-  const configOptions = () => [
-    { id: "model", name: "Model", type: "select" as const, currentValue: currentModel,
-      options: [{ value: "different-default", name: "Default" }, { value: selected.model, name: "Selected" }] },
-    { id: "reasoning_effort", name: "Effort", type: "select" as const, currentValue: currentEffort,
-      options: [{ value: currentEffort, name: currentEffort }] }
-  ];
-  const manager = new XacpxSessionManager({
-    policy,
-    eventSink: { emit: (event) => events.push(event) },
-    acpTransportFactory: (launch) => ({
-      target: new AgentApp({ name: "codex-allocation-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => ({
-          protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: false }
-        }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "codex-fixture", configOptions: configOptions() }))
-        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-          selections.push(params.configId);
-          assert.equal(params.configId, "model");
-          assert.equal(params.value, launch.model);
-          currentModel = String(params.value);
-          return { configOptions: configOptions() };
-        })
-        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-          assert.equal(currentModel, launch.model);
-          prompts++;
-          await client.notify("session/update", {
-            sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: JSON.stringify({ type: "error", status: 400,
-                error: { code: "model_not_found", message: "Model unavailable." } }) } }
-          });
-          return { stopReason: "end_turn" };
-        })
-        .onRequest(AGENT_METHODS.session_close, async () => { closed++; return {}; })
-    })
-  });
-  const request = { sessionId: "codex-invalid-model-fixture", role: "explorer", cwd: REPO_ROOT,
-    systemPrompt: "Read only", promptOrTask: "PONG" };
-  try {
-    await assert.rejects(manager.executeTurn(request), (error: unknown) =>
-      error instanceof AcpTurnFailure && error.failureClass === "invalid_model");
-    assert.deepEqual(selections, ["model"]);
-    assert.equal(prompts, 1);
-    assert.equal(closed, 1);
-    assert.equal(manager.canReuseIdleSession(request.sessionId), false);
-    assert.equal(manager.getPinnedSession(request.sessionId), null);
-    assert.equal(COOLDOWNS.get(provider, Date.now(), selected.model)?.failureClass, "invalid_model");
-    assert.equal(COOLDOWNS.isCooling(provider, Date.now(), "unrelated-model"), false);
-    assert.deepEqual(events.map((event) => event.type), ["turn_started", "turn_failed"]);
-  } finally {
-    await manager.closeAllSessions();
-    COOLDOWNS.clear(provider);
-  }
-});
-
-test("delegated ACP quota banners are failed tasks with a provider cooldown, not successful work", { timeout: 15_000 }, async () => {
-  const provider = "antigravity-gemini";
   const policy = new RoutingPolicy(
     ROUTING_POLICY.config,
     ROUTING_POLICY.configFile,
@@ -1140,148 +1131,312 @@ test("delegated ACP quota banners are failed tasks with a provider cooldown, not
     });
   }
   COOLDOWNS.clear(provider);
-  const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 46m11s.";
+  const selected = policy.roleCandidates("explorer")[0]!;
+  assert.equal(selected.provider, provider);
   const events: XacpxTurnEvent[] = [];
+  let currentModel = "different-default";
+  const currentEffort = selected.reasoningEffort ?? "medium";
   let prompts = 0;
+  let closed = 0;
+  const selections: string[] = [];
+  const configOptions = () => [
+    {
+      id: "model",
+      name: "Model",
+      type: "select" as const,
+      currentValue: currentModel,
+      options: [
+        { value: "different-default", name: "Default" },
+        { value: selected.model, name: "Selected" }
+      ]
+    },
+    {
+      id: "reasoning_effort",
+      name: "Effort",
+      type: "select" as const,
+      currentValue: currentEffort,
+      options: [{ value: currentEffort, name: currentEffort }]
+    }
+  ];
   const manager = new XacpxSessionManager({
     policy,
-    eventSink: { emit: (event) => { events.push(event); } },
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "quota-banner-fixture" })
+    eventSink: { emit: (event) => events.push(event) },
+    acpTransportFactory: (launch) => ({
+      target: new AgentApp({ name: "codex-allocation-fixture" })
         .onRequest(AGENT_METHODS.initialize, async () => ({
           protocolVersion: PROTOCOL_VERSION,
           agentCapabilities: { loadSession: false }
         }))
         .onRequest(AGENT_METHODS.session_new, async () => ({
-          sessionId: "acp-quota-fixture"
+          sessionId: "codex-fixture",
+          configOptions: configOptions()
         }))
+        .onRequest(
+          AGENT_METHODS.session_set_config_option,
+          async ({ params }) => {
+            selections.push(params.configId);
+            assert.equal(params.configId, "model");
+            assert.equal(params.value, launch.model);
+            currentModel = String(params.value);
+            return { configOptions: configOptions() };
+          }
+        )
         .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+          assert.equal(currentModel, launch.model);
           prompts++;
-          const prompt = params.prompt.map((block) =>
-            block.type === "text" ? block.text : ""
-          ).join("");
-          const isQuota = prompt.includes("RETURN_QUOTA_BANNER");
           await client.notify("session/update", {
             sessionId: params.sessionId,
             update: {
               sessionUpdate: "agent_message_chunk",
               content: {
                 type: "text",
-                text: isQuota ? "\n" + banner + "\n" : "Example error: " + banner
+                text: JSON.stringify({
+                  type: "error",
+                  status: 400,
+                  error: {
+                    code: "model_not_found",
+                    message: "Model unavailable."
+                  }
+                })
               }
             }
           });
-          return { stopReason: prompt.includes("RETURN_MAX_TOKENS") ? "max_tokens" : "end_turn" };
+          return { stopReason: "end_turn" };
         })
-        .onRequest(AGENT_METHODS.session_close, async () => ({}))
+        .onRequest(AGENT_METHODS.session_close, async () => {
+          closed++;
+          return {};
+        })
     })
   });
-  const directory = realpathSync(mkdtempSync("/tmp/autodev-acp-quota-"));
-  const socketPath = path.join(directory, "ipc.sock");
-  const handle = await startXacpxOrchestrationIpcServer({
-    socketPath,
-    manager,
-    authorizedWorkspaceRoot: REPO_ROOT,
-    repositoryRoot: REPO_ROOT
-  });
-  const rpc = async (method: string, parameters: Record<string, unknown>): Promise<unknown> => {
-    const socket = createConnection(socketPath);
-    try {
-      await once(socket, "connect");
-      const response = new Promise<unknown>((resolve, reject) => {
-        let buffer = "";
-        socket.setEncoding("utf8");
-        socket.on("data", (chunk: string) => {
-          buffer += chunk;
-          const newline = buffer.indexOf("\n");
-          if (newline === -1) return;
-          try {
-            const reply = JSON.parse(buffer.slice(0, newline)) as {
-              ok: boolean;
-              result?: unknown;
-              error?: { message: string };
-            };
-            if (reply.ok) {resolve(reply.result);}
-            else {reject(new Error(reply.error?.message ?? "RPC failed"));}
-          } catch (error) {
-            reject(error);
-          }
-        });
-        socket.once("error", reject);
-        socket.once("end", () => reject(new Error("RPC ended before response")));
-        socket.setTimeout(5000, () => reject(new Error("RPC timed out")));
-      });
-      socket.write(JSON.stringify({ id: method, method, params: parameters }) + "\n");
-      return await response;
-    } finally {
-      socket.destroy();
-    }
-  };
-  const coordinatorSession = "quota-fixture";
-  const delegate = async (task: string) => {
-    const created = await rpc("delegate.request", {
-      sourceHandle: coordinatorSession,
-      targetAgent: "explorer",
-      cwd: REPO_ROOT,
-      task
-    }) as { taskId: string };
-    return await rpc("task.watch", {
-      coordinatorSession,
-      taskId: created.taskId,
-      mode: "until_attention_or_terminal",
-      timeoutMs: 4000
-    }) as {
-      status: string;
-      task: { status: string; resultText: string };
-    };
+  const request = {
+    sessionId: "codex-invalid-model-fixture",
+    role: "explorer",
+    cwd: REPO_ROOT,
+    systemPrompt: "Read only",
+    promptOrTask: "PONG"
   };
   try {
-    await rpc("coordinator.register_external", {
-      coordinatorSession,
-      workspace: REPO_ROOT
-    });
-    const quoted = await delegate("QUOTE_WARNING_AS_EXAMPLE");
-    assert.equal(quoted.status, "terminal");
-    assert.equal(quoted.task.status, "completed");
-    assert.equal(quoted.task.resultText, "Example error: " + banner);
-    assert.equal(COOLDOWNS.isCooling(provider), false);
-    const incomplete = await delegate("RETURN_MAX_TOKENS");
-    assert.equal(incomplete.status, "terminal");
-    assert.equal(incomplete.task.status, "failed");
-    assert.equal(
-      incomplete.task.resultText,
-      "Example error: " + banner +
-        "\n\n[Incomplete: ACP turn ended without completion (stopReason: max_tokens).]"
+    await assert.rejects(
+      manager.executeTurn(request),
+      (error: unknown) =>
+        error instanceof AcpTurnFailure &&
+        error.failureClass === "invalid_model"
     );
-    assert.equal(COOLDOWNS.isCooling(provider), false);
-    const before = Date.now();
-    const quota = await delegate("RETURN_QUOTA_BANNER");
-    assert.equal(quota.status, "terminal");
-    assert.equal(quota.task.status, "failed");
-    assert.equal(quota.task.resultText, banner);
-    const cooldown = COOLDOWNS.get(provider);
-    assert.equal(cooldown?.kind, "hard");
-    assert.equal(cooldown?.failureClass, "quota_exhausted");
-    assert.ok(cooldown?.resetsAt);
-    const reset = Date.parse(cooldown.resetsAt);
-    assert.ok(reset >= before + 2_771_000);
-    assert.ok(reset <= Date.now() + 2_771_000);
-    const next = await delegate("MUST_NOT_DISPATCH_COOLING_PROVIDER");
-    assert.equal(next.task.status, "failed");
-    assert.match(next.task.resultText, /cooling down/u);
-    assert.equal(prompts, 3);
-    assert.deepEqual(events.map((event) => event.type), [
-      "turn_started", "turn_completed",
-      "turn_started", "turn_failed",
-      "turn_started", "turn_failed"
-    ]);
+    assert.deepEqual(selections, ["model"]);
+    assert.equal(prompts, 1);
+    assert.equal(closed, 1);
+    assert.equal(manager.canReuseIdleSession(request.sessionId), false);
+    assert.equal(manager.getPinnedSession(request.sessionId), null);
+    assert.equal(
+      COOLDOWNS.get(provider, Date.now(), selected.model)?.failureClass,
+      "invalid_model"
+    );
+    assert.equal(
+      COOLDOWNS.isCooling(provider, Date.now(), "unrelated-model"),
+      false
+    );
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ["turn_started", "turn_failed"]
+    );
   } finally {
-    await handle.close();
     await manager.closeAllSessions();
     COOLDOWNS.clear(provider);
-    rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test(
+  "delegated ACP quota banners are failed tasks with a provider cooldown, not successful work",
+  { timeout: 15_000 },
+  async () => {
+    const provider = "antigravity-gemini";
+    const policy = new RoutingPolicy(
+      ROUTING_POLICY.config,
+      ROUTING_POLICY.configFile,
+      {}
+    );
+    for (const candidate of policy.providerIds()) {
+      policy.setProviderAssignment(candidate, "subagent", {
+        priority: candidate === provider ? 1 : "disabled",
+        model: null
+      });
+    }
+    COOLDOWNS.clear(provider);
+    const banner =
+      "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 46m11s.";
+    const events: XacpxTurnEvent[] = [];
+    let prompts = 0;
+    const manager = new XacpxSessionManager({
+      policy,
+      eventSink: {
+        emit: (event) => {
+          events.push(event);
+        }
+      },
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "quota-banner-fixture" })
+          .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            agentCapabilities: { loadSession: false }
+          }))
+          .onRequest(AGENT_METHODS.session_new, async () => ({
+            sessionId: "acp-quota-fixture"
+          }))
+          .onRequest(
+            AGENT_METHODS.session_prompt,
+            async ({ params, client }) => {
+              prompts++;
+              const prompt = params.prompt
+                .map((block) => (block.type === "text" ? block.text : ""))
+                .join("");
+              const isQuota = prompt.includes("RETURN_QUOTA_BANNER");
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: {
+                    type: "text",
+                    text: isQuota
+                      ? "\n" + banner + "\n"
+                      : "Example error: " + banner
+                  }
+                }
+              });
+              return {
+                stopReason: prompt.includes("RETURN_MAX_TOKENS")
+                  ? "max_tokens"
+                  : "end_turn"
+              };
+            }
+          )
+          .onRequest(AGENT_METHODS.session_close, async () => ({}))
+      })
+    });
+    const directory = realpathSync(mkdtempSync("/tmp/autodev-acp-quota-"));
+    const socketPath = path.join(directory, "ipc.sock");
+    const handle = await startXacpxOrchestrationIpcServer({
+      socketPath,
+      manager,
+      authorizedWorkspaceRoot: REPO_ROOT,
+      repositoryRoot: REPO_ROOT
+    });
+    const rpc = async (
+      method: string,
+      parameters: Record<string, unknown>
+    ): Promise<unknown> => {
+      const socket = createConnection(socketPath);
+      try {
+        await once(socket, "connect");
+        const response = new Promise<unknown>((resolve, reject) => {
+          let buffer = "";
+          socket.setEncoding("utf8");
+          socket.on("data", (chunk: string) => {
+            buffer += chunk;
+            const newline = buffer.indexOf("\n");
+            if (newline === -1) return;
+            try {
+              const reply = JSON.parse(buffer.slice(0, newline)) as {
+                ok: boolean;
+                result?: unknown;
+                error?: { message: string };
+              };
+              if (reply.ok) {
+                resolve(reply.result);
+              } else {
+                reject(new Error(reply.error?.message ?? "RPC failed"));
+              }
+            } catch (error) {
+              reject(error);
+            }
+          });
+          socket.once("error", reject);
+          socket.once("end", () =>
+            reject(new Error("RPC ended before response"))
+          );
+          socket.setTimeout(5000, () => reject(new Error("RPC timed out")));
+        });
+        socket.write(
+          JSON.stringify({ id: method, method, params: parameters }) + "\n"
+        );
+        return await response;
+      } finally {
+        socket.destroy();
+      }
+    };
+    const coordinatorSession = "quota-fixture";
+    const delegate = async (task: string) => {
+      const created = (await rpc("delegate.request", {
+        sourceHandle: coordinatorSession,
+        targetAgent: "explorer",
+        cwd: REPO_ROOT,
+        task
+      })) as { taskId: string };
+      return (await rpc("task.watch", {
+        coordinatorSession,
+        taskId: created.taskId,
+        mode: "until_attention_or_terminal",
+        timeoutMs: 4000
+      })) as {
+        status: string;
+        task: { status: string; resultText: string };
+      };
+    };
+    try {
+      await rpc("coordinator.register_external", {
+        coordinatorSession,
+        workspace: REPO_ROOT
+      });
+      const quoted = await delegate("QUOTE_WARNING_AS_EXAMPLE");
+      assert.equal(quoted.status, "terminal");
+      assert.equal(quoted.task.status, "completed");
+      assert.equal(quoted.task.resultText, "Example error: " + banner);
+      assert.equal(COOLDOWNS.isCooling(provider), false);
+      const incomplete = await delegate("RETURN_MAX_TOKENS");
+      assert.equal(incomplete.status, "terminal");
+      assert.equal(incomplete.task.status, "failed");
+      assert.equal(
+        incomplete.task.resultText,
+        "Example error: " +
+          banner +
+          "\n\n[Incomplete: ACP turn ended without completion (stopReason: max_tokens).]"
+      );
+      assert.equal(COOLDOWNS.isCooling(provider), false);
+      const before = Date.now();
+      const quota = await delegate("RETURN_QUOTA_BANNER");
+      assert.equal(quota.status, "terminal");
+      assert.equal(quota.task.status, "failed");
+      assert.equal(quota.task.resultText, banner);
+      const cooldown = COOLDOWNS.get(provider);
+      assert.equal(cooldown?.kind, "hard");
+      assert.equal(cooldown?.failureClass, "quota_exhausted");
+      assert.ok(cooldown?.resetsAt);
+      const reset = Date.parse(cooldown.resetsAt);
+      assert.ok(reset >= before + 2_771_000);
+      assert.ok(reset <= Date.now() + 2_771_000);
+      const next = await delegate("MUST_NOT_DISPATCH_COOLING_PROVIDER");
+      assert.equal(next.task.status, "failed");
+      assert.match(next.task.resultText, /cooling down/u);
+      assert.equal(prompts, 3);
+      assert.deepEqual(
+        events.map((event) => event.type),
+        [
+          "turn_started",
+          "turn_completed",
+          "turn_started",
+          "turn_failed",
+          "turn_started",
+          "turn_failed"
+        ]
+      );
+    } finally {
+      await handle.close();
+      await manager.closeAllSessions();
+      COOLDOWNS.clear(provider);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+);
 
 test("XacpxSessionManager executes live ACP turns, enforces read-only permissions, and serves /v1/acp/sessions", async () => {
   const permissionOutcomes: string[] = [];
@@ -1553,7 +1708,14 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
   // Documentation servers are reached through the gateway, which alone holds
   // their credentials.
   assert.equal(documentationResearcher.env.CONTEXT7_API_KEY, undefined);
-  assert.equal(findMcodeBinary({ PATH: "", HOME: "/nonexistent-home", MCODE_BIN: "/nonexistent-home/mcode" }), null);
+  assert.equal(
+    findMcodeBinary({
+      PATH: "",
+      HOME: "/nonexistent-home",
+      MCODE_BIN: "/nonexistent-home/mcode"
+    }),
+    null
+  );
 });
 
 test("XACPX role permissions, anti-escalation, workspace confinement, and orchestration IPC enforce canonical contracts", async () => {
@@ -1791,38 +1953,75 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
 
 test("root and delegated selection share Router quota eligibility and never launch an exhausted candidate", async () => {
   const saved = QUOTA_POLL.persistenceSnapshot();
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
   for (const provider of policy.providerIds()) {
     for (const scope of ["orchestrator", "subagent"] as const) {
       policy.setProviderAssignment(provider, scope, {
-        priority: provider === "claude" ? 1 : provider === "codex" ? 2 : "disabled",
+        priority:
+          provider === "claude" ? 1 : provider === "codex" ? 2 : "disabled",
         model: null
       });
     }
   }
   const now = Date.now();
-  QUOTA_POLL.accept({
-    generatedAt: new Date(now).toISOString(),
-    schemaVersion: 5,
-    providers: [{
-      provider: "claude", accountKeys: ["default"],
-      windows: [{ id: "weekly", label: "Weekly", kind: "weekly", resetsAt: new Date(now + 86_400_000).toISOString() }],
-      state: { status: "fresh", stale: false },
-      quotaSemantics: { status: "known", effectiveAvailability: [{
-        scope: "all_models", status: "known", boundedBy: ["weekly"],
-        runway: { status: "exhausted_now", limitingWindowId: "weekly" }
-      }] }
-    }]
-  }, { providers: null, deferred: new Set() }, now);
+  QUOTA_POLL.accept(
+    {
+      generatedAt: new Date(now).toISOString(),
+      schemaVersion: 5,
+      providers: [
+        {
+          provider: "claude",
+          accountKeys: ["default"],
+          windows: [
+            {
+              id: "weekly",
+              label: "Weekly",
+              kind: "weekly",
+              resetsAt: new Date(now + 86_400_000).toISOString()
+            }
+          ],
+          state: { status: "fresh", stale: false },
+          quotaSemantics: {
+            status: "known",
+            effectiveAvailability: [
+              {
+                scope: "all_models",
+                status: "known",
+                boundedBy: ["weekly"],
+                runway: { status: "exhausted_now", limitingWindowId: "weekly" }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    { providers: null, deferred: new Set() },
+    now
+  );
   const manager = new XacpxSessionManager({ policy });
   try {
     for (const role of ["orchestrator", "worker"]) {
       assert.equal(policy.selectSessionCandidate(role).provider, "codex");
-      assert.equal(manager.selectCandidateForSession("quota-" + role, role).provider, "codex");
+      assert.equal(
+        manager.selectCandidateForSession("quota-" + role, role).provider,
+        "codex"
+      );
     }
-    assert.throws(() => policy.selectSessionCandidate("worker", {
-      sessionId: "pinned-claude", provider: "claude", model: "claude-opus-4-7", role: "worker", reasoningEffort: null
-    }), /quota exhausted/u);
+    assert.throws(
+      () =>
+        policy.selectSessionCandidate("worker", {
+          sessionId: "pinned-claude",
+          provider: "claude",
+          model: "claude-opus-4-7",
+          role: "worker",
+          reasoningEffort: null
+        }),
+      /quota exhausted/u
+    );
   } finally {
     await manager.closeAllSessions();
     QUOTA_POLL.restore(saved);
@@ -1830,23 +2029,44 @@ test("root and delegated selection share Router quota eligibility and never laun
 });
 
 test("advertised ACP auth status enables safe same-task fallback without replay", async (t) => {
-  for (const scenario of ["unauthenticated", "typed-startup", "typed-prompt", "unknown", "cleanup-failure", "startup-timeout", "timeout-cleanup-failure"] as const) {
+  for (const scenario of [
+    "unauthenticated",
+    "typed-startup",
+    "typed-prompt",
+    "unknown",
+    "cleanup-failure",
+    "startup-timeout",
+    "timeout-cleanup-failure"
+  ] as const) {
     await t.test(scenario, async (subtest) => {
-      const timeoutScenario = scenario === "startup-timeout" || scenario === "timeout-cleanup-failure";
-      if (timeoutScenario) {
+      const isTimeoutScenario =
+        scenario === "startup-timeout" ||
+        scenario === "timeout-cleanup-failure";
+      if (isTimeoutScenario) {
         const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
         subtest.mock.method(AbortSignal, "timeout", (ms: number) => {
           if (ms !== 60_000) return originalTimeout(ms);
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(new DOMException("Fixture startup deadline", "TimeoutError")), 100);
+          const timer = setTimeout(
+            () =>
+              controller.abort(
+                new DOMException("Fixture startup deadline", "TimeoutError")
+              ),
+            100
+          );
           subtest.after(() => clearTimeout(timer));
           return controller.signal;
         });
       }
-      const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+      const policy = new RoutingPolicy(
+        ROUTING_POLICY.config,
+        ROUTING_POLICY.configFile,
+        {}
+      );
       for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
-          priority: provider === "claude" ? 1 : provider === "codex" ? 2 : "disabled",
+          priority:
+            provider === "claude" ? 1 : provider === "codex" ? 2 : "disabled",
           model: null
         });
       }
@@ -1864,69 +2084,142 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
             target: new AgentApp({ name: "auth-preflight-fixture" })
               .onRequest(AGENT_METHODS.initialize, async () => ({
                 protocolVersion: PROTOCOL_VERSION,
-                agentCapabilities: { loadSession: false,
-                  ...(isPrimary && { auth: { status: {}, logout: {} } }) }
+                agentCapabilities: {
+                  loadSession: false,
+                  ...(isPrimary && { auth: { status: {}, logout: {} } })
+                }
               }))
-              .onRequest("auth/status", { parse: (value: unknown) => value }, async () => {
-                calls.push("status:" + launch.provider);
-                return { state: scenario === "unauthenticated" || scenario === "cleanup-failure"
-                  ? "unauthenticated" : "unknown" };
-              })
+              .onRequest(
+                "auth/status",
+                { parse: (value: unknown) => value },
+                async () => {
+                  calls.push("status:" + launch.provider);
+                  return {
+                    state:
+                      scenario === "unauthenticated" ||
+                      scenario === "cleanup-failure"
+                        ? "unauthenticated"
+                        : "unknown"
+                  };
+                }
+              )
               .onRequest(AGENT_METHODS.session_new, async () => {
                 calls.push("new:" + launch.provider);
                 if (isPrimary && scenario === "typed-startup")
-                  throw RequestError.authRequired({ startupFailureReason: "gateway_signin_required" }, "Sign in again.");
-                if (isPrimary && timeoutScenario) await new Promise<never>(() => {});
+                  throw RequestError.authRequired(
+                    { startupFailureReason: "gateway_signin_required" },
+                    "Sign in again."
+                  );
+                if (isPrimary && isTimeoutScenario)
+                  await new Promise<never>(() => {});
                 return { sessionId: "auth-fixture-" + launch.provider };
               })
-              .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                calls.push("prompt:" + launch.provider);
-                if (isPrimary && scenario === "typed-prompt")
-                  throw RequestError.authRequired(undefined, "Sign in again.");
-                await client.notify("session/update", {
-                  sessionId: params.sessionId,
-                  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
-                });
-                return { stopReason: "end_turn" };
-              })
+              .onRequest(
+                AGENT_METHODS.session_prompt,
+                async ({ params, client }) => {
+                  calls.push("prompt:" + launch.provider);
+                  if (isPrimary && scenario === "typed-prompt")
+                    throw RequestError.authRequired(
+                      undefined,
+                      "Sign in again."
+                    );
+                  await client.notify("session/update", {
+                    sessionId: params.sessionId,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "PONG" }
+                    }
+                  });
+                  return { stopReason: "end_turn" };
+                }
+              )
               .onRequest(AGENT_METHODS.session_close, async () => ({})),
             close: async () => {
               calls.push("close:" + launch.provider);
-              if (isPrimary && (scenario === "cleanup-failure" || scenario === "timeout-cleanup-failure"))
+              if (
+                isPrimary &&
+                (scenario === "cleanup-failure" ||
+                  scenario === "timeout-cleanup-failure")
+              )
                 throw new Error("Unverified cleanup");
             }
           };
         }
       });
-      const request = { sessionId: "auth-preflight-" + scenario, role: "worker", cwd: REPO_ROOT,
-        systemPrompt: "Worker", promptOrTask: "PONG" };
+      const request = {
+        sessionId: "auth-preflight-" + scenario,
+        role: "worker",
+        cwd: REPO_ROOT,
+        systemPrompt: "Worker",
+        promptOrTask: "PONG"
+      };
       try {
-        if (scenario === "typed-prompt" || scenario === "cleanup-failure" || scenario === "timeout-cleanup-failure") {
-          await assert.rejects(manager.executeTurn(request), /Authentication required|Sign in again|cleanup/iu);
-          assert.ok(!calls.includes("launch:codex"), "never fall back after prompt submission or uncertain cleanup");
-          assert.equal(calls.includes("prompt:claude"), scenario === "typed-prompt");
+        if (
+          scenario === "typed-prompt" ||
+          scenario === "cleanup-failure" ||
+          scenario === "timeout-cleanup-failure"
+        ) {
+          await assert.rejects(
+            manager.executeTurn(request),
+            /Authentication required|Sign in again|cleanup/iu
+          );
+          assert.ok(
+            !calls.includes("launch:codex"),
+            "never fall back after prompt submission or uncertain cleanup"
+          );
+          assert.equal(
+            calls.includes("prompt:claude"),
+            scenario === "typed-prompt"
+          );
         } else {
           const result = await manager.executeTurn(request);
           const expected = scenario === "unknown" ? "claude" : "codex";
           assert.equal(result.outputText, "PONG");
           assert.equal(result.session.provider, expected);
-          assert.deepEqual(calls.filter((call) => call.startsWith("prompt:")), ["prompt:" + expected]);
-          assert.equal(manager.getPinnedSession(request.sessionId)?.provider, expected);
+          assert.deepEqual(
+            calls.filter((call) => call.startsWith("prompt:")),
+            ["prompt:" + expected]
+          );
+          assert.equal(
+            manager.getPinnedSession(request.sessionId)?.provider,
+            expected
+          );
           if (expected === "codex") {
-            assert.ok(calls.indexOf("close:claude") < calls.indexOf("launch:codex"));
-            if (!timeoutScenario) {
-              assert.equal(COOLDOWNS.get("claude")?.failureClass, "sign_in_required");
-              assert.equal(COOLDOWNS.get("claude")?.kind, "config");
+            assert.ok(
+              calls.indexOf("close:claude") < calls.indexOf("launch:codex")
+            );
+            if (isTimeoutScenario) {
+              assert.ok(
+                events.some(
+                  (event) =>
+                    event.type === "turn_failed" &&
+                    event.detail.includes(
+                      "startup deadline elapsed at session_new"
+                    )
+                )
+              );
             } else {
-              assert.ok(events.some((event) => event.type === "turn_failed" &&
-                event.detail.includes("startup deadline elapsed at session_new")));
+              assert.equal(
+                COOLDOWNS.get("claude")?.failureClass,
+                "sign_in_required"
+              );
+              assert.equal(COOLDOWNS.get("claude")?.kind, "config");
             }
-            assert.equal(events.filter((event) => event.type === "turn_completed").length, 1);
+            assert.equal(
+              events.filter((event) => event.type === "turn_completed").length,
+              1
+            );
           }
         }
-        assert.equal(calls.filter((call) => call === "status:claude").length, 1);
+        assert.equal(
+          calls.filter((call) => call === "status:claude").length,
+          1
+        );
         if (scenario === "unauthenticated" || scenario === "cleanup-failure")
-          assert.ok(!calls.includes("new:claude"), "reject known sign-out before creating a session");
+          assert.ok(
+            !calls.includes("new:claude"),
+            "reject known sign-out before creating a session"
+          );
       } finally {
         await manager.closeAllSessions();
         COOLDOWNS.clear("claude");
@@ -1937,10 +2230,15 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
 });
 
 test("a definitively rejected ACP startup falls back once without replaying a submitted task", async () => {
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
   for (const provider of policy.providerIds()) {
     policy.setProviderAssignment(provider, "subagent", {
-      priority: provider === "codex" ? 1 : provider === "claude" ? 2 : "disabled",
+      priority:
+        provider === "codex" ? 1 : provider === "claude" ? 2 : "disabled",
       model: null
     });
   }
@@ -1952,7 +2250,11 @@ test("a definitively rejected ACP startup falls back once without replaying a su
   COOLDOWNS.clear("claude");
   const manager = new XacpxSessionManager({
     policy,
-    eventSink: { emit: (event) => { events.push(event); } },
+    eventSink: {
+      emit: (event) => {
+        events.push(event);
+      }
+    },
     acpTransportFactory: (launch) => {
       launches.push(launch.provider);
       return {
@@ -1965,34 +2267,53 @@ test("a definitively rejected ACP startup falls back once without replaying a su
             sessionId: "allocation-" + launch.provider,
             ...(launch.provider === "codex" && { configOptions: [] })
           }))
-          .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-            prompts.push(launch.provider);
-            await client.notify("session/update", {
-              sessionId: params.sessionId,
-              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
-            });
-            return { stopReason: "end_turn" };
-          })
+          .onRequest(
+            AGENT_METHODS.session_prompt,
+            async ({ params, client }) => {
+              prompts.push(launch.provider);
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "PONG" }
+                }
+              });
+              return { stopReason: "end_turn" };
+            }
+          )
           .onRequest(AGENT_METHODS.session_close, async () => ({})),
-        close: async () => { closed.push(launch.provider); }
+        close: async () => {
+          closed.push(launch.provider);
+        }
       };
     }
   });
   try {
     const result = await manager.executeTurn({
-      sessionId: "startup-fallback", role: "worker", cwd: REPO_ROOT,
-      systemPrompt: "Worker", promptOrTask: "PONG"
+      sessionId: "startup-fallback",
+      role: "worker",
+      cwd: REPO_ROOT,
+      systemPrompt: "Worker",
+      promptOrTask: "PONG"
     });
     assert.deepEqual(launches, ["codex", "claude"]);
     assert.deepEqual(prompts, ["claude"]);
     assert.ok(closed.includes("codex"));
     assert.equal(result.outputText, "PONG");
     assert.equal(result.session.provider, "claude");
-    assert.equal(manager.getPinnedSession("startup-fallback")?.provider, "claude");
-    assert.deepEqual(events.map((event) => [event.provider, event.type]), [
-      ["codex", "turn_started"], ["codex", "turn_failed"],
-      ["claude", "turn_started"], ["claude", "turn_completed"]
-    ]);
+    assert.equal(
+      manager.getPinnedSession("startup-fallback")?.provider,
+      "claude"
+    );
+    assert.deepEqual(
+      events.map((event) => [event.provider, event.type]),
+      [
+        ["codex", "turn_started"],
+        ["codex", "turn_failed"],
+        ["claude", "turn_started"],
+        ["claude", "turn_completed"]
+      ]
+    );
   } finally {
     await manager.closeAllSessions();
     COOLDOWNS.clear("codex");
@@ -2001,7 +2322,11 @@ test("a definitively rejected ACP startup falls back once without replaying a su
 });
 
 test("managed session reservation survives cancellation until the executor settles", async () => {
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
   const provider = "opencli-chatgpt";
   const model = "opencli-chatgpt-balanced";
   for (const name of policy.providerIds()) {
@@ -2019,16 +2344,27 @@ test("managed session reservation survives cancellation until the executor settl
     policy,
     opencliRunner: async (_task, signal) => {
       calls += 1;
-      if (calls > 1) return { outputText: "PONG", exitCode: 0, conversationId: "replacement-chat" };
-      signal?.addEventListener("abort", () => cancelled.resolve(), { once: true });
+      if (calls > 1)
+        return {
+          outputText: "PONG",
+          exitCode: 0,
+          conversationId: "replacement-chat"
+        };
+      signal?.addEventListener("abort", () => cancelled.resolve(), {
+        once: true
+      });
       started.resolve();
       await settle.promise;
       throw new Error("OpenCLI turn cancelled");
     }
   });
   const request = {
-    sessionId: "reserved-turn", role: GITHUB_WORKER_ROLE, cwd: REPO_ROOT,
-    systemPrompt: "", promptOrTask: "PONG", repository: "SimulatorLife/AutoDev"
+    sessionId: "reserved-turn",
+    role: GITHUB_WORKER_ROLE,
+    cwd: REPO_ROOT,
+    systemPrompt: "",
+    promptOrTask: "PONG",
+    repository: "SimulatorLife/AutoDev"
   };
   const replacement = { ...request, sessionId: "replacement-turn" };
   COOLDOWNS.clear(provider);
@@ -2036,13 +2372,26 @@ test("managed session reservation survives cancellation until the executor settl
     const turn = manager.executeTurn(request);
     const rejected = assert.rejects(turn, /cancelled/u);
     await started.promise;
-    await assert.rejects(manager.executeTurn(request), /session_turn_in_progress/u);
-    await assert.rejects(manager.executeTurn(replacement), /agent_limit_across_sessions/u);
+    await assert.rejects(
+      manager.executeTurn(request),
+      /session_turn_in_progress/u
+    );
+    await assert.rejects(
+      manager.executeTurn(replacement),
+      /agent_limit_across_sessions/u
+    );
     assert.equal(manager.getPinnedSession(replacement.sessionId), null);
     const closed = manager.closeSession(request.sessionId);
     await cancelled.promise;
-    await assert.rejects(manager.executeTurn(replacement), /agent_limit_across_sessions/u);
-    assert.equal(calls, 1, "cancellation alone does not release the provider slot");
+    await assert.rejects(
+      manager.executeTurn(replacement),
+      /agent_limit_across_sessions/u
+    );
+    assert.equal(
+      calls,
+      1,
+      "cancellation alone does not release the provider slot"
+    );
     settle.resolve();
     await rejected;
     await closed;
@@ -2057,390 +2406,472 @@ test("managed session reservation survives cancellation until the executor settl
   }
 });
 
-test("generalized ACP allocation confirmation selects model and effort across non-Codex adapters", { timeout: 15_000 }, async () => {
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
-  for (const candidate of policy.providerIds()) {
-    policy.setProviderAssignment(candidate, "subagent", {
-      priority: candidate === "claude" ? 1 : "disabled",
-      model: candidate === "claude" ? "claude-opus-5-5" : null,
-      ...(candidate === "claude" && { reasoningEffort: "high" })
-    });
-  }
-  COOLDOWNS.clear("claude");
-  let currentModel = "default";
-  let currentEffort = "medium";
-  const applied: Array<{ configId: string; value: unknown }> = [];
-  const configOptions = () => [
-    {
-      id: "model",
-      name: "Model",
-      category: "model" as const,
-      type: "select" as const,
-      currentValue: currentModel,
-      options: [
-        { value: "default", name: "Default" },
-        { value: "claude-opus-5-5", name: "Opus" }
-      ]
-    },
-    {
-      id: "effort",
-      name: "Effort",
-      category: "thought_level" as const,
-      type: "select" as const,
-      currentValue: currentEffort,
-      options: [
-        { value: "medium", name: "Medium" },
-        { value: "high", name: "High" }
-      ]
+test(
+  "generalized ACP allocation confirmation selects model and effort across non-Codex adapters",
+  { timeout: 15_000 },
+  async () => {
+    const policy = new RoutingPolicy(
+      ROUTING_POLICY.config,
+      ROUTING_POLICY.configFile,
+      {}
+    );
+    for (const candidate of policy.providerIds()) {
+      policy.setProviderAssignment(candidate, "subagent", {
+        priority: candidate === "claude" ? 1 : "disabled",
+        model: candidate === "claude" ? "claude-opus-5-5" : null,
+        ...(candidate === "claude" && { reasoningEffort: "high" })
+      });
     }
-  ];
-  const manager = new XacpxSessionManager({
-    policy,
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "claude-config-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => ({
-          protocolVersion: PROTOCOL_VERSION,
-          agentCapabilities: { loadSession: false }
-        }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({
-          sessionId: "claude-config-1",
-          configOptions: configOptions()
-        }))
-        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-          applied.push({ configId: params.configId, value: params.value });
-          if (params.configId === "model") currentModel = String(params.value);
-          if (params.configId === "effort") currentEffort = String(params.value);
-          return { configOptions: configOptions() };
-        })
-        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-          assert.equal(currentModel, "claude-opus-5-5");
-          assert.equal(currentEffort, "high");
-          await client.notify("session/update", {
-            sessionId: params.sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "PONG" }
-            }
-          });
-          return { stopReason: "end_turn" };
-        })
-        .onRequest(AGENT_METHODS.session_close, async () => ({}))
-    })
-  });
-  try {
-    const result = await manager.executeTurn({
-      sessionId: "claude-config-session",
-      role: "worker",
-      cwd: REPO_ROOT,
-      systemPrompt: "Worker",
-      promptOrTask: "PONG"
-    });
-    assert.equal(result.outputText, "PONG");
-    assert.deepEqual(applied, [
-      { configId: "model", value: "claude-opus-5-5" },
-      { configId: "effort", value: "high" }
-    ]);
-  } finally {
-    await manager.closeAllSessions();
     COOLDOWNS.clear("claude");
-  }
-});
-
-test("missing ACP executor cools that provider and falls back to the next installed candidate", { timeout: 15_000 }, async () => {
-  const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-fallback-"));
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
-  for (const candidate of policy.providerIds()) {
-    policy.setProviderAssignment(candidate, "subagent", {
-      priority: candidate === "antigravity-gemini" ? 1 : candidate === "claude" ? 2 : "disabled",
-      model: null
-    });
-  }
-  COOLDOWNS.clear("antigravity-gemini");
-  COOLDOWNS.clear("claude");
-  const attempted: string[] = [];
-  const manager = new XacpxSessionManager({
-    policy,
-    acpTransportFactory: async (launch, receipt) => {
-      attempted.push(launch.provider);
-      if (launch.provider === "antigravity") {
-        // Trigger the real missing-executor start path (program is bare command name).
-        const { startExecutor } = await import("../src/xacpx/executor-supervisor.ts");
-        await startExecutor({ ...launch, program: "agy" });
+    let currentModel = "default";
+    let currentEffort = "medium";
+    const applied: Array<{ configId: string; value: unknown }> = [];
+    const configOptions = () => [
+      {
+        id: "model",
+        name: "Model",
+        category: "model" as const,
+        type: "select" as const,
+        currentValue: currentModel,
+        options: [
+          { value: "default", name: "Default" },
+          { value: "claude-opus-5-5", name: "Opus" }
+        ]
+      },
+      {
+        id: "effort",
+        name: "Effort",
+        category: "thought_level" as const,
+        type: "select" as const,
+        currentValue: currentEffort,
+        options: [
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" }
+        ]
       }
-      assert.equal(receipt, undefined);
-      return {
-        target: new AgentApp({ name: "fallback-claude-fixture" })
+    ];
+    const manager = new XacpxSessionManager({
+      policy,
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "claude-config-fixture" })
           .onRequest(AGENT_METHODS.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
             agentCapabilities: { loadSession: false }
           }))
           .onRequest(AGENT_METHODS.session_new, async () => ({
-            sessionId: "fallback-claude-1"
+            sessionId: "claude-config-1",
+            configOptions: configOptions()
           }))
-          .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-            await client.notify("session/update", {
-              sessionId: params.sessionId,
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "PONG" }
-              }
-            });
-            return { stopReason: "end_turn" };
-          })
+          .onRequest(
+            AGENT_METHODS.session_set_config_option,
+            async ({ params }) => {
+              applied.push({ configId: params.configId, value: params.value });
+              if (params.configId === "model")
+                currentModel = String(params.value);
+              if (params.configId === "effort")
+                currentEffort = String(params.value);
+              return { configOptions: configOptions() };
+            }
+          )
+          .onRequest(
+            AGENT_METHODS.session_prompt,
+            async ({ params, client }) => {
+              assert.equal(currentModel, "claude-opus-5-5");
+              assert.equal(currentEffort, "high");
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "PONG" }
+                }
+              });
+              return { stopReason: "end_turn" };
+            }
+          )
           .onRequest(AGENT_METHODS.session_close, async () => ({}))
-      };
-    }
-  });
-  try {
-    const result = await manager.executeTurn(
-      {
-        sessionId: "missing-executor-fallback",
+      })
+    });
+    try {
+      const result = await manager.executeTurn({
+        sessionId: "claude-config-session",
         role: "worker",
         cwd: REPO_ROOT,
         systemPrompt: "Worker",
         promptOrTask: "PONG"
-      },
-      { PATH: home, HOME: home, CODEX_HOME: process.env.CODEX_HOME! }
+      });
+      assert.equal(result.outputText, "PONG");
+      assert.deepEqual(applied, [
+        { configId: "model", value: "claude-opus-5-5" },
+        { configId: "effort", value: "high" }
+      ]);
+    } finally {
+      await manager.closeAllSessions();
+      COOLDOWNS.clear("claude");
+    }
+  }
+);
+
+test(
+  "missing ACP executor cools that provider and falls back to the next installed candidate",
+  { timeout: 15_000 },
+  async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-fallback-"));
+    const policy = new RoutingPolicy(
+      ROUTING_POLICY.config,
+      ROUTING_POLICY.configFile,
+      {}
     );
-    assert.deepEqual(attempted, ["antigravity", "claude"]);
-    assert.equal(result.session.provider, "claude");
-    assert.equal(result.outputText, "PONG");
-    assert.equal(COOLDOWNS.isCooling("antigravity-gemini", Date.now()), true);
-  } finally {
-    await manager.closeAllSessions();
+    for (const candidate of policy.providerIds()) {
+      policy.setProviderAssignment(candidate, "subagent", {
+        priority:
+          candidate === "antigravity-gemini"
+            ? 1
+            : candidate === "claude"
+              ? 2
+              : "disabled",
+        model: null
+      });
+    }
     COOLDOWNS.clear("antigravity-gemini");
     COOLDOWNS.clear("claude");
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test("ACP session cleanup failure marks coordinator cleanup uncertain without cooling down the provider", { timeout: 15_000 }, async () => {
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
-  for (const candidate of policy.providerIds()) {
-    policy.setProviderAssignment(candidate, "subagent", {
-      priority: candidate === "codex" ? 1 : "disabled",
-      model: null
-    });
-  }
-  COOLDOWNS.clear("codex");
-  const manager = new XacpxSessionManager({
-    policy,
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "cleanup-fail-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => {
-          throw RequestError.authRequired();
-        }),
-      close: async () => {
-        throw new Error("descendant did not exit");
+    const attempted: string[] = [];
+    const manager = new XacpxSessionManager({
+      policy,
+      acpTransportFactory: async (launch, receipt) => {
+        attempted.push(launch.provider);
+        if (launch.provider === "antigravity") {
+          // Trigger the real missing-executor start path (program is bare command name).
+          const { startExecutor } =
+            await import("../src/xacpx/executor-supervisor.ts");
+          await startExecutor({ ...launch, program: "agy" });
+        }
+        assert.equal(receipt, undefined);
+        return {
+          target: new AgentApp({ name: "fallback-claude-fixture" })
+            .onRequest(AGENT_METHODS.initialize, async () => ({
+              protocolVersion: PROTOCOL_VERSION,
+              agentCapabilities: { loadSession: false }
+            }))
+            .onRequest(AGENT_METHODS.session_new, async () => ({
+              sessionId: "fallback-claude-1"
+            }))
+            .onRequest(
+              AGENT_METHODS.session_prompt,
+              async ({ params, client }) => {
+                await client.notify("session/update", {
+                  sessionId: params.sessionId,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "PONG" }
+                  }
+                });
+                return { stopReason: "end_turn" };
+              }
+            )
+            .onRequest(AGENT_METHODS.session_close, async () => ({}))
+        };
       }
-    })
-  });
-  try {
-    await assert.rejects(
-      manager.executeTurn({
-        sessionId: "cleanup-uncertain-child",
-        parentSessionId: "coord-cleanup-uncertain",
-        role: "worker",
-        cwd: REPO_ROOT,
-        systemPrompt: "Worker",
-        promptOrTask: "PONG"
-      }),
-      /ACP session cleanup failed/u
-    );
-    assert.equal(manager.hasUncertainCoordinatorCleanup("coord-cleanup-uncertain"), true);
-    assert.equal(COOLDOWNS.isCooling("codex", Date.now()), false);
-  } finally {
-    await manager.closeAllSessions();
-    COOLDOWNS.clear("codex");
-  }
-});
-
-test("confirmAcpSessionAllocation decomposes Antigravity compound models and maps Claude family aliases", { timeout: 15_000 }, async () => {
-  // 1. Antigravity compound model id (`gemini-4-hydrogen-medium`) splits into
-  //    base `model="gemini-4-hydrogen"` + `thought_level="medium"`.
-  const agPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
-  for (const candidate of agPolicy.providerIds()) {
-    agPolicy.setProviderAssignment(candidate, "subagent", {
-      priority: candidate === "antigravity-gemini" ? 1 : "disabled",
-      model: null
     });
-  }
-  const agCandidateModel = agPolicy.selectSessionCandidate("explorer").model;
-  assert.match(agCandidateModel, /-(low|medium|high|xhigh)$/u);
-  const agDash = agCandidateModel.lastIndexOf("-");
-  const expectedAgBase = agCandidateModel.slice(0, agDash);
-  const expectedAgEffort = agCandidateModel.slice(agDash + 1);
-  COOLDOWNS.clear("antigravity-gemini");
-  let agModel = "other-default-model";
-  let agThought = expectedAgEffort === "high" ? "low" : "high";
-  const agConfigSets: Array<[string, string]> = [];
-  const agConfigOptions = () => [
-    {
-      id: "model",
-      name: "Model",
-      category: "model",
-      type: "select" as const,
-      currentValue: agModel,
-      options: [
-        { value: "other-default-model", name: "Other Default" },
-        { value: expectedAgBase, name: expectedAgBase }
-      ]
-    },
-    {
-      id: "thought_level",
-      name: "Thought Level",
-      category: "thought_level",
-      type: "select" as const,
-      currentValue: agThought,
-      options: [
-        { value: "low", name: "Low" },
-        { value: "medium", name: "Medium" },
-        { value: "high", name: "High" },
-        { value: "xhigh", name: "XHigh" }
-      ]
+    try {
+      const result = await manager.executeTurn(
+        {
+          sessionId: "missing-executor-fallback",
+          role: "worker",
+          cwd: REPO_ROOT,
+          systemPrompt: "Worker",
+          promptOrTask: "PONG"
+        },
+        { PATH: home, HOME: home, CODEX_HOME: process.env.CODEX_HOME! }
+      );
+      assert.deepEqual(attempted, ["antigravity", "claude"]);
+      assert.equal(result.session.provider, "claude");
+      assert.equal(result.outputText, "PONG");
+      assert.equal(COOLDOWNS.isCooling("antigravity-gemini", Date.now()), true);
+    } finally {
+      await manager.closeAllSessions();
+      COOLDOWNS.clear("antigravity-gemini");
+      COOLDOWNS.clear("claude");
+      rmSync(home, { recursive: true, force: true });
     }
-  ];
-  const agManager = new XacpxSessionManager({
-    policy: agPolicy,
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "ag-compound-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => ({
-          protocolVersion: PROTOCOL_VERSION
-        }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({
-          sessionId: "ag-compound-session",
-          configOptions: agConfigOptions()
-        }))
-        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-          agConfigSets.push([params.configId, String(params.value)]);
-          if (params.configId === "model") agModel = String(params.value);
-          if (params.configId === "thought_level") agThought = String(params.value);
-          return { configOptions: agConfigOptions() };
-        })
-        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-          await client.notify("session/update", {
-            sessionId: params.sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "PONG" }
-            }
-          });
-          return { stopReason: "end_turn" as const };
+  }
+);
+
+test(
+  "ACP session cleanup failure marks coordinator cleanup uncertain without cooling down the provider",
+  { timeout: 15_000 },
+  async () => {
+    const policy = new RoutingPolicy(
+      ROUTING_POLICY.config,
+      ROUTING_POLICY.configFile,
+      {}
+    );
+    for (const candidate of policy.providerIds()) {
+      policy.setProviderAssignment(candidate, "subagent", {
+        priority: candidate === "codex" ? 1 : "disabled",
+        model: null
+      });
+    }
+    COOLDOWNS.clear("codex");
+    const manager = new XacpxSessionManager({
+      policy,
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "cleanup-fail-fixture" }).onRequest(
+          AGENT_METHODS.initialize,
+          async () => {
+            throw RequestError.authRequired();
+          }
+        ),
+        close: async () => {
+          throw new Error("descendant did not exit");
+        }
+      })
+    });
+    try {
+      await assert.rejects(
+        manager.executeTurn({
+          sessionId: "cleanup-uncertain-child",
+          parentSessionId: "coord-cleanup-uncertain",
+          role: "worker",
+          cwd: REPO_ROOT,
+          systemPrompt: "Worker",
+          promptOrTask: "PONG"
         }),
-      close: async () => {}
-    })
-  });
-  try {
-    const res = await agManager.executeTurn({
-      sessionId: "ag-compound-child",
+        /ACP session cleanup failed/u
+      );
+      assert.equal(
+        manager.hasUncertainCoordinatorCleanup("coord-cleanup-uncertain"),
+        true
+      );
+      assert.equal(COOLDOWNS.isCooling("codex", Date.now()), false);
+    } finally {
+      await manager.closeAllSessions();
+      COOLDOWNS.clear("codex");
+    }
+  }
+);
+
+test(
+  "confirmAcpSessionAllocation decomposes Antigravity compound models and maps Claude family aliases",
+  { timeout: 15_000 },
+  async () => {
+    // 1. Antigravity compound model id (`gemini-4-hydrogen-medium`) splits into
+    //    base `model="gemini-4-hydrogen"` + `thought_level="medium"`.
+    const agPolicy = new RoutingPolicy(
+      ROUTING_POLICY.config,
+      ROUTING_POLICY.configFile,
+      {}
+    );
+    for (const candidate of agPolicy.providerIds()) {
+      agPolicy.setProviderAssignment(candidate, "subagent", {
+        priority: candidate === "antigravity-gemini" ? 1 : "disabled",
+        model: null
+      });
+    }
+    const agCandidateModel = agPolicy.selectSessionCandidate("explorer").model;
+    assert.match(agCandidateModel, /-(low|medium|high|xhigh)$/u);
+    const agDash = agCandidateModel.lastIndexOf("-");
+    const expectedAgBase = agCandidateModel.slice(0, agDash);
+    const expectedAgEffort = agCandidateModel.slice(agDash + 1);
+    COOLDOWNS.clear("antigravity-gemini");
+    let agModel = "other-default-model";
+    let agThought = expectedAgEffort === "high" ? "low" : "high";
+    const agConfigSets: Array<[string, string]> = [];
+    const agConfigOptions = () => [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select" as const,
+        currentValue: agModel,
+        options: [
+          { value: "other-default-model", name: "Other Default" },
+          { value: expectedAgBase, name: expectedAgBase }
+        ]
+      },
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        type: "select" as const,
+        currentValue: agThought,
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "XHigh" }
+        ]
+      }
+    ];
+    const agManager = new XacpxSessionManager({
+      policy: agPolicy,
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "ag-compound-fixture" })
+          .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION
+          }))
+          .onRequest(AGENT_METHODS.session_new, async () => ({
+            sessionId: "ag-compound-session",
+            configOptions: agConfigOptions()
+          }))
+          .onRequest(
+            AGENT_METHODS.session_set_config_option,
+            async ({ params }) => {
+              agConfigSets.push([params.configId, String(params.value)]);
+              if (params.configId === "model") agModel = String(params.value);
+              if (params.configId === "thought_level")
+                agThought = String(params.value);
+              return { configOptions: agConfigOptions() };
+            }
+          )
+          .onRequest(
+            AGENT_METHODS.session_prompt,
+            async ({ params, client }) => {
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "PONG" }
+                }
+              });
+              return { stopReason: "end_turn" as const };
+            }
+          ),
+        close: async () => {}
+      })
+    });
+    try {
+      const res = await agManager.executeTurn({
+        sessionId: "ag-compound-child",
+        role: "explorer",
+        cwd: REPO_ROOT,
+        systemPrompt: "Explorer",
+        promptOrTask: "PONG"
+      });
+      assert.equal(res.outputText, "PONG");
+      assert.deepEqual(agConfigSets, [
+        ["model", expectedAgBase],
+        ["thought_level", expectedAgEffort]
+      ]);
+    } finally {
+      await agManager.closeAllSessions();
+      COOLDOWNS.clear("antigravity-gemini");
+    }
+
+    // 2. Claude family alias (`claude-sonnet-5-5` -> `"sonnet"`) + OAuth token forwarding
+    const claudeSpec = buildAcpProviderLaunchSpec({
+      provider: "claude",
       role: "explorer",
+      model: "claude-sonnet-5-5",
       cwd: REPO_ROOT,
       systemPrompt: "Explorer",
-      promptOrTask: "PONG"
+      sessionId: "sess-claude-oauth",
+      env: {
+        ...process.env,
+        CLAUDE_CODE_OAUTH_TOKEN: "claude-oauth-fixture-token"
+      }
     });
-    assert.equal(res.outputText, "PONG");
-    assert.deepEqual(agConfigSets, [
-      ["model", expectedAgBase],
-      ["thought_level", expectedAgEffort]
-    ]);
-  } finally {
-    await agManager.closeAllSessions();
-    COOLDOWNS.clear("antigravity-gemini");
-  }
+    assert.equal(
+      claudeSpec.env.CLAUDE_CODE_OAUTH_TOKEN,
+      "claude-oauth-fixture-token"
+    );
 
-  // 2. Claude family alias (`claude-sonnet-5-5` -> `"sonnet"`) + OAuth token forwarding
-  const claudeSpec = buildAcpProviderLaunchSpec({
-    provider: "claude",
-    role: "explorer",
-    model: "claude-sonnet-5-5",
-    cwd: REPO_ROOT,
-    systemPrompt: "Explorer",
-    sessionId: "sess-claude-oauth",
-    env: {
-      ...process.env,
-      CLAUDE_CODE_OAUTH_TOKEN: "claude-oauth-fixture-token"
+    const claudePolicy = new RoutingPolicy(
+      ROUTING_POLICY.config,
+      ROUTING_POLICY.configFile,
+      {}
+    );
+    for (const candidate of claudePolicy.providerIds()) {
+      claudePolicy.setProviderAssignment(candidate, "subagent", {
+        priority: candidate === "claude" ? 1 : "disabled",
+        model: null
+      });
     }
-  });
-  assert.equal(claudeSpec.env.CLAUDE_CODE_OAUTH_TOKEN, "claude-oauth-fixture-token");
-
-  const claudePolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
-  for (const candidate of claudePolicy.providerIds()) {
-    claudePolicy.setProviderAssignment(candidate, "subagent", {
-      priority: candidate === "claude" ? 1 : "disabled",
-      model: null
-    });
-  }
-  const claudeCandidateModel = claudePolicy.selectSessionCandidate("smart").model;
-  const expectedClaudeAlias = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(claudeCandidateModel)?.[1];
-  assert.ok(expectedClaudeAlias);
-  COOLDOWNS.clear("claude");
-  let claudeModel = "default";
-  const claudeConfigSets: Array<[string, string]> = [];
-  const claudeConfigOptions = () => [
-    {
-      id: "model",
-      name: "Model",
-      category: "model",
-      type: "select" as const,
-      currentValue: claudeModel,
-      options: [
-        { value: "default", name: "Default" },
-        { value: "opus", name: "Opus" },
-        { value: "sonnet", name: "Sonnet" },
-        { value: "haiku", name: "Haiku" }
-      ]
-    }
-  ];
-  const claudeManager = new XacpxSessionManager({
-    policy: claudePolicy,
-    acpTransportFactory: () => ({
-      target: new AgentApp({ name: "claude-alias-fixture" })
-        .onRequest(AGENT_METHODS.initialize, async () => ({
-          protocolVersion: PROTOCOL_VERSION
-        }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({
-          sessionId: "claude-alias-session",
-          configOptions: claudeConfigOptions()
-        }))
-        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-          claudeConfigSets.push([params.configId, String(params.value)]);
-          if (params.configId === "model") claudeModel = String(params.value);
-          return { configOptions: claudeConfigOptions() };
-        })
-        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-          await client.notify("session/update", {
-            sessionId: params.sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "PONG" }
-            }
-          });
-          return { stopReason: "end_turn" as const };
-        }),
-      close: async () => {}
-    })
-  });
-  try {
-    const res = await claudeManager.executeTurn({
-      sessionId: "claude-alias-child",
-      role: "smart",
-      cwd: REPO_ROOT,
-      systemPrompt: "Smart",
-      promptOrTask: "PONG"
-    });
-    assert.equal(res.outputText, "PONG");
-    assert.deepEqual(claudeConfigSets, [["model", expectedClaudeAlias]]);
-  } finally {
-    await claudeManager.closeAllSessions();
+    const claudeCandidateModel =
+      claudePolicy.selectSessionCandidate("smart").model;
+    const expectedClaudeAlias = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(
+      claudeCandidateModel
+    )?.[1];
+    assert.ok(expectedClaudeAlias);
     COOLDOWNS.clear("claude");
+    let claudeModel = "default";
+    const claudeConfigSets: Array<[string, string]> = [];
+    const claudeConfigOptions = () => [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select" as const,
+        currentValue: claudeModel,
+        options: [
+          { value: "default", name: "Default" },
+          { value: "opus", name: "Opus" },
+          { value: "sonnet", name: "Sonnet" },
+          { value: "haiku", name: "Haiku" }
+        ]
+      }
+    ];
+    const claudeManager = new XacpxSessionManager({
+      policy: claudePolicy,
+      acpTransportFactory: () => ({
+        target: new AgentApp({ name: "claude-alias-fixture" })
+          .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION
+          }))
+          .onRequest(AGENT_METHODS.session_new, async () => ({
+            sessionId: "claude-alias-session",
+            configOptions: claudeConfigOptions()
+          }))
+          .onRequest(
+            AGENT_METHODS.session_set_config_option,
+            async ({ params }) => {
+              claudeConfigSets.push([params.configId, String(params.value)]);
+              if (params.configId === "model")
+                claudeModel = String(params.value);
+              return { configOptions: claudeConfigOptions() };
+            }
+          )
+          .onRequest(
+            AGENT_METHODS.session_prompt,
+            async ({ params, client }) => {
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "PONG" }
+                }
+              });
+              return { stopReason: "end_turn" as const };
+            }
+          ),
+        close: async () => {}
+      })
+    });
+    try {
+      const res = await claudeManager.executeTurn({
+        sessionId: "claude-alias-child",
+        role: "smart",
+        cwd: REPO_ROOT,
+        systemPrompt: "Smart",
+        promptOrTask: "PONG"
+      });
+      assert.equal(res.outputText, "PONG");
+      assert.deepEqual(claudeConfigSets, [["model", expectedClaudeAlias]]);
+    } finally {
+      await claudeManager.closeAllSessions();
+      COOLDOWNS.clear("claude");
+    }
   }
-});
+);
 
 test("XACPX ACP turns update providerTelemetry, reset failure streaks, and preserve standing auth failures", async () => {
   const targetProvider = "claude";
   const savedState = { ...providerState(targetProvider) };
   COOLDOWNS.clear(targetProvider);
-  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
   for (const name of policy.providerIds()) {
     policy.setProviderEnabled(name, name === targetProvider);
   }
@@ -2448,7 +2879,9 @@ test("XACPX ACP turns update providerTelemetry, reset failure streaks, and prese
   // Seed a transient failure streak and an older failed operator check.
   COOLDOWNS.cooldownProvider(targetProvider, { failureClass: "timeout" });
   assert.equal(COOLDOWNS.failureStreak(targetProvider), 1);
-  (COOLDOWNS as unknown as { cooldowns: Map<string, unknown> }).cooldowns.delete(targetProvider);
+  (
+    COOLDOWNS as unknown as { cooldowns: Map<string, unknown> }
+  ).cooldowns.delete(targetProvider);
   providerState(targetProvider).lastCheck = {
     at: new Date(Date.now() - 5000).toISOString(),
     ok: false,
@@ -2509,7 +2942,9 @@ test("XACPX ACP turns update providerTelemetry, reset failure streaks, and prese
         promptOrTask: "ping"
       })
     );
-    (COOLDOWNS as unknown as { cooldowns: Map<string, unknown> }).cooldowns.delete(targetProvider);
+    (
+      COOLDOWNS as unknown as { cooldowns: Map<string, unknown> }
+    ).cooldowns.delete(targetProvider);
     assert.equal(
       providerState(targetProvider).lastFailure?.class,
       "sign_in_required"

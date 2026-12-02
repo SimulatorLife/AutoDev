@@ -7,8 +7,8 @@ import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectFi
 import { TextField } from "../../components/forms/TextField.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspaceConfigDisabledReason } from "./config.ts";
 import { workspaceConfigurationPath as workspaceConfigPath } from "../../lib/workspace-paths.ts";
+import { workspaceConfigDisabledReason } from "./config.ts";
 import {
   workspaceConfigBadgeLabel,
   workspaceConfigBadgeVariant
@@ -90,10 +90,7 @@ export function WorkspaceConfigForm({
     [BASE_BRANCH_FIELD]: workspace.baseBranch,
     [ROLES_FIELD]: roleScopeText(workspace)
   });
-  const disabledReason = workspaceConfigDisabledReason(
-    revision,
-    catalogStatus
-  );
+  const disabledReason = workspaceConfigDisabledReason(revision, catalogStatus);
   const isDisabled = disabledReason !== null;
   // The field ids have to be unique per page: the list repeats this control on
   // every row, and two controls sharing an id leave every label ambiguous.

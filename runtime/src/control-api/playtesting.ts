@@ -531,7 +531,9 @@ function readBatchPage(
     {
       workspaceId: query.workspaceId,
       ...(f.buildSha !== undefined && { buildSha: f.buildSha }),
-      ...(f.status !== undefined && { status: f.status as (typeof PLAYTESTS_BATCH_STATES)[number] })
+      ...(f.status !== undefined && {
+        status: f.status as (typeof PLAYTESTS_BATCH_STATES)[number]
+      })
     },
     pageOptions(query)
   );
@@ -551,12 +553,15 @@ function readEpisodePage(
       ...(f.scenario !== undefined && { scenario: f.scenario }),
       ...(f.policy !== undefined && { policy: f.policy }),
       ...(f.cohort !== undefined && { cohort: f.cohort }),
-      ...(f.status !== undefined && { status: f.status as (typeof PLAYTESTS_EPISODE_STATES)[number] }),
+      ...(f.status !== undefined && {
+        status: f.status as (typeof PLAYTESTS_EPISODE_STATES)[number]
+      }),
       ...(f.gameOutcome !== undefined && {
-            gameOutcome:
-              f.gameOutcome as (typeof PLAYTESTS_GAME_OUTCOMES)[number]
-          }),
-      ...(f.reviewStatus !== undefined && { reviewStatus: f.reviewStatus as "reviewed" | "unreviewed" }),
+        gameOutcome: f.gameOutcome as (typeof PLAYTESTS_GAME_OUTCOMES)[number]
+      }),
+      ...(f.reviewStatus !== undefined && {
+        reviewStatus: f.reviewStatus as "reviewed" | "unreviewed"
+      }),
       ...(f.startedAtFrom !== undefined && { startedAtFrom: f.startedAtFrom }),
       ...(f.startedAtTo !== undefined && { startedAtTo: f.startedAtTo })
     },
@@ -573,16 +578,19 @@ function readFindingPage(
     {
       workspaceId: query.workspaceId,
       ...(f.findingId !== undefined && { findingId: f.findingId }),
-      ...(f.severity !== undefined && { severity: f.severity as PlaytestFinding["severity"] }),
-      ...(f.status !== undefined && { status: f.status as PlaytestFinding["status"] }),
+      ...(f.severity !== undefined && {
+        severity: f.severity as PlaytestFinding["severity"]
+      }),
+      ...(f.status !== undefined && {
+        status: f.status as PlaytestFinding["status"]
+      }),
       ...(f.verificationStage !== undefined && {
-            verificationStage:
-              f.verificationStage as PlaytestFinding["verificationStage"]
-          }),
+        verificationStage:
+          f.verificationStage as PlaytestFinding["verificationStage"]
+      }),
       ...(f.evidenceStatus !== undefined && {
-            evidenceStatus:
-              f.evidenceStatus as PlaytestFinding["evidenceStatus"]
-          })
+        evidenceStatus: f.evidenceStatus as PlaytestFinding["evidenceStatus"]
+      })
     },
     pageOptions(query)
   );
@@ -599,8 +607,8 @@ function readComparisonPage(
       ...(f.benchmarkId !== undefined && { benchmarkId: f.benchmarkId }),
       ...(f.experimentId !== undefined && { experimentId: f.experimentId }),
       ...(f.decision !== undefined && {
-            decision: f.decision as (typeof PLAYTESTS_DECISION_STATUSES)[number]
-          })
+        decision: f.decision as (typeof PLAYTESTS_DECISION_STATUSES)[number]
+      })
     },
     pageOptions(query)
   );
@@ -614,8 +622,12 @@ function readBenchmarkPage(
   return repository.listBenchmarks(
     {
       workspaceId: query.workspaceId,
-      ...(f.referenceBuildSha !== undefined && { referenceBuildSha: f.referenceBuildSha }),
-      ...(f.measurementVersion !== undefined && { measurementVersion: f.measurementVersion })
+      ...(f.referenceBuildSha !== undefined && {
+        referenceBuildSha: f.referenceBuildSha
+      }),
+      ...(f.measurementVersion !== undefined && {
+        measurementVersion: f.measurementVersion
+      })
     },
     pageOptions(query)
   );
@@ -630,7 +642,9 @@ function readExperimentPage(
     {
       workspaceId: query.workspaceId,
       ...(f.benchmarkId !== undefined && { benchmarkId: f.benchmarkId }),
-      ...(f.state !== undefined && { state: f.state as (typeof PLAYTESTS_EXPERIMENT_STATES)[number] })
+      ...(f.state !== undefined && {
+        state: f.state as (typeof PLAYTESTS_EXPERIMENT_STATES)[number]
+      })
     },
     pageOptions(query)
   );
@@ -646,9 +660,8 @@ function readHumanStudyPage(
       workspaceId: query.workspaceId,
       ...(f.benchmarkId !== undefined && { benchmarkId: f.benchmarkId }),
       ...(f.instrument !== undefined && {
-            instrument:
-              f.instrument as (typeof PLAYTESTS_HUMAN_INSTRUMENTS)[number]
-          }),
+        instrument: f.instrument as (typeof PLAYTESTS_HUMAN_INSTRUMENTS)[number]
+      }),
       ...(f.approved !== undefined && { approved: f.approved === "true" })
     },
     pageOptions(query)
@@ -1259,7 +1272,7 @@ function sendPlaytestingReadiness(
     },
     {
       "cache-control": "no-store",
-      ...((status === "initializing") && { "retry-after": "1" })
+      ...(status === "initializing" && { "retry-after": "1" })
     }
   );
 }

@@ -132,7 +132,9 @@ destination at a time, and the last link it entered is the one it is
 heading towards. A second intent replaces the first rather than adding
 to it.
 */
-const warmUpState: { pending: { readonly timer: ReturnType<typeof setTimeout> } | null } = { pending: null };
+const warmUpState: {
+  pending: { readonly timer: ReturnType<typeof setTimeout> } | null;
+} = { pending: null };
 
 function cancelPendingWarmUp(): void {
   if (warmUpState.pending === null) return;
@@ -155,7 +157,7 @@ export function scheduleWholePageWarmUp(
   delayMs: number = PREFETCH_INTENT_DELAY_MS
 ): void {
   cancelPendingWarmUp();
-  if ((router === null) || !destination) return;
+  if (router === null || !destination) return;
   const timer = setTimeout(() => {
     warmUpState.pending = null;
     // The cooldown is consulted when the warm-up happens rather than when
@@ -241,7 +243,12 @@ export function NavigationLink({
       onClick?.(event);
       if (!router || event.defaultPrevented) return;
       const destination = toHrefString(href);
-      if (!destination || !isPlainNavigationClick(event) || !isLocalWholePageDestination(destination)) return;
+      if (
+        !destination ||
+        !isPlainNavigationClick(event) ||
+        !isLocalWholePageDestination(destination)
+      )
+        return;
       // The Console owns this navigation: the owner asks for the destination's
       // whole page and leaves in place, and it leaves again when the answer
       // arrives. See `whole-page-navigation.ts` for why the two belong

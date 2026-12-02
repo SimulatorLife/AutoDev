@@ -112,9 +112,13 @@ function variableToFilter(
   selection: string[] | undefined,
   options: { scopeOverride?: AttributeScope } = {}
 ): NormalizedFilter | null {
-  if (!VALID_SIGNALS.has(spec.signal) ||
+  if (
+    !VALID_SIGNALS.has(spec.signal) ||
     !bindingIsValid(spec.signal, spec.scope) ||
-    !ATTRIBUTE_KEY_PATTERN.test(spec.key) || !Array.isArray(selection) || selection.length === 0) {
+    !ATTRIBUTE_KEY_PATTERN.test(spec.key) ||
+    !Array.isArray(selection) ||
+    selection.length === 0
+  ) {
     return null;
   }
   const effectiveScope = resolveVariableScope(spec, options.scopeOverride);

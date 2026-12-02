@@ -1738,7 +1738,9 @@ async function recoverInterruptedVisualBatch(input: {
       reason: "visual-discovery-session-level"
     },
     unobservedAssignments: unobservedAssignmentOutcomes(outcomes),
-    failureReason: isCancellationRequested ? null : "nonterminal-batch-recovered",
+    failureReason: isCancellationRequested
+      ? null
+      : "nonterminal-batch-recovered",
     completedAt
   };
   await repository.insertBatch(recovered);
@@ -2847,11 +2849,11 @@ function runAssignmentInApprovedSandbox(
     maxSteps:
       context.maxSteps.get(assignment.assignmentId) ?? assignment.maxSteps,
     ...(context.branchPlan !== null && {
-          branch: {
-            manifest: context.branchPlan.manifest,
-            parentEpisode: context.branchPlan.parentEpisode
-          }
-        }),
+      branch: {
+        manifest: context.branchPlan.manifest,
+        parentEpisode: context.branchPlan.parentEpisode
+      }
+    }),
     signal: context.activeRun.controller.signal,
     isApprovalActive: () => {
       const reason = approvalIsStillExact(
@@ -3256,7 +3258,11 @@ function frameEvidenceForPacket(input: {
     references.push(frame);
     frameReferencesByStep.set(step, references);
   }
-  return { frameHashes, frameRefsByStep: frameReferencesByStep, omittedArtifacts };
+  return {
+    frameHashes,
+    frameRefsByStep: frameReferencesByStep,
+    omittedArtifacts
+  };
 }
 
 function projectTraceEvents(
@@ -5901,7 +5907,9 @@ export function createPlaytestRunControl(
     createVisualPolicy = ({ target, workspacePath, policyId }) =>
       policyId === "onejev-local"
         ? new OneJevLocalVisualPolicy(target, {
-            ...(process.env.AUTODEV_ONEJEV_ENDPOINT !== undefined && { endpoint: process.env.AUTODEV_ONEJEV_ENDPOINT })
+            ...(process.env.AUTODEV_ONEJEV_ENDPOINT !== undefined && {
+              endpoint: process.env.AUTODEV_ONEJEV_ENDPOINT
+            })
           })
         : new SmartDirectVisualPolicy(target, { workspacePath })
   } = options;

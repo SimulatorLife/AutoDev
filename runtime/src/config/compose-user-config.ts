@@ -13,7 +13,10 @@ import {
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import {
+  parseArgs as parseArguments,
+  requiredArg as requiredArgument
+} from "./cli-args.ts";
 import {
   ConfigError,
   parseTomlFile,
@@ -253,13 +256,18 @@ sends a turn to an endpoint that no longer exists. The composed config keeps
 every key the portable source does not declare, so each is removed by value:
 a key the operator has since set to something else is theirs and stays.
 */
-const RETIRED_ROUTER_VALUES: ReadonlyMap<string, (value: TomlValue) => boolean> =
-  new Map([
-    ["model", (value) => typeof value === "string" && value.startsWith("autodev/")],
-    ["model_provider", (value) => value === RETIRED_ROUTER_PROVIDER],
-    ["openai_base_url", (value) => value === "http://127.0.0.1:4100/v1"],
-    ["model_catalog_json", (value) => value === "./codex-model-catalog.json"]
-  ]);
+const RETIRED_ROUTER_VALUES: ReadonlyMap<
+  string,
+  (value: TomlValue) => boolean
+> = new Map([
+  [
+    "model",
+    (value) => typeof value === "string" && value.startsWith("autodev/")
+  ],
+  ["model_provider", (value) => value === RETIRED_ROUTER_PROVIDER],
+  ["openai_base_url", (value) => value === "http://127.0.0.1:4100/v1"],
+  ["model_catalog_json", (value) => value === "./codex-model-catalog.json"]
+]);
 
 const RETIRED_ROUTER_PROVIDER = "local_model_router";
 
@@ -406,7 +414,9 @@ if (isEntryPoint(import.meta.url)) {
       // plugins Codex installed are the ones under that directory.
       {
         bundledPlugins: listBundledPlugins(path.dirname(existingConfig)),
-        ...(values["permissions-source"] && { permissionsSource: values["permissions-source"] })
+        ...(values["permissions-source"] && {
+          permissionsSource: values["permissions-source"]
+        })
       }
     );
   } catch (error) {

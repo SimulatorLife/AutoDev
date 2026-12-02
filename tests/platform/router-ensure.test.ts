@@ -445,9 +445,18 @@ test("launchdOwnsListener requires both the launchd child pid and the listening 
     listenerPid: () => 9999
   });
   const options = defaultOptions("/tmp/x");
-  assert.equal(__testing.launchdOwnsListener(dependencies1, options, 4242), true);
-  assert.equal(__testing.launchdOwnsListener(dependencies2, options, 4242), false);
-  assert.equal(__testing.launchdOwnsListener(dependencies1, options, null), false);
+  assert.equal(
+    __testing.launchdOwnsListener(dependencies1, options, 4242),
+    true
+  );
+  assert.equal(
+    __testing.launchdOwnsListener(dependencies2, options, 4242),
+    false
+  );
+  assert.equal(
+    __testing.launchdOwnsListener(dependencies1, options, null),
+    false
+  );
 });
 
 test("ensureViaLaunchd returns 0 when the loaded job owns a healthy listener", async () => {
@@ -464,7 +473,10 @@ test("ensureViaLaunchd returns 0 when the loaded job owns a healthy listener", a
       probeResult: true,
       listenerPid: () => 4242
     });
-    const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
+    const result = await __testing.ensureViaLaunchd(
+      dependencies,
+      defaultOptions(home)
+    );
     assert.equal(result, 0);
   });
 });
@@ -483,7 +495,10 @@ test("ensureViaLaunchd returns 1 when the loaded job is healthy but does not own
       probeResult: true,
       listenerPid: () => 9999
     });
-    const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
+    const result = await __testing.ensureViaLaunchd(
+      dependencies,
+      defaultOptions(home)
+    );
     assert.equal(result, 1);
   });
 });
@@ -503,7 +518,10 @@ test("ensureViaLaunchd returns 1 when kickstart fails to produce a healthy owner
       probeResult: false,
       listenerPid: () => 4242
     });
-    const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
+    const result = await __testing.ensureViaLaunchd(
+      dependencies,
+      defaultOptions(home)
+    );
     assert.equal(result, 1);
   });
 });
@@ -517,7 +535,10 @@ test("ensureViaLaunchd returns 2 when not loaded and no plist exists", async () 
       fs,
       probeResult: false
     });
-    const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
+    const result = await __testing.ensureViaLaunchd(
+      dependencies,
+      defaultOptions(home)
+    );
     assert.equal(result, 2);
   });
 });
@@ -535,7 +556,10 @@ test("ensureViaLaunchd returns 2 when not loaded but a healthy untracked port is
       fs,
       probeResult: true
     });
-    const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
+    const result = await __testing.ensureViaLaunchd(
+      dependencies,
+      defaultOptions(home)
+    );
     assert.equal(result, 2);
   });
 });
@@ -562,7 +586,10 @@ test("ensureViaLaunchd bootstraps and returns 0 when the plist exists and the li
       },
       listenerPid: () => 7777
     });
-    const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
+    const result = await __testing.ensureViaLaunchd(
+      dependencies,
+      defaultOptions(home)
+    );
     assert.equal(result, 0);
     assert.equal(
       dependencies.fake.calls.some((c) => c[0] === "bootstrap"),

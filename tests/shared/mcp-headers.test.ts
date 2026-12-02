@@ -8,7 +8,8 @@ import {
   codexEnvironmentHeaders,
   environmentVariableName,
   type RemoteBackendSpec,
-  resolveRemoteMcpHeaders} from "@simulatorlife/autodev-runtime/shared/mcp-headers";
+  resolveRemoteMcpHeaders
+} from "@simulatorlife/autodev-runtime/shared/mcp-headers";
 
 const URL = "https://mcp.example.invalid/mcp";
 

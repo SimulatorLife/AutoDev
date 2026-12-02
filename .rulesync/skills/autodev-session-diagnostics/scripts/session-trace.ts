@@ -119,7 +119,8 @@ function parseArguments(
   let recent: number | null = null;
   let scanRecent: number | null = null;
   let controlApiUrl =
-    environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || DEFAULT_CONTROL_API_BASE_URL;
+    environment.AUTODEV_CONTROL_API_BASE_URL?.trim() ||
+    DEFAULT_CONTROL_API_BASE_URL;
   let isCustomPaths = false;
   const flags: Record<BooleanCliFlag, boolean> = {
     items: false,
@@ -211,7 +212,10 @@ function readControlApiToken(
     if (!line || line.startsWith("#")) continue;
     const assignment = line.startsWith("export ") ? line.slice(7).trim() : line;
     const separator = assignment.indexOf("=");
-    if ((separator < 1) || (assignment.slice(0, separator).trim() !== "AUTODEV_CONTROL_API_TOKEN"))
+    if (
+      separator < 1 ||
+      assignment.slice(0, separator).trim() !== "AUTODEV_CONTROL_API_TOKEN"
+    )
       continue;
     const raw = assignment.slice(separator + 1).trim();
     const quoted =
@@ -286,7 +290,10 @@ found by walking up for the CLI entry point.
 */
 function findRepositoryRoot(environment: NodeJS.ProcessEnv): string | null {
   const fromEnvironment = environment.AUTODEV_REPO_ROOT?.trim();
-  if (fromEnvironment && existsSync(path.join(fromEnvironment, CLI_RELATIVE_PATH)))
+  if (
+    fromEnvironment &&
+    existsSync(path.join(fromEnvironment, CLI_RELATIVE_PATH))
+  )
     return fromEnvironment;
   let directory = path.dirname(fileURLToPath(import.meta.url));
   for (let depth = 0; depth < 8; depth += 1) {

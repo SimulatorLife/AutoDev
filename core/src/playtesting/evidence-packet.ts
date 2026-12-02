@@ -782,10 +782,11 @@ export function assertPlaytestEvidencePacket(
       window.endStep < window.startStep ||
       !Array.isArray(window.selectionReasons) ||
       window.selectionReasons.length === 0 ||
-      window.selectionReasons.some((reason) =>
-        !["event-bearing-step", "terminal", "ordinary-sample"].includes(
-          String(reason)
-        )
+      window.selectionReasons.some(
+        (reason) =>
+          !["event-bearing-step", "terminal", "ordinary-sample"].includes(
+            String(reason)
+          )
       ) ||
       !Array.isArray(window.steps) ||
       window.steps.length !==

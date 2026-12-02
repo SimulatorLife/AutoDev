@@ -265,7 +265,9 @@ function sandboxFixture(
     );
   };
   const notify = (method: string, parameters: unknown): void => {
-    stdout.write(JSON.stringify({ jsonrpc: "2.0", method, params: parameters }) + "\n");
+    stdout.write(
+      JSON.stringify({ jsonrpc: "2.0", method, params: parameters }) + "\n"
+    );
   };
   const handleBranchRequest = (
     method: string,
@@ -369,10 +371,12 @@ function sandboxFixture(
           revision,
           actions: options.noLegalActions
             ? []
-            : options.singleLegalAction || options.branchAlternativeNotLegal ? [{ actionId: "advance", description: "Advance" }] : [
-                    { actionId: "advance", description: "Advance" },
-                    { actionId: "wait", description: "Wait" }
-                  ]
+            : options.singleLegalAction || options.branchAlternativeNotLegal
+              ? [{ actionId: "advance", description: "Advance" }]
+              : [
+                  { actionId: "advance", description: "Advance" },
+                  { actionId: "wait", description: "Wait" }
+                ]
         });
         return;
       }

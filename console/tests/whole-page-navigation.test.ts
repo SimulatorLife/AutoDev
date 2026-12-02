@@ -94,7 +94,10 @@ test("a navigation asks for the destination's whole page before it leaves", () =
   clearWholePageNavigationForTests();
   clearBrowserAddress();
   const { router, prefetches, pushes } = createRouter();
-  navigateToWholePage(router, "/providers/claude", { mode: "push", scroll: false });
+  navigateToWholePage(router, "/providers/claude", {
+    mode: "push",
+    scroll: false
+  });
   assert.deepEqual(
     prefetches,
     ["/providers/claude"],
@@ -274,7 +277,10 @@ test("a navigation carries the scroll it was given", () => {
   clearWholePageNavigationForTests();
   clearBrowserAddress();
   const { router, pushes } = createRouter();
-  navigateToWholePage(router, "/providers/claude", { mode: "push", scroll: true });
+  navigateToWholePage(router, "/providers/claude", {
+    mode: "push",
+    scroll: true
+  });
   assert.deepEqual(pushes, [{ href: "/providers/claude", scroll: true }]);
 });
 

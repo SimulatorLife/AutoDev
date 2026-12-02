@@ -588,17 +588,17 @@ test("missing evidence is reported in one word, from one constant", () => {
       )
         continue;
       const source = readFileSync(file, "utf8");
-      let inBlockComment = false;
+      let isInBlockComment = false;
       source.split("\n").forEach((line, index) => {
         const trimmed = line.trim();
         // A comment quoting the word is documentation of the rule, not a
         // violation of it, and the component's own doc is mostly that.
-        if (inBlockComment) {
-          if (trimmed.includes("*/")) inBlockComment = false;
+        if (isInBlockComment) {
+          if (trimmed.includes("*/")) isInBlockComment = false;
           return;
         }
         if (trimmed.startsWith("/*")) {
-          if (!trimmed.includes("*/")) inBlockComment = true;
+          if (!trimmed.includes("*/")) isInBlockComment = true;
           return;
         }
         if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
@@ -15575,9 +15575,18 @@ test("next dev and the production build never share a dist directory", () => {
   // read the production build from console/.next.
   assert.equal(CONSOLE_BUILD_DIST_DIR, ".next");
   assert.notEqual(CONSOLE_DEV_DIST_DIR, CONSOLE_BUILD_DIST_DIR);
-  assert.equal(consoleDistributionDirectory(PHASE_DEVELOPMENT_SERVER), CONSOLE_DEV_DIST_DIR);
-  assert.equal(consoleDistributionDirectory(PHASE_PRODUCTION_BUILD), CONSOLE_BUILD_DIST_DIR);
-  assert.equal(consoleDistributionDirectory(PHASE_PRODUCTION_SERVER), CONSOLE_BUILD_DIST_DIR);
+  assert.equal(
+    consoleDistributionDirectory(PHASE_DEVELOPMENT_SERVER),
+    CONSOLE_DEV_DIST_DIR
+  );
+  assert.equal(
+    consoleDistributionDirectory(PHASE_PRODUCTION_BUILD),
+    CONSOLE_BUILD_DIST_DIR
+  );
+  assert.equal(
+    consoleDistributionDirectory(PHASE_PRODUCTION_SERVER),
+    CONSOLE_BUILD_DIST_DIR
+  );
 });
 
 test("ToolsView applies URL-addressable source and role filters without losing catalog coverage banner", () => {

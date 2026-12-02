@@ -208,7 +208,10 @@ function tunnelBinary(environment: NodeJS.ProcessEnv): string {
     binary ? "upgrade" : "install",
     "openai/tools/tunnel-client"
   ]);
-  execFileSync(invocation.command, invocation.args, { env: environment, stdio: "inherit" });
+  execFileSync(invocation.command, invocation.args, {
+    env: environment,
+    stdio: "inherit"
+  });
   binary = resolveCommandOnPath("tunnel-client", searchPath);
   if (!binary || !supported(binary))
     throw new Error("OpenAI tunnel-client >= 0.0.21 is required");
@@ -240,7 +243,8 @@ export function tunnelMetadata(
   // CONTROL_PLANE_API_KEY / OPENAI_API_KEY / OPENAI_ADMIN_KEY; adapt at this
   // external subprocess boundary without exposing CONTROL_PLANE_API_KEY elsewhere.
   if (arguments_[0] === "get" && childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV]) {
-    childEnvironment.CONTROL_PLANE_API_KEY = childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV];
+    childEnvironment.CONTROL_PLANE_API_KEY =
+      childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV];
     delete childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV];
   }
   try {
@@ -403,7 +407,7 @@ export function withTunnelProfileChannels(
   let end = start + 1;
   while (end < lines.length) {
     const line = lines[end]!;
-    if ((line.trim() === "") || !/^\s/u.test(line)) break;
+    if (line.trim() === "" || !/^\s/u.test(line)) break;
     end += 1;
   }
   const block = renderTunnelProfileChannels(channels);
@@ -468,10 +472,12 @@ function defaultTunnelDependencies(): ChatgptTunnelDependencies {
     tunnelBinary,
     metadata: tunnelMetadata,
     create: createTunnel,
-    readKey: (environment) => readKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment),
+    readKey: (environment) =>
+      readKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment),
     writeKey: (key, environment) =>
       writeKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, key, environment),
-    deleteKey: (environment) => deleteKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment)
+    deleteKey: (environment) =>
+      deleteKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment)
   };
 }
 
@@ -559,7 +565,9 @@ export async function chatgptTunnelStatus(
     revision: controlRevision(paths, surfaces.reviewed),
     configured: prior !== undefined,
     enabled: state?.enabled === true,
-    ready: state?.enabled === true && (await checkChatgptTunnel(paths, dependencies)),
+    ready:
+      state?.enabled === true &&
+      (await checkChatgptTunnel(paths, dependencies)),
     roles: surfaces.roles,
     tunnelId: prior?.tunnelId ?? null
   };
@@ -600,7 +608,15 @@ export async function ensureChatgptTunnel(
     );
   ensurePrivateDirectory(directory);
   await withInstallLock(directory, () =>
-    reconcile(paths, directory, stateFile, mode, environment, mutation, dependencies)
+    reconcile(
+      paths,
+      directory,
+      stateFile,
+      mode,
+      environment,
+      mutation,
+      dependencies
+    )
   );
 }
 
@@ -642,7 +658,14 @@ async function reconcile(
     mode === "disable" ||
     (mode === "reconcile" && state?.enabled === false)
   ) {
-    disable(paths, stateFile, prior, mutation?.action === "forget", environment, dependencies);
+    disable(
+      paths,
+      stateFile,
+      prior,
+      mutation?.action === "forget",
+      environment,
+      dependencies
+    );
     return;
   }
   const gateway = readMcpGatewayState(paths.codexHome);
@@ -652,7 +675,8 @@ async function reconcile(
     );
   const launchd = dependencies.launchd();
   const org =
-    environment.AUTODEV_CHATGPT_ORGANIZATION_ID?.trim() || prior?.organizationId;
+    environment.AUTODEV_CHATGPT_ORGANIZATION_ID?.trim() ||
+    prior?.organizationId;
   const workspaceId =
     environment.AUTODEV_CHATGPT_WORKSPACE_ID?.trim() || prior?.workspaceId;
   if (!org || !workspaceId)
@@ -681,7 +705,10 @@ async function reconcile(
     );
   const servicePath = serviceSearchPath(paths.home, [node, binary]);
   const cleanEnvironment = { HOME: paths.home, PATH: servicePath };
-  const runtimeEnvironment = { ...cleanEnvironment, [CHATGPT_TUNNEL_API_KEY_ENV]: rawKey };
+  const runtimeEnvironment = {
+    ...cleanEnvironment,
+    [CHATGPT_TUNNEL_API_KEY_ENV]: rawKey
+  };
   const idFile = path.join(directory, "tunnel-id");
   const existingId =
     environment.CONTROL_PLANE_TUNNEL_ID?.trim() ||
@@ -974,7 +1001,9 @@ export async function runChatgptTunnelDaemon(
     );
     return 1;
   }
-  if (!(await (dependencies.waitForGateway ?? waitForMcpGateway)(gateway.mcpPort))) {
+  if (
+    !(await (dependencies.waitForGateway ?? waitForMcpGateway)(gateway.mcpPort))
+  ) {
     process.stderr.write("AutoDev MCP gateway is not ready\n");
     return 1;
   }

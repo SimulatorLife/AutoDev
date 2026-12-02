@@ -179,7 +179,10 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
     const previousRow = (y - 1) * stride;
     for (let x = 0; x < stride; x += 1) {
       const value = raw[sourceRow + x]!;
-      const left = x >= bytesPerPixel ? reconstructed[destinationRow + x - bytesPerPixel]! : 0;
+      const left =
+        x >= bytesPerPixel
+          ? reconstructed[destinationRow + x - bytesPerPixel]!
+          : 0;
       const up = y > 0 ? reconstructed[previousRow + x]! : 0;
       const upLeft =
         y > 0 && x >= bytesPerPixel
@@ -189,7 +192,8 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
       if (filterType === 1) out = (value + left) & 0xff;
       else if (filterType === 2) out = (value + up) & 0xff;
       else if (filterType === 3) out = (value + ((left + up) >> 1)) & 0xff;
-      else if (filterType === 4) out = (value + paethPredictor(left, up, upLeft)) & 0xff;
+      else if (filterType === 4)
+        out = (value + paethPredictor(left, up, upLeft)) & 0xff;
       else if (filterType !== 0) return null;
       reconstructed[destinationRow + x] = out;
     }
@@ -537,7 +541,10 @@ export function selectHighlightClipWindows(
   const ordered = orderedFramesFromLocators(frameLocators);
   if (ordered.length < MIN_FRAMES_PER_CLIP) return [];
 
-  const maxFrames = Math.min(PLAYTEST_HIGHLIGHT_MAX_FRAMES_PER_CLIP, ordered.length);
+  const maxFrames = Math.min(
+    PLAYTEST_HIGHLIGHT_MAX_FRAMES_PER_CLIP,
+    ordered.length
+  );
   const windows: HighlightClipWindow[] = [];
   const seenSignatures = new Set<string>();
 
@@ -567,10 +574,15 @@ export function selectHighlightClipWindows(
 
   const anomaly = signals.find((s) => s.isAnomaly === true);
   if (anomaly) {
-    const slice = windowAroundStep(ordered, anomaly.step, Math.min(6, maxFrames));
+    const slice = windowAroundStep(
+      ordered,
+      anomaly.step,
+      Math.min(6, maxFrames)
+    );
     tryAdd(
       "anomaly-or-termination",
-      anomaly.label?.trim() || `Anomaly / termination around step ${anomaly.step}`,
+      anomaly.label?.trim() ||
+        `Anomaly / termination around step ${anomaly.step}`,
       slice
     );
   }
@@ -584,7 +596,8 @@ export function selectHighlightClipWindows(
     );
     tryAdd(
       "event-sequence",
-      transition.label?.trim() || `Key event sequence around step ${transition.step}`,
+      transition.label?.trim() ||
+        `Key event sequence around step ${transition.step}`,
       slice
     );
   }
@@ -598,7 +611,8 @@ export function selectHighlightClipWindows(
     );
     tryAdd(
       "progress-milestone",
-      milestone.label?.trim() || `Progress milestone around step ${milestone.step}`,
+      milestone.label?.trim() ||
+        `Progress milestone around step ${milestone.step}`,
       slice
     );
   }

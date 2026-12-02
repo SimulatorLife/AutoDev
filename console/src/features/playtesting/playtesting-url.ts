@@ -188,7 +188,7 @@ function parseSessionSelection(value: string | undefined): {
   const parts = value.split(",");
   const episodeIds: string[] = [];
   for (const part of parts) {
-    if ((part.length === 0) || !SESSION_ID_PATTERN.test(part))
+    if (part.length === 0 || !SESSION_ID_PATTERN.test(part))
       return { episodeIds: [], invalid: true };
     if (!episodeIds.includes(part)) episodeIds.push(part);
   }
@@ -312,7 +312,8 @@ export function parsePlaytestingScope(
     candidateReviewId && REVIEW_ID_PATTERN.test(candidateReviewId)
       ? candidateReviewId
       : null;
-  const isReviewInvalid = candidateReviewId !== null && selectedReviewId === null;
+  const isReviewInvalid =
+    candidateReviewId !== null && selectedReviewId === null;
   const candidateSelectedFindingId = rawFinding?.trim() || null;
   const selectedFindingId =
     candidateSelectedFindingId &&

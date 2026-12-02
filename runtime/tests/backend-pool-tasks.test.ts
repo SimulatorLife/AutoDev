@@ -301,7 +301,10 @@ async function waitForReap(
 test("protocol negotiation follows the pinned SDK on both MCP boundaries", async () => {
   const f = await fixture();
   try {
-    for (const requested of [...SUPPORTED_PROTOCOL_VERSIONS, "unsupported-fixture"]) {
+    for (const requested of [
+      ...SUPPORTED_PROTOCOL_VERSIONS,
+      "unsupported-fixture"
+    ]) {
       const { body } = await f.request(null, "initialize", {
         protocolVersion: requested,
         capabilities: {}
@@ -426,17 +429,19 @@ test(
       const unlinked = grant("private-client-session", false);
       const create = async (token: string) =>
         CreateTaskResultSchema.parse(
-          (await f.request(session, "tools/call", {
-            name: "echo",
-            arguments: {},
-            task: { ttl: TTL_MS },
-            _meta: {
-              [SESSION_GRANT_META_KEY]: token,
-              role: "orchestrator",
-              workspace: "spoofed",
-              sessionId: "spoofed-session"
-            }
-          })).body.result
+          (
+            await f.request(session, "tools/call", {
+              name: "echo",
+              arguments: {},
+              task: { ttl: TTL_MS },
+              _meta: {
+                [SESSION_GRANT_META_KEY]: token,
+                role: "orchestrator",
+                workspace: "spoofed",
+                sessionId: "spoofed-session"
+              }
+            })
+          ).body.result
         ).task;
       const first = await create(verified);
       await create(unlinked);
@@ -772,19 +777,35 @@ test(
         /foreign-task-fixture-private/u
       );
       const rejected = await create(other, "error");
-      assert.equal(rejected.body.error?.message, "Backend task creation unavailable");
-      assert.doesNotMatch(JSON.stringify(rejected.body), /foreign-task-fixture-private/u);
+      assert.equal(
+        rejected.body.error?.message,
+        "Backend task creation unavailable"
+      );
+      assert.doesNotMatch(
+        JSON.stringify(rejected.body),
+        /foreign-task-fixture-private/u
+      );
       assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, false);
 
       const duplicate = await create(other, "duplicate");
-      assert.equal(duplicate.body.error?.message, "Backend task creation unavailable");
+      assert.equal(
+        duplicate.body.error?.message,
+        "Backend task creation unavailable"
+      );
       assert.equal(duplicate.body.result, undefined);
-      assert.doesNotMatch(JSON.stringify(duplicate.body), /foreign-task-fixture-private/u);
+      assert.doesNotMatch(
+        JSON.stringify(duplicate.body),
+        /foreign-task-fixture-private/u
+      );
       assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, true);
       assert.equal(f.pool.stats().fixture?.retainedTasks, 1);
-      const denied = await f.request(other, "tasks/get", { taskId: task.taskId });
+      const denied = await f.request(other, "tasks/get", {
+        taskId: task.taskId
+      });
       assert.equal(denied.body.error?.message, "Task not found");
-      const original = await f.request(owner, "tasks/get", { taskId: task.taskId });
+      const original = await f.request(owner, "tasks/get", {
+        taskId: task.taskId
+      });
       assert.equal(TaskSchema.parse(original.body.result).status, "working");
       assert.equal(observations.snapshot().servers[0]?.failures, 2);
     } finally {
@@ -799,9 +820,15 @@ test(
         arguments: { fixtureReceipt: "malformed" },
         task: { ttl: TTL_MS }
       });
-      assert.equal(reply.body.error?.message, "Backend task creation unavailable");
+      assert.equal(
+        reply.body.error?.message,
+        "Backend task creation unavailable"
+      );
       assert.equal(reply.body.result, undefined);
-      assert.doesNotMatch(JSON.stringify(reply.body), /foreign-task-fixture-private/u);
+      assert.doesNotMatch(
+        JSON.stringify(reply.body),
+        /foreign-task-fixture-private/u
+      );
       assert.equal(malformed.pool.stats().fixture?.uncertainTaskCreation, true);
       assert.equal(malformed.pool.stats().fixture?.retainedTasks, 0);
     } finally {
@@ -820,11 +847,13 @@ test(
       const other = await f.open();
       const create = async (session: string) =>
         CreateTaskResultSchema.parse(
-          (await f.request(session, "tools/call", {
-            name: "echo",
-            arguments: {},
-            task: { ttl: TTL_MS }
-          })).body.result
+          (
+            await f.request(session, "tools/call", {
+              name: "echo",
+              arguments: {},
+              task: { ttl: TTL_MS }
+            })
+          ).body.result
         ).task;
       const own = await create(owner);
       const foreign = await create(other);
@@ -841,19 +870,31 @@ test(
           taskId: own.taskId,
           _meta: { fixtureStatus }
         });
-        assert.equal(invalid.body.error?.message, "Backend task reply unavailable");
+        assert.equal(
+          invalid.body.error?.message,
+          "Backend task reply unavailable"
+        );
         assert.equal(invalid.body.result, undefined);
-        assert.doesNotMatch(JSON.stringify(invalid.body), /foreign-task-fixture-private/u);
+        assert.doesNotMatch(
+          JSON.stringify(invalid.body),
+          /foreign-task-fixture-private/u
+        );
       }
       const valid = await f.request(owner, "tasks/get", {
         taskId: own.taskId,
         _meta: { fixtureStatus: "metadata" }
       });
       assert.equal(TaskSchema.parse(valid.body.result).status, "working");
-      assert.doesNotMatch(JSON.stringify(valid.body), /foreign-task-fixture-private/u);
+      assert.doesNotMatch(
+        JSON.stringify(valid.body),
+        /foreign-task-fixture-private/u
+      );
       // Foreign terminal receipts must not start the other owner's TTL.
       await delay(TTL_MS + IDLE_MS, undefined, { signal: t.signal });
-      for (const [session, task] of [[owner, own], [other, foreign]] as const) {
+      for (const [session, task] of [
+        [owner, own],
+        [other, foreign]
+      ] as const) {
         const unchanged = await f.request(session, "tasks/get", {
           taskId: task.taskId
         });
@@ -881,8 +922,7 @@ test(
     const pending = Promise.withResolvers<void>();
     const observations = new GatewayCallObservations({
       onRecord: () => {
-        if (observations.snapshot().inFlight?.scopes.length)
-          pending.resolve();
+        if (observations.snapshot().inFlight?.scopes.length) pending.resolve();
       }
     });
     const f = await fixture(false, observations);

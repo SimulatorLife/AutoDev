@@ -43,9 +43,7 @@ import {
 } from "cockatiel";
 
 import { loadCodexAuth } from "../providers/codex-auth.ts";
-import {
-  ROUTING_POLICY
-} from "./routing-state.ts";
+import { ROUTING_POLICY } from "./routing-state.ts";
 
 export const ROUTER_INSTANCE_ID = randomUUID();
 
@@ -129,8 +127,7 @@ export const PROBE_RETRY_TIMEOUT_MS = Math.max(1500, PROBE_TIMEOUT_MS * 2);
 export const activeProviderRequests = new Map<string, number>();
 const externalProviderRequests = new Map<string, number>();
 let localProviderRequestsListener:
-  | ((counts: Record<string, number>) => void)
-  | null = null;
+  ((counts: Record<string, number>) => void) | null = null;
 
 export function setLocalProviderRequestsListener(
   listener: ((counts: Record<string, number>) => void) | null
@@ -390,7 +387,8 @@ export function fallbackable(status: number, body: unknown): boolean {
   if (status === 400 && INVALID_MODEL_PATTERN.test(String(body ?? ""))) {
     return true;
   }
-  if (providerRequestUnsupported(body) || providerToolChannelUnavailable(body)) return true;
+  if (providerRequestUnsupported(body) || providerToolChannelUnavailable(body))
+    return true;
   return FALLBACKABLE_BODY_REGEX.test(String(body ?? ""));
 }
 

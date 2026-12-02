@@ -118,7 +118,10 @@ function harness(options: { readonly installed?: boolean } = {}): Harness {
   process.env.AUTODEV_CONTROL_VIEWERS = `${OPERATOR_ACTOR}-viewer`;
   reloadExecutionContract();
 
-  const restoreEnvironment = (name: string, previous: string | undefined): void => {
+  const restoreEnvironment = (
+    name: string,
+    previous: string | undefined
+  ): void => {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
   };

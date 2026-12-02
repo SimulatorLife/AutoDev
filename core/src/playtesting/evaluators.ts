@@ -254,8 +254,12 @@ function deepEqual(a: unknown, b: unknown): boolean {
     typeof b === "object" &&
     b !== null
   ) {
-    const aKeys = Object.keys(a as Record<string, unknown>).sort(compareStrings);
-    const bKeys = Object.keys(b as Record<string, unknown>).sort(compareStrings);
+    const aKeys = Object.keys(a as Record<string, unknown>).sort(
+      compareStrings
+    );
+    const bKeys = Object.keys(b as Record<string, unknown>).sort(
+      compareStrings
+    );
     if (aKeys.length !== bKeys.length) return false;
     return aKeys.every(
       (key, index) =>
@@ -285,7 +289,7 @@ export function categorizeMiniPxiEnjValue(
   value: number
 ): PlaytestMiniPxiCategory {
   if (
-    !Number.isInteger(value) ||
+    !Number.isSafeInteger(value) ||
     value < PLAYTESTS_MINIPXI_ENJ_MIN ||
     value > PLAYTESTS_MINIPXI_ENJ_MAX
   ) {

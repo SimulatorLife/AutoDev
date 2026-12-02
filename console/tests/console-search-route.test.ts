@@ -88,9 +88,12 @@ test("console search API reports total source and configuration failure", async 
     throw new Error("configuration must prevent a request");
   });
   assert.equal(missingConfig.response.status, 503);
-  assert.deepEqual(
-    (await missingConfig.response.json()).unavailableSources,
-    ["configuration", "providers", "models", "agentRoles", "workspaces"]
-  );
+  assert.deepEqual((await missingConfig.response.json()).unavailableSources, [
+    "configuration",
+    "providers",
+    "models",
+    "agentRoles",
+    "workspaces"
+  ]);
   assert.deepEqual(missingConfig.requests, []);
 });

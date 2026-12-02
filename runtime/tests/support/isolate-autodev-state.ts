@@ -31,7 +31,8 @@ function isWithinOrEqual(root: string, candidate: string): boolean {
 const liveHome = homedir();
 const liveCodexHome = join(liveHome, ".codex");
 const liveAutodevHome = join(liveHome, ".autodev");
-const isPreserveLiveEnvironment = process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
+const isPreserveLiveEnvironment =
+  process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
 
 if (
   !isPreserveLiveEnvironment &&

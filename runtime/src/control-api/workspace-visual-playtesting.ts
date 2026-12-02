@@ -337,7 +337,9 @@ async function approveTarget(
     limits: parsed.body.limits,
     // The no-progress thresholds, when the operator set them. An approval
     // without them is measured against the defaults.
-    ...(parsed.body.progressPolicy !== undefined && { progressPolicy: parsed.body.progressPolicy }),
+    ...(parsed.body.progressPolicy !== undefined && {
+      progressPolicy: parsed.body.progressPolicy
+    }),
     approvedAt: now.toISOString(),
     approvedBy: actor.actor,
     revokedAt: null,

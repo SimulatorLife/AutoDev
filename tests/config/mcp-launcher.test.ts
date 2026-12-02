@@ -330,11 +330,14 @@ test("the launcher resolves installed tools from the home the server runs with",
       args: ["mcp"],
       pathPrepend: []
     });
-    assert.deepEqual(resolveMcpCommand(MCP_SERVER_CODEGRAPHCONTEXT, environment), {
-      binary: join(bin, "codegraphcontext"),
-      args: ["mcp", "start"],
-      pathPrepend: []
-    });
+    assert.deepEqual(
+      resolveMcpCommand(MCP_SERVER_CODEGRAPHCONTEXT, environment),
+      {
+        binary: join(bin, "codegraphcontext"),
+        args: ["mcp", "start"],
+        pathPrepend: []
+      }
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -434,7 +437,10 @@ test("findCocoindexProjectRoot agrees with the ancestor walk ccc performs", () =
 
     mkdirSync(join(repository, ".cocoindex_code"));
     // A bare settings directory is ccc's user-level home, not a project.
-    writeFileSync(join(repository, ".cocoindex_code", "global_settings.yml"), "");
+    writeFileSync(
+      join(repository, ".cocoindex_code", "global_settings.yml"),
+      ""
+    );
     assert.equal(findCocoindexProjectRoot(nested), null);
 
     writeFileSync(join(repository, ".cocoindex_code", "settings.yml"), "");

@@ -4,6 +4,7 @@ import test from "node:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import {
+  GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_NAME,
@@ -31,22 +32,26 @@ function fixture(
       ]
     }),
     listResources: async () => ({
-      resources: [{
-        name: GOAL_UI_NAME,
-        uri: GOAL_UI_URI,
-        mimeType: GOAL_UI_MIME
-      }]
+      resources: [
+        {
+          name: GOAL_UI_NAME,
+          uri: GOAL_UI_URI,
+          mimeType: GOAL_UI_MIME
+        }
+      ]
     }),
     listResourceTemplates: async () => ({ resourceTemplates: [] }),
-    readResource: async (params) => {
-      assert.equal(params.uri, GOAL_UI_URI);
+    readResource: async (parameters) => {
+      assert.equal(parameters.uri, GOAL_UI_URI);
       return {
-        contents: [{
-          uri: GOAL_UI_URI,
-          mimeType: GOAL_UI_MIME,
-          text: GOAL_UI_HTML,
-          _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
-        }]
+        contents: [
+          {
+            uri: GOAL_UI_URI,
+            mimeType: GOAL_UI_MIME,
+            text: GOAL_UI_HTML,
+            _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
+          }
+        ]
       };
     },
     ...overrides
@@ -55,6 +60,37 @@ function fixture(
 
 test("installer inventory accepts exactly the approved static goal UI", async () => {
   await verifyApprovedMcpInventory(fixture(), expectedTools, toolName);
+});
+
+test("installer inventory preserves the app-only diagnostic claim metadata", async () => {
+  const claimName = "workspace__" + GOAL_UI_CLAIM_TOOL;
+  const baseline = fixture();
+  const { tools } = await baseline.listTools();
+  const claim = {
+    name: claimName,
+    inputSchema: { type: "object" } as const,
+    _meta: { ui: { visibility: ["app"] } }
+  };
+  const expected = [...expectedTools, claimName];
+  await verifyApprovedMcpInventory(
+    fixture({ listTools: async () => ({ tools: [...tools, claim] }) }),
+    expected,
+    toolName
+  );
+  for (const ui of [{}, { visibility: ["model", "app"] }]) {
+    await assert.rejects(
+      verifyApprovedMcpInventory(
+        fixture({
+          listTools: async () => ({
+            tools: [...tools, { ...claim, _meta: { ui } }]
+          })
+        }),
+        expected,
+        toolName
+      ),
+      /claim metadata/u
+    );
+  }
 });
 
 test("installer inventory rejects resources on unapproved and local surfaces", async () => {
@@ -69,7 +105,8 @@ test("installer inventory rejects resources on unapproved and local surfaces", a
         tools: [{ name: "read_text_file", inputSchema: { type: "object" } }]
       }),
       listResources: async () => assert.fail("unapproved resource listing"),
-      listResourceTemplates: async () => assert.fail("unapproved template listing"),
+      listResourceTemplates: async () =>
+        assert.fail("unapproved template listing"),
       readResource: async () => assert.fail("unapproved resource read")
     }),
     ["read_text_file"]
@@ -106,7 +143,10 @@ test("installer inventory rejects missing metadata, extra tools and duplicate to
   const fileTool = { name: expectedTools[0]!, inputSchema };
   for (const tools of [
     [fileTool, { ...approvedTool, _meta: {} }],
-    [fileTool, { ...approvedTool, _meta: { ui: { resourceUri: "ui://other" } } }],
+    [
+      fileTool,
+      { ...approvedTool, _meta: { ui: { resourceUri: "ui://other" } } }
+    ],
     [fileTool, approvedTool, fileTool],
     [fileTool, approvedTool, { name: "unapproved", inputSchema }]
   ]) {
@@ -122,7 +162,11 @@ test("installer inventory rejects missing metadata, extra tools and duplicate to
 });
 
 test("installer inventory rejects extra resources, incomplete catalogues, and templates", async () => {
-  const descriptor = { name: GOAL_UI_NAME, uri: GOAL_UI_URI, mimeType: GOAL_UI_MIME };
+  const descriptor = {
+    name: GOAL_UI_NAME,
+    uri: GOAL_UI_URI,
+    mimeType: GOAL_UI_MIME
+  };
   for (const result of [
     { resources: [] },
     { resources: [descriptor, { name: "other", uri: "ui://other" }] },
@@ -142,7 +186,9 @@ test("installer inventory rejects extra resources, incomplete catalogues, and te
     verifyApprovedMcpInventory(
       fixture({
         listResourceTemplates: async () => ({
-          resourceTemplates: [{ name: "dynamic", uriTemplate: "file:///{path}" }]
+          resourceTemplates: [
+            { name: "dynamic", uriTemplate: "file:///{path}" }
+          ]
         })
       }),
       expectedTools,
@@ -163,7 +209,14 @@ test("installer inventory rejects modified resource content or CSP", async () =>
     { ...content, text: "<html>unexpected</html>" },
     { ...content, uri: "ui://other" },
     { ...content, _meta: {} },
-    { ...content, _meta: { ui: { csp: { connectDomains: ["https://example.com"], resourceDomains: [] } } } }
+    {
+      ...content,
+      _meta: {
+        ui: {
+          csp: { connectDomains: ["https://example.com"], resourceDomains: [] }
+        }
+      }
+    }
   ]) {
     await assert.rejects(
       verifyApprovedMcpInventory(

@@ -157,8 +157,10 @@ export function createScoredPlaytestPolicy(options: {
         if (!Number.isFinite(score)) {
           throw new TypeError("Scored policy must return finite scores.");
         }
-        if (!(score > selectedScore) &&
-          (score !== selectedScore || !(actionId < selected))) {
+        if (
+          !(score > selectedScore) &&
+          (score !== selectedScore || !(actionId < selected))
+        ) {
           continue;
         }
 

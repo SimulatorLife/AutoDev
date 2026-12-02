@@ -6,18 +6,17 @@ Agent CLIs follow the Runtime's pinned dependency closure unless an
 operator explicitly overrides the binary.
 */
 
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  realpathSync
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
-import { findExecutable, isExecutable, resolveCommandOnPath } from "./executable-path.ts";
+import {
+  findExecutable,
+  isExecutable,
+  resolveCommandOnPath
+} from "./executable-path.ts";
 
 export {
   findExecutable,
@@ -32,7 +31,12 @@ const OPENCLI_PACKAGE = "@jackwener/opencli";
 Node-based vendor entry points use the same Node as the Runtime.
 */
 export function runtimeNodePath(environment: NodeJS.ProcessEnv): string {
-  return [...new Set([path.dirname(process.execPath), ...(environment.PATH ?? "").split(path.delimiter).filter(Boolean)])].join(path.delimiter);
+  return [
+    ...new Set([
+      path.dirname(process.execPath),
+      ...(environment.PATH ?? "").split(path.delimiter).filter(Boolean)
+    ])
+  ].join(path.delimiter);
 }
 
 /**
@@ -80,7 +84,12 @@ function managedAgentBinary(
 export function findCodexBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {
-  return managedAgentBinary("@openai/codex", "codex", environment.CODEX_BIN, environment);
+  return managedAgentBinary(
+    "@openai/codex",
+    "codex",
+    environment.CODEX_BIN,
+    environment
+  );
 }
 
 export function resolveCodexBinary(
@@ -88,14 +97,21 @@ export function resolveCodexBinary(
 ): string {
   const binary = findCodexBinary(environment);
   if (binary) return binary;
-  throw new Error("Codex CLI not found in the Runtime dependency closure; reinstall AutoDev.");
+  throw new Error(
+    "Codex CLI not found in the Runtime dependency closure; reinstall AutoDev."
+  );
 }
 
 export function findCopilotBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {
   try {
-    return managedAgentBinary("@github/copilot", "copilot", environment.COPILOT_BIN, environment);
+    return managedAgentBinary(
+      "@github/copilot",
+      "copilot",
+      environment.COPILOT_BIN,
+      environment
+    );
   } catch {
     return null;
   }
@@ -300,7 +316,12 @@ export function findClaudeBinary(
   environment: NodeJS.ProcessEnv = process.env
 ): string | null {
   try {
-    return managedAgentBinary("@anthropic-ai/claude-code", "claude", environment.CLAUDE_BIN, environment);
+    return managedAgentBinary(
+      "@anthropic-ai/claude-code",
+      "claude",
+      environment.CLAUDE_BIN,
+      environment
+    );
   } catch {
     return null;
   }
@@ -313,7 +334,9 @@ The Antigravity CLI (`agy`): `AGY_CLI_PATH` as given, else the install under
 Resolved here for the same reason as the Claude CLI: the bridge that
 spawns it and the reading of its version have to name the same file.
 */
-export function resolveAgyBinary(environment: NodeJS.ProcessEnv = process.env): string {
+export function resolveAgyBinary(
+  environment: NodeJS.ProcessEnv = process.env
+): string {
   const configured = environment.AGY_CLI_PATH?.trim();
   if (configured) {
     const resolved = resolveCommandOnPath(configured, environment);
@@ -321,7 +344,12 @@ export function resolveAgyBinary(environment: NodeJS.ProcessEnv = process.env): 
     if (path.isAbsolute(configured)) return configured;
     throw new Error(`AGY_CLI_PATH is not an executable path: ${configured}`);
   }
-  return path.join(environment.HOME?.trim() || homedir(), ".local", "bin", "agy");
+  return path.join(
+    environment.HOME?.trim() || homedir(),
+    ".local",
+    "bin",
+    "agy"
+  );
 }
 
 /**
@@ -397,7 +425,9 @@ export function resolveCodeGraphContextBinary(
   if (configured) return configured;
   const candidate =
     findExecutable("codegraphcontext", environment.PATH) ??
-    (environment.HOME ? path.join(environment.HOME, ".local/bin/codegraphcontext") : null);
+    (environment.HOME
+      ? path.join(environment.HOME, ".local/bin/codegraphcontext")
+      : null);
   return candidate && isExecutable(candidate) ? candidate : null;
 }
 
@@ -416,7 +446,9 @@ export function resolveCocoIndexBinary(
 ): string | null {
   const configured = environment.AUTODEV_COCOINDEX_BIN;
   if (configured) return configured;
-  const installed = environment.HOME ? path.join(environment.HOME, ".local/bin/ccc") : null;
+  const installed = environment.HOME
+    ? path.join(environment.HOME, ".local/bin/ccc")
+    : null;
   if (installed && isExecutable(installed)) return installed;
   return findExecutable("ccc", environment.PATH);
 }

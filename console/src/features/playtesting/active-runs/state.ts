@@ -8,7 +8,6 @@ import {
   controlApiPlaytestingActiveRunsResponseSchema,
   type ControlApiPlaytestingRunRecord,
   controlApiPlaytestingRunStatusResponseSchema,
-  isCount,
   isRecord,
   type PlaytestCompletionCounts,
   playtestEpisodeRecordId,

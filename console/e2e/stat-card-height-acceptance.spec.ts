@@ -16,7 +16,9 @@ const REPRESENTATIVE_ROUTES = [
 
 const VIEWPORT_WIDTHS = [768, 1280] as const;
 
-function groupCardHeightsByRow(boxes: readonly { top: number; height: number }[]): number[][] {
+function groupCardHeightsByRow(
+  boxes: readonly { top: number; height: number }[]
+): number[][] {
   const rows: number[][] = [];
   for (const box of boxes) {
     const existing = rows.find((row) => Math.abs((row[0] ?? 0) - box.top) <= 2);

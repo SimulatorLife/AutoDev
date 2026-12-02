@@ -46,7 +46,8 @@ test("hooks contract validates readOnly, events, origins, and validation issues"
   };
   assert.equal(controlApiHooksResponseSchema.safeParse(valid).success, true);
   assert.equal(
-    controlApiHooksResponseSchema.safeParse({ ...valid, readOnly: false }).success,
+    controlApiHooksResponseSchema.safeParse({ ...valid, readOnly: false })
+      .success,
     false
   );
   assert.equal(

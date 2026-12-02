@@ -40,9 +40,7 @@ The write is real, so the fixture keeps the configuration the last write
 left behind. This puts it back without touching the rest of the fixture's
 state, which another session's specs also use.
 */
-async function resetWorkspaceConfig(
-  request: APIRequestContext
-): Promise<void> {
+async function resetWorkspaceConfig(request: APIRequestContext): Promise<void> {
   const response = await request.post(
     `${FIXTURE_BASE_URL}/fixture/workspaces/state?state=enabled`
   );

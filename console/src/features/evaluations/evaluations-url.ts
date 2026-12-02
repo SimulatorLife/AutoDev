@@ -110,9 +110,7 @@ parsed back into the same text.
 function resolveUtcDayBound(value: RawQueryValue): number | undefined {
   const raw = singleValue(value);
   const text = raw === undefined ? "" : raw.trim();
-  const parsed = UTC_DATE.test(text)
-    ? Date.parse(`${text}T00:00:00Z`)
-    : NaN;
+  const parsed = UTC_DATE.test(text) ? Date.parse(`${text}T00:00:00Z`) : NaN;
   return Number.isNaN(parsed) ||
     new Date(parsed).toISOString().slice(0, 10) !== text
     ? undefined
@@ -988,9 +986,9 @@ function withoutAxis(
 ): EvaluationsFilters {
   return {
     ...filters,
-    ...((skip === "role") && { role: "" }),
-    ...((skip === "model") && { model: "" }),
-    ...((skip === "prompt") && { prompt: "" })
+    ...(skip === "role" && { role: "" }),
+    ...(skip === "model" && { model: "" }),
+    ...(skip === "prompt" && { prompt: "" })
   };
 }
 
@@ -1036,7 +1034,11 @@ export function filterOptionsFor(
     const scope = withoutAxis(filters, axis);
     const values = new Set<string>();
     for (const evaluation of evaluations) {
-      if (!matchesTarget(evaluation, scope) || (runTimeVerdict(evaluation, from, until) !== "inside")) continue;
+      if (
+        !matchesTarget(evaluation, scope) ||
+        runTimeVerdict(evaluation, from, until) !== "inside"
+      )
+        continue;
       const candidate = value(evaluation);
       if (candidate !== undefined && candidate !== "") values.add(candidate);
     }

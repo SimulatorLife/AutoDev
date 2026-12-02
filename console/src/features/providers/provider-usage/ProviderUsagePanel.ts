@@ -25,7 +25,10 @@ function readingFor(
   providerId: string
 ): ProviderUsageReading {
   if (state.status === "pending") return { status: "pending" };
-  if ((state.status === "unavailable") || (state.payload.scope !== "provider-usage")) {
+  if (
+    state.status === "unavailable" ||
+    state.payload.scope !== "provider-usage"
+  ) {
     return { status: "unavailable" };
   }
   return summarizeProviderUsage(state.payload.source, providerId);

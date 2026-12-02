@@ -36,10 +36,16 @@ function eventNamesFrom(value: unknown): readonly string[] | null {
         : isYamlMap(value)
           ? Array.from(value.keys())
           : null;
-  if (!values || values.length === 0 || values.some(
+  if (
+    !values ||
+    values.length === 0 ||
+    values.some(
       (event) =>
-        typeof event !== "string" || event.length === 0 || event.trim() !== event
-    )) {
+        typeof event !== "string" ||
+        event.length === 0 ||
+        event.trim() !== event
+    )
+  ) {
     return null;
   }
   return Array.from(new Set(values as string[])).sort(compareStrings);

@@ -49,7 +49,7 @@ test("effectiveStateFile resolves custom, environment, or default path", () => {
     assert.equal(effectiveStateFile(), "/env/path.json");
     assert.equal(new RouterPersistence().getStateFile(), "/env/path.json");
     assert.equal(
-      new RouterPersistence({ stateFile: ' '.repeat(3) }).getStateFile(),
+      new RouterPersistence({ stateFile: " ".repeat(3) }).getStateFile(),
       "/env/path.json"
     );
   } finally {
@@ -70,7 +70,10 @@ test("RouterPersistence resolves explicit, configured, and dynamic state files",
     configured.getStateFile("  /override/state.json  "),
     "/override/state.json"
   );
-  assert.equal(configured.getStateFile(' '.repeat(3)), "/configured/state.json");
+  assert.equal(
+    configured.getStateFile(" ".repeat(3)),
+    "/configured/state.json"
+  );
 
   let callbackCalls = 0;
   const dynamic = new RouterPersistence({

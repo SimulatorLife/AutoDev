@@ -97,7 +97,9 @@ export function resolveMcpCommand(
       binary: node,
       args: [
         resolveRuntimePackageBin("@playwright/mcp", "playwright-mcp"),
-        ...(environment.AUTODEV_PLAYWRIGHT_HEADED === "1" ? [] : ["--headless"]),
+        ...(environment.AUTODEV_PLAYWRIGHT_HEADED === "1"
+          ? []
+          : ["--headless"]),
         "--no-sandbox",
         "--isolated"
       ],
@@ -114,7 +116,9 @@ export function resolveMcpCommand(
           "@modelcontextprotocol/server-filesystem",
           "mcp-server-filesystem"
         ),
-        ...(environment[MCP_FILESYSTEM_READ_ONLY_ENV] === "1" ? ["--read-only"] : [])
+        ...(environment[MCP_FILESYSTEM_READ_ONLY_ENV] === "1"
+          ? ["--read-only"]
+          : [])
       ],
       pathPrepend: [nodeBin]
     };
@@ -151,7 +155,8 @@ export function resolveMcpCommand(
       resolveRuntimePackageBin("@ganglion/xacpx", "xacpx"),
       "mcp-stdio"
     ];
-    const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
+    const coordinatorSession =
+      environment.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
     if (coordinatorSession)
       arguments_.push("--coordinator-session", coordinatorSession);
     const xacpxWorkspace = environment.AUTODEV_XACPX_WORKSPACE?.trim();
@@ -249,7 +254,9 @@ workspace under it, skipped initialization, and left `ccc mcp` exiting with
 "Not in an initialized project directory". The launcher follows the same
 physical ancestors and looks for the same marker as `ccc mcp`.
 */
-export function findCocoindexProjectRoot(startDirectory: string): string | null {
+export function findCocoindexProjectRoot(
+  startDirectory: string
+): string | null {
   let directory = physicalPath(startDirectory);
   for (;;) {
     if (existsSync(path.join(directory, ".cocoindex_code", "settings.yml")))
@@ -384,9 +391,10 @@ function runMcpCommand(
   ];
   const options = {
     cwd: workspace,
-    env: name === MCP_SERVER_CODEGRAPHCONTEXT
-      ? codeGraphWorkspaceEnvironment(workspace, childEnvironment)
-      : childEnvironment,
+    env:
+      name === MCP_SERVER_CODEGRAPHCONTEXT
+        ? codeGraphWorkspaceEnvironment(workspace, childEnvironment)
+        : childEnvironment,
     stdio: "inherit" as const
   };
   if (name === MCP_SERVER_XACPX) {

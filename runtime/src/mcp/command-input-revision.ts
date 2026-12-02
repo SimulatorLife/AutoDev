@@ -12,7 +12,8 @@ import type { CommandEquivalence } from "./command-scheduler.ts";
 import {
   type CommandDefinition,
   type CommandInputObservationFailure,
-  commandInputObservationFailureSchema} from "./commands-catalogue.ts";
+  commandInputObservationFailureSchema
+} from "./commands-catalogue.ts";
 import {
   type ApprovedCommandScope,
   prepareCommand,
@@ -161,23 +162,38 @@ export function commandInputEquivalence(
     const physical = realpathSync(file);
     const stat = statSync(physical, { bigint: true });
     return [
-      physical, stat.dev, stat.ino, stat.mode, stat.size,
-      stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs
+      physical,
+      stat.dev,
+      stat.ino,
+      stat.mode,
+      stat.size,
+      stat.mtimeNs,
+      stat.ctimeNs,
+      stat.birthtimeNs
     ].map(String);
   };
   const effectiveKey = (): string => {
     const prepared = prepareCommand(scope, definition, argv);
     return createHash("sha256")
-      .update(JSON.stringify([
-        catalogueRevision, commandId, definition, prepared.executable,
-        prepared.args, prepared.cwd, Object.entries(prepared.env).sort(compareEntriesByKey),
-        [scope.workspace, scope.scratch, scope.cache].map((root) => realpathSync(root)),
-        Object.entries(scope.executables).sort(compareEntriesByKey).map(([name, file]) =>
-          [name, identity(file)]
-        ),
-        identity(process.execPath),
-        scope.toolchainRoots.map(identity)
-      ]))
+      .update(
+        JSON.stringify([
+          catalogueRevision,
+          commandId,
+          definition,
+          prepared.executable,
+          prepared.args,
+          prepared.cwd,
+          Object.entries(prepared.env).sort(compareEntriesByKey),
+          [scope.workspace, scope.scratch, scope.cache].map((root) =>
+            realpathSync(root)
+          ),
+          Object.entries(scope.executables)
+            .sort(compareEntriesByKey)
+            .map(([name, file]) => [name, identity(file)]),
+          identity(process.execPath),
+          scope.toolchainRoots.map(identity)
+        ])
+      )
       .digest("hex");
   };
   let key: string;
@@ -200,8 +216,12 @@ export function commandInputEquivalence(
     }
   };
   const probeArgv = [
-    "--input-type=module", "--eval", COMMAND_INPUT_PROBE,
-    String(MAX_ENTRIES), String(MAX_BYTES), ...roots
+    "--input-type=module",
+    "--eval",
+    COMMAND_INPUT_PROBE,
+    String(MAX_ENTRIES),
+    String(MAX_BYTES),
+    ...roots
   ];
   const probeDefinition: CommandDefinition = {
     description: "Observe the command's complete readable input revision",
@@ -213,7 +233,9 @@ export function commandInputEquivalence(
     concurrency: "read_only"
   };
   let lastFailure: CommandInputObservationFailure | undefined;
-  const unavailableRevision = (reason: CommandInputObservationFailure): null => {
+  const unavailableRevision = (
+    reason: CommandInputObservationFailure
+  ): null => {
     lastFailure = reason;
     return null;
   };
@@ -239,12 +261,19 @@ export function commandInputEquivalence(
           return unavailableRevision("observation_timeout");
         if (effectiveKey() !== key)
           return unavailableRevision("execution_identity_changed");
-        if (result.status === "succeeded" && /^[a-f0-9]{64}$/u.test(result.stdout))
+        if (
+          result.status === "succeeded" &&
+          /^[a-f0-9]{64}$/u.test(result.stdout)
+        )
           return result.stdout;
         // This code is fixed by the Runtime, but do not trust arbitrary stderr
         // from the OS, toolchain or process infrastructure as a diagnostic.
-        const reason = commandInputObservationFailureSchema.safeParse(result.stderr);
-        return unavailableRevision(reason.success ? reason.data : "observation_failed");
+        const reason = commandInputObservationFailureSchema.safeParse(
+          result.stderr
+        );
+        return unavailableRevision(
+          reason.success ? reason.data : "observation_failed"
+        );
       } catch {
         return unavailableRevision("observation_error");
       }

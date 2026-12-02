@@ -21,7 +21,8 @@ export function readClaudeOAuthToken(
   const direct = environment.CLAUDE_CODE_OAUTH_TOKEN?.trim();
   if (direct) return direct;
   return (
-    readKeychainSecret(KEYCHAIN_SERVICE, environment, { exactAccount: true }) ?? ""
+    readKeychainSecret(KEYCHAIN_SERVICE, environment, { exactAccount: true }) ??
+    ""
   );
 }
 

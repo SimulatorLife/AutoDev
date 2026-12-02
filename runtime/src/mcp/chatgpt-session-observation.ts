@@ -7,7 +7,8 @@ import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 import {
   nativeSessionIdentity,
   type NativeSessionObservation,
-  OBSERVED_WORKSPACE} from "../shared/native-session-observation.ts";
+  OBSERVED_WORKSPACE
+} from "../shared/native-session-observation.ts";
 
 type PostObservation = (observation: NativeSessionObservation) => Promise<void>;
 
@@ -40,9 +41,10 @@ export function createChatgptSessionObserver(
         sessionId: key
       });
       if (!sessionId) return undefined;
-      const label = workspace !== null && OBSERVED_WORKSPACE.test(workspace)
-        ? workspace
-        : null;
+      const label =
+        workspace !== null && OBSERVED_WORKSPACE.test(workspace)
+          ? workspace
+          : null;
       let activity = active.get(key);
       if (!activity) {
         if (active.size >= MAX_ACTIVE_CONVERSATIONS) return undefined;
@@ -57,13 +59,15 @@ export function createChatgptSessionObserver(
       const enqueue = (event: "tool_start" | "tool_stop") => {
         const observedWorkspace = entry.workspace;
         entry.queue = entry.queue
-          .then(() => post({
-            client: "chatgpt",
-            sessionId: key,
-            event,
-            model: null,
-            workspace: observedWorkspace
-          }))
+          .then(() =>
+            post({
+              client: "chatgpt",
+              sessionId: key,
+              event,
+              model: null,
+              workspace: observedWorkspace
+            })
+          )
           .catch(() => {
             // The observation endpoint is best effort.
           });
@@ -71,7 +75,10 @@ export function createChatgptSessionObserver(
       entry.count += 1;
       if (entry.count === 1) {
         enqueue("tool_start");
-        entry.heartbeat = setInterval(() => enqueue("tool_start"), HEARTBEAT_MS);
+        entry.heartbeat = setInterval(
+          () => enqueue("tool_start"),
+          HEARTBEAT_MS
+        );
         entry.heartbeat.unref();
       } else if (isWorkspaceChanged) {
         // A newly admitted call can enrich an overlapping unbound control

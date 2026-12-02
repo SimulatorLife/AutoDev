@@ -113,14 +113,20 @@ function anchorsWith(
     "gu"
   );
   for (const m of markup.matchAll(reHrefFirst)) {
-    out.push({ href: unescapeAttribute(m[1]!), value: unescapeAttribute(m[2] ?? m[3]!) });
+    out.push({
+      href: unescapeAttribute(m[1]!),
+      value: unescapeAttribute(m[2] ?? m[3]!)
+    });
   }
   const reMarkerFirst = new RegExp(
     String.raw`<a\b[^>]*\b${marker}=(?:"([^"]*)"|([^\s>]+))(?=[\s>])[^>]*\bhref="([^"]+)"[^>]*>`,
     "gu"
   );
   for (const m of markup.matchAll(reMarkerFirst)) {
-    out.push({ href: unescapeAttribute(m[3]!), value: unescapeAttribute(m[1] ?? m[2]!) });
+    out.push({
+      href: unescapeAttribute(m[3]!),
+      value: unescapeAttribute(m[1] ?? m[2]!)
+    });
   }
   return out;
 }

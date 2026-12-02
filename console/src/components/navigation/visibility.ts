@@ -78,9 +78,15 @@ function watchVisibility(
     if (!isDocumentVisible(documentReference)) return;
     listener();
   };
-  documentReference.addEventListener("visibilitychange", handleVisibilityChange);
+  documentReference.addEventListener(
+    "visibilitychange",
+    handleVisibilityChange
+  );
   return () => {
-    documentReference.removeEventListener("visibilitychange", handleVisibilityChange);
+    documentReference.removeEventListener(
+      "visibilitychange",
+      handleVisibilityChange
+    );
   };
 }
 
@@ -101,6 +107,7 @@ export function browserVisibilitySource(
   }
   return {
     isVisible: () => isDocumentVisible(documentReference),
-    onVisible: (listener: () => void) => watchVisibility(documentReference, listener)
+    onVisible: (listener: () => void) =>
+      watchVisibility(documentReference, listener)
   };
 }

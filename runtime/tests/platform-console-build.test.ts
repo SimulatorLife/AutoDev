@@ -76,7 +76,12 @@ test("Console build publishes a complete staged build after preserving the old a
       { repositoryRoot, nodeBin: "/fixture/node" },
       dependencies({
         run: (executable, arguments_, cwd, environment) => {
-          commands.push({ executable, args: arguments_, cwd, env: environment });
+          commands.push({
+            executable,
+            args: arguments_,
+            cwd,
+            env: environment
+          });
           const staging = environment.AUTODEV_CONSOLE_BUILD_DIST_DIR;
           assert.match(staging ?? "", /^\.next-staging-\d+$/u);
           const stagingRoot = path.join(consoleRoot, staging ?? "");
@@ -219,7 +224,8 @@ test("Console build leaves project configuration unchanged, cleans dead staging 
     writeFileSync(path.join(deadStaging, "stale"), "stale\n");
 
     const tsconfigPath = path.join(consoleRoot, "tsconfig.json");
-    const tsconfig = '{"extends":"../tsconfig.json","include":["next-env.d.ts"]}\n';
+    const tsconfig =
+      '{"extends":"../tsconfig.json","include":["next-env.d.ts"]}\n';
     writeFileSync(tsconfigPath, tsconfig);
 
     let isObservedSeededWebpackCache = false;
@@ -278,7 +284,8 @@ test("a failed Next build restores seeded caches for the serving artifact", () =
       "tsbuildinfo-cache\n"
     );
     const tsconfigPath = path.join(consoleRoot, "tsconfig.json");
-    const originalTsconfig = '{"extends":"../tsconfig.json","include":["next-env.d.ts"]}\n';
+    const originalTsconfig =
+      '{"extends":"../tsconfig.json","include":["next-env.d.ts"]}\n';
     writeFileSync(tsconfigPath, originalTsconfig);
 
     assert.throws(
@@ -288,7 +295,10 @@ test("a failed Next build restores seeded caches for the serving artifact", () =
           dependencies({
             run: (_executable, _arguments, cwd, environment) => {
               const staging = environment.AUTODEV_CONSOLE_BUILD_DIST_DIR ?? "";
-              assert.equal(readFileSync(tsconfigPath, "utf8"), originalTsconfig);
+              assert.equal(
+                readFileSync(tsconfigPath, "utf8"),
+                originalTsconfig
+              );
               mkdirSync(path.join(cwd, staging), { recursive: true });
               throw new Error("synthetic build failure");
             }

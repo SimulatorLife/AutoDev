@@ -27,7 +27,10 @@ function request(overrides: Partial<ScheduledCommand> = {}): ScheduledCommand {
     timeoutMs: 5000,
     authorize() {},
     acquire: () => ({ noteCommand() {}, release() {} }),
-    equivalence: { key: "approved-revision-and-semantics", revision: async () => "inputs-a" },
+    equivalence: {
+      key: "approved-revision-and-semantics",
+      revision: async () => "inputs-a"
+    },
     run: async () => result(),
     ...overrides
   };
@@ -44,7 +47,12 @@ test("equivalent independent subscribers share one execution and no completed-re
   const shared = request({
     acquire: () => {
       acquisitions++;
-      return { noteCommand() {}, release() { releases++; } };
+      return {
+        noteCommand() {},
+        release() {
+          releases++;
+        }
+      };
     },
     run: () => {
       launches++;
@@ -100,21 +108,32 @@ test("cancelling the first subscriber does not cancel or unlock another subscrib
   const joined = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<CommandResult>();
   let isReleased = false;
-  const first = scheduler.submit(request({
-    signal: firstController.signal,
-    acquire: () => ({ noteCommand() {}, release() { isReleased = true; } }),
-    run: (signal) => {
-      running.resolve(signal);
-      return finish.promise;
-    }
-  }));
+  const first = scheduler.submit(
+    request({
+      signal: firstController.signal,
+      acquire: () => ({
+        noteCommand() {},
+        release() {
+          isReleased = true;
+        }
+      }),
+      run: (signal) => {
+        running.resolve(signal);
+        return finish.promise;
+      }
+    })
+  );
   const processSignal = await running.promise;
-  const second = scheduler.submit(request({
-    run: async () => { throw new Error("joined execution must not start again"); },
-    observeScheduling: (event) => {
-      if (event === "join") joined.resolve();
-    }
-  }));
+  const second = scheduler.submit(
+    request({
+      run: async () => {
+        throw new Error("joined execution must not start again");
+      },
+      observeScheduling: (event) => {
+        if (event === "join") joined.resolve();
+      }
+    })
+  );
   try {
     await joined.promise;
     firstController.abort();
@@ -135,17 +154,26 @@ test("last subscriber cancellation retains the guard until verified process sett
   const finish = Promise.withResolvers<CommandResult>();
   let isReleased = false;
   let isSettled = false;
-  const pending = scheduler.submit(request({
-    signal: controller.signal,
-    acquire: () => ({ noteCommand() {}, release() { isReleased = true; } }),
-    run: (signal) => {
-      running.resolve(signal);
-      return finish.promise;
-    }
-  })).then((outcome) => {
-    isSettled = true;
-    return outcome;
-  });
+  const pending = scheduler
+    .submit(
+      request({
+        signal: controller.signal,
+        acquire: () => ({
+          noteCommand() {},
+          release() {
+            isReleased = true;
+          }
+        }),
+        run: (signal) => {
+          running.resolve(signal);
+          return finish.promise;
+        }
+      })
+    )
+    .then((outcome) => {
+      isSettled = true;
+      return outcome;
+    });
   const signal = await running.promise;
   controller.abort();
   assert.equal(signal.aborted, true);
@@ -163,25 +191,38 @@ for (const revision of ["inputs-b", null]) {
     const finish = Promise.withResolvers<CommandResult>();
     let observedRevision: string | null = "inputs-a";
     let launches = 0;
-    const first = scheduler.submit(request({
-      equivalence: { key: "approved-revision-and-semantics", revision: async () => observedRevision },
-      run: () => {
-        launches++;
-        running.resolve();
-        return finish.promise;
-      }
-    }));
+    const first = scheduler.submit(
+      request({
+        equivalence: {
+          key: "approved-revision-and-semantics",
+          revision: async () => observedRevision
+        },
+        run: () => {
+          launches++;
+          running.resolve();
+          return finish.promise;
+        }
+      })
+    );
     await running.promise;
     observedRevision = revision;
-    const second = scheduler.submit(request({
-      equivalence: { key: "approved-revision-and-semantics", revision: async () => revision },
-      run: async () => {
-        launches++;
-        return result();
-      }
-    }));
+    const second = scheduler.submit(
+      request({
+        equivalence: {
+          key: "approved-revision-and-semantics",
+          revision: async () => revision
+        },
+        run: async () => {
+          launches++;
+          return result();
+        }
+      })
+    );
     finish.resolve(result());
-    assert.equal((await first).result.inputFreshness, revision === null ? "unverified" : "changed");
+    assert.equal(
+      (await first).result.inputFreshness,
+      revision === null ? "unverified" : "changed"
+    );
     assert.equal((await second).result.status, "succeeded");
     assert.equal(launches, 2);
   });
@@ -190,16 +231,18 @@ for (const revision of ["inputs-b", null]) {
 test("an unverified start revision preserves its reason and skips a redundant end scan", async () => {
   const scheduler = new CommandScheduler();
   let observations = 0;
-  const outcome = await scheduler.submit(request({
-    equivalence: {
-      key: "approved-revision-and-semantics",
-      revision: async () => {
-        observations++;
-        return null;
-      },
-      failure: () => "byte_limit"
-    }
-  }));
+  const outcome = await scheduler.submit(
+    request({
+      equivalence: {
+        key: "approved-revision-and-semantics",
+        revision: async () => {
+          observations++;
+          return null;
+        },
+        failure: () => "byte_limit"
+      }
+    })
+  );
   assert.equal(outcome.result.status, "succeeded");
   assert.equal(outcome.result.inputFreshness, "unverified");
   assert.equal(outcome.result.inputObservationFailure, "byte_limit");
@@ -211,27 +254,40 @@ test("different trusted execution semantics and unauthorized requests never join
   const running = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<CommandResult>();
   let launches = 0;
-  const first = scheduler.submit(request({
-    run: () => {
-      launches++;
-      running.resolve();
-      return finish.promise;
-    }
-  }));
+  const first = scheduler.submit(
+    request({
+      run: () => {
+        launches++;
+        running.resolve();
+        return finish.promise;
+      }
+    })
+  );
   await running.promise;
   try {
-    const denied = await scheduler.submit(request({
-      authorize() { throw new Error("revoked"); },
-      run: async () => { throw new Error("unauthorized execution"); }
-    }));
+    const denied = await scheduler.submit(
+      request({
+        authorize() {
+          throw new Error("revoked");
+        },
+        run: async () => {
+          throw new Error("unauthorized execution");
+        }
+      })
+    );
     assert.equal(denied.result.status, "infrastructure_error");
-    const different = scheduler.submit(request({
-      equivalence: { key: "different-approved-policy", revision: async () => "inputs-a" },
-      run: async () => {
-        launches++;
-        return result();
-      }
-    }));
+    const different = scheduler.submit(
+      request({
+        equivalence: {
+          key: "different-approved-policy",
+          revision: async () => "inputs-a"
+        },
+        run: async () => {
+          launches++;
+          return result();
+        }
+      })
+    );
     finish.resolve(result());
     await Promise.all([first, different]);
     assert.equal(launches, 2);
@@ -249,49 +305,60 @@ test("scheduler shutdown rejects new work and waits for the shared process and p
   const finishObservation = Promise.withResolvers<string>();
   let releases = 0;
   let launches = 0;
-  const first = scheduler.submit(request({
-    acquire: () => ({
-      noteCommand() {},
-      release(verified) {
-        assert.equal(verified, true);
-        releases++;
+  const first = scheduler.submit(
+    request({
+      acquire: () => ({
+        noteCommand() {},
+        release(verified) {
+          assert.equal(verified, true);
+          releases++;
+        }
+      }),
+      run: (signal) => {
+        launches++;
+        running.resolve(signal);
+        return finish.promise;
       }
-    }),
-    run: (signal) => {
-      launches++;
-      running.resolve(signal);
-      return finish.promise;
-    }
-  }));
+    })
+  );
   const processSignal = await running.promise;
-  const second = scheduler.submit(request({
-    observeScheduling: (event) => {
-      if (event === "join") joined.resolve();
-    }
-  }));
-  await joined.promise;
-  const checking = scheduler.submit(request({
-    equivalence: {
-      key: "approved-revision-and-semantics",
-      revision: async (signal) => {
-        observing.resolve(signal);
-        return finishObservation.promise;
+  const second = scheduler.submit(
+    request({
+      observeScheduling: (event) => {
+        if (event === "join") joined.resolve();
       }
-    }
-  }));
+    })
+  );
+  await joined.promise;
+  const checking = scheduler.submit(
+    request({
+      equivalence: {
+        key: "approved-revision-and-semantics",
+        revision: async (signal) => {
+          observing.resolve(signal);
+          return finishObservation.promise;
+        }
+      }
+    })
+  );
   const observationSignal = await observing.promise;
   const queued = scheduler.submit(request({ commandId: "test" }));
   let isClosed = false;
   const closing = scheduler.close();
   assert.equal(scheduler.close(), closing);
-  void closing.then(() => { isClosed = true; });
+  void closing.then(() => {
+    isClosed = true;
+  });
   try {
     assert.equal(processSignal.aborted, true);
     assert.equal(observationSignal.aborted, true);
     assert.equal((await queued).result.status, "cancelled");
     assert.equal((await checking).result.status, "cancelled");
     assert.equal((await first).result.status, "cancelled");
-    assert.equal((await scheduler.submit(request())).result.status, "cancelled");
+    assert.equal(
+      (await scheduler.submit(request())).result.status,
+      "cancelled"
+    );
     assert.equal(releases, 0);
     assert.equal(isClosed, false);
     finish.resolve({ ...result(), status: "cancelled", exitCode: null });
@@ -320,37 +387,41 @@ test("completion observes inputs only under a surviving authorized subscriber", 
   let isRevoked = false;
   let firstObservations = 0;
   let secondObservations = 0;
-  const first = scheduler.submit(request({
-    signal: firstController.signal,
-    authorize() {
-      if (isRevoked) throw new Error("grant revoked");
-    },
-    equivalence: {
-      key: "approved-revision-and-semantics",
-      revision: async () => {
-        firstObservations++;
-        if (isRevoked) throw new Error("revoked observer was invoked");
-        return "inputs-a";
+  const first = scheduler.submit(
+    request({
+      signal: firstController.signal,
+      authorize() {
+        if (isRevoked) throw new Error("grant revoked");
+      },
+      equivalence: {
+        key: "approved-revision-and-semantics",
+        revision: async () => {
+          firstObservations++;
+          if (isRevoked) throw new Error("revoked observer was invoked");
+          return "inputs-a";
+        }
+      },
+      run: () => {
+        running.resolve();
+        return finish.promise;
       }
-    },
-    run: () => {
-      running.resolve();
-      return finish.promise;
-    }
-  }));
+    })
+  );
   await running.promise;
-  const second = scheduler.submit(request({
-    equivalence: {
-      key: "approved-revision-and-semantics",
-      revision: async () => {
-        secondObservations++;
-        return "inputs-a";
+  const second = scheduler.submit(
+    request({
+      equivalence: {
+        key: "approved-revision-and-semantics",
+        revision: async () => {
+          secondObservations++;
+          return "inputs-a";
+        }
+      },
+      observeScheduling: (event) => {
+        if (event === "join") joined.resolve();
       }
-    },
-    observeScheduling: (event) => {
-      if (event === "join") joined.resolve();
-    }
-  }));
+    })
+  );
   try {
     await joined.promise;
     isRevoked = true;
@@ -375,27 +446,31 @@ test("revocation during the final input observation cannot certify freshness", a
   const observing = Promise.withResolvers<AbortSignal>();
   const completeObservation = Promise.withResolvers<string>();
   let firstObservations = 0;
-  const first = scheduler.submit(request({
-    signal: controller.signal,
-    equivalence: {
-      key: "approved-revision-and-semantics",
-      revision: async (signal) => {
-        if (++firstObservations === 1) return "inputs-a";
-        observing.resolve(signal);
-        return completeObservation.promise;
+  const first = scheduler.submit(
+    request({
+      signal: controller.signal,
+      equivalence: {
+        key: "approved-revision-and-semantics",
+        revision: async (signal) => {
+          if (++firstObservations === 1) return "inputs-a";
+          observing.resolve(signal);
+          return completeObservation.promise;
+        }
+      },
+      run: () => {
+        running.resolve();
+        return finish.promise;
       }
-    },
-    run: () => {
-      running.resolve();
-      return finish.promise;
-    }
-  }));
+    })
+  );
   await running.promise;
-  const second = scheduler.submit(request({
-    observeScheduling: (event) => {
-      if (event === "join") joined.resolve();
-    }
-  }));
+  const second = scheduler.submit(
+    request({
+      observeScheduling: (event) => {
+        if (event === "join") joined.resolve();
+      }
+    })
+  );
   try {
     await joined.promise;
     finish.resolve(result());
@@ -410,5 +485,8 @@ test("revocation during the final input observation cannot certify freshness", a
   const survivor = await second;
   assert.equal(survivor.result.status, "succeeded");
   assert.equal(survivor.result.inputFreshness, "unverified");
-  assert.equal(survivor.result.inputObservationFailure, "observation_cancelled");
+  assert.equal(
+    survivor.result.inputObservationFailure,
+    "observation_cancelled"
+  );
 });

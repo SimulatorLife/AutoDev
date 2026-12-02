@@ -160,7 +160,13 @@ The package a specifier resolves to, or null when it is not a package:
 a relative path, the fork's own path alias, or a Node built-in.
 */
 function packageNameOf(specifier: string): string | null {
-  if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith(PATH_ALIAS_PREFIX) || specifier.startsWith("node:")) return null;
+  if (
+    specifier.startsWith(".") ||
+    specifier.startsWith("/") ||
+    specifier.startsWith(PATH_ALIAS_PREFIX) ||
+    specifier.startsWith("node:")
+  )
+    return null;
   const segments = specifier.split("/");
   const name = specifier.startsWith("@")
     ? segments.slice(0, 2).join("/")

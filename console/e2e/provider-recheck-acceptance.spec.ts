@@ -51,7 +51,8 @@ test("every provider row offers a re-check control that asks Runtime to re-check
           provider,
           action: form.getAttribute("action") ?? "",
           method: form.getAttribute("method") ?? "",
-          fields: Array.from(form.querySelectorAll("input"),
+          fields: Array.from(
+            form.querySelectorAll("input"),
             (input) => `${input.name}=${input.value}`
           ),
           accessibleName: button?.getAttribute("aria-label") ?? "",

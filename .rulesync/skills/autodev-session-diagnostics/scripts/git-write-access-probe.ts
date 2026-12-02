@@ -264,7 +264,10 @@ export function writeAccessTurns(
   const escapedMarker = JSON.stringify(
     JSON.stringify({ cmd: "echo autodev-probe" })
   ).slice(1, -1);
-  const escapedArguments = JSON.stringify(JSON.stringify(arguments_)).slice(1, -1);
+  const escapedArguments = JSON.stringify(JSON.stringify(arguments_)).slice(
+    1,
+    -1
+  );
   const replaced = raw.replaceAll(escapedMarker, () => escapedArguments);
   if (replaced === raw) {
     throw new Error("the example turns no longer carry the probe command");
@@ -413,7 +416,10 @@ async function runCodex(
 Whether the write reached the repository: something is in the index, or the
 command committed it.
 */
-export function hasWriteReachedRepository(work: string, check?: string): boolean {
+export function hasWriteReachedRepository(
+  work: string,
+  check?: string
+): boolean {
   if (check !== undefined) {
     const result = spawnSync("sh", ["-c", check], {
       cwd: work,

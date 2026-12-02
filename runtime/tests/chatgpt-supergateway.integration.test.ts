@@ -54,6 +54,13 @@ import {
   externalMcpBackend,
   filesystemSandboxProfile
 } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import {
+  GOAL_UI_CLAIM_TOOL,
+  GOAL_UI_HTML,
+  GOAL_UI_MIME,
+  GOAL_UI_TOOL,
+  GOAL_UI_URI
+} from "../src/mcp/chatgpt-goal-ui.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
@@ -62,13 +69,6 @@ import {
   ensureLocalAdmission,
   localAdmissionPaths
 } from "../src/mcp/gateway-admission.ts";
-import {
-  GOAL_UI_CLAIM_TOOL,
-  GOAL_UI_HTML,
-  GOAL_UI_MIME,
-  GOAL_UI_TOOL,
-  GOAL_UI_URI
-} from "../src/mcp/chatgpt-goal-ui.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
   assertTunnelScope,
@@ -139,7 +139,9 @@ async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
   await once(proc, "exit").catch(() => {});
 }
 
-const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map((name) => "workspace__" + name).sort();
+const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map(
+  (name) => "workspace__" + name
+).sort();
 
 function conversationDigest(conversationId: string): string {
   return createHash("sha256")
@@ -366,7 +368,9 @@ test(
       symlinkSync(outside, path.join(workspace, "escape.txt"));
       // Neither external conversation receives an operator-issued binding.
       ensureLocalAdmission(codexHome);
-      const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
+      const executable = resolveSupergateway(
+        path.join(repository, "runtime", "src")
+      );
       const config = path.join(root, "supergateway.json");
       const keyFile = path.join(root, "supergateway.key");
       const localToken = "fixture-supergateway-token";
@@ -375,7 +379,10 @@ test(
       const catalogue = {
         filesystem: {
           command: process.execPath,
-          args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+          args: [
+            path.join(repository, "runtime/src/mcp/launcher.ts"),
+            "filesystem"
+          ]
         }
       };
       const policy = {
@@ -452,17 +459,22 @@ test(
       const callSecond = inConversation(secondClient, "supergateway-fs-conv");
 
       const tools = await client.listTools();
-      assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
-        "filesystem__list_allowed_directories",
-        "filesystem__read_text_file",
-        ...workspaceToolNames
-      ].sort());
+      assert.deepEqual(
+        tools.tools.map((tool) => tool.name).sort(),
+        [
+          "filesystem__list_allowed_directories",
+          "filesystem__read_text_file",
+          ...workspaceToolNames
+        ].sort()
+      );
       assert.ok(
-        tools.tools.filter((tool) => tool.name.startsWith("filesystem__")).every(
-          (tool) =>
-            tool.annotations?.readOnlyHint === true &&
-            tool.annotations.destructiveHint === false
-        )
+        tools.tools
+          .filter((tool) => tool.name.startsWith("filesystem__"))
+          .every(
+            (tool) =>
+              tool.annotations?.readOnlyHint === true &&
+              tool.annotations.destructiveHint === false
+          )
       );
       assert.ok(client.getServerCapabilities()?.resources);
       const goalProbe = tools.tools.find(
@@ -470,8 +482,14 @@ test(
       );
       assert.deepEqual(goalProbe?._meta?.ui, { resourceUri: GOAL_UI_URI });
       const resources = await client.listResources();
-      assert.deepEqual(resources.resources.map((resource) => resource.uri), [GOAL_UI_URI]);
-      assert.deepEqual((await client.listResourceTemplates()).resourceTemplates, []);
+      assert.deepEqual(
+        resources.resources.map((resource) => resource.uri),
+        [GOAL_UI_URI]
+      );
+      assert.deepEqual(
+        (await client.listResourceTemplates()).resourceTemplates,
+        []
+      );
       const uiResource = await client.readResource({ uri: GOAL_UI_URI });
       assert.equal(uiResource.contents.length, 1);
       const [uiContent] = uiResource.contents;
@@ -481,18 +499,33 @@ test(
       assert.deepEqual(uiContent._meta?.ui, {
         csp: { connectDomains: [], resourceDomains: [] }
       });
-      await assert.rejects(() => client.readResource({ uri: "file:///etc/passwd" }));
-      const unboundProbe = await callFirst({ name: "workspace__" + GOAL_UI_TOOL, arguments: {} });
+      await assert.rejects(() =>
+        client.readResource({ uri: "file:///etc/passwd" })
+      );
+      const unboundProbe = await callFirst({
+        name: "workspace__" + GOAL_UI_TOOL,
+        arguments: {}
+      });
       assert.equal(unboundProbe.isError, true);
-      const unbound = await callFirst({ name: "workspace__get_workspace", arguments: {} });
+      const unbound = await callFirst({
+        name: "workspace__get_workspace",
+        arguments: {}
+      });
       assert.match(JSON.stringify(unbound), /unbound/u);
-      const discovery = await callFirst({ name: "workspace__list_workspaces", arguments: {} });
+      const discovery = await callFirst({
+        name: "workspace__list_workspaces",
+        arguments: {}
+      });
       assert.match(JSON.stringify(discovery), /second-workspace/u);
       const selected = await callFirst({
-        name: "workspace__set_workspace", arguments: { workspace }
+        name: "workspace__set_workspace",
+        arguments: { workspace }
       });
       assert.equal(selected.isError ?? false, false);
-      const probeResult = await callFirst({ name: "workspace__" + GOAL_UI_TOOL, arguments: {} });
+      const probeResult = await callFirst({
+        name: "workspace__" + GOAL_UI_TOOL,
+        arguments: {}
+      });
       assert.equal(probeResult.isError ?? false, false);
       assert.deepEqual(probeResult.structuredContent, { probeReady: true });
       const claimTool = tools.tools.find(
@@ -504,31 +537,50 @@ test(
         arguments: { mode: "automatic" }
       });
       assert.equal(automaticProbe.isError ?? false, false);
-      const permit = automaticProbe.structuredContent?.probePermit;
-      assert.equal(typeof permit, "string");
-      assert.equal(automaticProbe.structuredContent?.probeMode, "automatic");
-      assert.equal((await callFirst({
-        name: "workspace__" + GOAL_UI_TOOL,
-        arguments: { mode: "automatic" }
-      })).isError, true);
+      const payload = automaticProbe.structuredContent;
+      assert.ok(payload && typeof payload === "object" && "probePermit" in payload && "probeMode" in payload);
+      const permit = payload.probePermit;
+      assert.ok(typeof permit === "string");
+      assert.equal(payload.probeMode, "automatic");
+      assert.equal(
+        (
+          await callFirst({
+            name: "workspace__" + GOAL_UI_TOOL,
+            arguments: { mode: "automatic" }
+          })
+        ).isError,
+        true
+      );
       const claim = {
         name: "workspace__" + GOAL_UI_CLAIM_TOOL,
         arguments: { permit }
       };
-      const independentCall = inConversation(secondClient, "supergateway-fs-independent");
+      const independentCall = inConversation(
+        secondClient,
+        "supergateway-fs-independent"
+      );
       const independent = await independentCall({
-        name: "filesystem__read_text_file", arguments: { path: secondMarker }
+        name: "filesystem__read_text_file",
+        arguments: { path: secondMarker }
       });
       assert.match(JSON.stringify(independent), /independent-workspace-value/u);
       assert.equal((await independentCall(claim)).isError, true);
-      assert.deepEqual((await callSecond(claim)).structuredContent, { probeAuthorized: true });
+      assert.deepEqual((await callSecond(claim)).structuredContent, {
+        probeAuthorized: true
+      });
       assert.equal((await callFirst(claim)).isError, true);
-      assert.equal((await callFirst({
-        name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-        arguments: { permit: "not-a-permit" }
-      })).isError, true);
+      assert.equal(
+        (
+          await callFirst({
+            name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+            arguments: { permit: "not-a-permit" }
+          })
+        ).isError,
+        true
+      );
       const crossWorkspace = await callFirst({
-        name: "filesystem__read_text_file", arguments: { path: secondMarker }
+        name: "filesystem__read_text_file",
+        arguments: { path: secondMarker }
       });
       assert.equal(crossWorkspace.isError, true);
       const [read, readSecond] = await Promise.all([
@@ -687,14 +739,25 @@ test("role-aware sandbox admits canonical AutoDev local MCP backends and enforce
     "playwright",
     "github"
   ]) {
-    const backend = externalMcpBackend(canonical, repository, repository, process.execPath);
+    const backend = externalMcpBackend(
+      canonical,
+      repository,
+      repository,
+      process.execPath
+    );
     assert.ok(backend.command.length > 0);
   }
   // A Playtesting run's server is bound to that run by the Runtime, never a
   // gateway backend.
   for (const unconfined of ["codex_app", "playtest"])
     assert.throws(
-      () => externalMcpBackend(unconfined, repository, repository, process.execPath),
+      () =>
+        externalMcpBackend(
+          unconfined,
+          repository,
+          repository,
+          process.execPath
+        ),
       /No externally confined/
     );
 });
@@ -740,8 +803,9 @@ test("externalMcpBackend runs backends from the Runtime tree it is given, not th
         server
       );
       assert.ok(
-        backend.args.every((argument) =>
-          !argument.startsWith(path.join(repository, "runtime") + path.sep)
+        backend.args.every(
+          (argument) =>
+            !argument.startsWith(path.join(repository, "runtime") + path.sep)
         ),
         server
       );
@@ -772,7 +836,12 @@ test("externalMcpBackend resolves wrapper Node shims to the direct Node binary f
       `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o700 }
     );
-    const backend = externalMcpBackend("filesystem", repository, repository, shim);
+    const backend = externalMcpBackend(
+      "filesystem",
+      repository,
+      repository,
+      shim
+    );
     assert.equal(backend.command, "/usr/bin/sandbox-exec");
     assert.equal(backend.args[2], realpathSync(process.execPath));
   } finally {
@@ -941,7 +1010,7 @@ test("a service listener must belong to the actual launchd job or its spawned ch
   );
   assert.equal(
     await serviceReady(launchd, label, [3311, 3312], {
-      listeners: (target) => ([target === 3311 ? "456" : "789"]),
+      listeners: (target) => [target === 3311 ? "456" : "789"],
       probe,
       parentPid: (pid) => (pid === "456" ? "123" : "1")
     }),
@@ -1075,7 +1144,9 @@ test(
     const clients: Client[] = [];
     let gateway: ChildProcess | undefined;
     try {
-      const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
+      const executable = resolveSupergateway(
+        path.join(repository, "runtime", "src")
+      );
       const config = path.join(root, "gateway.json");
       const keyFile = path.join(root, "supergateway.key");
       const localToken = "fixture-combined-token";
@@ -1298,7 +1369,9 @@ test(
       request.on("end", () => {
         observed.push({
           body,
-          ...(request.headers.authorization && { authorization: request.headers.authorization })
+          ...(request.headers.authorization && {
+            authorization: request.headers.authorization
+          })
         });
         response.setHeader("content-type", "application/json");
         response.end("{}");
@@ -1474,7 +1547,10 @@ function serviceFixture(root: string) {
       environment
     ) =>
       server === "commands"
-        ? [...(roleContract(environment.AUTODEV_AGENT_ROLE!).mcpTools?.commands ?? [])]
+        ? [
+            ...(roleContract(environment.AUTODEV_AGENT_ROLE!).mcpTools
+              ?.commands ?? [])
+          ]
         : server === "filesystem"
           ? [
               "read_text_file",
@@ -1530,7 +1606,10 @@ function serviceFixture(root: string) {
   // The services run from the installed Runtime generation `$CODEX_HOME/src`
   // resolves to.
   mkdirSync(codexHome, { recursive: true });
-  symlinkSync(path.join(repository, "runtime", "src"), path.join(codexHome, "src"));
+  symlinkSync(
+    path.join(repository, "runtime", "src"),
+    path.join(codexHome, "src")
+  );
   mkdirSync(path.join(codexHome, "provider-runtime"), { recursive: true });
   writeFileSync(
     path.join(codexHome, "provider-runtime", "mcp-servers.json"),
@@ -1583,7 +1662,12 @@ function fakeSpawner(exitImmediately: string) {
     arguments_: string[],
     options: { env: NodeJS.ProcessEnv; cwd?: string }
   ) => {
-    seen.push({ cmd: command, args: arguments_, env: options.env, cwd: options.cwd });
+    seen.push({
+      cmd: command,
+      args: arguments_,
+      env: options.env,
+      cwd: options.cwd
+    });
     const listeners = new Map<string, Array<(code: number | null) => void>>();
     const proc = {
       exitCode: null as number | null,
@@ -1632,7 +1716,12 @@ test(
         PATH: "/bin",
         AUTODEV_MCP_GATEWAY_WORKSPACE: workspace
       };
-      const first = await ensureMcpGateway(paths, environment, undefined, gatewayDeps);
+      const first = await ensureMcpGateway(
+        paths,
+        environment,
+        undefined,
+        gatewayDeps
+      );
       assert.equal(first.mcpPort, 3312);
       assert.equal(first.workspace, workspace);
       assert.equal(first.role, "orchestrator");
@@ -1867,7 +1956,10 @@ test(
         /MCP gateway setup failed \(live MCP inventory\): fixture live inventory omitted XACPX/u
       );
       assert.equal(readFileSync(plistFile, "utf8"), before);
-      assert.equal(readMcpGatewayState(codexHome)?.generation, smart.generation);
+      assert.equal(
+        readMcpGatewayState(codexHome)?.generation,
+        smart.generation
+      );
 
       // The daemon runs the backend pool in-process and Supergateway with the
       // pool's address and token but no tunnel credential.
@@ -1968,7 +2060,11 @@ test(
       assert.ok(commandRoles.has("worker"));
       const discoveries = xacpxDiscoveries;
       await reconcile();
-      assert.equal(xacpxDiscoveries, discoveries, "unchanged context is cached");
+      assert.equal(
+        xacpxDiscoveries,
+        discoveries,
+        "unchanged context is cached"
+      );
 
       // Model an already-installed degraded review, with the same policy
       // digest. It must not qualify as ready or be reused on reconciliation.
@@ -2020,7 +2116,10 @@ test(
       assert.deepEqual(narrowed.reviewed.xacpx, xacpxTools);
       assert.equal(await checkMcpGateway(paths, dependencies), true);
       const manifestFile = path.join(
-        codexHome, "mcp-gateway", narrowed.generation, "backend-pool.json"
+        codexHome,
+        "mcp-gateway",
+        narrowed.generation,
+        "backend-pool.json"
       );
       const originalManifest = privateRead(manifestFile);
       const incomplete = JSON.parse(originalManifest);
@@ -2053,7 +2152,8 @@ test(
       xacpxTools = [...completeLifecycle];
       const reduced = await reconcile();
       assert.deepEqual(reduced.grants, {
-        filesystem: ["read_text_file"], xacpx: ["delegate_request"]
+        filesystem: ["read_text_file"],
+        xacpx: ["delegate_request"]
       });
       assert.deepEqual(reduced.grantSelection, selection);
 
@@ -2135,7 +2235,8 @@ test(
           events.push(`tunnel-client ${arguments_[0]}`);
           if (arguments_[0] === "init") {
             assert.ok(!options.env.AUTODEV_CHATGPT_TUNNEL_API_KEY);
-            const generation = arguments_[arguments_.indexOf("--profile-dir") + 1]!;
+            const generation =
+              arguments_[arguments_.indexOf("--profile-dir") + 1]!;
             assert.equal(
               arguments_[arguments_.indexOf("--sample") + 1],
               "sample_mcp_remote_no_auth"
@@ -2206,14 +2307,32 @@ test(
       );
 
       // A tunnel never installs without the gateway it publishes.
-      await ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies);
+      await ensureChatgptTunnel(
+        paths,
+        "reconcile",
+        environment,
+        undefined,
+        dependencies
+      );
       assert.ok(!existsSync(stateFile));
       await assert.rejects(
-        ensureChatgptTunnel(paths, "enable", environment, undefined, dependencies),
+        ensureChatgptTunnel(
+          paths,
+          "enable",
+          environment,
+          undefined,
+          dependencies
+        ),
         /MCP gateway is not installed/u
       );
       await ensureMcpGateway(paths, environment, undefined, gatewayDeps);
-      await ensureChatgptTunnel(paths, "enable", environment, undefined, dependencies);
+      await ensureChatgptTunnel(
+        paths,
+        "enable",
+        environment,
+        undefined,
+        dependencies
+      );
       const first = privateRead(stateFile);
       const firstState = JSON.parse(first);
       assert.equal(firstState.port, 3311);
@@ -2249,7 +2368,13 @@ test(
       assert.equal("workspace" in status, false);
       assert.equal(events.filter((event) => event === "create").length, 1);
       const count = events.length;
-      await ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies);
+      await ensureChatgptTunnel(
+        paths,
+        "reconcile",
+        environment,
+        undefined,
+        dependencies
+      );
       await ensureChatgptTunnel(
         paths,
         "reconcile",
@@ -2282,7 +2407,11 @@ test(
         }
       };
       assert.equal(
-        await runChatgptTunnelDaemon(paths, { HOME: paths.home }, daemonDependencies),
+        await runChatgptTunnelDaemon(
+          paths,
+          { HOME: paths.home },
+          daemonDependencies
+        ),
         1,
         "an unexpected tunnel-client exit fails the job so launchd restarts it"
       );
@@ -2328,13 +2457,25 @@ test(
 
       isWrongScope = true;
       await assert.rejects(
-        ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies),
+        ensureChatgptTunnel(
+          paths,
+          "reconcile",
+          environment,
+          undefined,
+          dependencies
+        ),
         /does not belong/
       );
       isWrongScope = false;
       isRejectKey = true;
       await assert.rejects(
-        ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies),
+        ensureChatgptTunnel(
+          paths,
+          "reconcile",
+          environment,
+          undefined,
+          dependencies
+        ),
         /unauthorized/
       );
       isRejectKey = false;
@@ -2397,7 +2538,13 @@ test(
         { workspace, roles: ["explorer"], grants: {} },
         dependencies
       );
-      await ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies);
+      await ensureChatgptTunnel(
+        paths,
+        "reconcile",
+        environment,
+        undefined,
+        dependencies
+      );
       const configured = await chatgptTunnelStatus(paths, dependencies);
       assert.deepEqual(configured.roles, ["orchestrator", "explorer"]);
       const reprojected = JSON.parse(privateRead(stateFile));
@@ -2443,7 +2590,13 @@ test(
       // Disabling the tunnel never touches the gateway.
       assert.ok(running.has(MCP_GATEWAY_LABEL));
       assert.equal(await checkMcpGateway(paths, gatewayDeps), true);
-      await ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies);
+      await ensureChatgptTunnel(
+        paths,
+        "reconcile",
+        environment,
+        undefined,
+        dependencies
+      );
       assert.ok(!running.has("com.codex.autodev-chatgpt-tunnel"));
       const disabled = await chatgptTunnelStatus(paths, dependencies);
       assert.equal(disabled.enabled, false);
@@ -2566,7 +2719,10 @@ test(
         } else if (message.method === "tools/call") {
           result = {
             content: [
-              { type: "text", text: "docs:" + (message.params.arguments?.q ?? "") }
+              {
+                type: "text",
+                text: "docs:" + (message.params.arguments?.q ?? "")
+              }
             ]
           };
         }
@@ -2586,7 +2742,9 @@ test(
       await once(remoteServer, "listening");
       const remoteAddr = remoteServer.address();
       assert.ok(remoteAddr && typeof remoteAddr !== "string");
-      const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
+      const executable = resolveSupergateway(
+        path.join(repository, "runtime", "src")
+      );
       const config = path.join(root, "supergateway.json");
       const keyFile = path.join(root, "supergateway.key");
       const localToken = "multi-gateway-token";
@@ -2595,7 +2753,10 @@ test(
       const catalogue = {
         filesystem: {
           command: process.execPath,
-          args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+          args: [
+            path.join(repository, "runtime/src/mcp/launcher.ts"),
+            "filesystem"
+          ]
         },
         lsp: {
           command: process.execPath,
@@ -2628,7 +2789,12 @@ test(
           { port: mcpPort, apiKeyFile: keyFile },
           (server) =>
             server === "filesystem"
-              ? externalMcpBackend(server, repository, workspace, process.execPath)
+              ? externalMcpBackend(
+                  server,
+                  repository,
+                  workspace,
+                  process.execPath
+                )
               : catalogue[server as "lsp"]
         )
       );
@@ -2651,7 +2817,15 @@ test(
         runtimeSource: path.join(repository, "runtime", "src"),
         backend: (server, repositoryRoot, ws, node, h, ch, options) =>
           server === "filesystem"
-            ? externalMcpBackend(server, repositoryRoot, ws, node, h, ch, options)
+            ? externalMcpBackend(
+                server,
+                repositoryRoot,
+                ws,
+                node,
+                h,
+                ch,
+                options
+              )
             : catalogue[server as "lsp"]
       });
       gateway = await startSupergatewayServer(
@@ -2676,13 +2850,16 @@ test(
       assert.deepEqual(caps?.resources, {});
 
       const listed = await client.listTools();
-      assert.deepEqual(listed.tools.map((t) => t.name).sort(), [
-        "context7__query-docs",
-        "filesystem__read_text_file",
-        "googleDeveloperKnowledge__query-docs",
-        "lsp__find_symbol",
-        ...workspaceToolNames
-      ].sort());
+      assert.deepEqual(
+        listed.tools.map((t) => t.name).sort(),
+        [
+          "context7__query-docs",
+          "filesystem__read_text_file",
+          "googleDeveloperKnowledge__query-docs",
+          "lsp__find_symbol",
+          ...workspaceToolNames
+        ].sort()
+      );
       const remoteTool = listed.tools.find(
         (t) => t.name === "context7__query-docs"
       );
@@ -2717,7 +2894,9 @@ test(
         readFileSync(environmentSpyPath, "utf8")
       ) as string[];
       assert.ok(!localEnvironmentKeys.includes("CONTEXT7_API_KEY"));
-      assert.ok(!localEnvironmentKeys.includes("GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY"));
+      assert.ok(
+        !localEnvironmentKeys.includes("GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY")
+      );
 
       await assert.rejects(async () => {
         const denied = await callClient({
@@ -2746,7 +2925,9 @@ test(
         renderGatewayConfig(
           probeDirectory,
           probeCatalogue,
-          [{ role: "orchestrator", grants: probePolicy, reviewed: probePolicy }],
+          [
+            { role: "orchestrator", grants: probePolicy, reviewed: probePolicy }
+          ],
           workspace,
           { port: await allocateLoopbackPort(), apiKeyFile: keyFile },
           (server) =>
@@ -2760,7 +2941,11 @@ test(
             ),
           {
             roles: [
-              { role: "orchestrator", grants: probePolicy, reviewed: probePolicy }
+              {
+                role: "orchestrator",
+                grants: probePolicy,
+                reviewed: probePolicy
+              }
             ],
             apiKeyFile: localAdmissionPaths(codexHome).keyFile
           }
@@ -2808,7 +2993,9 @@ test(
       conversationId: "tunnel-e2e-conv"
     });
 
-    const supergateway = resolveSupergateway(path.join(repository, "runtime", "src"));
+    const supergateway = resolveSupergateway(
+      path.join(repository, "runtime", "src")
+    );
     const config = path.join(root, "supergateway.json");
     const keyFile = path.join(root, "supergateway.key");
     const headerFile = path.join(root, "supergateway-auth.header");
@@ -2819,7 +3006,10 @@ test(
     const catalogue = {
       filesystem: {
         command: process.execPath,
-        args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+        args: [
+          path.join(repository, "runtime/src/mcp/launcher.ts"),
+          "filesystem"
+        ]
       }
     };
     const policy = {
@@ -2947,11 +3137,14 @@ test(
       assert.deepEqual(capabilities?.resources, {});
       assert.equal(capabilities?.prompts, undefined);
       const listed = await primary.listTools({}, { timeout: 45_000 });
-      assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
-        "filesystem__list_allowed_directories",
-        "filesystem__read_text_file",
-        ...workspaceToolNames
-      ].sort());
+      assert.deepEqual(
+        listed.tools.map((tool) => tool.name).sort(),
+        [
+          "filesystem__list_allowed_directories",
+          "filesystem__read_text_file",
+          ...workspaceToolNames
+        ].sort()
+      );
       const read = await callPrimary({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
@@ -3125,7 +3318,9 @@ test(
       symlinkSync(userHfCache, path.join(home, ".cache", "huggingface"));
     }
 
-    const supergateway = resolveSupergateway(path.join(repository, "runtime", "src"));
+    const supergateway = resolveSupergateway(
+      path.join(repository, "runtime", "src")
+    );
     const config = path.join(root, "supergateway.json");
     const keyFile = path.join(root, "supergateway.key");
     const headerFile = path.join(root, "supergateway-auth.header");
@@ -3136,21 +3331,24 @@ test(
     const catalogue: Record<string, Record<string, unknown>> = {
       filesystem: {
         command: process.execPath,
-        args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+        args: [
+          path.join(repository, "runtime/src/mcp/launcher.ts"),
+          "filesystem"
+        ]
       },
       lsp: {
         command: process.execPath,
         args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "lsp"]
       },
       ...(isIncludeCocoindex && {
-            "cocoindex-code": {
-              command: process.execPath,
-              args: [
-                path.join(repository, "runtime/src/mcp/launcher.ts"),
-                "cocoindex-code"
-              ]
-            }
-          })
+        "cocoindex-code": {
+          command: process.execPath,
+          args: [
+            path.join(repository, "runtime/src/mcp/launcher.ts"),
+            "cocoindex-code"
+          ]
+        }
+      })
     };
     const policy: Record<string, string[]> = {
       filesystem: ["read_text_file"],
@@ -3486,7 +3684,9 @@ test(
     writeFileSync(skillFile, "# Demo Skill\nUse canonical tools.\n");
     symlinkSync(outsideFile, path.join(workspace, "escape-link.txt"));
 
-    const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
+    const executable = resolveSupergateway(
+      path.join(repository, "runtime", "src")
+    );
     const config = path.join(root, "supergateway.json");
     const keyFile = path.join(root, "supergateway.key");
     const localToken = "rw-gateway-token";
@@ -3495,7 +3695,10 @@ test(
     const catalogue = {
       filesystem: {
         command: process.execPath,
-        args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+        args: [
+          path.join(repository, "runtime/src/mcp/launcher.ts"),
+          "filesystem"
+        ]
       }
     };
     const grants = {
@@ -3762,10 +3965,14 @@ test(
         target: createMockAgentForLaunch(launch)
       })
     });
-    let ipcServer: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
-    let discovery: Awaited<ReturnType<typeof startXacpxDiscoveryProbe>> | undefined;
+    let ipcServer:
+      Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
+    let discovery:
+      Awaited<ReturnType<typeof startXacpxDiscoveryProbe>> | undefined;
 
-    const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
+    const executable = resolveSupergateway(
+      path.join(repository, "runtime", "src")
+    );
     const keyFileA = path.join(root, "supergateway-a.key");
     const keyFileB = path.join(root, "supergateway-b.key");
     const headerFileA = path.join(root, "supergateway-a.header");
@@ -3780,7 +3987,10 @@ test(
     const catalogue = {
       filesystem: {
         command: process.execPath,
-        args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+        args: [
+          path.join(repository, "runtime/src/mcp/launcher.ts"),
+          "filesystem"
+        ]
       },
       xacpx: {
         command: process.execPath,
@@ -3882,14 +4092,28 @@ test(
       discovery = await startXacpxDiscoveryProbe(workspace, repository);
       assert.equal(existsSync(socketPath), false);
       [gatewayA, gatewayB] = await Promise.all([
-        startSupergatewayServer(executable, configA, workspace, environmentA, portA, {
-          xacpxCatalogueSocket: discovery.socketPath,
-          admission
-        }),
-        startSupergatewayServer(executable, configB, workspace, environmentB, portB, {
-          xacpxCatalogueSocket: discovery.socketPath,
-          admission
-        })
+        startSupergatewayServer(
+          executable,
+          configA,
+          workspace,
+          environmentA,
+          portA,
+          {
+            xacpxCatalogueSocket: discovery.socketPath,
+            admission
+          }
+        ),
+        startSupergatewayServer(
+          executable,
+          configB,
+          workspace,
+          environmentB,
+          portB,
+          {
+            xacpxCatalogueSocket: discovery.socketPath,
+            admission
+          }
+        )
       ]);
 
       // Route coordinator A through real tunnel-client dev proxy when installed.
@@ -3969,18 +4193,29 @@ test(
         /missing: xacpx__fixture_missing_tool/u
       );
       const expectedTools = [
-        ...Object.entries(grants).flatMap(([server, names]) => names.map((name) => server + "__" + name)),
+        ...Object.entries(grants).flatMap(([server, names]) =>
+          names.map((name) => server + "__" + name)
+        ),
         ...workspaceToolNames
       ].sort();
-      assert.deepEqual((await clientA.listTools()).tools.map((tool) => tool.name).sort(), expectedTools);
-      assert.deepEqual((await clientB.listTools()).tools.map((tool) => tool.name).sort(), expectedTools);
+      assert.deepEqual(
+        (await clientA.listTools()).tools.map((tool) => tool.name).sort(),
+        expectedTools
+      );
+      assert.deepEqual(
+        (await clientB.listTools()).tools.map((tool) => tool.name).sort(),
+        expectedTools
+      );
 
       // A real call before Router startup must fail rather than fall back
       // to the isolated discovery coordinator (which has no child tasks).
       const beforeRouter = await callA({
         name: "xacpx__task_list",
         arguments: {}
-      }).then((result) => result.isError === true, () => true);
+      }).then(
+        (result) => result.isError === true,
+        () => true
+      );
       assert.equal(beforeRouter, true);
       assert.equal(recordedLaunches.length, 0);
 
@@ -4623,7 +4858,9 @@ lines.on("line", (line) => {
       role: "orchestrator",
       conversationId: "pooled-burst-conv"
     });
-    const executable = resolveSupergateway(path.join(repository, "runtime", "src"));
+    const executable = resolveSupergateway(
+      path.join(repository, "runtime", "src")
+    );
     const configPath = path.join(root, "supergateway.json");
     const poolConfigPath = path.join(root, "backend-pool.json");
     const keyFile = path.join(root, "supergateway.key");
@@ -4668,7 +4905,10 @@ lines.on("line", (line) => {
     const probeCatalogue = {
       filesystem: {
         command: process.execPath,
-        args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "filesystem"]
+        args: [
+          path.join(repository, "runtime/src/mcp/launcher.ts"),
+          "filesystem"
+        ]
       }
     };
     const probeGrants = { filesystem: ["read_text_file"] };
@@ -4735,7 +4975,10 @@ lines.on("line", (line) => {
       const sessionIds = new Set<string>();
       await Promise.all(
         Array.from({ length: 15 }, async (_, index) => {
-          const client = new Client({ name: `burst-${index}`, version: "1.0.0" });
+          const client = new Client({
+            name: `burst-${index}`,
+            version: "1.0.0"
+          });
           const transport = new StreamableHTTPClientTransport(endpoint, {
             requestInit: {
               headers: { Authorization: `Bearer ${localToken}` }
@@ -4749,7 +4992,10 @@ lines.on("line", (line) => {
             listed.tools.map((t) => t.name),
             ["demo__ping_tool"]
           );
-          const res = await inConversation(client, "pooled-burst-conv")({
+          const res = await inConversation(
+            client,
+            "pooled-burst-conv"
+          )({
             name: "demo__ping_tool",
             arguments: { i: index }
           });
@@ -4781,16 +5027,43 @@ lines.on("line", (line) => {
 test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
   const secret = "fixture-private-material";
   for (const [stderr, expected] of [
-    ["No live router worker generation is available for XACPX orchestration.", "Router has no live XACPX worker generation"],
-    ["xacpx daemon orchestration IPC is unavailable; run xacpx start", "Router XACPX orchestration IPC is unavailable"],
+    [
+      "No live router worker generation is available for XACPX orchestration.",
+      "Router has no live XACPX worker generation"
+    ],
+    [
+      "xacpx daemon orchestration IPC is unavailable; run xacpx start",
+      "Router XACPX orchestration IPC is unavailable"
+    ],
     ["connect EPERM /private/socket", "Router XACPX IPC connection was denied"],
-    ['workspace "/private/workspace" is not configured', "XACPX coordinator workspace configuration was rejected"],
-    ["ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN", "The XACPX worker did not confirm the coordinator request"],
-    ["ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE", "The Router could not record XACPX coordinator ownership"],
-    ["ORCHESTRATION_SESSION_GENERATION_LOST", "The Router worker that owned this XACPX coordinator is gone"],
-    ["The Router worker that owned this XACPX coordinator is gone.", "The Router worker that owned this XACPX coordinator is gone"],
-    ["The Router could not record the coordinator\'s session ownership.", "The Router could not record XACPX coordinator ownership"],
-    ["unrecognized startup error", "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"]
+    [
+      'workspace "/private/workspace" is not configured',
+      "XACPX coordinator workspace configuration was rejected"
+    ],
+    [
+      "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN",
+      "The XACPX worker did not confirm the coordinator request"
+    ],
+    [
+      "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
+      "The Router could not record XACPX coordinator ownership"
+    ],
+    [
+      "ORCHESTRATION_SESSION_GENERATION_LOST",
+      "The Router worker that owned this XACPX coordinator is gone"
+    ],
+    [
+      "The Router worker that owned this XACPX coordinator is gone.",
+      "The Router worker that owned this XACPX coordinator is gone"
+    ],
+    [
+      "The Router could not record the coordinator\'s session ownership.",
+      "The Router could not record XACPX coordinator ownership"
+    ],
+    [
+      "unrecognized startup error",
+      "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"
+    ]
   ] as const) {
     assert.equal(classifyXacpxStartupFailure(stderr + "\n" + secret), expected);
   }
@@ -4808,7 +5081,9 @@ test("gateway supervisor retains signal handlers through asynchronous cleanup", 
     await finish.promise;
   });
   try {
-    const added = process.listeners("SIGTERM").filter((listener) => !existing.has(listener));
+    const added = process
+      .listeners("SIGTERM")
+      .filter((listener) => !existing.has(listener));
     assert.equal(added.length, 1);
     const stop = added[0]!;
     stop("SIGTERM");
@@ -4821,7 +5096,8 @@ test("gateway supervisor retains signal handlers through asynchronous cleanup", 
     assert.deepEqual(new Set(process.listeners("SIGTERM")), existing);
   } finally {
     finish.resolve();
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
     await supervised;
   }
 });
@@ -4868,26 +5144,38 @@ test(
       const catalogue = {
         commands: {
           command: process.execPath,
-          args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "commands"]
+          args: [
+            path.join(repository, "runtime/src/mcp/launcher.ts"),
+            "commands"
+          ]
         }
       };
       const grants = { commands: ["test", "git_status"] };
       writeFileSync(
         config,
         renderGatewayConfig(
-          root, catalogue,
+          root,
+          catalogue,
           [{ role: "orchestrator", grants, reviewed: grants }],
           workspace,
           { port, apiKeyFile: keyFile },
-          (server, role) => externalMcpBackend(
-            server, repository, workspace, process.execPath, home, codexHome,
-            { role }
-          )
+          (server, role) =>
+            externalMcpBackend(
+              server,
+              repository,
+              workspace,
+              process.execPath,
+              home,
+              codexHome,
+              { role }
+            )
         )
       );
       const environment = chatgptSupergatewayEnvironment(
         { home, codexHome, repositoryRoot: repository },
-        workspace, process.execPath, process.env.PATH ?? "/usr/bin:/bin"
+        workspace,
+        process.execPath,
+        process.env.PATH ?? "/usr/bin:/bin"
       );
       admitExternalConversation({
         home,
@@ -4916,7 +5204,8 @@ test(
       );
       gateway = await startSupergatewayServer(
         resolveSupergateway(path.join(repository, "runtime", "src")),
-        config, workspace,
+        config,
+        workspace,
         {
           ...environment,
           [CHATGPT_MCP_POOL_PORT_ENV]: String(pool.port),
@@ -4927,10 +5216,12 @@ test(
       const connect = async () => {
         const client = new Client({ name: "command-deadline", version: "1" });
         clients.push(client);
-        await client.connect(new StreamableHTTPClientTransport(
-          new URL(`http://127.0.0.1:${port}/orchestrator/mcp`),
-          { requestInit: { headers: { Authorization: `Bearer ${token}` } } }
-        ));
+        await client.connect(
+          new StreamableHTTPClientTransport(
+            new URL(`http://127.0.0.1:${port}/orchestrator/mcp`),
+            { requestInit: { headers: { Authorization: `Bearer ${token}` } } }
+          )
+        );
         return client;
       };
       const [primary, inspector] = await Promise.all([connect(), connect()]);
@@ -4944,7 +5235,8 @@ test(
       );
       void execution.catch(() => undefined);
       const status = await callInspector({
-        name: "commands__git_status", arguments: {}
+        name: "commands__git_status",
+        arguments: {}
       });
       assert.equal(status.isError, false, JSON.stringify(status));
       const result = await execution;

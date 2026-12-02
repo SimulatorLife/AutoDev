@@ -97,7 +97,9 @@ function aggregateHumanStudyItem(
     const events: MiniPxiEnjResponseEvent[] = responses.map((response) => ({
       respondentId: response.pseudonymousParticipantId,
       nativeValue: response.nativeValue,
-      ...(response.missingReason !== undefined && { missingReason: response.missingReason })
+      ...(response.missingReason !== undefined && {
+        missingReason: response.missingReason
+      })
     }));
     const result = aggregateMiniPxiEnj(
       "n/a",

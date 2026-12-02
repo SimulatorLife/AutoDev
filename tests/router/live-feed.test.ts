@@ -237,7 +237,7 @@ test("live feed recorder drops non-positive durations and trims text fields", ()
     type: "tool_executed",
     summary: " ", // should fall back to default
     timestamp: "2026-09-27T14:00:00.000Z",
-    name: ' '.repeat(3),
+    name: " ".repeat(3),
     tool: "",
     durationMs: -10,
     durationSeconds: NaN,

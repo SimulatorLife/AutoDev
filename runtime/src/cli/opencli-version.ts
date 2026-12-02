@@ -188,7 +188,7 @@ export function withOpencliPatchEntry(
     if (!isInBlock) continue;
     if (TOP_LEVEL_LINE.test(line)) break;
     const match = PATCHED_DEPENDENCY_ENTRY.exec(line);
-    if (!match?.[1] || (match[1].trim() !== key)) continue;
+    if (!match?.[1] || match[1].trim() !== key) continue;
     lines[index] = `  '${key}': ${patchPath}`;
     isReplaced = true;
     break;

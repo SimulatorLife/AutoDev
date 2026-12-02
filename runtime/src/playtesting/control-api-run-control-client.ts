@@ -679,7 +679,8 @@ export function playtestControlApiRunClientFromEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
   fetcher?: typeof fetch
 ): PlaytestRunControl | null {
-  const sessionRole = environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() ?? "";
+  const sessionRole =
+    environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() ?? "";
   const configuredMcpRole = environment.AUTODEV_PLAYTEST_ROLE?.trim() ?? "";
   if (configuredMcpRole === "playtest-analyst") {
     if (sessionRole && sessionRole !== configuredMcpRole) {

@@ -39,7 +39,8 @@ function runtimeImportSpecifiers(
   const specifiers: string[] = [];
   let hasComputedImport = false;
   const addSpecifier = (specifier: ts.Expression | undefined): void => {
-    if (specifier && ts.isStringLiteralLike(specifier)) specifiers.push(specifier.text);
+    if (specifier && ts.isStringLiteralLike(specifier))
+      specifiers.push(specifier.text);
     else hasComputedImport = true;
   };
 
@@ -50,7 +51,11 @@ function runtimeImportSpecifiers(
       }
       continue;
     }
-    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly && statement.moduleSpecifier) {
+    if (
+      ts.isExportDeclaration(statement) &&
+      !statement.isTypeOnly &&
+      statement.moduleSpecifier
+    ) {
       addSpecifier(statement.moduleSpecifier);
     }
   }
@@ -68,10 +73,15 @@ function runtimeImportSpecifiers(
   return { specifiers, hasComputedImport };
 }
 
-export function relativeImportsFromSource(modulePath: string, source: string): string[] {
-  return runtimeImportSpecifiers(modulePath, source).specifiers
-    .filter((specifier) => specifier.startsWith("."))
-    .map((specifier) => path.normalize(path.join(path.dirname(modulePath), specifier)));
+export function relativeImportsFromSource(
+  modulePath: string,
+  source: string
+): string[] {
+  return runtimeImportSpecifiers(modulePath, source)
+    .specifiers.filter((specifier) => specifier.startsWith("."))
+    .map((specifier) =>
+      path.normalize(path.join(path.dirname(modulePath), specifier))
+    );
 }
 
 /**
@@ -84,50 +94,79 @@ tree rather than silently ignoring it.
 */
 export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
   const manifestBytes = tree.files.get("package.json");
-  if (manifestBytes === undefined) throw new Error("Missing Runtime package manifest");
+  if (manifestBytes === undefined)
+    throw new Error("Missing Runtime package manifest");
   const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
-    name?: unknown; type?: unknown; exports?: Record<string, unknown>;
+    name?: unknown;
+    type?: unknown;
+    exports?: Record<string, unknown>;
   };
-  if (manifest.name !== "@simulatorlife/autodev-runtime" || manifest.type !== "module" ||
-      !manifest.exports || typeof manifest.exports !== "object")
+  if (
+    manifest.name !== "@simulatorlife/autodev-runtime" ||
+    manifest.type !== "module" ||
+    !manifest.exports ||
+    typeof manifest.exports !== "object"
+  )
     throw new Error("Invalid Runtime package manifest");
   const visited = new Set<string>();
   const pending = [path.join("router", "ingress-main.ts")];
   const usedExports = new Map<string, string>();
-  let broad = false;
+  let isBroad = false;
   while (pending.length > 0) {
     const modulePath = pending.pop()!;
     if (visited.has(modulePath)) continue;
     const content = tree.files.get(modulePath);
-    if (content === undefined) throw new Error("Missing ingress dependency: " + modulePath);
+    if (content === undefined)
+      throw new Error("Missing ingress dependency: " + modulePath);
     visited.add(modulePath);
-    if (!modulePath.endsWith(".ts") && !modulePath.endsWith(".js") && !modulePath.endsWith(".mjs")) continue;
-    const { specifiers, hasComputedImport } = runtimeImportSpecifiers(modulePath, Buffer.from(content).toString("utf8"));
-    broad ||= hasComputedImport;
+    if (
+      !modulePath.endsWith(".ts") &&
+      !modulePath.endsWith(".js") &&
+      !modulePath.endsWith(".mjs")
+    )
+      continue;
+    const { specifiers, hasComputedImport } = runtimeImportSpecifiers(
+      modulePath,
+      Buffer.from(content).toString("utf8")
+    );
+    isBroad ||= hasComputedImport;
     for (const specifier of specifiers) {
       if (specifier.startsWith(".")) {
-        pending.push(path.normalize(path.join(path.dirname(modulePath), specifier)));
-      } else if (specifier === manifest.name || specifier.startsWith(manifest.name + "/")) {
+        pending.push(
+          path.normalize(path.join(path.dirname(modulePath), specifier))
+        );
+      } else if (
+        specifier === manifest.name ||
+        specifier.startsWith(manifest.name + "/")
+      ) {
         const subpath = "." + specifier.slice(manifest.name.length);
         const target = manifest.exports[subpath];
         if (typeof target !== "string" || !target.startsWith("./"))
           throw new Error("Unsupported ingress self-import: " + specifier);
         usedExports.set(subpath, target);
         pending.push(path.normalize(target));
-      } else if (specifier.startsWith("#") || specifier.startsWith("/") || specifier.startsWith("file:")) {
+      } else if (
+        specifier.startsWith("#") ||
+        specifier.startsWith("/") ||
+        specifier.startsWith("file:")
+      ) {
         throw new Error("Unsupported ingress import: " + specifier);
       }
     }
   }
   const hash = createHash("sha256");
   hash.update("ingress-runtime-v1\0");
-  hash.update(JSON.stringify([
-    manifest.name,
-    manifest.type,
-    tree.nodeModules,
-    [...usedExports].sort(([left], [right]) => compareStrings(left, right))
-  ]));
-  const paths = [...(broad ? tree.files.keys() : visited)].sort(compareStrings);
+  hash.update(
+    JSON.stringify([
+      manifest.name,
+      manifest.type,
+      tree.nodeModules,
+      [...usedExports].sort(([left], [right]) => compareStrings(left, right))
+    ])
+  );
+  const paths = [...(isBroad ? tree.files.keys() : visited)].sort(
+    compareStrings
+  );
   for (const modulePath of paths) {
     const content = Buffer.from(tree.files.get(modulePath)!);
     hash.update(JSON.stringify([modulePath, content.length]) + "\0");

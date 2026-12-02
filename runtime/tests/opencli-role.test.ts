@@ -107,7 +107,11 @@ test("delegation uses the authenticated browser owner with native role argv and 
     runOpencliRoleTurn(task, AbortSignal.abort()),
     OpencliRoleTurnRejected
   );
-  assert.equal(calls.length, 0, "definitive admission rejections cannot run a browser turn");
+  assert.equal(
+    calls.length,
+    0,
+    "definitive admission rejections cannot run a browser turn"
+  );
 
   assert.deepEqual(await runOpencliRoleTurn(task), {
     outputText: "PONG",

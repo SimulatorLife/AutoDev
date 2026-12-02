@@ -600,7 +600,12 @@ function assertWorkspaceId(value: string): void {
     );
   }
   const [owner, repository] = value.split("/", 2);
-  if (owner === ".." || owner === "." || repository === ".." || repository === ".") {
+  if (
+    owner === ".." ||
+    owner === "." ||
+    repository === ".." ||
+    repository === "."
+  ) {
     throw new PlaytestArtifactConfigError(
       `Workspace id must not contain traversal segments; received ${JSON.stringify(value)}.`
     );
@@ -762,9 +767,7 @@ function resolveCanonicalRoot(
     );
   }
   if (!fileSystem.existsSync(rootDirectory)) {
-    throw new PlaytestArtifactConfigError(
-      "Root directory does not exist."
-    );
+    throw new PlaytestArtifactConfigError("Root directory does not exist.");
   }
   let lstat;
   try {
@@ -993,7 +996,11 @@ function writeMetadata(
 ): void {
   const json = JSON.stringify(metadata);
   const temporary = `${metadataFile}${TMP_SUFFIX}.${Date.now().toString(36)}${randomBytes(6).toString("hex")}`;
-  fileSystem.writeFileSync(temporary, new TextEncoder().encode(json), FILE_MODE);
+  fileSystem.writeFileSync(
+    temporary,
+    new TextEncoder().encode(json),
+    FILE_MODE
+  );
   fileSystem.chmodSync(temporary, FILE_MODE);
   // Retained rename: the injected fileSystem owns artifact writes so partial evidence survives failures.
   fileSystem.renameSync(temporary, metadataFile);
@@ -1148,7 +1155,8 @@ export class PlaytestArtifactStore {
     if (!this.fileSystem.existsSync(referencesDirectory)) {
       return { entries: [], truncated: false };
     }
-    const referencesDirectoryInfo = this.fileSystem.lstatSync(referencesDirectory);
+    const referencesDirectoryInfo =
+      this.fileSystem.lstatSync(referencesDirectory);
     if (
       referencesDirectoryInfo.isSymbolicLink() ||
       !referencesDirectoryInfo.isDirectory()
@@ -1634,7 +1642,12 @@ export class PlaytestArtifactStore {
       this.removeOwnedFile(metadataFile);
       removedReferences += 1;
     }
-    return { removedRefs: removedReferences, expiredRefs: expiredReferences, blobHashes, windowIds };
+    return {
+      removedRefs: removedReferences,
+      expiredRefs: expiredReferences,
+      blobHashes,
+      windowIds
+    };
   }
 
   private removeUnreferencedBlobs(

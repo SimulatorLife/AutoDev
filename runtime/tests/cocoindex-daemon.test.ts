@@ -9,7 +9,8 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
-  writeFileSync} from "node:fs";
+  writeFileSync
+} from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -78,7 +79,8 @@ test("cocoIndexRuntimeDirectory and cocoIndexDaemonSocketPath match upstream pat
 
   // When <runtimeDir>/daemon.sock reaches macOS's 104-byte sun_path limit,
   // upstream falls back to <tmpDir>/ccc-<uid>-<md5(runtimeDir)[:12]>.sock.
-  const deepHome = "/private/var/folders/aa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/T/autodev-very-long-home-dir";
+  const deepHome =
+    "/private/var/folders/aa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/T/autodev-very-long-home-dir";
   const fallback = cocoIndexDaemonSocketPath({
     environment: { HOME: deepHome },
     platform: "darwin",
@@ -111,45 +113,55 @@ test("cocoIndexHostDaemonEnvironment sets supervised flag and strips workspace a
   assert.equal(environment.OPENAI_ADMIN_KEY, undefined);
 });
 
-test("cocoindex Seatbelt profile confines writes to workspace .cocoindex_code and denies home .cocoindex_code writes", {
-  skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-}, () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sb-")));
-  const home = path.join(root, "home");
-  const codexHome = path.join(home, ".codex");
-  const workspace = path.join(root, "workspace");
-  mkdirSync(codexHome, { recursive: true });
-  mkdirSync(workspace, { recursive: true });
-  try {
-    const backend = externalMcpBackend(
-      MCP_SERVER_COCOINDEX,
-      repository,
-      workspace,
-      process.execPath,
-      home,
-      codexHome
+test(
+  "cocoindex Seatbelt profile confines writes to workspace .cocoindex_code and denies home .cocoindex_code writes",
+  {
+    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+  },
+  () => {
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "autodev-ccc-sb-"))
     );
-    assert.equal(backend.command, "/usr/bin/sandbox-exec");
-    const profile = backend.args[1] ?? "";
-    assert.ok(
-      profile.includes(JSON.stringify(path.join(workspace, ".cocoindex_code"))),
-      "workspace .cocoindex_code must remain writable for project init/settings"
-    );
-    assert.ok(
-      !profile.includes(JSON.stringify(path.join(home, ".cocoindex_code"))),
-      "home .cocoindex_code must NOT be writable from a workspace-confined ccc mcp sandbox"
-    );
-    assert.ok(
-      profile.includes("(allow network* (remote unix-socket))"),
-      "Unix-socket IPC to the host daemon must remain allowed"
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(root, "workspace");
+    mkdirSync(codexHome, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    try {
+      const backend = externalMcpBackend(
+        MCP_SERVER_COCOINDEX,
+        repository,
+        workspace,
+        process.execPath,
+        home,
+        codexHome
+      );
+      assert.equal(backend.command, "/usr/bin/sandbox-exec");
+      const profile = backend.args[1] ?? "";
+      assert.ok(
+        profile.includes(
+          JSON.stringify(path.join(workspace, ".cocoindex_code"))
+        ),
+        "workspace .cocoindex_code must remain writable for project init/settings"
+      );
+      assert.ok(
+        !profile.includes(JSON.stringify(path.join(home, ".cocoindex_code"))),
+        "home .cocoindex_code must NOT be writable from a workspace-confined ccc mcp sandbox"
+      );
+      assert.ok(
+        profile.includes("(allow network* (remote unix-socket))"),
+        "Unix-socket IPC to the host daemon must remain allowed"
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
-});
+);
 
 test("createCocoIndexDaemonSupervisor reuses an existing host daemon without spawning or stopping it", async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-reuse-")));
+  const root = realpathSync(
+    mkdtempSync(path.join(tmpdir(), "autodev-ccc-reuse-"))
+  );
   let spawnCalls = 0;
   try {
     const supervisor = createCocoIndexDaemonSupervisor(
@@ -172,11 +184,17 @@ test("createCocoIndexDaemonSupervisor reuses an existing host daemon without spa
 });
 
 test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandboxed run-daemon, and fails fast on early exit", async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sup-")));
+  const root = realpathSync(
+    mkdtempSync(path.join(tmpdir(), "autodev-ccc-sup-"))
+  );
   try {
     let isListening = false;
     let spawnCalls = 0;
-    const spawned: Array<{ command: string; args: readonly string[]; env: NodeJS.ProcessEnv | undefined }> = [];
+    const spawned: Array<{
+      command: string;
+      args: readonly string[];
+      env: NodeJS.ProcessEnv | undefined;
+    }> = [];
     const child = fakeChild();
     const supervisor = createCocoIndexDaemonSupervisor(
       {
@@ -189,7 +207,11 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
         isListening: async () => isListening,
         pollIntervalMs: 10,
         startTimeoutMs: 1000,
-        spawnProcess: ((command: string, arguments_: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+        spawnProcess: ((
+          command: string,
+          arguments_: readonly string[],
+          options: { env?: NodeJS.ProcessEnv }
+        ) => {
           spawnCalls += 1;
           spawned.push({ command, args: arguments_, env: options.env });
           setTimeout(() => {
@@ -216,7 +238,8 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
         isListening: async () => false,
         pollIntervalMs: 10,
         startTimeoutMs: 5000,
-        spawnProcess: (() => fakeChild(1)) as unknown as typeof import("node:child_process").spawn
+        spawnProcess: (() =>
+          fakeChild(1)) as unknown as typeof import("node:child_process").spawn
       }
     );
     await assert.rejects(
@@ -230,7 +253,9 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
 });
 
 test("createCocoIndexDaemonSupervisor detects a real Unix socket listener", async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sock-")));
+  const root = realpathSync(
+    mkdtempSync(path.join(tmpdir(), "autodev-ccc-sock-"))
+  );
   const runtimeDir = path.join(root, ".cocoindex_code");
   mkdirSync(runtimeDir, { recursive: true });
   const sockPath = cocoIndexDaemonSocketPath({ environment: { HOME: root } });
@@ -266,20 +291,29 @@ async function postPoolRpc(
   route: string,
   body: Record<string, unknown>,
   sessionId?: string
-): Promise<{ status: number; sessionId?: string; body: Record<string, unknown> }> {
-  const response = await fetch(`http://127.0.0.1:${String(port)}/mcp/${route}`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-      ...(sessionId && { "mcp-session-id": sessionId })
-    },
-    body: JSON.stringify(body)
-  });
+): Promise<{
+  status: number;
+  sessionId?: string;
+  body: Record<string, unknown>;
+}> {
+  const response = await fetch(
+    `http://127.0.0.1:${String(port)}/mcp/${route}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        ...(sessionId && { "mcp-session-id": sessionId })
+      },
+      body: JSON.stringify(body)
+    }
+  );
   const text = await response.text();
   return {
     status: response.status,
-    ...(response.headers.get("mcp-session-id") && { sessionId: response.headers.get("mcp-session-id")! }),
+    ...(response.headers.get("mcp-session-id") && {
+      sessionId: response.headers.get("mcp-session-id")!
+    }),
     body: text ? (JSON.parse(text) as Record<string, unknown>) : {}
   };
 }
@@ -292,13 +326,17 @@ test(
       process.platform !== "darwin" ||
       !existsSync("/usr/bin/sandbox-exec") ||
       !resolveCocoIndexBinary(process.env) ||
-      !existsSync(path.join(homedir(), ".cocoindex_code", "global_settings.yml")) ||
+      !existsSync(
+        path.join(homedir(), ".cocoindex_code", "global_settings.yml")
+      ) ||
       !existsSync(path.join(homedir(), ".cache", "huggingface"))
   },
   async () => {
     const cccBinary = resolveCocoIndexBinary(process.env)!;
     const userHome = homedir();
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-cross-ws-")));
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "autodev-ccc-cross-ws-"))
+    );
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
     const workspaceA = path.join(root, "workspace-alpha");
@@ -390,16 +428,21 @@ test(
     try {
       // 1. Cold-start workspace A first. The gateway must start `ccc run-daemon`
       //    unsandboxed on the host, NOT inside workspace A's Seatbelt jail.
-      const initA = await postPoolRpc(pool.port, pool.token, "alpha.cocoindex-code", {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "test-alpha", version: "1.0.0" }
+      const initA = await postPoolRpc(
+        pool.port,
+        pool.token,
+        "alpha.cocoindex-code",
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "test-alpha", version: "1.0.0" }
+          }
         }
-      });
+      );
       assert.equal(initA.status, 200);
       assert.equal(initA.body.error, undefined, JSON.stringify(initA.body));
       assert.ok(initA.sessionId);
@@ -414,7 +457,11 @@ test(
           method: "tools/call",
           params: {
             name: "search",
-            arguments: { query: "computeAlphaOrbit", limit: 3, refresh_index: true }
+            arguments: {
+              query: "computeAlphaOrbit",
+              limit: 3,
+              refresh_index: true
+            }
           }
         },
         initA.sessionId
@@ -430,21 +477,30 @@ test(
         results: Array<{ file_path: string }>;
         message?: string | null;
       };
-      assert.equal(parsedA.success, true, parsedA.message ?? JSON.stringify(parsedA));
+      assert.equal(
+        parsedA.success,
+        true,
+        parsedA.message ?? JSON.stringify(parsedA)
+      );
       assert.ok(parsedA.results.some((r) => r.file_path.endsWith("alpha.ts")));
 
       // 2. Now search workspace B with refresh_index: false (the exact failing
       //    call from the RacingGame regression) — must succeed without EPERM.
-      const initB = await postPoolRpc(pool.port, pool.token, "beta.cocoindex-code", {
-        jsonrpc: "2.0",
-        id: 3,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "test-beta", version: "1.0.0" }
+      const initB = await postPoolRpc(
+        pool.port,
+        pool.token,
+        "beta.cocoindex-code",
+        {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "test-beta", version: "1.0.0" }
+          }
         }
-      });
+      );
       assert.equal(initB.status, 200);
       assert.ok(initB.sessionId);
 
@@ -458,7 +514,11 @@ test(
           method: "tools/call",
           params: {
             name: "search",
-            arguments: { query: "renderRacingTelemetry", limit: 3, refresh_index: false }
+            arguments: {
+              query: "renderRacingTelemetry",
+              limit: 3,
+              refresh_index: false
+            }
           }
         },
         initB.sessionId
@@ -468,7 +528,11 @@ test(
         isError?: boolean;
         content?: Array<{ text?: string }>;
       };
-      assert.notEqual(resultB.isError, true, JSON.stringify(searchBNoRefresh.body));
+      assert.notEqual(
+        resultB.isError,
+        true,
+        JSON.stringify(searchBNoRefresh.body)
+      );
       const parsedB = JSON.parse(resultB.content?.[0]?.text ?? "{}") as {
         success: boolean;
         results: Array<{ file_path: string }>;

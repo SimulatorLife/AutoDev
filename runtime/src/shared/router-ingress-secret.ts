@@ -13,7 +13,9 @@ export function controlTokenFileForSocket(socketPath: string): string {
 
 export function readControlTokenFile(tokenFile: string): string | null {
   const token = privateRead(tokenFile);
-  return token.length >= 32 && !INVALID_TOKEN_CHARACTER.test(token) ? token : null;
+  return token.length >= 32 && !INVALID_TOKEN_CHARACTER.test(token)
+    ? token
+    : null;
 }
 
 export function replaceControlTokenFile(tokenFile: string): string {

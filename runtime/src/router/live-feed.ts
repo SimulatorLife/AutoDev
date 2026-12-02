@@ -103,7 +103,8 @@ function optionalScalar(value: unknown): string | number | null {
 }
 
 function optionalDuration(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || (value < 0)) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+    return null;
   return value;
 }
 

@@ -178,7 +178,6 @@ export function Pagination({
   hrefForOffset,
   testId
 }: PaginationProperties): React.JSX.Element | null {
-
   // A collection that fits in one page needs no navigation, *unless* the reader
   // is not on the first page of it: a bookmark past the end of a small
   // collection is exactly the state with nothing to act on and something to
@@ -196,7 +195,11 @@ export function Pagination({
     isAvailable
       ? React.createElement(
           NavigationLink,
-          { href: hrefForOffset(target), rel: relationship, className: LINK_CLASS },
+          {
+            href: hrefForOffset(target),
+            rel: relationship,
+            className: LINK_CLASS
+          },
           text
         )
       : React.createElement(

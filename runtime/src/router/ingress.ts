@@ -17,10 +17,11 @@ import { SessionAffinityHistory } from "./session-affinity-history.ts";
 
 const DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS = 30_000;
 export const SESSION_GENERATION_LOST = Symbol("session_generation_lost");
-export const SESSION_AFFINITY_UNAVAILABLE = Symbol("session_affinity_unavailable");
+export const SESSION_AFFINITY_UNAVAILABLE = Symbol(
+  "session_affinity_unavailable"
+);
 export type SessionAffinityFailure =
-  | typeof SESSION_GENERATION_LOST
-  | typeof SESSION_AFFINITY_UNAVAILABLE;
+  typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE;
 
 const HOP_BY_HOP_HEADERS = [
   "connection",
@@ -553,11 +554,14 @@ export class RouterIngress {
   /**
   Operator management must use the existing owner, never create affinity.
   */
-  admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
+  admitXacpxOwnerControl(
+    coordinatorSession: string
+  ): GenerationRequestAdmission | null {
     const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
     const generation = id ? this.generations.get(id) : undefined;
     return generation && generation.state !== "retired"
-      ? this.admitRequest(generation) : null;
+      ? this.admitRequest(generation)
+      : null;
   }
 
   /**
@@ -570,21 +574,30 @@ export class RouterIngress {
   admitXacpxRequest(
     coordinatorSession: string | null,
     isClosingSession: boolean,
-    request?: { readonly registrationWorkspace?: string; readonly readOnly: boolean; readonly checkpointAvailable?: boolean; readonly checkpointVersion?: 1 | 2; readonly journalExists?: boolean }
+    request?: {
+      readonly registrationWorkspace?: string;
+      readonly readOnly: boolean;
+      readonly checkpointAvailable?: boolean;
+      readonly checkpointVersion?: 1 | 2;
+      readonly journalExists?: boolean;
+    }
   ): GenerationRequestAdmission | SessionAffinityFailure | null {
     const key = coordinatorSession ? `xacpx:${coordinatorSession}` : null;
     const history = this.sessionHistory;
     try {
       const registeredWorkspace = request?.registrationWorkspace;
-      const workspace = registeredWorkspace && path.isAbsolute(registeredWorkspace)
-        ? realpathSync(registeredWorkspace)
-        : undefined;
+      const workspace =
+        registeredWorkspace && path.isAbsolute(registeredWorkspace)
+          ? realpathSync(registeredWorkspace)
+          : undefined;
       const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
       const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
       const isJournalExists = request?.journalExists === true;
       const canRestoreJournal = Boolean(
-        workspace && request?.checkpointAvailable === true &&
-        (this.active?.endpoint.xacpxJournalVersion ?? 0) >= (request.checkpointVersion ?? 1) &&
+        workspace &&
+        request?.checkpointAvailable === true &&
+        (this.active?.endpoint.xacpxJournalVersion ?? 0) >=
+          (request.checkpointVersion ?? 1) &&
         this.active?.state === "active"
       );
       // A journal outlives both a closed affinity claim and a lost generation.
@@ -595,28 +608,42 @@ export class RouterIngress {
         history?.invalidateIdleXacpx(key);
         if (!canRestoreJournal) return SESSION_GENERATION_LOST;
       }
-      const newlyClaimed = key !== null && history && !history.has(key) &&
+      const newlyClaimed =
+        key !== null &&
+        history &&
+        !history.has(key) &&
         !this.sessionGenerations.has(key);
       let generation = this.resolveTargetGeneration(
         key ? { key, endsSession: isClosingSession } : null
       );
       if (
-        generation === SESSION_GENERATION_LOST && key && workspace &&
-        (isJournalExists ? canRestoreJournal : history?.isIdleXacpx(key, workspace)) &&
+        generation === SESSION_GENERATION_LOST &&
+        key &&
+        workspace &&
+        (isJournalExists
+          ? canRestoreJournal
+          : history?.isIdleXacpx(key, workspace)) &&
         this.active?.state === "active"
       ) {
         generation = this.active;
         this.sessionGenerations.set(key, generation.endpoint.id);
         generation.sessions.add(key);
       }
-      if (generation === null || typeof generation === "symbol") return generation;
-      if (isJournalExists && ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0))
+      if (generation === null || typeof generation === "symbol")
+        return generation;
+      if (
+        isJournalExists &&
+        ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0)
+      )
         return SESSION_AFFINITY_UNAVAILABLE;
       if (key && history) {
         if (newlyClaimed && workspace && !isJournalExists) {
           history.markIdleXacpx(key, workspace);
-        } else if (newlyClaimed || (!request?.readOnly &&
-            (!workspace || !history.isIdleXacpx(key, workspace)))) {
+        } else if (
+          newlyClaimed ||
+          (!request?.readOnly &&
+            (!workspace || !history.isIdleXacpx(key, workspace)))
+        ) {
           history.invalidateIdleXacpx(key);
         }
       }
@@ -648,15 +675,21 @@ export class RouterIngress {
     const pinnedId = this.sessionGenerations.get(affinity.key);
     if (pinnedId) {
       const pinned = this.generations.get(pinnedId);
-      return pinned && pinned.state !== "retired" ? pinned : SESSION_GENERATION_LOST;
+      return pinned && pinned.state !== "retired"
+        ? pinned
+        : SESSION_GENERATION_LOST;
     }
     // MCP IDs are assigned by the worker and captured on its response.
     if (affinity.isMcp) return SESSION_GENERATION_LOST;
     try {
       if (target && !affinity.endsSession) {
-        return this.pinSession(target, affinity.key) ? target : SESSION_GENERATION_LOST;
+        return this.pinSession(target, affinity.key)
+          ? target
+          : SESSION_GENERATION_LOST;
       }
-      return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
+      return this.sessionHistory?.has(affinity.key)
+        ? SESSION_GENERATION_LOST
+        : target;
     } catch {
       return SESSION_AFFINITY_UNAVAILABLE;
     }
@@ -705,7 +738,10 @@ export class RouterIngress {
   Forward a request directly to the active worker generation (used by the
   persistent Control API listener hosted beside the ingress public port).
   */
-  forwardControlRequest(request: IncomingMessage, response: ServerResponse): void {
+  forwardControlRequest(
+    request: IncomingMessage,
+    response: ServerResponse
+  ): void {
     if (!isControlApiPath(requestPathname(request.url))) {
       response.writeHead(404, { "cache-control": "no-store" }).end();
       return;
@@ -785,7 +821,11 @@ export class RouterIngress {
         );
         if (failure) {
           upstream.destroy();
-          writeAffinityFailure(response, failure, requestAffinity?.isMcp === true);
+          writeAffinityFailure(
+            response,
+            failure,
+            requestAffinity?.isMcp === true
+          );
           return;
         }
         const responseHeaders = endToEndHeaders(upstream.headers);
@@ -810,11 +850,7 @@ export class RouterIngress {
     );
     request.once("aborted", () => backend.destroy());
     response.once("close", () => {
-      if (
-        !signal.aborted &&
-        !response.writableEnded &&
-        !isBackendCompleted
-      )
+      if (!signal.aborted && !response.writableEnded && !isBackendCompleted)
         this.report({
           phase: "client_disconnected",
           generationId: generation.endpoint.id,

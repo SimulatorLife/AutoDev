@@ -14,7 +14,10 @@ import {
   chatgptBackendPoolConfigSchema,
   type PooledBackendSpec
 } from "../mcp/chatgpt-backend-pool.ts";
-import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
+import {
+  WORKSPACE_CONTROL_SERVER,
+  WORKSPACE_CONTROL_TOOLS
+} from "../mcp/workspace-control.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import {
@@ -195,15 +198,33 @@ export function qualifiedToolNames(
 // Workspace selection is a gateway lifecycle capability of a role with
 // effective workspace-dependent grants, not a second execution permission.
 const WORKSPACE_DEPENDENT_SERVERS: ReadonlySet<string> = new Set([
-  MCP_SERVER_FILESYSTEM, MCP_SERVER_COMMANDS, MCP_SERVER_LSP,
-  MCP_SERVER_COCOINDEX, MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_XACPX
+  MCP_SERVER_FILESYSTEM,
+  MCP_SERVER_COMMANDS,
+  MCP_SERVER_LSP,
+  MCP_SERVER_COCOINDEX,
+  MCP_SERVER_CODEGRAPHCONTEXT,
+  MCP_SERVER_XACPX
 ]);
 
-function workspaceControlEntry(role: string, entries: readonly ValidatedExternalServer[]): ValidatedExternalServer | null {
-  if (entries.every((entry) => entry.poolSpec.kind !== "stdio" ||
-      !WORKSPACE_DEPENDENT_SERVERS.has(entry.name))) return null;
-  if (entries.some((entry) => entry.name === WORKSPACE_CONTROL_SERVER ||
-      entry.toolPrefix === WORKSPACE_CONTROL_SERVER + "__")) {
+function workspaceControlEntry(
+  role: string,
+  entries: readonly ValidatedExternalServer[]
+): ValidatedExternalServer | null {
+  if (
+    entries.every(
+      (entry) =>
+        entry.poolSpec.kind !== "stdio" ||
+        !WORKSPACE_DEPENDENT_SERVERS.has(entry.name)
+    )
+  )
+    return null;
+  if (
+    entries.some(
+      (entry) =>
+        entry.name === WORKSPACE_CONTROL_SERVER ||
+        entry.toolPrefix === WORKSPACE_CONTROL_SERVER + "__"
+    )
+  ) {
     throw new Error("Reserved gateway workspace lifecycle namespace");
   }
   return {
@@ -310,7 +331,9 @@ function resolveValidatedExternalServers(
       const arguments_ = descriptor.args ?? [];
       if (
         !Array.isArray(arguments_) ||
-        !arguments_.every((argument): argument is string => typeof argument === "string")
+        !arguments_.every(
+          (argument): argument is string => typeof argument === "string"
+        )
       )
         throw new Error(`Invalid MCP arguments: ${name}`);
       if (descriptor.cwd !== undefined && descriptor.cwd !== workspace)
@@ -337,7 +360,9 @@ function resolveValidatedExternalServers(
           // Delegation acts for one ChatGPT conversation: each conversation
           // gets its own coordinator, so it can see and steer only the
           // children it delegated.
-          ...((name === MCP_SERVER_XACPX) && { conversationScopedEnv: XACPX_COORDINATOR_SESSION_ENV })
+          ...(name === MCP_SERVER_XACPX && {
+            conversationScopedEnv: XACPX_COORDINATOR_SESSION_ENV
+          })
         }
       });
     } else {
@@ -351,7 +376,8 @@ function resolveValidatedExternalServers(
       const bearerVariable = descriptor.bearer_token_env_var;
       if (
         bearerVariable !== undefined &&
-        (typeof bearerVariable !== "string" || !/^[A-Z0-9_]+$/u.test(bearerVariable))
+        (typeof bearerVariable !== "string" ||
+          !/^[A-Z0-9_]+$/u.test(bearerVariable))
       )
         throw new Error(
           `Unsupported external MCP transport or credentials: ${name}`
@@ -368,8 +394,10 @@ function resolveValidatedExternalServers(
         poolSpec: {
           kind: "remote",
           url: descriptor.url,
-          ...((bearerVariable !== undefined) && { bearer_token_env_var: bearerVariable }),
-          ...((httpHeaders !== undefined) && { http_headers: httpHeaders }),
+          ...(bearerVariable !== undefined && {
+            bearer_token_env_var: bearerVariable
+          }),
+          ...(httpHeaders !== undefined && { http_headers: httpHeaders }),
           tools: uniqueTools
         }
       });
@@ -520,7 +548,9 @@ export function renderChatgptSupergatewayConfig(
           outputTransport: "streamableHttp",
           streamableHttpPath: "/mcp",
           stateful: true,
-          ...((http.sessionTimeout !== undefined) && { sessionTimeout: http.sessionTimeout }),
+          ...(http.sessionTimeout !== undefined && {
+            sessionTimeout: http.sessionTimeout
+          }),
           apiKeyFile: escapeInterpolation(http.apiKeyFile),
           mcpServers: Object.fromEntries(entries)
         }
@@ -665,7 +695,13 @@ export function parseRulesyncExternalMcpPermissions(
   const deniedTools: Record<string, Set<string>> = {};
 
   for (const [key, rule] of Object.entries(permission)) {
-    if (!key.startsWith("mcp__") || !rule || typeof rule !== "object" || Array.isArray(rule)) continue;
+    if (
+      !key.startsWith("mcp__") ||
+      !rule ||
+      typeof rule !== "object" ||
+      Array.isArray(rule)
+    )
+      continue;
     const verdict = (rule as Record<string, unknown>)["*"];
     if (verdict !== "allow" && verdict !== "deny") continue;
     const remainder = key.slice(5);
@@ -757,7 +793,9 @@ export function chatgptRoleEnvironment(
     // Each surface owns its own coordinator, so a conversation bound to one
     // role delegates under that role's identity and never another's.
     [XACPX_COORDINATOR_SESSION_ENV]: `chatgpt:${normalized}:${workspaceName}`,
-    ...((roleContract(normalized).readOnly === true) && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" })
+    ...(roleContract(normalized).readOnly === true && {
+      [MCP_FILESYSTEM_READ_ONLY_ENV]: "1"
+    })
   };
 }
 

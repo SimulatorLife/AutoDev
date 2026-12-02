@@ -27,15 +27,19 @@ import {
   type CandidateQuotaExclusion,
   candidateQuotaExclusion,
   isFreshQuotaEntry,
-  isRecord,
   isQuotaAxiProvider,
   isQuotaAxiReport,
+  isRecord,
+  publicQuotaEntry,
   type QuotaAxiProvider,
   type QuotaAxiReport,
   quotaEntryForCandidate
 } from "@simulatorlife/autodev-core";
 
-import { readCodexQuotaCredential, type CodexQuotaCredential } from "../providers/codex-auth.ts";
+import {
+  type CodexQuotaCredential,
+  readCodexQuotaCredential
+} from "../providers/codex-auth.ts";
 
 type QuotaAxiEntry = QuotaAxiProvider;
 
@@ -91,8 +95,12 @@ The persisted form of the poll's record.
 export interface QuotaPollPersistence {
   readonly report: QuotaAxiReport | null;
   readonly readAt: Readonly<Record<string, number>>;
-  readonly routingEvidence?: Readonly<Record<string, readonly RoutingQuotaObservation[]>>;
-  /** Private native Codex credential generation; never part of the public report. */
+  readonly routingEvidence?: Readonly<
+    Record<string, readonly RoutingQuotaObservation[]>
+  >;
+  /**
+  Private native Codex credential generation; never part of the public report.
+  */
   readonly codexCredentialGeneration?: string;
 }
 
@@ -107,17 +115,6 @@ function observationScope(observation: RoutingQuotaObservation): string {
 
 const CREDENTIAL_GENERATION = /^[a-f0-9]{64}$/u;
 
-/**
-The audit tier is transient. Remove the account, locator and source-attempt
-fields that quota-axi's ordinary JSON tier intentionally omits before
-publishing or persisting a report. Retain observation time for freshness.
-*/
-function redactQuotaEntry(entry: QuotaAxiEntry): QuotaAxiEntry {
-  const { account: _account, accountLocator: _locator, attempts: _attempts, source: _source, ...publicEntry } = entry;
-  const { sourcesTried: _sourcesTried, ...state } = entry.state;
-  return { ...publicEntry, state };
-}
-
 // No-reset evidence must be requalified; Claude is read every five minutes.
 const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
 
@@ -129,7 +126,10 @@ function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
 export class QuotaPoll {
   private current: QuotaAxiReport | null = null;
   private readonly readAt = new Map<string, number>();
-  private readonly routingEvidence = new Map<string, readonly RoutingQuotaObservation[]>();
+  private readonly routingEvidence = new Map<
+    string,
+    readonly RoutingQuotaObservation[]
+  >();
   private readonly intervals: Readonly<Record<string, number>>;
   private readonly codexCredential: () => CodexQuotaCredential | null;
   private codexCredentialGeneration: string | undefined;
@@ -153,21 +153,37 @@ export class QuotaPoll {
   before and after collection are required for fresh Codex routing evidence.
   A failed read may retain already-bound evidence only for that generation.
   */
-  private bindCodexEntry(entry: QuotaAxiEntry, before: CodexQuotaCredential | null): boolean {
+  private bindCodexEntry(
+    entry: QuotaAxiEntry,
+    before: CodexQuotaCredential | null
+  ): boolean {
     const after = this.codexCredential();
     const account = isRecord(entry.account) ? entry.account : null;
-    if (!before || !after || !CREDENTIAL_GENERATION.test(before.generation) ||
-        before.generation !== after.generation || before.accountId !== after.accountId ||
-        (account?.accountId !== undefined && account.accountId !== after.accountId) ||
-        account?.identityStatus === "unverified") {
+    if (
+      !before ||
+      !after ||
+      !CREDENTIAL_GENERATION.test(before.generation) ||
+      before.generation !== after.generation ||
+      before.accountId !== after.accountId ||
+      (account?.accountId !== undefined &&
+        account.accountId !== after.accountId) ||
+      account?.identityStatus === "unverified"
+    ) {
       this.invalidateCodexEvidence();
       return false;
     }
-    if (this.codexCredentialGeneration !== after.generation) this.invalidateCodexEvidence();
+    if (this.codexCredentialGeneration !== after.generation)
+      this.invalidateCodexEvidence();
     if (!isFreshQuotaEntry(entry) || entry.state.reused === true)
-      return this.codexCredentialGeneration === after.generation && entry.state.reused !== true;
-    if (entry.source !== "oauth" || !entry.accountKeys?.includes("codex-home") ||
-        account?.accountId !== after.accountId) {
+      return (
+        this.codexCredentialGeneration === after.generation &&
+        entry.state.reused !== true
+      );
+    if (
+      entry.source !== "oauth" ||
+      !entry.accountKeys?.includes("codex-home") ||
+      account?.accountId !== after.accountId
+    ) {
       this.invalidateCodexEvidence();
       return false;
     }
@@ -226,7 +242,9 @@ export class QuotaPoll {
   ): void {
     if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
     const reportTime = Date.parse(next.generatedAt);
-    for (const provider of new Set(next.providers.map((entry) => entry.provider))) {
+    for (const provider of new Set(
+      next.providers.map((entry) => entry.provider)
+    )) {
       this.readAt.set(provider, nowMs);
       const route = provider === "agy" ? "antigravity-gemini" : provider;
       const rawEntry = quotaEntryForCandidate(next, route);
@@ -236,14 +254,26 @@ export class QuotaPoll {
         else this.routingEvidence.delete(provider);
         continue;
       }
-      if (provider === "codex" && !this.bindCodexEntry(rawEntry, codexBefore)) continue;
-      const entry = redactQuotaEntry(rawEntry);
-      if (!isFreshQuotaEntry(entry) || !Number.isFinite(reportTime) || reportTime > nowMs) continue;
+      if (provider === "codex" && !this.bindCodexEntry(rawEntry, codexBefore))
+        continue;
+      const entry = publicQuotaEntry(rawEntry);
+      if (
+        !isFreshQuotaEntry(entry) ||
+        !Number.isFinite(reportTime) ||
+        reportTime > nowMs
+      )
+        continue;
       const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
-      const observedAt = Math.min(nowMs, reportTime, Number.isFinite(refreshedAt) ? refreshedAt : nowMs);
+      const observedAt = Math.min(
+        nowMs,
+        reportTime,
+        Number.isFinite(refreshedAt) ? refreshedAt : nowMs
+      );
       if (nowMs - observedAt > QUOTA_ROUTING_MAX_AGE_MS) continue;
       const prior = this.routingEvidence.get(provider) ?? [];
-      const observations = new Map(prior.map((item) => [observationScope(item), item]));
+      const observations = new Map(
+        prior.map((item) => [observationScope(item), item])
+      );
       const scopes = entry.quotaSemantics?.effectiveAvailability;
       if (!Array.isArray(scopes)) continue;
       for (const scope of scopes) {
@@ -254,14 +284,20 @@ export class QuotaPoll {
           observedAt,
           entry: {
             ...entry,
-            quotaSemantics: { ...entry.quotaSemantics!, effectiveAvailability: [scope] }
+            quotaSemantics: {
+              ...entry.quotaSemantics!,
+              effectiveAvailability: [scope]
+            }
           }
         });
       }
       this.routingEvidence.set(provider, [...observations.values()]);
     }
     const previous = this.current;
-    const publicReport = { ...next, providers: next.providers.map(redactQuotaEntry) };
+    const publicReport = {
+      ...next,
+      providers: next.providers.map(publicQuotaEntry)
+    };
     // A non-deferred lane omitted by the collector is no longer evidence.
     const updated = new Set(next.providers.map((entry) => entry.provider));
     const previouslyKnown = new Set([
@@ -269,30 +305,50 @@ export class QuotaPoll {
       ...this.routingEvidence.keys()
     ]);
     for (const provider of previouslyKnown) {
-      if (!updated.has(provider) && !plan.deferred.has(provider)) {
-        if (provider === "codex") this.invalidateCodexEvidence();
-        else this.routingEvidence.delete(provider);
-        this.readAt.set(provider, nowMs);
+      if (updated.has(provider) || plan.deferred.has(provider)) {
+        continue;
       }
+
+      if (provider === "codex") this.invalidateCodexEvidence();
+      else this.routingEvidence.delete(provider);
+      this.readAt.set(provider, nowMs);
     }
     if (previous === null || plan.deferred.size === 0) {
       this.current = publicReport;
       return;
     }
     const carried = previous.providers.filter(
-      (entry) => plan.deferred.has(entry.provider) && !updated.has(entry.provider)
+      (entry) =>
+        plan.deferred.has(entry.provider) && !updated.has(entry.provider)
     );
-    this.current = { ...publicReport, providers: [...publicReport.providers, ...carried] };
+    this.current = {
+      ...publicReport,
+      providers: [...publicReport.providers, ...carried]
+    };
   }
 
-  exclusion(candidate: { provider: string; model: string }, now = Date.now()): CandidateQuotaExclusion | null {
-    const identity = candidate.provider.startsWith("antigravity-") ? "agy" : candidate.provider;
+  exclusion(
+    candidate: { provider: string; model: string },
+    now = Date.now()
+  ): CandidateQuotaExclusion | null {
+    const identity = candidate.provider.startsWith("antigravity-")
+      ? "agy"
+      : candidate.provider;
     const observations = this.routingEvidence.get(identity) ?? [];
-    if (identity === "codex" && (observations.length === 0 || !this.codexCredentialGeneration ||
-        this.codexCredential()?.generation !== this.codexCredentialGeneration)) return null;
+    if (
+      identity === "codex" &&
+      (observations.length === 0 ||
+        !this.codexCredentialGeneration ||
+        this.codexCredential()?.generation !== this.codexCredentialGeneration)
+    )
+      return null;
     for (const observation of observations) {
       const exclusion = candidateQuotaExclusion(
-        observation.entry, candidate, observation.observedAt, now, QUOTA_ROUTING_MAX_AGE_MS
+        observation.entry,
+        candidate,
+        observation.observedAt,
+        now,
+        QUOTA_ROUTING_MAX_AGE_MS
       );
       if (exclusion) return exclusion;
     }
@@ -304,7 +360,9 @@ export class QuotaPoll {
       report: this.current,
       readAt: Object.fromEntries(this.readAt),
       routingEvidence: Object.fromEntries(this.routingEvidence),
-      ...(this.codexCredentialGeneration && { codexCredentialGeneration: this.codexCredentialGeneration })
+      ...(this.codexCredentialGeneration && {
+        codexCredentialGeneration: this.codexCredentialGeneration
+      })
     };
   }
 
@@ -318,10 +376,17 @@ export class QuotaPoll {
     this.routingEvidence.clear();
     this.codexCredentialGeneration = undefined;
     if (value === null || typeof value !== "object") return false;
-    const { report, readAt, routingEvidence, codexCredentialGeneration } = value as Partial<QuotaPollPersistence>;
+    const { report, readAt, routingEvidence, codexCredentialGeneration } =
+      value as Partial<QuotaPollPersistence>;
     if (!isQuotaAxiReport(report)) return false;
-    this.current = { ...report, providers: report.providers.map(redactQuotaEntry) };
-    if (typeof codexCredentialGeneration === "string" && CREDENTIAL_GENERATION.test(codexCredentialGeneration))
+    this.current = {
+      ...report,
+      providers: report.providers.map(publicQuotaEntry)
+    };
+    if (
+      typeof codexCredentialGeneration === "string" &&
+      CREDENTIAL_GENERATION.test(codexCredentialGeneration)
+    )
       this.codexCredentialGeneration = codexCredentialGeneration;
     if (readAt !== null && typeof readAt === "object") {
       for (const [provider, at] of Object.entries(readAt)) {
@@ -332,19 +397,39 @@ export class QuotaPoll {
     if (routingEvidence && typeof routingEvidence === "object") {
       for (const [provider, observations] of Object.entries(routingEvidence)) {
         const route = provider === "agy" ? "antigravity-gemini" : provider;
-        if (quotaEntryForCandidate(report, route) === null || !Array.isArray(observations) ||
-            (provider === "codex" && !this.codexCredentialGeneration)) continue;
-        const valid = observations.filter((observation: RoutingQuotaObservation) => {
-          if (!observation || typeof observation !== "object" ||
+        if (
+          quotaEntryForCandidate(report, route) === null ||
+          !Array.isArray(observations) ||
+          (provider === "codex" && !this.codexCredentialGeneration)
+        )
+          continue;
+        const valid = observations.filter(
+          (observation: RoutingQuotaObservation) => {
+            if (
+              !observation ||
+              typeof observation !== "object" ||
               !Number.isFinite(observation.observedAt) ||
               observation.entry?.provider !== provider ||
               !isQuotaAxiProvider(observation.entry) ||
-              !isFreshQuotaEntry(observation.entry)) return false;
-          const scopes = observation.entry.quotaSemantics?.effectiveAvailability;
-          return Array.isArray(scopes) && scopes.length === 1 &&
-            authoritativeQuotaScope(observation.entry, scopes[0]!);
-        });
-        this.routingEvidence.set(provider, valid.map((item) => ({ ...item, entry: redactQuotaEntry(item.entry) })));
+              !isFreshQuotaEntry(observation.entry)
+            )
+              return false;
+            const scopes =
+              observation.entry.quotaSemantics?.effectiveAvailability;
+            return (
+              Array.isArray(scopes) &&
+              scopes.length === 1 &&
+              authoritativeQuotaScope(observation.entry, scopes[0]!)
+            );
+          }
+        );
+        this.routingEvidence.set(
+          provider,
+          valid.map((item) => ({
+            ...item,
+            entry: publicQuotaEntry(item.entry)
+          }))
+        );
       }
     }
     return true;
@@ -383,35 +468,52 @@ export function mergeQuotaPollPersistence(
   ]);
   const entries: QuotaAxiEntry[] = [];
   const readAt: Record<string, number> = { ...a.readAt };
-  const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> = {};
+  const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> =
+    {};
   let codexCredentialGeneration: string | undefined;
   for (const provider of providers) {
     const oldAt = a.readAt[provider] ?? -Infinity;
     const newAt = b.readAt[provider] ?? -Infinity;
     const selected = newAt > oldAt ? b : a;
-    entries.push(...selected.report!.providers.filter((entry) => entry.provider === provider));
+    entries.push(
+      ...selected.report!.providers.filter(
+        (entry) => entry.provider === provider
+      )
+    );
     const time = selected.readAt[provider];
     if (time !== undefined) readAt[provider] = time;
     const route = provider === "agy" ? "antigravity-gemini" : provider;
     if (quotaEntryForCandidate(selected.report, route) === null) continue;
-    if (provider === "codex") codexCredentialGeneration = selected.codexCredentialGeneration;
+    if (provider === "codex")
+      codexCredentialGeneration = selected.codexCredentialGeneration;
     // Never resurrect discarded evidence from a losing generation. Only a
     // proven matching Codex credential permits cross-snapshot scope merging.
-    const sameBoundCodex = provider === "codex" && codexCredentialGeneration !== undefined &&
+    const isSameBoundCodex =
+      provider === "codex" &&
+      codexCredentialGeneration !== undefined &&
       a.codexCredentialGeneration === b.codexCredentialGeneration;
     const observations = new Map<string, RoutingQuotaObservation>();
-    const sources = sameBoundCodex ? [selected, selected === a ? b : a] : [selected];
-    for (const item of sources.flatMap((snapshot) => snapshot.routingEvidence?.[provider] ?? [])) {
+    const sources = isSameBoundCodex
+      ? [selected, selected === a ? b : a]
+      : [selected];
+    for (const item of sources.flatMap(
+      (snapshot) => snapshot.routingEvidence?.[provider] ?? []
+    )) {
       const scope = observationScope(item);
       const prior = observations.get(scope);
-      if (!prior || item.observedAt > prior.observedAt) observations.set(scope, item);
+      if (!prior || item.observedAt > prior.observedAt)
+        observations.set(scope, item);
     }
     routingEvidence[provider] = [...observations.values()];
   }
-  const latest = Date.parse(reportB.generatedAt) > Date.parse(reportA.generatedAt)
-    ? reportB : reportA;
+  const latest =
+    Date.parse(reportB.generatedAt) > Date.parse(reportA.generatedAt)
+      ? reportB
+      : reportA;
   return {
-    report: { ...latest, providers: entries }, readAt, routingEvidence,
+    report: { ...latest, providers: entries },
+    readAt,
+    routingEvidence,
     ...(codexCredentialGeneration && { codexCredentialGeneration })
   };
 }

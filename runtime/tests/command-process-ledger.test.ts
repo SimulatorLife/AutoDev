@@ -9,9 +9,9 @@ import {
   encodeExecutorLaunch,
   observedExecutorGate,
   observeExecutorGate,
-  releaseObservedExecutor,
   parseCommandProcessSnapshot,
-  type ProcessRecord
+  type ProcessRecord,
+  releaseObservedExecutor
 } from "../src/mcp/command-process-tree.ts";
 
 const BROKER = "10 1 10 S broker-start";
@@ -22,7 +22,10 @@ function snapshot(...rows: string[]) {
 }
 
 test("a malformed or incomplete process snapshot cannot prove cleanup", () => {
-  assert.throws(() => snapshot("invalid row"), /Invalid host process snapshot/u);
+  assert.throws(
+    () => snapshot("invalid row"),
+    /Invalid host process snapshot/u
+  );
   assert.throws(() => snapshot(ROOT, ROOT), /Invalid host process snapshot/u);
   assert.throws(
     () => parseCommandProcessSnapshot(ROOT, 10),
@@ -38,7 +41,10 @@ test("zombie ancestry and reparented descendants remain discoverable without sig
     10,
     false
   );
-  assert.deepEqual(first.map((node) => node.pid), [20, 22]);
+  assert.deepEqual(
+    first.map((node) => node.pid),
+    [20, 22]
+  );
   assert.equal(first[1]?.depth, 2);
   const later = ledger.observe(
     snapshot("22 1 22 S child-start", "23 22 23 S grandchild-start"),
@@ -46,7 +52,10 @@ test("zombie ancestry and reparented descendants remain discoverable without sig
     10,
     true
   );
-  assert.deepEqual(later.map((node) => node.pid), [22, 23]);
+  assert.deepEqual(
+    later.map((node) => node.pid),
+    [22, 23]
+  );
 });
 
 test("an anchored independent root group recovers previously unobserved orphans", () => {
@@ -63,7 +72,10 @@ test("an anchored independent root group recovers previously unobserved orphans"
     10,
     true
   );
-  assert.deepEqual(later.map((node) => node.pid), [21, 22, 23]);
+  assert.deepEqual(
+    later.map((node) => node.pid),
+    [21, 22, 23]
+  );
 });
 
 test("a disappeared group or reused PID cannot establish new ownership", () => {
@@ -91,8 +103,15 @@ function cleanupFixture() {
   const root = process.pid + 100;
   const child = root + 1;
   const unrelated = root + 2;
-  const record = (parent: number, group: number, started: string): ProcessRecord => ({
-    parent, group, started, state: "S"
+  const record = (
+    parent: number,
+    group: number,
+    started: string
+  ): ProcessRecord => ({
+    parent,
+    group,
+    started,
+    state: "S"
   });
   const processes = new Map([
     [process.pid, record(1, process.pid, "broker")],
@@ -103,7 +122,9 @@ function cleanupFixture() {
   const signals: [number, NodeJS.Signals][] = [];
   let time = 0;
   let snapshots = 0;
-  let onPause = () => { time += 6000; };
+  let onPause = () => {
+    time += 6000;
+  };
   let onSnapshot = () => {};
   const tree = new CommandProcessTree(root, {
     snapshot: async () => {
@@ -116,14 +137,27 @@ function cleanupFixture() {
       if (signal === "SIGKILL") processes.delete(pid);
     },
     now: () => time,
-    pause: async () => { onPause(); }
+    pause: async () => {
+      onPause();
+    }
   });
   return {
-    tree, root, child, unrelated, processes, signals,
+    tree,
+    root,
+    child,
+    unrelated,
+    processes,
+    signals,
     snapshots: () => snapshots,
-    setPause: (callback: () => void) => { onPause = callback; },
-    setSnapshot: (callback: () => void) => { onSnapshot = callback; },
-    exhaustBudget: () => { time += 6000; },
+    setPause: (callback: () => void) => {
+      onPause = callback;
+    },
+    setSnapshot: (callback: () => void) => {
+      onSnapshot = callback;
+    },
+    exhaustBudget: () => {
+      time += 6000;
+    },
     record
   };
 }
@@ -148,7 +182,8 @@ test("emergency cleanup never signals a reused frozen PID", async () => {
   fixture.setPause(() => {
     fixture.processes.delete(fixture.root);
     fixture.processes.set(
-      fixture.child, fixture.record(1, fixture.child, "replacement")
+      fixture.child,
+      fixture.record(1, fixture.child, "replacement")
     );
     fixture.tree.markRootExited();
     fixture.exhaustBudget();
@@ -164,7 +199,8 @@ test("emergency cleanup never signals a reused frozen PID", async () => {
 test("a failed emergency snapshot retains uncertainty without signaling stale PIDs", async () => {
   const fixture = cleanupFixture();
   fixture.setSnapshot(() => {
-    if (fixture.snapshots() > 1) throw new Error("host observation unavailable");
+    if (fixture.snapshots() > 1)
+      throw new Error("host observation unavailable");
   });
   await assert.rejects(fixture.tree.terminate(), /observation budget/u);
   assert.deepEqual(fixture.signals, [
@@ -174,14 +210,19 @@ test("a failed emergency snapshot retains uncertainty without signaling stale PI
   assert.equal(fixture.snapshots(), 2);
 });
 
-
 test("cleanup verifies a slow-to-exit process beyond the initial freeze rounds", async () => {
   const root = process.pid + 100;
   const unrelated = root + 1;
   const processes = new Map<number, ProcessRecord>([
-    [process.pid, { parent: 1, group: process.pid, state: "S", started: "broker" }],
+    [
+      process.pid,
+      { parent: 1, group: process.pid, state: "S", started: "broker" }
+    ],
     [root, { parent: process.pid, group: root, state: "S", started: "root" }],
-    [unrelated, { parent: 1, group: unrelated, state: "S", started: "unrelated" }]
+    [
+      unrelated,
+      { parent: 1, group: unrelated, state: "S", started: "unrelated" }
+    ]
   ]);
   let time = 0;
   let killAt: number | undefined;
@@ -215,105 +256,174 @@ test("in-flight snapshot preserves root ownership evidence after child exit", as
   });
   const observing = tree.observe();
   tree.markRootExited();
-  pending.resolve(new Map([
-    [process.pid, { parent: 1, group: process.pid, state: "S", started: "broker" }],
-    [root, { parent: process.pid, group: root, state: "Z", started: "root" }]
-  ]));
+  pending.resolve(
+    new Map([
+      [
+        process.pid,
+        { parent: 1, group: process.pid, state: "S", started: "broker" }
+      ],
+      [root, { parent: process.pid, group: root, state: "Z", started: "root" }]
+    ])
+  );
   assert.deepEqual(await observing, []);
   assert.equal(tree.hasObservedRoot, true);
 });
 
-
 test("pre-release observation retries are bounded and cancellation prevents launch", async () => {
   const fixture = cleanupFixture();
   fixture.setSnapshot(() => {
-    if (fixture.snapshots() < 3) throw new Error("fixture snapshot unavailable");
+    if (fixture.snapshots() < 3)
+      throw new Error("fixture snapshot unavailable");
   });
   await observeExecutorGate(fixture.tree, () => true);
   assert.equal(fixture.snapshots(), 3);
   assert.equal(fixture.tree.hasObservedIndependentRoot, true);
   const failed = cleanupFixture();
-  failed.setSnapshot(() => { throw new Error("fixture snapshot unavailable"); });
-  await assert.rejects(observeExecutorGate(failed.tree, () => true), /could not establish process ownership/u);
+  failed.setSnapshot(() => {
+    throw new Error("fixture snapshot unavailable");
+  });
+  await assert.rejects(
+    observeExecutorGate(failed.tree, () => true),
+    /could not establish process ownership/u
+  );
   assert.equal(failed.snapshots(), 3);
   const cancelled = cleanupFixture();
   await observeExecutorGate(cancelled.tree, () => false);
   assert.equal(cancelled.snapshots(), 0);
 });
 
-test("real private launch gate preserves observed PID, exact argv and environment", {
-  timeout: 10_000,
-  skip: typeof process.execve !== "function"
-}, async () => {
-  const gate = observedExecutorGate();
-  const child = spawn(gate.program, gate.args, {
-    env: gate.env, detached: true, stdio: ["ignore", "pipe", "pipe", "pipe", "ignore"]
-  });
-  const tree = new CommandProcessTree(child.pid);
-  let stdout = "";
-  let stderr = "";
-  child.stdout!.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
-  child.stderr!.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
-  child.stdio[3]!.on("error", () => {});
-  const closed = once(child, "close");
-  child.once("exit", () => tree.markRootExited());
-  try {
-    await observeExecutorGate(tree, () => child.exitCode === null && child.signalCode === null);
-    assert.equal(tree.hasObservedIndependentRoot, true);
-    assert.ok(tree.observedIdentities.rootStart);
-    assert.equal(stdout, "");
-    const payload = encodeExecutorLaunch({
-      program: process.execPath,
-      args: ["-e", "process.stdout.write(JSON.stringify({pid:process.pid, value:process.env.FIXTURE, argv:process.argv.slice(1)}))", "--", "literal $argument"],
-      env: { FIXTURE: "gate fixture" }
-    });
-    assert.equal(releaseObservedExecutor(child, tree, payload, () => false, () => assert.fail("cancelled gate released")), false);
-    let released = false;
-    assert.equal(releaseObservedExecutor(child, tree, payload, () => true, () => { released = true; }), true);
-    assert.equal(released, true);
-    const [code, signal] = await closed;
-    assert.equal(code, 0, stderr);
-    assert.equal(signal, null);
-    assert.deepEqual(JSON.parse(stdout), { pid: child.pid, value: "gate fixture", argv: ["literal $argument"] });
-    await tree.terminate();
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await closed;
-  }
-});
-
-test("closing an unreleased or incomplete private launch gate never executes a payload", {
-  timeout: 10_000, skip: typeof process.execve !== "function"
-}, async () => {
-  for (const incomplete of [false, true]) {
+test(
+  "real private launch gate preserves observed PID, exact argv and environment",
+  {
+    timeout: 10_000,
+    skip: typeof process.execve !== "function"
+  },
+  async () => {
     const gate = observedExecutorGate();
     const child = spawn(gate.program, gate.args, {
-      env: gate.env, detached: true, stdio: ["ignore", "pipe", "pipe", "pipe"]
+      env: gate.env,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe", "pipe", "ignore"]
     });
+    const tree = new CommandProcessTree(child.pid);
     let stdout = "";
-    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr!.resume();
+    let stderr = "";
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.stdio[3]!.on("error", () => {});
     const closed = once(child, "close");
+    child.once("exit", () => tree.markRootExited());
     try {
-      const tree = new CommandProcessTree(child.pid);
-      await observeExecutorGate(tree, () => child.exitCode === null && child.signalCode === null);
-      const channel = child.stdio[3];
-      assert.ok(channel && "end" in channel);
-      channel.on("error", () => {});
-      if (incomplete) {
-        const payload = encodeExecutorLaunch({ program: "/bin/echo", args: ["MUST NOT RUN"], env: {} });
-        channel.end(payload.slice(0, -1));
-      } else channel.end();
-      const [code] = await closed;
-      assert.equal(code, incomplete ? 126 : 0);
+      await observeExecutorGate(
+        tree,
+        () => child.exitCode === null && child.signalCode === null
+      );
+      assert.equal(tree.hasObservedIndependentRoot, true);
+      assert.ok(tree.observedIdentities.rootStart);
       assert.equal(stdout, "");
+      const payload = encodeExecutorLaunch({
+        program: process.execPath,
+        args: [
+          "-e",
+          "process.stdout.write(JSON.stringify({pid:process.pid, value:process.env.FIXTURE, argv:process.argv.slice(1)}))",
+          "--",
+          "literal $argument"
+        ],
+        env: { FIXTURE: "gate fixture" }
+      });
+      assert.equal(
+        releaseObservedExecutor(
+          child,
+          tree,
+          payload,
+          () => false,
+          () => assert.fail("cancelled gate released")
+        ),
+        false
+      );
+      let isReleased = false;
+      assert.equal(
+        releaseObservedExecutor(
+          child,
+          tree,
+          payload,
+          () => true,
+          () => {
+            isReleased = true;
+          }
+        ),
+        true
+      );
+      assert.equal(isReleased, true);
+      const [code, signal] = await closed;
+      assert.equal(code, 0, stderr);
+      assert.equal(signal, null);
+      assert.deepEqual(JSON.parse(stdout), {
+        pid: child.pid,
+        value: "gate fixture",
+        argv: ["literal $argument"]
+      });
+      await tree.terminate();
     } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
       await closed;
     }
   }
-});
+);
 
+test(
+  "closing an unreleased or incomplete private launch gate never executes a payload",
+  {
+    timeout: 10_000,
+    skip: typeof process.execve !== "function"
+  },
+  async () => {
+    for (const incomplete of [false, true]) {
+      const gate = observedExecutorGate();
+      const child = spawn(gate.program, gate.args, {
+        env: gate.env,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe", "pipe"]
+      });
+      let stdout = "";
+      child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr!.resume();
+      const closed = once(child, "close");
+      try {
+        const tree = new CommandProcessTree(child.pid);
+        await observeExecutorGate(
+          tree,
+          () => child.exitCode === null && child.signalCode === null
+        );
+        const channel = child.stdio[3];
+        assert.ok(channel && "end" in channel);
+        channel.on("error", () => {});
+        if (incomplete) {
+          const payload = encodeExecutorLaunch({
+            program: "/bin/echo",
+            args: ["MUST NOT RUN"],
+            env: {}
+          });
+          channel.end(payload.slice(0, -1));
+        } else channel.end();
+        const [code] = await closed;
+        assert.equal(code, incomplete ? 126 : 0);
+        assert.equal(stdout, "");
+      } finally {
+        if (child.exitCode === null && child.signalCode === null)
+          child.kill("SIGKILL");
+        await closed;
+      }
+    }
+  }
+);
 
 test("an observed root disappearing before its first child observation cannot certify an unanchored surviving group", async () => {
   const fixture = cleanupFixture();
@@ -322,8 +432,14 @@ test("an observed root disappearing before its first child observation cannot ce
   assert.equal(fixture.tree.hasObservedIndependentRoot, true);
   fixture.tree.markRootExited();
   fixture.processes.delete(fixture.root);
-  fixture.processes.set(fixture.child, fixture.record(1, fixture.root, "unseen-or-reused"));
-  await assert.rejects(fixture.tree.terminate(), /Unanchored executor group members/u);
+  fixture.processes.set(
+    fixture.child,
+    fixture.record(1, fixture.root, "unseen-or-reused")
+  );
+  await assert.rejects(
+    fixture.tree.terminate(),
+    /Unanchored executor group members/u
+  );
   assert.deepEqual(fixture.signals, []);
   assert.equal(fixture.processes.has(fixture.child), true);
   assert.equal(fixture.processes.has(fixture.unrelated), true);

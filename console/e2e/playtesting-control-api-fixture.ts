@@ -1011,7 +1011,6 @@ function initialMcpDeclaration(): McpDeclarationState {
   };
 }
 
-
 /**
 The fixture's hook state, in the contract's own shapes.
 
@@ -1223,10 +1222,7 @@ async function didHandleMcpDeclarationWrite(
   const body = await readJsonBody(request);
   const expectedRevision = body?.expectedRevision;
   const launch = body?.launch;
-  if (
-    typeof expectedRevision !== "string" ||
-    !isRecord(launch)
-  ) {
+  if (typeof expectedRevision !== "string" || !isRecord(launch)) {
     sendCanonicalSourceError(
       response,
       400,
@@ -1345,11 +1341,7 @@ function sendCanonicalSourceError(
   );
 }
 
-function page(
-  resource: string,
-  rows: readonly unknown[],
-  total: number
-) {
+function page(resource: string, rows: readonly unknown[], total: number) {
   return {
     schema: "autodev-control-playtesting-page-v1",
     workspaceId: WORKSPACE_ID,
@@ -1615,7 +1607,11 @@ function activeSyntheticRunRequest(value: Record<string, unknown> | null): {
     readonly maxSteps: number;
   }[];
 } | null {
-  if (!value || !playtestingState.workspaceApproval || playtestingState.workspaceApproval.revokedAt !== null)
+  if (
+    !value ||
+    !playtestingState.workspaceApproval ||
+    playtestingState.workspaceApproval.revokedAt !== null
+  )
     return null;
   const limits = playtestingState.workspaceApproval.limits as
     Record<string, unknown> | undefined;
@@ -1844,7 +1840,9 @@ async function didHandleSyntheticAnalysisMutation(
               batchId: packet.batchId,
               packetId: packet.packetId
             }))
-            .sort((left, right) => compareStrings(left.episodeId, right.episodeId));
+            .sort((left, right) =>
+              compareStrings(left.episodeId, right.episodeId)
+            );
           const metricSourceIndex = sourcePackets.findIndex(
             (source) => source.episodeId === episode.episodeId
           );
@@ -1980,12 +1978,15 @@ async function didHandleSyntheticComparisonMutation(
       return true;
     }
     try {
-      playtestingState.comparison = recordPlaytestOwnerDecision(playtestingState.comparison, {
-        disposition: body.disposition,
-        decidedAt: FIXTURE_TIMESTAMP,
-        decidedBy: "console-e2e-operator",
-        reason: body.reason
-      });
+      playtestingState.comparison = recordPlaytestOwnerDecision(
+        playtestingState.comparison,
+        {
+          disposition: body.disposition,
+          decidedAt: FIXTURE_TIMESTAMP,
+          decidedBy: "console-e2e-operator",
+          reason: body.reason
+        }
+      );
     } catch {
       sendJson(response, { error: "Decision rejected." }, 400);
       return true;
@@ -2594,21 +2595,28 @@ function didHandleSyntheticReadFailureConfig(
 ): boolean {
   switch (url.pathname) {
     case "/fixture/runs-read-fail": {
-      playtestingState.isSyntheticRunsReadFails = url.searchParams.get("mode") !== "off";
-      sendJson(response, { syntheticRunsReadFails: playtestingState.isSyntheticRunsReadFails });
+      playtestingState.isSyntheticRunsReadFails =
+        url.searchParams.get("mode") !== "off";
+      sendJson(response, {
+        syntheticRunsReadFails: playtestingState.isSyntheticRunsReadFails
+      });
       return true;
     }
     case "/fixture/run-ack-failure": {
-      playtestingState.isFailNextRunAcknowledgement = url.searchParams.get("mode") === "once";
+      playtestingState.isFailNextRunAcknowledgement =
+        url.searchParams.get("mode") === "once";
       sendJson(response, {
-        failNextRunAcknowledgement: playtestingState.isFailNextRunAcknowledgement
+        failNextRunAcknowledgement:
+          playtestingState.isFailNextRunAcknowledgement
       });
       return true;
     }
     case "/fixture/run-by-request-not-found": {
-      playtestingState.isFailNextRunByRequestLookup = url.searchParams.get("mode") === "once";
+      playtestingState.isFailNextRunByRequestLookup =
+        url.searchParams.get("mode") === "once";
       sendJson(response, {
-        failNextRunByRequestLookup: playtestingState.isFailNextRunByRequestLookup
+        failNextRunByRequestLookup:
+          playtestingState.isFailNextRunByRequestLookup
       });
       return true;
     }
@@ -2617,20 +2625,25 @@ function didHandleSyntheticReadFailureConfig(
       return true;
     }
     case "/fixture/visual-readiness": {
-      playtestingState.isSyntheticVisualReadinessEnabled = ["ready", "run"].includes(
-        url.searchParams.get("mode") ?? ""
-      );
-      playtestingState.isSyntheticVisualRunEnabled = url.searchParams.get("mode") === "run";
+      playtestingState.isSyntheticVisualReadinessEnabled = [
+        "ready",
+        "run"
+      ].includes(url.searchParams.get("mode") ?? "");
+      playtestingState.isSyntheticVisualRunEnabled =
+        url.searchParams.get("mode") === "run";
       sendJson(response, {
-        syntheticVisualReadinessEnabled: playtestingState.isSyntheticVisualReadinessEnabled,
+        syntheticVisualReadinessEnabled:
+          playtestingState.isSyntheticVisualReadinessEnabled,
         syntheticVisualRunEnabled: playtestingState.isSyntheticVisualRunEnabled
       });
       return true;
     }
     case "/fixture/analyses-read-fail": {
-      playtestingState.isSyntheticAnalystRunsReadFails = url.searchParams.get("mode") !== "off";
+      playtestingState.isSyntheticAnalystRunsReadFails =
+        url.searchParams.get("mode") !== "off";
       sendJson(response, {
-        syntheticAnalystRunsReadFails: playtestingState.isSyntheticAnalystRunsReadFails
+        syntheticAnalystRunsReadFails:
+          playtestingState.isSyntheticAnalystRunsReadFails
       });
       return true;
     }
@@ -2638,7 +2651,8 @@ function didHandleSyntheticReadFailureConfig(
       playtestingState.isSyntheticAnalystTaskHistoryMissing =
         url.searchParams.get("mode") === "missing";
       sendJson(response, {
-        syntheticAnalystTaskHistoryMissing: playtestingState.isSyntheticAnalystTaskHistoryMissing
+        syntheticAnalystTaskHistoryMissing:
+          playtestingState.isSyntheticAnalystTaskHistoryMissing
       });
       return true;
     }
@@ -2650,14 +2664,10 @@ function didHandleSyntheticReadFailureConfig(
 
 function sendSyntheticCapabilities(response: ServerResponse): void {
   const approval = playtestingState.workspaceApproval;
-  const limits = approval?.limits as
-    Record<string, unknown> | undefined;
-  const scenarios =
-    (approval?.allowedScenarios as string[] | undefined) ?? [];
-  const policies =
-    (approval?.allowedPolicies as string[] | undefined) ?? [];
-  const isApproved =
-    approval !== null && approval.revokedAt === null;
+  const limits = approval?.limits as Record<string, unknown> | undefined;
+  const scenarios = (approval?.allowedScenarios as string[] | undefined) ?? [];
+  const policies = (approval?.allowedPolicies as string[] | undefined) ?? [];
+  const isApproved = approval !== null && approval.revokedAt === null;
   const runnableAssignments =
     isApproved &&
     limits &&
@@ -2682,7 +2692,10 @@ function sendSyntheticCapabilities(response: ServerResponse): void {
     workspaceCatalog: "valid",
     workspaceEnabled: true,
     operatorActionsAvailable: true,
-    modeReadiness: syntheticModeReadiness(isApproved, runnableAssignments.length),
+    modeReadiness: syntheticModeReadiness(
+      isApproved,
+      runnableAssignments.length
+    ),
     approved: isApproved,
     approvalRevision: isApproved ? approval.revision : null,
     // The synthetic checkout's latest committed build.
@@ -2724,7 +2737,8 @@ function completeSyntheticRunIfReady(run: SyntheticRun): void {
       (assignment) =>
         assignment.seed === "hold" || assignment.seed.startsWith("hold-")
     )
-  ) return;
+  )
+    return;
   run.status = "completed";
   for (const entry of run.episodes) {
     syntheticRunEpisodes.set(entry.episodeId, entry.record);
@@ -2869,7 +2883,8 @@ function didRespondSyntheticRunList(response: ServerResponse): boolean {
     );
     return true;
   }
-  const runs = syntheticRuns.entries()
+  const runs = syntheticRuns
+    .entries()
     .filter(
       ([, run]) => run.workspaceId === WORKSPACE_ID && run.status === "running"
     )
@@ -2913,8 +2928,10 @@ function didHandleSyntheticRunRead(
     return didRespondSyntheticRunList(response);
   }
   const match = url.pathname.match(STATUS_RUN_ROUTE);
-  return match !== null &&
-    didSendSyntheticRunStatus(response, decodeURIComponent(match[1]!));
+  return (
+    match !== null &&
+    didSendSyntheticRunStatus(response, decodeURIComponent(match[1]!))
+  );
 }
 
 function didRespondSyntheticReadiness(
@@ -2937,7 +2954,9 @@ function didRespondSyntheticReadiness(
   }
   const poll = playtestingState.syntheticReadinessPollCount++;
   const status =
-    poll < playtestingState.syntheticReadinessPendingPolls ? "initializing" : "ready";
+    poll < playtestingState.syntheticReadinessPendingPolls
+      ? "initializing"
+      : "ready";
   sendJson(response, {
     schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     workspaceId: WORKSPACE_ID,
@@ -2951,7 +2970,8 @@ function didRespondSyntheticPlaytestingDataReadiness(
 ): boolean {
   const code = playtestingState.isSyntheticReadinessUnavailable
     ? "autodev_control_playtesting_source_unavailable"
-    : playtestingState.syntheticReadinessPollCount < playtestingState.syntheticReadinessPendingPolls
+    : playtestingState.syntheticReadinessPollCount <
+        playtestingState.syntheticReadinessPendingPolls
       ? "autodev_control_playtesting_source_initializing"
       : null;
   if (code === null) return false;
@@ -3135,7 +3155,8 @@ function didHandleSyntheticPlaytestingRead(
   if (
     didRespondSyntheticReadiness(response, url) ||
     didRespondSyntheticPlaytestingDataReadiness(response)
-  ) return true;
+  )
+    return true;
   if (url.pathname === "/control/playtesting/batches") {
     sendJson(response, page("batches", [batch], 1));
     return true;
@@ -3242,8 +3263,10 @@ function didConfigureReadinessFixture(
     : 0;
   playtestingState.syntheticReadinessPollCount = 0;
   sendJson(response, {
-    syntheticReadinessPendingPolls: playtestingState.syntheticReadinessPendingPolls,
-    syntheticReadinessUnavailable: playtestingState.isSyntheticReadinessUnavailable
+    syntheticReadinessPendingPolls:
+      playtestingState.syntheticReadinessPendingPolls,
+    syntheticReadinessUnavailable:
+      playtestingState.isSyntheticReadinessUnavailable
   });
   return true;
 }
@@ -4357,7 +4380,9 @@ function didHandleGithubRead(
     totalWorkflows: workflows.length,
     workflows,
     runtimeFactsAvailable: !runtimeState.isGithubUnavailable,
-    runtimeStatus: runtimeState.isGithubUnavailable ? "unavailable" : "available",
+    runtimeStatus: runtimeState.isGithubUnavailable
+      ? "unavailable"
+      : "available",
     runtimeMessage: runtimeState.isGithubUnavailable
       ? "The GitHub Actions API could not be reached for the configured repository."
       : null,
@@ -4404,7 +4429,8 @@ function didHandleRuntimeFixture(
       response.writeHead(405).end();
       return true;
     }
-    runtimeState.isUnavailable = url.searchParams.get("state") === "unavailable";
+    runtimeState.isUnavailable =
+      url.searchParams.get("state") === "unavailable";
     sendJson(response, {
       state: runtimeState.isUnavailable ? "unavailable" : "observed"
     });
@@ -4796,7 +4822,10 @@ function didHandleCatalogResourceRead(
   return didHandleAgentAndSkillCatalogRead(url, response);
 }
 
-function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): boolean {
+function didHandleAgentAndSkillCatalogRead(
+  url: URL,
+  response: ServerResponse
+): boolean {
   if (url.pathname === "/control/agents") {
     // Two agents: one whose enablement the Runtime reported and one whose
     // enablement it could not report. The second is the state the Console
@@ -4961,7 +4990,10 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
   return didHandleCatalogDetailRead(url, response);
 }
 
-function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean {
+function didHandleCatalogDetailRead(
+  url: URL,
+  response: ServerResponse
+): boolean {
   const agentDetail = url.pathname.match(AGENT_DETAIL_ROUTE);
   if (agentDetail !== null) {
     const role = decodeURIComponent(agentDetail[1] ?? "");
@@ -5239,7 +5271,9 @@ const providerRoleWrites = new Map<
 /**
 A code the next role write is refused with, as the Runtime would.
 */
-const providerWriteState: { nextRefusal: string | null } = { nextRefusal: null };
+const providerWriteState: { nextRefusal: string | null } = {
+  nextRefusal: null
+};
 
 function fixtureProviderRole(
   provider: string,
@@ -5268,10 +5302,7 @@ async function didHandleProviderRoleMutation(
     (candidate) => candidate === body?.priority
   );
   const model = body?.model ?? null;
-  if (
-    priority === undefined ||
-    (model !== null && typeof model !== "string")
-  ) {
+  if (priority === undefined || (model !== null && typeof model !== "string")) {
     sendJson(
       response,
       {
@@ -5364,7 +5395,11 @@ async function didHandleSyntheticMutationRoutes(
   url: URL
 ): Promise<boolean> {
   if (
-    (await didHandleSyntheticWorkspaceApproval(request, response, url.pathname)) ||
+    (await didHandleSyntheticWorkspaceApproval(
+      request,
+      response,
+      url.pathname
+    )) ||
     (await didHandleSyntheticAnalysisMutation(request, response, url)) ||
     (await didHandleSyntheticRunMutation(request, response, url)) ||
     didHandleSyntheticReadinessInitialization(request, response, url) ||

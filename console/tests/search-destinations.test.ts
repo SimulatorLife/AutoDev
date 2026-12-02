@@ -4,7 +4,8 @@ import test from "node:test";
 import {
   isSearchDestinationMatch,
   searchDestinations,
-  searchFailureMessage} from "../src/components/navigation/search-destinations.ts";
+  searchFailureMessage
+} from "../src/components/navigation/search-destinations.ts";
 
 test("search indexes canonical providers, models, roles, and workspace records with their real routes", () => {
   const results = searchDestinations({

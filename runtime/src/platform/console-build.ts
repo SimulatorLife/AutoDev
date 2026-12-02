@@ -79,7 +79,11 @@ function defaultDependencies(): ConsoleBuildDeps {
     readFile: (filePath) => readFileSync(filePath, "utf8"),
     writeFile: (filePath, content) => writeFileSync(filePath, content, "utf8"),
     run: (executable, arguments_, cwd, environment) => {
-      execFileSync(executable, [...arguments_], { cwd, env: environment, stdio: "inherit" });
+      execFileSync(executable, [...arguments_], {
+        cwd,
+        env: environment,
+        stdio: "inherit"
+      });
     }
   };
 }
@@ -148,7 +152,8 @@ function normalizeGeneratedTypeReference(
     `./${stagingDistDir}/`,
     `./${PRODUCTION_DIST_DIR}/`
   );
-  if (normalized !== content) dependencies.writeFile(nextEnvironmentPath, normalized);
+  if (normalized !== content)
+    dependencies.writeFile(nextEnvironmentPath, normalized);
 }
 
 function cleanStaleStagingDirectories(
@@ -156,7 +161,8 @@ function cleanStaleStagingDirectories(
   currentStagingDistDir: string,
   dependencies: ConsoleBuildDeps
 ): void {
-  const readDir = dependencies.readDir ?? ((dirPath: string) => readdirSync(dirPath));
+  const readDir =
+    dependencies.readDir ?? ((dirPath: string) => readdirSync(dirPath));
   const isAlive = dependencies.isProcessAlive ?? checkProcessAlive;
   let entries: readonly string[];
   try {
@@ -223,7 +229,10 @@ function restoreBuildCacheOnFailure(
   for (const subdir of movedSubdirs) {
     const stagedSubdir = path.join(stagingCachePath, subdir);
     const buildSubdir = path.join(buildCachePath, subdir);
-    if (dependencies.fileExists(stagedSubdir) && !dependencies.fileExists(buildSubdir)) {
+    if (
+      dependencies.fileExists(stagedSubdir) &&
+      !dependencies.fileExists(buildSubdir)
+    ) {
       try {
         dependencies.rename(stagedSubdir, buildSubdir);
       } catch {
@@ -288,7 +297,10 @@ const BUILD_LOCK_POLL_MS = 100;
 const BUILD_LOCK_TIMEOUT_MS = 300_000;
 const BUILD_LOCK_EMPTY_GRACE_MS = 2000;
 
-function readLockPid(pidFile: string, dependencies: ConsoleBuildDeps): number | null {
+function readLockPid(
+  pidFile: string,
+  dependencies: ConsoleBuildDeps
+): number | null {
   if (!dependencies.fileExists(pidFile)) return null;
   const raw = dependencies.readFile(pidFile).trim();
   if (!DIGITS_ONLY_PATTERN.test(raw)) return null;
@@ -446,7 +458,11 @@ export function buildConsole(
           "Next.js completed without producing the staged Console BUILD_ID."
         );
       }
-      normalizeGeneratedTypeReference(consoleRoot, stagingDistDir, dependencies);
+      normalizeGeneratedTypeReference(
+        consoleRoot,
+        stagingDistDir,
+        dependencies
+      );
       dependencies.writeFile(
         path.join(stagingPath, CONSOLE_BUILD_STAMP_FILE),
         `${computeConsoleBuildFingerprint(options.repositoryRoot)}\n`
@@ -459,7 +475,11 @@ export function buildConsole(
         movedCacheSubdirs,
         dependencies
       );
-      restoreOptionalFile(nextEnvironmentPath, previousNextEnvironment, dependencies);
+      restoreOptionalFile(
+        nextEnvironmentPath,
+        previousNextEnvironment,
+        dependencies
+      );
       throw error;
     } finally {
       dependencies.remove(stagingPath);

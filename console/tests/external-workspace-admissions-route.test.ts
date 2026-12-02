@@ -44,7 +44,7 @@ async function withMockedControlApi<T>(
   run: () => Promise<T>,
   options: { omitToken?: boolean } = {}
 ): Promise<{ readonly sent: SentRequest[]; readonly result: T }> {
-  const previousFetch = globalThis.fetch;
+  const previousFetch = fetch;
   const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
   const previousTokenFile = process.env.AUTODEV_CONTROL_API_TOKEN_FILE;
   const previousCodexHome = process.env.CODEX_HOME;
@@ -62,7 +62,12 @@ async function withMockedControlApi<T>(
     input: string | URL | Request,
     init?: RequestInit
   ) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
     sent.push({
       url,
       method: init?.method ?? "GET",
@@ -78,7 +83,8 @@ async function withMockedControlApi<T>(
     return { sent, result };
   } finally {
     globalThis.fetch = previousFetch;
-    if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+    if (previousToken === undefined)
+      delete process.env.AUTODEV_CONTROL_API_TOKEN;
     else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
     if (previousTokenFile === undefined)
       delete process.env.AUTODEV_CONTROL_API_TOKEN_FILE;
@@ -105,10 +111,7 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
       )
   );
   assert.equal(admitRun.result.status, 303);
-  assert.equal(
-    admitRun.result.headers.get("location"),
-    "/mcps?external=ok"
-  );
+  assert.equal(admitRun.result.headers.get("location"), "/mcps?external=ok");
   assert.equal(admitRun.sent.length, 1);
   assert.equal(
     admitRun.sent[0]!.url,
@@ -275,5 +278,8 @@ test("external-workspaces Console route rejects cross-origin, malformed, and una
       )
   );
   assert.equal(conflict.sent.length, 1);
-  assert.equal(conflict.result.headers.get("location"), "/mcps?external=failed");
+  assert.equal(
+    conflict.result.headers.get("location"),
+    "/mcps?external=failed"
+  );
 });

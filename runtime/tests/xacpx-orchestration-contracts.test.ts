@@ -61,7 +61,10 @@ function peerRecord(overrides: Record<string, unknown> = {}) {
 }
 
 test("the shared recovery contract accepts only scoped operator requests", () => {
-  const scope = { coordinatorSession: "coordinator-1", workspace: "/tmp/workspace" };
+  const scope = {
+    coordinatorSession: "coordinator-1",
+    workspace: "/tmp/workspace"
+  };
   const inspect = { action: "inspect", ...scope };
   const reconcile = {
     action: "reconcile",
@@ -80,7 +83,10 @@ test("the shared recovery contract accepts only scoped operator requests", () =>
     { ...reconcile, action: "inspect" }
   ];
   for (const request of invalid) {
-    assert.equal(operatorRecoveryRequestSchema.safeParse(request).success, false);
+    assert.equal(
+      operatorRecoveryRequestSchema.safeParse(request).success,
+      false
+    );
   }
 });
 
@@ -125,10 +131,17 @@ test("the group record contract refuses a group without an identifier", () => {
 });
 
 test("the peer record contract accepts the record the peer controller produces", () => {
-  assert.equal(xacpxPeerRequestRecordSchema.safeParse(peerRecord()).success, true);
+  assert.equal(
+    xacpxPeerRequestRecordSchema.safeParse(peerRecord()).success,
+    true
+  );
   assert.equal(
     xacpxPeerRequestRecordSchema.safeParse(
-      peerRecord({ status: "delivered", result: "done", resultTruncated: false })
+      peerRecord({
+        status: "delivered",
+        result: "done",
+        resultTruncated: false
+      })
     ).success,
     true
   );
@@ -144,7 +157,10 @@ test("the peer record contract refuses a status outside the peer state machine",
 
 test("the RPC envelope refuses a request without a method", () => {
   assert.equal(xacpxRpcRequestSchema.safeParse({ id: "1" }).success, false);
-  assert.equal(xacpxRpcRequestSchema.safeParse({ method: "peer.list" }).success, false);
+  assert.equal(
+    xacpxRpcRequestSchema.safeParse({ method: "peer.list" }).success,
+    false
+  );
 });
 
 test("the RPC envelope ignores unknown envelope keys", () => {
@@ -168,7 +184,10 @@ test("the RPC envelope degrades a non-object params to an empty object", () => {
     });
     assert.equal(parsed.success, true);
     assert.equal(parsed.success && parsed.data.params.constructor, Object);
-    assert.equal(parsed.success && Object.keys(parsed.data.params).length > 0, false);
+    assert.equal(
+      parsed.success && Object.keys(parsed.data.params).length > 0,
+      false
+    );
   }
 });
 

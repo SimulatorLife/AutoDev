@@ -14,9 +14,7 @@ import path from "node:path";
 
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
-import {
-  sameXacpxCoordinatorSession
-} from "../shared/xacpx-coordinator-session.ts";
+import { sameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import {
   type PinnedSessionRecord,
   type SessionTurnResult,
@@ -233,7 +231,11 @@ function targetWorkspaceMatches(
   target: PinnedSessionRecord,
   boundWorkspaceRoot: string | null
 ): boolean {
-  if ((requestedWorkspace === path.basename(target.cwd)) || (requestedWorkspace === target.cwd)) return true;
+  if (
+    requestedWorkspace === path.basename(target.cwd) ||
+    requestedWorkspace === target.cwd
+  )
+    return true;
   if (!path.isAbsolute(requestedWorkspace)) return false;
   try {
     return (
@@ -251,7 +253,10 @@ export class PeerDelegationController {
   private readonly records = new Map<string, XacpxPeerRequestRecord>();
   private readonly targetSessions = new Map<string, string>();
   private readonly locks = new Map<string, Promise<void>>();
-  private readonly executions = new Map<string, { coordinator: string; finished: Promise<void> }>();
+  private readonly executions = new Map<
+    string,
+    { coordinator: string; finished: Promise<void> }
+  >();
   private readonly waiters = new Map<string, Set<() => void>>();
   private closed = false;
 
@@ -293,22 +298,35 @@ export class PeerDelegationController {
   }
 
   async settleExecutions(coordinatorSession: string): Promise<void> {
-    await Promise.allSettled(this.executions.values()
-      .filter((execution) => sameXacpxCoordinatorSession(execution.coordinator, coordinatorSession))
-      .map((execution) => execution.finished));
+    await Promise.allSettled(
+      this.executions
+        .values()
+        .filter((execution) =>
+          sameXacpxCoordinatorSession(execution.coordinator, coordinatorSession)
+        )
+        .map((execution) => execution.finished)
+    );
   }
 
   snapshot(coordinatorSession: string): XacpxPeerRequestRecord[] {
-    return this.records.values().filter((record) =>
-      sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)
-    ).toArray();
+    return this.records
+      .values()
+      .filter((record) =>
+        sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)
+      )
+      .toArray();
   }
 
   cancelPendingForCoordinator(coordinatorSession: string): void {
     const now = this.now().toISOString();
     for (const record of this.snapshot(coordinatorSession)) {
       if (record.status === "needs_confirmation") {
-        this.upsert({ ...record, status: "cancelled", cancelledAt: now, updatedAt: now });
+        this.upsert({
+          ...record,
+          status: "cancelled",
+          cancelledAt: now,
+          updatedAt: now
+        });
       }
     }
   }
@@ -317,14 +335,17 @@ export class PeerDelegationController {
     const ids = new Set<string>();
     for (const record of records) {
       if (ids.has(record.requestId) || this.records.has(record.requestId))
-        throw this.deps.createInvalidRequestError("Conflicting recovered peer request identity.");
+        throw this.deps.createInvalidRequestError(
+          "Conflicting recovered peer request identity."
+        );
       ids.add(record.requestId);
     }
   }
 
   forget(coordinatorSession: string): void {
     for (const [requestId, record] of this.records) {
-      if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) continue;
+      if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession))
+        continue;
       this.records.delete(requestId);
       this.targetSessions.delete(requestId);
     }
@@ -335,7 +356,10 @@ export class PeerDelegationController {
     for (const record of records) {
       this.records.set(record.requestId, record);
       if (record.targetTransportSession)
-        this.targetSessions.set(record.requestId, record.targetTransportSession);
+        this.targetSessions.set(
+          record.requestId,
+          record.targetTransportSession
+        );
     }
   }
 
@@ -385,7 +409,10 @@ export class PeerDelegationController {
     originatorAlias: string,
     coordinatorSession: string
   ): void {
-    if (sameXacpxCoordinatorSession(originatorAlias, coordinatorSession) || this.deps.isKnownWorkerOfCoordinator(originatorAlias, coordinatorSession)) {
+    if (
+      sameXacpxCoordinatorSession(originatorAlias, coordinatorSession) ||
+      this.deps.isKnownWorkerOfCoordinator(originatorAlias, coordinatorSession)
+    ) {
       return;
     }
     throw this.deps.createInvalidRequestError(
@@ -502,7 +529,11 @@ export class PeerDelegationController {
       "originatorWorkspace",
       error
     );
-    const targetWorkspace = optionalString(parameters, "targetWorkspace", error);
+    const targetWorkspace = optionalString(
+      parameters,
+      "targetWorkspace",
+      error
+    );
     const explicitRequestId = optionalString(parameters, "requestId", error);
 
     this.assertOriginatorAuthorized(originatorAlias, coordinatorSession);
@@ -586,7 +617,8 @@ export class PeerDelegationController {
     );
 
     const running = await this.withRequestLock(requestId, async () => {
-      if (this.closed) throw error("Peer delegation controller is shutting down.");
+      if (this.closed)
+        throw error("Peer delegation controller is shutting down.");
       const record = this.requireRecord(requestId);
       if (record.status !== "needs_confirmation") {
         throw error(
@@ -622,9 +654,14 @@ export class PeerDelegationController {
     });
 
     const finished = this.runExecution(running)
-      .catch((error: unknown) => this.backfillIfRunning(requestId, { error: errorMessage(error) }))
+      .catch((error: unknown) =>
+        this.backfillIfRunning(requestId, { error: errorMessage(error) })
+      )
       .finally(() => this.executions.delete(requestId));
-    this.executions.set(requestId, { coordinator: running.coordinator, finished });
+    this.executions.set(requestId, {
+      coordinator: running.coordinator,
+      finished
+    });
     void finished.catch(() => undefined);
     return running;
   }
@@ -633,7 +670,11 @@ export class PeerDelegationController {
     parameters: Record<string, unknown>
   ): Promise<XacpxPeerWatchResult> {
     const error = this.deps.createInvalidRequestError;
-    requireOnlyKeys(parameters, ["requestId", "timeoutMs", "pollIntervalMs"], error);
+    requireOnlyKeys(
+      parameters,
+      ["requestId", "timeoutMs", "pollIntervalMs"],
+      error
+    );
     const requestId = requireNonEmptyString(parameters, "requestId", error);
     const timeoutMs =
       optionalIntegerInRange(
@@ -756,9 +797,7 @@ export class PeerDelegationController {
     });
   }
 
-  private list(
-    parameters: Record<string, unknown>
-  ): XacpxPeerRequestRecord[] {
+  private list(parameters: Record<string, unknown>): XacpxPeerRequestRecord[] {
     const error = this.deps.createInvalidRequestError;
     requireOnlyKeys(
       parameters,
@@ -778,7 +817,9 @@ export class PeerDelegationController {
     );
     const results: XacpxPeerRequestRecord[] = [];
     for (const record of this.records.values()) {
-      if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
+      if (
+        !sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)
+      ) {
         continue;
       }
       if (statusFilter !== undefined && record.status !== statusFilter) {
@@ -808,7 +849,10 @@ export class PeerDelegationController {
       error
     );
     const record = this.records.get(requestId);
-    if (!record || !sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
+    if (
+      !record ||
+      !sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)
+    ) {
       return null;
     }
     if (
@@ -820,7 +864,10 @@ export class PeerDelegationController {
     return null;
   }
 
-  private isParty(record: XacpxPeerRequestRecord, callerAlias: string): boolean {
+  private isParty(
+    record: XacpxPeerRequestRecord,
+    callerAlias: string
+  ): boolean {
     return (
       record.originator.alias === callerAlias ||
       record.target.alias === callerAlias ||

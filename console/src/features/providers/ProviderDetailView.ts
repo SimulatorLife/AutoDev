@@ -39,8 +39,12 @@ import {
   MUTED_META_CLASS,
   MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
+import {
+  modelPath,
+  providerPath,
+  PROVIDERS_PATH
+} from "../../lib/provider-paths.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
-import { modelPath, providerPath, PROVIDERS_PATH } from "../../lib/provider-paths.ts";
 import {
   CLI_VERSIONS_NOT_OBSERVED,
   type ProviderCliVersionState,

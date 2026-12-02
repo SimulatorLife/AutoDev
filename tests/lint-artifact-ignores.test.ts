@@ -52,7 +52,9 @@ test("ESLint enforces the renamed Unicorn naming rule", async () => {
   });
   assert.ok(result);
   assert.equal(
-    result.messages.some((message) => message.ruleId === "unicorn/name-replacements"),
+    result.messages.some(
+      (message) => message.ruleId === "unicorn/name-replacements"
+    ),
     true
   );
 });
@@ -70,11 +72,15 @@ test("ESLint accepts Next dynamic routes but still checks filenames", async () =
   ]);
   const [valid, invalid] = results;
   assert.equal(
-    valid[0]?.messages.some((message) => message.ruleId === "unicorn/filename-case"),
+    valid[0]?.messages.some(
+      (message) => message.ruleId === "unicorn/filename-case"
+    ),
     false
   );
   assert.equal(
-    invalid[0]?.messages.some((message) => message.ruleId === "unicorn/filename-case"),
+    invalid[0]?.messages.some(
+      (message) => message.ruleId === "unicorn/filename-case"
+    ),
     true
   );
 });

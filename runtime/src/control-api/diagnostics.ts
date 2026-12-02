@@ -412,7 +412,9 @@ async function handleSessionRoute(
     ),
     itemsOffset: boundedInteger(parameters, "itemsOffset", 0, 0, 100_000),
     ...(threadId !== undefined && { threadId }),
-    ...(options.repositoryRoot !== undefined && { repoRoot: options.repositoryRoot }),
+    ...(options.repositoryRoot !== undefined && {
+      repoRoot: options.repositoryRoot
+    }),
     ...(routerStatusSource !== null && { routerStatus: routerStatusSource })
   });
   if (format === "text") {

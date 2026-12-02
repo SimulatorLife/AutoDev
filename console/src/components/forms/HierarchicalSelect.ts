@@ -130,35 +130,58 @@ export function HierarchicalSelect({
   const menuLevels = (open ? levels : []).map((level) => {
     const formId = levelFormId(id, level);
     const options = level.options.map((option) =>
-      React.createElement("button", {
-        key: `option-${option.value}`,
-        type: "submit",
-        form: formId,
-        name: level.name,
-        value: option.value,
-        "aria-pressed": option.value === level.selected ? "true" : "false",
-        className: `${MENU_ITEM_CLASS} cursor-pointer aria-pressed:font-semibold aria-pressed:text-fg`
-      }, option.label)
+      React.createElement(
+        "button",
+        {
+          key: `option-${option.value}`,
+          type: "submit",
+          form: formId,
+          name: level.name,
+          value: option.value,
+          "aria-pressed": option.value === level.selected ? "true" : "false",
+          className: `${MENU_ITEM_CLASS} cursor-pointer aria-pressed:font-semibold aria-pressed:text-fg`
+        },
+        option.label
+      )
     );
-    const heading = React.createElement("summary", {
-      className: `${MENU_ITEM_CLASS} cursor-pointer list-none [&::-webkit-details-marker]:hidden`
-    },
+    const heading = React.createElement(
+      "summary",
+      {
+        className: `${MENU_ITEM_CLASS} cursor-pointer list-none [&::-webkit-details-marker]:hidden`
+      },
       React.createElement(Icon, {
         name: "chevronDown",
         size: 12,
         className: "shrink-0 -rotate-90 text-fg-muted group-open/level:rotate-0"
       }),
       React.createElement("span", { className: "shrink-0" }, level.label),
-      React.createElement("span", {
-        className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
-        title: level.current
-      }, level.current)
+      React.createElement(
+        "span",
+        {
+          className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
+          title: level.current
+        },
+        level.current
+      )
     );
-    const details = React.createElement("details", {
-      className: "group/level",
-      "data-hierarchical-level": level.key
-    }, heading, React.createElement("div", { className: "flex flex-col gap-0.5 pl-5" }, ...options));
-    return React.createElement("li", { key: level.key, className: "min-w-0" }, details);
+    const details = React.createElement(
+      "details",
+      {
+        className: "group/level",
+        "data-hierarchical-level": level.key
+      },
+      heading,
+      React.createElement(
+        "div",
+        { className: "flex flex-col gap-0.5 pl-5" },
+        ...options
+      )
+    );
+    return React.createElement(
+      "li",
+      { key: level.key, className: "min-w-0" },
+      details
+    );
   });
   return React.createElement(
     React.Fragment,

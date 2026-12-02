@@ -8,9 +8,8 @@ import {
   GOAL_UI_HTML
 } from "../src/mcp/chatgpt-goal-ui.ts";
 
-type Message = Record<string, unknown>;
-
 function createHostFixture() {
+  type Message = Record<string, unknown>;
   let now = 0;
   const script = /<script>([\s\S]*?)<\/script>/u.exec(GOAL_UI_HTML)?.[1];
   assert.ok(script);
@@ -18,11 +17,13 @@ function createHostFixture() {
   const status = { textContent: "" };
   let clickHandler: ((event: { isTrusted: boolean }) => void) | undefined;
   let messageHandler:
-    | ((event: { source: unknown; data: Message }) => void)
-    | undefined;
+    ((event: { source: unknown; data: Message }) => void) | undefined;
   const button = {
     disabled: true,
-    addEventListener(name: string, handler: (event: { isTrusted: boolean }) => void) {
+    addEventListener(
+      name: string,
+      handler: (event: { isTrusted: boolean }) => void
+    ) {
       assert.equal(name, "click");
       clickHandler = handler;
     }
@@ -34,7 +35,10 @@ function createHostFixture() {
     }
   };
   const window = {
-    addEventListener(name: string, handler: (event: { source: unknown; data: Message }) => void) {
+    addEventListener(
+      name: string,
+      handler: (event: { source: unknown; data: Message }) => void
+    ) {
       assert.equal(name, "message");
       messageHandler = handler;
     }
@@ -53,7 +57,9 @@ function createHostFixture() {
     button,
     status,
     messages,
-    advance(ms: number) { now += ms; },
+    advance(ms: number) {
+      now += ms;
+    },
     receive(data: Message, source: unknown = parent) {
       assert.ok(messageHandler);
       messageHandler({ source, data: { jsonrpc: "2.0", ...data } });
@@ -98,10 +104,12 @@ test("goal probe sends exactly one harmless host request after a trusted click",
     method: "ui/message",
     params: {
       role: "user",
-      content: [{
-        type: "text",
-        text: "AutoDev MCP Apps transport probe. Reply exactly AUTODEV_GOAL_PROBE_OK. Do not call tools or change any files."
-      }]
+      content: [
+        {
+          type: "text",
+          text: "AutoDev MCP Apps transport probe. Reply exactly AUTODEV_GOAL_PROBE_OK. Do not call tools or change any files."
+        }
+      ]
     }
   });
   assert.equal(host.messages.length, 3);
@@ -135,7 +143,11 @@ test("goal probe fails closed on failed authorization, host rejection, and teard
   cancelled.receive({ method: "ui/resource-teardown", id: 42 });
   cancelled.click();
   assert.equal(cancelled.button.disabled, true);
-  assert.deepEqual(cancelled.messages[2], { jsonrpc: "2.0", id: 42, result: {} });
+  assert.deepEqual(cancelled.messages[2], {
+    jsonrpc: "2.0",
+    id: 42,
+    result: {}
+  });
   assert.equal(cancelled.messages.length, 3);
 
   const unsupported = createHostFixture();
@@ -160,7 +172,10 @@ const automaticReady = {
 };
 const toolHost = {
   id: 1,
-  result: { protocolVersion: "2026-01-26", hostCapabilities: { serverTools: {} } }
+  result: {
+    protocolVersion: "2026-01-26",
+    hostCapabilities: { serverTools: {} }
+  }
 };
 const authorized = {
   id: 3,
@@ -196,10 +211,12 @@ test("no-click probe requests a single permit before its one fixed follow-up", (
     method: "ui/message",
     params: {
       role: "user",
-      content: [{
-        type: "text",
-        text: "AutoDev MCP Apps no-click transport probe. Reply exactly AUTODEV_GOAL_AUTO_PROBE_OK. Do not call tools or change any files."
-      }]
+      content: [
+        {
+          type: "text",
+          text: "AutoDev MCP Apps no-click transport probe. Reply exactly AUTODEV_GOAL_AUTO_PROBE_OK. Do not call tools or change any files."
+        }
+      ]
     }
   });
 });
@@ -225,7 +242,10 @@ test("no-click probe stops on missing capability, denial, timeout or teardown", 
     host.receive(authorized);
     host.receive(automaticReady);
     host.click();
-    assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 0);
+    assert.equal(
+      host.messages.filter((message) => message.method === "ui/message").length,
+      0
+    );
     assert.equal(host.button.disabled, true);
   }
 });
@@ -239,26 +259,34 @@ test("diagnostic permits are bounded, binding-specific, single-use and generatio
     workspace: "/projects/alpha",
     session: "session-alpha"
   };
-  const permit = permits.issue(scope);
+  const permit = permits.issue(scope, 0);
   for (const other of [
     { ...scope, role: "worker" },
     { ...scope, session: "session-beta" },
     { ...scope, workspace: "/projects/beta" },
     { ...scope, conversationKey: "abcdef1234567890abcdef12" }
-  ]) assert.equal(permits.claim(other, permit), false);
-  assert.equal(createGoalProbePermits(() => now).claim(scope, permit), false);
-  assert.throws(() => permits.issue(scope), /recent probe/u);
-  assert.equal(permits.claim(scope, permit), true);
-  assert.equal(permits.claim(scope, permit), false);
-  assert.throws(() => permits.issue(scope), /recent probe/u);
+  ])
+    assert.equal(permits.claim(other, permit, 0), false);
+  assert.equal(
+    createGoalProbePermits(() => now).claim(scope, permit, 0),
+    false
+  );
+  assert.throws(() => permits.issue(scope, 0), /recent probe/u);
+  assert.equal(permits.claim(scope, permit, 1), false);
+  assert.equal(permits.claim(scope, permit, 0), true);
+  assert.equal(permits.claim(scope, permit, 0), false);
+  assert.throws(() => permits.issue(scope, 0), /recent probe/u);
   now = 60_000;
-  const next = permits.issue(scope);
+  const next = permits.issue(scope, 0);
   assert.notEqual(next, permit);
-  assert.equal(permits.claim(scope, permit), false);
+  assert.equal(permits.claim(scope, permit, 0), false);
   now += 60_000;
-  assert.equal(permits.claim(scope, next), false);
-  for (let i = 0; i < 256; i++) {
-    permits.issue({ ...scope, conversationKey: i.toString(16).padStart(24, "0") });
+  assert.equal(permits.claim(scope, next, 0), false);
+  for (let index = 0; index < 256; index++) {
+    permits.issue(
+      { ...scope, conversationKey: index.toString(16).padStart(24, "0") },
+      0
+    );
   }
-  assert.throws(() => permits.issue(scope), /permit limit/u);
+  assert.throws(() => permits.issue(scope, 0), /permit limit/u);
 });

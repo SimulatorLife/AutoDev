@@ -149,7 +149,8 @@ function sharedConstants(): Map<string, SharedConstant> {
     for (const match of source.matchAll(CONSTANT_PATTERN)) {
       const name = match[1];
       const value = match[3];
-      if (name === undefined || value === undefined || constants.has(name)) continue;
+      if (name === undefined || value === undefined || constants.has(name))
+        continue;
       constants.set(name, { value, template: match[2] === "`" });
     }
   }
@@ -456,7 +457,8 @@ function declarationMap(body: string): Map<string, string> {
     if (colon === -1) continue;
     const property = declaration.slice(0, colon).trim();
     const value = declaration.slice(colon + 1).trim();
-    if (property === "" || property.includes("(") || declarations.has(property)) continue;
+    if (property === "" || property.includes("(") || declarations.has(property))
+      continue;
     declarations.set(property, value);
   }
   return declarations;
@@ -753,7 +755,13 @@ test("every utility the Console writes is one the theme knows", () => {
   const unknown: string[] = [];
   for (const rendering of renderings) {
     for (const token of rendering.tokens) {
-      if (token === "" || token.includes(":") || token.includes("${") || isMarker(token)) continue;
+      if (
+        token === "" ||
+        token.includes(":") ||
+        token.includes("${") ||
+        isMarker(token)
+      )
+        continue;
       if (!compiled.has(token)) {
         unknown.push(
           `${rendering.usage.file}:${String(rendering.usage.line)} ${token}`
@@ -853,7 +861,7 @@ test("the Console writes no raw Tailwind palette utility", () => {
   const offenders: string[] = [];
   for (const rendering of renderings) {
     for (const token of rendering.tokens) {
-      if ((token === "") || !isRawPaletteUtility(token)) continue;
+      if (token === "" || !isRawPaletteUtility(token)) continue;
       offenders.push(
         `${rendering.usage.file}:${String(rendering.usage.line)} ${token}`
       );

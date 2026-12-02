@@ -163,7 +163,10 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
     assert.equal(arguments_.at(-1), "-", "the prompt is read from stdin");
     assert.equal(record.stdin, '{"controls":[]}');
     assert.equal(record.cwd, realpathSync(f.workspace));
-    assert.equal(record.image, Buffer.from([137, 80, 78, 71]).toString("base64"));
+    assert.equal(
+      record.image,
+      Buffer.from([137, 80, 78, 71]).toString("base64")
+    );
 
     // The turn's system prompt is the caller's, and it offers no shell.
     const catalog = record.catalog as {
@@ -183,7 +186,13 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
     assert.deepEqual(
       Object.keys(environment)
         .filter((name) => !["PATH", "LANG", "LC_ALL", "TMPDIR"].includes(name))
-        .filter((name) => !name.startsWith("__CF") && name !== "PWD" && name !== "SHLVL" && name !== "_")
+        .filter(
+          (name) =>
+            !name.startsWith("__CF") &&
+            name !== "PWD" &&
+            name !== "SHLVL" &&
+            name !== "_"
+        )
         .sort(NAME_ORDER.compare),
       ["CODEX_HOME", "HOME"]
     );
@@ -204,16 +213,15 @@ test("an unspecified reasoning effort leaves the model's own default alone", asy
     // The Router declined to name an effort, so the executor names none:
     // an effort chosen here would be a decision made outside the policy.
     assert.equal(
-      arguments_.some((argument) => argument.startsWith("model_reasoning_effort")),
+      arguments_.some((argument) =>
+        argument.startsWith("model_reasoning_effort")
+      ),
       false
     );
     // A named effort is still passed through.
     await runCodexDecision(request(f, { reasoningEffort: "high" }));
     const named = f.record().arguments_ as string[];
-    assert.ok(
-      named.includes('model_reasoning_effort="high"'),
-      named.join(" ")
-    );
+    assert.ok(named.includes('model_reasoning_effort="high"'), named.join(" "));
   } finally {
     f.restore();
   }
@@ -221,7 +229,11 @@ test("an unspecified reasoning effort leaves the model's own default alone", asy
 
 test("a decision turn reports each way it can fail", async () => {
   const cases: ReadonlyArray<
-    readonly [FakeMode, CodexDecisionError["failure"], Partial<CodexDecisionRequest>]
+    readonly [
+      FakeMode,
+      CodexDecisionError["failure"],
+      Partial<CodexDecisionRequest>
+    ]
   > = [
     ["turn-failed", "failed", {}],
     ["exit-1", "failed", {}],
@@ -262,10 +274,22 @@ test("a decision turn does not start without the operator's Codex login", async 
 test("the event stream yields the final answer and usage, ignoring noise", () => {
   const stream = [
     "Reading additional input from stdin...",
-    JSON.stringify({ type: "item.completed", item: { type: "error", message: "warning" } }),
-    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "first" } }),
-    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "final" } }),
-    JSON.stringify({ type: "turn.completed", usage: { input_tokens: 5, output_tokens: 2 } })
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "error", message: "warning" }
+    }),
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "agent_message", text: "first" }
+    }),
+    JSON.stringify({
+      type: "item.completed",
+      item: { type: "agent_message", text: "final" }
+    }),
+    JSON.stringify({
+      type: "turn.completed",
+      usage: { input_tokens: 5, output_tokens: 2 }
+    })
   ].join("\n");
   assert.deepEqual(parseCodexDecisionEvents(stream), {
     text: "final",
@@ -273,7 +297,10 @@ test("the event stream yields the final answer and usage, ignoring noise", () =>
   });
   assert.deepEqual(
     parseCodexDecisionEvents(
-      JSON.stringify({ type: "turn.completed", usage: { input_tokens: -1, output_tokens: 2 } })
+      JSON.stringify({
+        type: "turn.completed",
+        usage: { input_tokens: -1, output_tokens: 2 }
+      })
     ),
     { text: null, usage: null }
   );

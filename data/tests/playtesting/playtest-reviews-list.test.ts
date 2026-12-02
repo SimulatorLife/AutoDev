@@ -631,11 +631,17 @@ test("countReviews agrees with the listed review population", async () => {
   assert.equal(await repository.countReviews({ workspaceId: WORKSPACE_A }), 3);
   assert.equal(await repository.countReviews({ workspaceId: WORKSPACE_B }), 1);
   assert.equal(
-    await repository.countReviews({ workspaceId: WORKSPACE_A, episodeId: EPISODE_A }),
+    await repository.countReviews({
+      workspaceId: WORKSPACE_A,
+      episodeId: EPISODE_A
+    }),
     2
   );
   assert.equal(
-    await repository.countReviews({ workspaceId: WORKSPACE_A, episodeId: EPISODE_B }),
+    await repository.countReviews({
+      workspaceId: WORKSPACE_A,
+      episodeId: EPISODE_B
+    }),
     1
   );
 

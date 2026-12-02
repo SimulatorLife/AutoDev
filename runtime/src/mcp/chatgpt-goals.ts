@@ -146,17 +146,12 @@ export interface ChatgptGoalScope {
 }
 
 export interface ChatgptGoalStore {
-  get(
-    binding: ChatgptGoalScope
-  ): {
+  get(binding: ChatgptGoalScope): {
     readonly status: "set" | "empty";
     readonly revision: number;
     readonly goal: z.infer<typeof goalSchema> | null;
   };
-  set(
-    binding: ChatgptGoalScope,
-    input: ChatgptGoalSetInput
-  ): MutationResponse;
+  set(binding: ChatgptGoalScope, input: ChatgptGoalSetInput): MutationResponse;
   update(
     binding: ChatgptGoalScope,
     input: ChatgptGoalUpdateInput
@@ -289,14 +284,20 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
     // when the writer exits, including on a crash.
     const lease = tryAcquireRuntimeDirectoryLease(root, "exclusive");
     if (lease === null) {
-      throw new Error("The goal store is busy; refresh the revision and retry.");
+      throw new Error(
+        "The goal store is busy; refresh the revision and retry."
+      );
     }
     try {
       assertPrivateDirectory(root);
       // An existing pre-lease sentinel may belong to an older live writer.
       // Never silently discard it or infer settlement from its age.
-      if (lstatSync(path.join(root, ".write.lock"), { throwIfNoEntry: false })) {
-        throw new Error("The prior goal writer lock is unsettled; operator reconciliation is required.");
+      if (
+        lstatSync(path.join(root, ".write.lock"), { throwIfNoEntry: false })
+      ) {
+        throw new Error(
+          "The prior goal writer lock is unsettled; operator reconciliation is required."
+        );
       }
       return operation();
     } finally {
@@ -374,78 +375,70 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       };
     },
     set(binding, input) {
-      return mutate(
-        binding,
-        "set",
-        input,
-        (current, now) => {
-          if (current.goal)
-            throw new Error(
-              "A goal is already set for this conversation and workspace."
-            );
-          if (current.revision === Number.MAX_SAFE_INTEGER)
-            throw new Error("Goal revision limit reached.");
-          const timestamp = new Date(now).toISOString();
-          const goal = goalSchema.parse({
-            id: randomUUID(),
-            title: input.title,
-            description: input.description,
-            status: input.status,
-            progressPercent: input.progressPercent,
-            progressSummary: input.progressSummary,
-            evidence: input.evidence,
-            continuationRequest: input.continuationRequest,
-            createdAt: timestamp,
-            updatedAt: timestamp
-          });
-          const revision = current.revision + 1;
-          return {
-            record: { ...current, revision, goal },
-            response: { status: "set", revision, goalId: goal.id }
-          };
-        }
-      );
+      return mutate(binding, "set", input, (current, now) => {
+        if (current.goal)
+          throw new Error(
+            "A goal is already set for this conversation and workspace."
+          );
+        if (current.revision === Number.MAX_SAFE_INTEGER)
+          throw new Error("Goal revision limit reached.");
+        const timestamp = new Date(now).toISOString();
+        const goal = goalSchema.parse({
+          id: randomUUID(),
+          title: input.title,
+          description: input.description,
+          status: input.status,
+          progressPercent: input.progressPercent,
+          progressSummary: input.progressSummary,
+          evidence: input.evidence,
+          continuationRequest: input.continuationRequest,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        });
+        const revision = current.revision + 1;
+        return {
+          record: { ...current, revision, goal },
+          response: { status: "set", revision, goalId: goal.id }
+        };
+      });
     },
     update(binding, input) {
-      return mutate(
-        binding,
-        "update",
-        input,
-        (current, now) => {
-          if (!current.goal)
-            throw new Error(
-              "No goal is set for this conversation and workspace."
-            );
-          if (current.revision === Number.MAX_SAFE_INTEGER)
-            throw new Error("Goal revision limit reached.");
-          const {
-            expectedRevision: _expectedRevision,
-            idempotencyKey: _idempotencyKey,
-            ...patch
-          } = input;
-          if (current.goal.status === "cancelled") {
-            throw new Error("A cancelled goal must be cleared before starting new work.");
-          }
-          if (
-            patch.status === "completion_requested" &&
-            !(patch.evidence ?? current.goal.evidence).length
-          ) {
-            throw new Error(
-              "Completion requests require evidence; verification is not yet available."
-            );
-          }
-          const goal = goalSchema.parse({
-            ...current.goal,
-            ...patch,
-            updatedAt: new Date(now).toISOString()
-          });
-          const revision = current.revision + 1;
-          return {
-            record: { ...current, revision, goal },
-            response: { status: "updated", revision, goalId: goal.id }
-          };
+      return mutate(binding, "update", input, (current, now) => {
+        if (!current.goal)
+          throw new Error(
+            "No goal is set for this conversation and workspace."
+          );
+        if (current.revision === Number.MAX_SAFE_INTEGER)
+          throw new Error("Goal revision limit reached.");
+        const {
+          expectedRevision: _expectedRevision,
+          idempotencyKey: _idempotencyKey,
+          ...patch
+        } = input;
+        if (current.goal.status === "cancelled") {
+          throw new Error(
+            "A cancelled goal must be cleared before starting new work."
+          );
         }
-      );
+        if (
+          patch.status === "completion_requested" &&
+          (patch.evidence ?? current.goal.evidence).length === 0
+        ) {
+          throw new Error(
+            "Completion requests require evidence; verification is not yet available."
+          );
+        }
+        const goal = goalSchema.parse({
+          ...current.goal,
+          ...patch,
+          updatedAt: new Date(now).toISOString()
+        });
+        const revision = current.revision + 1;
+        return {
+          record: { ...current, revision, goal },
+          response: { status: "updated", revision, goalId: goal.id }
+        };
+      });
     },
     clear(binding, input) {
       return mutate(binding, "clear", input, (current) => {

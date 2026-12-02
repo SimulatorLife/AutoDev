@@ -28,7 +28,9 @@ function payload(toolName: string, agentType?: string): string {
 /**
 The file-surface hook as it runs under AutoDev's Codex projection.
 */
-function evaluateInCodex(raw: string): ReturnType<typeof evaluateFileSurfaceHook> {
+function evaluateInCodex(
+  raw: string
+): ReturnType<typeof evaluateFileSurfaceHook> {
   return evaluateFileSurfaceHook(raw, {}, [CODEX_HOST_ARGUMENT]);
 }
 
@@ -66,10 +68,14 @@ test("an unrelated native chat keeps its host's own file tools", () => {
     });
     assert.equal(evaluateFileSurfaceHook(raw, {}, []).denied, false, tool);
     assert.equal(
-      evaluateFileSurfaceHook(raw, {
-        AUTODEV_SESSION_ID: "runtime-session",
-        AUTODEV_AGENT_ROLE: "worker"
-      }, []).denied,
+      evaluateFileSurfaceHook(
+        raw,
+        {
+          AUTODEV_SESSION_ID: "runtime-session",
+          AUTODEV_AGENT_ROLE: "worker"
+        },
+        []
+      ).denied,
       true,
       tool
     );
@@ -79,11 +85,15 @@ test("an unrelated native chat keeps its host's own file tools", () => {
 test("the installed hook answers Codex with a deny decision and logs it", () => {
   const codexHome = mkdtempSync(path.join(tmpdir(), "file-surface-hook-"));
   try {
-    const result = spawnSync(process.execPath, [hookPath, CODEX_HOST_ARGUMENT], {
-      input: payload("view_image", "explorer"),
-      env: { ...process.env, CODEX_HOME: codexHome },
-      encoding: "utf8"
-    });
+    const result = spawnSync(
+      process.execPath,
+      [hookPath, CODEX_HOST_ARGUMENT],
+      {
+        input: payload("view_image", "explorer"),
+        env: { ...process.env, CODEX_HOME: codexHome },
+        encoding: "utf8"
+      }
+    );
     assert.equal(result.status, 0, result.stderr);
     const output = JSON.parse(result.stdout) as {
       hookSpecificOutput: {

@@ -120,7 +120,10 @@ test("a query ignores case, because a tool name is typed in lower case", () => {
 
 test("an empty query is the whole catalogue", () => {
   assert.equal(filterTools(CATALOG, { ...NO_FILTERS, query: "" }).length, 3);
-  assert.equal(filterTools(CATALOG, { ...NO_FILTERS, query: ' '.repeat(3) }).length, 3);
+  assert.equal(
+    filterTools(CATALOG, { ...NO_FILTERS, query: " ".repeat(3) }).length,
+    3
+  );
 });
 
 test("the source, the role and the query compose", () => {

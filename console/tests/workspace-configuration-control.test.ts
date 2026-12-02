@@ -59,9 +59,10 @@ function controlFields(markup: string): {
   readonly action: string | undefined;
   readonly fields: readonly string[];
 } {
-  const form = /<form[^>]*data-workspace-configuration="[^"]*"[^>]*>[\s\S]*?<\/form>/u.exec(
-    markup
-  );
+  const form =
+    /<form[^>]*data-workspace-configuration="[^"]*"[^>]*>[\s\S]*?<\/form>/u.exec(
+      markup
+    );
   assert.ok(form, "the control renders a form");
   const action = form[0]?.match(/action="([^"]*)"/u)?.[1];
   const fields = Array.from(

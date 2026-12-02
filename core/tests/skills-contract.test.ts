@@ -55,16 +55,23 @@ function skillsResponse(
 }
 
 test("skills contract accepts canonical read-only responses and refuses writable or malformed ones", () => {
-  assert.equal(controlApiSkillsResponseSchema.safeParse(skillsResponse()).success, true);
+  assert.equal(
+    controlApiSkillsResponseSchema.safeParse(skillsResponse()).success,
+    true
+  );
   assert.equal(
     controlApiSkillsResponseSchema.safeParse(
-      skillsResponse({ executionContractRevision: null, unresolvedAssignments: null })
+      skillsResponse({
+        executionContractRevision: null,
+        unresolvedAssignments: null
+      })
     ).success,
     true
   );
   assert.equal(
-    controlApiSkillsResponseSchema.safeParse(skillsResponse({ readOnly: false }))
-      .success,
+    controlApiSkillsResponseSchema.safeParse(
+      skillsResponse({ readOnly: false })
+    ).success,
     false
   );
   assert.equal(
@@ -91,7 +98,10 @@ test("skill content contract validates sha256 revision and shared reconciliation
     revision: VALID_REVISION,
     reconciliation: VALID_RECONCILIATION
   };
-  assert.equal(controlApiSkillContentResponseSchema.safeParse(valid).success, true);
+  assert.equal(
+    controlApiSkillContentResponseSchema.safeParse(valid).success,
+    true
+  );
   assert.equal(
     controlApiSkillContentResponseSchema.safeParse({
       ...valid,

@@ -706,8 +706,8 @@ function isMetricPacketReference(
   return (
     isRecord(value) &&
     Object.keys(value).length === 3 &&
-    Object.keys(value).every(
-      (key) => ["episodeId", "batchId", "packetId"].includes(key)
+    Object.keys(value).every((key) =>
+      ["episodeId", "batchId", "packetId"].includes(key)
     ) &&
     isIdentifier(value.episodeId) &&
     isIdentifier(value.batchId) &&
@@ -924,7 +924,8 @@ function assertMetricAggregateMeasures(value: Record<string, unknown>): void {
     throw new TypeError("Cross-session metric aggregate measures are invalid.");
   }
   if (
-    value.independentUnits !== (value.analysisUnit === "episode" ? value.sessionCount : null)
+    value.independentUnits !==
+    (value.analysisUnit === "episode" ? value.sessionCount : null)
   ) {
     throw new TypeError(
       "Cross-session independent units must be episode-deduplicated or explicitly unavailable."

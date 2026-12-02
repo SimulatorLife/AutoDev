@@ -14,7 +14,10 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import {
+  parseArgs as parseArguments,
+  requiredArg as requiredArgument
+} from "./cli-args.ts";
 import { ConfigError, parseTomlFile, type TomlTable } from "./config-files.ts";
 
 const LAUNCH_KEYS = [

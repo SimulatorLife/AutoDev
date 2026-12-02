@@ -107,7 +107,9 @@ function fieldValue(page: Page, label: string): Locator {
 The tab navigation of one MCP detail page.
 */
 function detailTabs(page: Page): Locator {
-  return page.getByRole("navigation", { name: `${LSP_SERVER} detail sections` });
+  return page.getByRole("navigation", {
+    name: `${LSP_SERVER} detail sections`
+  });
 }
 
 async function assertConnectionIsUnobserved(
@@ -259,11 +261,23 @@ test("MCPs keeps the declared default state, the missing declaration and the con
   // A server with no target override says that it has none, rather than
   // leaving the cell blank.
   const documentation = serverRow(page, DOCS_SERVER);
-  const documentationDefaultState = await cellInRow(page, documentation, DEFAULT_STATE_COLUMN);
+  const documentationDefaultState = await cellInRow(
+    page,
+    documentation,
+    DEFAULT_STATE_COLUMN
+  );
   await expect(documentationDefaultState).toHaveText(NOT_OBSERVED);
-  const documentationTransport = await cellInRow(page, documentation, "Transport");
+  const documentationTransport = await cellInRow(
+    page,
+    documentation,
+    "Transport"
+  );
   await expect(documentationTransport).toHaveText("HTTP");
-  const documentationOverrides = await cellInRow(page, documentation, OVERRIDES_COLUMN);
+  const documentationOverrides = await cellInRow(
+    page,
+    documentation,
+    OVERRIDES_COLUMN
+  );
   await expect(documentationOverrides).toHaveText("None");
   // This one the Runtime has observed, so its row reports the health the
   // Runtime reported rather than the unobserved default.
@@ -434,8 +448,7 @@ test("the MCP detail tabs navigate in place without remounting the document", as
   }, MOUNTED_DOCUMENT_TOKEN);
   const readMountToken = (): Promise<string | undefined> =>
     page.evaluate(
-      () =>
-        document.documentElement.dataset.autodevNavigationMountToken
+      () => document.documentElement.dataset.autodevNavigationMountToken
     );
 
   await assertTabNavigationKeepsTheDocument(

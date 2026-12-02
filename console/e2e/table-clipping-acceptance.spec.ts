@@ -74,7 +74,14 @@ for (const path of TABLE_ROUTES) {
       const cutBy = (element: Element): string | null => {
         if (element.children.length > 0) return null;
         const text = (element.textContent ?? "").trim();
-        if ((text.length === 0) || isHidden(element) || doesScroll(element) || hasOwnText(element) || (element.scrollWidth <= element.clientWidth + 1)) return null;
+        if (
+          text.length === 0 ||
+          isHidden(element) ||
+          doesScroll(element) ||
+          hasOwnText(element) ||
+          element.scrollWidth <= element.clientWidth + 1
+        )
+          return null;
         return `"${text.slice(0, 40)}" needs ${String(element.scrollWidth)}px and has ${String(element.clientWidth)}px`;
       };
 

@@ -188,7 +188,10 @@ export function compareInvestigations(before: Trace[], after: Trace[]) {
     )
   };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   runCli();
 }
 

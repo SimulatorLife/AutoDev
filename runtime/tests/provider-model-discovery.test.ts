@@ -18,9 +18,7 @@ import {
   restoreProviderModelDiscoveryPersistence
 } from "../src/providers/model-discovery.ts";
 import { RouterPersistence } from "../src/router/persistence/index.ts";
-import {
-  ROUTING_POLICY
-} from "../src/router/routing-state.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
 const AGY_MODELS = [
   "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
@@ -59,9 +57,10 @@ async function geminiListing(
   signal: AbortSignal = new AbortController().signal,
   timeoutMs?: number
 ): Promise<unknown> {
-  const adapter = createAntigravityModelDiscoveryAdapters(environment, timeoutMs)[
-    "antigravity-gemini"
-  ];
+  const adapter = createAntigravityModelDiscoveryAdapters(
+    environment,
+    timeoutMs
+  )["antigravity-gemini"];
   return adapter.discover(signal).then(
     (models) => models,
     (error: unknown) => error

@@ -249,9 +249,7 @@ export function externalMcpBackend(
           // (which needs `allowUnixSockets`, not `file-write*` on ~/.cocoindex_code).
           // Keep ~/.cocoindex_code non-writable so a workspace-confined client
           // can never spawn or hijack a jailed daemon on the shared socket.
-          writableSubpaths: [
-            path.join(physicalWorkspace, ".cocoindex_code")
-          ],
+          writableSubpaths: [path.join(physicalWorkspace, ".cocoindex_code")],
           allowUnixSockets: true,
           allowPosixIpc: true,
           allowSysvIpc: true
@@ -399,10 +397,16 @@ function workspaceCodeToolSandboxProfile(
     "(deny file-read* " + deniedSecrets.join(" ") + ")"
   ];
   if (options.allowUnixSockets) {
-    rules.push("(allow network* (remote unix-socket))", "(allow network* (local unix-socket))");
+    rules.push(
+      "(allow network* (remote unix-socket))",
+      "(allow network* (local unix-socket))"
+    );
   }
   if (options.allowLocalhostNetwork) {
-    rules.push('(allow network* (local ip "localhost:*"))', '(allow network* (remote ip "localhost:*"))');
+    rules.push(
+      '(allow network* (local ip "localhost:*"))',
+      '(allow network* (remote ip "localhost:*"))'
+    );
   }
   if (options.allowPosixIpc) {
     rules.push("(allow ipc-posix*)");

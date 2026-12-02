@@ -3,7 +3,7 @@ Track command descendants across process groups without blocking the broker.
 A process group is not a lifetime boundary. All command descendants inherit
 the command's Seatbelt profile, regardless of their process group.
 */
-import { execFile, type ChildProcess } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { Socket } from "node:net";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -15,10 +15,12 @@ import { isEntryPoint } from "../shared/entry-point.ts";
 
 const listProcesses = promisify(execFile);
 const PROCESS_LIST = "/bin/ps";
-const SNAPSHOT_TIMEOUT_MS = 1000;
+const SNAPSHOT_TIMEOUT_MS = 4000;
 const CLEANUP_BUDGET_MS = 5000;
 const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
+export const PROCESS_OBSERVATION_INTERVAL_MS = 1000;
+export const PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES = 5;
 const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/u;
 const EXECUTOR_GATE_ARGUMENT = "--executor-launch-gate";
 const EXECUTOR_GATE_MAX_BYTES = 1024 * 1024;
@@ -56,19 +58,31 @@ async function runExecutorGate(): Promise<void> {
     for await (const chunk of channel) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += buffer.length;
-      if (bytes > EXECUTOR_GATE_MAX_BYTES) throw new Error("Oversized launch record.");
+      if (bytes > EXECUTOR_GATE_MAX_BYTES)
+        throw new Error("Oversized launch record.");
       chunks.push(buffer);
     }
     if (bytes === 0) return;
-    const launch = JSON.parse(Buffer.concat(chunks).toString("utf8")) as ObservedExecutorLaunch;
-    if (!path.isAbsolute(launch.program) || !Array.isArray(launch.args) ||
-        !launch.args.every((value) => typeof value === "string") ||
-        !launch.env || typeof launch.env !== "object" || Array.isArray(launch.env) ||
-        !Object.values(launch.env).every((value) => typeof value === "string") ||
-        typeof process.execve !== "function")
+    const launch = JSON.parse(
+      Buffer.concat(chunks).toString("utf8")
+    ) as ObservedExecutorLaunch;
+    if (
+      !path.isAbsolute(launch.program) ||
+      !Array.isArray(launch.args) ||
+      launch.args.some((value) => typeof value !== "string") ||
+      !launch.env ||
+      typeof launch.env !== "object" ||
+      Array.isArray(launch.env) ||
+      Object.values(launch.env).some((value) => typeof value !== "string") ||
+      typeof process.execve !== "function"
+    )
       throw new Error("Invalid executor launch record.");
     channel.destroy();
-    process.execve(launch.program, [launch.program, ...launch.args], launch.env);
+    process.execve(
+      launch.program,
+      [launch.program, ...launch.args],
+      launch.env
+    );
   } finally {
     channel.destroy();
   }
@@ -76,7 +90,9 @@ async function runExecutorGate(): Promise<void> {
 
 export function encodeExecutorLaunch(launch: ObservedExecutorLaunch): string {
   if (typeof process.execve !== "function" || !path.isAbsolute(launch.program))
-    throw new Error("Observed executor launch requires an absolute POSIX executable.");
+    throw new Error(
+      "Observed executor launch requires an absolute POSIX executable."
+    );
   const payload = JSON.stringify(launch);
   if (Buffer.byteLength(payload, "utf8") > EXECUTOR_GATE_MAX_BYTES)
     throw new Error("Executor launch record exceeds the private gate limit.");
@@ -89,7 +105,8 @@ record. No command/provider code can run during these retries. A failed
 observation after release still requires uncertain-cleanup handling.
 */
 export async function observeExecutorGate(
-  tree: CommandProcessTree, canObserve: () => boolean
+  tree: CommandProcessTree,
+  canObserve: () => boolean
 ): Promise<void> {
   for (let attempt = 0; attempt < 3 && canObserve(); attempt++) {
     try {
@@ -99,18 +116,28 @@ export async function observeExecutorGate(
       // The gate is still closed; retrying observation is not replaying work.
     }
   }
-  if (canObserve()) throw new Error("Executor launch gate could not establish process ownership.");
+  if (canObserve())
+    throw new Error(
+      "Executor launch gate could not establish process ownership."
+    );
 }
 
-/** No asynchronous boundary between ownership/cancellation check and release. */
+/**
+No asynchronous boundary between ownership/cancellation check and release.
+*/
 export function releaseObservedExecutor(
-  child: ChildProcess, tree: CommandProcessTree, payload: string,
+  child: ChildProcess,
+  tree: CommandProcessTree,
+  payload: string,
   canRelease: () => boolean,
   markReleased: () => void
 ): boolean {
-  if (!canRelease() || child.exitCode !== null || child.signalCode !== null) return false;
+  if (!canRelease() || child.exitCode !== null || child.signalCode !== null)
+    return false;
   if (!tree.hasObservedIndependentRoot)
-    throw new Error("Executor root identity or independent process group was not observed.");
+    throw new Error(
+      "Executor root identity or independent process group was not observed."
+    );
   const channel = child.stdio[3];
   if (!(channel instanceof Writable) || channel.destroyed || !channel.writable)
     throw new Error("Executor launch gate is unavailable.");
@@ -174,11 +201,16 @@ async function readProcesses(): Promise<Map<number, ProcessRecord>> {
     PROCESS_LIST,
     [
       "-A",
-      "-o", "pid=",
-      "-o", "ppid=",
-      "-o", "pgid=",
-      "-o", "stat=",
-      "-o", "lstart="
+      "-o",
+      "pid=",
+      "-o",
+      "ppid=",
+      "-o",
+      "pgid=",
+      "-o",
+      "stat=",
+      "-o",
+      "lstart="
     ],
     {
       encoding: "utf8",
@@ -189,6 +221,160 @@ async function readProcesses(): Promise<Map<number, ProcessRecord>> {
     }
   );
   return parseCommandProcessSnapshot(stdout, process.pid);
+}
+
+/**
+Read one process's OS start timestamp (`lstart`) for PID-reuse-safe identity
+verification. Returns `null` when the PID does not exist; throws when host
+process observation itself fails so callers remain fail-closed.
+*/
+export function readProcessStartIdentitySync(pid: number): string | null {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    const stdout = execFileSync(
+      PROCESS_LIST,
+      ["-o", "lstart=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+        timeout: SNAPSHOT_TIMEOUT_MS,
+        stdio: ["ignore", "pipe", "pipe"]
+      }
+    ).trim();
+    return stdout.length > 0 ? stdout : null;
+  } catch (error) {
+    const failure = error as {
+      status?: number | null;
+      stdout?: Buffer | string;
+      stderr?: Buffer | string;
+    };
+    if (
+      failure.status === 1 &&
+      !String(failure.stdout ?? "").trim() &&
+      !String(failure.stderr ?? "").trim()
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function readProcessStartIdentity(
+  pid: number
+): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    const { stdout } = await listProcesses(
+      PROCESS_LIST,
+      ["-o", "lstart=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+        timeout: SNAPSHOT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024,
+        killSignal: "SIGKILL"
+      }
+    );
+    const trimmed = stdout.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch (error) {
+    const failure = error as {
+      code?: number | string | null;
+      stdout?: Buffer | string;
+      stderr?: Buffer | string;
+    };
+    if (
+      failure.code === 1 &&
+      !String(failure.stdout ?? "").trim() &&
+      !String(failure.stderr ?? "").trim()
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export interface ProcessTreeObserverOptions {
+  readonly intervalMs?: number;
+  readonly maxConsecutiveFailures?: number;
+  readonly isActive?: () => boolean;
+  readonly onSuccess?: () => void;
+  readonly onTransientFailure?: (consecutiveFailures: number) => void;
+  readonly onRecovered?: (priorFailures: number) => void;
+  readonly onPersistentFailure?: (consecutiveFailures: number) => void;
+}
+
+/**
+Shared background process-tree observer for both ACP and Commands supervisors.
+Isolated transient host snapshot stalls (for example, `/bin/ps` contention
+under heavy parallel load) are retried instead of poisoning settlement or
+aborting healthy work. Persistent consecutive failures still fail closed.
+*/
+export function startProcessTreeObserver(
+  tree: CommandProcessTree,
+  options: ProcessTreeObserverOptions = {}
+): {
+  stop(): Promise<void>;
+  readonly consecutiveFailures: number;
+  readonly transientFailures: number;
+  readonly persistentlyFailed: boolean;
+} {
+  const intervalMs = options.intervalMs ?? PROCESS_OBSERVATION_INTERVAL_MS;
+  const maxFailures =
+    options.maxConsecutiveFailures ??
+    PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES;
+  let stopped = false;
+  let observing: Promise<void> | undefined;
+  let consecutiveFailures = 0;
+  let transientFailures = 0;
+  let persistentlyFailed = false;
+
+  const tick = (): void => {
+    if (stopped || observing || options.isActive?.() === false) return;
+    observing = tree
+      .observe()
+      .then(() => {
+        const prior = consecutiveFailures;
+        consecutiveFailures = 0;
+        if (prior > 0) options.onRecovered?.(prior);
+        options.onSuccess?.();
+      })
+      .catch(() => {
+        consecutiveFailures += 1;
+        transientFailures += 1;
+        if (consecutiveFailures >= maxFailures) {
+          if (!persistentlyFailed) {
+            persistentlyFailed = true;
+            options.onPersistentFailure?.(consecutiveFailures);
+          }
+        } else {
+          options.onTransientFailure?.(consecutiveFailures);
+        }
+      })
+      .finally(() => {
+        observing = undefined;
+      });
+  };
+
+  const timer = setInterval(tick, intervalMs);
+  timer.unref();
+
+  return {
+    async stop(): Promise<void> {
+      stopped = true;
+      clearInterval(timer);
+      await observing;
+    },
+    get consecutiveFailures(): number {
+      return consecutiveFailures;
+    },
+    get transientFailures(): number {
+      return transientFailures;
+    },
+    get persistentlyFailed(): boolean {
+      return persistentlyFailed;
+    }
+  };
 }
 
 function signalProcess(pid: number, signal: NodeJS.Signals): void {
@@ -304,7 +490,11 @@ export class CommandProcessLedger {
         // A group with surviving but unanchored members is ambiguous, not
         // empty. They may be previously unseen descendants or a reused
         // numeric group. Never signal them or certify settlement.
-        if ([...processes.values()].some((record) => record.group === rootGroup && !isZombie(record)))
+        if (
+          [...processes.values()].some(
+            (record) => record.group === rootGroup && !isZombie(record)
+          )
+        )
           this.unverifiedGroupMembers = true;
         this.rootGroup = undefined;
       }
@@ -313,7 +503,9 @@ export class CommandProcessLedger {
     // the ChildProcess exit event has reaped is not a signal target.
     return frontier.filter((node) => {
       const record = processes.get(node.pid);
-      return record && !isZombie(record) && (!rootExited || node.pid !== rootPid);
+      return (
+        record && !isZombie(record) && (!rootExited || node.pid !== rootPid)
+      );
     });
   }
 }
@@ -380,7 +572,8 @@ export class CommandProcessTree {
       // final descendants. Use its original observation phase for discovery
       // but exclude the reaped root from the returned signal targets.
       const rootExitedAtStart = this.rootExited;
-      this.pending = this.host.snapshot()
+      this.pending = this.host
+        .snapshot()
         .then((processes) => {
           this.observerStart ??= processes.get(process.pid)?.started;
           return this.ledger
@@ -397,21 +590,27 @@ export class CommandProcessTree {
   /**
   Freeze observed live processes before killing deepest first. Reinspect
   during cleanup, including descendants reparented after initial discovery.
-  Bound host-inspection latency; inability to establish exit fails closed.
+  Transient snapshot glitches are retried within the cleanup budget; signal
+  failures, unanchored surviving group members, or budget exhaustion fail closed.
   */
   async terminate(): Promise<void> {
     if (this.rootPid === undefined) return;
     const deadline = this.host.now() + CLEANUP_BUDGET_MS;
-    let failure: unknown;
+    let permanentFailure: unknown;
+    let transientSnapshotFailure: unknown;
     const observeCleanup = async (): Promise<CommandProcessNode[]> => {
       const live = await this.observe();
       if (this.ledger.hasUnverifiedGroupMembers)
-        failure ??= new Error("Unanchored executor group members prevent verified settlement.");
+        permanentFailure ??= new Error(
+          "Unanchored executor group members prevent verified settlement."
+        );
       return live;
     };
     const inspect = async (): Promise<CommandProcessNode[]> => {
       if (this.host.now() >= deadline)
-        throw new Error("Command process cleanup exceeded its observation budget.");
+        throw new Error(
+          "Command process cleanup exceeded its observation budget."
+        );
       return observeCleanup();
     };
     const frozen = new Map<number, string>();
@@ -421,7 +620,7 @@ export class CommandProcessTree {
         try {
           this.host.signal(node.pid, "SIGKILL");
         } catch (error) {
-          failure ??= error;
+          permanentFailure ??= error;
         }
       }
     };
@@ -430,33 +629,40 @@ export class CommandProcessTree {
         const fresh = (await inspect()).filter(
           (node) => frozen.get(node.pid) !== node.started
         );
+        transientSnapshotFailure = undefined;
         if (fresh.length === 0) break;
         for (const node of fresh.sort(
           (left, right) => left.depth - right.depth
         )) {
           if (this.rootExited && node.pid === this.rootPid) continue;
-          this.host.signal(node.pid, "SIGSTOP");
-          frozen.set(node.pid, node.started);
+          try {
+            this.host.signal(node.pid, "SIGSTOP");
+            frozen.set(node.pid, node.started);
+          } catch (error) {
+            permanentFailure ??= error;
+          }
         }
         await this.host.pause(FREEZE_INTERVAL_MS);
       }
     } catch (error) {
-      failure = error;
+      transientSnapshotFailure = error;
     }
     // Freeze rounds are bounded separately. Verification must use the full
     // cleanup budget: a heavily loaded host can take more than eight short
-    // polls to reap an already-signalled process.
+    // polls to reap an already-signalled process, and an isolated transient
+    // snapshot error within budget is retried before failing closed.
     while (this.host.now() < deadline) {
       try {
         const live = await inspect();
+        transientSnapshotFailure = undefined;
         if (live.length === 0) {
-          if (failure) break;
+          if (permanentFailure) break;
           return;
         }
         killObserved(live);
       } catch (error) {
-        failure ??= error;
-        break;
+        transientSnapshotFailure ??= error;
+        if (this.host.now() >= deadline) break;
       }
       await this.host.pause(FREEZE_INTERVAL_MS);
     }
@@ -465,24 +671,35 @@ export class CommandProcessTree {
     // observation budget. In particular, do not abandon processes we froze
     // merely because the freeze phase consumed the available time. Use
     // fresh ledger evidence, never signal a cached numeric PID.
+    let failure: unknown = permanentFailure ?? transientSnapshotFailure;
     try {
       const live = await observeCleanup();
+      if (this.ledger.hasUnverifiedGroupMembers) {
+        failure ??= new Error(
+          "Unanchored executor group members prevent verified settlement."
+        );
+      }
       killObserved(live);
       if (live.length > 0) {
         await this.host.pause(FREEZE_INTERVAL_MS);
         if ((await observeCleanup()).length > 0)
-          throw new Error("Command descendants did not exit after termination.");
+          throw new Error(
+            "Command descendants did not exit after termination."
+          );
       }
     } catch (error) {
       failure ??= error;
     }
     // Even a successful emergency sweep cannot certify a process tree
-    // whose earlier observation failed. Retain the recovery guard.
+    // whose budget expired or whose termination failed. Retain the recovery guard.
     if (failure) throw failure;
   }
 }
 
-if (isEntryPoint(import.meta.url) && process.argv[2] === EXECUTOR_GATE_ARGUMENT) {
+if (
+  isEntryPoint(import.meta.url) &&
+  process.argv[2] === EXECUTOR_GATE_ARGUMENT
+) {
   // Fixed diagnostics only: the original launch may contain credentials.
   await runExecutorGate().catch(() => {
     process.exitCode = 126;

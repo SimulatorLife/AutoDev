@@ -1027,7 +1027,9 @@ export class OpencliBrowser {
     inventory: readonly CdpTarget[],
     known: ReadonlySet<string>
   ): string[] {
-    const live = new Set(inventory.map((target) => target.webSocketDebuggerUrl));
+    const live = new Set(
+      inventory.map((target) => target.webSocketDebuggerUrl)
+    );
     const slots = (this.slots.get(site) ?? []).filter(
       (endpoint) =>
         live.has(endpoint) ||
@@ -1100,7 +1102,11 @@ export class OpencliBrowser {
         let endpoint: string | null;
         try {
           // eslint-disable-next-line no-await-in-loop -- the tab must exist before it is leased.
-          endpoint = await this.findOrOpenSiteTab(site, inventory, shouldOpenPage);
+          endpoint = await this.findOrOpenSiteTab(
+            site,
+            inventory,
+            shouldOpenPage
+          );
         } finally {
           if (gen === this.generation) {
             this.creatingTarget = false;

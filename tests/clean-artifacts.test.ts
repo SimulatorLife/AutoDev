@@ -59,7 +59,10 @@ test("clean removes disposable build artifacts without deleting live CocoIndex s
     });
     assert.equal(result.status, 0, result.stderr);
     for (const relative of preserved)
-      assert.equal(readFileSync(path.join(workspace, relative), "utf8"), relative);
+      assert.equal(
+        readFileSync(path.join(workspace, relative), "utf8"),
+        relative
+      );
     for (const relative of removed)
       assert.equal(existsSync(path.join(workspace, relative)), false, relative);
   } finally {

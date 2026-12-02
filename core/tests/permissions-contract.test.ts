@@ -43,7 +43,8 @@ function permissionsResponse(
 
 test("permissions contract accepts valid and unavailable states and refuses invalid policies", () => {
   assert.equal(
-    controlApiPermissionsResponseSchema.safeParse(permissionsResponse()).success,
+    controlApiPermissionsResponseSchema.safeParse(permissionsResponse())
+      .success,
     true
   );
   assert.equal(

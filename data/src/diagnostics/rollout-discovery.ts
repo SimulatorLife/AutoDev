@@ -15,8 +15,9 @@ head is all the join needs.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 
-import {   clientSurfaceFromOriginator,
-compareStrings, 
+import {
+  clientSurfaceFromOriginator,
+  compareStrings,
   isRecord,
   type RecentSessionSummary,
   safeAutoDevSessionId,

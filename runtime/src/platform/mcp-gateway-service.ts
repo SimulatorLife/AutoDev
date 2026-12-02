@@ -12,10 +12,7 @@ The gateway's bearer key lives at the service directory's root and survives
 reconfiguration, so clients that hold the header file keep working across
 regenerations.
 */
-import {
-  type ChildProcess,
-  spawn
-} from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -90,7 +87,10 @@ import {
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
-import { listPaginatedMcpTools, probeLiveToolListing } from "../mcp/tool-discovery.ts";
+import {
+  listPaginatedMcpTools,
+  probeLiveToolListing
+} from "../mcp/tool-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
   resolveCommandOnPath,
@@ -121,7 +121,10 @@ import {
   probeEmptyXacpxPeerList,
   withXacpxDiscoveryProbe
 } from "../xacpx/discovery-probe.ts";
-import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
+import {
+  acquireCodeGraphReadLease,
+  createAdmittedCodeGraphEnsurer
+} from "./code-graph-ensure.ts";
 import {
   approvedCommandCataloguePath,
   installedCommandCatalogueDigest
@@ -263,7 +266,8 @@ function installLockBlockReason(lock: string): string {
       !stat.isDirectory() ||
       (stat.mode & 0o077) !== 0 ||
       (process.getuid && stat.uid !== process.getuid())
-    ) return "lock is not a private owned directory";
+    )
+      return "lock is not a private owned directory";
     const raw = privateRead(path.join(lock, "owner.json"));
     if (!raw) return "lock has no recorded owner";
     const owner = installLockOwnerSchema.parse(JSON.parse(raw));
@@ -302,7 +306,10 @@ export async function withInstallLock<T>(
   try {
     privateWrite(
       path.join(lock, "owner.json"),
-      JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }) + "\n"
+      JSON.stringify({
+        pid: process.pid,
+        createdAt: new Date().toISOString()
+      }) + "\n"
     );
     return await function_();
   } finally {
@@ -555,7 +562,9 @@ function remoteSecretAvailability(
     }
   }
   return Object.fromEntries(
-    [...names].sort(compareStrings).map((name) => [name, hasSecret(name, environment)])
+    [...names]
+      .sort(compareStrings)
+      .map((name) => [name, hasSecret(name, environment)])
   );
 }
 
@@ -587,7 +596,10 @@ export interface McpGatewayDependencies {
   /**
   Probe actual published tools, not just the HTTP readiness endpoint.
   */
-  verifyPublishedInventory?(config: ChatgptSupergatewayConfig, key: string): Promise<void>;
+  verifyPublishedInventory?(
+    config: ChatgptSupergatewayConfig,
+    key: string
+  ): Promise<void>;
   portFree(port: number): boolean;
   wait: typeof waitForProbe;
   run(
@@ -611,10 +623,10 @@ function createRemoteMcpTransport(
             bearer_token_env_var: descriptor.bearer_token_env_var
           }),
           ...(descriptor.http_headers !== null &&
-          typeof descriptor.http_headers === "object" &&
-          !Array.isArray(descriptor.http_headers) && {
-            http_headers: descriptor.http_headers as Record<string, string>
-          })
+            typeof descriptor.http_headers === "object" &&
+            !Array.isArray(descriptor.http_headers) && {
+              http_headers: descriptor.http_headers as Record<string, string>
+            })
         },
         server,
         environment
@@ -1049,7 +1061,7 @@ export function readMcpGatewayRuntimeEvidence(codexHome: string) {
     inFlight: isFresh ? ledger.inFlight : null,
     nativeTasks: isFresh ? ledger.nativeTasks : null,
     nativeTaskScopes: isFresh ? ledger.nativeTaskScopes : null,
-    commandScheduler: isFresh ? ledger.commandScheduler ?? null : null
+    commandScheduler: isFresh ? (ledger.commandScheduler ?? null) : null
   };
 }
 
@@ -1078,8 +1090,8 @@ export async function serviceReady(
         "/usr/sbin/lsof",
         ["-nP", "-tiTCP:" + value, "-sTCP:LISTEN"],
         { stdio: "pipe", timeoutMs: 3000 }
-      ).stdout
-        .trim()
+      )
+        .stdout.trim()
         .split(/\s+/u),
     probe: (value: number) =>
       httpHealthProbe(`http://127.0.0.1:${value}/readyz`)(),
@@ -1383,29 +1395,34 @@ export async function verifyPublishedInventory(
   key: string
 ): Promise<void> {
   const surfaces = Object.entries(config.mcpServers).flatMap(
-    ([role, surface]) => "mcpServers" in surface ? [[role, surface] as const] : []
+    ([role, surface]) =>
+      "mcpServers" in surface ? [[role, surface] as const] : []
   );
   if (surfaces.length === 0) throw new Error("No published MCP role surfaces");
-  await Promise.all(surfaces.map(async ([role, surface]) => {
-    const endpoint = new URL(
-      `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
-    );
-    const expected = qualifiedToolNames({
-      ...config,
-      mcpServers: { [role]: surface }
-    });
-    const listing = await probeLiveToolListing(endpoint, key);
-    if (listing.status !== "ok")
-      throw new Error(`Live MCP inventory for '${role}' could not be listed (${listing.status})`);
-    const actual = [...listing.tools].sort(compareStrings);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-      const missing = expected.filter((tool) => !actual.includes(tool));
-      // Never log unknown upstream tool definitions or credentials.
-      throw new Error(
-        `Live MCP inventory mismatch for '${role}' (missing: ${missing.join(", ") || "none"}; unexpected or duplicate tools: ${actual.filter((tool, index) => !expected.includes(tool) || (index > 0 && actual[index - 1] === tool)).length})`
+  await Promise.all(
+    surfaces.map(async ([role, surface]) => {
+      const endpoint = new URL(
+        `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
       );
-    }
-  }));
+      const expected = qualifiedToolNames({
+        ...config,
+        mcpServers: { [role]: surface }
+      });
+      const listing = await probeLiveToolListing(endpoint, key);
+      if (listing.status !== "ok")
+        throw new Error(
+          `Live MCP inventory for '${role}' could not be listed (${listing.status})`
+        );
+      const actual = [...listing.tools].sort(compareStrings);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        const missing = expected.filter((tool) => !actual.includes(tool));
+        // Never log unknown upstream tool definitions or credentials.
+        throw new Error(
+          `Live MCP inventory mismatch for '${role}' (missing: ${missing.join(", ") || "none"}; unexpected or duplicate tools: ${actual.filter((tool, index) => !expected.includes(tool) || (index > 0 && actual[index - 1] === tool)).length})`
+        );
+      }
+    })
+  );
 }
 
 /**
@@ -1455,7 +1472,8 @@ export async function checkMcpGateway(
         !surface ||
         "mcpServers" in surface ||
         (role === state.role &&
-          missingRequiredXacpxTools(state.reviewed[MCP_SERVER_XACPX]).length > 0)
+          missingRequiredXacpxTools(state.reviewed[MCP_SERVER_XACPX]).length >
+            0)
       )
         return false;
     }
@@ -1475,7 +1493,7 @@ export async function checkMcpGateway(
       )
     )
       return false;
-    const isReady = (
+    const isReady =
       launchAgentMatches(
         serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
         serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL),
@@ -1485,8 +1503,7 @@ export async function checkMcpGateway(
         dependencies.launchd(),
         MCP_GATEWAY_LABEL,
         state.mcpPort
-      ))
-    );
+      ));
     if (!isReady) return false;
     await dependencies.verifyPublishedInventory?.(config, privateRead(keyFile));
     return true;
@@ -1859,7 +1876,8 @@ export async function runMcpGatewayDaemon(
     const commandsScheduler = new CommandScheduler();
     const ledger = publishedGatewayCallObservations(paths.codexHome, {
       nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null,
-      commandScheduler: () => backendPool ? commandsScheduler.snapshot() : null
+      commandScheduler: () =>
+        backendPool ? commandsScheduler.snapshot() : null
     });
     let closing: Promise<void> | undefined;
     const closePool = (): Promise<void> => {
@@ -1874,36 +1892,35 @@ export async function runMcpGatewayDaemon(
       return closing;
     };
     try {
-      backendPool = await startChatgptBackendPool(
-        poolConfig,
-        {
-          gatewayEnv: gatewayEnvironment,
-          commandsScheduler,
-          ensureCodeGraphWorkspace: createAdmittedCodeGraphEnsurer(gatewayEnvironment),
-          acquireCodeGraphReadLease: (workspace) => acquireCodeGraphReadLease(workspace, gatewayEnvironment),
-          ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
-          secretEnv: environment,
-          observations: ledger.observations,
-          chatgptSessions: createChatgptSessionObserver((observation) =>
-            postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation, {
-              ...gatewayEnvironment,
-              CODEX_MODEL_ROUTER_PORT: environment.CODEX_MODEL_ROUTER_PORT
-            })
-          ),
-          admission: createGatewayAdmission({
-            repositoryRoot: paths.repositoryRoot,
-            node: state.node,
-            home: paths.home,
-            codexHome: paths.codexHome,
-            catalogueWorkspace: state.workspace,
-            // Launchd runs this module from a physical source generation.
-            // A failed or concurrent install may already have repointed src;
-            // dynamic backends must use the same generation as this daemon.
-            runtimeSource: path.resolve(import.meta.dirname, ".."),
-            ...(dependencies.backend && { backend: dependencies.backend })
+      backendPool = await startChatgptBackendPool(poolConfig, {
+        gatewayEnv: gatewayEnvironment,
+        commandsScheduler,
+        ensureCodeGraphWorkspace:
+          createAdmittedCodeGraphEnsurer(gatewayEnvironment),
+        acquireCodeGraphReadLease: (workspace) =>
+          acquireCodeGraphReadLease(workspace, gatewayEnvironment),
+        ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
+        secretEnv: environment,
+        observations: ledger.observations,
+        chatgptSessions: createChatgptSessionObserver((observation) =>
+          postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation, {
+            ...gatewayEnvironment,
+            CODEX_MODEL_ROUTER_PORT: environment.CODEX_MODEL_ROUTER_PORT
           })
-        }
-      );
+        ),
+        admission: createGatewayAdmission({
+          repositoryRoot: paths.repositoryRoot,
+          node: state.node,
+          home: paths.home,
+          codexHome: paths.codexHome,
+          catalogueWorkspace: state.workspace,
+          // Launchd runs this module from a physical source generation.
+          // A failed or concurrent install may already have repointed src;
+          // dynamic backends must use the same generation as this daemon.
+          runtimeSource: path.resolve(import.meta.dirname, ".."),
+          ...(dependencies.backend && { backend: dependencies.backend })
+        })
+      });
       const gateway = (dependencies.spawnProcess ?? spawn)(
         state.supergateway,
         ["--config", config, "--exitWithProcess", String(process.pid)],
@@ -1952,7 +1969,9 @@ export async function superviseChild(
   let isStopping = false;
   let cleanupPromise: Promise<void> | undefined;
   const beginCleanup = (): Promise<void> => {
-    cleanupPromise ??= Promise.resolve().then(cleanup).catch(() => {});
+    cleanupPromise ??= Promise.resolve()
+      .then(cleanup)
+      .catch(() => {});
     return cleanupPromise;
   };
   const forward = (signal: NodeJS.Signals) => (): void => {

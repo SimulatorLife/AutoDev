@@ -190,7 +190,10 @@ test("the installer refuses a Runtime tree whose manifest misses an imported mod
       join(root, "runtime/src/xacpx/http.ts"),
       'import { probe } from "./discovery-probe.ts";\nexport const run = probe;\n'
     );
-    writeFileSync(join(root, "runtime/src/xacpx/discovery-probe.ts"), "export const probe = 1;\n");
+    writeFileSync(
+      join(root, "runtime/src/xacpx/discovery-probe.ts"),
+      "export const probe = 1;\n"
+    );
     assert.deepEqual(runtimeManifestGaps(root, ["runtime/src/xacpx/http.ts"]), [
       "runtime/src/xacpx/discovery-probe.ts (imported by runtime/src/xacpx/http.ts)"
     ]);
@@ -645,13 +648,7 @@ test("remaining router implementations are Runtime-owned and installed from Runt
   const runtimePackage = JSON.parse(
     readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")
   ) as { exports: Record<string, string> };
-  const moduleNames = [
-    "http",
-    "proxy",
-    "server",
-    "telemetry",
-    "usage"
-  ];
+  const moduleNames = ["http", "proxy", "server", "telemetry", "usage"];
   const packageExports = new Set([
     "http",
     "proxy",
@@ -677,7 +674,9 @@ test("remaining router implementations are Runtime-owned and installed from Runt
   // of the same document under the router tree is a duplicate contract, and a
   // duplicate that reads eagerly is what stops the ingress from booting.
   assert.equal(
-    existsSync(join(repositoryRoot, "runtime/src/router/execution-contract.ts")),
+    existsSync(
+      join(repositoryRoot, "runtime/src/router/execution-contract.ts")
+    ),
     false
   );
   assert.equal(
@@ -685,7 +684,9 @@ test("remaining router implementations are Runtime-owned and installed from Runt
     undefined
   );
   assert.equal(
-    existsSync(join(repositoryRoot, "runtime/src/shared/execution-contract.ts")),
+    existsSync(
+      join(repositoryRoot, "runtime/src/shared/execution-contract.ts")
+    ),
     true
   );
   assert.ok(modules.includes("runtime/src/shared/execution-contract.ts"));
@@ -1316,47 +1317,77 @@ test("the CODEX_HOME copy resolves every bare import through the protected depen
   );
 });
 
-
 test("ingress code identity includes shared policy and excludes isolated worker changes", () => {
   const tree = runtimeSourceTree(repositoryRoot, "/codex-home");
   const original = ingressRuntimeFingerprint(tree);
   const changed = (file: string) => {
     const files = new Map(tree.files);
     assert.ok(files.has(file), file);
-    files.set(file, Buffer.from(files.get(file)!).toString("utf8") + "\n// fingerprint fixture\n");
+    files.set(
+      file,
+      Buffer.from(files.get(file)!).toString("utf8") +
+        "\n// fingerprint fixture\n"
+    );
     return ingressRuntimeFingerprint({ ...tree, files });
   };
   assert.notEqual(changed("router/shared-state-ipc.ts"), original);
   assert.notEqual(changed("router/routing.ts"), original);
   assert.equal(changed("router/server.ts"), original);
-  assert.notEqual(ingressRuntimeFingerprint({ ...tree, nodeModules: "/codex-home/.deps-1111111111111111/node_modules" }), original);
+  assert.notEqual(
+    ingressRuntimeFingerprint({
+      ...tree,
+      nodeModules: "/codex-home/.deps-1111111111111111/node_modules"
+    }),
+    original
+  );
 });
 
 test("ingress code identity follows release-specific self exports and literal lazy imports", () => {
   const files = new Map<string, string | Buffer>([
-    ["package.json", JSON.stringify({
-      name: "@simulatorlife/autodev-runtime", type: "module",
-      exports: { "./policy": "./router/policy.ts", "./unused": "./worker.ts" }
-    })],
-    ["router/ingress-main.ts", 'import { policy } from "@simulatorlife/autodev-runtime/policy";\nvoid import("./lazy.ts");'],
+    [
+      "package.json",
+      JSON.stringify({
+        name: "@simulatorlife/autodev-runtime",
+        type: "module",
+        exports: { "./policy": "./router/policy.ts", "./unused": "./worker.ts" }
+      })
+    ],
+    [
+      "router/ingress-main.ts",
+      'import { policy } from "@simulatorlife/autodev-runtime/policy";\nvoid import("./lazy.ts");'
+    ],
     ["router/policy.ts", "export const policy = 1;"],
     ["router/policy-next.ts", "export const policy = 1;"],
     ["router/lazy.ts", "export const value = 1;"],
     ["worker.ts", "export const worker = 1;"]
   ]);
-  const fingerprint = () => ingressRuntimeFingerprint({ files, nodeModules: "../.deps-0000000000000000/node_modules" });
+  const fingerprint = () =>
+    ingressRuntimeFingerprint({
+      files,
+      nodeModules: "../.deps-0000000000000000/node_modules"
+    });
   const original = fingerprint();
   files.set("worker.ts", "export const worker = 2;");
   assert.equal(fingerprint(), original);
   files.set("router/lazy.ts", "export const value = 2;");
   assert.notEqual(fingerprint(), original);
   files.set("router/lazy.ts", "export const value = 1;");
-  files.set("package.json", JSON.stringify({
-    name: "@simulatorlife/autodev-runtime", type: "module",
-    exports: { "./policy": "./router/policy-next.ts", "./unused": "./worker.ts" }
-  }));
+  files.set(
+    "package.json",
+    JSON.stringify({
+      name: "@simulatorlife/autodev-runtime",
+      type: "module",
+      exports: {
+        "./policy": "./router/policy-next.ts",
+        "./unused": "./worker.ts"
+      }
+    })
+  );
   assert.notEqual(fingerprint(), original);
-  files.set("router/ingress-main.ts", 'void import(process.env.FIXTURE_MODULE!);');
+  files.set(
+    "router/ingress-main.ts",
+    "void import(process.env.FIXTURE_MODULE!);"
+  );
   const broad = fingerprint();
   files.set("worker.ts", "export const worker = 3;");
   assert.notEqual(fingerprint(), broad);

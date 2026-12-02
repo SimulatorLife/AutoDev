@@ -518,7 +518,8 @@ test("a revoked approval that already changed is reported as a conflict", async 
         },
         { status: 409 }
       ),
-    () => revokeRoute.POST(request(REVOKE_PATH, { ...REVOKE_FIELDS }), parameters())
+    () =>
+      revokeRoute.POST(request(REVOKE_PATH, { ...REVOKE_FIELDS }), parameters())
   );
 
   assert.equal(sent.length, 1);

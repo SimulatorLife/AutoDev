@@ -214,9 +214,11 @@ export function providerRequestUnsupported(body: unknown): boolean {
         return true;
       }
     }
-    return Boolean(isRecord(parsed.base_resp) &&
+    return Boolean(
+      isRecord(parsed.base_resp) &&
       (parsed.base_resp.status_code === 2013 ||
-        parsed.base_resp.status_code === "2013"));
+        parsed.base_resp.status_code === "2013")
+    );
   } catch {
     return false;
   }

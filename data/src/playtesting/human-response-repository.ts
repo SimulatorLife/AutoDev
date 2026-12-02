@@ -1695,7 +1695,9 @@ export class RestrictedHumanResponseRepository {
       state.study,
       this.activeResponses(state),
       {
-        ...(options.pairedArmBuildIds && { pairedArmBuildIds: options.pairedArmBuildIds })
+        ...(options.pairedArmBuildIds && {
+          pairedArmBuildIds: options.pairedArmBuildIds
+        })
       }
     );
     const arm = result.arms.filter((item) => item.armBuildId === buildSha);
@@ -1794,7 +1796,9 @@ export class RestrictedHumanResponseRepository {
       buildSha,
       instrument: state.study.instrument,
       measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-      suppressionState: isAnySuppressed ? "partially-suppressed" : "unsuppressed",
+      suppressionState: isAnySuppressed
+        ? "partially-suppressed"
+        : "unsuppressed",
       retainedParticipants: result.retainedParticipants,
       items,
       constructs,
@@ -1851,7 +1855,8 @@ export function defaultRestrictedHumanStudyRoot(
     }
     return path.resolve(configuredRoot);
   }
-  const codexHome = environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+  const codexHome =
+    environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
   if (!path.isAbsolute(codexHome)) {
     throw new TypeError(
       "CODEX_HOME must be absolute for restricted human-study storage."

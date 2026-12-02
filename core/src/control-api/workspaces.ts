@@ -24,7 +24,9 @@ export const CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID =
 export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID =
   "autodev-control-workspace-visual-playtest-targets-v1" as const;
 
-const agentRoleSchema = z.custom<AgentRole>((value) => typeof value === "string");
+const agentRoleSchema = z.custom<AgentRole>(
+  (value) => typeof value === "string"
+);
 
 export const workspaceCatalogStatusSchema = z.enum([
   "valid",
@@ -50,19 +52,22 @@ export const workspaceConfigHealthSchema = z.discriminatedUnion("status", [
   workspaceInvalidRoleScopeHealthSchema
 ]);
 
-export const workspaceRuntimeAvailabilitySchema = z.discriminatedUnion("status", [
-  z
-    .strictObject({
-      status: z.literal("not-observed")
-    })
-    .readonly(),
-  z
-    .object({
-      status: z.literal("observed"),
-      liveAgents: z.number().int().min(0)
-    })
-    .readonly()
-]);
+export const workspaceRuntimeAvailabilitySchema = z.discriminatedUnion(
+  "status",
+  [
+    z
+      .strictObject({
+        status: z.literal("not-observed")
+      })
+      .readonly(),
+    z
+      .object({
+        status: z.literal("observed"),
+        liveAgents: z.number().int().min(0)
+      })
+      .readonly()
+  ]
+);
 
 export const controlApiWorkspaceRecordSchema = z
   .object({
@@ -159,7 +164,8 @@ export const controlApiWorkspacePlaytestApprovalResponseSchema = z
   .readonly()
   .refine(
     (value) =>
-      value.approval === null || value.approval.workspaceId === value.workspaceId
+      value.approval === null ||
+      value.approval.workspaceId === value.workspaceId
   );
 
 export const controlApiWorkspaceVisualPlaytestTargetsResponseSchema = z

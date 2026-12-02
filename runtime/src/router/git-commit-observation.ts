@@ -14,13 +14,13 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
+import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
 import {
   createWorkspaceCommitObserver,
   gitCommitObservationToRecordOptions,
   type WorkspaceCommitError,
   type WorkspaceCommitObserver
 } from "../telemetry/workspace-commit-observer.ts";
-import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
 
 const MAX_WORKSPACE_OBSERVERS = 128;
 const observers = new Map<string, WorkspaceCommitObserver>();
