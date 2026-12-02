@@ -20,13 +20,13 @@ import {
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import {
-  isProvidersReturnPath,
-  providersPath
-} from "../../../../../../src/lib/provider-paths.ts";
-import {
   withControlFailure,
   withControlRefusal
 } from "../../../../../../src/lib/control-failure.ts";
+import {
+  isProvidersReturnPath,
+  providersPath
+} from "../../../../../../src/lib/provider-paths.ts";
 import {
   patchProviderRole,
   readControlApiConfig

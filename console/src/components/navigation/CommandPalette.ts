@@ -13,8 +13,8 @@ import { Icon } from "../icons/Icon.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { NavigationLink } from "./NavigationLink.ts";
 import {
-  isSearchSource,
   isSearchDestinationMatch,
+  isSearchSource,
   type SearchDestination,
   searchDestinations,
   searchFailureMessage,

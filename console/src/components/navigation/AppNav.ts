@@ -107,6 +107,40 @@ export function AppNav({
     "data-nav-brand": "autodev",
     className: "flex items-center gap-2 text-inherit no-underline rounded-sm "
   };
+  const brandName = React.createElement(
+    "span",
+    {
+      className:
+        "font-semibold text-base tracking-tight xl:text-lg " +
+        expandedLabelClass +
+        " whitespace-nowrap",
+      "data-nav-label": "true"
+    },
+    "AutoDev Console"
+  );
+  const brandRailLabel = React.createElement(
+    "span",
+    {
+      className: isCollapsed ? "" : "hidden",
+      "data-nav-rail-only": "true"
+    },
+    "AC"
+  );
+  const brandRow = React.createElement(
+    "div",
+    {
+      className:
+        "mb-6 flex items-center px-2 " +
+        (isCollapsed ? "justify-center" : "justify-start"),
+      "data-nav-brand-row": "true"
+    },
+    React.createElement(
+      NavigationLink,
+      brandLinkProperties,
+      brandName,
+      brandRailLabel
+    )
+  );
 
   return React.createElement(
     "nav",
@@ -149,38 +183,7 @@ export function AppNav({
           : "absolute inset-y-0 left-0 z-30 w-64 p-4 shadow-xl xl:relative xl:z-auto xl:shadow-none") +
         " bg-surface text-fg border-r border-border"
     },
-    React.createElement(
-      "div",
-      {
-        className:
-          "mb-6 flex items-center px-2 " +
-          (isCollapsed ? "justify-center" : "justify-start"),
-        "data-nav-brand-row": "true"
-      },
-      React.createElement(
-        NavigationLink,
-        brandLinkProperties,
-        React.createElement(
-          "span",
-          {
-            className:
-              "font-semibold text-base tracking-tight xl:text-lg " +
-              expandedLabelClass +
-              " whitespace-nowrap",
-            "data-nav-label": "true"
-          },
-          "AutoDev Console"
-        ),
-        React.createElement(
-          "span",
-          {
-            className: isCollapsed ? "" : "hidden",
-            "data-nav-rail-only": "true"
-          },
-          "AC"
-        )
-      )
-    ),
+    brandRow,
     React.createElement(
       "div",
       { className: "mb-4 px-2", "data-nav-search-slot": "true" },
@@ -201,7 +204,10 @@ export function AppNav({
         onClick: toggleSidebar,
         testId: "sidebar-toggle"
       },
-      React.createElement(Icon, ({ name: isCollapsed ? "chevronsRight" : "chevronsLeft", size: 16 }))
+      React.createElement(Icon, {
+        name: isCollapsed ? "chevronsRight" : "chevronsLeft",
+        size: 16
+      })
     ),
     React.createElement(
       "ul",
@@ -267,55 +273,55 @@ function renderGroup(
     ...(isFirst && { "data-nav-group-first": "true" })
   };
   const headingId = "autodev-nav-group-" + group.id.toLowerCase();
-  return React.createElement(
-    "li",
-    { key: group.id },
-    React.createElement(
-      "section",
-      { ...groupSectionProperties, "aria-labelledby": headingId },
-      // The group label is a label, not a heading.
-      //
-      // The sidebar is chrome: it is on every page, and it sits before the
-      // shell header in the document, so its labels came first in every
-      // page's heading outline -- three navigation headings ahead of the page's
-      // own title, and at the same level as the page's body sections. An
-      // operator navigating by heading met "Configure", "Observe" and
-      // "Operate" before they met the page they were on.
-      //
-      // The group is still a labelled region: `aria-labelledby` names it from
-      // this element, and a labelled region does not need a heading for that.
-      // The element keeps the id, the visible label and its treatment, so the
-      // group reads exactly as it did -- it just stops being a heading of the
-      // page.
-      React.createElement(
-        "div",
-        {
-          id: headingId,
-          className:
-            (isCollapsed ? "hidden" : "block") +
-            " px-3 text-meta font-semibold uppercase tracking-wider text-fg-muted",
-          "data-nav-label": "true"
-        },
-        group.id
-      ),
-      React.createElement(
-        "ul",
-        {
-          className: "flex flex-col gap-1 list-none p-0 m-0",
-          "aria-label": group.label + " navigation"
-        },
-        group.sections.map((section) =>
-          renderNavItem(
-            section,
-            activeSection,
-            counts,
-            isCollapsed,
-            onNavigationClick
-          )
-        )
-      )
+  const groupHeading = React.createElement(
+    "div",
+    {
+      id: headingId,
+      className:
+        (isCollapsed ? "hidden" : "block") +
+        " px-3 text-meta font-semibold uppercase tracking-wider text-fg-muted",
+      "data-nav-label": "true"
+    },
+    group.id
+  );
+  const sectionItems = group.sections.map((section) =>
+    renderNavItem(
+      section,
+      activeSection,
+      counts,
+      isCollapsed,
+      onNavigationClick
     )
   );
+  const sectionList = React.createElement(
+    "ul",
+    {
+      className: "flex flex-col gap-1 list-none p-0 m-0",
+      "aria-label": group.label + " navigation"
+    },
+    ...sectionItems
+  );
+  const groupContent = React.createElement(
+    "section",
+    { ...groupSectionProperties, "aria-labelledby": headingId },
+    // The group label is a label, not a heading.
+    //
+    // The sidebar is chrome: it is on every page, and it sits before the
+    // shell header in the document, so its labels came first in every
+    // page's heading outline -- three navigation headings ahead of the page's
+    // own title, and at the same level as the page's body sections. An
+    // operator navigating by heading met "Configure", "Observe" and
+    // "Operate" before they met the page they were on.
+    //
+    // The group is still a labelled region: `aria-labelledby` names it from
+    // this element, and a labelled region does not need a heading for that.
+    // The element keeps the id, the visible label and its treatment, so the
+    // group reads exactly as it did -- it just stops being a heading of the
+    // page.
+    groupHeading,
+    sectionList
+  );
+  return React.createElement("li", { key: group.id }, groupContent);
 }
 
 function renderNavItem(
@@ -329,6 +335,38 @@ function renderNavItem(
   const count = counts?.[section];
   const href = canonicalNavPath(section);
   const icon = navIcon(section);
+  const iconElement =
+    icon === null
+      ? null
+      : React.createElement(Icon, {
+          name: icon,
+          size: 16,
+          className: isActive ? undefined : "opacity-70"
+        });
+  const labelClassName = expandedOnlyClass(isCollapsed) + " flex-1 truncate";
+  const labelElement = React.createElement(
+    "span",
+    {
+      className: labelClassName,
+      title: section,
+      "data-nav-label": "true"
+    },
+    section
+  );
+  const countClassName =
+    expandedOnlyClass(isCollapsed) +
+    " text-xs bg-surface-raised px-2 py-0.5 rounded-full text-fg-muted border border-border-strong tabular-nums";
+  const countElement =
+    count === undefined
+      ? null
+      : React.createElement(
+          "span",
+          {
+            className: countClassName,
+            "data-nav-label": "true"
+          },
+          count
+        );
   const labelProperties: NavigationLinkProperties = {
     href,
     // The section name stays the link's accessible name in both modes, and the
@@ -354,42 +392,14 @@ function renderNavItem(
         ? "bg-surface-raised text-accent font-semibold shadow-sm"
         : "text-fg-secondary hover:bg-surface-raised/60 hover:text-fg")
   };
-  return React.createElement(
-    "li",
-    { key: section },
-    React.createElement(
-      NavigationLink,
-      labelProperties,
-      icon === null
-        ? null
-        : React.createElement(Icon, {
-            name: icon,
-            size: 16,
-            className: isActive ? undefined : "opacity-70"
-          }),
-      React.createElement(
-        "span",
-        {
-          className: expandedOnlyClass(isCollapsed) + " flex-1 truncate",
-          title: section,
-          "data-nav-label": "true"
-        },
-        section
-      ),
-      count === undefined
-        ? null
-        : React.createElement(
-            "span",
-            {
-              className:
-                expandedOnlyClass(isCollapsed) +
-                " text-xs bg-surface-raised px-2 py-0.5 rounded-full text-fg-muted border border-border-strong tabular-nums",
-              "data-nav-label": "true"
-            },
-            count
-          )
-    )
+  const navigationLink = React.createElement(
+    NavigationLink,
+    labelProperties,
+    iconElement,
+    labelElement,
+    countElement
   );
+  return React.createElement("li", { key: section }, navigationLink);
 }
 
 function expandedOnlyClass(isCollapsed: boolean): string {
@@ -398,10 +408,7 @@ function expandedOnlyClass(isCollapsed: boolean): string {
 
 function persistSidebarPreference(isCollapsed: boolean): void {
   try {
-    localStorage.setItem(
-      SIDEBAR_COLLAPSED_STORAGE_KEY,
-      String(isCollapsed)
-    );
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(isCollapsed));
   } catch {
     // Persistence is optional; the current page still reflects the toggle.
   }

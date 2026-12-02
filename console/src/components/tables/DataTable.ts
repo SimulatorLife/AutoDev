@@ -466,26 +466,24 @@ export function DataTable<T extends RowData>({
     ])
   );
 
-  return React.createElement(
-    "div",
+  const tableRegionProperties = {
+    className:
+      "overflow-x-auto rounded-lg border border-border bg-surface/60 shadow",
+    // The region scrolls sideways when the viewport cannot hold the table's
+    // content budget, and a region that scrolls has to be reachable by
+    // keyboard. The permission matrix was the case that needed it: its cells
+    // hold no links and no controls, so nothing inside could be focused,
+    // the region was not focusable either, and its right-hand columns were
+    // reachable by a pointer and by nothing else. The region is focusable
+    // and named, so the arrow keys scroll it and a screen reader says which
+    // table it is.
+    role: "region",
+    "aria-label": label ?? leafColumns.map(headerLabel).join(", "),
+    tabIndex: 0
+  };
+  const tableElement = React.createElement(
+    "table",
     {
-      className:
-        "overflow-x-auto rounded-lg border border-border bg-surface/60 shadow",
-      // The region scrolls sideways when the viewport cannot hold the table's
-      // content budget, and a region that scrolls has to be reachable by
-      // keyboard. The permission matrix was the case that needed it: its cells
-      // hold no links and no controls, so nothing inside could be focused,
-      // the region was not focusable either, and its right-hand columns were
-      // reachable by a pointer and by nothing else. The region is focusable
-      // and named, so the arrow keys scroll it and a screen reader says which
-      // table it is.
-      role: "region",
-      "aria-label": label ?? leafColumns.map(headerLabel).join(", "),
-      tabIndex: 0
-    },
-    React.createElement(
-      "table",
-      {
         // Fixed layout plus percentage widths keeps columns in their declared
         // ratio. The minimum width is the sum of those weights, so the wrapper
         // scrolls when the viewport cannot provide the full content budget.
@@ -655,6 +653,6 @@ export function DataTable<T extends RowData>({
           )
         )
       )
-    )
   );
+  return React.createElement("div", tableRegionProperties, tableElement);
 }

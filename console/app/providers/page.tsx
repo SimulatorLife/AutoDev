@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import React from "react";
 
-import { providersPath } from "../../src/lib/provider-paths.ts";
 import {
   ProvidersHeaderActions,
   ProvidersView
@@ -10,6 +9,7 @@ import {
   isControlFailure,
   readControlRefusal
 } from "../../src/lib/control-failure.ts";
+import { providersPath } from "../../src/lib/provider-paths.ts";
 import { controlApiFailureCode } from "../../src/lib/server/control-api.ts";
 import {
   ConsolePageShell,

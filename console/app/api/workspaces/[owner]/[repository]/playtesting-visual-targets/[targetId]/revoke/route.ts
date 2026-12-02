@@ -5,11 +5,6 @@ import type { ControlApiWorkspaceVisualPlaytestTargetsResponse } from "@simulato
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import {
-  isWorkspaceId,
-  isWorkspacesReturnPath,
-  WORKSPACES_PATH
-} from "../../../../../../../../src/lib/workspace-paths.ts";
-import {
   type ControlRefusalReason,
   withControlFailure,
   withControlRefusal
@@ -25,6 +20,11 @@ import {
 } from "../../../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../../../src/lib/server/mutation-rejection.ts";
 import { workspacePlaytestingRefusalFor } from "../../../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
+import {
+  isWorkspaceId,
+  isWorkspacesReturnPath,
+  WORKSPACES_PATH
+} from "../../../../../../../../src/lib/workspace-paths.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

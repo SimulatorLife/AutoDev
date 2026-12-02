@@ -2739,9 +2739,12 @@ export async function startChatgptBackendPool(
     if (!controller) return true;
     const admission = options.admission;
     if (!(controller instanceof ScopedController) || !admission) return false;
-    const claims = admission.resolveExternal?.(key, role);
-    if (!claims || claims.workspace !== previous.workspace || claims.session !== previous.session || claims.role !== role)
-      return false;
+    const bindingIsCurrent = () => {
+      const claims = admission.resolveExternal?.(key, role);
+      return claims?.workspace === previous.workspace &&
+        claims.session === previous.session && claims.role === role;
+    };
+    if (!bindingIsCurrent()) return false;
     const provision = admission.provision(MCP_SERVER_XACPX, role, previous.workspace, previous.session, "external");
     const environment = { ...options.gatewayEnv, ...provision.env };
     const coordinator = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
@@ -2755,7 +2758,7 @@ export async function startChatgptBackendPool(
       const result = isRecord(reply?.result) ? reply.result : null;
       const structured = isRecord(result?.structuredContent) ? result.structuredContent : null;
       if (!result || result.isError === true || !structured || !Array.isArray(structured.tasks)) return false;
-      if (!idle(key, previous.session)) return false;
+      if (!idle(key, previous.session) || !bindingIsCurrent()) return false;
       // Use the same environment and socket resolver as the scoped launcher.
       // No caller-provided coordinator or socket is accepted.
       if (!await closeIdleWorkspaceCoordinator(resolveXacpxOrchestrationSocketPath(undefined, environment), coordinator, previous.workspace))

@@ -295,7 +295,10 @@ export class XacpxOrchestrationSocketRouter {
             coordinatorSession
           );
         }
-        if (isAcknowledged && isCloseMethod && coordinatorSession) {
+        const retirementConfirmed = parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
+          (isRecord(reply?.result) && reply.result.coordinatorSession === coordinatorSession &&
+            reply.result.closed === true);
+        if (isAcknowledged && isCloseMethod && coordinatorSession && retirementConfirmed) {
           try {
             this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
           } catch {

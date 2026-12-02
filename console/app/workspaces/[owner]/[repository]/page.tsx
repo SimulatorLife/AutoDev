@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import React from "react";
 
 import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/configuration.ts";
-import { isWorkspaceId } from "../../../../src/lib/workspace-paths.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
 import {
   isControlFailure,
@@ -16,6 +15,7 @@ import {
   fetchWorkspaces,
   fetchWorkspaceVisualPlaytestTargets
 } from "../../../../src/lib/server/control-api.ts";
+import { isWorkspaceId } from "../../../../src/lib/workspace-paths.ts";
 import {
   ConsolePageShell,
   controlApiCredentialUnavailable,

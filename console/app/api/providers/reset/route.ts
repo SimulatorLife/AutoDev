@@ -6,11 +6,11 @@ validates the form and invokes one typed Control API operation server-side.
 
 import type { NextRequest, NextResponse } from "next/server.js";
 
+import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
 import {
   isProvidersReturnPath,
   providersPath
 } from "../../../../src/lib/provider-paths.ts";
-import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
 import {
   readControlApiConfig,
   resetProviderSettings

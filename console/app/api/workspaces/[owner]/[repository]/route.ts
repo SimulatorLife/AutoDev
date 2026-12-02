@@ -24,10 +24,6 @@ import { CONTROL_API_REVISION_PATTERN } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { type WorkspaceConfigurationSaveOutcome as WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/configuration.ts";
-import {
-  isWorkspacesReturnPath,
-  WORKSPACES_PATH
-} from "../../../../../src/lib/workspace-paths.ts";
 import { editorBaseRevision } from "../../../../../src/lib/server/canonical-source.ts";
 import {
   patchWorkspace,
@@ -38,6 +34,10 @@ import {
   readStrictUrlEncodedFormBody
 } from "../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../src/lib/server/mutation-rejection.ts";
+import {
+  isWorkspacesReturnPath,
+  WORKSPACES_PATH
+} from "../../../../../src/lib/workspace-paths.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

@@ -7,7 +7,7 @@ import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts"
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 10;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 11;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.

@@ -79,6 +79,27 @@ test("ESLint accepts Next dynamic routes but still checks filenames", async () =
   );
 });
 
+test("Console features can use shared routes but not server data access", async () => {
+  const eslint = new ESLint({ cwd: repositoryRoot });
+  const filePath = "console/src/features/agents/AgentProviderSummary.ts";
+  const sources = [
+    'import { providerPath } from "../../lib/provider-paths.ts";\nexport { providerPath };\n',
+    'import { readControlApiConfig } from "../../lib/server/control-api.ts";\nexport { readControlApiConfig };\n'
+  ];
+  const [allowed, forbidden] = await Promise.all(
+    sources.map((source) => eslint.lintText(source, { filePath }))
+  );
+  const boundaryRule = "boundaries/dependencies";
+  assert.equal(
+    allowed?.[0]?.messages.some((message) => message.ruleId === boundaryRule),
+    false
+  );
+  assert.equal(
+    forbidden?.[0]?.messages.some((message) => message.ruleId === boundaryRule),
+    true
+  );
+});
+
 test("ESLint accepts browser globals but rejects captured values in Playwright callbacks", async () => {
   const eslint = new ESLint({ cwd: repositoryRoot });
   const [result] = await eslint.lintText(

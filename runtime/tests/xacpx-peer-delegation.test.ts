@@ -33,7 +33,8 @@ import { XacpxOrchestrationSocketRouter } from "../src/router/xacpx-ipc-proxy.ts
 import { privateWrite } from "../src/shared/private-service-files.ts";
 import {
   orchestrationCoordinatorSession,
-  orchestrationPeerRequestId
+  orchestrationPeerRequestId,
+  XACPX_WORKSPACE_RETIRE_METHOD
 } from "../src/shared/xacpx-coordinator-session.ts";
 import {
   hasXacpxCoordinatorCheckpoint,
@@ -1607,7 +1608,7 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
     assert.equal(initial.quarantined, true);
     assert.equal(initial.settledTickets, 0);
     assert.equal(initial.executorReceipts[0]?.state, "unrecorded");
-    const retire = () => sendIpc(socketPath, "coordinator.close", { ...scope, requireIdle: true });
+    const retire = () => sendIpc(socketPath, XACPX_WORKSPACE_RETIRE_METHOD, scope);
     assert.equal((await retire()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
     assert.equal(inspect().checkpointDigest, initial.checkpointDigest);
     // The previous supervisor can still write on its original inode.
@@ -1832,6 +1833,22 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
   journal.close();
   let ipc: Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>> | undefined;
   let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+  const publicSocket = path.join(root, "public.sock");
+  const retirements: string[] = [];
+  let retirementRequests = 0;
+  const proxy = new XacpxOrchestrationSocketRouter(
+    publicSocket,
+    (session, isClosing) => {
+      assert.equal(session, coordinatorSession);
+      assert.equal(isClosing, true);
+      retirementRequests++;
+      return { generationId: "original-owner", signal: new AbortController().signal, finish: () => {} };
+    },
+    (session, generation) => {
+      assert.equal(generation, "original-owner");
+      retirements.push(session);
+    }
+  );
   const client = new Client({ name: "retirement-test", version: "1" });
   try {
     ipc = await startXacpxOrchestrationIpcServer({
@@ -1841,13 +1858,15 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
     await rpcOk(socketPath, "coordinator.register_external", scope);
     const report = ipc.operatorRecovery({ action: "inspect", ...scope }) as { checkpointDigest: string; quarantined: boolean };
     assert.equal(report.quarantined, true);
+    await proxy.listen();
+    proxy.registerGeneration("original-owner", socketPath);
     pool = await startChatgptBackendPool({
       version: 1,
       servers: {
         "orchestrator.workspace": { kind: "workspace-control", role, server: "workspace", tools: ["get_workspace", "change_workspace"] },
         "orchestrator.xacpx": { kind: "external-admitted", role, server: "xacpx", tools: ["task_list"] }
       }
-    }, { admission, gatewayEnv: { HOME: home, CODEX_HOME: codexHome, XACPX_ORCHESTRATION_SOCKET: socketPath } });
+    }, { admission, gatewayEnv: { HOME: home, CODEX_HOME: codexHome, XACPX_ORCHESTRATION_SOCKET: publicSocket } });
     await client.connect(new StreamableHTTPClientTransport(
       new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`),
       { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
@@ -1855,7 +1874,10 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
     const change = (workspace: string) => client.callTool({ name: "change_workspace", arguments: { workspace }, _meta: meta });
     assert.equal((await change(projectA)).isError ?? false, false, "same-workspace selection never retires coordinator");
     assert.equal((await change(root)).isError, true, "invalid destination is rejected before retirement");
+    assert.equal(retirementRequests, 0, "no retirement request for same or invalid destination");
     assert.equal((await change(projectB)).isError, true, "terminal inventory cannot bypass quarantine");
+    assert.equal(retirementRequests, 1);
+    assert.deepEqual(retirements, [], "failed retirement must not release affinity");
     assert.equal(control.get(key, role)?.session, old.session);
     const stillBlocked = ipc.operatorRecovery({ action: "inspect", ...scope }) as typeof report;
     assert.equal(stillBlocked.checkpointDigest, report.checkpointDigest);
@@ -1865,6 +1887,8 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
     });
     const switched = await change(projectB);
     assert.equal(switched.isError ?? false, false, JSON.stringify(switched));
+    assert.equal(retirementRequests, 2);
+    assert.deepEqual(retirements, [coordinatorSession]);
     assert.equal(control.get(key, role)?.workspace, projectB);
     assert.notEqual(control.get(key, role)?.session, old.session);
     assert.throws(() => ipc!.operatorRecovery({ action: "inspect", ...scope }), /No matching live coordinator/u);
@@ -1876,6 +1900,7 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
   } finally {
     await client.close().catch(() => undefined);
     await pool?.close();
+    await proxy.close();
     await ipc?.close();
     rmSync(root, { recursive: true, force: true });
   }
