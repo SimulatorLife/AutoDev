@@ -172,8 +172,8 @@ function parseApprovalSubmission(
     allowedPolicies === null ||
     limits === null ||
     retentionDaysRaw === null ||
-    !INTEGER_PATTERN.test(retentionDaysRaw) ||
     issueReporting === null ||
+    !INTEGER_PATTERN.test(retentionDaysRaw) ||
     !Number.isSafeInteger(retentionDays) ||
     !ISSUE_REPORTING_VALUES.has(issueReporting) ||
     (humanStudyRaw !== "true" && humanStudyRaw !== "false")

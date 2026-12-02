@@ -18,9 +18,9 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {
-  classifyToolFailure,
+import {   classifyToolFailure,
   clientSurfaceFromOriginator,
+compareStrings, 
   isRecord,
   type SessionInvestigation,
   type SessionThreadEfficiency,
@@ -1205,7 +1205,7 @@ function skillReadSummary(counts: ReadonlyMap<string, number>): {
   skillsRead: string[];
   skillReadCounts: Record<string, number>;
 } {
-  const skillsRead = [...counts.keys()].sort();
+  const skillsRead = [...counts.keys()].sort(compareStrings);
   const skillReadCounts: Record<string, number> = {};
   for (const skill of skillsRead)
     skillReadCounts[skill] = counts.get(skill) ?? 0;
@@ -1275,7 +1275,7 @@ function timestampBounds(records: RolloutPayload[]): {
   const stamps = records
     .map((record) => record.timestamp)
     .filter((value): value is string => typeof value === "string")
-    .sort();
+    .sort(compareStrings);
   return { start: stamps[0] ?? null, end: stamps.at(-1) ?? null };
 }
 

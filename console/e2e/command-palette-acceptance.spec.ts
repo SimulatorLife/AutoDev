@@ -165,7 +165,7 @@ test("the palette keeps the focus inside itself", async ({ page }) => {
   // FocusTrapRegion cycles Tab and Shift+Tab within the dialog. Results are
   // reached with the arrow keys (virtual focus), so the search field is the
   // only ordinary tab stop.
-  const insideDialog = (): Promise<boolean> =>
+  const isFocusInsideDialog = (): Promise<boolean> =>
     page.evaluate(
       () => document.activeElement?.closest("[data-command-palette]") != null
     );
@@ -173,7 +173,7 @@ test("the palette keeps the focus inside itself", async ({ page }) => {
   await expect(field).toBeFocused();
   for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
     await page.keyboard.press(key);
-    expect(await insideDialog(), key + " left the dialog").toBe(true);
+    expect(await isFocusInsideDialog(), key + " left the dialog").toBe(true);
     await expect(field).toBeFocused();
   }
   await expect(dialog).toBeVisible();
@@ -311,7 +311,8 @@ test("the open palette is legible, whole and named", async ({ page }) => {
     const overlay = document.querySelector("[data-command-palette]");
     if (overlay === null) return [] as string[];
     const findings: string[] = [];
-    for (const element of Array.from(overlay.querySelectorAll("*"))) {
+    const elements = overlay.querySelectorAll("*");
+    for (const element of elements) {
       const style = getComputedStyle(element);
       if (
         style.display === "none" ||

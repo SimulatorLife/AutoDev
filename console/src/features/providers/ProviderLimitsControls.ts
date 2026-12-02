@@ -124,7 +124,7 @@ function LimitStepper({
           className:
             "inline-flex h-7 w-8 shrink-0 items-center justify-center text-center font-mono text-xs tabular-nums text-fg",
           "data-limit-value": `${provider}-${axis.name}`,
-          ...((value === null) && { title: "Unlimited" })
+          ...(value === null && { title: "Unlimited" })
         },
         display(value)
       ),
@@ -192,7 +192,9 @@ function ProviderDisabledToggle({
         variant: provider.disabled ? "outline" : "secondary",
         size: "compact",
         className: "inline-flex shrink-0 items-center gap-1.5",
-        ariaLabel: (provider.disabled ? "Enable provider " : "Disable provider ") + provider.id,
+        ariaLabel:
+          (provider.disabled ? "Enable provider " : "Disable provider ") +
+          provider.id,
         title: provider.disabled
           ? "Enable this provider again, restoring its roles, models and limits."
           : "Disable this provider entirely, preserving its roles, models and limits.",

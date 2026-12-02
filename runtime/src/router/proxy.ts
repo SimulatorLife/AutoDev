@@ -16,6 +16,11 @@ import {
   recordRouterEvent
 } from "@simulatorlife/autodev-runtime/router/events";
 import type { ProviderRoute } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  acpExecutorCommand,
+  findAcpExecutor,
+  resolveAcpProviderId
+} from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
   providerRequestUnsupported,
@@ -37,11 +42,6 @@ import {
   TimeoutStrategy
 } from "cockatiel";
 
-import {
-  acpExecutorCommand,
-  findAcpExecutor,
-  resolveAcpProviderId
-} from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { loadCodexAuth } from "../providers/codex-auth.ts";
 import {
   ROUTING_POLICY

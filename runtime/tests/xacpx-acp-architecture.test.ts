@@ -25,10 +25,8 @@ import {
   RequestError
 } from "@agentclientprotocol/sdk";
 
-import {
-  ACP_PROVIDER_IDS,
-  buildAcpProviderLaunchSpec
-} from "../src/acp/provider-profiles.ts";
+import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
+import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { renderBridgeMcpCatalogue } from "../src/config/render-bridge-mcp-catalogue.ts";
 import { evaluatePreToolUse as evaluateBlockCcc } from "../src/hooks/block-ccc-cli.ts";
 import { evaluateFileSurfaceHook } from "../src/hooks/file-surface.ts";

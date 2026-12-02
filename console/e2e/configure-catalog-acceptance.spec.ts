@@ -1,7 +1,7 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import {
-  documentFitsViewport,
+  doesDocumentFitViewport,
   waitForPageContent
 } from "./acceptance-helpers.ts";
 
@@ -135,7 +135,7 @@ test("the Hooks list shows the declaration it read", async ({ page }) => {
   await expect(declared.getByText("Bash", { exact: true })).toBeVisible();
   await expect(declared.getByLabel("Hook command")).toHaveText("echo guarded");
   await expect(declared.locator("form, input, textarea")).toHaveCount(0);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("the Prompts list shows the canonical commands and the role prompts", async ({
@@ -161,7 +161,7 @@ test("the Prompts list shows the canonical commands and the role prompts", async
     page.getByRole("link", { name: "Open prompt review" })
   ).toBeVisible();
   await expect(page.getByText("Review the pending diff.")).toBeVisible();
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("the agent detail shows the agent's own configuration and its convergence", async ({
@@ -209,7 +209,7 @@ test("the agent detail shows the agent's own configuration and its convergence",
   await expect(
     page.locator('pre[aria-label="Agent system prompt"]')
   ).toContainText("You are the AutoDev orchestrator.");
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 for (const { path, pattern } of [
@@ -243,7 +243,7 @@ for (const { path, pattern } of [
     await expect(page.locator("textarea, form[method=POST]")).toHaveCount(0);
     expect(page.url()).toBe(url);
     expect(mutations).toEqual([]);
-    expect(await documentFitsViewport(page)).toBe(true);
+    expect(await doesDocumentFitViewport(page)).toBe(true);
   });
 }
 
@@ -268,5 +268,5 @@ test("the Permissions list shows the policy and the role capability matrix", asy
   await expect(
     page.locator('[data-tool-role="default"] [data-tool-server="lsp"]')
   ).toBeVisible();
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });

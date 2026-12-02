@@ -489,7 +489,9 @@ function RoleRow({
       className: "min-w-0 w-20",
       testId: `role-priority-${provider}-${role}`,
       tone:
-        isRoleDisabled || cannotServeReason !== undefined ? "warning" : undefined,
+        isRoleDisabled || cannotServeReason !== undefined
+          ? "warning"
+          : undefined,
       dataAttributes: { "data-role-priority": role },
       defaultValue: priorityOptionSelected(assignment),
       ...(blockedReason === undefined

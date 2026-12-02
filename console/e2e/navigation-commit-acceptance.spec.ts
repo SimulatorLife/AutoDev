@@ -40,14 +40,14 @@ function navItem(page: Page, section: string) {
 }
 
 /**
-Open a Console page and wait until it has settled.
+Open the Agents page and wait until it has settled.
 
 The Console streams a page, and the streamed copy of the shell sits in the
 document until the page takes it over. Clicking a link while the shell is
 still there would click the shell's copy of the navigation.
 */
-async function openConsole(page: Page, path: string): Promise<void> {
-  await page.goto(path);
+async function openAgentsPage(page: Page): Promise<void> {
+  await page.goto("/agents");
   await waitForPageContent(page);
 }
 
@@ -74,7 +74,7 @@ async function navigateTo(
 test("a click on a page link moves the address bar and the page with it", async ({
   page
 }) => {
-  await openConsole(page, "/agents");
+  await openAgentsPage(page);
 
   await navigateTo(page, "providers", "Providers");
   await navigateTo(page, "mcps", "MCPs");
@@ -84,7 +84,7 @@ test("a click on a page link moves the address bar and the page with it", async 
 test("a destination the router already holds still moves the page", async ({
   page
 }) => {
-  await openConsole(page, "/agents");
+  await openAgentsPage(page);
 
   // The first visit is a destination the router has to fetch. The second is
   // one it already holds an answer for, and that answer is carried by no
@@ -99,7 +99,7 @@ test("a destination the router already holds still moves the page", async ({
 test("the page the session started on is still a destination", async ({
   page
 }) => {
-  await openConsole(page, "/agents");
+  await openAgentsPage(page);
 
   // The router holds the page the session started on in the least helpful
   // way it holds any page: it is not a prefetched page, and a navigation to
@@ -113,7 +113,7 @@ test("the page the session started on is still a destination", async ({
 test("a circle through the Console's pages commits every time", async ({
   page
 }) => {
-  await openConsole(page, "/agents");
+  await openAgentsPage(page);
 
   const circle: ReadonlyArray<readonly [string, string]> = [
     ["providers", "Providers"],

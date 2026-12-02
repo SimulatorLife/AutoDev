@@ -286,18 +286,21 @@ function ProvidersTab({
         // information.
         "Configured Providers"
       ),
-      React.createElement<DataTableProperties<ControlApiProviderRecord>>(DataTable, {
-        data: records,
-        columns: providerColumns(
-          providersPath("providers"),
-          runtime?.liveAgents,
-          modelDiscovery,
-          versions,
-          quota
-        ),
-        keyExtractor: (provider: ControlApiProviderRecord) => provider.id,
-        emptyMessage: "No providers are configured."
-      })
+      React.createElement<DataTableProperties<ControlApiProviderRecord>>(
+        DataTable,
+        {
+          data: records,
+          columns: providerColumns(
+            providersPath("providers"),
+            runtime?.liveAgents,
+            modelDiscovery,
+            versions,
+            quota
+          ),
+          keyExtractor: (provider: ControlApiProviderRecord) => provider.id,
+          emptyMessage: "No providers are configured."
+        }
+      )
     ),
     React.createElement(RoutingPriorityPanel, { providers })
   );

@@ -79,10 +79,9 @@ const INITIAL_SOURCES: readonly {
   }
 ];
 
-let repositoryRoot: string | null = null;
-let repository: RuleSyncRepository | null = null;
+const fixture: { current?: { root: string; repository: RuleSyncRepository } } = {};
 function canonicalRoot(): string {
-  if (repositoryRoot !== null) return repositoryRoot;
+  if (fixture.current) return fixture.current.root;
   const root = mkdtempSync(path.join(tmpdir(), "autodev-canonical-source-"));
   mkdirSync(path.join(root, ".rulesync", "commands"), { recursive: true });
   mkdirSync(path.join(root, ".rulesync", "skills"), { recursive: true });
@@ -91,16 +90,15 @@ function canonicalRoot(): string {
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, source.content, "utf8");
   }
-  repositoryRoot = root;
-  repository = new RuleSyncRepository(root);
+  fixture.current = { root, repository: new RuleSyncRepository(root) };
   return root;
 }
 
 function canonicalRepository(): RuleSyncRepository {
   canonicalRoot();
-  if (repository === null)
+  if (!fixture.current)
     throw new Error("The canonical source is unreachable.");
-  return repository;
+  return fixture.current.repository;
 }
 
 /**

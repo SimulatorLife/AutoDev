@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { documentFitsViewport } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
 const WORKSPACES_URL = "/workspaces";
 const WORKSPACE_ID = "fixture/game";
@@ -80,7 +80,7 @@ test("Workspaces keeps its aggregate usage column readable at narrow and desktop
       // and the document itself never overflows.
       expect(widths.table).toBeGreaterThan(widths.scroller);
     }
-    expect(await documentFitsViewport(page)).toBe(true);
+    expect(await doesDocumentFitViewport(page)).toBe(true);
   };
 
   await checkWidth(390);
@@ -121,7 +121,7 @@ test("the workspace detail shows the same aggregate usage the list shows", async
   await expect(
     page.locator('[data-section="workspace-configuration"]')
   ).toBeVisible();
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("the workspace detail stays inside the viewport at a narrow width", async ({
@@ -133,5 +133,5 @@ test("the workspace detail stays inside the viewport at a narrow width", async (
   const value = page.locator(REQUESTS_VALUE);
   await expect(value).toHaveText(OBSERVED_REQUESTS);
   await expect(value).toBeVisible();
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });

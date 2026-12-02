@@ -39,7 +39,8 @@ test("no route shows a moment in a storage or server-zone spelling", async ({
         /\d{1,2}\/\d{1,2}\/\d{2,4}/u,
         /\d{2}:\d{2}:\d{2}/u
       ];
-      for (const element of Array.from(document.querySelectorAll("main *"))) {
+      const elements = document.querySelectorAll("main *");
+      for (const element of elements) {
         if ((element.children.length > 0) || (element.closest("[data-verbatim='true']") !== null)) continue;
         const text = (element.textContent ?? "").trim();
         if (!text) continue;
@@ -51,9 +52,8 @@ test("no route shows a moment in a storage or server-zone spelling", async ({
       }
       // Every machine-readable moment is shown through the shared toggle; a
       // calendar date names a day rather than a moment and stays a date.
-      for (const time of Array.from(
-        document.querySelectorAll("main time[datetime]")
-      )) {
+      const times = document.querySelectorAll("main time[datetime]");
+      for (const time of times) {
         if ((time.closest("[data-verbatim='true']") !== null) || /^\d{4}-\d{2}-\d{2}$/u.test(time.getAttribute("datetime") ?? ""))
           continue;
         if (

@@ -75,14 +75,13 @@ for (const path of ROUTES) {
         .trim();
 
     const problems: string[] = [];
-    shown.forEach((visible, index) => {
+    for (const [index, visible] of shown.entries()) {
       const name = stated[index];
-      if (name === null || name === undefined) return;
-      const words = visible.replaceAll(/\s+/g, " ").trim();
-      if (words.length === 0) return;
       // No stated name: the control's name is its own content, so it contains
       // it by definition.
-      if (name.trim().length === 0) return;
+      if (name === null || name === undefined || name.trim().length === 0) continue;
+      const words = visible.replaceAll(/\s+/g, " ").trim();
+      if (words.length === 0) continue;
       const spoken = normalize(name);
       const missing = normalize(words)
         .split(" ")
@@ -92,7 +91,7 @@ for (const path of ROUTES) {
           `"${words}" names itself "${name}", which does not say ${missing.join(", ")}`
         );
       }
-    });
+    }
 
     expect(problems, `${path} states a name that drops what it shows`).toEqual(
       []

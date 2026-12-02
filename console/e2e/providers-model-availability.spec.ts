@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { documentFitsViewport } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
 const UNSUPPORTED_MODEL_ID = "claude-preview-unroutable";
 const STALE_AVAILABILITY_TITLE = /availability is stale/u;
@@ -57,7 +57,7 @@ test("Providers distinguishes observed, stale, declared, and unsupported models"
   await expect(
     page.getByRole("link", { name: `Open model ${UNSUPPORTED_MODEL_ID}` })
   ).toHaveCount(0);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 
   await page.goto(PROVIDERS_TAB_URL);
   await expect(page.locator('[data-tab-panel="providers"]')).toBeVisible();
@@ -212,7 +212,7 @@ test("Providers keeps its five-column role table readable at narrow and desktop 
     if (width === 390) {
       expect(widths.table).toBeGreaterThan(widths.scroller);
     }
-    expect(await documentFitsViewport(page)).toBe(true);
+    expect(await doesDocumentFitViewport(page)).toBe(true);
   };
 
   await checkWidth(390);
@@ -265,7 +265,7 @@ test("Providers reset opens a confirmation modal that cancels without posting", 
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   expect(posts).toEqual([]);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("Providers reset posts only after the modal is confirmed", async ({
@@ -360,10 +360,10 @@ test("Provider detail reuses provider-wide controls and navigates in place", asy
         ).__autodevProviderDetailDocumentToken
     )
   ).toBe(MOUNTED_DOCUMENT_TOKEN);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 
   await page.setViewportSize({ width: 1280, height: 844 });
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("the model detail is the model's own page, not its provider's", async ({
@@ -416,5 +416,5 @@ test("the model detail is the model's own page, not its provider's", async ({
       .locator('dt:text-is("Active agents")')
       .locator("xpath=following-sibling::dd[1]")
   ).toHaveText(NOT_OBSERVED);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 });

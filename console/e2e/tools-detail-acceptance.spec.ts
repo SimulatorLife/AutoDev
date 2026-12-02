@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { documentFitsViewport } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
 const TOOLS_URL = "/tools";
 const NATIVE_TOOL_ID = "read_file";
@@ -192,7 +192,7 @@ test("the tool detail stays inside the viewport at narrow and desktop widths", a
     await expect(
       page.locator('[data-section="tool-historical-use"]')
     ).toBeVisible();
-    expect(await documentFitsViewport(page)).toBe(true);
+    expect(await doesDocumentFitViewport(page)).toBe(true);
   };
 
   await checkWidth(390);

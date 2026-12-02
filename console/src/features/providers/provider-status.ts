@@ -1,5 +1,6 @@
 import {
   type ControlApiProviderRecord,
+  type ProviderActiveFailure,
   providerActiveFailure,
   providerHealthReadiness,
   type ProviderQuotaExhaustion,
@@ -48,6 +49,46 @@ export type ProviderStatus = {
   readonly label: string;
   readonly title?: string;
 };
+
+/**
+The verdict for live failure evidence: a signed-out account is an operator
+action, a cooldown is the Runtime's own hold, and anything else is unavailable.
+*/
+function activeFailureStatus(
+  activeFailure: ProviderActiveFailure
+): ProviderStatus {
+  const { failureClass } = activeFailure;
+  if (failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS) {
+    return {
+      verdict: "sign-in-required",
+      tone: "invalid",
+      label: "Sign-in required",
+      title: activeFailure.detail
+        ? `Action needed: ${activeFailure.detail}`
+        : "Action needed: the provider's account is signed out. Sign in to it in the browser it is driven through, then re-check."
+    };
+  }
+  if (activeFailure.source === "cooldown") {
+    return {
+      verdict: "cooling-down",
+      tone: "unavailable",
+      label:
+        failureClass === null
+          ? "Cooling down"
+          : `Cooling down (${failureClass})`,
+      title:
+        "This provider is in cooldown and will not serve requests until it passes."
+    };
+  }
+  return {
+    verdict: "unavailable",
+    tone: "unavailable",
+    label: failureClass ? `Unavailable (${failureClass})` : "Unavailable",
+    title:
+      activeFailure.detail ??
+      "The latest provider health evidence is a failure."
+  };
+}
 
 /**
 The blocking state that stops this provider serving a request, or null when it
@@ -102,49 +143,18 @@ export function resolveProviderStatus(
     };
   }
   const activeFailure = providerActiveFailure(provider.health);
-  if (activeFailure?.failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS) {
-    return {
-      verdict: "sign-in-required",
-      tone: "invalid",
-      label: "Sign-in required",
-      title: activeFailure.detail
-        ? `Action needed: ${activeFailure.detail}`
-        : "Action needed: the provider's account is signed out. Sign in to it in the browser it is driven through, then re-check."
-    };
-  }
-  if (activeFailure !== null) {
-    if (activeFailure.source === "cooldown") {
-      const failureClass = activeFailure.failureClass;
-      return {
-        verdict: "cooling-down",
-        tone: "unavailable",
-        label:
-          failureClass === null
-            ? "Cooling down"
-            : `Cooling down (${failureClass})`,
-        title:
-          "This provider is in cooldown and will not serve requests until it passes."
-      };
-    }
-    const failureClass = activeFailure.failureClass;
-    return {
-      verdict: "unavailable",
-      tone: "unavailable",
-      label: failureClass ? `Unavailable (${failureClass})` : "Unavailable",
-      title:
-        activeFailure.detail ??
-        "The latest provider health evidence is a failure."
-    };
-  }
+  if (activeFailure !== null) return activeFailureStatus(activeFailure);
   const readiness = providerHealthReadiness(provider.health);
   const runtimeModels = provider.routingQuota?.models;
   // When Runtime publishes exact decisions, never derive an alternative
   // allocation verdict from a raw (possibly stale/ambiguous) report.
-  const runtimeExhaustion = runtimeModels?.length &&
+  const runtimeExhaustion =
+    runtimeModels?.length &&
     runtimeModels.every((model) => model.exclusion !== null)
-    ? runtimeModels[0]?.exclusion ?? undefined
-    : undefined;
-  const exhaustion = runtimeModels === undefined ? quotaExhaustion : runtimeExhaustion;
+      ? (runtimeModels[0]?.exclusion ?? undefined)
+      : undefined;
+  const exhaustion =
+    runtimeModels === undefined ? quotaExhaustion : runtimeExhaustion;
   if (exhaustion !== undefined) {
     return {
       verdict: "quota-exhausted",

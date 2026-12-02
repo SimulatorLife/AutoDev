@@ -7,6 +7,10 @@ providers (`opencli-chatgpt`, `opencli-gemini`) out of the user's own Chrome.
 It is subordinate to [`provider-routing.md`](provider-routing.md) and the
 [canonical target](autodev-console-target-state.md#role-oriented-execution-and-provider-routing).
 
+## Interactive ChatGPT web goal boundary
+
+The [ChatGPT web goal continuation target](autodev-console-target-state.md#chatgpt-web-goal-continuation) covers explicitly activated goals in ordinary, operator-opened ChatGPT conversations. It is separate from managed OpenCLI provider execution. Qualify a supported, permitted, conversation-scoped continuation transport against the pinned OpenCLI dependency before adding client code; do not restore the retired shared-browser provider path, navigate unrelated tabs, assume an MCP identity equals a browser conversation ID, or silently move the goal into the dedicated browser. Existing managed browser isolation remains mandatory. No interactive continuation transport is qualified by the tests in this document.
+
 ## Implementation status
 
 The source no longer uses the former opt-in Dedicated browser toggle or

@@ -17,6 +17,7 @@ import {
   type ControlApiHookEvent,
   type ControlApiHooksAppliedResponse,
   type ControlApiHooksResponse,
+  isRecord,
   PLAYTEST_LAUNCH_REQUEST_SCHEMA,
   playtestAssignmentManifestHashInput,
   type PlaytestComparison,
@@ -67,9 +68,6 @@ const FIXTURE_AUTONOMOUS_VISUAL_MODE = "autonomous-visual";
 const FIXTURE_RUN_STARTED_SCHEMA = "autodev-control-playtesting-run-started-v3";
 const FIXTURE_BATCH_ID_PREFIX = /^batch-/u;
 const FIXTURE_CAPABILITY_REVISION = "e".repeat(64);
-const FIXTURE_LOCAL_WORKSPACE = "autodev-local";
-const FIXTURE_REVIEW_TIMESTAMP = "2026-02-11T09:40:00.000Z";
-const FIXTURE_EARLIER_TIMESTAMP = "2026-02-11T08:22:00.000Z";
 
 /**
 The explanation the Runtime gives for a converged surface.
@@ -304,7 +302,7 @@ const episode = {
   strategy: "weak-policy-fixture",
   status: "completed",
   termination: { reason: "game-terminal", step: 1 },
-  outcome: "loss",
+  outcome: "loss" as const,
   outcomeMetrics: { score: 10 },
   completionCounts: counts,
   replayStatus: "trace-replayable",
@@ -616,11 +614,9 @@ function reviewSummaryRow(review: {
         findingId: typeof record.findingId === "string" ? record.findingId : "",
         title: typeof record.title === "string" ? record.title : "",
         evidenceStatus:
-          record.evidenceStatus === "verified" ||
-          record.evidenceStatus === "corroborated" ||
-          record.evidenceStatus === "hypothesis"
-            ? record.evidenceStatus
-            : "not observed"
+          (["verified", "corroborated", "hypothesis"] as const).find(
+            (status) => status === record.evidenceStatus
+          ) ?? "not observed"
       };
     }),
     evidenceRefs: review.evidenceRefs
@@ -904,7 +900,6 @@ const initialComparison: PlaytestComparison = {
   },
   notes: "Synthetic UI fixture; no comparison of real game builds."
 };
-let comparison: PlaytestComparison = structuredClone(initialComparison);
 
 function sendJson(
   response: ServerResponse,
@@ -1015,7 +1010,6 @@ function initialMcpDeclaration(): McpDeclarationState {
   };
 }
 
-let mcpDeclaration: McpDeclarationState = initialMcpDeclaration();
 
 /**
 The fixture's hook state, in the contract's own shapes.
@@ -1180,7 +1174,10 @@ function initialHookDeclaration(): FixtureHookDeclaration {
   };
 }
 
-let hookDeclaration: FixtureHookDeclaration = initialHookDeclaration();
+const declarationState = {
+  mcp: initialMcpDeclaration(),
+  hooks: initialHookDeclaration()
+};
 
 /**
 The Runtime's verdict on the hook declaration.
@@ -1193,13 +1190,13 @@ publish a convergence the Runtime's vocabulary does not have.
 function hookReconciliation(): ReconciliationView {
   return {
     status: {
-      convergence: hookDeclaration.converged ? "converged" : "pending",
-      desiredGeneration: hookDeclaration.desiredGeneration,
-      observedGeneration: hookDeclaration.observedGeneration,
+      convergence: declarationState.hooks.converged ? "converged" : "pending",
+      desiredGeneration: declarationState.hooks.desiredGeneration,
+      observedGeneration: declarationState.hooks.observedGeneration,
       lastApplyAt: null,
       lastObservationAt: MCP_OBSERVED_AT,
       lastError: null,
-      explanation: hookDeclaration.converged
+      explanation: declarationState.hooks.converged
         ? FIXTURE_CONVERGED_EXPLANATION
         : "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh."
     },
@@ -1214,7 +1211,7 @@ The write is a compare-and-swap on the declaration's revision, so a write
 decided on an older declaration is refused. A write that lands moves the
 declaration, applies it, and the Runtime's verdict follows.
 */
-async function applyMcpDeclarationWrite(
+async function didHandleMcpDeclarationWrite(
   response: ServerResponse,
   request: IncomingMessage,
   url: URL
@@ -1227,8 +1224,7 @@ async function applyMcpDeclarationWrite(
   const launch = body?.launch;
   if (
     typeof expectedRevision !== "string" ||
-    typeof launch !== "object" ||
-    launch === null
+    !isRecord(launch)
   ) {
     sendCanonicalSourceError(
       response,
@@ -1238,7 +1234,7 @@ async function applyMcpDeclarationWrite(
     );
     return true;
   }
-  if (expectedRevision !== mcpDeclaration.revision) {
+  if (expectedRevision !== declarationState.mcp.revision) {
     sendCanonicalSourceError(
       response,
       409,
@@ -1247,7 +1243,7 @@ async function applyMcpDeclarationWrite(
     );
     return true;
   }
-  const current = mcpDeclaration.declaredServers.find(
+  const current = declarationState.mcp.declaredServers.find(
     (entry) => entry.name === server
   );
   if (current === undefined) {
@@ -1271,14 +1267,14 @@ async function applyMcpDeclarationWrite(
     ),
     httpHeaderNames: current.httpHeaderNames
   };
-  const declaredServers = mcpDeclaration.declaredServers.map((entry) =>
+  const declaredServers = declarationState.mcp.declaredServers.map((entry) =>
     entry.name === server ? written : entry
   );
   const revision = createHash("sha256")
-    .update(`${mcpDeclaration.revision}:${server}`, "utf8")
+    .update(`${declarationState.mcp.revision}:${server}`, "utf8")
     .digest("hex");
   const desiredGeneration = mcpGeneration(declaredServers);
-  mcpDeclaration = {
+  declarationState.mcp = {
     revision,
     declaredServers,
     appliedServers: declaredServers,
@@ -1351,20 +1347,17 @@ function sendCanonicalSourceError(
 function page(
   resource: string,
   rows: readonly unknown[],
-  total: number,
-  nextCursor: string | null = null
+  total: number
 ) {
   return {
     schema: "autodev-control-playtesting-page-v1",
     workspaceId: WORKSPACE_ID,
     resource,
     readOnly: true,
-    page: { rows, total, nextCursor }
+    page: { rows, total, nextCursor: null }
   };
 }
 
-let workspaceApproval: Record<string, unknown> | null = null;
-let nextRunId = 1;
 type SyntheticRunAssignment = {
   readonly assignmentId: string;
   readonly scenario: string;
@@ -1374,7 +1367,7 @@ type SyntheticRunAssignment = {
 };
 type SyntheticRun = {
   readonly workspaceId: string;
-  readonly mode: "adapter-accelerated" | FIXTURE_AUTONOMOUS_VISUAL_MODE;
+  readonly mode: "adapter-accelerated" | typeof FIXTURE_AUTONOMOUS_VISUAL_MODE;
   readonly createdAt: string;
   readonly assignmentCount: number;
   readonly assignments: readonly SyntheticRunAssignment[];
@@ -1416,8 +1409,6 @@ const syntheticLaunchIntents = new Map<
     readonly createdAt: string;
   }
 >();
-let isFailNextRunAcknowledgement = false;
-let isFailNextRunByRequestLookup = false;
 type SyntheticAnalystRun = {
   readonly run: {
     readonly analysisId: string;
@@ -1456,21 +1447,31 @@ type SyntheticAnalystRun = {
   }[];
 };
 const syntheticAnalystRuns = new Map<string, SyntheticAnalystRun>();
-let nextAnalystRunId = 1;
 
 /**
-When set, the active-runs read fails. The Console must then show an explicit
-unavailable state; a test that never sees the read fail cannot tell a stale
-frame from a live one.
+Mutable state for one synthetic playtesting fixture, reset as a unit.
 */
-let isSyntheticRunsReadFails = false;
-let isSyntheticVisualReadinessEnabled = false;
-let isSyntheticVisualRunEnabled = false;
-let syntheticReadinessPendingPolls = 0;
-let syntheticReadinessPollCount = 0;
-let isSyntheticReadinessUnavailable = false;
-let isSyntheticAnalystRunsReadFails = false;
-let isSyntheticAnalystTaskHistoryMissing = false;
+function initialPlaytestingState() {
+  return {
+    comparison: structuredClone(initialComparison),
+    workspaceApproval: null as Record<string, unknown> | null,
+    nextRunId: 1,
+    nextAnalystRunId: 1,
+    isFailNextRunAcknowledgement: false,
+    isFailNextRunByRequestLookup: false,
+    // A failing read must be distinguishable from the last observed frame.
+    isSyntheticRunsReadFails: false,
+    isSyntheticVisualReadinessEnabled: false,
+    isSyntheticVisualRunEnabled: false,
+    syntheticReadinessPendingPolls: 0,
+    syntheticReadinessPollCount: 0,
+    isSyntheticReadinessUnavailable: false,
+    isSyntheticAnalystRunsReadFails: false,
+    isSyntheticAnalystTaskHistoryMissing: false
+  };
+}
+
+const playtestingState = initialPlaytestingState();
 const syntheticRunEpisodes = new Map<string, Record<string, unknown>>();
 const syntheticRunReviews = new Map<string, Record<string, unknown>>();
 
@@ -1511,7 +1512,7 @@ async function approveSyntheticWorkspace(
   }
   const priorRevision =
     typeof body.expectedRevision === "number" ? body.expectedRevision : 0;
-  workspaceApproval = {
+  playtestingState.workspaceApproval = {
     schema: "autodev-workspace-playtest-approval-v2",
     workspaceId: WORKSPACE_ID,
     revision: priorRevision + 1,
@@ -1536,7 +1537,7 @@ async function approveSyntheticWorkspace(
     schema: "autodev-control-workspace-playtest-approval-v1",
     workspaceId: WORKSPACE_ID,
     workspaceEnabled: true,
-    approval: workspaceApproval
+    approval: playtestingState.workspaceApproval
   });
 }
 
@@ -1547,16 +1548,16 @@ async function revokeSyntheticWorkspace(
   const body = await readJsonBody(request);
   if (
     !body ||
-    !workspaceApproval ||
-    body.approvalId !== workspaceApproval.approvalId ||
-    body.expectedRevision !== workspaceApproval.revision
+    !playtestingState.workspaceApproval ||
+    body.approvalId !== playtestingState.workspaceApproval.approvalId ||
+    body.expectedRevision !== playtestingState.workspaceApproval.revision
   ) {
     response.writeHead(409).end();
     return;
   }
-  workspaceApproval = {
-    ...workspaceApproval,
-    revision: Number(workspaceApproval.revision) + 1,
+  playtestingState.workspaceApproval = {
+    ...playtestingState.workspaceApproval,
+    revision: Number(playtestingState.workspaceApproval.revision) + 1,
     revokedAt: FIXTURE_TIMESTAMP,
     revokedBy: "synthetic-operator",
     revocationReason: body.reason
@@ -1565,11 +1566,11 @@ async function revokeSyntheticWorkspace(
     schema: "autodev-control-workspace-playtest-approval-v1",
     workspaceId: WORKSPACE_ID,
     workspaceEnabled: true,
-    approval: workspaceApproval
+    approval: playtestingState.workspaceApproval
   });
 }
 
-async function handleSyntheticWorkspaceApproval(
+async function didHandleSyntheticWorkspaceApproval(
   request: IncomingMessage,
   response: ServerResponse,
   pathname: string
@@ -1584,7 +1585,7 @@ async function handleSyntheticWorkspaceApproval(
       schema: "autodev-control-workspace-playtest-approval-v1",
       workspaceId: WORKSPACE_ID,
       workspaceEnabled: true,
-      approval: workspaceApproval
+      approval: playtestingState.workspaceApproval
     });
     return true;
   }
@@ -1613,12 +1614,12 @@ function activeSyntheticRunRequest(value: Record<string, unknown> | null): {
     readonly maxSteps: number;
   }[];
 } | null {
-  if (!value || !workspaceApproval || workspaceApproval.revokedAt !== null)
+  if (!value || !playtestingState.workspaceApproval || playtestingState.workspaceApproval.revokedAt !== null)
     return null;
-  const limits = workspaceApproval.limits as
+  const limits = playtestingState.workspaceApproval.limits as
     Record<string, unknown> | undefined;
-  const scenarios = workspaceApproval.allowedScenarios;
-  const policies = workspaceApproval.allowedPolicies;
+  const scenarios = playtestingState.workspaceApproval.allowedScenarios;
+  const policies = playtestingState.workspaceApproval.allowedPolicies;
   const operation =
     value.schema === "autodev-playtest-launch-v1" &&
     value.mode === ADAPTER_EXECUTION_MODE &&
@@ -1633,10 +1634,10 @@ function activeSyntheticRunRequest(value: Record<string, unknown> | null): {
   const rawAssignments =
     operation?.kind === "batch" ? operation.assignments : undefined;
   if (
+    !limits ||
     value.workspaceId !== WORKSPACE_ID ||
     !Array.isArray(rawAssignments) ||
     rawAssignments.length === 0 ||
-    !limits ||
     rawAssignments.length > Number(limits.episodeCount)
   ) {
     return null;
@@ -1697,7 +1698,7 @@ function actorIdFromRequest(request: IncomingMessage): string {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
 }
 
-async function handleSyntheticAnalysisMutation(
+async function didHandleSyntheticAnalysisMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -1712,27 +1713,25 @@ async function handleSyntheticAnalysisMutation(
       !Array.isArray(episodeIds) ||
       episodeIds.length === 0 ||
       episodeIds.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS ||
-      episodeIds.some((id) => !(typeof id === "string")) ||
+      episodeIds.some((id) => typeof id !== "string") ||
       new Set(episodeIds).size !== episodeIds.length ||
       url.searchParams.get("workspaceId") !== WORKSPACE_ID
     ) {
       response.writeHead(400).end();
       return true;
     }
-    const analysisId = `analysis-browser-${String(nextAnalystRunId++).padStart(3, "0")}`;
+    const analysisId = `analysis-browser-${String(playtestingState.nextAnalystRunId++).padStart(3, "0")}`;
     const packets = episodeIds.flatMap((episodeId) => {
       const record =
         episodeId === episode.episodeId
           ? episode
           : syntheticRunEpisodes.get(episodeId);
       if (!record) return [];
-      return [
-        {
-          episodeId,
-          batchId: String(record.batchId),
-          packetId: `packet-${analysisId}-${episodeId}`
-        }
-      ];
+      return {
+        episodeId,
+        batchId: String(record.batchId),
+        packetId: `packet-${analysisId}-${episodeId}`
+      };
     });
     const packetIds = new Set(packets.map((packet) => packet.episodeId));
     const receipts = episodeIds
@@ -1800,7 +1799,7 @@ async function handleSyntheticAnalysisMutation(
     return true;
   }
   if (request.method === "GET") {
-    if (isSyntheticAnalystRunsReadFails) {
+    if (playtestingState.isSyntheticAnalystRunsReadFails) {
       sendJson(
         response,
         {
@@ -1952,7 +1951,7 @@ async function handleSyntheticAnalysisMutation(
     sendJson(response, {
       schema: "autodev-control-playtesting-analyses-v1",
       workspaceId: WORKSPACE_ID,
-      runs: isSyntheticAnalystTaskHistoryMissing ? [] : runs,
+      runs: playtestingState.isSyntheticAnalystTaskHistoryMissing ? [] : runs,
       syntheses: Array.from(syntheticAnalystRuns.values()).flatMap((entry) =>
         entry.synthesis === null ? [] : [entry.synthesis]
       )
@@ -1963,7 +1962,7 @@ async function handleSyntheticAnalysisMutation(
   return true;
 }
 
-async function handleSyntheticComparisonMutation(
+async function didHandleSyntheticComparisonMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -1977,7 +1976,7 @@ async function handleSyntheticComparisonMutation(
       body.workspaceId !== WORKSPACE_ID ||
       body.comparisonId !== comparisonId ||
       !Number.isSafeInteger(body.expectedVersion) ||
-      body.expectedVersion !== comparison.version ||
+      body.expectedVersion !== playtestingState.comparison.version ||
       (body.disposition !== "promote" && body.disposition !== "hold") ||
       typeof body.reason !== "string" ||
       body.reason.trim().length === 0
@@ -1986,7 +1985,7 @@ async function handleSyntheticComparisonMutation(
       return true;
     }
     try {
-      comparison = recordPlaytestOwnerDecision(comparison, {
+      playtestingState.comparison = recordPlaytestOwnerDecision(playtestingState.comparison, {
         disposition: body.disposition,
         decidedAt: FIXTURE_TIMESTAMP,
         decidedBy: "console-e2e-operator",
@@ -1999,7 +1998,7 @@ async function handleSyntheticComparisonMutation(
     sendJson(response, {
       schema: "autodev-control-playtesting-comparison-decision-v1",
       workspaceId: WORKSPACE_ID,
-      comparison
+      comparison: playtestingState.comparison
     });
     return true;
   }
@@ -2014,37 +2013,25 @@ request is exactly the shape the Console sends for an approved target --
 no extra keys, no missing ones, and the capability revision the readiness
 read reported.
 */
-function syntheticVisualLaunchShapeIsValid(
+function isSyntheticVisualLaunchShapeValid(
   launch: Record<string, unknown>,
   limits: unknown
 ): boolean {
   if (
-    !isSyntheticVisualReadinessEnabled ||
-    Object.keys(launch).length !== SYNTHETIC_VISUAL_LAUNCH_KEYS.size
-  ) {
-    return false;
-  }
-  if (
+    !playtestingState.isSyntheticVisualReadinessEnabled ||
+    !limits ||
+    typeof limits !== "object" ||
+    Array.isArray(limits) ||
+    Object.keys(launch).length !== SYNTHETIC_VISUAL_LAUNCH_KEYS.size ||
     Object.keys(launch).some((key) => !SYNTHETIC_VISUAL_LAUNCH_KEYS.has(key)) ||
-    launch.schema !== PLAYTEST_LAUNCH_REQUEST_SCHEMA
-  )
-    return false;
-  if (
+    launch.schema !== PLAYTEST_LAUNCH_REQUEST_SCHEMA ||
     launch.workspaceId !== WORKSPACE_ID ||
-    launch.targetId !== SYNTHETIC_VISUAL_TARGET.targetId
-  )
-    return false;
-  if (
+    launch.targetId !== SYNTHETIC_VISUAL_TARGET.targetId ||
     launch.policyId !== FIXTURE_SMART_DIRECT_POLICY ||
-    launch.capabilityRevision !== FIXTURE_CAPABILITY_REVISION
-  )
-    return false;
-  if (
+    launch.capabilityRevision !== FIXTURE_CAPABILITY_REVISION ||
     typeof launch.requestId !== "string" ||
     !REQUEST_ID_PATTERN.test(launch.requestId)
-  )
-    return false;
-  if (!limits || typeof limits !== "object" || Array.isArray(limits)) {
+  ) {
     return false;
   }
   const limitKeys = Object.keys(limits);
@@ -2058,7 +2045,7 @@ Whether the requested budget is inside the approved target's budget.
 The approved target is the ceiling: a launch may ask for less than the
 approval allows and never for more.
 */
-function syntheticVisualLimitsWithinApproval(
+function areSyntheticVisualLimitsWithinApproval(
   launch: Record<string, unknown>,
   limits: Record<string, unknown>
 ): boolean {
@@ -2074,22 +2061,13 @@ function syntheticVisualLimitsWithinApproval(
   if (
     !Number.isSafeInteger(limits.maxStepsPerEpisode) ||
     steps < 1 ||
-    steps > approved.maxStepsPerEpisode
-  )
-    return false;
-  if (
+    steps > approved.maxStepsPerEpisode ||
     limits.wallTimeMs !== approved.wallTimeMs ||
-    limits.smartRequestsPerEpisode !== approved.smartRequestsPerEpisode
-  ) {
-    return false;
-  }
-  if (
+    limits.smartRequestsPerEpisode !== approved.smartRequestsPerEpisode ||
     limits.smartTokensPerEpisode !== approved.smartTokensPerEpisode ||
-    limits.screenshotCountPerEpisode !== approved.screenshotCountPerEpisode
+    limits.screenshotCountPerEpisode !== approved.screenshotCountPerEpisode ||
+    limits.artifactBytesPerEpisode !== approved.artifactBytesPerEpisode
   ) {
-    return false;
-  }
-  if (limits.artifactBytesPerEpisode !== approved.artifactBytesPerEpisode) {
     return false;
   }
   if (launch.areasOfFocus === null) return true;
@@ -2104,13 +2082,13 @@ A visual launch is a different request from an adapter launch: it names an
 approved target, a budget inside that target, and a focus. It is handled
 on its own so the two launches cannot be confused for one another.
 */
-function handleSyntheticVisualLaunch(
+function didHandleSyntheticVisualLaunch(
   launch: Record<string, unknown>,
   request: IncomingMessage,
   response: ServerResponse
 ): boolean {
   const limits = launch.limits;
-  if (!syntheticVisualLaunchShapeIsValid(launch, limits)) {
+  if (!isSyntheticVisualLaunchShapeValid(launch, limits)) {
     sendJson(
       response,
       {
@@ -2124,7 +2102,7 @@ function handleSyntheticVisualLaunch(
     return true;
   }
   const requestedLimits = limits as Record<string, unknown>;
-  if (!syntheticVisualLimitsWithinApproval(launch, requestedLimits)) {
+  if (!areSyntheticVisualLimitsWithinApproval(launch, requestedLimits)) {
     sendJson(
       response,
       {
@@ -2138,7 +2116,7 @@ function handleSyntheticVisualLaunch(
     );
     return true;
   }
-  if (!isSyntheticVisualRunEnabled) {
+  if (!playtestingState.isSyntheticVisualRunEnabled) {
     sendJson(
       response,
       {
@@ -2191,7 +2169,7 @@ function handleSyntheticVisualLaunch(
     );
     return true;
   }
-  const batchId = `batch-visual-live-${String(nextRunId++).padStart(3, "0")}`;
+  const batchId = `batch-visual-live-${String(playtestingState.nextRunId++).padStart(3, "0")}`;
   const visualAssignments: SyntheticRunAssignment[] = Array.from(
     { length: Number(requestedLimits.episodeCount) },
     (_, index) => ({
@@ -2250,8 +2228,8 @@ function handleSyntheticVisualLaunch(
     createdAt
   };
   syntheticLaunchIntents.set(requestKey, intent);
-  if (isFailNextRunAcknowledgement) {
-    isFailNextRunAcknowledgement = false;
+  if (playtestingState.isFailNextRunAcknowledgement) {
+    playtestingState.isFailNextRunAcknowledgement = false;
     sendJson(
       response,
       {
@@ -2282,7 +2260,7 @@ function handleSyntheticVisualLaunch(
   return true;
 }
 
-async function handleSyntheticLaunchMutation(
+async function didHandleSyntheticLaunchMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -2296,7 +2274,7 @@ async function handleSyntheticLaunchMutation(
 
   const launch = await readJsonBody(request);
   if (launch?.mode === FIXTURE_AUTONOMOUS_VISUAL_MODE) {
-    return handleSyntheticVisualLaunch(launch, request, response);
+    return didHandleSyntheticVisualLaunch(launch, request, response);
   }
   const runRequest = activeSyntheticRunRequest(launch);
   if (!runRequest) {
@@ -2341,7 +2319,7 @@ async function handleSyntheticLaunchMutation(
     );
     return true;
   }
-  const batchId = `batch-browser-${String(nextRunId++).padStart(3, "0")}`;
+  const batchId = `batch-browser-${String(playtestingState.nextRunId++).padStart(3, "0")}`;
   const manifestBase = {
     ...assignmentManifestBase,
     batchId,
@@ -2351,6 +2329,7 @@ async function handleSyntheticLaunchMutation(
       scenarioFamily: assignment.scenario,
       policyId: assignment.policy,
       policyVersion: "hmac-sha256-v1",
+      cohort: "exploratory" as const,
       seed: assignment.seed,
       maxSteps: assignment.maxSteps
     }))
@@ -2422,8 +2401,8 @@ async function handleSyntheticLaunchMutation(
     createdAt
   };
   syntheticLaunchIntents.set(requestKey, intent);
-  if (isFailNextRunAcknowledgement) {
-    isFailNextRunAcknowledgement = false;
+  if (playtestingState.isFailNextRunAcknowledgement) {
+    playtestingState.isFailNextRunAcknowledgement = false;
     sendJson(
       response,
       {
@@ -2456,7 +2435,7 @@ async function handleSyntheticLaunchMutation(
   return true;
 }
 
-async function handleSyntheticCancellationMutation(
+async function didHandleSyntheticCancellationMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -2468,10 +2447,10 @@ async function handleSyntheticCancellationMutation(
   const run = syntheticRuns.get(batchId);
   if (
     !body ||
-    url.searchParams.get("workspaceId") !== WORKSPACE_ID ||
-    body.expectedStatus !== "running" ||
     !run ||
-    run.status !== "running"
+    body.expectedStatus !== "running" ||
+    run.status !== "running" ||
+    url.searchParams.get("workspaceId") !== WORKSPACE_ID
   ) {
     response.writeHead(409).end();
     return true;
@@ -2491,27 +2470,27 @@ async function handleSyntheticCancellationMutation(
   return true;
 }
 
-async function handleSyntheticRunMutation(
+async function didHandleSyntheticRunMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
 ): Promise<boolean> {
   if (
-    (await handleSyntheticComparisonMutation(request, response, url)) ||
-    (await handleSyntheticLaunchMutation(request, response, url))
+    (await didHandleSyntheticComparisonMutation(request, response, url)) ||
+    (await didHandleSyntheticLaunchMutation(request, response, url))
   ) {
     return true;
   }
-  return handleSyntheticCancellationMutation(request, response, url);
+  return didHandleSyntheticCancellationMutation(request, response, url);
 }
 
 function syntheticModeReadiness(
-  approved: boolean,
+  isApproved: boolean,
   runnableAssignmentCount: number
 ) {
   return {
     [ADAPTER_EXECUTION_MODE]:
-      approved && runnableAssignmentCount > 0
+      isApproved && runnableAssignmentCount > 0
         ? { status: "ready", reasons: [] }
         : {
             status: "check-required",
@@ -2525,7 +2504,7 @@ function syntheticModeReadiness(
               }
             ]
           },
-    "autonomous-visual": isSyntheticVisualReadinessEnabled
+    "autonomous-visual": playtestingState.isSyntheticVisualReadinessEnabled
       ? {
           status: "ready",
           reasons: [],
@@ -2594,7 +2573,7 @@ the mode's readiness would leave the form disabled for no stated reason.
 function syntheticVisualPolicyReadiness() {
   return [
     {
-      policyId: FIXTURE_SMART_DIRECT_POLICY as const,
+      policyId: FIXTURE_SMART_DIRECT_POLICY,
       status: "ready" as const,
       reasons: []
     },
@@ -2614,27 +2593,27 @@ function syntheticVisualPolicyReadiness() {
   ];
 }
 
-function handleSyntheticReadFailureConfig(
+function didHandleSyntheticReadFailureConfig(
   url: URL,
   response: ServerResponse
 ): boolean {
   switch (url.pathname) {
     case "/fixture/runs-read-fail": {
-      isSyntheticRunsReadFails = url.searchParams.get("mode") !== "off";
-      sendJson(response, { syntheticRunsReadFails: isSyntheticRunsReadFails });
+      playtestingState.isSyntheticRunsReadFails = url.searchParams.get("mode") !== "off";
+      sendJson(response, { syntheticRunsReadFails: playtestingState.isSyntheticRunsReadFails });
       return true;
     }
     case "/fixture/run-ack-failure": {
-      isFailNextRunAcknowledgement = url.searchParams.get("mode") === "once";
+      playtestingState.isFailNextRunAcknowledgement = url.searchParams.get("mode") === "once";
       sendJson(response, {
-        failNextRunAcknowledgement: isFailNextRunAcknowledgement
+        failNextRunAcknowledgement: playtestingState.isFailNextRunAcknowledgement
       });
       return true;
     }
     case "/fixture/run-by-request-not-found": {
-      isFailNextRunByRequestLookup = url.searchParams.get("mode") === "once";
+      playtestingState.isFailNextRunByRequestLookup = url.searchParams.get("mode") === "once";
       sendJson(response, {
-        failNextRunByRequestLookup: isFailNextRunByRequestLookup
+        failNextRunByRequestLookup: playtestingState.isFailNextRunByRequestLookup
       });
       return true;
     }
@@ -2643,28 +2622,28 @@ function handleSyntheticReadFailureConfig(
       return true;
     }
     case "/fixture/visual-readiness": {
-      isSyntheticVisualReadinessEnabled = ["ready", "run"].includes(
+      playtestingState.isSyntheticVisualReadinessEnabled = ["ready", "run"].includes(
         url.searchParams.get("mode") ?? ""
       );
-      isSyntheticVisualRunEnabled = url.searchParams.get("mode") === "run";
+      playtestingState.isSyntheticVisualRunEnabled = url.searchParams.get("mode") === "run";
       sendJson(response, {
-        syntheticVisualReadinessEnabled: isSyntheticVisualReadinessEnabled,
-        syntheticVisualRunEnabled: isSyntheticVisualRunEnabled
+        syntheticVisualReadinessEnabled: playtestingState.isSyntheticVisualReadinessEnabled,
+        syntheticVisualRunEnabled: playtestingState.isSyntheticVisualRunEnabled
       });
       return true;
     }
     case "/fixture/analyses-read-fail": {
-      isSyntheticAnalystRunsReadFails = url.searchParams.get("mode") !== "off";
+      playtestingState.isSyntheticAnalystRunsReadFails = url.searchParams.get("mode") !== "off";
       sendJson(response, {
-        syntheticAnalystRunsReadFails: isSyntheticAnalystRunsReadFails
+        syntheticAnalystRunsReadFails: playtestingState.isSyntheticAnalystRunsReadFails
       });
       return true;
     }
     case "/fixture/analyst-history": {
-      isSyntheticAnalystTaskHistoryMissing =
+      playtestingState.isSyntheticAnalystTaskHistoryMissing =
         url.searchParams.get("mode") === "missing";
       sendJson(response, {
-        syntheticAnalystTaskHistoryMissing: isSyntheticAnalystTaskHistoryMissing
+        syntheticAnalystTaskHistoryMissing: playtestingState.isSyntheticAnalystTaskHistoryMissing
       });
       return true;
     }
@@ -2675,16 +2654,17 @@ function handleSyntheticReadFailureConfig(
 }
 
 function sendSyntheticCapabilities(response: ServerResponse): void {
-  const limits = workspaceApproval?.limits as
+  const approval = playtestingState.workspaceApproval;
+  const limits = approval?.limits as
     Record<string, unknown> | undefined;
   const scenarios =
-    (workspaceApproval?.allowedScenarios as string[] | undefined) ?? [];
+    (approval?.allowedScenarios as string[] | undefined) ?? [];
   const policies =
-    (workspaceApproval?.allowedPolicies as string[] | undefined) ?? [];
-  const approved =
-    workspaceApproval !== null && workspaceApproval.revokedAt === null;
+    (approval?.allowedPolicies as string[] | undefined) ?? [];
+  const isApproved =
+    approval !== null && approval.revokedAt === null;
   const runnableAssignments =
-    approved &&
+    isApproved &&
     limits &&
     scenarios.includes("tutorial") &&
     policies.includes("random")
@@ -2707,12 +2687,12 @@ function sendSyntheticCapabilities(response: ServerResponse): void {
     workspaceCatalog: "valid",
     workspaceEnabled: true,
     operatorActionsAvailable: true,
-    modeReadiness: syntheticModeReadiness(approved, runnableAssignments.length),
-    approved,
-    approvalRevision: approved ? workspaceApproval.revision : null,
+    modeReadiness: syntheticModeReadiness(isApproved, runnableAssignments.length),
+    approved: isApproved,
+    approvalRevision: isApproved ? approval.revision : null,
     // The synthetic checkout's latest committed build.
-    buildSha: approved ? BUILD_SHA : null,
-    gameBuild: approved ? BUILD_SHA : null,
+    buildSha: isApproved ? BUILD_SHA : null,
+    gameBuild: isApproved ? BUILD_SHA : null,
     allowedScenarios: scenarios,
     approvedPolicies: policies,
     supportedPolicies: ["random"],
@@ -2720,9 +2700,9 @@ function sendSyntheticCapabilities(response: ServerResponse): void {
     unsupportedApprovedPolicies: policies.filter(
       (policy) => policy !== "random"
     ),
-    configurationStatus: approved ? "validated" : "not-checked",
+    configurationStatus: isApproved ? "validated" : "not-checked",
     maxBatchAssignments:
-      approved && limits
+      isApproved && limits
         ? Math.min(PLAYTESTS_MAX_BATCH_ASSIGNMENTS, Number(limits.episodeCount))
         : 0,
     runnableAssignments,
@@ -2733,27 +2713,26 @@ function sendSyntheticCapabilities(response: ServerResponse): void {
       cohort: assignment.cohort,
       strategy: assignment.strategy
     })),
-    limits: approved ? limits : null,
-    issueReporting: approved ? workspaceApproval.issueReporting : "disabled",
+    limits: isApproved ? limits : null,
+    issueReporting: isApproved ? approval.issueReporting : "disabled",
     configuredIssueReporting: "disabled",
-    humanStudyAllowed: approved ? workspaceApproval.humanStudyAllowed : false,
-    revokedAt: workspaceApproval?.revokedAt ?? null,
+    humanStudyAllowed: isApproved ? approval.humanStudyAllowed : false,
+    revokedAt: approval?.revokedAt ?? null,
     runPreflight: "required-at-start"
   });
 }
 
 function completeSyntheticRunIfReady(run: SyntheticRun): void {
   if (
-    run.status === "running" &&
-    !run.assignments.some(
+    run.status !== "running" ||
+    run.assignments.some(
       (assignment) =>
         assignment.seed === "hold" || assignment.seed.startsWith("hold-")
     )
-  ) {
-    run.status = "completed";
-    for (const entry of run.episodes) {
-      syntheticRunEpisodes.set(entry.episodeId, entry.record);
-    }
+  ) return;
+  run.status = "completed";
+  for (const entry of run.episodes) {
+    syntheticRunEpisodes.set(entry.episodeId, entry.record);
   }
 }
 
@@ -2762,26 +2741,26 @@ function syntheticRunResult(
   run: SyntheticRun
 ): Record<string, unknown> | null {
   if (run.status === "running") return null;
-  const completed = run.status === "completed";
-  const cancelled = run.status === "cancelled";
+  const isCompleted = run.status === "completed";
+  const isCancelled = run.status === "cancelled";
   const outcomes = run.assignments.map((assignment, index) => ({
     assignmentId: assignment.assignmentId,
-    episodeId: completed ? run.episodes[index]!.episodeId : null,
-    state: completed ? "completed" : "cancelled",
-    started: completed,
-    eligible: completed,
-    gameOutcome: completed ? "unknown" : null
+    episodeId: isCompleted ? run.episodes[index]!.episodeId : null,
+    state: isCompleted ? "completed" : "cancelled",
+    started: isCompleted,
+    eligible: isCompleted,
+    gameOutcome: isCompleted ? "unknown" : null
   }));
   const runCounts = {
     assigned: run.assignmentCount,
-    started: completed ? run.assignmentCount : 0,
-    completed: completed ? run.assignmentCount : 0,
+    started: isCompleted ? run.assignmentCount : 0,
+    completed: isCompleted ? run.assignmentCount : 0,
     crashed: 0,
     infrastructureFailed: 0,
-    cancelled: cancelled ? run.assignmentCount : 0,
+    cancelled: isCancelled ? run.assignmentCount : 0,
     budgetTruncated: 0,
     reviewed: 0,
-    eligible: completed ? run.assignmentCount : 0
+    eligible: isCompleted ? run.assignmentCount : 0
   };
   return {
     batchId,
@@ -2790,17 +2769,17 @@ function syntheticRunResult(
     concurrency: 1,
     outcomes,
     counts: runCounts,
-    reviewSelection: completed
+    reviewSelection: isCompleted
       ? run.reviewSelection
       : { status: "unavailable", reason: "batch-incomplete" },
-    cancellation: cancelled ? "cancelled" : null,
-    selectedReviewEpisodeIds: completed
+    cancellation: isCancelled ? "cancelled" : null,
+    selectedReviewEpisodeIds: isCompleted
       ? run.reviewSelection.selected.map((selected) => selected.episodeId)
       : []
   };
 }
 
-function sendSyntheticRunStatus(
+function didSendSyntheticRunStatus(
   response: ServerResponse,
   batchId: string
 ): boolean {
@@ -2825,9 +2804,9 @@ function sendSyntheticRunStatus(
 }
 
 /**
- * The fixture's answer to a request for the run a request id started.
- */
-function respondSyntheticRunByRequest(
+The fixture's answer to a request for the run a request id started.
+*/
+function didRespondSyntheticRunByRequest(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -2839,8 +2818,8 @@ function respondSyntheticRunByRequest(
   // A one-shot transient: the prior Visual POST was persisted, but this
   // single by-request recovery must temporarily report the canonical
   // not-found envelope so the Console can re-POST the saved payload.
-  const transientNotFound = isFailNextRunByRequestLookup;
-  if (transientNotFound) isFailNextRunByRequestLookup = false;
+  const transientNotFound = playtestingState.isFailNextRunByRequestLookup;
+  if (transientNotFound) playtestingState.isFailNextRunByRequestLookup = false;
   if (!intent || transientNotFound) {
     sendJson(response, {
       schema: "autodev-control-playtesting-run-request-v2",
@@ -2874,13 +2853,28 @@ function respondSyntheticRunByRequest(
 }
 
 /**
- * The fixture's answer to a request for every run in the workspace.
- */
-function respondSyntheticRunList(response: ServerResponse): boolean {
+The fixture's answer to a request for every run in the workspace.
+*/
+function didRespondSyntheticRunList(response: ServerResponse): boolean {
   // Like the Runtime, a batch progresses regardless of which read observes
   // it; the active list then omits it once it is terminal.
   for (const run of syntheticRuns.values()) completeSyntheticRunIfReady(run);
-  const runs = [...syntheticRuns.entries()]
+  if (playtestingState.isSyntheticRunsReadFails) {
+    // A deliberately unreadable read: the Console must show an explicit
+    // unavailable state rather than freezing the last good frame.
+    sendJson(
+      response,
+      {
+        error: {
+          code: "synthetic_unavailable",
+          message: "Synthetic run store is offline."
+        }
+      },
+      503
+    );
+    return true;
+  }
+  const runs = syntheticRuns.entries()
     .filter(
       ([, run]) => run.workspaceId === WORKSPACE_ID && run.status === "running"
     )
@@ -2898,22 +2892,8 @@ function respondSyntheticRunList(response: ServerResponse): boolean {
         result: syntheticRunResult(batchId, run),
         error: null
       }
-    }));
-  if (isSyntheticRunsReadFails) {
-    // A deliberately unreadable read: the Console must show an explicit
-    // unavailable state rather than freezing the last good frame.
-    sendJson(
-      response,
-      {
-        error: {
-          code: "synthetic_unavailable",
-          message: "Synthetic run store is offline."
-        }
-      },
-      503
-    );
-    return true;
-  }
+    }))
+    .toArray();
   sendJson(response, {
     schema: "autodev-control-playtesting-runs-v2",
     workspaceId: WORKSPACE_ID,
@@ -2922,7 +2902,7 @@ function respondSyntheticRunList(response: ServerResponse): boolean {
   return true;
 }
 
-function handleSyntheticRunRead(
+function didHandleSyntheticRunRead(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -2932,23 +2912,22 @@ function handleSyntheticRunRead(
     return true;
   }
   if (url.pathname === "/control/playtesting/runs/by-request") {
-    return respondSyntheticRunByRequest(request, response, url);
+    return didRespondSyntheticRunByRequest(request, response, url);
   }
   if (url.pathname === "/control/playtesting/runs") {
-    return respondSyntheticRunList(response);
+    return didRespondSyntheticRunList(response);
   }
   const match = url.pathname.match(STATUS_RUN_ROUTE);
-  return match
-    ? sendSyntheticRunStatus(response, decodeURIComponent(match[1]!))
-    : false;
+  return match !== null &&
+    didSendSyntheticRunStatus(response, decodeURIComponent(match[1]!));
 }
 
-function respondSyntheticReadiness(
+function didRespondSyntheticReadiness(
   response: ServerResponse,
   url: URL
 ): boolean {
   if (url.pathname !== "/control/playtesting/readiness") return false;
-  if (isSyntheticReadinessUnavailable) {
+  if (playtestingState.isSyntheticReadinessUnavailable) {
     sendJson(
       response,
       {
@@ -2961,9 +2940,9 @@ function respondSyntheticReadiness(
     );
     return true;
   }
-  const poll = syntheticReadinessPollCount++;
+  const poll = playtestingState.syntheticReadinessPollCount++;
   const status =
-    poll < syntheticReadinessPendingPolls ? "initializing" : "ready";
+    poll < playtestingState.syntheticReadinessPendingPolls ? "initializing" : "ready";
   sendJson(response, {
     schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     workspaceId: WORKSPACE_ID,
@@ -2972,12 +2951,12 @@ function respondSyntheticReadiness(
   return true;
 }
 
-function respondSyntheticPlaytestingDataReadiness(
+function didRespondSyntheticPlaytestingDataReadiness(
   response: ServerResponse
 ): boolean {
-  const code = isSyntheticReadinessUnavailable
+  const code = playtestingState.isSyntheticReadinessUnavailable
     ? "autodev_control_playtesting_source_unavailable"
-    : syntheticReadinessPollCount < syntheticReadinessPendingPolls
+    : playtestingState.syntheticReadinessPollCount < playtestingState.syntheticReadinessPendingPolls
       ? "autodev_control_playtesting_source_initializing"
       : null;
   if (code === null) return false;
@@ -3005,9 +2984,9 @@ function syntheticEpisodeFor(episodeId: string) {
 }
 
 /**
- * The fixture's answer to a request for one episode.
- */
-function respondSyntheticEpisodeDetail(
+The fixture's answer to a request for one episode.
+*/
+function didRespondSyntheticEpisodeDetail(
   response: ServerResponse,
   url: URL
 ): boolean {
@@ -3056,9 +3035,9 @@ function respondSyntheticEpisodeDetail(
 }
 
 /**
- * The fixture's answer to a request for one episode's evidence window.
- */
-function respondSyntheticEpisodeWindow(
+The fixture's answer to a request for one episode's evidence window.
+*/
+function didRespondSyntheticEpisodeWindow(
   response: ServerResponse,
   url: URL
 ): boolean {
@@ -3067,16 +3046,16 @@ function respondSyntheticEpisodeWindow(
     const episodeId = decodeURIComponent(windowMatch[1]!);
     const artifactId = decodeURIComponent(windowMatch[2]!);
     const record = syntheticEpisodeFor(episodeId);
-    const visualTrace =
+    const isVisualTrace =
       episodeId === VISUAL_EPISODE_ID && artifactId === VISUAL_TRACE_ID;
-    if (!record || (artifactId !== TRACE_ID && !visualTrace)) {
+    if (!record || (artifactId !== TRACE_ID && !isVisualTrace)) {
       response.writeHead(404).end();
       return true;
     }
     const startStep = Number(url.searchParams.get("startStep"));
     const endStep = Number(url.searchParams.get("endStep"));
     const entries = (
-      visualTrace
+      isVisualTrace
         ? [
             {
               step: 0,
@@ -3141,11 +3120,11 @@ function respondSyntheticEpisodeWindow(
       workspaceId: WORKSPACE_ID,
       episodeId,
       artifactId,
-      sha256: visualTrace ? "d".repeat(64) : "b".repeat(64),
+      sha256: isVisualTrace ? "d".repeat(64) : "b".repeat(64),
       mediaType: "application/x-ndjson",
       startStep,
       endStep,
-      sourceLineCount: visualTrace ? 1 : 3,
+      sourceLineCount: isVisualTrace ? 1 : 3,
       omittedLineCount: 0,
       entries
     });
@@ -3154,12 +3133,14 @@ function respondSyntheticEpisodeWindow(
   return false;
 }
 
-function handleSyntheticPlaytestingRead(
+function didHandleSyntheticPlaytestingRead(
   response: ServerResponse,
   url: URL
 ): boolean {
-  if (respondSyntheticReadiness(response, url)) return true;
-  if (respondSyntheticPlaytestingDataReadiness(response)) return true;
+  if (
+    didRespondSyntheticReadiness(response, url) ||
+    didRespondSyntheticPlaytestingDataReadiness(response)
+  ) return true;
   if (url.pathname === "/control/playtesting/batches") {
     sendJson(response, page("batches", [batch], 1));
     return true;
@@ -3178,14 +3159,14 @@ function handleSyntheticPlaytestingRead(
     return true;
   }
   if (url.pathname === "/control/playtesting/comparisons") {
-    sendJson(response, page("comparisons", [comparison], 1));
+    sendJson(response, page("comparisons", [playtestingState.comparison], 1));
     return true;
   }
   if (PLAYTEST_EPISODE_DETAIL_ROUTE.test(url.pathname)) {
-    return respondSyntheticEpisodeDetail(response, url);
+    return didRespondSyntheticEpisodeDetail(response, url);
   }
   if (PLAYTEST_EPISODE_WINDOW_ROUTE.test(url.pathname)) {
-    return respondSyntheticEpisodeWindow(response, url);
+    return didRespondSyntheticEpisodeWindow(response, url);
   }
   if (
     url.pathname ===
@@ -3205,7 +3186,7 @@ function handleSyntheticPlaytestingRead(
   return false;
 }
 
-function resetSyntheticFixture(
+function didResetSyntheticFixture(
   request: IncomingMessage,
   response: ServerResponse
 ): boolean {
@@ -3216,34 +3197,21 @@ function resetSyntheticFixture(
     response.writeHead(405).end();
     return true;
   }
-  workspaceApproval = null;
-  comparison = structuredClone(initialComparison);
+  Object.assign(playtestingState, initialPlaytestingState());
   syntheticRuns.clear();
   syntheticLaunchIntents.clear();
   syntheticRunEpisodes.clear();
   syntheticRunReviews.clear();
   syntheticAnalystRuns.clear();
-  nextRunId = 1;
-  nextAnalystRunId = 1;
-  isSyntheticRunsReadFails = false;
-  isSyntheticVisualReadinessEnabled = false;
-  isSyntheticVisualRunEnabled = false;
-  isFailNextRunAcknowledgement = false;
-  isFailNextRunByRequestLookup = false;
-  syntheticReadinessPendingPolls = 0;
-  syntheticReadinessPollCount = 0;
-  isSyntheticReadinessUnavailable = false;
-  isSyntheticAnalystRunsReadFails = false;
-  isSyntheticAnalystTaskHistoryMissing = false;
-  skillAssignmentRevision = INITIAL_SKILL_ASSIGNMENT_REVISION;
-  skillRoles["code-review"] = [...INITIAL_SKILL_ROLES];
-  isRuntimeUnavailable = false;
-  mcpDeclaration = initialMcpDeclaration();
+  skillAssignment.revision = INITIAL_SKILL_ASSIGNMENT_REVISION;
+  skillAssignment.roles["code-review"] = [...INITIAL_SKILL_ROLES];
+  runtimeState.isUnavailable = false;
+  declarationState.mcp = initialMcpDeclaration();
   sendJson(response, { reset: true });
   return true;
 }
 
-function handleSyntheticReadinessInitialization(
+function didHandleSyntheticReadinessInitialization(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -3256,8 +3224,8 @@ function handleSyntheticReadinessInitialization(
     response.writeHead(400).end();
     return true;
   }
-  isSyntheticReadinessUnavailable = false;
-  syntheticReadinessPendingPolls = 0;
+  playtestingState.isSyntheticReadinessUnavailable = false;
+  playtestingState.syntheticReadinessPendingPolls = 0;
   sendJson(response, {
     schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     workspaceId: WORKSPACE_ID,
@@ -3266,21 +3234,21 @@ function handleSyntheticReadinessInitialization(
   return true;
 }
 
-function configureReadinessFixture(
+function didConfigureReadinessFixture(
   url: URL,
   response: ServerResponse
 ): boolean {
   if (url.pathname !== "/fixture/readiness") return false;
-  isSyntheticReadinessUnavailable =
+  playtestingState.isSyntheticReadinessUnavailable =
     url.searchParams.get("unavailable") === "on";
   const polls = Number(url.searchParams.get("pendingPolls") ?? 0);
-  syntheticReadinessPendingPolls = Number.isSafeInteger(polls)
+  playtestingState.syntheticReadinessPendingPolls = Number.isSafeInteger(polls)
     ? Math.max(0, Math.min(10, polls))
     : 0;
-  syntheticReadinessPollCount = 0;
+  playtestingState.syntheticReadinessPollCount = 0;
   sendJson(response, {
-    syntheticReadinessPendingPolls,
-    syntheticReadinessUnavailable: isSyntheticReadinessUnavailable
+    syntheticReadinessPendingPolls: playtestingState.syntheticReadinessPendingPolls,
+    syntheticReadinessUnavailable: playtestingState.isSyntheticReadinessUnavailable
   });
   return true;
 }
@@ -3329,9 +3297,9 @@ then saved is a conflict, which is the state the acceptance needs to reach.
 */
 const INITIAL_SKILL_ASSIGNMENT_REVISION = "b".repeat(64);
 const INITIAL_SKILL_ROLES = ["worker"];
-let skillAssignmentRevision = INITIAL_SKILL_ASSIGNMENT_REVISION;
-const skillRoles: Record<string, string[]> = {
-  "code-review": [...INITIAL_SKILL_ROLES]
+const skillAssignment = {
+  revision: INITIAL_SKILL_ASSIGNMENT_REVISION,
+  roles: { "code-review": [...INITIAL_SKILL_ROLES] } as Record<string, string[]>
 };
 
 /**
@@ -3470,7 +3438,7 @@ function agentEnablementFor(role: string): {
 }
 
 function nextSkillAssignmentRevision(): string {
-  return (BigInt(`0x${skillAssignmentRevision}`) + 1n)
+  return (BigInt(`0x${skillAssignment.revision}`) + 1n)
     .toString(16)
     .padStart(64, "0");
 }
@@ -3529,7 +3497,7 @@ roles rather than adding to them, and the write is checked against the
 revision the caller read: a page holding a stale revision is a conflict,
 not a silent overwrite of somebody else's assignment.
 */
-async function handleSyntheticSkillRoleMutation(
+async function didHandleSyntheticSkillRoleMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -3593,7 +3561,7 @@ async function handleSyntheticSkillRoleMutation(
     );
     return true;
   }
-  if (expectedRevision !== skillAssignmentRevision) {
+  if (expectedRevision !== skillAssignment.revision) {
     sendJson(
       response,
       {
@@ -3605,17 +3573,17 @@ async function handleSyntheticSkillRoleMutation(
     );
     return true;
   }
-  skillRoles[name] = [...(roles as string[])];
-  skillAssignmentRevision = nextSkillAssignmentRevision();
-  const generation = `skill-assignment-${skillAssignmentRevision.slice(0, 8)}`;
+  skillAssignment.roles[name] = [...(roles as string[])];
+  skillAssignment.revision = nextSkillAssignmentRevision();
+  const generation = `skill-assignment-${skillAssignment.revision.slice(0, 8)}`;
   sendJson(response, {
     schema: "autodev-control-skill-assignment-v2",
     skill: name,
-    desiredRoles: skillRoles[name],
+    desiredRoles: skillAssignment.roles[name],
     // The fixture has no runtime projection, so the roles the runtime
     // actually holds are not observed rather than empty.
     actualRoles: null,
-    revision: skillAssignmentRevision,
+    revision: skillAssignment.revision,
     reconciliation: {
       status: {
         convergence: "pending",
@@ -3630,7 +3598,7 @@ async function handleSyntheticSkillRoleMutation(
       history: []
     },
     diff: {
-      summary: `Assigned ${name} to ${skillRoles[name].join(", ") || "no role"}.`,
+      summary: `Assigned ${name} to ${skillAssignment.roles[name].join(", ") || "no role"}.`,
       identifier: generation
     }
   });
@@ -3646,7 +3614,7 @@ conflict, not a silent overwrite of somebody else's change. A role with no
 runtime projection has nothing to enable, so the write is refused there too
 rather than inventing a value for it.
 */
-async function handleAgentEnablementMutation(
+async function didHandleAgentEnablementMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -3744,7 +3712,7 @@ conflict rather than a silent overwrite of somebody else's change. The
 `enabled` and `disabled` states put the enablement back where a test that
 writes starts from.
 */
-function configureAgentEnablementFixture(
+function didConfigureAgentEnablementFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -3798,7 +3766,7 @@ does: compare the revision the write was decided on against the revision it
 holds, refuse a write that names a revision the catalog has moved past, and
 answer a write that lands with the catalog's new revision.
 */
-async function applyWorkspaceConfigWrite(
+async function didHandleWorkspaceConfigWrite(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -3821,7 +3789,7 @@ async function applyWorkspaceConfigWrite(
 
   const body = await readJsonBody(request);
   const expectedRevision = body?.expectedRevision;
-  if (typeof expectedRevision !== "string") {
+  if (!body || typeof expectedRevision !== "string") {
     sendJson(
       response,
       {
@@ -3950,7 +3918,7 @@ page's next write a conflict rather than a silent overwrite of somebody
 else's change. The `reset` state puts the policy back where a test that
 writes starts.
 */
-function configurePermissionPolicyFixture(
+function didConfigurePermissionPolicyFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -3997,7 +3965,7 @@ next write a conflict rather than a silent overwrite of somebody else's
 change. The `enabled` and `disabled` states put the configuration back
 where a test that writes starts.
 */
-function configureWorkspaceFixture(
+function didConfigureWorkspaceFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -4049,7 +4017,7 @@ conflict rather than a silent overwrite of somebody else's assignment.
 `/fixture/skills/reset` puts the assignment back, so a test that writes
 starts from the catalog the fixture declares.
 */
-function configureSkillFixture(
+function didConfigureSkillFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -4065,13 +4033,13 @@ function configureSkillFixture(
     return true;
   }
   if (url.pathname === "/fixture/skills/reset") {
-    skillAssignmentRevision = INITIAL_SKILL_ASSIGNMENT_REVISION;
-    skillRoles["code-review"] = [...INITIAL_SKILL_ROLES];
-    sendJson(response, { revision: skillAssignmentRevision });
+    skillAssignment.revision = INITIAL_SKILL_ASSIGNMENT_REVISION;
+    skillAssignment.roles["code-review"] = [...INITIAL_SKILL_ROLES];
+    sendJson(response, { revision: skillAssignment.revision });
     return true;
   }
-  skillAssignmentRevision = nextSkillAssignmentRevision();
-  sendJson(response, { revision: skillAssignmentRevision });
+  skillAssignment.revision = nextSkillAssignmentRevision();
+  sendJson(response, { revision: skillAssignment.revision });
   return true;
 }
 
@@ -4085,7 +4053,7 @@ conflict rather than a silent overwrite of somebody else's edit.
 `/fixture/hooks/reset` puts it back the way the fixture declares it, so one
 spec's write is not the next spec's starting state.
 */
-function configureHookFixture(
+function didConfigureHookFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -4101,19 +4069,19 @@ function configureHookFixture(
     return true;
   }
   if (url.pathname === "/fixture/hooks/reset") {
-    hookDeclaration = initialHookDeclaration();
-    sendJson(response, { revision: hookDeclaration.revision });
+    declarationState.hooks = initialHookDeclaration();
+    sendJson(response, { revision: declarationState.hooks.revision });
     return true;
   }
   // The declaration moves under an open editor, so the write the editor
   // carries is decided on a revision that is no longer the declaration's.
-  hookDeclaration = {
-    ...hookDeclaration,
+  declarationState.hooks = {
+    ...declarationState.hooks,
     revision: createHash("sha256")
-      .update(`${hookDeclaration.revision}:moved`, "utf8")
+      .update(`${declarationState.hooks.revision}:moved`, "utf8")
       .digest("hex")
   };
-  sendJson(response, { revision: hookDeclaration.revision });
+  sendJson(response, { revision: declarationState.hooks.revision });
   return true;
 }
 
@@ -4127,7 +4095,7 @@ rather than a silent overwrite of somebody else's edit.
 `/fixture/mcp/reset` puts it back the way the fixture declares it, so one
 spec's write is not the next spec's starting state.
 */
-function configureMcpFixture(
+function didConfigureMcpFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -4143,20 +4111,20 @@ function configureMcpFixture(
     return true;
   }
   if (url.pathname === "/fixture/mcp/reset") {
-    mcpDeclaration = initialMcpDeclaration();
-    sendJson(response, { revision: mcpDeclaration.revision });
+    declarationState.mcp = initialMcpDeclaration();
+    sendJson(response, { revision: declarationState.mcp.revision });
     return true;
   }
-  const declaredServers = mcpDeclaration.declaredServers.map((entry) =>
+  const declaredServers = declarationState.mcp.declaredServers.map((entry) =>
     entry.name === MCP_MOVED_SERVER
       ? { ...entry, url: `https://moved.example.test/${entry.name}` }
       : entry
   );
   const revision = createHash("sha256")
-    .update(`${mcpDeclaration.revision}:moved`, "utf8")
+    .update(`${declarationState.mcp.revision}:moved`, "utf8")
     .digest("hex");
   const desiredGeneration = mcpGeneration(declaredServers);
-  mcpDeclaration = {
+  declarationState.mcp = {
     revision,
     declaredServers,
     appliedServers: declaredServers,
@@ -4188,7 +4156,11 @@ A live scope that can only ever be read successfully cannot show what a
 failed read looks like, and the difference between "the Runtime is idle" and
 "the Runtime was never observed" is the whole point of the scope.
 */
-let isRuntimeUnavailable = false;
+const runtimeState = {
+  isUnavailable: false,
+  isGithubUnavailable: false,
+  mcp: "ready" as "ready" | "stale"
+};
 
 /**
 Whether the GitHub Actions runtime state can be read.
@@ -4198,7 +4170,6 @@ runtime state comes from the GitHub Actions API, so the two can be read
 apart. The page has to keep them apart too: a page that can only render
 observed runtime facts cannot show that it refuses to invent them.
 */
-let isGithubRuntimeUnavailable = false;
 
 /**
 The workflow definitions the repository declares.
@@ -4354,7 +4325,7 @@ The read is read-only in the product as well as here: dispatch, cancel,
 rerun and schedule controls are unimplemented, so the fixture answers no
 mutation of its own.
 */
-function handleGithubRead(
+function didHandleGithubRead(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -4364,10 +4335,10 @@ function handleGithubRead(
       response.writeHead(405).end();
       return true;
     }
-    isGithubRuntimeUnavailable =
+    runtimeState.isGithubUnavailable =
       url.searchParams.get("state") === "unavailable";
     sendJson(response, {
-      state: isGithubRuntimeUnavailable ? "unavailable" : "observed"
+      state: runtimeState.isGithubUnavailable ? "unavailable" : "observed"
     });
     return true;
   }
@@ -4384,13 +4355,13 @@ function handleGithubRead(
     catalogStatus: "valid",
     totalWorkflows: workflows.length,
     workflows,
-    runtimeFactsAvailable: !isGithubRuntimeUnavailable,
-    runtimeStatus: isGithubRuntimeUnavailable ? "unavailable" : "available",
-    runtimeMessage: isGithubRuntimeUnavailable
+    runtimeFactsAvailable: !runtimeState.isGithubUnavailable,
+    runtimeStatus: runtimeState.isGithubUnavailable ? "unavailable" : "available",
+    runtimeMessage: runtimeState.isGithubUnavailable
       ? "The GitHub Actions API could not be reached for the configured repository."
       : null,
     repository: "SimulatorLife/AutoDev",
-    stats: isGithubRuntimeUnavailable
+    stats: runtimeState.isGithubUnavailable
       ? null
       : {
           totalRuns: 30,
@@ -4400,7 +4371,7 @@ function handleGithubRead(
           cancelledRuns: 2,
           successRate: 0.7
         },
-    recentRuns: isGithubRuntimeUnavailable ? null : githubRecentRuns()
+    recentRuns: runtimeState.isGithubUnavailable ? null : githubRecentRuns()
   });
   return true;
 }
@@ -4411,9 +4382,8 @@ The Runtime's read-only live projection, and the fixture's control over it.
 `/fixture/runtime/state` takes the Runtime away, so a page that reads it
 has to say that the read failed rather than showing an idle Runtime.
 */
-let mcpRuntimeState: "ready" | "stale" = "ready";
 
-function handleRuntimeFixture(
+function didHandleRuntimeFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -4423,9 +4393,9 @@ function handleRuntimeFixture(
       response.writeHead(405).end();
       return true;
     }
-    mcpRuntimeState =
+    runtimeState.mcp =
       url.searchParams.get("state") === "stale" ? "stale" : "ready";
-    sendJson(response, { state: mcpRuntimeState });
+    sendJson(response, { state: runtimeState.mcp });
     return true;
   }
   if (url.pathname === "/fixture/runtime/state") {
@@ -4433,14 +4403,14 @@ function handleRuntimeFixture(
       response.writeHead(405).end();
       return true;
     }
-    isRuntimeUnavailable = url.searchParams.get("state") === "unavailable";
+    runtimeState.isUnavailable = url.searchParams.get("state") === "unavailable";
     sendJson(response, {
-      state: isRuntimeUnavailable ? "unavailable" : "observed"
+      state: runtimeState.isUnavailable ? "unavailable" : "observed"
     });
     return true;
   }
   if (url.pathname !== "/control/runtime") return false;
-  if (isRuntimeUnavailable) {
+  if (runtimeState.isUnavailable) {
     response.writeHead(503).end();
     return true;
   }
@@ -4583,7 +4553,7 @@ The envelope says the read is a bounded window over a larger store, so the
 page has to render the store's size and the window's size as the different
 facts they are.
 */
-function handleEvaluationsRead(url: URL, response: ServerResponse): boolean {
+function didHandleEvaluationsRead(url: URL, response: ServerResponse): boolean {
   if (url.pathname !== "/control/evaluations") return false;
   const rows = evaluationRows();
   sendJson(response, {
@@ -4605,7 +4575,7 @@ questions, so they are two different reads. The fixture publishes both from
 the contract's own types, so a published event cannot carry a field the
 Runtime would not send it.
 */
-function handleHookCatalogRead(url: URL, response: ServerResponse): boolean {
+function didHandleHookCatalogRead(url: URL, response: ServerResponse): boolean {
   if (url.pathname === "/control/hooks") {
     const body: ControlApiHooksResponse = {
       schema: "autodev-control-hooks-v2",
@@ -4613,10 +4583,10 @@ function handleHookCatalogRead(url: URL, response: ServerResponse): boolean {
       readOnly: true,
       valid: true,
       issues: [],
-      revision: hookDeclaration.revision,
+      revision: declarationState.hooks.revision,
       sourceText: FIXTURE_HOOK_SOURCE,
       target: "codexcli",
-      events: hookDeclaration.events
+      events: declarationState.hooks.events
     };
     sendJson(response, body);
     return true;
@@ -4637,8 +4607,8 @@ function handleHookCatalogRead(url: URL, response: ServerResponse): boolean {
       declarationSource: ".rulesync/hooks.jsonc",
       target: "codexcli",
       available: true,
-      declaredEvents: hookDeclaration.events,
-      events: hookDeclaration.appliedEvents,
+      declaredEvents: declarationState.hooks.events,
+      events: declarationState.hooks.appliedEvents,
       reconciliation: hookReconciliation()
     };
     sendJson(response, body);
@@ -4659,7 +4629,7 @@ enabled assignment and one the Runtime could not report, a measured count
 and an unobserved one -- so the pages are exercised against the states
 rather than against a single happy row.
 */
-function handleCatalogResourceRead(
+function didHandleCatalogResourceRead(
   url: URL,
   response: ServerResponse
 ): boolean {
@@ -4698,7 +4668,7 @@ function handleCatalogResourceRead(
         grants: { lsp: ["lsp_hover"] },
         error: null
       },
-      revision: mcpDeclaration.revision,
+      revision: declarationState.mcp.revision,
       readOnly: false,
       valid: true,
       issues: [],
@@ -4757,17 +4727,17 @@ function handleCatalogResourceRead(
       declarationSource: ".rulesync/mcp.jsonc",
       target: "codexcli",
       available: true,
-      declaredServers: mcpDeclaration.declaredServers,
-      servers: mcpDeclaration.appliedServers,
+      declaredServers: declarationState.mcp.declaredServers,
+      servers: declarationState.mcp.appliedServers,
       reconciliation: {
         status: {
-          convergence: mcpDeclaration.converged ? "converged" : "pending",
-          desiredGeneration: mcpDeclaration.desiredGeneration,
-          observedGeneration: mcpDeclaration.observedGeneration,
+          convergence: declarationState.mcp.converged ? "converged" : "pending",
+          desiredGeneration: declarationState.mcp.desiredGeneration,
+          observedGeneration: declarationState.mcp.observedGeneration,
           lastApplyAt: null,
           lastObservationAt: MCP_OBSERVED_AT,
           lastError: null,
-          explanation: mcpDeclaration.converged
+          explanation: declarationState.mcp.converged
             ? FIXTURE_CONVERGED_EXPLANATION
             : "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh."
         },
@@ -4781,7 +4751,7 @@ function handleCatalogResourceRead(
     // separate read from the catalog, and it carries only the servers the
     // Runtime actually reached -- the catalog's other two servers have never
     // been seen, and the page has to say so rather than borrow this verdict.
-    const isStale = mcpRuntimeState === "stale";
+    const isStale = runtimeState.mcp === "stale";
     sendJson(response, {
       schema: "autodev-control-mcp-runtime-v4",
       source: "mcp-gateway",
@@ -4800,7 +4770,7 @@ function handleCatalogResourceRead(
       servers: [
         {
           name: "openaiDeveloperDocs",
-          health: mcpRuntimeState,
+          health: runtimeState.mcp,
           lastSeenAt: "2026-10-22T12:00:00.000Z",
           lastStatus: isStale ? "ok" : "ready",
           initAttempts: 2,
@@ -4811,7 +4781,7 @@ function handleCatalogResourceRead(
           roles: [
             {
               role: "orchestrator",
-              health: mcpRuntimeState,
+              health: runtimeState.mcp,
               lastSeenAt: "2026-10-22T12:00:00.000Z",
               lastStatus: isStale ? "ok" : "ready"
             }
@@ -4877,7 +4847,7 @@ function handleCatalogResourceRead(
       executionContractObserved: true,
       valid: true,
       issues: [],
-      executionContractRevision: skillAssignmentRevision,
+      executionContractRevision: skillAssignment.revision,
       assignmentRoles: ["default", "worker"],
       // The Runtime has observed no skill telemetry at all, so the page has to
       // say "not observed" rather than "zero".
@@ -4887,7 +4857,7 @@ function handleCatalogResourceRead(
           name: "code-review",
           description: "Review a diff for defects.",
           path: ".rulesync/skills/code-review/SKILL.md",
-          roles: skillRoles["code-review"] ?? [],
+          roles: skillAssignment.roles["code-review"] ?? [],
           // The fixture's catalogue is a repository's own `.rulesync/skills`
           // directory, so the skill is installed in that repository and
           // belongs to the workspace that repository is. The scope facts are
@@ -4923,7 +4893,7 @@ function handleCatalogResourceRead(
     });
     return true;
   }
-  if (handleHookCatalogRead(url, response)) return true;
+  if (didHandleHookCatalogRead(url, response)) return true;
   if (url.pathname === "/control/prompts") {
     sendJson(response, {
       schema: "autodev-control-prompts-v2",
@@ -5119,7 +5089,7 @@ conflict rather than a silent overwrite of somebody else's edit.
 `/fixture/canonical-source/reset` puts the sources back, so a test starts
 from the sources the fixture declares.
 */
-function configureCanonicalSourceFixture(
+function didConfigureCanonicalSourceFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -5160,24 +5130,24 @@ The fixture's own control routes and the catalog resources it answers.
 One dispatch from the request handler rather than two, so the handler
 stays within the complexity budget it was written to.
 */
-function handleFixtureCatalogRoutes(
+function didHandleFixtureCatalogRoutes(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
 ): boolean {
   if (
-    configureSkillFixture(request, response, url) ||
-    configureMcpFixture(request, response, url) ||
-    configureHookFixture(request, response, url) ||
-    configureWorkspaceFixture(request, response, url) ||
-    configurePermissionPolicyFixture(request, response, url) ||
-    configureCanonicalSourceFixture(request, response, url) ||
-    handleRuntimeFixture(request, response, url) ||
-    handleGithubRead(request, response, url) ||
-    handleEvaluationsRead(url, response)
+    didConfigureSkillFixture(request, response, url) ||
+    didConfigureMcpFixture(request, response, url) ||
+    didConfigureHookFixture(request, response, url) ||
+    didConfigureWorkspaceFixture(request, response, url) ||
+    didConfigurePermissionPolicyFixture(request, response, url) ||
+    didConfigureCanonicalSourceFixture(request, response, url) ||
+    didHandleRuntimeFixture(request, response, url) ||
+    didHandleGithubRead(request, response, url) ||
+    didHandleEvaluationsRead(url, response)
   )
     return true;
-  return handleCatalogResourceRead(url, response);
+  return didHandleCatalogResourceRead(url, response);
 }
 
 /**
@@ -5209,7 +5179,7 @@ function fixtureAgentModels(provider: string, tierModel: string | null) {
   }));
 }
 
-async function handleAgentModelMutation(
+async function didHandleAgentModelMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -5259,7 +5229,7 @@ const providerRoleWrites = new Map<
 /**
 A code the next role write is refused with, as the Runtime would.
 */
-let refuseNextProviderRoleWrite: string | null = null;
+const providerWriteState: { nextRefusal: string | null } = { nextRefusal: null };
 
 function fixtureProviderRole(
   provider: string,
@@ -5274,7 +5244,7 @@ function fixtureProviderRole(
   );
 }
 
-async function handleProviderRoleMutation(
+async function didHandleProviderRoleMutation(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -5284,13 +5254,12 @@ async function handleProviderRoleMutation(
   const provider = decodeURIComponent(match[1] ?? "");
   const role = match[2] as FixtureProviderRole;
   const body = await readJsonBody(request);
-  const priority = body?.priority;
+  const priority = ([1, 2, 3, "disabled"] as const).find(
+    (candidate) => candidate === body?.priority
+  );
   const model = body?.model ?? null;
   if (
-    (priority !== 1 &&
-      priority !== 2 &&
-      priority !== 3 &&
-      priority !== "disabled") ||
+    priority === undefined ||
     (model !== null && typeof model !== "string")
   ) {
     sendJson(
@@ -5306,9 +5275,9 @@ async function handleProviderRoleMutation(
     );
     return true;
   }
-  if (refuseNextProviderRoleWrite !== null) {
-    const code = refuseNextProviderRoleWrite;
-    refuseNextProviderRoleWrite = null;
+  if (providerWriteState.nextRefusal !== null) {
+    const code = providerWriteState.nextRefusal;
+    providerWriteState.nextRefusal = null;
     sendJson(
       response,
       {
@@ -5334,7 +5303,7 @@ The fixture's own control over provider roles.
 `?state=refuse-next&code=<code>` refuses the next write with that code;
 `GET` lists the writes that were accepted.
 */
-function configureProviderRoleFixture(
+function didConfigureProviderRoleFixture(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -5352,9 +5321,9 @@ function configureProviderRoleFixture(
   if (state === "reset") {
     providerRoleWrites.clear();
     agentModelWrites.clear();
-    refuseNextProviderRoleWrite = null;
+    providerWriteState.nextRefusal = null;
   } else if (state === "refuse-next") {
-    refuseNextProviderRoleWrite =
+    providerWriteState.nextRefusal =
       url.searchParams.get("code") ?? "autodev_control_api_bad_body";
   } else {
     sendJson(
@@ -5379,22 +5348,22 @@ complexity budget it was written to. Each of these answers a route that the
 read-only guard would otherwise reject with a bare 405 -- which reads as a
 route that does not exist.
 */
-async function handleSyntheticMutationRoutes(
+async function didHandleSyntheticMutationRoutes(
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
 ): Promise<boolean> {
   if (
-    (await handleSyntheticWorkspaceApproval(request, response, url.pathname)) ||
-    (await handleSyntheticAnalysisMutation(request, response, url)) ||
-    (await handleSyntheticRunMutation(request, response, url)) ||
-    handleSyntheticReadinessInitialization(request, response, url) ||
-    (await handleSyntheticSkillRoleMutation(request, response, url)) ||
-    (await handleAgentEnablementMutation(request, response, url)) ||
-    (await handleProviderRoleMutation(request, response, url)) ||
-    (await handleAgentModelMutation(request, response, url)) ||
-    configureProviderRoleFixture(request, response, url) ||
-    (await applyMcpDeclarationWrite(response, request, url))
+    (await didHandleSyntheticWorkspaceApproval(request, response, url.pathname)) ||
+    (await didHandleSyntheticAnalysisMutation(request, response, url)) ||
+    (await didHandleSyntheticRunMutation(request, response, url)) ||
+    didHandleSyntheticReadinessInitialization(request, response, url) ||
+    (await didHandleSyntheticSkillRoleMutation(request, response, url)) ||
+    (await didHandleAgentEnablementMutation(request, response, url)) ||
+    (await didHandleProviderRoleMutation(request, response, url)) ||
+    (await didHandleAgentModelMutation(request, response, url)) ||
+    didConfigureProviderRoleFixture(request, response, url) ||
+    (await didHandleMcpDeclarationWrite(response, request, url))
   ) {
     return true;
   }
@@ -5411,7 +5380,7 @@ async function handleSyntheticMutationRoutes(
     );
     return true;
   }
-  if (await applyWorkspaceConfigWrite(request, response, url)) {
+  if (await didHandleWorkspaceConfigWrite(request, response, url)) {
     return true;
   }
   if (
@@ -5455,7 +5424,7 @@ async function handleSyntheticMutationRoutes(
     );
     return true;
   }
-  return configureAgentEnablementFixture(request, response, url);
+  return didConfigureAgentEnablementFixture(request, response, url);
 }
 
 /**
@@ -5466,7 +5435,7 @@ them with the Core contract's own shapes. A session id that names no
 session answers with `found: false` rather than a 404: a session that does
 not exist is a fact about the machine, not a missing route.
 */
-function respondSessionDiagnostics(
+function didRespondSessionDiagnostics(
   url: URL,
   response: ServerResponse
 ): boolean {
@@ -5506,22 +5475,22 @@ const server = createServer(
       response.writeHead(200).end("ok");
       return;
     }
-    if (
-      resetSyntheticFixture(request, response) ||
-      configureReadinessFixture(url, response) ||
-      handleSyntheticReadFailureConfig(url, response) ||
-      (await handleSyntheticMutationRoutes(request, response, url))
-    )
-      return;
     // The catalog and the fixture's own control routes are answered before the
     // read-only guard: one of them is a write, and a write that the guard
     // rejects with a bare 405 is a route that does not exist.
-    if (handleFixtureCatalogRoutes(request, response, url)) return;
+    if (
+      didResetSyntheticFixture(request, response) ||
+      didConfigureReadinessFixture(url, response) ||
+      didHandleSyntheticReadFailureConfig(url, response) ||
+      (await didHandleSyntheticMutationRoutes(request, response, url)) ||
+      didHandleFixtureCatalogRoutes(request, response, url)
+    )
+      return;
     if (request.method !== "GET") {
       response.writeHead(405).end();
       return;
     }
-    if (respondSessionDiagnostics(url, response)) return;
+    if (didRespondSessionDiagnostics(url, response)) return;
     if (url.pathname === "/control/workspaces") {
       sendJson(response, {
         schema: "autodev-control-workspaces-v3",
@@ -5804,8 +5773,8 @@ const server = createServer(
       return;
     }
     if (
-      handleSyntheticRunRead(request, response, url) ||
-      handleSyntheticPlaytestingRead(response, url)
+      didHandleSyntheticRunRead(request, response, url) ||
+      didHandleSyntheticPlaytestingRead(response, url)
     )
       return;
     response.writeHead(404).end();

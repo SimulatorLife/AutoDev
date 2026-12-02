@@ -71,8 +71,8 @@ for (const path of ROUTES) {
         element.focus();
         const style = getComputedStyle(element);
         const reach =
-          (Number.parseFloat(style.outlineOffset) || 0) +
-          (Number.parseFloat(style.outlineWidth) || 0);
+          (Number(style.outlineOffset.replace(/px$/u, "")) || 0) +
+          (Number(style.outlineWidth.replace(/px$/u, "")) || 0);
         if (reach <= 0) continue;
         const rect = element.getBoundingClientRect();
 

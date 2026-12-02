@@ -30,7 +30,7 @@ const MUTATION_CONTROL = /\b(dispatch|cancel|rerun|schedule)\b/iu;
 /**
 The page's sentence about the runtime state it could not read.
 */
-const REQUIRES_THE_ACTIONS_API = /require the GitHub Actions API/iu;
+const ACTIONS_API_REQUIRED_MESSAGE = /require the GitHub Actions API/iu;
 /**
 The runtime message the fixture reports when it cannot reach the API.
 */
@@ -286,7 +286,7 @@ test("the page refuses to invent runtime facts it could not read", async ({
 
     // The definitions are still there -- they come from the repository, not
     // from the API -- and the page says why the runtime facts are missing.
-    await expect(page.getByText(REQUIRES_THE_ACTIONS_API)).toBeVisible();
+    await expect(page.getByText(ACTIONS_API_REQUIRED_MESSAGE)).toBeVisible();
     await expect(page.getByText(RUNTIME_UNREACHABLE)).toBeVisible();
 
     // Every workflow's own state says the same thing, because none of them

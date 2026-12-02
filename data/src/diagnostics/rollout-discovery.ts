@@ -15,8 +15,8 @@ head is all the join needs.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 
-import {
-  clientSurfaceFromOriginator,
+import {   clientSurfaceFromOriginator,
+compareStrings, 
   isRecord,
   type RecentSessionSummary,
   safeAutoDevSessionId,
@@ -112,7 +112,7 @@ export function rolloutFiles(root: string): string[] {
     // A root that does not exist yet is not an error: Codex creates it when
     // the first session runs.
   }
-  return files.sort();
+  return files.sort(compareStrings);
 }
 
 /**
@@ -201,7 +201,7 @@ export function findSessionRollouts(
     )
       matched.add(file);
   }
-  return [...matched].sort();
+  return [...matched].sort(compareStrings);
 }
 
 function addRecentSession(

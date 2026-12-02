@@ -50,9 +50,8 @@ for (const path of ROUTES) {
     const unnamed: string[] = [];
     for (const node of nodes) {
       const role = node.role?.value;
-      if (role === undefined || !CONTROL_ROLES.has(role)) continue;
       // A node the tree ignores is not a control the operator can meet.
-      if (node.ignored === true) continue;
+      if (role === undefined || node.ignored === true || !CONTROL_ROLES.has(role)) continue;
       const name = node.name?.value ?? "";
       if (name.trim().length === 0) unnamed.push(role);
     }

@@ -17,13 +17,13 @@ const CONFLICT_DETAIL = "Reload it and decide again.";
 const STATUS_ATTRIBUTE = "data-status";
 
 /**
-The enablement control of one agent.
+The enablement control of the default agent.
 
 The control is the same one on the list row and on the detail view, so it
 is addressed by the agent it acts on rather than by where it is rendered.
 */
-function enablementControl(page: Page, role: string): Locator {
-  return page.locator(`[data-enablement-target="${role}"]`);
+function enablementControl(page: Page): Locator {
+  return page.locator(`[data-enablement-target="${DEFAULT_AGENT_ROLE}"]`);
 }
 
 /**
@@ -82,7 +82,7 @@ test("the Agents row disables the agent against the revision it loaded", async (
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(AGENTS_URL);
 
-  const control = enablementControl(page, DEFAULT_AGENT_ROLE);
+  const control = enablementControl(page);
   await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, ENABLED_STATUS);
 
   // The write is a form submission, so the page that comes back is the
@@ -120,7 +120,7 @@ test("a stale enablement is refused rather than overwriting somebody else's chan
   );
   expect(moved.ok()).toBe(true);
 
-  await enablementControl(page, DEFAULT_AGENT_ROLE).click();
+  await enablementControl(page).click();
 
   // The refusal says what to do next, which is not to send the same write
   // again: the enablement changed since this page was read.
@@ -144,7 +144,7 @@ test("the agent detail writes through the same control as the row", async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(AGENT_DETAIL_URL);
 
-  const control = enablementControl(page, DEFAULT_AGENT_ROLE);
+  const control = enablementControl(page);
   await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, ENABLED_STATUS);
 
   await control.click();

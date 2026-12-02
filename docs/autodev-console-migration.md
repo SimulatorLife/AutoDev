@@ -22,6 +22,19 @@
 
 **Status:** Planned; no package, application or deployment changes and no performance measurements yet.
 
+## ChatGPT web goal continuation — pending
+
+**Target change (2026-12-01; documentation only):** [ChatGPT web goal continuation](autodev-console-target-state.md#chatgpt-web-goal-continuation) requires seamless `/goal` activation and bounded follow-up turns in ordinary Chat mode, without requiring Work or changing native goal-capable clients. Current gateway observation is tool-scoped; the tunnel does not establish raw-command recognition or native turn readiness. The existing managed OpenCLI browser is isolated from the user's browser; it is not evidence of interactive same-conversation control.
+
+**Delivery order:**
+
+1. Qualify platform permission, deterministic command recognition, trusted conversation/workspace binding, and permitted same-conversation continuation in an operator-opened standard Chat tab. Evaluate pinned OpenCLI/native capabilities first; record gaps rather than restoring shared-browser provider execution or using private endpoints. Work-only MCP Events do not pass this gate.
+2. Reuse Runtime task/session state and authenticated gateway contracts for goal registration, status, checkpoints and stop controls; generate ChatGPT-specific guidance from canonical configuration. Add finite budgets and evidence-based completion.
+3. Integrate qualified continuation with single-flight dispatch, turn readiness, human precedence, child/command completion and safe recovery; surface observed status through existing Console/telemetry.
+4. Pass the canonical live acceptance gate through the installed tunnel/plugin, including independent workspaces, duplicate/unknown submissions, cancellation, blockers and restarts. Record source and live evidence separately.
+
+**Status:** Target documented; command recognition, permitted transport, implementation and live acceptance remain unverified.
+
 ## Commands MCP scheduling and coalescing — pending
 
 **Target change (2026-11-28; documentation only):** The canonical

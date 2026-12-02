@@ -6,7 +6,7 @@ import {
   test
 } from "@playwright/test";
 
-import { documentFitsViewport } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
 const MOUNTED_DOCUMENT_TOKEN = "mounted-document-1";
 const LSP_SERVER = "lsp";
@@ -106,8 +106,8 @@ function fieldValue(page: Page, label: string): Locator {
 /**
 The tab navigation of one MCP detail page.
 */
-function detailTabs(page: Page, server: string): Locator {
-  return page.getByRole("navigation", { name: `${server} detail sections` });
+function detailTabs(page: Page): Locator {
+  return page.getByRole("navigation", { name: `${LSP_SERVER} detail sections` });
 }
 
 async function assertConnectionIsUnobserved(
@@ -147,11 +147,10 @@ says so.
 */
 async function assertTabIsUnobserved(
   page: Page,
-  server: string,
   tabId: string,
   badge: string
 ): Promise<void> {
-  await page.goto(`/mcps/${server}?tab=${tabId}`);
+  await page.goto(`/mcps/${LSP_SERVER}?tab=${tabId}`);
   await expect(page.locator(`[data-section="mcp-${tabId}"]`)).toBeVisible();
   await expect(page.getByText(badge)).toBeVisible();
 }
@@ -159,7 +158,7 @@ async function assertTabIsUnobserved(
 async function assertFitsViewport(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: 844 });
   await page.goto(`/mcps/${LSP_SERVER}`);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 }
 
 /**
@@ -259,13 +258,13 @@ test("MCPs keeps the declared default state, the missing declaration and the con
 
   // A server with no target override says that it has none, rather than
   // leaving the cell blank.
-  const docs = serverRow(page, DOCS_SERVER);
-  const docsDefaultState = await cellInRow(page, docs, DEFAULT_STATE_COLUMN);
-  await expect(docsDefaultState).toHaveText(NOT_OBSERVED);
-  const docsTransport = await cellInRow(page, docs, "Transport");
-  await expect(docsTransport).toHaveText("HTTP");
-  const docsOverrides = await cellInRow(page, docs, OVERRIDES_COLUMN);
-  await expect(docsOverrides).toHaveText("None");
+  const documentation = serverRow(page, DOCS_SERVER);
+  const documentationDefaultState = await cellInRow(page, documentation, DEFAULT_STATE_COLUMN);
+  await expect(documentationDefaultState).toHaveText(NOT_OBSERVED);
+  const documentationTransport = await cellInRow(page, documentation, "Transport");
+  await expect(documentationTransport).toHaveText("HTTP");
+  const documentationOverrides = await cellInRow(page, documentation, OVERRIDES_COLUMN);
+  await expect(documentationOverrides).toHaveText("None");
   // This one the Runtime has observed, so its row reports the health the
   // Runtime reported rather than the unobserved default.
   await assertConnectionIsObserved(page, DOCS_SERVER, "ready");
@@ -284,7 +283,7 @@ test("the MCP detail separates the declaration it has from the connection it has
   await page.goto(`/mcps/${LSP_SERVER}`);
 
   // The nine tabs the target state names, in the order it names them.
-  const tabs = detailTabs(page, LSP_SERVER).locator("[data-tab-item]");
+  const tabs = detailTabs(page).locator("[data-tab-item]");
   await expect(tabs).toHaveCount(MCP_DETAIL_TAB_IDS.length);
   expect(
     await tabs.evaluateAll((nodes) =>
@@ -295,7 +294,7 @@ test("the MCP detail separates the declaration it has from the connection it has
   // Overview is the tab a detail page opens on.
   await expect(page.locator('[data-section="mcp-overview"]')).toBeVisible();
   await expect(
-    detailTabs(page, LSP_SERVER).locator('[data-tab-item="overview"]')
+    detailTabs(page).locator('[data-tab-item="overview"]')
   ).toHaveAttribute("aria-current", "page");
 
   await expect(page.getByText("Desired state")).toBeVisible();
@@ -365,31 +364,26 @@ test("the MCP tabs that need a live session or runtime evidence say that they ha
   // evidence for it and the tabs say so instead of inventing a connection.
   await assertTabIsUnobserved(
     page,
-    LSP_SERVER,
     "connection-health",
     "Runtime evidence: Not observed"
   );
   await assertTabIsUnobserved(
     page,
-    LSP_SERVER,
     "resources",
     "Resources inventory: Not observed"
   );
   await assertTabIsUnobserved(
     page,
-    LSP_SERVER,
     "prompts",
     "Prompts inventory: Not observed"
   );
   await assertTabIsUnobserved(
     page,
-    LSP_SERVER,
     "activity",
     "Runtime evidence: Not observed"
   );
   await assertTabIsUnobserved(
     page,
-    LSP_SERVER,
     "errors-logs",
     "Runtime evidence: Not observed"
   );
@@ -436,20 +430,12 @@ test("the MCP detail tabs navigate in place without remounting the document", as
   await page.goto(`/mcps/${LSP_SERVER}`);
 
   await page.evaluate((token) => {
-    (
-      globalThis as typeof globalThis & {
-        __autodevNavigationMountToken?: string;
-      }
-    ).__autodevNavigationMountToken = token;
+    document.documentElement.dataset.autodevNavigationMountToken = token;
   }, MOUNTED_DOCUMENT_TOKEN);
   const readMountToken = (): Promise<string | undefined> =>
     page.evaluate(
       () =>
-        (
-          globalThis as typeof globalThis & {
-            __autodevNavigationMountToken?: string;
-          }
-        ).__autodevNavigationMountToken
+        document.documentElement.dataset.autodevNavigationMountToken
     );
 
   await assertTabNavigationKeepsTheDocument(
@@ -478,7 +464,7 @@ async function assertTabNavigationKeepsTheDocument(
   readMountToken: () => Promise<string | undefined>,
   tabId: string
 ): Promise<void> {
-  const tabs = detailTabs(page, LSP_SERVER);
+  const tabs = detailTabs(page);
   await tabs.locator(`[data-tab-item="${tabId}"]`).click();
   await expect(page).toHaveURL(
     new RegExp(String.raw`/mcps/${LSP_SERVER}\?tab=${tabId}$`, "u")

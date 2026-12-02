@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { documentFitsViewport } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
 const MOUNTED_DOCUMENT_TOKEN = "mounted-document-1";
 /**
@@ -151,9 +151,8 @@ function readTrail(landmark: Locator): Promise<readonly string[]> {
   return landmark.locator("ol > li").evaluateAll((nodes) =>
     nodes.map((node) => {
       const copy = (node as HTMLElement).cloneNode(true) as HTMLElement;
-      copy
-        .querySelectorAll('[aria-hidden="true"]')
-        .forEach((hidden) => hidden.remove());
+      const hiddenElements = copy.querySelectorAll('[aria-hidden="true"]');
+      for (const hidden of hiddenElements) hidden.remove();
       return (copy.textContent ?? "").trim();
     })
   );
@@ -255,11 +254,7 @@ test("a breadcrumb ancestor leads back to its list without remounting the docume
   await page.goto(AGENT_SURFACE.url);
   const trail = await visibleBreadcrumbTrail(page);
   await page.evaluate((token) => {
-    (
-      globalThis as typeof globalThis & {
-        __autodevNavigationMountToken?: string;
-      }
-    ).__autodevNavigationMountToken = token;
+    document.documentElement.dataset.autodevNavigationMountToken = token;
   }, MOUNTED_DOCUMENT_TOKEN);
 
   await trail.getByRole("link", { name: "Agents", exact: true }).click();
@@ -272,11 +267,7 @@ test("a breadcrumb ancestor leads back to its list without remounting the docume
   expect(
     await page.evaluate(
       () =>
-        (
-          globalThis as typeof globalThis & {
-            __autodevNavigationMountToken?: string;
-          }
-        ).__autodevNavigationMountToken
+        document.documentElement.dataset.autodevNavigationMountToken
     )
   ).toBe(MOUNTED_DOCUMENT_TOKEN);
 });
@@ -291,11 +282,11 @@ test("the trail keeps its labels inside the page at a phone width", async ({
   // than the page.
   await page.goto(MODEL_SURFACE.url);
   await visibleBreadcrumbTrail(page);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 
   await page.goto(TOOL_SURFACE.url);
   const trail = await visibleBreadcrumbTrail(page);
-  expect(await documentFitsViewport(page)).toBe(true);
+  expect(await doesDocumentFitViewport(page)).toBe(true);
 
   // A truncated label keeps its full text reachable, so an operator can
   // still read which tool the page is about.

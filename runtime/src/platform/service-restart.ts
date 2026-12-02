@@ -28,10 +28,12 @@ import {
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
 import {
+  isRuntimeSourceGenerationName,
+  readVerifiedRuntimeRelease,
   resolveRuntimeWorkerRelease,
   RUNTIME_WORKER_ENTRY,
-  type RuntimeWorkerRelease,
-  verifyRuntimeWorkerRelease
+  type RuntimeSourceTree,
+  type RuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -45,6 +47,7 @@ import {
   readIngressControlSecret
 } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
+import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { ensureUsageStack } from "./usage-stack.ts";
@@ -447,12 +450,13 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
         RUNTIME_WORKER_ENTRY
       );
       let release: RuntimeWorkerRelease;
+      let tree: RuntimeSourceTree;
       try {
         release = await resolveRuntimeWorkerRelease(
           restartOptions.codexHome,
           workerEntryLink
         );
-        await verifyRuntimeWorkerRelease(release);
+        tree = await readVerifiedRuntimeRelease(release);
       } catch (error) {
         writeErrorLine(
           `Invalid published Router release; keeping the running ingress: ${errorText(error)}`
@@ -477,6 +481,18 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
             : `Router ingress maintenance required: ${maintenance}.`
         );
         return maintenance === "newer-contract" ? "failed" : "restart-required";
+      }
+      // A matching wire contract does not establish that the ingress runs
+      // the published admission policy. Compare its own protected release,
+      // never the active worker's release, before accepting a cutover.
+      try {
+        if (await ingressReleaseNeedsReplacement(status, release, tree)) {
+          writeErrorLine("Router ingress maintenance required: supervisor executable closure changed.");
+          return "restart-required";
+        }
+      } catch (error) {
+        writeErrorLine(`Cannot verify Router ingress release compatibility; keeping the running ingress: ${errorText(error)}`);
+        return "failed";
       }
       if (status.ready && status.activeReleaseName === release.name) {
         writeErrorLine(
@@ -525,6 +541,24 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDeps
       return "failed";
     }
   };
+}
+
+/** Compare verified immutable ingress code, not worker generation IDs. */
+export async function ingressReleaseNeedsReplacement(
+  status: IngressStatusResponse,
+  publication: RuntimeWorkerRelease,
+  publishedTree: RuntimeSourceTree
+): Promise<boolean> {
+  const running = status.ingressReleaseName;
+  if (!running) return true; // migrate an owned ingress with no release identity
+  if (running === publication.name) return false;
+  if (!isRuntimeSourceGenerationName(running))
+    throw new Error("Invalid serving ingress release identity.");
+  const root = path.dirname(publication.directory);
+  const release = await resolveRuntimeWorkerRelease(root, path.join(root, running, RUNTIME_WORKER_ENTRY));
+  if (release.name !== running) throw new Error("Serving ingress release identity changed.");
+  const runningTree = await readVerifiedRuntimeRelease(release);
+  return ingressRuntimeFingerprint(runningTree) !== ingressRuntimeFingerprint(publishedTree);
 }
 
 /**
@@ -1110,7 +1144,7 @@ async function reloadOneLabel(
     if (activationOutcome === "failed") return ACTIVATION_FAILED;
     if (activationOutcome === "restart-required")
       writeErrorLine(
-        "Automatically replacing the managed Router ingress to repair its required contract. Existing sessions may lose their worker affinity."
+        "Automatically replacing the managed Router ingress to apply required supervisor maintenance. Existing sessions may lose their worker affinity."
       );
   }
   try {

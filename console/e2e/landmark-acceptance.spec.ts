@@ -51,7 +51,7 @@ for (const path of ROUTES) {
     const landmarks = nodes.filter((node) => {
       const role = node.role?.value;
       if (role === undefined) return false;
-      if (!NAMED_LANDMARK_ROLES.has(role) && role !== "main") {
+      if (role !== "main" && !NAMED_LANDMARK_ROLES.has(role)) {
         return false;
       }
       return node.ignored !== true;

@@ -60,7 +60,11 @@ const UPSTREAM_TIMEOUT_MS = Number(
   process.env.AUTODEV_STATE_PROXY_UPSTREAM_TIMEOUT_MS ?? 10_000
 );
 
-let state: ProxyState = "normal";
+const proxyState: { current: ProxyState } = { current: "normal" };
+
+function readProxyState(): ProxyState {
+  return proxyState.current;
+}
 
 function isProxyState(value: unknown): value is ProxyState {
   return (
@@ -247,7 +251,7 @@ const server = createServer(
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/__state") {
       if (request.method === "GET") {
-        sendJson(response, 200, { state });
+        sendJson(response, 200, { state: proxyState.current });
         return;
       }
       if (request.method === "POST") {
@@ -263,21 +267,21 @@ const server = createServer(
           sendJson(response, 400, { error: `unknown state`, states: STATES });
           return;
         }
-        state = requested;
-        sendJson(response, 200, { state });
+        proxyState.current = requested;
+        sendJson(response, 200, { state: proxyState.current });
         return;
       }
       response.writeHead(405).end();
       return;
     }
-    if (state === "unavailable") {
+    if (proxyState.current === "unavailable") {
       // A service that is down does not answer at all: the connection is
       // closed without a response, which is what the Console sees when the
       // Control API is not listening.
       request.socket.destroy();
       return;
     }
-    if (state === "slow") {
+    if (proxyState.current === "slow") {
       // A service that is up but slow: the answer is the healthy one, it just
       // arrives late, which is the state a page has to show something for
       // while it waits.
@@ -285,16 +289,16 @@ const server = createServer(
         setTimeout(resolve, DELAY_MS);
       });
     }
-    if (
-      state !== "normal" &&
-      state !== "slow" &&
-      state !== "catalogue-invalid"
-    ) {
+    // The fixture may have changed state during the simulated delay.
+    const state = readProxyState();
+    if (["unavailable", "unauthorized", "error"].includes(state)) {
       const answer = degradedAnswer(state);
       sendJson(response, answer.status, answer.body);
       return;
     }
-    const upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
+    let upstream: Response | null;
+    try {
+      upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
       method: request.method ?? "GET",
       headers: {
         authorization: headerValue(request.headers.authorization),
@@ -313,7 +317,10 @@ const server = createServer(
           ? null
           : await readBody(request),
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-    }).catch(() => null);
+      });
+    } catch {
+      upstream = null;
+    }
     if (upstream === null) {
       // The service this proxy stands in front of is not there, or it did not
       // answer in time. That is a state the Console has to answer for, not a
@@ -324,7 +331,7 @@ const server = createServer(
       return;
     }
     const payload = Buffer.from(await upstream.arrayBuffer());
-    if (state === "catalogue-invalid") {
+    if (proxyState.current === "catalogue-invalid") {
       // The service answered, and the answer says the catalogue could not be
       // applied. The transport is healthy, so the answer is forwarded with the
       // catalogue broken in it -- the state a page has to answer for.

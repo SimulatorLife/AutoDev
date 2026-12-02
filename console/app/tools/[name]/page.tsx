@@ -164,6 +164,8 @@ export default async function ToolDetailPage({
     );
   }
   if (!tool) notFound();
+  const startDate = first(sp.startDate);
+  const endDate = first(sp.endDate);
 
   return React.createElement(
     ConsolePageShell,
@@ -179,8 +181,8 @@ export default async function ToolDetailPage({
         // knows the names it happened to record.
         tool,
         usageLink: result.data.usageLink,
-        startDate: first(sp.startDate),
-        endDate: first(sp.endDate)
+        startDate,
+        endDate
       }),
       // The list the operator came from. The detail route is a path, so the
       // narrowing travels beside it as a query and the breadcrumb returns

@@ -99,9 +99,9 @@ for (const item of cases) {
     expect(moved).toContain(MOVED_MARKER);
 
     const mutations: string[] = [];
-    page.on("request", (request) => {
-      if (request.url().includes("/api/") && request.method() !== "GET")
-        mutations.push(request.url());
+    page.on("request", (outgoingRequest) => {
+      if (outgoingRequest.url().includes("/api/") && outgoingRequest.method() !== "GET")
+        mutations.push(outgoingRequest.url());
     });
     const source = view.getByRole("button", { name: "Source", exact: true });
     await source.click();

@@ -7,8 +7,8 @@ live runtime state, and the persisted router state. The result is the single
 report the Console, the CLI and the skill wrapper all read.
 */
 
-import {
-  classifyToolFailure,
+import {   classifyToolFailure,
+compareStrings, 
   extractCoordinatorThreadId,
   SESSION_DIAGNOSTICS_SCHEMA,
   type SessionDiagnosticsAggregates,
@@ -224,7 +224,8 @@ function sortedCounts(
   counts: Readonly<Record<string, number>>
 ): Record<string, number> {
   const sorted: Record<string, number> = {};
-  for (const key of Object.keys(counts).sort()) sorted[key] = counts[key] ?? 0;
+  for (const key of Object.keys(counts).sort(compareStrings))
+    sorted[key] = counts[key] ?? 0;
   return sorted;
 }
 
@@ -470,7 +471,7 @@ export async function buildSessionDiagnosticsReport(
   const stamps = threads
     .flatMap((thread) => [thread.start, thread.end])
     .filter((value): value is string => typeof value === "string")
-    .sort();
+    .sort(compareStrings);
   const rows =
     stamps.length > 0
       ? await readRouterEvents(

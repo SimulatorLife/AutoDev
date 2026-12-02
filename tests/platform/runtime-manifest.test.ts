@@ -25,6 +25,7 @@ import {
 import { runtimeDependencyClosure } from "@simulatorlife/autodev-runtime/platform/runtime-dependency-closure";
 import { runtimeTarget } from "@simulatorlife/autodev-runtime/platform/runtime-files";
 import {
+  ingressRuntimeFingerprint,
   relativeImportsFromSource,
   runtimeManifestGaps
 } from "@simulatorlife/autodev-runtime/platform/runtime-module-closure";
@@ -1313,4 +1314,50 @@ test("the CODEX_HOME copy resolves every bare import through the protected depen
     [],
     `installed sources cannot resolve these packages from CODEX_HOME; declare each as a Runtime production dependency:\n${unresolvable.join("\n")}`
   );
+});
+
+
+test("ingress code identity includes shared policy and excludes isolated worker changes", () => {
+  const tree = runtimeSourceTree(repositoryRoot, "/codex-home");
+  const original = ingressRuntimeFingerprint(tree);
+  const changed = (file: string) => {
+    const files = new Map(tree.files);
+    assert.ok(files.has(file), file);
+    files.set(file, Buffer.from(files.get(file)!).toString("utf8") + "\n// fingerprint fixture\n");
+    return ingressRuntimeFingerprint({ ...tree, files });
+  };
+  assert.notEqual(changed("router/shared-state-ipc.ts"), original);
+  assert.notEqual(changed("router/routing.ts"), original);
+  assert.equal(changed("router/server.ts"), original);
+  assert.notEqual(ingressRuntimeFingerprint({ ...tree, nodeModules: "/codex-home/.deps-1111111111111111/node_modules" }), original);
+});
+
+test("ingress code identity follows release-specific self exports and literal lazy imports", () => {
+  const files = new Map<string, string | Buffer>([
+    ["package.json", JSON.stringify({
+      name: "@simulatorlife/autodev-runtime", type: "module",
+      exports: { "./policy": "./router/policy.ts", "./unused": "./worker.ts" }
+    })],
+    ["router/ingress-main.ts", 'import { policy } from "@simulatorlife/autodev-runtime/policy";\nvoid import("./lazy.ts");'],
+    ["router/policy.ts", "export const policy = 1;"],
+    ["router/policy-next.ts", "export const policy = 1;"],
+    ["router/lazy.ts", "export const value = 1;"],
+    ["worker.ts", "export const worker = 1;"]
+  ]);
+  const fingerprint = () => ingressRuntimeFingerprint({ files, nodeModules: "../.deps-0000000000000000/node_modules" });
+  const original = fingerprint();
+  files.set("worker.ts", "export const worker = 2;");
+  assert.equal(fingerprint(), original);
+  files.set("router/lazy.ts", "export const value = 2;");
+  assert.notEqual(fingerprint(), original);
+  files.set("router/lazy.ts", "export const value = 1;");
+  files.set("package.json", JSON.stringify({
+    name: "@simulatorlife/autodev-runtime", type: "module",
+    exports: { "./policy": "./router/policy-next.ts", "./unused": "./worker.ts" }
+  }));
+  assert.notEqual(fingerprint(), original);
+  files.set("router/ingress-main.ts", 'void import(process.env.FIXTURE_MODULE!);');
+  const broad = fingerprint();
+  files.set("worker.ts", "export const worker = 3;");
+  assert.notEqual(fingerprint(), broad);
 });

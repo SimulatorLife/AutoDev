@@ -591,30 +591,32 @@ function HealthPanel({
       React.createElement(
         DetailValue,
         { label: "Last check" },
-        health.lastCheck === null
-          ? "None observed"
-          : React.createElement(
-              "span",
-              { className: "flex flex-col gap-0.5" },
-              React.createElement(InstantDisplay, {
-                value: health.lastCheck.at,
-                label: "Last check"
-              }),
-              React.createElement(
-                "span",
-                { className: MUTED_META_CLASS },
-                [
-                  health.lastCheck.ok
-                    ? "Passed"
-                    : (health.lastCheck.failureClass ?? "Failed"),
-                  health.lastCheck.detail
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              )
-            )
+        React.createElement(LastCheckValue, { check: health.lastCheck })
       )
     )
+  );
+}
+
+function LastCheckValue({
+  check
+}: {
+  readonly check: ControlApiProviderHealth["lastCheck"];
+}): React.ReactNode {
+  if (check === null) return "None observed";
+  const summary = [
+    check.ok ? "Passed" : (check.failureClass ?? "Failed"),
+    check.detail
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return React.createElement(
+    "span",
+    { className: "flex flex-col gap-0.5" },
+    React.createElement(InstantDisplay, {
+      value: check.at,
+      label: "Last check"
+    }),
+    React.createElement("span", { className: MUTED_META_CLASS }, summary)
   );
 }
 

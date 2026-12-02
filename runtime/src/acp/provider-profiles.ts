@@ -12,19 +12,20 @@ contract uniformly across all providers.
 */
 
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import type { McpServer } from "@agentclientprotocol/sdk";
+import {
+  acpExecutorCommand,
+  type AcpProviderId,
+  findAcpExecutor
+} from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import {
-  findAgyBinary,
   findClaudeBinary,
   findCodexBinary,
-  findCopilotBinary,
-  findMcodeBinary,
-  findRuntimePackageBin,
   runtimeNodePath
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
@@ -37,31 +38,6 @@ import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runt
 import { issueLaunchGrant } from "../mcp/gateway-admission.ts";
 import { MCP_GRANT_ENV } from "../mcp/gateway-client.ts";
 import { claudeAcpAuthEnvironment } from "../providers/claude-credential.ts";
-
-export const ACP_PROVIDER_IDS = [
-  "claude",
-  "antigravity",
-  "copilot",
-  "mcode",
-  "codex"
-] as const;
-
-export type AcpProviderId = (typeof ACP_PROVIDER_IDS)[number];
-
-/**
-The ACP executor each provider is served by, as an operator would type it.
-*/
-const ACP_EXECUTOR_COMMANDS: Readonly<Record<AcpProviderId, string>> = {
-  claude: "claude-agent-acp",
-  antigravity: "agy",
-  copilot: "copilot",
-  mcode: "mcode",
-  codex: "codex-acp"
-};
-
-export function acpExecutorCommand(provider: AcpProviderId): string {
-  return ACP_EXECUTOR_COMMANDS[provider];
-}
 
 export type AcpIsolationEnforcement =
   "enforced" | "runtime_permission_guard" | "unverified_gap";
@@ -138,21 +114,6 @@ const COPILOT_EXCLUDED_NATIVE_TOOLS = [
 ] as const;
 
 /**
-Normalize an AutoDev routing provider id (e.g. `antigravity-gemini` or
-`minimax`) onto its underlying ACP executor identity.
-*/
-export function resolveAcpProviderId(provider: string): AcpProviderId | null {
-  if (provider === "claude") return "claude";
-  if (provider === "antigravity" || provider.startsWith("antigravity-")) {
-    return "antigravity";
-  }
-  if (provider === "copilot") return "copilot";
-  if (provider === "mcode" || provider === "minimax") return "mcode";
-  if (provider === "codex") return "codex";
-  return null;
-}
-
-/**
 The host variables an executor needs to start and find its own sign-in:
 where it lives and runs, who runs it, and the locale. Nothing else from the
 Runtime's environment is handed over -- backend credentials stay with the
@@ -167,54 +128,6 @@ const EXECUTOR_HOST_VARIABLES = [
   "LC_ALL",
   "LC_CTYPE"
 ] as const;
-
-export interface AcpExecutor {
-  readonly program: string;
-  readonly programArgs: readonly string[];
-}
-
-/**
-How to start each provider's ACP executor, or null when it is not
-installed. A Runtime-shipped adapter is read from the Runtime's own
-dependency tree and run with the Runtime's Node, so neither a shell PATH
-nor a package-manager shim chooses what runs. Package-managed vendor CLIs
-resolve through the same protected dependency closure.
-*/
-export function findAcpExecutor(
-  provider: AcpProviderId,
-  environment: NodeJS.ProcessEnv = process.env
-): AcpExecutor | null {
-  const runtimeAdapter = (packageName: string): AcpExecutor | null => {
-    const entry = findRuntimePackageBin(
-      packageName,
-      ACP_EXECUTOR_COMMANDS[provider]
-    );
-    return entry && existsSync(entry)
-      ? { program: process.execPath, programArgs: [entry] }
-      : null;
-  };
-  const vendorCli = (program: string | null): AcpExecutor | null =>
-    program ? { program, programArgs: [] } : null;
-  // The adapters pin the versions XACPX's adapter catalog names; the
-  // Runtime package manifest owns them.
-  const lookups: Record<AcpProviderId, () => AcpExecutor | null> = {
-    claude: () => findClaudeBinary(environment)
-      ? runtimeAdapter("@agentclientprotocol/claude-agent-acp") : null,
-    codex: () => {
-      try {
-        return findCodexBinary(environment)
-          ? runtimeAdapter("@agentclientprotocol/codex-acp")
-          : null;
-      } catch {
-        return null;
-      }
-    },
-    antigravity: () => vendorCli(findAgyBinary(environment)),
-    copilot: () => vendorCli(findCopilotBinary(environment)),
-    mcode: () => vendorCli(findMcodeBinary(environment))
-  };
-  return lookups[provider]();
-}
 
 /**
 The host part of an executor's environment. The executor's own directory
@@ -238,11 +151,13 @@ function executorHostEnvironment(
   const programDirectory = path.isAbsolute(program)
     ? path.dirname(program)
     : null;
-  host.PATH = [...new Set([
-    ...searchPath.slice(0, 1),
-    ...(programDirectory ? [programDirectory] : []),
-    ...searchPath.slice(1)
-  ])].join(path.delimiter);
+  host.PATH = [
+    ...new Set([
+      ...searchPath.slice(0, 1),
+      ...(programDirectory ? [programDirectory] : []),
+      ...searchPath.slice(1)
+    ])
+  ].join(path.delimiter);
   return host;
 }
 
@@ -262,7 +177,7 @@ function sharedIsolationEnvironment(
     AUTODEV_MCP_WORKSPACE: options.cwd,
     AUTODEV_ROLE_SHELL_ENABLED: contract.shell === false ? "0" : "1",
     AUTODEV_ROLE_HOOKS_ENABLED: contract.hooks === false ? "0" : "1",
-    ...((contract.readOnly === true) && { AUTODEV_MCP_READ_ONLY: "1" })
+    ...(contract.readOnly === true && { AUTODEV_MCP_READ_ONLY: "1" })
   };
 }
 
@@ -324,12 +239,16 @@ export function buildAcpProviderLaunchSpec(
   const isReadOnly = contract.readOnly === true;
   const isShell = contract.shell !== false;
   const isHooks = contract.hooks !== false;
-  const command = ACP_EXECUTOR_COMMANDS[options.provider];
+  const command = acpExecutorCommand(options.provider);
   const { program, programArgs } = findAcpExecutor(
     options.provider,
     options.env ?? process.env
   ) ?? { program: command, programArgs: [] };
-  const baseEnvironment = sharedIsolationEnvironment(options, contract, program);
+  const baseEnvironment = sharedIsolationEnvironment(
+    options,
+    contract,
+    program
+  );
   const acpMcpServers = buildAcpMcpServers(options, contract);
 
   const sharedFields = {
@@ -509,7 +428,9 @@ export function buildAcpProviderLaunchSpec(
           ...(binary && { CODEX_PATH: binary }),
           CODEX_CONFIG: JSON.stringify({
             model: options.model,
-            ...(options.reasoningEffort && { model_reasoning_effort: options.reasoningEffort })
+            ...(options.reasoningEffort && {
+              model_reasoning_effort: options.reasoningEffort
+            })
           })
         },
         isolation: {

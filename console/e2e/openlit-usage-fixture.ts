@@ -44,7 +44,7 @@ const HTTP_ERROR_SCOPE = "3M";
 const UNREACHABLE_SCOPE = "1M";
 const UNAUTHORIZED_SCOPE = "CUSTOM";
 
-let usageFixtureMode: "normal" | "http_503" = "normal";
+const fixtureState: { mode: "normal" | "http_503" } = { mode: "normal" };
 
 /**
 The span id the telemetry source never retained.
@@ -469,7 +469,7 @@ function respond(scope: string | null, response: ServerResponse): void {
       );
     return;
   }
-  if (scope === HTTP_ERROR_SCOPE || usageFixtureMode === "http_503") {
+  if (scope === HTTP_ERROR_SCOPE || fixtureState.mode === "http_503") {
     response
       .writeHead(503, { "content-type": "application/json" })
       .end(JSON.stringify({ error: "the usage source is unavailable" }));
@@ -618,10 +618,10 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
   const limit = Number(request.limit ?? 50);
   const offset = Number(request.offset ?? 0);
   if (
-    !Number.isInteger(limit) ||
+    !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > 200 ||
-    !Number.isInteger(offset) ||
+    !Number.isSafeInteger(offset) ||
     offset < 0
   ) {
     response
@@ -660,11 +660,11 @@ const server = createServer((request, response) => {
       response.writeHead(405).end();
       return;
     }
-    usageFixtureMode =
+    fixtureState.mode =
       url.searchParams.get("mode") === "http_503" ? "http_503" : "normal";
     response
       .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ mode: usageFixtureMode }));
+      .end(JSON.stringify({ mode: fixtureState.mode }));
     return;
   }
   // The exact-session page is its own route: the Console posts the session id
@@ -675,7 +675,9 @@ const server = createServer((request, response) => {
       return;
     }
     const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
     request.on("end", () => {
       respondSessionUsage(Buffer.concat(chunks).toString("utf8"), response);
     });
@@ -707,7 +709,9 @@ const server = createServer((request, response) => {
     return;
   }
   const chunks: Buffer[] = [];
-  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
   request.on("end", () => {
     respond(requestedScope(Buffer.concat(chunks).toString("utf8")), response);
   });

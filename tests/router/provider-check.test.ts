@@ -281,9 +281,9 @@ test("a listing that finds the account signed out is health evidence until it li
 
 test("ACP provider checks validate local ACP executors without probing retired loopback bridges", async () => {
   const originalFetch = fetch;
-  let fetchCalled = false;
+  let wasFetchCalled = false;
   globalThis.fetch = (async () => {
-    fetchCalled = true;
+    wasFetchCalled = true;
     throw new Error("ACP provider check must not probe an HTTP healthUrl");
   }) as typeof fetch;
   const savedClaude = { ...providerState("claude") };
@@ -313,7 +313,7 @@ test("ACP provider checks validate local ACP executors without probing retired l
       }),
       { ...process.env }
     );
-    assert.equal(fetchCalled, false);
+    assert.equal(wasFetchCalled, false);
     assert.equal(recovered.check.ok, true);
     assert.equal(providerHealthReadiness(recovered.health), "ready");
     assert.equal(getRouterStatus().providers.claude?.status, "ready");
@@ -326,7 +326,10 @@ test("ACP provider checks validate local ACP executors without probing retired l
     assert.equal(missingExecutor.check.ok, false);
     assert.equal(missingExecutor.check.failureClass, "probe_unavailable");
     assert.match(missingExecutor.check.detail, /claude-agent-acp/u);
-    assert.equal(providerHealthReadiness(missingExecutor.health), "unavailable");
+    assert.equal(
+      providerHealthReadiness(missingExecutor.health),
+      "unavailable"
+    );
 
     // MiniMax requires MINIMAX_API_KEY in addition to the mcode ACP binary.
     const missingMinimaxKey = await checkProvider("minimax", null, {

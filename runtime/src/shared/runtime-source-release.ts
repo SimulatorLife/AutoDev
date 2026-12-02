@@ -132,9 +132,10 @@ export async function resolveRuntimeWorkerRelease(
   return { name: releaseName, directory, entry: resolved };
 }
 
-export async function verifyRuntimeWorkerRelease(
+/** Read and verify the same source bytes used for release comparisons. */
+export async function readVerifiedRuntimeRelease(
   release: RuntimeWorkerRelease
-): Promise<void> {
+): Promise<RuntimeSourceTree> {
   const { directory, name } = release;
   const nodeModules = await readReleaseDependencyLink(
     path.dirname(directory),
@@ -160,4 +161,11 @@ export async function verifyRuntimeWorkerRelease(
       "Runtime release content does not match its name: " + name
     );
   }
+  return { files, nodeModules };
+}
+
+export async function verifyRuntimeWorkerRelease(
+  release: RuntimeWorkerRelease
+): Promise<void> {
+  await readVerifiedRuntimeRelease(release);
 }

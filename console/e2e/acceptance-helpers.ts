@@ -71,17 +71,19 @@ export async function expectRouteHeading(
   try {
     await expect(routeHeading(page, route)).toBeVisible();
   } catch (error) {
-    const boundary = await page
-      .locator("text=Application error")
-      .first()
-      .isVisible()
-      .catch(() => false);
-    if (boundary) {
+    let isBoundaryVisible = false;
+    try {
+      isBoundaryVisible = await page.locator("text=Application error").first().isVisible();
+    } catch {
+      // Preserve the original assertion error if the fallback cannot be read.
+    }
+    if (isBoundaryVisible) {
       throw new Error(
         `${route.path} fell back to Next's client-side error boundary: the page's ` +
           "client bundle did not load. The server could not answer in time, which " +
           "is a machine under load rather than a page that failed. Check the load " +
-          "average before reading this as a Console defect."
+          "average before reading this as a Console defect.",
+        { cause: error }
       );
     }
     throw error;
@@ -272,8 +274,8 @@ export function illegibleText(
         a: number;
       }
 
-      const parse = (value: string, colourPattern: RegExp): Colour | null => {
-        const match = value.match(colourPattern);
+      const parse = (value: string): Colour | null => {
+        const match = value.match(pattern);
         if (match === null) return null;
         const parts = (match[1] ?? "")
           .split(",")
@@ -313,7 +315,7 @@ export function illegibleText(
         let node: Element | null = element;
         let accumulator: Colour | null = null;
         while (node !== null) {
-          const colour = parse(getComputedStyle(node).backgroundColor, pattern);
+          const colour = parse(getComputedStyle(node).backgroundColor);
           if (colour !== null && colour.a > 0) {
             accumulator =
               accumulator === null ? colour : over(accumulator, colour);
@@ -351,15 +353,15 @@ export function illegibleText(
         const rect = element.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return null;
         const style = getComputedStyle(element);
-        if (style.visibility === "hidden") return null;
         // Text that is not painted is not too faint to read. A closed disclosure
         // hides its content with `content-visibility`, and the hidden content
         // still reports a box and a colour -- so a sweep that measures it is
         // measuring something no operator can see.
-        if (!element.checkVisibility()) return null;
-        if (style.webkitTextFillColor === "transparent" || isInactive(element))
+        if (style.visibility === "hidden" || !element.checkVisibility() ||
+          style.webkitTextFillColor === "transparent" || isInactive(element)) {
           return null;
-        const foreground = parse(style.color, pattern);
+        }
+        const foreground = parse(style.color);
         if (foreground === null) return null;
         const opacity = opacityOf(element);
         if (opacity <= 0) return null;
@@ -373,7 +375,7 @@ export function illegibleText(
           },
           background
         );
-        const size = Number.parseFloat(style.fontSize);
+        const size = Number(style.fontSize.replace(/px$/u, ""));
         const weight = Number(style.fontWeight) || 400;
         const needed = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
         const value = ratio(painted, background);
@@ -410,9 +412,9 @@ A page that scrolls sideways is not narrow, it is broken: the operator has
 to scroll to read a row, and the scrollbar at the bottom of the window is
 the only cue that there is more to the right.
 */
-export function documentFitsViewport(page: Page): Promise<boolean> {
+export function doesDocumentFitViewport(page: Page): Promise<boolean> {
   return page.evaluate(
-    () => document.documentElement.scrollWidth <= globalThis.innerWidth
+    () => document.documentElement.scrollWidth <= innerWidth
   );
 }
 
@@ -461,15 +463,17 @@ export function documentStructure(page: Page): Promise<DocumentStructure> {
     const headings = Array.from(
       document.querySelectorAll(
         "main h1, main h2, main h3, main h4, main h5, main h6"
-      )
-    ).map((element) => ({
-      level: Number(element.tagName.slice(1)),
-      text: (element.textContent ?? "").trim()
-    }));
+      ),
+      (element) => ({
+        level: Number(element.tagName.slice(1)),
+        text: (element.textContent ?? "").trim()
+      })
+    );
 
     const seen = new Set<string>();
     const duplicateIds: string[] = [];
-    for (const element of Array.from(document.querySelectorAll("[id]"))) {
+    const identifiedElements = document.querySelectorAll("[id]");
+    for (const element of identifiedElements) {
       const id = element.getAttribute("id") ?? "";
       if (id.length === 0) continue;
       if (seen.has(id)) {
@@ -526,20 +530,18 @@ it, and the text is not layout that the page is hiding. A `<select>` and a
 export function clippedContent(page: Page): Promise<readonly ClippedContent[]> {
   return page.evaluate(() => {
     const findings: Array<{ description: string; overflowPx: number }> = [];
-    for (const element of Array.from(document.querySelectorAll("main *"))) {
-      const style = globalThis.getComputedStyle(element);
+    const elements = document.querySelectorAll("main *");
+    for (const element of elements) {
+      const style = getComputedStyle(element);
       if (
         style.overflowX === "auto" ||
         style.overflowX === "scroll" ||
         style.textOverflow === "ellipsis" ||
         element.clientWidth === 0 ||
-        element.tagName === "INPUT"
+        element.tagName === "INPUT" ||
+        !element.checkVisibility()
       )
         continue;
-      // Content inside a closed disclosure is not rendered, so it cannot be
-      // read as cut off: nobody is looking at it, and opening the disclosure
-      // lays it out again.
-      if (!element.checkVisibility()) continue;
       // A visually hidden label is a 1px box; its content is wider than it by
       // definition and always has been.
       const box = element.getBoundingClientRect();

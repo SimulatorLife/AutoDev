@@ -208,6 +208,8 @@ function parseSubmission(
     expectedRevision === undefined ||
     additionalOrigins === null ||
     inputCapabilities === null ||
+    limits === null ||
+    progressPolicy.kind === "invalid" ||
     !TARGET_ID_PATTERN.test(targetId) ||
     name.length === 0 ||
     name.length > 160 ||
@@ -222,9 +224,7 @@ function parseSubmission(
     ) ||
     !(
       WORKSPACE_VISUAL_PLAYTEST_ENTRY_REQUIREMENTS as readonly string[]
-    ).includes(entryRequirements) ||
-    limits === null ||
-    progressPolicy.kind === "invalid"
+    ).includes(entryRequirements)
   ) {
     return null;
   }

@@ -67,8 +67,10 @@ export function ModelToggle({
   // The name has to carry the state and the action, because the pill shows the
   // state and activates the opposite, and the title says the same thing
   // because a title is read out as the control's description.
-  const name =
-    namedAfterVisible(stateLabel, unavailableReason === null ? `${buttonLabel} ${model}` : unavailableReason);
+  const name = namedAfterVisible(
+    stateLabel,
+    unavailableReason === null ? `${buttonLabel} ${model}` : unavailableReason
+  );
 
   return React.createElement(
     // A write surface inside a table cell is a group of controls rather
@@ -117,7 +119,9 @@ export function ModelToggle({
             : state === "off"
               ? "unavailable"
               : "not-observed",
-        ...(unavailableReason !== null && { "data-enablement-unavailable": "true" }),
+        ...(unavailableReason !== null && {
+          "data-enablement-unavailable": "true"
+        }),
         className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[state]}`
       },
       stateLabel

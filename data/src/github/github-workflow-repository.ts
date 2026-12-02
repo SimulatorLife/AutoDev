@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type {
+import { compareStrings, 
   GithubWorkflowCatalogStatus,
   GithubWorkflowDefinition
 } from "@simulatorlife/autodev-core";
@@ -41,7 +41,7 @@ function eventNamesFrom(value: unknown): readonly string[] | null {
     )) {
     return null;
   }
-  return Array.from(new Set(values as string[])).sort();
+  return Array.from(new Set(values as string[])).sort(compareStrings);
 }
 
 function cronExpressionsFrom(value: unknown): readonly string[] | null {
@@ -53,7 +53,7 @@ function cronExpressionsFrom(value: unknown): readonly string[] | null {
     if (typeof cron !== "string" || cron.trim().length === 0) return null;
     expressions.push(cron);
   }
-  return Array.from(new Set(expressions)).sort();
+  return Array.from(new Set(expressions)).sort(compareStrings);
 }
 
 /**
@@ -116,7 +116,7 @@ export class GithubWorkflowRepository {
     try {
       filenames = readdirSync(workflowsDir)
         .filter((filename) => WORKFLOW_FILE_PATTERN.test(filename))
-        .sort();
+        .sort(compareStrings);
     } catch {
       return { status: "unavailable", workflows: [] };
     }

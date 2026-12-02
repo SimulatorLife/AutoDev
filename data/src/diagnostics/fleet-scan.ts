@@ -8,8 +8,8 @@ logs once and then walks the newest sessions, so the whole fleet costs one
 pass over the logs rather than one pass per session.
 */
 
-import {
-  classifyToolFailure,
+import {   classifyToolFailure,
+compareStrings, 
   type FleetScanTotals,
   type FleetSessionRow,
   SESSION_FLEET_SCAN_SCHEMA,
@@ -213,7 +213,9 @@ export async function scanRecentSessions(
       if (trace.end) stamps.push(trace.end);
     }
   }
-  stamps.sort();
+  // The stamps are fixed-width ISO instants, so code-unit order is
+  // chronological order.
+  stamps.sort(compareStrings);
   const rows =
     stamps.length > 0
       ? await readRouterEvents(

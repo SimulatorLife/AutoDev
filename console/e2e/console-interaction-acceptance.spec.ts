@@ -135,20 +135,17 @@ test("a control that can act is a pointer target", async ({ page }) => {
     const found = await page.evaluate(() => {
       const findings: string[] = [];
       let counted = 0;
-      for (const element of Array.from(
-        document.querySelectorAll<HTMLButtonElement>("button")
-      )) {
+      const buttons = document.querySelectorAll<HTMLButtonElement>("button");
+      for (const element of buttons) {
         const style = getComputedStyle(element);
         if (
           style.display === "none" ||
           style.visibility === "hidden" ||
-          element.closest("[hidden]")
+          element.closest("[hidden]") ||
+          element.disabled ||
+          element.getAttribute("aria-disabled") === "true"
         )
           continue;
-        // A control that cannot act is not a target, so it is not asked to
-        // look like one.
-        if (element.disabled) continue;
-        if (element.getAttribute("aria-disabled") === "true") continue;
         counted += 1;
         if (style.cursor === "pointer") continue;
         findings.push(

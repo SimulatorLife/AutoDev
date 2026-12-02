@@ -25,7 +25,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import {
+import { compareStrings, 
   isRecord,
   type SessionBridgeLogAlert,
   type SessionEfficiencySummary,
@@ -254,7 +254,7 @@ export function readBridgeLogAlerts(
   const hooksDir = path.join(codexHome, "hooks");
   if (!existsSync(hooksDir)) return [];
   const alerts: SessionBridgeLogAlert[] = [];
-  for (const name of readdirSync(hooksDir).sort()) {
+  for (const name of readdirSync(hooksDir).sort(compareStrings)) {
     if (!name.endsWith(".launchd.log")) continue;
     const { text } = readTailText(
       path.join(hooksDir, name),

@@ -84,6 +84,7 @@
     "./router/status": "./src/router/status.ts",
     "./router/telemetry": "./src/router/telemetry.ts",
     "./router/usage": "./src/router/usage.ts",
+    "./shared/acp-executors": "./src/shared/acp-executors.ts",
     "./shared/autodev-home": "./src/shared/autodev-home.ts",
     "./shared/bundled-plugins": "./src/shared/bundled-plugins.ts",
     "./shared/codex-login": "./src/shared/codex-login.ts",

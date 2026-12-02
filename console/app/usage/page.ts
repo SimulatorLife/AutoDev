@@ -8,14 +8,14 @@ import type { Metadata } from "next";
 import React from "react";
 
 import {
-  ACTIVE_SESSIONS_REFRESH_SCOPE,
-  DASHBOARD_REFRESH_SCOPE
-} from "../../src/features/usage/usage-api.ts";
-import {
   type SessionDiagnosticsFailure,
   SessionDiagnosticsView,
   type SessionDiagnosticsViewState
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
+import {
+  ACTIVE_SESSIONS_REFRESH_SCOPE,
+  DASHBOARD_REFRESH_SCOPE
+} from "../../src/features/usage/usage-api.ts";
 import {
   UsageFleetDiagnosticsView,
   type UsageFleetFailure
@@ -66,8 +66,10 @@ export const metadata: Metadata = {
 
 function selectionQueryString(selection: UsageFilterSelection): string {
   const parameters = new URLSearchParams({ range: selection.range });
-  for (const [axis, values] of Object.entries(selection.values)) {
-    for (const value of values ?? []) parameters.append(axis, value);
+  const axes = Object.entries(selection.values);
+  for (const [axis, values] of axes) {
+    if (!values) continue;
+    for (const value of values) parameters.append(axis, value);
   }
   if (selection.customRange) {
     parameters.set("startDate", selection.customRange.startDate);
@@ -243,7 +245,6 @@ export default async function UsagePage({
   const { section, config } = readNodeContext("/usage");
   const parameters = await searchParams;
   const state = usageViewStateFromSearchParameters(parameters);
-  const selection: UsageFilterSelection = state.selection;
 
   // A session id in the top bar scopes the whole page to one session. The
   // fleet-wide telemetry query is not run at all in that case: it answers a
@@ -260,6 +261,7 @@ export default async function UsagePage({
   // The live-session scope has no interval, so it is served by the Runtime's
   // read-only control-plane projection rather than by a Usage telemetry query.
   // Asking OpenLIT for it would request a window that does not exist.
+  const selection: UsageFilterSelection = state.selection;
   const queryString = selectionQueryString(selection);
   if (!isHistoricalUsageSelection(selection)) {
     const [live, mcpRuntimeResult] = await Promise.all([
@@ -570,7 +572,8 @@ async function renderSessionScopedPage(
             "The Control API credential is not configured, so the session diagnostics cannot be read."
           )
         })
-      : fetchSessionDiagnostics(
+      : (async () => {
+          const result = await fetchSessionDiagnostics(
           sessionId,
           {
             includeEfficiency: true,
@@ -586,11 +589,11 @@ async function renderSessionScopedPage(
             })
           },
           config
-        ).then((result) =>
-          result.kind === "ok"
+          );
+          return result.kind === "ok"
             ? { kind: "ok" as const, report: result.data }
-            : { kind: "failed" as const, failure: controlApiFailure(result) }
-        ),
+            : { kind: "failed" as const, failure: controlApiFailure(result) };
+        })(),
     loadOpenLITSessionUsage(sessionId, sessionQuerySelection(state.selection), {
       limit: viewState.spanLimit,
       offset: viewState.spanOffset,

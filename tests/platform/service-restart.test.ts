@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import { LABEL_AUTODEV_CONSOLE } from "@simulatorlife/autodev-runtime/platform/console-ensure";
 import {
   assessRouterIngress,
+  ingressReleaseNeedsReplacement,
   type KillSignal,
   LABEL_MODEL_ROUTER,
   LABEL_OPENCLI_PROXY,
@@ -18,6 +21,7 @@ import {
   SHARED_ROUTER_STATE_CONTRACT_VERSION,
   SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
+import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
 
 const PORTS: Record<ManagedServiceLabel, number> = {
   [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -1303,4 +1307,49 @@ test("failed zero-downtime Router generation activation preserves running job in
   assert.equal(status, 1);
   assert.ok(!fake.calls.includes(`bootout:${LABEL_MODEL_ROUTER}`));
   assert.equal(fake.runs.length, 0);
+});
+
+
+test("installer compares serving ingress release rather than its active worker", async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-ingress-code-"));
+  const closure = path.join(root, ".deps-0000000000000000", "node_modules");
+  mkdirSync(closure, { recursive: true });
+  const publish = (policy: string, worker: string) => {
+    const tree: RuntimeSourceTree = {
+      nodeModules: closure,
+      files: new Map([
+        ["package.json", JSON.stringify({ name: "@simulatorlife/autodev-runtime", type: "module", exports: {} })],
+        ["router/ingress-main.ts", 'import "./shared-state-ipc.ts";'],
+        ["router/shared-state-ipc.ts", policy],
+        ["router/server.ts", worker]
+      ])
+    };
+    const name = runtimeSourceGenerationName(tree);
+    const directory = path.join(root, name);
+    for (const [relative, content] of tree.files) {
+      const file = path.join(directory, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, content);
+    }
+    symlinkSync(closure, path.join(directory, "node_modules"));
+    return { tree, release: { name, directory, entry: path.join(directory, "router/server.ts") } };
+  };
+  try {
+    const old = publish("export const policy = 1;", "export const worker = 1;");
+    const workerOnly = publish("export const policy = 1;", "export const worker = 2;");
+    const changed = publish("export const policy = 2;", "export const worker = 2;");
+    const status = {
+      ingressReleaseName: old.release.name, activeReleaseName: changed.release.name,
+      activeGenerationId: "worker.resume-fixture", rollbackGenerationId: null, ready: true, generations: []
+    } satisfies Parameters<typeof ingressReleaseNeedsReplacement>[0];
+    assert.equal(await ingressReleaseNeedsReplacement(status, workerOnly.release, workerOnly.tree), false);
+    assert.equal(await ingressReleaseNeedsReplacement(status, changed.release, changed.tree), true);
+    assert.equal(await ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: changed.release.name }, changed.release, changed.tree), false);
+    assert.equal(await ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: null }, changed.release, changed.tree), true);
+    await assert.rejects(ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: "../invalid" }, changed.release, changed.tree), /Invalid serving ingress release identity/u);
+    writeFileSync(path.join(old.release.directory, "router/shared-state-ipc.ts"), "tampered");
+    await assert.rejects(ingressReleaseNeedsReplacement(status, changed.release, changed.tree), /content does not match/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
