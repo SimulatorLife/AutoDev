@@ -4,6 +4,8 @@ import path from "node:path";
 
 import {
   type AgentLimitReason,
+  type AllocationCandidateVerdict,
+  type AllocationRoleVerdict,
   ANTIGRAVITY_PROVIDERS,
   type ControlApiDiscoveredProviderModel,
   isRecord,
@@ -16,6 +18,7 @@ import {
   type ProviderAgentLimits,
   type ProviderRole,
   type ProviderRoleAssignment,
+  type RouterAllocationReason,
   type RoutingPolicyState
 } from "@simulatorlife/autodev-core";
 import {
@@ -43,10 +46,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
-import {
-  recordRouterAllocationDecision,
-  type RouterAllocationReason
-} from "./telemetry.ts";
+import { recordRouterAllocationDecision } from "./telemetry.ts";
 
 export const ROLE_NAMES = [
   "default",
@@ -1932,18 +1932,17 @@ export class RoutingPolicy {
     isIntentMatched: boolean,
     excluded: ReadonlySet<string>,
     now: number
-  ): {
-    eligible: boolean;
-    blocker: string | null;
-    reason:
-      | "selected"
-      | "intent_mismatch"
-      | "role_mcp_unavailable"
-      | "already_attempted"
-      | "quota_exhausted"
-      | "cooling_down"
-      | "candidate_unavailable";
-  } {
+  ):
+    | {
+      readonly eligible: boolean;
+      readonly blocker: null;
+      readonly reason: "selected";
+    }
+    | {
+      readonly eligible: boolean;
+      readonly blocker: string;
+      readonly reason: Exclude<RouterAllocationReason, "selected">;
+    } {
     if (!isIntentMatched)
       return {
         eligible: false,
@@ -1964,17 +1963,34 @@ export class RoutingPolicy {
       };
 
     const blocker = this.allocationBlocker(candidate, now);
+    if (!blocker) return { eligible: true, blocker: null, reason: "selected" };
     return {
       eligible: true,
       blocker,
-      reason: blocker?.startsWith("quota exhausted")
+      reason: blocker.startsWith("quota exhausted")
         ? "quota_exhausted"
         : blocker === "cooling down"
           ? "cooling_down"
-          : blocker
-            ? "candidate_unavailable"
-            : "selected"
+          : "candidate_unavailable"
     };
+  }
+
+  /**
+  The model a provider would serve a role with, even when it cannot serve
+  that role at all. An excluded provider still has a configured model, and
+  naming it says which model the operator would have to switch back on.
+  */
+  private excludedProviderModel(
+    provider: string,
+    tier: string | null,
+    scope: ProviderRole
+  ): string | null {
+    if (!tier) return null;
+    return (
+      this.governingAssignment(provider, scope)?.model ??
+      this.configuredModel(provider, tier) ??
+      null
+    );
   }
 
   private recordConfiguredProviderExclusions(
@@ -1984,9 +2000,7 @@ export class RoutingPolicy {
   ): void {
     if (!tier) return;
     for (const { provider } of this.excludedProviders(tier, scope)) {
-      const model =
-        this.governingAssignment(provider, scope)?.model ??
-        this.configuredModel(provider, tier);
+      const model = this.excludedProviderModel(provider, tier, scope);
       recordRouterAllocationDecision({
         provider,
         model: model ?? null,
@@ -2103,6 +2117,121 @@ export class RoutingPolicy {
       reasons,
       ([provider, reason]) => `${provider}: ${reason}`
     ).join("; ");
+  }
+
+  /**
+  The policy's verdict for every candidate of a role.
+
+  This is the same computation the selection path performs, so the verdict
+  an operator reads is the verdict the policy reached: a candidate the
+  verdict calls `excluded` is one the policy would refuse, and the reason
+  is the reason it would give. Reading it records nothing, so asking for
+  the verdict does not report an allocation.
+
+  The order is the configured one rather than a shuffled one, because a
+  verdict an operator reads must not change from one read to the next.
+  Within one priority band the policy shuffles its candidates to spread the
+  load, so `selected` names the highest-priority candidate that can serve
+  the role, not the one the next draw would happen to pick.
+  */
+  allocationVerdict(
+    role: string,
+    constraints: {
+      readonly provider?: string;
+      readonly model?: string;
+      readonly capability?: ProviderCapability;
+    } = {},
+    excluded: ReadonlySet<string> = new Set(),
+    now = Date.now()
+  ): readonly AllocationCandidateVerdict[] {
+    const scope: ProviderRole =
+      role === "orchestrator" ? "orchestrator" : "subagent";
+    const tier =
+      scope === "orchestrator"
+        ? this.config.orchestrator.tier
+        : this.tierForRole(role);
+    if (this.isAgentEnabled(role) === false) return [];
+    const candidates =
+      scope === "orchestrator"
+        ? this.orchestratorCandidates(() => 0)
+        : this.roleCandidates(role, () => 0);
+    const evaluated = new Map<string, AllocationCandidateVerdict>();
+    for (const candidate of candidates) {
+      const decision = this.evaluateAllocationCandidate(
+        candidate,
+        role,
+        this.isCandidateIntentMatched(candidate, constraints),
+        excluded,
+        now
+      );
+      evaluated.set(candidate.provider, {
+        provider: candidate.provider,
+        model: candidate.model,
+        status: decision.blocker === null ? "available" : "excluded",
+        reason: decision.blocker === null ? null : decision.reason,
+        detail: decision.blocker
+      });
+    }
+    // The verdict covers every provider the tier names, not only the ones
+    // that reached the chain: a provider that is switched off, or whose
+    // role is disabled, never becomes a candidate, and a verdict that
+    // omitted it would answer "why is claude not serving?" with silence.
+    const universe = tier ? this.effectiveProviderGroups(tier, scope).flat() : [];
+    const configured = tier ? this.excludedProviders(tier, scope) : [];
+    const blockers = tier ? this.tierServingBlockers(tier, scope) : null;
+    const verdicts: AllocationCandidateVerdict[] = [];
+    for (const provider of universe) {
+      const candidate = evaluated.get(provider);
+      if (candidate) {
+        verdicts.push(candidate);
+        continue;
+      }
+      const detail =
+        configured.find((entry) => entry.provider === provider)?.reason ??
+        (blockers?.disabled.includes(provider)
+          ? "the provider is switched off"
+          : blockers?.cannotDelegate.includes(provider)
+            ? "it cannot delegate"
+            : null);
+      if (!detail) continue;
+      verdicts.push({
+        provider,
+        model: this.excludedProviderModel(provider, tier, scope),
+        status: "excluded",
+        reason: "provider_ineligible",
+        detail
+      });
+    }
+    const preferred = verdicts.findIndex(
+      (verdict) => verdict.status === "available"
+    );
+    if (preferred !== -1)
+      verdicts[preferred] = { ...verdicts[preferred]!, status: "selected" };
+    return verdicts;
+  }
+
+  /**
+  One role's effective allocation verdict, with the tier it resolves to.
+  */
+  allocationRoleVerdict(
+    role: string,
+    constraints: {
+      readonly provider?: string;
+      readonly model?: string;
+      readonly capability?: ProviderCapability;
+    } = {},
+    excluded: ReadonlySet<string> = new Set(),
+    now = Date.now()
+  ): AllocationRoleVerdict {
+    const tier =
+      role === "orchestrator"
+        ? this.config.orchestrator.tier
+        : this.tierForRole(role);
+    return {
+      role,
+      tier,
+      candidates: this.allocationVerdict(role, constraints, excluded, now)
+    };
   }
 
   selectSessionCandidate(

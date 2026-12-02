@@ -20,6 +20,7 @@ import {
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
 const DISABLED_ASSIGNMENT = { priority: "disabled" as const, model: null };
+const STRING_COLLATOR = new Intl.Collator("en");
 setTelemetryExporter(new InMemorySpanExporter());
 const MINIMAX_TEST_MODEL = "MiniMax-test-model";
 const CLAUDE_DEFAULT_TEST_MODEL = "claude-default-test-model";
@@ -875,7 +876,7 @@ test("the orchestrator tier admits only providers that can delegate, however the
     policy
       .orchestratorCandidates(seeded(1))
       .map(({ provider }) => provider)
-      .sort(),
+      .sort(STRING_COLLATOR.compare),
     ["claude", "copilot", "opencli-chatgpt"]
   );
 });
@@ -1148,5 +1149,125 @@ test("admission asks whether the policy could select the candidate at all", () =
   assert.match(
     String(disabledModel.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })),
     /model is disabled/u
+  );
+});
+
+test("the effective allocation verdict names every candidate and why each was refused", () => {
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env,
+    {
+      isCooling: (provider: string) => provider === "claude",
+      quotaExclusion: (candidate: { provider: string }) =>
+        candidate.provider === "copilot"
+          ? {
+              scope: "all_models",
+              limitingWindowId: "weekly",
+              source: "quota-axi" as const,
+              resetsAt: "2026-12-06T00:00:00.000Z"
+            }
+          : null
+    }
+  );
+  const verdict = policy.allocationVerdict("explorer");
+  assert.ok(verdict.length > 0, "the explorer role has candidates to judge");
+  // Exactly one candidate is the one the policy would take.
+  assert.equal(
+    verdict.filter((candidate) => candidate.status === "selected").length,
+    1
+  );
+  const selected = verdict.find((candidate) => candidate.status === "selected");
+  assert.ok(selected);
+  assert.equal(selected?.reason, null);
+  assert.equal(selected?.detail, null);
+
+  // A cooling provider is refused, and the refusal says so.
+  const claude = verdict.find((candidate) => candidate.provider === "claude");
+  assert.equal(claude?.status, "excluded");
+  assert.equal(claude?.reason, "cooling_down");
+  assert.equal(claude?.detail, "cooling down");
+
+  // An exhausted provider is refused for its quota, not for its health.
+  const copilot = verdict.find((candidate) => candidate.provider === "copilot");
+  assert.equal(copilot?.status, "excluded");
+  assert.equal(copilot?.reason, "quota_exhausted");
+  assert.match(String(copilot?.detail), /quota exhausted/u);
+
+  // Every excluded candidate names a reason a consumer can group by.
+  for (const candidate of verdict) {
+    if (candidate.status !== "excluded") continue;
+    assert.ok(
+      candidate.reason,
+      `${candidate.provider} is excluded without a reason`
+    );
+    assert.ok(
+      candidate.detail,
+      `${candidate.provider} is excluded without a detail`
+    );
+  }
+
+  // The verdict is the configured order, not a shuffled one: two reads of
+  // the same state answer the same way.
+  assert.deepEqual(
+    policy.allocationVerdict("explorer").map((candidate) => candidate.provider),
+    verdict.map((candidate) => candidate.provider)
+  );
+});
+
+test("a disabled provider is refused by the verdict as ineligible, with its model named", () => {
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  policy.setProviderEnabled("claude", false);
+  const verdict = policy.allocationVerdict("explorer");
+  const claude = verdict.find((candidate) => candidate.provider === "claude");
+  assert.equal(claude?.status, "excluded");
+  assert.equal(claude?.reason, "provider_ineligible");
+  assert.match(String(claude?.detail), /switched off/u);
+  assert.ok(
+    claude?.model,
+    "an excluded provider still names the model it would have served"
+  );
+});
+
+test("the verdict and the selection agree on the candidate the policy would take", () => {
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env,
+    { isCooling: () => false, quotaExclusion: () => null }
+  );
+  const verdict = policy.allocationVerdict("explorer");
+  const selected = verdict.find((candidate) => candidate.status === "selected");
+  assert.ok(selected);
+  // The selection path never takes a candidate the verdict excludes. Within
+  // one priority band the policy shuffles its candidates, so it may take
+  // any of the usable ones rather than the one the verdict names.
+  const chosen = policy.selectSessionCandidate("explorer");
+  const chosenStatus = verdict.find(
+    (candidate) =>
+      candidate.provider === chosen.provider && candidate.model === chosen.model
+  )?.status;
+  assert.ok(
+    chosenStatus === "selected" || chosenStatus === "available",
+    `the selection took ${chosen.provider}/${chosen.model}, which the verdict calls ${chosenStatus}`
+  );
+  // Excluding every candidate the verdict names leaves the policy with
+  // nothing to serve, which is what the verdict said would happen.
+  assert.throws(
+    () =>
+      policy.selectSessionCandidate(
+        "explorer",
+        null,
+        new Set(
+          verdict.map(
+            (candidate) => `${candidate.provider}/${candidate.model ?? ""}`
+          )
+        )
+      ),
+    /unavailable|execution constraints/u
   );
 });

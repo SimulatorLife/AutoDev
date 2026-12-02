@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-import { GOAL_UI_HTML } from "../src/mcp/chatgpt-goal-ui.ts";
+import {
+  createGoalProbePermits,
+  GOAL_UI_CLAIM_TOOL,
+  GOAL_UI_HTML
+} from "../src/mcp/chatgpt-goal-ui.ts";
 
 type Message = Record<string, unknown>;
 
 function createHostFixture() {
+  let now = 0;
   const script = /<script>([\s\S]*?)<\/script>/u.exec(GOAL_UI_HTML)?.[1];
   assert.ok(script);
   const messages: Message[] = [];
@@ -37,6 +42,7 @@ function createHostFixture() {
   runInNewContext(script, {
     parent,
     window,
+    Date: { now: () => now },
     document: {
       getElementById(id: string) {
         return id === "send" ? button : status;
@@ -47,6 +53,7 @@ function createHostFixture() {
     button,
     status,
     messages,
+    advance(ms: number) { now += ms; },
     receive(data: Message, source: unknown = parent) {
       assert.ok(messageHandler);
       messageHandler({ source, data: { jsonrpc: "2.0", ...data } });
@@ -139,4 +146,119 @@ test("goal probe fails closed on failed authorization, host rejection, and teard
   assert.equal(unsupported.button.disabled, true);
   assert.equal(unsupported.messages.length, 1);
   assert.match(unsupported.status.textContent, /not qualified/u);
+});
+
+const automaticReady = {
+  method: "ui/notifications/tool-result",
+  params: {
+    structuredContent: {
+      probeReady: true,
+      probeMode: "automatic",
+      probePermit: "fixture-permit"
+    }
+  }
+};
+const toolHost = {
+  id: 1,
+  result: { protocolVersion: "2026-01-26", hostCapabilities: { serverTools: {} } }
+};
+const authorized = {
+  id: 3,
+  result: { structuredContent: { probeAuthorized: true } }
+};
+
+test("no-click probe requests a single permit before its one fixed follow-up", () => {
+  const host = createHostFixture();
+  host.receive(toolHost);
+  host.receive(automaticReady);
+  host.receive(automaticReady);
+  host.click();
+  assert.equal(host.messages.length, 3);
+  assert.deepEqual(host.messages[2], {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: {
+      name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+      arguments: { permit: "fixture-permit" }
+    }
+  });
+  host.receive(authorized, {});
+  assert.equal(host.messages.length, 3);
+  host.receive(authorized);
+  host.receive(authorized);
+  host.receive(automaticReady);
+  host.click();
+  assert.equal(host.messages.length, 4);
+  assert.deepEqual(host.messages[3], {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "ui/message",
+    params: {
+      role: "user",
+      content: [{
+        type: "text",
+        text: "AutoDev MCP Apps no-click transport probe. Reply exactly AUTODEV_GOAL_AUTO_PROBE_OK. Do not call tools or change any files."
+      }]
+    }
+  });
+});
+
+test("no-click probe stops on missing capability, denial, timeout or teardown", () => {
+  const unsupported = createHostFixture();
+  unsupported.receive(initialized);
+  unsupported.receive(automaticReady);
+  unsupported.receive(authorized);
+  unsupported.click();
+  assert.equal(unsupported.messages.length, 2);
+  for (const reason of ["denial", "timeout", "teardown"] as const) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive(automaticReady);
+    if (reason === "denial") {
+      host.receive({ id: 3, result: { isError: true } });
+    } else if (reason === "timeout") {
+      host.advance(15_000);
+    } else {
+      host.receive({ method: "ui/resource-teardown", id: 42 });
+    }
+    host.receive(authorized);
+    host.receive(automaticReady);
+    host.click();
+    assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 0);
+    assert.equal(host.button.disabled, true);
+  }
+});
+
+test("diagnostic permits are bounded, binding-specific, single-use and generation-scoped", () => {
+  let now = 0;
+  const permits = createGoalProbePermits(() => now);
+  const scope = {
+    conversationKey: "1234567890abcdef12345678",
+    role: "orchestrator",
+    workspace: "/projects/alpha",
+    session: "session-alpha"
+  };
+  const permit = permits.issue(scope);
+  for (const other of [
+    { ...scope, role: "worker" },
+    { ...scope, session: "session-beta" },
+    { ...scope, workspace: "/projects/beta" },
+    { ...scope, conversationKey: "abcdef1234567890abcdef12" }
+  ]) assert.equal(permits.claim(other, permit), false);
+  assert.equal(createGoalProbePermits(() => now).claim(scope, permit), false);
+  assert.throws(() => permits.issue(scope), /recent probe/u);
+  assert.equal(permits.claim(scope, permit), true);
+  assert.equal(permits.claim(scope, permit), false);
+  assert.throws(() => permits.issue(scope), /recent probe/u);
+  now = 60_000;
+  const next = permits.issue(scope);
+  assert.notEqual(next, permit);
+  assert.equal(permits.claim(scope, permit), false);
+  now += 60_000;
+  assert.equal(permits.claim(scope, next), false);
+  for (let i = 0; i < 256; i++) {
+    permits.issue({ ...scope, conversationKey: i.toString(16).padStart(24, "0") });
+  }
+  assert.throws(() => permits.issue(scope), /permit limit/u);
 });

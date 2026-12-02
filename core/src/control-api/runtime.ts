@@ -249,15 +249,46 @@ const routeDefinitionSchema = z
 
 const cooldownMapSchema = z.record(z.string(), z.unknown()).readonly();
 
+/**
+One candidate of one role, as the policy's verdict reads it.
+*/
+export const controlApiAllocationVerdictSchema = z
+  .object({
+    provider: z.string(),
+    model: z.string().nullable(),
+    status: z.enum(["selected", "available", "excluded"]),
+    reason: z.string().nullable(),
+    detail: z.string().nullable()
+  })
+  .readonly();
+
+/**
+One role's effective allocation verdict: the tier it resolves to and every
+candidate the policy considered for it.
+*/
+export const controlApiAllocationSchema = z
+  .object({
+    role: z.string(),
+    tier: z.string().nullable(),
+    candidates: z.array(controlApiAllocationVerdictSchema).readonly()
+  })
+  .readonly();
+
 export const controlApiRoutingResponseSchema = z
   .object({
     schema: z.literal(CONTROL_API_ROUTING_SCHEMA_ID),
     runtime: routingPolicyStateSchema,
     routes: z.array(routeDefinitionSchema).readonly(),
     cooldowns: cooldownMapSchema,
-    concurrency: controlApiConcurrencyStatusSchema.exactOptional()
+    concurrency: controlApiConcurrencyStatusSchema.exactOptional(),
+    allocation: z.array(controlApiAllocationSchema).readonly()
   })
   .readonly();
+
+export type ControlApiAllocationVerdict = z.infer<
+  typeof controlApiAllocationVerdictSchema
+>;
+export type ControlApiAllocation = z.infer<typeof controlApiAllocationSchema>;
 
 export type ControlApiRoutingResponse = z.infer<
   typeof controlApiRoutingResponseSchema

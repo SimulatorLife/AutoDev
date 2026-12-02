@@ -4,10 +4,16 @@ the command, registers this process in the recovery guard, and only then
 sends the start message. Loss of the private IPC channel cancels execution.
 No agent-facing transport, catalogue or alternate confinement policy.
 */
-import { execa } from "execa";
+import { spawn } from "node:child_process";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { CommandProcessTree } from "./command-process-tree.ts";
+import {
+  CommandProcessTree,
+  encodeExecutorLaunch,
+  observedExecutorGate,
+  observeExecutorGate,
+  releaseObservedExecutor
+} from "./command-process-tree.ts";
 import {
   recordLeaseTransition,
   SUPERVISED_NOT_STARTED_KEY,
@@ -127,37 +133,55 @@ async function executePreparedCommand(
   onCleanupUncertain: () => void
 ): Promise<CommandResult> {
   const started = performance.now();
-  const child = execa(prepared.executable, prepared.args, {
+  const payload = encodeExecutorLaunch({
+    program: prepared.executable, args: prepared.args, env: prepared.env
+  });
+  const gate = observedExecutorGate();
+  const child = spawn(gate.program, gate.args, {
     cwd: prepared.cwd,
-    env: prepared.env,
-    extendEnv: false,
+    env: gate.env,
     shell: false,
-    // Explicitly replace both private supervisor descriptors. Never let
-    // the confined command inherit IPC or the recovery inode.
-    stdio: ["ignore", "pipe", "pipe", "ignore", "ignore"],
-    buffer: false,
-    reject: false,
-    killDescendants: true
+    detached: true,
+    // FD 3 is a one-shot private launch channel, not supervisor IPC.
+    // FD 4, the original recovery inode, is never inherited.
+    stdio: ["ignore", "pipe", "pipe", "pipe", "ignore"]
   });
   const tree = new CommandProcessTree(child.pid);
   let termination: "cancelled" | "timed_out" | "output_limit" | null = null;
   let isCleanupFailed = false;
   let isRootExited = false;
+  let isLaunchReleased = false;
+  let isLaunchFailed = false;
   let isObserving = false;
   let cleanup: Promise<void> | undefined;
   let settlementTimer: ReturnType<typeof setTimeout> | undefined;
   const unsettled = Promise.withResolvers<undefined>();
+  const completed = Promise.withResolvers<{ exitCode: number | null }>();
+  child.on("error", () => {
+    isLaunchFailed = true;
+  });
+  child.once("close", (code) => completed.resolve({ exitCode: code }));
+  // Broken launch-channel writes must settle through the same cleanup path.
+  child.stdio[3]?.on("error", () => {
+    isLaunchFailed = true;
+    void terminate();
+  });
   const killUnsettledRoot = (): void => {
     if (isRootExited || child.pid === undefined) return;
     try {
-      child.nodeChildProcess.kill("SIGKILL");
+      child.kill("SIGKILL");
     } catch {
       // The caller retains its lease if cleanup remains uncertain.
     }
   };
   const terminate = (): Promise<void> => {
-    cleanup ??= tree
-      .terminate()
+    // Before release only trusted gate code could have run. Close its
+    // channel and reap the direct child even if its first snapshot failed.
+    if (!isLaunchReleased) {
+      child.stdio[3]?.destroy();
+      killUnsettledRoot();
+    }
+    cleanup ??= (isLaunchReleased ? tree.terminate() : Promise.resolve())
       .catch(() => {
         isCleanupFailed = true;
         // A failed host process inspection must not leave the root running.
@@ -194,7 +218,7 @@ async function executePreparedCommand(
     stderrCollector.append(chunk);
   });
   const observe = (): void => {
-    if (cleanup || isObserving || child.pid === undefined) return;
+    if (cleanup || isObserving || !isLaunchReleased || child.pid === undefined) return;
     isObserving = true;
     void tree
       .observe()
@@ -208,12 +232,11 @@ async function executePreparedCommand(
   };
   // The exit event precedes stream settlement. Reap known descendants
   // immediately, including those holding the command's output pipes open.
-  child.nodeChildProcess.once("exit", () => {
+  child.once("exit", () => {
     isRootExited = true;
     tree.markRootExited();
     void terminate();
   });
-  observe();
   const deadline = setTimeout(() => {
     requestTermination("timed_out");
   }, timeoutMs);
@@ -224,9 +247,20 @@ async function executePreparedCommand(
   if (signal.aborted) onAbort();
   const observations = setInterval(observe, PROCESS_OBSERVATION_INTERVAL_MS);
   observations.unref();
-  let result: Awaited<typeof child> | undefined;
+  let result: { exitCode: number | null } | undefined;
   try {
-    result = await Promise.race([child, unsettled.promise]);
+    if (!cleanup && child.pid !== undefined) {
+      try {
+        await observeExecutorGate(tree, () => !cleanup && !signal.aborted && !isRootExited);
+        releaseObservedExecutor(child, tree, payload,
+          () => !cleanup && !signal.aborted && !isRootExited,
+          () => { isLaunchReleased = true; });
+      } catch {
+        isLaunchFailed = true;
+      }
+      if (!isLaunchReleased || isLaunchFailed) void terminate();
+    }
+    result = await Promise.race([completed.promise, unsettled.promise]);
   } finally {
     clearTimeout(deadline);
     clearInterval(observations);
@@ -241,7 +275,7 @@ async function executePreparedCommand(
     return {
       commandId,
       status: "infrastructure_error",
-      exitCode: child.nodeChildProcess.exitCode,
+      exitCode: child.exitCode,
       durationMs: Math.round(performance.now() - started),
       stdout: "",
       stderr: "Command output did not settle after process cleanup; workspace lease retained.",
@@ -256,11 +290,13 @@ async function executePreparedCommand(
         ? "timed_out"
         : termination === "cancelled"
           ? "cancelled"
-          : result.exitCode === 0 && !result.failed
-            ? "succeeded"
-            : result.exitCode === undefined
-              ? "infrastructure_error"
-              : "failed";
+          : isLaunchFailed || !isLaunchReleased
+            ? "startup_failure"
+            : result.exitCode === 0
+              ? "succeeded"
+              : result.exitCode === null
+                ? "infrastructure_error"
+                : "failed";
   const outputTruncated = stdoutCollector.truncated || stderrCollector.truncated;
   return {
     commandId,
@@ -271,7 +307,9 @@ async function executePreparedCommand(
     stderr: (
       isCleanupFailed
         ? "Command descendant cleanup could not be verified."
-        : stderrCollector.toString()
+        : isLaunchFailed || (!isLaunchReleased && termination === null)
+          ? "Command launch gate could not establish executor ownership."
+          : stderrCollector.toString()
     ).slice(0, OUTPUT_LIMIT_BYTES),
     outputTruncated
   };

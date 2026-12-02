@@ -3,9 +3,15 @@ Track command descendants across process groups without blocking the broker.
 A process group is not a lifetime boundary. All command descendants inherit
 the command's Seatbelt profile, regardless of their process group.
 */
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
+import { Socket } from "node:net";
+import path from "node:path";
+import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
+import { isEntryPoint } from "../shared/entry-point.ts";
 
 const listProcesses = promisify(execFile);
 const PROCESS_LIST = "/bin/ps";
@@ -14,6 +20,106 @@ const CLEANUP_BUDGET_MS = 5000;
 const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
 const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/u;
+const EXECUTOR_GATE_ARGUMENT = "--executor-launch-gate";
+const EXECUTOR_GATE_MAX_BYTES = 1024 * 1024;
+
+export interface ObservedExecutorLaunch {
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/**
+The only process allowed before root observation is this trusted Node entry
+point. Its environment contains no provider or workspace-controlled loader
+options. The original executable, argv and env are sent over its private
+descriptor only after the independent supervisor establishes ownership.
+*/
+export function observedExecutorGate() {
+  return {
+    program: process.execPath,
+    args: [fileURLToPath(import.meta.url), EXECUTOR_GATE_ARGUMENT],
+    env: {}
+  };
+}
+
+/**
+The trusted gate has no shell, no alternate execution policy, and no child
+processes. EOF without one complete launch record cannot execute anything.
+POSIX execve preserves the observed root PID and process group.
+*/
+async function runExecutorGate(): Promise<void> {
+  const channel = new Socket({ fd: 3, readable: true, writable: false });
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  try {
+    for await (const chunk of channel) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buffer.length;
+      if (bytes > EXECUTOR_GATE_MAX_BYTES) throw new Error("Oversized launch record.");
+      chunks.push(buffer);
+    }
+    if (bytes === 0) return;
+    const launch = JSON.parse(Buffer.concat(chunks).toString("utf8")) as ObservedExecutorLaunch;
+    if (!path.isAbsolute(launch.program) || !Array.isArray(launch.args) ||
+        !launch.args.every((value) => typeof value === "string") ||
+        !launch.env || typeof launch.env !== "object" || Array.isArray(launch.env) ||
+        !Object.values(launch.env).every((value) => typeof value === "string") ||
+        typeof process.execve !== "function")
+      throw new Error("Invalid executor launch record.");
+    channel.destroy();
+    process.execve(launch.program, [launch.program, ...launch.args], launch.env);
+  } finally {
+    channel.destroy();
+  }
+}
+
+export function encodeExecutorLaunch(launch: ObservedExecutorLaunch): string {
+  if (typeof process.execve !== "function" || !path.isAbsolute(launch.program))
+    throw new Error("Observed executor launch requires an absolute POSIX executable.");
+  const payload = JSON.stringify(launch);
+  if (Buffer.byteLength(payload, "utf8") > EXECUTOR_GATE_MAX_BYTES)
+    throw new Error("Executor launch record exceeds the private gate limit.");
+  return payload;
+}
+
+/**
+Retry transient observations only while the gate has not received a launch
+record. No command/provider code can run during these retries. A failed
+observation after release still requires uncertain-cleanup handling.
+*/
+export async function observeExecutorGate(
+  tree: CommandProcessTree, canObserve: () => boolean
+): Promise<void> {
+  for (let attempt = 0; attempt < 3 && canObserve(); attempt++) {
+    try {
+      await tree.observe();
+      if (tree.hasObservedIndependentRoot) return;
+    } catch {
+      // The gate is still closed; retrying observation is not replaying work.
+    }
+  }
+  if (canObserve()) throw new Error("Executor launch gate could not establish process ownership.");
+}
+
+/** No asynchronous boundary between ownership/cancellation check and release. */
+export function releaseObservedExecutor(
+  child: ChildProcess, tree: CommandProcessTree, payload: string,
+  canRelease: () => boolean,
+  markReleased: () => void
+): boolean {
+  if (!canRelease() || child.exitCode !== null || child.signalCode !== null) return false;
+  if (!tree.hasObservedIndependentRoot)
+    throw new Error("Executor root identity or independent process group was not observed.");
+  const channel = child.stdio[3];
+  if (!(channel instanceof Writable) || channel.destroyed || !channel.writable)
+    throw new Error("Executor launch gate is unavailable.");
+  // An attempted write has an uncertain outcome until cleanup. Callers must
+  // not retry it. Never send the recovery inode or supervisor IPC descriptor.
+  markReleased();
+  channel.end(payload);
+  return true;
+}
 
 export interface ProcessRecord {
   readonly parent: number;
@@ -107,6 +213,11 @@ export class CommandProcessLedger {
   private readonly tracked = new Map<number, CommandProcessNode>();
   private rootStarted: string | undefined;
   private rootGroup: number | undefined;
+  private unverifiedGroupMembers = false;
+
+  get hasUnverifiedGroupMembers(): boolean {
+    return this.unverifiedGroupMembers;
+  }
 
   get observedRootStart(): string | undefined {
     return this.rootStarted;
@@ -114,6 +225,10 @@ export class CommandProcessLedger {
 
   get hasObservedRoot(): boolean {
     return this.rootStarted !== undefined;
+  }
+
+  get hasObservedIndependentRoot(): boolean {
+    return this.rootStarted !== undefined && this.rootGroup !== undefined;
   }
 
   observe(
@@ -186,6 +301,11 @@ export class CommandProcessLedger {
         }
         expandChildren(start);
       } else {
+        // A group with surviving but unanchored members is ambiguous, not
+        // empty. They may be previously unseen descendants or a reused
+        // numeric group. Never signal them or certify settlement.
+        if ([...processes.values()].some((record) => record.group === rootGroup && !isZombie(record)))
+          this.unverifiedGroupMembers = true;
         this.rootGroup = undefined;
       }
     }
@@ -243,6 +363,10 @@ export class CommandProcessTree {
     return this.ledger.hasObservedRoot;
   }
 
+  get hasObservedIndependentRoot(): boolean {
+    return this.ledger.hasObservedIndependentRoot;
+  }
+
   get observedIdentities() {
     return {
       observerStart: this.observerStart,
@@ -278,13 +402,19 @@ export class CommandProcessTree {
   async terminate(): Promise<void> {
     if (this.rootPid === undefined) return;
     const deadline = this.host.now() + CLEANUP_BUDGET_MS;
+    let failure: unknown;
+    const observeCleanup = async (): Promise<CommandProcessNode[]> => {
+      const live = await this.observe();
+      if (this.ledger.hasUnverifiedGroupMembers)
+        failure ??= new Error("Unanchored executor group members prevent verified settlement.");
+      return live;
+    };
     const inspect = async (): Promise<CommandProcessNode[]> => {
       if (this.host.now() >= deadline)
         throw new Error("Command process cleanup exceeded its observation budget.");
-      return this.observe();
+      return observeCleanup();
     };
     const frozen = new Map<number, string>();
-    let failure: unknown;
     const killObserved = (live: CommandProcessNode[]): void => {
       for (const node of live.sort((left, right) => right.depth - left.depth)) {
         if (this.rootExited && node.pid === this.rootPid) continue;
@@ -336,11 +466,11 @@ export class CommandProcessTree {
     // merely because the freeze phase consumed the available time. Use
     // fresh ledger evidence, never signal a cached numeric PID.
     try {
-      const live = await this.observe();
+      const live = await observeCleanup();
       killObserved(live);
       if (live.length > 0) {
         await this.host.pause(FREEZE_INTERVAL_MS);
-        if ((await this.observe()).length > 0)
+        if ((await observeCleanup()).length > 0)
           throw new Error("Command descendants did not exit after termination.");
       }
     } catch (error) {
@@ -350,4 +480,11 @@ export class CommandProcessTree {
     // whose earlier observation failed. Retain the recovery guard.
     if (failure) throw failure;
   }
+}
+
+if (isEntryPoint(import.meta.url) && process.argv[2] === EXECUTOR_GATE_ARGUMENT) {
+  // Fixed diagnostics only: the original launch may contain credentials.
+  await runExecutorGate().catch(() => {
+    process.exitCode = 126;
+  });
 }

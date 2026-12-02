@@ -8,6 +8,8 @@ import {
   UsageTracker
 } from "@simulatorlife/autodev-runtime/router/usage";
 
+const STRING_COLLATOR = new Intl.Collator("en");
+
 /**
 `UsageTracker`'s attribution diagnostics belong to `UsageTracker`.
 
@@ -44,7 +46,7 @@ function routerModules(directory: string): string[] {
     if (entry.isDirectory()) found.push(...routerModules(child));
     else if (entry.name.endsWith(".ts")) found.push(child);
   }
-  return found.sort();
+  return found.sort(STRING_COLLATOR.compare);
 }
 
 test("the usage module publishes one path into the tracker", () => {

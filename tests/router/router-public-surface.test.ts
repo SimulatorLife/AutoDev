@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 const repositoryRoot = path.join(import.meta.dirname, "..", "..");
+const STRING_COLLATOR = new Intl.Collator("en");
 
 function source(relativePath: string): string {
   return readFileSync(path.join(repositoryRoot, relativePath), "utf8");
@@ -20,7 +21,7 @@ function typescriptFiles(directory: string): string[] {
       found.push(path.relative(repositoryRoot, child));
     }
   }
-  return found.sort();
+  return found.sort(STRING_COLLATOR.compare);
 }
 
 test("no router module re-exports a symbol owned by another module", () => {

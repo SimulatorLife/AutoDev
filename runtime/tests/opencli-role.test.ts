@@ -17,6 +17,7 @@ import {
   executeOpencliRoleTurn,
   OPENCLI_ROLE_TURN_PATH,
   OPENCLI_ROUTER_AUTH_VARIABLE,
+  OpencliRoleTurnRejected,
   runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
 import {
@@ -91,6 +92,22 @@ test("delegation uses the authenticated browser owner with native role argv and 
   });
   assert.equal(invalid.status, 400);
   assert.equal(calls.length, 0);
+  process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = "incorrect-token";
+  await assert.rejects(runOpencliRoleTurn(task), OpencliRoleTurnRejected);
+  process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = token;
+  await assert.rejects(
+    runOpencliRoleTurn({ ...task, role: "unknown-role" }),
+    OpencliRoleTurnRejected
+  );
+  await assert.rejects(
+    runOpencliRoleTurn({ ...task, prompt: "" }),
+    OpencliRoleTurnRejected
+  );
+  await assert.rejects(
+    runOpencliRoleTurn(task, AbortSignal.abort()),
+    OpencliRoleTurnRejected
+  );
+  assert.equal(calls.length, 0, "definitive admission rejections cannot run a browser turn");
 
   assert.deepEqual(await runOpencliRoleTurn(task), {
     outputText: "PONG",
@@ -124,6 +141,7 @@ test("delegation uses the authenticated browser owner with native role argv and 
     runOpencliRoleTurn(task),
     (cause: unknown) =>
       cause instanceof OpencliCommandError &&
+      !(cause instanceof OpencliRoleTurnRejected) &&
       cause.code === "APP_NOT_FOUND" &&
       cause.exitCode === 1 &&
       cause.message === error?.message

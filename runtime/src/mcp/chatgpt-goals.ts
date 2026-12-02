@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
+import { closeSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
@@ -11,6 +11,7 @@ import {
   privateRead,
   privateWrite
 } from "../shared/private-service-files.ts";
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 
 const MAX_SCOPES = 1024;
 const MAX_RECENT_IDEMPOTENCY_KEYS = 128;
@@ -283,22 +284,23 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
 
   function withWriteLock<T>(operation: () => T): T {
     ensurePrivateDirectory(root);
-    const lock = path.join(root, ".write.lock");
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        throw new Error(
-          "The goal store is busy; refresh the revision and retry.",
-          { cause: error }
-        );
-      }
-      throw error;
+    // Only a short synchronous atomic file transaction is protected here.
+    // Unlike a directory-creation sentinel, the kernel lease is released
+    // when the writer exits, including on a crash.
+    const lease = tryAcquireRuntimeDirectoryLease(root, "exclusive");
+    if (lease === null) {
+      throw new Error("The goal store is busy; refresh the revision and retry.");
     }
     try {
+      assertPrivateDirectory(root);
+      // An existing pre-lease sentinel may belong to an older live writer.
+      // Never silently discard it or infer settlement from its age.
+      if (lstatSync(path.join(root, ".write.lock"), { throwIfNoEntry: false })) {
+        throw new Error("The prior goal writer lock is unsettled; operator reconciliation is required.");
+      }
       return operation();
     } finally {
-      rmdirSync(lock);
+      closeSync(lease);
     }
   }
 

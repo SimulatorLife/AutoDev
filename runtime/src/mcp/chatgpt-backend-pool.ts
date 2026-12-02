@@ -654,6 +654,7 @@ class PooledBackendController {
   private readonly spec: PooledBackendSpec;
   private readonly workspaceControl: WorkspaceControl | undefined;
   private readonly changeExternalWorkspace: ChatgptBackendPoolOptions["changeExternalWorkspace"];
+  private readonly isExternalSwitching: ChatgptBackendPoolOptions["isExternalSwitching"];
   private readonly allowed: Set<string>;
   private readonly gatewayEnv: Record<string, string>;
   private readonly commandsScheduler: CommandScheduler | undefined;
@@ -700,6 +701,7 @@ class PooledBackendController {
     this.spec = spec;
     this.workspaceControl = options.admission?.workspaceControl;
     this.changeExternalWorkspace = options.changeExternalWorkspace;
+    this.isExternalSwitching = options.isExternalSwitching;
     this.allowed = new Set(spec.tools);
     this.gatewayEnv = options.gatewayEnv;
     this.commandsScheduler = options.commandsScheduler;
@@ -1307,6 +1309,7 @@ class PooledBackendController {
         tools: this.spec.tools,
         control: this.workspaceControl,
         conversationKey: chatgptConversationKey,
+        ...(this.isExternalSwitching && { isWorkspaceChanging: this.isExternalSwitching }),
         changeWorkspace: this.changeExternalWorkspace ?? (async () => { throw new Error("Workspace switching is unavailable."); })
       });
       await server.connect(transport);
@@ -2817,11 +2820,21 @@ export async function startChatgptBackendPool(
       const destination = control.resolve(nomination);
       if (previous?.workspace === destination)
         return control.select(key, role, destination, false);
+      const goalIsClear = () =>
+        !previous || control.goals.get({
+          conversationKey: key,
+          role,
+          workspace: previous.workspace,
+          session: previous.session
+        }).goal === null;
+      if (!goalIsClear()) {
+        throw new Error("Clear the current goal before changing workspace; goal ownership never moves.");
+      }
       if (previous && (!idle(key, previous.session) || !await delegationSettled(key, role, previous, metadata))) {
         throw new Error("The previous workspace has active or unverified delegation or task activity; settle it before changing workspace.");
       }
       return control.select(key, role, destination, true, (session) =>
-        session === previous?.session && idle(key, session)
+        session === previous?.session && idle(key, session) && goalIsClear()
       );
     } finally {
       switching.delete(fence);

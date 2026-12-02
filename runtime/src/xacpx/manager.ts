@@ -100,6 +100,7 @@ import {
   buildOpencliRoleTaskSpec,
   isOpencliProvider,
   type OpencliRoleTaskSpec,
+  OpencliRoleTurnRejected,
   type OpencliRunner,
   type OpencliRunResult,
   runOpencliRoleTurn
@@ -941,13 +942,15 @@ async function defaultAcpTransportFactory(
       }
     );
   }
+  let isRetiring = false;
   let closing: Promise<void> | undefined;
   return {
     target,
     isAlive: () =>
-      child.exitCode === null && child.signalCode === null && !closing,
-    close: () =>
-      (closing ??= (async () => {
+      child.exitCode === null && child.signalCode === null && !isRetiring,
+    close: () => {
+      isRetiring = true;
+      return (closing ??= (async () => {
         // Keep IPC connected for the supervisor's fixed diagnostic. A lost
         // IPC channel still closes its launch gate and starts cleanup.
         if (child.connected) {
@@ -964,7 +967,13 @@ async function defaultAcpTransportFactory(
           throw new ExecutorCleanupFailure(
             cleanupReason ?? "supervisor_exit_unknown"
           );
-      })())
+      })().catch((error: unknown) => {
+        // The supervisor can settle after the caller's deadline. A rejected
+        // wait must not permanently cache a stale settlement result.
+        closing = undefined;
+        throw error;
+      }));
+    }
   };
 }
 
@@ -1225,15 +1234,12 @@ async function verifyAcpAuthentication(
     throw RequestError.authRequired();
 }
 
-/** SDK disposal is best-effort; the owned transport's settlement is the
-cleanup authority. Never allow a local close exception to skip that
-settlement or to override verified process cleanup. */
-async function disposeAcpTransport(
-  transport: AcpTransportConnection,
+/** Dispose only local SDK resources; this is not executor settlement. */
+function disposeAcpClient(
   connection: ClientConnection | undefined,
   activeSession?: ActiveSession,
   cause?: unknown
-): Promise<void> {
+): unknown {
   let sdkFailure: unknown;
   try {
     activeSession?.dispose();
@@ -1245,6 +1251,18 @@ async function disposeAcpTransport(
   } catch (error) {
     sdkFailure ??= error;
   }
+  return sdkFailure;
+}
+
+/** The owned transport's settlement is the cleanup authority. Never allow
+a local SDK close exception to skip or override verified process cleanup. */
+async function disposeAcpTransport(
+  transport: AcpTransportConnection,
+  connection: ClientConnection | undefined,
+  activeSession?: ActiveSession,
+  cause?: unknown
+): Promise<void> {
+  const sdkFailure = disposeAcpClient(connection, activeSession, cause);
   if (transport.close) {
     await transport.close();
   } else if (sdkFailure !== undefined) {
@@ -1475,6 +1493,16 @@ export class XacpxSessionManager {
           transport
         })
       : undefined;
+  }
+
+  private settleRecoveryTicket(ticket: ExecutorTicket | undefined): void {
+    if (!ticket) return;
+    recordLeaseTransition(ticket.receipt, ACP_EXECUTOR_SETTLED);
+    appendExecutorDiagnostic(ticket.diagnostics, {
+      event: "settlement",
+      at: new Date().toISOString(),
+      outcome: "settled"
+    });
   }
 
   private closeRecoveryTicket(ticket: ExecutorTicket | undefined): void {
@@ -2101,6 +2129,7 @@ export class XacpxSessionManager {
         signal?.addEventListener("abort", abort, { once: true });
         let result: OpencliRunResult;
         let ticket: ExecutorTicket | undefined;
+        let isRunnerInvoked = false;
         isExecutorStarted = true;
         recordLaunch("started", plan.session);
         try {
@@ -2109,6 +2138,7 @@ export class XacpxSessionManager {
             request.sessionId,
             "OpenCLI request submitted; awaiting provider"
           );
+          isRunnerInvoked = true;
           result = await this.opencliRunner(plan.task, controller.signal);
           this.reportTurnProgress(
             request.sessionId,
@@ -2129,17 +2159,22 @@ export class XacpxSessionManager {
             );
           }
           opencli.conversationId = result.conversationId;
-          if (ticket) {
-            recordLeaseTransition(ticket.receipt, ACP_EXECUTOR_SETTLED);
-            appendExecutorDiagnostic(ticket.diagnostics, {
-              event: "settlement",
-              at: new Date().toISOString(),
-              outcome: "settled"
-            });
-          }
+          this.settleRecoveryTicket(ticket);
         } catch (error) {
           isOpencliCancelled = controller.signal.aborted;
-          opencli.uncertain = true;
+          if (!isRunnerInvoked || error instanceof OpencliRoleTurnRejected) {
+            // The local owner or authenticated service definitively refused
+            // admission. There is no remote turn to cancel or reconcile.
+            isExecutorStarted = false;
+            try {
+              this.settleRecoveryTicket(ticket);
+            } catch (settlementError) {
+              opencli.uncertain = true;
+              throw settlementError;
+            }
+          } else {
+            opencli.uncertain = true;
+          }
           throw error;
         } finally {
           this.closeRecoveryTicket(ticket);
@@ -2473,6 +2508,39 @@ export class XacpxSessionManager {
 
   hasUncertainCoordinatorCleanup(coordinatorSession: string): boolean {
     return this.uncertainCoordinatorCleanup.has(coordinatorSession);
+  }
+
+  /**
+  Only the exclusive journal owner calls this after verifying every admitted
+  executor's settlement. A timed-out close can leave an otherwise dead
+  transport and its pin in memory. Drop those local resources without sending
+  another provider request or waiting on a previously rejected close.
+  */
+  retireVerifiedSettledWorkers(
+    coordinatorSession: string,
+    workerSessions: readonly string[]
+  ): boolean {
+    if (!this.hasUncertainCoordinatorCleanup(coordinatorSession)) return false;
+    const owned = this.listPinnedSessions().filter(
+      (session) => session.parentSessionId === coordinatorSession
+    );
+    const requested = new Set(workerSessions);
+    if (owned.length !== requested.size ||
+        owned.some((session) => !requested.has(session.sessionId)) ||
+        workerSessions.some((id) => this.activeTurns.has(id) ||
+          this.closingSessions.has(id) || this.opencliSessions.get(id)?.active)) {
+      return false;
+    }
+    for (const id of workerSessions) {
+      const live = this.liveSessions.get(id);
+      if (live) {
+        disposeAcpClient(live.connection, live.activeSession);
+        this.liveSessions.delete(id);
+      }
+      this.clearPinnedSession(id);
+      this.finishSessionActivity(id);
+    }
+    return true;
   }
 
   /**

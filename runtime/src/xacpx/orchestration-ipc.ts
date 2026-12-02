@@ -145,6 +145,8 @@ const ACTIVE_STATUSES = new Set<XacpxTaskStatus>([
 const MAX_WATCH_TIMEOUT_MS = 60_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_CONCURRENT_CHILDREN = 4;
+const RECOVERY_RECHECK_INTERVAL_MS = 1000;
+const RECOVERY_RECHECK_BUDGET_MS = 30_000;
 
 
 
@@ -204,6 +206,7 @@ export async function startXacpxOrchestrationIpcServer(
   const quarantined = new Set<string>();
   const recoveryTickets = new Map<string, string[]>();
   const receiptRecovery = new Set<string>();
+  const recoveryRechecks = new Map<string, ReturnType<typeof setTimeout>>();
   const closingCoordinators = new Set<string>();
   const persistenceFailures = new Set<string>();
   let isClosing = false;
@@ -252,32 +255,86 @@ export async function startXacpxOrchestrationIpcServer(
     journal.discardTickets(tickets ?? []);
   }
 
-  function coordinatorHasOutstandingWork(session: string): boolean {
-    return listCoordinatorWorkers(session).length > 0 ||
-      workerOperations.keys().some((worker) => workerToCoordinator.get(worker) === session) ||
+  function coordinatorHasActiveWork(session: string): boolean {
+    return workerOperations.keys().some((worker) => workerToCoordinator.get(worker) === session) ||
       tasks.values().some((task) => task.coordinatorSession === session && !isTerminal(task.status)) ||
       peerController.snapshot(session).some((peer) => peer.status === "running");
+  }
+
+  function coordinatorHasOutstandingWork(session: string): boolean {
+    return listCoordinatorWorkers(session).length > 0 || coordinatorHasActiveWork(session);
+  }
+
+  function cancelRecoveryRecheck(session: string): void {
+    clearTimeout(recoveryRechecks.get(session));
+    recoveryRechecks.delete(session);
+  }
+
+  /**
+  A late supervisor receipt must unblock its coordinator without requiring
+  another delegation or an operator action. Bound the observation window;
+  subsequent authorized requests still re-evaluate durable evidence.
+  */
+  function scheduleRecoveryRecheck(session: string): void {
+    if (isClosing || closingCoordinators.has(session) ||
+        !journals.has(session) || persistenceFailures.has(session) ||
+        recoveryRechecks.has(session) || !recoveryTickets.get(session)?.length) return;
+    const deadline = performance.now() + RECOVERY_RECHECK_BUDGET_MS;
+    const recheck = (): void => {
+      if (isClosing || closingCoordinators.has(session) || !journals.has(session)) {
+        cancelRecoveryRecheck(session);
+        return;
+      }
+      try {
+        reconcileRecoveredCoordinator(session);
+      } catch {
+        persistenceFailures.add(session);
+      }
+      if (persistenceFailures.has(session) ||
+          (!receiptRecovery.has(session) && !manager.hasUncertainCoordinatorCleanup(session)) ||
+          performance.now() >= deadline) {
+        cancelRecoveryRecheck(session);
+        return;
+      }
+      recoveryRechecks.set(session, setTimeout(recheck, RECOVERY_RECHECK_INTERVAL_MS).unref());
+    };
+    recoveryRechecks.set(session, setTimeout(recheck, RECOVERY_RECHECK_INTERVAL_MS).unref());
   }
 
   function reconcileRecoveredCoordinator(session: string): void {
     const recovered = receiptRecovery.has(session);
     const lateSettlement = manager.hasUncertainCoordinatorCleanup(session);
     if ((!recovered && !lateSettlement) || persistenceFailures.has(session) ||
-        coordinatorHasOutstandingWork(session)) return;
+        coordinatorHasActiveWork(session)) return;
     const journal = journals.get(session);
     const tickets = recoveryTickets.get(session);
     // An empty set is not proof of a current-generation uncertain launch.
     // Never replace lost or malformed machine evidence with terminal tasks.
     if (!journal || !mayHaveExecuted.has(session) || !tickets ||
-        (lateSettlement && tickets.length === 0) || !journal.ticketsSettled(tickets)) return;
+        (lateSettlement && tickets.length === 0)) return;
+    if (!journal.ticketsSettled(tickets)) {
+      scheduleRecoveryRecheck(session);
+      return;
+    }
     // A detached executor can finish after the caller's cleanup deadline.
-    // The same durable proof used for predecessor recovery suffices once
-    // the current owner has no surviving worker or in-flight operation.
+    // A failed close can retain an inert SDK handle and pin even when all
+    // executors have now settled. Retire these only on the journal owner's
+    // proof covering every admitted executor, and never while a turn runs.
+    const workers = listCoordinatorWorkers(session);
+    if (workers.length > 0 &&
+        (!lateSettlement || !manager.retireVerifiedSettledWorkers(
+          session, workers.map((worker) => worker.sessionId)
+        ))) {
+      scheduleRecoveryRecheck(session);
+      return;
+    }
+    if (coordinatorHasOutstandingWork(session)) return;
     peerController.cancelPendingForCoordinator(session);
     publishCleanCheckpoint(session);
     manager.acknowledgeCoordinatorSettlement(session);
     quarantined.delete(session);
     receiptRecovery.delete(session);
+    cancelRecoveryRecheck(session);
   }
 
   const formatAgentDisplayName = (session: PinnedSessionRecord): string =>
@@ -622,6 +679,7 @@ export async function startXacpxOrchestrationIpcServer(
             mayHaveExecuted.delete(coordinatorSession);
             recoveryTickets.delete(coordinatorSession);
             receiptRecovery.delete(coordinatorSession);
+            cancelRecoveryRecheck(coordinatorSession);
             manager.unregisterCoordinatorRecovery(coordinatorSession);
             persistenceFailures.delete(coordinatorSession);
             journal.close();
@@ -689,8 +747,12 @@ export async function startXacpxOrchestrationIpcServer(
             manager.unregisterCoordinatorRecovery(coordinatorSession);
             recoveryTickets.delete(coordinatorSession);
             receiptRecovery.delete(coordinatorSession);
+            cancelRecoveryRecheck(coordinatorSession);
           } finally {
             closingCoordinators.delete(coordinatorSession);
+            if (manager.hasUncertainCoordinatorCleanup(coordinatorSession)) {
+              scheduleRecoveryRecheck(coordinatorSession);
+            }
           }
           for (const [id, task] of tasks) if (task.coordinatorSession === coordinatorSession) tasks.delete(id);
           for (const [id, group] of groups) if (group.coordinatorSession === coordinatorSession) groups.delete(id);
@@ -1341,8 +1403,7 @@ export async function startXacpxOrchestrationIpcServer(
   });
 
   function checkpointSettledCoordinator(session: string): void {
-    if (!journals.has(session) || persistenceFailures.has(session) ||
-        coordinatorHasOutstandingWork(session)) return;
+    if (!journals.has(session) || persistenceFailures.has(session)) return;
     if (quarantined.has(session) || manager.hasUncertainCoordinatorCleanup(session)) {
       // Recheck only authoritative receipts; failure to persist remains
       // fail-closed and must not escape the task completion finalizer.
@@ -1350,6 +1411,7 @@ export async function startXacpxOrchestrationIpcServer(
       catch { persistenceFailures.add(session); }
       return;
     }
+    if (coordinatorHasOutstandingWork(session)) return;
     // Only the live owner can certify settlement. An imported dirty journal
     // stays quarantined even when all its historical tasks are terminal.
     // Pending approvals cannot survive the loss of their target transports.
@@ -1409,12 +1471,14 @@ export async function startXacpxOrchestrationIpcServer(
     recoveryTickets.set(session, []);
     receiptRecovery.delete(session);
     quarantined.delete(session);
+    cancelRecoveryRecheck(session);
     return { reconciled: true, coordinatorSession: session };
   }
 
   let closePromise: Promise<void> | undefined;
   const close = async (): Promise<void> => {
     isClosing = true;
+    for (const session of recoveryRechecks.keys()) cancelRecoveryRecheck(session);
     peerController.close();
     for (const execution of executions.values()) {
       execution.controller.abort();

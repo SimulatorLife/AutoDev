@@ -1064,7 +1064,7 @@ and deployment.
 ### Bounded output settlement and task ownership
 
 **2026-11-27 follow-up (source implemented; live acceptance pending).**
-The executor now bounds the wait for Execa output settlement to one second
+The independent executor bounds the wait for subprocess output settlement to one second
 after its process-tree cleanup. A descendant missed by the observer can
 retain inherited output descriptors after root exit. When the grace expires,
 the executor closes its read streams, reports an infrastructure error with
@@ -1457,3 +1457,30 @@ than documented:
   workspace is reviewed.
 
 Until these gates pass, the command capability is proposed, not production-ready.
+
+
+### Shared observed executor launch gate
+
+Commands and ACP supervisors use the same trusted Node gate and process
+ledger. The gate starts in its own process group with an empty environment
+and a private launch descriptor, not provider or workspace-controlled code.
+Only after root PID/start identity and group ownership are observed may the
+supervisor send a complete bounded launch record. POSIX exec replaces the
+gate with the original executable in the same PID, preserving the approved
+argv, cwd, environment and sandbox. No shell, supervisor IPC or recovery
+descriptor reaches the payload. Missing/incomplete launch records cannot
+execute work. The supervisor may retry initial snapshots before release;
+observation errors after release still require verified settlement or a
+retained recovery guard. This addresses the short-lived-root observation
+race, not the inherent inability of periodic snapshots to prove ownership
+of arbitrary descendants escaping between observations. Existing leases
+are never retroactively certified by installing this change.
+
+The independently supervised Commands path uses the direct Node child
+handle for its private launch descriptor, bounded output streams and
+identity-checked cleanup; it does not invoke Execa's numeric process-group
+kill fallback. Ordinary short-lived Runtime subprocesses continue to use
+the existing Execa runner. Regression tests cover the real exec gate,
+literal arguments, environment forwarding, initial observation retries,
+cancellation and incomplete launch records. macOS installed qualification
+remains required.

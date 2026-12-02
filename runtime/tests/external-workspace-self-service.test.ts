@@ -11,6 +11,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -29,6 +30,7 @@ import {
 } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
 import {
+  createWorkspaceControlServer,
   nominatedWorkspacePaths,
   WORKSPACE_CONTROL_TOOLS
 } from "../src/mcp/workspace-control.ts";
@@ -235,6 +237,82 @@ test("self-service assignments are idempotent, renewal preserves scope, switchin
     })?.session,
     override.binding.session
   );
+});
+
+test("workspace switching fences every goal operation until settlement", async () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-switch-fence-"));
+  const f = fixture(root.path);
+  const admission = createGatewayAdmission({
+    repositoryRoot: f.projectA,
+    home: f.home,
+    codexHome: f.codexHome,
+    node: process.execPath,
+    catalogueWorkspace: f.projectA,
+    runtimeSource: path.resolve(import.meta.dirname, "../src")
+  });
+  const control = admission.workspaceControl;
+  assert.ok(control);
+  control.select(A, ROLE, f.projectA, false);
+  let changing = false;
+  const server = createWorkspaceControlServer({
+    role: ROLE,
+    control,
+    tools: [...WORKSPACE_CONTROL_TOOLS],
+    conversationKey: () => A,
+    isWorkspaceChanging(key, role) {
+      return key === A && role === ROLE && changing;
+    },
+    changeWorkspace: async () => assert.fail("unexpected switch")
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "goal-fence-test", version: "1.0.0" });
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const call = (name: string, arguments_: Record<string, unknown>) =>
+      client.callTool({ name, arguments: arguments_ });
+    const initial = {
+      title: "Goal fence test",
+      expectedRevision: 0,
+      idempotencyKey: "goal-fence-set-0001"
+    };
+    assert.equal((await call("set_goal", initial)).isError ?? false, false);
+    changing = true;
+    for (const [name, args] of [
+      ["get_goal", {}],
+      ["set_goal", initial],
+      ["update_goal", {
+        expectedRevision: 1,
+        idempotencyKey: "goal-fence-update-0001",
+        status: "paused"
+      }],
+      ["clear_goal", {
+        expectedRevision: 1,
+        idempotencyKey: "goal-fence-clear-0001"
+      }]
+    ] as const) {
+      const response = await call(name, args);
+      assert.equal(response.isError, true);
+      assert.match(JSON.stringify(response), /workspace change is in progress/u);
+    }
+    changing = false;
+    const binding = control.get(A, ROLE);
+    assert.ok(binding);
+    const current = control.goals.get({
+      conversationKey: A,
+      role: ROLE,
+      workspace: binding.workspace,
+      session: binding.session
+    });
+    assert.equal(current.revision, 1);
+    assert.equal(current.goal?.status, "open");
+    assert.equal((await call("clear_goal", {
+      expectedRevision: 1,
+      idempotencyKey: "goal-fence-clear-0001"
+    })).isError ?? false, false);
+  } finally {
+    await Promise.allSettled([client.close(), server.close()]);
+  }
 });
 
 const BACKEND = `
@@ -491,6 +569,19 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       goal: null,
       continuationTransport: "unqualified"
     });
+    // An existing goal must not disappear into an abandoned binding.
+    const refusedGoalSwitch = await callWorkspace("change_workspace", {
+      workspace: "RacingGame"
+    }, rawA);
+    assert.equal(refusedGoalSwitch.isError, true);
+    assert.match(content(refusedGoalSwitch), /Clear the current goal before changing workspace/u);
+    assert.equal(goalPayload(await callWorkspace("get_goal", {}, rawA)).revision, 2);
+    const sameWorkspace = await callWorkspace("change_workspace", {
+      workspace: f.projectA
+    }, rawA);
+    assert.equal(sameWorkspace.isError ?? false, false);
+    assert.equal(goalPayload(await callWorkspace("get_goal", {}, rawA)).revision, 2);
+
     const clearGoal = {
       expectedRevision: 2,
       idempotencyKey: "clear-goal-key-000001"

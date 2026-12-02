@@ -9,7 +9,11 @@ import {
   InstrumentType
 } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import type { Candidate } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  type Candidate,
+  RoutingPolicy
+} from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import {
   ATTR_AUTODEV_GIT_ATTRIBUTION,
   ATTR_AUTODEV_GIT_PARTIAL,
@@ -177,6 +181,25 @@ test("physical attempt spans retain only a source-confirmed conversation thread 
   endAttemptSpan(unattributed, { status: "ok" });
   const attempts = findAttemptSpans(snapshotSpans());
   assert.equal(attempts[1]?.attributes["gen_ai.conversation.id"], undefined);
+});
+
+test("reading the allocation verdict records no allocation span", () => {
+  installExporter();
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  const verdict = policy.allocationVerdict("explorer");
+  assert.ok(verdict.length > 0, "the verdict has candidates to judge");
+  const allocation = snapshotSpans().filter(
+    (span) => span.name === "autodev.router.allocation"
+  );
+  assert.equal(
+    allocation.length,
+    0,
+    "asking for the verdict must not report an allocation"
+  );
 });
 
 test("Router allocation spans report bounded candidate outcomes without request details", () => {

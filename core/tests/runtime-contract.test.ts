@@ -164,7 +164,29 @@ test("routing response validates schema and policy state", () => {
         }
       ],
       cooldowns: {},
-      concurrency: CONCURRENCY
+      concurrency: CONCURRENCY,
+      allocation: [
+        {
+          role: "orchestrator",
+          tier: "orchestrator",
+          candidates: [
+            {
+              provider: "codex",
+              model: "gpt-5",
+              status: "selected",
+              reason: null,
+              detail: null
+            },
+            {
+              provider: "claude",
+              model: "claude-opus-5-5",
+              status: "excluded",
+              reason: "provider_ineligible",
+              detail: "the provider is switched off"
+            }
+          ]
+        }
+      ]
     }).success,
     true
   );

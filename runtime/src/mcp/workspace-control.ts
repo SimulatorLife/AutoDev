@@ -24,6 +24,8 @@ import {
 } from "./chatgpt-goals.ts";
 
 import {
+  createGoalProbePermits,
+  GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_NAME,
@@ -34,7 +36,8 @@ import {
 export const WORKSPACE_CONTROL_SERVER = "workspace";
 export const WORKSPACE_CONTROL_TOOLS = [
   "list_workspaces", "get_workspace", "set_workspace", "change_workspace",
-  "get_goal", "set_goal", "update_goal", "clear_goal", GOAL_UI_TOOL
+  "get_goal", "set_goal", "update_goal", "clear_goal", GOAL_UI_TOOL,
+  GOAL_UI_CLAIM_TOOL
 ] as const;
 export type WorkspaceControlTool = typeof WORKSPACE_CONTROL_TOOLS[number];
 
@@ -52,11 +55,16 @@ export interface WorkspaceControl {
   ): { workspace: string; session: string };
 }
 
+// The gateway-owned control object survives idle backend disposal. Keeping
+// permits here prevents a remounted UI or restarted backend from reusing one.
+const probePermitsByControl = new WeakMap<WorkspaceControl, ReturnType<typeof createGoalProbePermits>>();
+
 export function createWorkspaceControlServer(options: {
   readonly role: string;
   readonly control: WorkspaceControl;
   readonly tools: readonly string[];
   readonly conversationKey: (metadata: unknown) => string | null;
+  readonly isWorkspaceChanging?: (key: string, role: string) => boolean;
   readonly changeWorkspace: (
     key: string, role: string, nomination: string, metadata: unknown
   ) => Promise<{ workspace: string; session: string }>;
@@ -66,11 +74,15 @@ export function createWorkspaceControlServer(options: {
   const result = (value: unknown): CallToolResult => ({
     content: [{ type: "text", text: JSON.stringify(value) }]
   });
-  const execute = async (meta: unknown, operation: (key: string) => unknown | Promise<unknown>): Promise<CallToolResult> => {
+  const execute = async <T>(
+    meta: unknown,
+    operation: (key: string) => T | Promise<T>,
+    render: (value: T) => CallToolResult = result
+  ): Promise<CallToolResult> => {
     try {
       const key = options.conversationKey(meta);
       if (!key) throw new Error("A platform conversation identity is required.");
-      return result(await operation(key));
+      return render(await operation(key));
     } catch (error) {
       return {
         isError: true,
@@ -95,11 +107,14 @@ export function createWorkspaceControlServer(options: {
     return binding ? { status: "assigned", workspace: binding.workspace } : { status: "unbound" };
   }));
 
-  const executeForAssignedWorkspace = (
+  const executeForAssignedWorkspace = <T>(
     meta: unknown,
-    operation: (scope: ChatgptGoalScope) => unknown | Promise<unknown>
+    operation: (scope: ChatgptGoalScope) => T | Promise<T>,
+    render: (value: T) => CallToolResult = result
   ) =>
     execute(meta, (key) => {
+      if (options.isWorkspaceChanging?.(key, options.role))
+        throw new Error("A workspace change is in progress; retry after it settles.");
       const binding = options.control.get(key, options.role);
       if (!binding)
         throw new Error("An assigned workspace is required to access goals.");
@@ -109,7 +124,14 @@ export function createWorkspaceControlServer(options: {
         workspace: binding.workspace,
         session: binding.session
       });
-    });
+    }, render);
+
+  const probePermits = probePermitsByControl.get(options.control) ?? createGoalProbePermits();
+  probePermitsByControl.set(options.control, probePermits);
+  const probeResult = (value: Record<string, unknown>): CallToolResult => ({
+    ...result(value),
+    structuredContent: value
+  });
 
   if (allowed.has(GOAL_UI_TOOL)) {
     server.registerResource(
@@ -128,29 +150,43 @@ export function createWorkspaceControlServer(options: {
     server.registerTool(
       GOAL_UI_TOOL,
       {
-        description: "Render a user-confirmed, harmless MCP Apps follow-up transport test. Only use when the user requests the AutoDev goal transport probe. Does not start a goal or automatically send a message.",
-        inputSchema: z.object({}).strict(),
+        description: "Render a harmless MCP Apps follow-up transport diagnostic. Default manual mode requires a widget click. Use automatic mode only on an explicit user request to test one no-click follow-up, never for a real goal or repeated turns. The host may deny or require consent.",
+        inputSchema: z.object({
+          mode: z.enum(["manual", "automatic"]).default("manual")
+        }).strict(),
         annotations: {
-          readOnlyHint: true,
+          readOnlyHint: false,
           destructiveHint: false,
           openWorldHint: false
         },
         _meta: { ui: { resourceUri: GOAL_UI_URI } }
       },
-      (_arguments, extra) => {
-        const key = options.conversationKey(extra._meta);
-        if (!key || !options.control.get(key, options.role)) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: "An authenticated, assigned workspace is required." }]
-          };
-        }
+      ({ mode }, extra) => executeForAssignedWorkspace(extra._meta, (scope) => {
+        if (mode === "manual") return { probeReady: true };
+        if (!allowed.has(GOAL_UI_CLAIM_TOOL))
+          throw new Error("No-click probe authorization is not exposed on this surface.");
+        if (options.control.goals.get(scope).goal)
+          throw new Error("Clear the current goal before running an isolated no-click probe.");
         return {
-          content: [{ type: "text", text: "Goal transport probe ready. User confirmation is required to send the test message." }],
-          structuredContent: { probeReady: true }
+          probeReady: true,
+          probeMode: "automatic",
+          probePermit: probePermits.issue(scope)
         };
-      }
+      }, probeResult)
     );
+  }
+
+  if (allowed.has(GOAL_UI_CLAIM_TOOL)) {
+    server.registerTool(GOAL_UI_CLAIM_TOOL, {
+      description: "Consume one unexpired no-click diagnostic permit from the goal probe UI. Only the probe component should call this tool. Never starts development work or sends a message itself.",
+      inputSchema: z.object({ permit: z.string().uuid() }).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      _meta: { ui: { visibility: ["app"] } }
+    }, ({ permit }, extra) => executeForAssignedWorkspace(extra._meta, (scope) => {
+      if (options.control.goals.get(scope).goal || !probePermits.claim(scope, permit))
+        throw new Error("Diagnostic permit is unavailable, expired, or already consumed.");
+      return { probeAuthorized: true };
+    }, probeResult));
   }
 
   if (allowed.has("get_goal"))
@@ -237,7 +273,7 @@ export function createWorkspaceControlServer(options: {
     if (!allowed.has(name)) continue;
     server.registerTool(name, {
       description: change
-        ? "Explicitly switch this conversation to another eligible project. Old task ownership never moves."
+        ? "Explicitly switch this conversation to another eligible project after clearing its goal and settling its work. Old task ownership never moves."
         : "Select an eligible project by exact name or absolute directory. Idempotent for the same workspace; never implicitly switches projects.",
       inputSchema: z.object({ workspace: z.string().min(1).max(4096) }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }

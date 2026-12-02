@@ -98,6 +98,12 @@ export type OpencliRunner = (
   signal?: AbortSignal
 ) => Promise<OpencliRunResult>;
 
+/** A definitive local or authenticated service admission rejection.
+ * No browser turn was submitted. Ordinary transport errors are not proof
+ * of non-start, even when their provider error code is the same.
+ */
+export class OpencliRoleTurnRejected extends OpencliCommandError {}
+
 /**
 Compose the prompt one site-driven role turn sends.
 
@@ -348,9 +354,12 @@ export async function runOpencliRoleTurn(
   task: OpencliRoleTaskSpec,
   signal?: AbortSignal
 ): Promise<OpencliRunResult> {
+  if (signal?.aborted) {
+    throw new OpencliRoleTurnRejected("OpenCLI turn cancelled before admission.", "CANCELLED", null);
+  }
   const token = process.env[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
   if (!token) {
-    throw new OpencliCommandError(
+    throw new OpencliRoleTurnRejected(
       "OpenCLI Runtime service credential is missing; reconcile the installer.",
       "AUTH_REQUIRED",
       null
@@ -358,7 +367,7 @@ export async function runOpencliRoleTurn(
   }
   const host = process.env.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1";
   if (!["127.0.0.1", "::1", "[::1]", "localhost"].includes(host)) {
-    throw new OpencliCommandError(
+    throw new OpencliRoleTurnRejected(
       "OpenCLI role execution requires a loopback browser service.",
       "COMMAND_EXEC",
       null
@@ -367,10 +376,10 @@ export async function runOpencliRoleTurn(
   const port = Number(
     process.env.CODEX_OPENCLI_PROXY_PORT || OPENCLI_DEFAULT_PORT
   );
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    throw new Error("Invalid OpenCLI service port.");
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+    throw new OpencliRoleTurnRejected("Invalid OpenCLI service port.", "COMMAND_EXEC", null);
   }
-  const body = opencliRoleTurnSchema.parse({
+  const parsedBody = opencliRoleTurnSchema.safeParse({
     role: task.role,
     provider: task.provider,
     model: task.model,
@@ -380,6 +389,10 @@ export async function runOpencliRoleTurn(
     prompt: task.prompt,
     timeoutSeconds: task.timeoutSeconds
   });
+  if (!parsedBody.success) {
+    throw new OpencliRoleTurnRejected("Invalid OpenCLI role turn body.", "INVALID_OUTPUT", null);
+  }
+  const body = parsedBody.data;
   const deadline = AbortSignal.timeout(
     body.timeoutSeconds * 1000 + TURN_TRANSPORT_GRACE_MS
   );
@@ -422,6 +435,12 @@ export async function runOpencliRoleTurn(
   }
   if (!parsed.data.ok) {
     const error = parsed.data.error;
+    // The authenticated role endpoint emits these statuses only before
+    // executing the site command. A 502 or lost response may follow a
+    // submitted turn and must never be classified as non-start.
+    if ([400, 401, 403].includes(response.status)) {
+      throw new OpencliRoleTurnRejected(error.message, error.code, error.exitCode);
+    }
     throw new OpencliCommandError(error.message, error.code, error.exitCode);
   }
   if (!response.ok) {

@@ -21,12 +21,13 @@ test("the lifecycle module publishes one path into the capability", () => {
   // of which forwarded to the instance the accessor returns and nothing else.
   // Two names for one capability is two paths into it, and a reader of the
   // router's public surface could not tell which one the runtime used.
+  const collator = new Intl.Collator("en");
   const exported = Object.keys(lifecycleModule)
     .filter((name) => name !== "default")
-    .sort();
+    .sort(collator.compare);
   assert.deepEqual(exported, [
-    "RouterLifecycle",
     "getDefaultRouterLifecycle",
+    "RouterLifecycle",
     "setDefaultRouterLifecycle"
   ]);
 });

@@ -1,11 +1,18 @@
 /**
 Detached ACP relay: retains process-tree ownership after Router death.
 */
-import { type ChildProcess,spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
+import { accessSync, constants } from "node:fs";
 import path from "node:path";
 
-import { CommandProcessTree } from "../mcp/command-process-tree.ts";
+import {
+  CommandProcessTree,
+  encodeExecutorLaunch,
+  observedExecutorGate,
+  observeExecutorGate,
+  releaseObservedExecutor
+} from "../mcp/command-process-tree.ts";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 
@@ -75,16 +82,30 @@ async function startedExecutor(
       `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
     );
   }
-  const child: ChildProcess = spawn(
-    launch.program,
-    [...launch.programArgs, ...launch.args],
-    {
-      cwd: launch.cwd,
-      env: launch.env,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"]
-    }
-  );
+  // The gate itself runs only trusted Runtime code with no provider
+  // environment. Establish ownership of its PID before it can exec the
+  // provider, including a provider that exits immediately on startup.
+  if (typeof process.execve !== "function") {
+    throw new ExecutorStartFailure("ACP requires the managed POSIX Node runtime.");
+  }
+  try {
+    accessSync(launch.program, constants.X_OK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw new ExecutorStartFailure(
+      code === "ENOENT"
+        ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
+        : `ACP executor '${launch.command}' for provider '${launch.provider}' is not executable.`,
+      { cause: error }
+    );
+  }
+  const gate = observedExecutorGate();
+  const child: ChildProcess = spawn(gate.program, gate.args, {
+    cwd: launch.cwd,
+    env: gate.env,
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe", "pipe", "ignore", "ignore", "ignore"]
+  });
   try {
     await once(child, "spawn");
   } catch (error) {
@@ -103,10 +124,26 @@ async function startedExecutor(
   return child;
 }
 
+interface ExecutorStartOptions {
+  readonly diagnostics?: number | undefined;
+  readonly signal?: AbortSignal;
+}
+
 export async function startExecutor(
   launch: ExecutorLaunch,
-  diagnostics?: number
+  { diagnostics, signal }: ExecutorStartOptions = {}
 ): Promise<{ child: ChildProcess; close: () => Promise<void>; exited: Promise<void>; isAlive: () => boolean }> {
+  if (signal?.aborted) {
+    throw new ExecutorStartFailure("ACP launch cancelled before spawning.");
+  }
+  let payload: string;
+  try {
+    payload = encodeExecutorLaunch({
+      program: launch.program, args: [...launch.programArgs, ...launch.args], env: launch.env
+    });
+  } catch (error) {
+    throw new ExecutorStartFailure("ACP executor launch record was rejected.", { cause: error });
+  }
   const child = await startedExecutor(launch);
   if (!child.stdin || !child.stdout) {
     child.kill("SIGTERM");
@@ -147,8 +184,7 @@ export async function startExecutor(
         observing = undefined;
       });
   };
-  const observations = setInterval(observe, 500);
-  observations.unref();
+  let observations: ReturnType<typeof setInterval> | undefined;
   const close = (): Promise<void> => {
     cleanup ??= (async () => {
       clearInterval(observations);
@@ -182,15 +218,54 @@ export async function startExecutor(
     })();
     return cleanup;
   };
+  let isGateReleased = false;
   const onExit = () => {
     isRootExited = true;
     tree.markRootExited();
     exited.resolve();
-    void close().catch(() => undefined);
+    if (isGateReleased) void close().catch(() => undefined);
   };
   child.once("exit", onExit);
+  child.stdio[3]?.on("error", () => {
+    if (isGateReleased) void close().catch(() => undefined);
+  });
   if (isRootExited) onExit();
-  else observe();
+  // Before release there is no provider process or provider descendant:
+  // the only child is our gated Runtime. Transient snapshot errors here
+  // are safe to retry. After release, observation failures remain
+  // fail-closed, as a descendant could escape the observed ancestry.
+  try {
+    await observeExecutorGate(tree, () => !signal?.aborted && !isRootExited);
+    signal?.throwIfAborted();
+    recordIdentity();
+    if (!releaseObservedExecutor(child, tree, payload,
+      () => !isRootExited && !signal?.aborted && !cleanup,
+      () => { isGateReleased = true; }))
+      throw new ExecutorStartFailure("ACP launch gate cancelled before release.");
+    if (!isRootExited) {
+      observations = setInterval(observe, 500);
+      observations.unref();
+    }
+  } catch (error) {
+    if (isGateReleased) {
+      await close();
+    } else {
+      // No launch message was sent. Closing the private channel prevents
+      // the gate from executing the provider. Reap the gate itself.
+      child.stdio[3]?.destroy();
+      if (!isRootExited) child.kill("SIGKILL");
+      if (!isRootExited) {
+        try {
+          await once(child, "exit", { signal: AbortSignal.timeout(5000) });
+        } catch {
+          if (!isRootExited) throw new ExecutorCleanupFailure("root_exit_timeout");
+        }
+      }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }
+    throw new ExecutorStartFailure("ACP executor did not complete startup.", { cause: error });
+  }
   return { child, close, exited: exited.promise, isAlive: () => !isRootExited && !cleanup };
 }
 
@@ -201,6 +276,7 @@ function supervise(): void {
   appendExecutorDiagnostic(diagnostics, { event: "supervisor_started", at: new Date().toISOString(), supervisorPid: process.pid });
   let isStarted = false;
   let isStopping = false;
+  const startupCancellation = new AbortController();
   let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
   let settlement: Promise<void> | undefined;
   let isFinished = false;
@@ -233,6 +309,7 @@ function supervise(): void {
   };
   const stop = (): void => {
     isStopping = true;
+    startupCancellation.abort();
     if (!isStarted) {
       clearTimeout(startup);
       isStarted = true; // permanently close the launch gate
@@ -261,7 +338,7 @@ function supervise(): void {
     clearTimeout(startup);
     void (async () => {
       try {
-        executor = await startExecutor(message.launch!, diagnostics);
+        executor = await startExecutor(message.launch!, { diagnostics, signal: startupCancellation.signal });
         if (!isStopping) {
           if (process.connected) process.send?.({ type: "started" }, (error) => {
             if (error) stop();

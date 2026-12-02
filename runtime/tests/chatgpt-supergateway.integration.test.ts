@@ -62,7 +62,13 @@ import {
   ensureLocalAdmission,
   localAdmissionPaths
 } from "../src/mcp/gateway-admission.ts";
-import { GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
+import {
+  GOAL_UI_CLAIM_TOOL,
+  GOAL_UI_HTML,
+  GOAL_UI_MIME,
+  GOAL_UI_TOOL,
+  GOAL_UI_URI
+} from "../src/mcp/chatgpt-goal-ui.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
   assertTunnelScope,
@@ -489,11 +495,38 @@ test(
       const probeResult = await callFirst({ name: "workspace__" + GOAL_UI_TOOL, arguments: {} });
       assert.equal(probeResult.isError ?? false, false);
       assert.deepEqual(probeResult.structuredContent, { probeReady: true });
+      const claimTool = tools.tools.find(
+        (tool) => tool.name === "workspace__" + GOAL_UI_CLAIM_TOOL
+      );
+      assert.deepEqual(claimTool?._meta?.ui, { visibility: ["app"] });
+      const automaticProbe = await callFirst({
+        name: "workspace__" + GOAL_UI_TOOL,
+        arguments: { mode: "automatic" }
+      });
+      assert.equal(automaticProbe.isError ?? false, false);
+      const permit = automaticProbe.structuredContent?.probePermit;
+      assert.equal(typeof permit, "string");
+      assert.equal(automaticProbe.structuredContent?.probeMode, "automatic");
+      assert.equal((await callFirst({
+        name: "workspace__" + GOAL_UI_TOOL,
+        arguments: { mode: "automatic" }
+      })).isError, true);
+      const claim = {
+        name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+        arguments: { permit }
+      };
       const independentCall = inConversation(secondClient, "supergateway-fs-independent");
       const independent = await independentCall({
         name: "filesystem__read_text_file", arguments: { path: secondMarker }
       });
       assert.match(JSON.stringify(independent), /independent-workspace-value/u);
+      assert.equal((await independentCall(claim)).isError, true);
+      assert.deepEqual((await callSecond(claim)).structuredContent, { probeAuthorized: true });
+      assert.equal((await callFirst(claim)).isError, true);
+      assert.equal((await callFirst({
+        name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+        arguments: { permit: "not-a-permit" }
+      })).isError, true);
       const crossWorkspace = await callFirst({
         name: "filesystem__read_text_file", arguments: { path: secondMarker }
       });

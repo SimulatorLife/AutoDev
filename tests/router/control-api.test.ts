@@ -17,11 +17,13 @@ import { fileURLToPath } from "node:url";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
   CHATGPT_TUNNEL_CONTROL_PATH,
+  controlApiAllocationSchema,
   controlApiModelsResponseSchema,
   type ControlApiProviderHealth,
   type ControlApiProviderModelDiscovery,
   controlApiProviderModelsResponseSchema,
   type ControlApiProvidersResponse,
+  controlApiRoutingResponseSchema,
   LOCAL_CONTROL_API_ACTOR,
   PROVIDER_ROLES,
   type ProviderRoleAssignment
@@ -67,6 +69,7 @@ import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
 // Disabling a role is a priority, not a boolean: `disabled` is a member of
 // the priority enum so a role cannot hold a priority and be disabled at once.
+const STRING_COLLATOR = new Intl.Collator("en");
 const DISABLE_SUBAGENT_BODY = { priority: "disabled", model: null } as const;
 
 const ENV_KEYS = [
@@ -1695,8 +1698,12 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
       ROUTING_POLICY.config.orchestrator.tier
     );
     assert.deepEqual(
-      body.tiers.map(({ tier }: { tier: string }) => tier).sort(),
-      Object.keys(ROUTING_POLICY.config.providerGroups).sort()
+      body.tiers
+        .map(({ tier }: { tier: string }) => tier)
+        .sort(STRING_COLLATOR.compare),
+      Object.keys(ROUTING_POLICY.config.providerGroups).sort(
+        STRING_COLLATOR.compare
+      )
     );
     const claude = body.providers.find(
       (provider: { id: string }) => provider.id === "claude"
@@ -3288,7 +3295,7 @@ test("Control API surfaces all 13 typed resource families", async () => {
             return Array.isArray(values) && values.includes(skill.name);
           })
           .map(([role]) => role)
-          .sort()
+          .sort(STRING_COLLATOR.compare)
       }))
     );
     assert.deepEqual(skills.body.unresolvedAssignments, []);
@@ -3454,6 +3461,32 @@ test("Control API surfaces all 13 typed resource families", async () => {
     assert.equal(routing.response.statusCode, 200);
     assert.equal(routing.body.schema, "autodev-control-routing-v1");
     assert.ok(Array.isArray(routing.body.routes));
+    // The routing read publishes the effective allocation verdict: which
+    // provider would serve a role, and why every other one was refused.
+    const routingResponse = controlApiRoutingResponseSchema.parse(routing.body);
+    assert.ok(routingResponse.allocation.length > 0);
+    const roles = new Set(routingResponse.allocation.map((entry) => entry.role));
+    assert.ok(roles.has("orchestrator"));
+    assert.ok(roles.has("smart"));
+    for (const entry of routingResponse.allocation) {
+      controlApiAllocationSchema.parse(entry);
+      assert.ok(
+        entry.candidates.filter((candidate) => candidate.status === "selected")
+          .length <= 1,
+        `${entry.role} names at most one candidate it would take`
+      );
+      for (const candidate of entry.candidates) {
+        if (candidate.status !== "excluded") continue;
+        assert.ok(
+          candidate.reason,
+          `${entry.role}/${candidate.provider} is excluded without a reason`
+        );
+        assert.ok(
+          candidate.detail,
+          `${entry.role}/${candidate.provider} is excluded without a detail`
+        );
+      }
+    }
 
     // 12. Runtime
     const runtime = await call("GET", CONTROL_API_PATHS.runtime, {
@@ -3616,7 +3649,7 @@ test("Control API prompts listing projects the canonical RuleSyncRepository.load
     // RuleSyncRepository.loadCommands returns without exposing file bodies.
     for (const command of prompts.body.commands) {
       assert.equal(Object.hasOwn(command, "content"), false);
-      assert.deepEqual(Object.keys(command).sort(), [
+      assert.deepEqual(Object.keys(command).sort(STRING_COLLATOR.compare), [
         "description",
         "name",
         "path"
@@ -3938,7 +3971,7 @@ test("Control API prompt detail serves the canonical command content from RuleSy
 
     // The detail surface contains only canonical content, its revision,
     // the bounded diff summary, and the reconciliation view.
-    assert.deepEqual(Object.keys(detail.body).sort(), [
+    assert.deepEqual(Object.keys(detail.body).sort(STRING_COLLATOR.compare), [
       "content",
       "diff",
       "name",

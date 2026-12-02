@@ -7,6 +7,7 @@ import { createServer as createHttpServer, type Server as HttpServer } from "nod
 import { type AddressInfo, createConnection } from "node:net";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
@@ -104,6 +105,17 @@ async function rpcOk<T>(
   const reply = await sendIpc(socketPath, method, parameters);
   assert.equal(reply.ok, true, `${method} failed: ${reply.error?.message}`);
   return reply.result as T;
+}
+
+async function waitForCoordinatorRecovery(
+  inspect: () => { readonly quarantined: boolean },
+  timeoutMs: number
+): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  while (inspect().quarantined && performance.now() < deadline) {
+    await delay(25);
+  }
+  assert.equal(inspect().quarantined, false, "automatic receipt recovery did not complete");
 }
 
 function createScriptedAcpManager(
@@ -1246,6 +1258,55 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
   }
 });
 
+test("ACP launch gate settles even an immediately exiting executor", { timeout: 15_000 }, async () => {
+  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-fast-"));
+  const journalRoot = path.join(root, "journal");
+  const coordinatorSession = "fast-executor";
+  const marker = path.join(root, "provider.json");
+  const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+  const ticket = journal.createAttributedTicket((id) => {
+    journal.save({
+      version: 1, coordinatorSession, workspaceRoot: root,
+      createdAt: new Date().toISOString(), mayHaveExecuted: true,
+      recoveryTickets: [id], tasks: [], groups: [], peers: []
+    });
+  }, { workerSession: "fast-worker", taskId: "fast-task", role: "explorer", provider: "fixture", model: "fixture-model", transport: "acp" });
+  assert.ok(ticket.diagnostics !== undefined);
+  const supervisor = fileURLToPath(new URL("../src/xacpx/executor-supervisor.ts", import.meta.url));
+  const child = spawn(process.execPath, [supervisor, "--receipt", "--diagnostics"], {
+    stdio: ["pipe", "pipe", "ignore", "ipc", ticket.receipt, "ignore", ticket.diagnostics]
+  });
+  closeSync(ticket.receipt);
+  closeSync(ticket.diagnostics);
+  try {
+    const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+    child.send({ type: "start", launch: {
+      program: process.execPath,
+      programArgs: ["-e", "require('node:fs').writeFileSync(process.argv[1], JSON.stringify({ pid: process.pid, hasIpc: typeof process.send === 'function', value: process.env.AUTODEV_GATE_FIXTURE }))"],
+      args: [marker],
+      env: { AUTODEV_GATE_FIXTURE: "literal $HOME ; \"quoted\"" },
+      cwd: root, command: "fixture", provider: "fixture"
+    }});
+    const [code, signal] = await exit;
+    assert.equal(code, 0);
+    assert.equal(signal, null);
+    const provider = JSON.parse(readFileSync(marker, "utf8")) as {
+      pid: number; hasIpc: boolean; value: string
+    };
+    assert.equal(provider.hasIpc, false, "provider must not inherit the private gate channel");
+    assert.equal(provider.value, "literal $HOME ; \"quoted\"");
+    const receipt = journal.inspectTickets(journal.readCurrent()?.recoveryTickets)?.[0];
+    assert.equal(receipt?.state, "settled");
+    const identity = receipt?.diagnostics?.find((event) => event.event === "process_identity");
+    assert.equal(identity?.executorPid, provider.pid, "exec must retain the already observed identity");
+    assert.equal(receipt?.diagnostics?.at(-1)?.event, "settlement");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    journal.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
   const root = realpathSync(mkdtempSync("/tmp/autodev-acp-receipts-"));
   const journalRoot = path.join(root, "journal");
@@ -1316,20 +1377,15 @@ test("independent ACP supervisor settles after broker death and restores coordin
     const exited = once(broker, "exit");
     broker.kill("SIGKILL");
     await exited;
-    const [directory] = readdirSync(journalRoot);
-    const receiptFile = path.join(journalRoot, directory!, `executor-${ids[0]}.receipt`);
-    const deadline = Date.now() + 10_000;
-    while (readFileSync(receiptFile, "utf8").trim() !== "settled=1" && Date.now() < deadline)
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    assert.equal(readFileSync(receiptFile, "utf8").trim(), "settled=1");
+    // The live successor must reconcile without a new delegate request.
+    // Its clean checkpoint retires the settled ticket, so observing the
+    // receipt file after automatic recovery would be inherently racy.
+    const inspect = () => ipc!.operatorRecovery({
+      action: "inspect", coordinatorSession, workspace: root
+    }) as { quarantined: boolean; recoveryTickets: number };
+    await waitForCoordinatorRecovery(inspect, 10_000);
+    assert.equal(inspect().recoveryTickets, 0);
     assert.throws(() => process.kill(providerPid, 0), { code: "ESRCH" });
-    // The diagnostic record is independent of the machine settlement proof.
-    const diagnosticFile = receiptFile + ".diagnostics";
-    while (!readFileSync(diagnosticFile, "utf8").includes('"event":"settlement"') && Date.now() < deadline)
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    const finalDiagnostic = JSON.parse(readFileSync(diagnosticFile, "utf8").trim().split("\n").at(-1)!);
-    assert.equal(finalDiagnostic.event, "settlement");
-    assert.equal(finalDiagnostic.outcome, "settled");
     const fresh = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
     assert.ok(fresh.taskId);
     assert.equal(prompts, 1);
@@ -1693,98 +1749,107 @@ test("offline operator recovery refuses malformed receipts without modifying the
 });
 
 
-test("live coordinator automatically recovers a late supervisor settlement without replay", { timeout: 15_000 }, async () => {
-  const root = realpathSync(mkdtempSync("/tmp/autodev-acp-late-settlement-"));
-  const journalRoot = path.join(root, "journal");
-  const socketPath = path.join(root, "ipc.sock");
-  const coordinatorSession = "late-settlement";
-  let launches = 0;
-  let prompts = 0;
-  const manager = new XacpxSessionManager({
-    acpTransportFactory: () => {
-      const first = ++launches === 1;
-      return {
-        target: new AgentApp({ name: "late-settlement-fixture" })
-          .onRequest(AGENT_METHODS.initialize, async () => ({
-            protocolVersion: PROTOCOL_VERSION,
-            agentCapabilities: { loadSession: false }
-          }))
-          .onRequest(AGENT_METHODS.session_new, async () => {
-            if (first) throw new Error("Fixture rejected startup");
-            return { sessionId: "fresh-after-settlement" };
-          })
-          .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-            prompts++;
-            await client.notify("session/update", {
-              sessionId: params.sessionId,
-              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FRESH" } }
-            });
-            return { stopReason: "end_turn" };
-          })
-          .onRequest(AGENT_METHODS.session_close, async () => ({})),
-        close: async () => {
-          if (first) throw new ExecutorCleanupFailure("supervisor_exit_timeout");
-        }
-      };
+for (const scenario of ["startup-rejected", "live-close"] as const) {
+  test(`live coordinator automatically recovers late supervisor settlement (${scenario}) without replay`, { timeout: 15_000 }, async () => {
+    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-late-settlement-"));
+    const isLiveCloseFailure = scenario === "live-close";
+    const journalRoot = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    const coordinatorSession = "late-settlement";
+    let launches = 0;
+    let prompts = 0;
+    const manager = new XacpxSessionManager({
+      acpTransportFactory: () => {
+        const first = ++launches === 1;
+        return {
+          target: new AgentApp({ name: "late-settlement-fixture" })
+            .onRequest(AGENT_METHODS.initialize, async () => ({
+              protocolVersion: PROTOCOL_VERSION,
+              agentCapabilities: { loadSession: false }
+            }))
+            .onRequest(AGENT_METHODS.session_new, async () => {
+              if (first && !isLiveCloseFailure) throw new Error("Fixture rejected startup");
+              return { sessionId: "fresh-after-settlement" };
+            })
+            .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+              prompts++;
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FRESH" } }
+              });
+              return { stopReason: "end_turn" };
+            })
+            .onRequest(AGENT_METHODS.session_close, async () => ({})),
+          close: async () => {
+            if (first) throw new ExecutorCleanupFailure("supervisor_exit_timeout");
+          }
+        };
+      }
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+      socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journalRoot
+    });
+    const scope = { coordinatorSession, workspace: root };
+    const delegate = () => sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root,
+      parallel: true, task: "Fresh work only"
+    });
+    const watch = (taskId: string) => rpcOk<{ task: { status: string; resultText: string } }>(
+      socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 }
+    );
+    const inspect = () => ipc.operatorRecovery({ action: "inspect", ...scope }) as {
+      quarantined: boolean; recoveryReason: string; recoveryTickets: number;
+      settledTickets: number; executorReceipts: Array<{ ticketId: string; state: string }>
+    };
+    try {
+      await rpcOk(socketPath, "coordinator.register_external", scope);
+      const original = await delegate();
+      assert.equal(original.ok, true);
+      const originalId = (original.result as { taskId: string }).taskId;
+      assert.equal((await watch(originalId)).task.status, "failed");
+      assert.equal(prompts, isLiveCloseFailure ? 1 : 0);
+      if (isLiveCloseFailure) {
+        assert.equal(manager.listPinnedSessions().length, 1, "failed close retains its local pin");
+      }
+      assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+      const blocked = inspect();
+      assert.equal(blocked.quarantined, true);
+      assert.equal(blocked.recoveryReason, "cleanup_uncertain");
+      assert.equal(blocked.recoveryTickets, 1);
+      assert.equal(blocked.settledTickets, 0);
+      assert.equal(blocked.executorReceipts[0]?.state, "unrecorded");
+      const directory = readdirSync(journalRoot)[0]!;
+      const receiptFile = path.join(journalRoot, directory, `executor-${blocked.executorReceipts[0]!.ticketId}.receipt`);
+      // Simulate a detached supervisor completing its original receipt after
+      // its caller's acknowledgement deadline. Partial evidence never suffices.
+      appendFileSync(receiptFile, "settled=");
+      assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+      assert.equal(launches, 1);
+      appendFileSync(receiptFile, "1\n");
+      await waitForCoordinatorRecovery(inspect, 5000);
+      assert.equal(inspect().recoveryTickets, 0);
+      assert.equal(manager.listPinnedSessions().length, 0);
+      const fresh = await delegate();
+      assert.equal(fresh.ok, true, fresh.error?.message);
+      const freshId = (fresh.result as { taskId: string }).taskId;
+      assert.notEqual(freshId, originalId);
+      assert.equal((await watch(freshId)).task.resultText, "FRESH");
+      assert.equal((await watch(originalId)).task.status, "failed");
+      assert.equal(prompts, isLiveCloseFailure ? 2 : 1, "original turn was not replayed");
+      assert.equal(launches, 2);
+      assert.equal(manager.listPinnedSessions().length, 0);
+      await rpcOk(socketPath, "task.list", { coordinatorSession });
+      const clean = inspect();
+      assert.equal(clean.quarantined, false);
+      assert.equal(clean.recoveryReason, "none");
+      assert.equal(clean.recoveryTickets, 0);
+    } finally {
+      await ipc.close();
+      await manager.closeAllSessions();
+      rmSync(root, { recursive: true, force: true });
     }
   });
-  const ipc = await startXacpxOrchestrationIpcServer({
-    socketPath, manager, repositoryRoot: REPO_ROOT, coordinatorJournalDirectory: journalRoot
-  });
-  const scope = { coordinatorSession, workspace: root };
-  const delegate = () => sendIpc(socketPath, "delegate.request", {
-    sourceHandle: coordinatorSession, targetAgent: "explorer", cwd: root,
-    parallel: true, task: "Fresh work only"
-  });
-  const watch = (taskId: string) => rpcOk<{ task: { status: string; resultText: string } }>(
-    socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 }
-  );
-  const inspect = () => ipc.operatorRecovery({ action: "inspect", ...scope }) as {
-    quarantined: boolean; recoveryReason: string; recoveryTickets: number;
-    settledTickets: number; executorReceipts: Array<{ ticketId: string; state: string }>
-  };
-  try {
-    await rpcOk(socketPath, "coordinator.register_external", scope);
-    const original = await delegate();
-    assert.equal(original.ok, true);
-    const originalId = (original.result as { taskId: string }).taskId;
-    assert.equal((await watch(originalId)).task.status, "failed");
-    assert.equal(prompts, 0);
-    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
-    const blocked = inspect();
-    assert.equal(blocked.quarantined, true);
-    assert.equal(blocked.recoveryReason, "cleanup_uncertain");
-    assert.equal(blocked.recoveryTickets, 1);
-    assert.equal(blocked.settledTickets, 0);
-    assert.equal(blocked.executorReceipts[0]?.state, "unrecorded");
-    const directory = readdirSync(journalRoot)[0]!;
-    const receiptFile = path.join(journalRoot, directory, `executor-${blocked.executorReceipts[0]!.ticketId}.receipt`);
-    // Simulate a detached supervisor completing its original receipt after
-    // its caller's acknowledgement deadline. Partial evidence never suffices.
-    appendFileSync(receiptFile, "settled=");
-    assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
-    assert.equal(launches, 1);
-    appendFileSync(receiptFile, "1\n");
-    assert.equal(inspect().settledTickets, 1);
-    const fresh = await delegate();
-    assert.equal(fresh.ok, true, fresh.error?.message);
-    const freshId = (fresh.result as { taskId: string }).taskId;
-    assert.notEqual(freshId, originalId);
-    assert.equal((await watch(freshId)).task.resultText, "FRESH");
-    assert.equal((await watch(originalId)).task.status, "failed");
-    assert.equal(prompts, 1);
-    assert.equal(launches, 2);
-    await rpcOk(socketPath, "task.list", { coordinatorSession });
-    const clean = inspect();
-    assert.equal(clean.quarantined, false);
-    assert.equal(clean.recoveryReason, "none");
-    assert.equal(clean.recoveryTickets, 0);
-  } finally {
-    await ipc.close();
-    await manager.closeAllSessions();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+}
 
 
 test("workspace switch requires owner-acknowledged idle close even when MCP task inventory is empty", { timeout: 30_000 }, async () => {

@@ -26,6 +26,69 @@ export interface RouteDefinition {
 }
 
 /**
+Why one candidate was refused for a role.
+
+This is the whole vocabulary of refusals the Router's allocation telemetry
+and the Control API's effective verdict both publish, so a consumer can
+group the two without parsing prose. `selected` is the one member that is
+not a refusal: it names the candidate the policy chose.
+*/
+export type RouterAllocationReason =
+  | "selected"
+  | "intent_mismatch"
+  | "role_mcp_unavailable"
+  | "already_attempted"
+  | "quota_exhausted"
+  | "cooling_down"
+  | "provider_ineligible"
+  | "pinned_session_conflict"
+  | "candidate_unavailable";
+
+export type RouterAllocationOutcome = "selected" | "excluded";
+
+/**
+Whether one candidate can serve a role right now.
+
+`selected` is the candidate the policy would choose; `available` is one it
+could choose but did not, because a higher-ranked candidate was chosen
+first; `excluded` is one it refused, with a reason.
+*/
+export type AllocationVerdictStatus = "selected" | "available" | "excluded";
+
+/**
+The policy's verdict for one candidate of one role.
+
+The verdict is the same computation the selection path performs, so the
+verdict an operator reads is the verdict the policy reached. `detail` is
+the prose the policy would put in its refusal message; `reason` is the
+stable category a consumer groups by, and is absent for a candidate the
+policy did not refuse.
+*/
+export interface AllocationCandidateVerdict {
+  readonly provider: string;
+  /**
+  The model the policy would use for this provider in this role, or `null`
+  when the provider never reaches this role and therefore has no model.
+  */
+  readonly model: string | null;
+  readonly status: AllocationVerdictStatus;
+  readonly reason: Exclude<RouterAllocationReason, "selected"> | null;
+  readonly detail: string | null;
+}
+
+/**
+One role's effective allocation verdict.
+*/
+export interface AllocationRoleVerdict {
+  readonly role: string;
+  /**
+  The tier the role resolves to, or `null` when the role names no tier.
+  */
+  readonly tier: string | null;
+  readonly candidates: readonly AllocationCandidateVerdict[];
+}
+
+/**
 One provider's assignment for one role: the priority it competes at and the
 model it serves that role with. A `disabled` priority keeps its `model` so
 re-enabling restores the previous choice instead of forcing it to be re-picked.

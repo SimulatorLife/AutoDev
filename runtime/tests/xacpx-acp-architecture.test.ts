@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -44,7 +45,8 @@ import { resolveMcpCommand } from "../src/mcp/launcher.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import {
   buildOpencliRoleTaskSpec,
-  GITHUB_WORKER_ROLE
+  GITHUB_WORKER_ROLE,
+  OpencliRoleTurnRejected
 } from "../src/providers/opencli-role.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import {
@@ -848,6 +850,58 @@ test("a site without a gateway ingress is refused for roles the gateway owns, wi
     /cannot reach the MCP surface of role 'worker'/u
   );
   assert.equal(manager.getPinnedSession("gemini-parity-worker"), null);
+});
+
+test("OpenCLI admission rejection settles its ticket without quarantining the coordinator", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-admission-")));
+  const provider = "opencli-chatgpt";
+  const model = "opencli-chatgpt-balanced";
+  const coordinator = "opencli-admission-fixture";
+  const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+  for (const name of policy.providerIds()) {
+    policy.setProviderAssignment(name, "subagent", {
+      priority: name === provider ? 1 : "disabled",
+      model: name === provider ? model : null
+    });
+  }
+  COOLDOWNS.clear(provider);
+  let calls = 0;
+  const receipts: string[] = [];
+  const manager = new XacpxSessionManager({
+    policy,
+    opencliRunner: async () => {
+      if (++calls === 1) {
+        throw new OpencliRoleTurnRejected("Role admission refused.", "AUTH_REQUIRED", null);
+      }
+      return { outputText: "PONG", exitCode: 0, conversationId: "replacement-chat" };
+    }
+  });
+  manager.registerCoordinatorRecovery(coordinator, () => {
+    const file = path.join(root, `receipt-${receipts.length}`);
+    receipts.push(file);
+    return { receipt: openSync(file, "wx", 0o600) };
+  });
+  const request = {
+    sessionId: "rejected-worker", parentSessionId: coordinator,
+    role: GITHUB_WORKER_ROLE, cwd: REPO_ROOT,
+    systemPrompt: "", promptOrTask: "PONG", repository: "SimulatorLife/AutoDev"
+  };
+  try {
+    await assert.rejects(manager.executeTurn(request), OpencliRoleTurnRejected);
+    assert.equal(readFileSync(receipts[0]!, "utf8"), "settled=1\n");
+    await manager.closeSession(request.sessionId);
+    assert.equal(manager.hasUncertainCoordinatorCleanup(coordinator), false);
+    COOLDOWNS.clear(provider);
+    const result = await manager.executeTurn({ ...request, sessionId: "replacement-worker" });
+    assert.equal(result.outputText, "PONG");
+    assert.equal(calls, 2);
+    assert.equal(readFileSync(receipts[1]!, "utf8"), "settled=1\n");
+  } finally {
+    await manager.closeAllSessions();
+    manager.unregisterCoordinatorRecovery(coordinator);
+    COOLDOWNS.clear(provider);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("OpenCLI sessions resume the verified conversation and never replay an uncertain turn", async () => {

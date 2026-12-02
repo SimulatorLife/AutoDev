@@ -19,6 +19,7 @@ import {
   type ControlApiAgentEnablementPatchResponse,
   type ControlApiAgentRecord,
   type ControlApiAgentsResponse,
+  type ControlApiAllocation,
   controlApiConcurrencyPatchRequestSchema,
   type ControlApiContractResponse,
   type ControlApiEvaluationsResponse,
@@ -3967,6 +3968,35 @@ function promptVersionView(
   };
 }
 
+/**
+The effective allocation verdict for every role the Runtime knows.
+
+An operator asking "which provider would serve the smart role, and why not
+the others" gets one answer per candidate from the policy itself, rather
+than a refusal message that only appears when a request fails. The read
+records nothing, so asking does not report an allocation.
+*/
+function allocationVerdicts(now: number): ControlApiAllocation[] {
+  const roles = [
+    "orchestrator",
+    ...Object.keys(ROUTING_POLICY.config.roles).sort(compareStrings)
+  ];
+  return roles.map((role) => {
+    const verdict = ROUTING_POLICY.allocationRoleVerdict(role, {}, new Set(), now);
+    return {
+      role: verdict.role,
+      tier: verdict.tier,
+      candidates: verdict.candidates.map((candidate) => ({
+        provider: candidate.provider,
+        model: candidate.model,
+        status: candidate.status,
+        reason: candidate.reason,
+        detail: candidate.detail
+      }))
+    };
+  });
+}
+
 function routingView(now: number): Record<string, unknown> {
   const activeCooldowns: Record<string, unknown> = {};
   for (const route of ROUTES) {
@@ -3984,7 +4014,8 @@ function routingView(now: number): Record<string, unknown> {
       baseUrl: r.baseUrl
     })),
     cooldowns: activeCooldowns,
-    concurrency: getDefaultConcurrencyManager().concurrencyStatus(now)
+    concurrency: getDefaultConcurrencyManager().concurrencyStatus(now),
+    allocation: allocationVerdicts(now)
   } satisfies ControlApiRoutingResponse;
 }
 

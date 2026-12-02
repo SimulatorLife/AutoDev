@@ -66,6 +66,8 @@ import {
   ATTR_AUTODEV_CLIENT_SURFACE,
   type ClientSurface,
   isClientSurface,
+  type RouterAllocationOutcome,
+  type RouterAllocationReason,
   safeAutoDevSessionId
 } from "@simulatorlife/autodev-core";
 import {
@@ -920,19 +922,6 @@ export interface EndLogicalRequestSpanOptions {
   errorMessage?: string | null | undefined;
   provider?: string | null | undefined;
 }
-
-export type RouterAllocationOutcome = "selected" | "excluded";
-
-export type RouterAllocationReason =
-  | "selected"
-  | "intent_mismatch"
-  | "role_mcp_unavailable"
-  | "already_attempted"
-  | "quota_exhausted"
-  | "cooling_down"
-  | "provider_ineligible"
-  | "pinned_session_conflict"
-  | "candidate_unavailable";
 
 /**
 Record the policy's decision for one configured provider/model candidate.
