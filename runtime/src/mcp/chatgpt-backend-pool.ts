@@ -1331,13 +1331,18 @@ class PooledBackendController {
         void close().catch(() => {});
       }
     };
+    /* eslint-disable unicorn/prefer-add-event-listener -- The MCP SDK's in-memory transport reports through the Transport contract's callbacks; it is not an EventTarget and has no `addEventListener`. */
     client.onmessage = (message) =>
       this.handleBackendMessage(live, message as unknown as JsonRecord);
-    client.addEventListener("close", () => {
+    // The in-memory transport reports its close through the SDK's transport
+    // contract (`onclose`), not through the DOM event API: it invokes the
+    // callback when either side of the linked pair closes.
+    client.onclose = () => {
       if (closing) return;
       this.handleBackendExit(live, failureMessage);
       void close().catch(() => {});
-    });
+    };
+    /* eslint-enable unicorn/prefer-add-event-listener */
     try {
       await client.start();
       return live;

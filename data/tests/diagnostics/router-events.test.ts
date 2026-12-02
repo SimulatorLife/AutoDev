@@ -204,3 +204,102 @@ test("skips, retries, exhaustion waits and transport errors are counted", async 
     cleanup();
   }
 });
+
+test("a router event carries the allocation verdict of its request", async () => {
+  const { routerLog, cleanup } = fixture();
+  try {
+    appendFileSync(
+      routerLog,
+      `\n${routerEvent("2026-09-18T21:30:00.000Z", {
+        requestId: "req-allocation",
+        phase: "selected",
+        provider: "codex",
+        model: "gpt-6-luna",
+        allocation: [
+          {
+            provider: "claude",
+            model: "claude-opus-5-5",
+            status: "excluded",
+            reason: "quota_exhausted",
+            detail: "quota exhausted (all_models, weekly)"
+          },
+          {
+            provider: "codex",
+            model: "gpt-6-luna",
+            status: "selected",
+            reason: null,
+            detail: null
+          }
+        ]
+      })}\n`
+    );
+    const rows = await readRouterEvents(
+      routerLog,
+      "2026-09-18T00:00:00.000Z",
+      "2026-09-19T00:00:00.000Z"
+    );
+    const row = rows.find((entry) => entry.requestId === "req-allocation");
+    assert.ok(row, "the allocation event is read");
+    // The event is the request's own record, so it carries the decision that
+    // produced it: which provider served the request, and why the others did
+    // not.
+    assert.deepEqual(row?.allocation, [
+      {
+        provider: "claude",
+        model: "claude-opus-5-5",
+        status: "excluded",
+        reason: "quota_exhausted",
+        detail: "quota exhausted (all_models, weekly)"
+      },
+      {
+        provider: "codex",
+        model: "gpt-6-luna",
+        status: "selected",
+        reason: null,
+        detail: null
+      }
+    ]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("an allocation the reader cannot understand is dropped, not guessed", async () => {
+  const { routerLog, cleanup } = fixture();
+  try {
+    appendFileSync(
+      routerLog,
+      `\n${routerEvent("2026-09-18T21:31:00.000Z", {
+        requestId: "req-unknown-allocation",
+        phase: "selected",
+        provider: "codex",
+        allocation: [
+          { provider: "codex", status: "excluded", reason: "a_reason_this_build_does_not_know" },
+          { status: "selected" }
+        ]
+      })}\n`
+    );
+    const rows = await readRouterEvents(
+      routerLog,
+      "2026-09-18T00:00:00.000Z",
+      "2026-09-19T00:00:00.000Z"
+    );
+    const row = rows.find(
+      (entry) => entry.requestId === "req-unknown-allocation"
+    );
+    assert.ok(row, "the event is still read");
+    // A reason this build does not know is not one it may publish, and a
+    // candidate without a provider is not a candidate.
+    assert.deepEqual(row?.allocation, [
+      {
+        provider: "codex",
+        model: null,
+        status: "excluded",
+        reason: null,
+        detail: null
+      }
+    ]);
+  } finally {
+    cleanup();
+  }
+});

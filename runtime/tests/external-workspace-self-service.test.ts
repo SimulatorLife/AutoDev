@@ -14,6 +14,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import { isRecord } from "@simulatorlife/autodev-core";
+
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import {
   GOAL_UI_CLAIM_TOOL,
@@ -527,7 +529,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       rawA
     );
     assert.equal(automaticProbe.isError ?? false, false);
-    const permit = automaticProbe.structuredContent?.probePermit;
+    // The SDK types a tool result's structured content as an object with no
+    // known keys, so the permit is read through the key the tool publishes.
+    const automaticContent = automaticProbe.structuredContent;
+    const permit = isRecord(automaticContent)
+      ? automaticContent.probePermit
+      : undefined;
     assert.equal(typeof permit, "string");
     assert.equal(
       (

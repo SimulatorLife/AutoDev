@@ -33,16 +33,81 @@ and the Control API's effective verdict both publish, so a consumer can
 group the two without parsing prose. `selected` is the one member that is
 not a refusal: it names the candidate the policy chose.
 */
-export type RouterAllocationReason =
-  | "selected"
-  | "intent_mismatch"
-  | "role_mcp_unavailable"
-  | "already_attempted"
-  | "quota_exhausted"
-  | "cooling_down"
-  | "provider_ineligible"
-  | "pinned_session_conflict"
-  | "candidate_unavailable";
+export const ROUTER_ALLOCATION_REASONS = [
+  "selected",
+  "intent_mismatch",
+  "role_mcp_unavailable",
+  "already_attempted",
+  "quota_exhausted",
+  "cooling_down",
+  "provider_ineligible",
+  "pinned_session_conflict",
+  "safe_rejection",
+  "candidate_unavailable"
+] as const;
+
+export type RouterAllocationReason = (typeof ROUTER_ALLOCATION_REASONS)[number];
+
+const ROUTER_ALLOCATION_REASON_SET: ReadonlySet<string> = new Set(
+  ROUTER_ALLOCATION_REASONS
+);
+
+/**
+Whether a value is one of the reasons a candidate can be refused for.
+*/
+export function isAllocationRefusalReason(
+  value: unknown
+): value is Exclude<RouterAllocationReason, "selected"> {
+  return (
+    typeof value === "string" &&
+    value !== "selected" &&
+    ROUTER_ALLOCATION_REASON_SET.has(value)
+  );
+}
+
+/**
+Provider answers that prove the provider did no work.
+
+A request that reached a provider and came back with one of these answers was
+refused before the provider began: the model does not exist, or the route
+cannot carry the request at all. Another candidate may therefore serve the
+request, because there is nothing to reconcile and nothing to replay.
+
+An account refusal is deliberately not one of them. A signed-out account can
+be discovered at any point in a turn -- the first call may succeed and the
+next may fail -- so it does not prove that the turn did no work, and a turn
+that may have done work is never replayed. A refusal that arrives before the
+request is submitted settles the outcome on its own, whether it is about the
+account, the model or the request.
+
+Every other answer is an unknown outcome: the provider may have done part of
+the work before it failed.
+*/
+export const SAFE_REJECTION_FAILURE_CLASSES = [
+  "invalid_model",
+  "unsupported_request"
+] as const;
+
+export type SafeRejectionFailureClass =
+  (typeof SAFE_REJECTION_FAILURE_CLASSES)[number];
+
+/**
+Whether a provider's answer proves that it refused the request without doing
+the work.
+
+This is the evidence a fallback needs before it may serve the same request
+from another candidate: the refusal settles the outcome, so the request is
+not replayed against a provider that may already have acted on it.
+*/
+export function isSafeRejectionFailureClass(
+  value: string | null | undefined
+): value is SafeRejectionFailureClass {
+  return (
+    value !== null &&
+    value !== undefined &&
+    (SAFE_REJECTION_FAILURE_CLASSES as readonly string[]).includes(value)
+  );
+}
 
 export type RouterAllocationOutcome = "selected" | "excluded";
 
@@ -53,7 +118,29 @@ Whether one candidate can serve a role right now.
 could choose but did not, because a higher-ranked candidate was chosen
 first; `excluded` is one it refused, with a reason.
 */
-export type AllocationVerdictStatus = "selected" | "available" | "excluded";
+export const ROUTER_ALLOCATION_VERDICT_STATUSES = [
+  "selected",
+  "available",
+  "excluded"
+] as const;
+
+export type AllocationVerdictStatus =
+  (typeof ROUTER_ALLOCATION_VERDICT_STATUSES)[number];
+
+/**
+Whether a value is one candidate's verdict status.
+*/
+const ALLOCATION_VERDICT_STATUS_SET: ReadonlySet<string> = new Set(
+  ROUTER_ALLOCATION_VERDICT_STATUSES
+);
+
+export function isAllocationVerdictStatus(
+  value: unknown
+): value is AllocationVerdictStatus {
+  return (
+    typeof value === "string" && ALLOCATION_VERDICT_STATUS_SET.has(value)
+  );
+}
 
 /**
 The policy's verdict for one candidate of one role.

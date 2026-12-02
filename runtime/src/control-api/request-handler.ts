@@ -148,7 +148,10 @@ import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/rou
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { getDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
-import { providerModelKey } from "@simulatorlife/autodev-runtime/router/routing";
+import {
+  NO_EXCLUDED_CANDIDATES,
+  providerModelKey
+} from "@simulatorlife/autodev-runtime/router/routing";
 import {
   ROUTES,
   ROUTING_POLICY
@@ -3983,7 +3986,7 @@ function allocationVerdicts(now: number): ControlApiAllocation[] {
     const verdict = ROUTING_POLICY.allocationRoleVerdict(
       role,
       {},
-      new Set(),
+      NO_EXCLUDED_CANDIDATES,
       now
     );
     return {

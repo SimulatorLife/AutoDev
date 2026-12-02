@@ -16,6 +16,7 @@ beside these types so a CLI and an HTTP response cannot drift apart.
 
 import { z } from "zod";
 
+import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
 import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
 
@@ -284,6 +285,15 @@ export interface SessionRouterEventRow {
   readonly selection: string | null;
   readonly errorName?: string | null;
   readonly errorCode?: string | null;
+  /**
+  The candidates the routing policy walked for this request: every provider
+  it refused before the one it chose, each with the reason it was refused.
+
+  The row is the request's own record, so it carries the decision that
+  produced it. A reader who sees which provider served the request can also
+  see which providers were refused and why.
+  */
+  readonly allocation?: readonly AllocationCandidateVerdict[];
 }
 
 /**

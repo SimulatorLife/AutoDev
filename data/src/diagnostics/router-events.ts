@@ -16,6 +16,9 @@ import { createInterface } from "node:readline";
 
 import {
   type AcpPinRecord,
+  type AllocationCandidateVerdict,
+  isAllocationRefusalReason,
+  isAllocationVerdictStatus,
   isRecord,
   type SessionRouterEventRow,
   type SessionRouterFailure,
@@ -29,7 +32,6 @@ import type { MutableProviderStats } from "./mutable-session-types.ts";
 const COLLATOR = new Intl.Collator();
 const TIMESTAMP_REGEX = /"timestamp":"([^"]+)"/u;
 const UNKNOWN_LABEL = "unknown";
-
 /**
 The router-event fields this module projects into the per-thread summary.
 */
@@ -50,8 +52,43 @@ interface RouterEventFields {
   elapsedMs?: number;
   toolCalls?: number;
   selection?: string;
+  allocation?: AllocationCandidateVerdict[];
   errorName?: string;
   errorCode?: string;
+}
+
+/**
+The allocation verdict an event carries, read defensively.
+
+An event written before the verdict existed carries none, and a verdict
+written by another version may carry a reason this one does not know. The
+reader keeps the candidates it can read and drops the rest, because a log
+line must never break the report that reads it.
+*/
+function parseAllocation(raw: unknown): AllocationCandidateVerdict[] {
+  if (!Array.isArray(raw)) return [];
+  const verdicts: AllocationCandidateVerdict[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const status = entry.status;
+    if (
+      typeof entry.provider !== "string" ||
+      !entry.provider ||
+      !isAllocationVerdictStatus(status)
+    ) {
+      continue;
+    }
+    const reason = entry.reason;
+    const knownReason = isAllocationRefusalReason(reason) ? reason : null;
+    verdicts.push({
+      provider: entry.provider,
+      model: typeof entry.model === "string" ? entry.model : null,
+      status,
+      reason: knownReason,
+      detail: typeof entry.detail === "string" ? entry.detail : null
+    });
+  }
+  return verdicts;
 }
 
 function parseRouterEvent(raw: unknown): RouterEventFields | null {
@@ -77,6 +114,8 @@ function parseRouterEvent(raw: unknown): RouterEventFields | null {
   if (typeof raw.elapsedMs === "number") result.elapsedMs = raw.elapsedMs;
   if (typeof raw.toolCalls === "number") result.toolCalls = raw.toolCalls;
   if (typeof raw.selection === "string") result.selection = raw.selection;
+  const allocation = parseAllocation(raw.allocation);
+  if (allocation.length > 0) result.allocation = allocation;
   if (typeof raw.errorName === "string") result.errorName = raw.errorName;
   if (typeof raw.errorCode === "string") result.errorCode = raw.errorCode;
   return result;
@@ -132,6 +171,7 @@ function routerEventFromLine(
     elapsedMs: numberOrNull(event.elapsedMs),
     toolCalls: numberOrNull(event.toolCalls),
     selection: stringOrNull(event.selection),
+    ...(event.allocation && { allocation: event.allocation }),
     ...(typeof event.errorName === "string" && { errorName: event.errorName }),
     ...(typeof event.errorCode === "string" && { errorCode: event.errorCode })
   };

@@ -144,15 +144,69 @@ A transport proved that no task was submitted and its executor settled.
 */
 export class AllocationAttemptRejected extends Error {
   readonly candidate: Pick<Candidate, "provider" | "model">;
+  /**
+  Why the attempt was refused, in the shared allocation vocabulary, so the
+  exclusion this rejection causes is reported with the reason that caused it
+  rather than only with the fact that it happened.
+  */
+  readonly reason: Exclude<RouterAllocationReason, "selected">;
 
   constructor(
     candidate: Pick<Candidate, "provider" | "model">,
-    cause: unknown
+    cause: unknown,
+    reason: Exclude<RouterAllocationReason, "selected"> = "already_attempted"
   ) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "AllocationAttemptRejected";
     this.candidate = candidate;
+    this.reason = reason;
   }
+}
+
+/**
+The candidates a chain has already tried, and why each was left.
+
+The exclusion is keyed by the provider/model pair and carries the reason, so
+the next selection reports why *this* candidate was skipped rather than only
+that it was skipped. A chain that excluded a candidate because the provider
+refused it without doing the work and a chain that excluded it because it was
+cooling down are different facts, and the diagnostics trail must be able to
+tell them apart.
+*/
+export type ExcludedCandidates = ReadonlyMap<
+  string,
+  Exclude<RouterAllocationReason, "selected">
+>;
+
+/**
+No candidate has been tried yet.
+*/
+export const NO_EXCLUDED_CANDIDATES: ExcludedCandidates = new Map();
+
+/**
+The reason a candidate is refused for the blocker the policy found.
+
+The same blocker is read in two places -- the selection that refuses a
+candidate and the admission that refuses a turn -- and both must name it the
+same way.
+*/
+function allocationBlockerReason(
+  blocker: string
+): Exclude<RouterAllocationReason, "selected"> {
+  return blocker.startsWith("quota exhausted")
+    ? "quota_exhausted"
+    : blocker === "cooling down"
+      ? "cooling_down"
+      : "candidate_unavailable";
+}
+
+/**
+Why an excluded candidate was left, in the prose a refusal carries.
+*/
+function excludedCandidateDetail(reason: RouterAllocationReason): string {
+  return reason === "safe_rejection"
+    ? "the provider refused the request without doing the work"
+    : "already attempted";
 }
 
 export interface OrchestratorCandidate extends Candidate {
@@ -728,12 +782,17 @@ export class RoutingPolicy {
         candidate,
         new Error(
           `Candidate '${candidate.provider}/${candidate.model}' is not admissible: ${admissionBlocker}.`
-        )
+        ),
+        "candidate_unavailable"
       );
     }
     const blocker = this.allocationBlocker(candidate);
     if (blocker)
-      throw new AllocationAttemptRejected(candidate, new Error(blocker));
+      throw new AllocationAttemptRejected(
+        candidate,
+        new Error(blocker),
+        allocationBlockerReason(blocker)
+      );
     const reservation: ManagedTurnReservation = {
       id: randomUUID(),
       owner: "local",
@@ -1983,7 +2042,7 @@ export class RoutingPolicy {
     candidate: Candidate,
     role: string,
     isIntentMatched: boolean,
-    excluded: ReadonlySet<string>,
+    excluded: ExcludedCandidates,
     now: number
   ):
     | {
@@ -2008,11 +2067,12 @@ export class RoutingPolicy {
         blocker: `cannot reach the MCP surface of role '${role}'`,
         reason: "role_mcp_unavailable"
       };
-    if (excluded.has(providerModelKey(candidate.provider, candidate.model)))
+    const exclusion = excluded.get(providerModelKey(candidate.provider, candidate.model));
+    if (exclusion !== undefined)
       return {
         eligible: true,
-        blocker: "already attempted",
-        reason: "already_attempted"
+        blocker: excludedCandidateDetail(exclusion),
+        reason: exclusion
       };
 
     const blocker = this.allocationBlocker(candidate, now);
@@ -2020,11 +2080,7 @@ export class RoutingPolicy {
     return {
       eligible: true,
       blocker,
-      reason: blocker.startsWith("quota exhausted")
-        ? "quota_exhausted"
-        : blocker === "cooling down"
-          ? "cooling_down"
-          : "candidate_unavailable"
+      reason: allocationBlockerReason(blocker)
     };
   }
 
@@ -2071,7 +2127,9 @@ export class RoutingPolicy {
     scope: ProviderRole
   ): Candidate {
     const { sessionId, provider, model, reasoningEffort } = pinned;
-    const recordExcluded = (reason: RouterAllocationReason): void => {
+    const recordExcluded = (
+      reason: Exclude<RouterAllocationReason, "selected">
+    ): void => {
       recordRouterAllocationDecision({
         provider,
         model,
@@ -2192,7 +2250,7 @@ export class RoutingPolicy {
       readonly model?: string;
       readonly capability?: ProviderCapability;
     } = {},
-    excluded: ReadonlySet<string> = new Set(),
+    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
     now = Date.now()
   ): readonly AllocationCandidateVerdict[] {
     const scope: ProviderRole =
@@ -2266,14 +2324,13 @@ export class RoutingPolicy {
   /**
   One role's effective allocation verdict, with the tier it resolves to.
   */
-  allocationRoleVerdict(
-    role: string,
+  allocationRoleVerdict(    role: string,
     constraints: {
       readonly provider?: string;
       readonly model?: string;
       readonly capability?: ProviderCapability;
     } = {},
-    excluded: ReadonlySet<string> = new Set(),
+    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
     now = Date.now()
   ): AllocationRoleVerdict {
     const tier =
@@ -2287,10 +2344,90 @@ export class RoutingPolicy {
     };
   }
 
+  /**
+  The request's own record of the decision: every candidate the tier names,
+  each with the reason it was refused, and the candidate this request used
+  marked as the one that was chosen.
+
+  This is the effective verdict the Control API publishes, read with the
+  exclusions this chain has already made, and with the candidate the request
+  actually used marked as the chosen one. A request that hopped therefore
+  names every provider it could have used and the one it did use, and a
+  request that fell back names the provider that refused it and why.
+  */
+  allocationTrail(
+    role: string,
+    chosen: Pick<Candidate, "provider" | "model"> | null,
+    constraints: {
+      readonly provider?: string;
+      readonly model?: string;
+      readonly capability?: ProviderCapability;
+    } = {},
+    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
+    now = Date.now()
+  ): readonly AllocationCandidateVerdict[] {
+    const verdict = this.allocationVerdict(role, constraints, excluded, now);
+    // The verdict names the candidate the policy would take. This request
+    // may have taken another one from the same band, so the verdict's choice
+    // is available and the request's own choice is the selected one.
+    const trail = verdict.map((candidate) =>
+      candidate.status === "selected"
+        ? { ...candidate, status: "available" as const }
+        : candidate
+    );
+    if (!chosen) return trail;
+    const index = trail.findIndex(
+      (candidate) =>
+        candidate.provider === chosen.provider &&
+        candidate.model === chosen.model
+    );
+    if (index === -1)
+      return [
+        {
+          provider: chosen.provider,
+          model: chosen.model,
+          status: "selected",
+          reason: null,
+          detail: null
+        },
+        ...trail
+      ];
+    return trail.map((candidate, position) =>
+      position === index ? { ...candidate, status: "selected" as const } : candidate
+    );
+  }
+
+  /**
+  Report one candidate's decision, unless the chain already reported it.
+
+  A candidate the chain already tried was excluded when it was tried, and
+  the exclusion was reported then. Reporting it again here would be the same
+  fact twice.
+  */
+  private recordCandidateDecision(
+    candidate: Candidate,
+    role: string,
+    decision: {
+      readonly blocker: string | null;
+      readonly reason: RouterAllocationReason;
+    },
+    excluded: ExcludedCandidates
+  ): void {
+    if (excluded.has(providerModelKey(candidate.provider, candidate.model)))
+      return;
+    recordRouterAllocationDecision({
+      provider: candidate.provider,
+      model: candidate.model,
+      role,
+      outcome: decision.blocker ? "excluded" : "selected",
+      reason: decision.reason
+    });
+  }
+
   selectSessionCandidate(
     role: string,
     pinned: SessionSelectionPin | null = null,
-    excluded: ReadonlySet<string> = new Set(),
+    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
     constraints: {
       readonly provider?: string;
       readonly model?: string;
@@ -2338,13 +2475,7 @@ export class RoutingPolicy {
         now
       );
       if (decision.eligible) eligibleCount++;
-      recordRouterAllocationDecision({
-        provider: candidate.provider,
-        model: candidate.model,
-        role,
-        outcome: decision.blocker ? "excluded" : "selected",
-        reason: decision.reason
-      });
+      this.recordCandidateDecision(candidate, role, decision, excluded);
       if (!decision.blocker) return candidate;
       if (decision.eligible)
         rejected.push(
@@ -2378,13 +2509,21 @@ export class RoutingPolicy {
   One bounded allocation fallback loop. The executor alone can attest to
   safe rejection; arbitrary prompt/transport failures are never replayed.
   Each retry re-evaluates live state and excludes every attempted route.
+
+  An exclusion carries the reason the attempt was refused, so the next
+  selection reports why the candidate was left rather than only that it was
+  left. The last exclusion is reported here, because no further selection
+  walks it.
   */
   async executeWithAllocationFallback<T>(
     role: string,
-    attempt: (excluded: ReadonlySet<string>) => Promise<T>,
+    attempt: (excluded: ExcludedCandidates) => Promise<T>,
     signal?: AbortSignal
   ): Promise<T> {
-    const excluded = new Set<string>();
+    const excluded = new Map<
+      string,
+      Exclude<RouterAllocationReason, "selected">
+    >();
     let lastRejection: AllocationAttemptRejected | undefined;
     // One attempt per configured route, including when no cooldown was set.
     const maxAttempts = this.providerIds().length;
@@ -2405,7 +2544,17 @@ export class RoutingPolicy {
           error.candidate.model
         );
         if (excluded.has(key)) throw error.cause;
-        excluded.add(key);
+        excluded.set(key, error.reason);
+        // The exclusion is reported here, where it happens: the next
+        // selection may not walk this candidate at all, and an exclusion
+        // nobody reported is an exclusion nobody can explain.
+        recordRouterAllocationDecision({
+          provider: error.candidate.provider,
+          model: error.candidate.model,
+          role,
+          outcome: "excluded",
+          reason: error.reason
+        });
       }
     }
     throw (

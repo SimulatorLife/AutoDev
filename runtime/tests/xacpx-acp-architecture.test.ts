@@ -667,6 +667,36 @@ test("a new session falls through cooling providers to the tier's last healthy o
   }
 });
 
+test("a dispatch plan carries the allocation verdict of the request", () => {
+  const manager = new XacpxSessionManager();
+  const plan = manager.planDispatch({
+    sessionId: "acp-worker-allocation",
+    role: "worker",
+    cwd: REPO_ROOT,
+    systemPrompt: "Worker prompt",
+    promptOrTask: "Implement feature"
+  });
+  assert.equal(plan.kind, "acp");
+  // The plan carries the request's own record of the decision: every
+  // candidate the role names, each with the reason it was refused, and the
+  // candidate this request used marked as the one that was chosen.
+  assert.ok(plan.allocation.length > 0, "the worker role has candidates");
+  const selected = plan.allocation.filter(
+    (candidate) => candidate.status === "selected"
+  );
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0]?.provider, plan.session.provider);
+  assert.equal(selected[0]?.model, plan.session.model);
+  assert.equal(selected[0]?.reason, null);
+  for (const candidate of plan.allocation) {
+    if (candidate.status !== "excluded") continue;
+    assert.ok(
+      candidate.reason,
+      `${candidate.provider} is excluded without a reason`
+    );
+  }
+});
+
 test("XacpxSessionManager resolves binaries, dispatches every transport, and pins sessions", () => {
   const binaries = resolveXacpxBinaries(process.env);
   assert.equal(existsSync(binaries.xacpxBin), true);

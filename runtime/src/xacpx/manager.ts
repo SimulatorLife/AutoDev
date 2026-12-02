@@ -36,7 +36,9 @@ import {
 import {
   type ClientSurface,
   clientSurfaceFromCoordinatorSession,
+  type AllocationCandidateVerdict,
   isRecord,
+  isSafeRejectionFailureClass,
   SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
@@ -59,7 +61,9 @@ import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/e
 import {
   AllocationAttemptRejected,
   type Candidate,
+  type ExcludedCandidates,
   ManagedTurnAdmissionDenied,
+  NO_EXCLUDED_CANDIDATES,
   type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
@@ -139,11 +143,13 @@ export type SessionDispatchPlan =
       readonly kind: "acp";
       readonly session: PinnedSessionRecord;
       readonly launch: AcpProviderLaunchSpec;
+      readonly allocation: readonly AllocationCandidateVerdict[];
     }
   | {
       readonly kind: "opencli";
       readonly session: PinnedSessionRecord;
       readonly task: OpencliRoleTaskSpec;
+      readonly allocation: readonly AllocationCandidateVerdict[];
     };
 
 /**
@@ -177,6 +183,14 @@ export type XacpxTurnEvent = {
   readonly cwd: string;
   readonly transport: "acp" | "opencli";
   readonly clientSurface?: ClientSurface | null;
+  /**
+  The candidates the routing policy judged for this turn: every provider the
+  role names, each with the reason it was refused, and the candidate this
+  request used marked as the one that was chosen. The turn's diagnostics
+  trail carries it, so the record of the turn says why the turn went where it
+  went.
+  */
+  readonly allocation?: readonly AllocationCandidateVerdict[];
 } & (
   | { readonly type: "turn_started" }
   | {
@@ -1701,7 +1715,7 @@ export class XacpxSessionManager {
   selectCandidateForSession(
     sessionId: string,
     role: string,
-    excluded: ReadonlySet<string> = new Set()
+    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
   ): Candidate {
     return this.policy.selectSessionCandidate(
       role,
@@ -1720,7 +1734,7 @@ export class XacpxSessionManager {
   planDispatch(
     request: PlanSessionRequest,
     environment: NodeJS.ProcessEnv = process.env,
-    excluded: ReadonlySet<string> = new Set()
+    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
   ): SessionDispatchPlan {
     if (this.closingSessions.has(request.sessionId))
       throw new Error("XACPX session is closing.");
@@ -1766,6 +1780,12 @@ export class XacpxSessionManager {
       role,
       excluded
     );
+    // The request's own record of the decision: every candidate the role
+    // names, each with the reason it was refused, and the candidate this
+    // request used marked as the one that was chosen. The request's
+    // diagnostics trail carries it, so an operator can read why a request
+    // went where it went without reading the allocation telemetry.
+    const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
 
     const session: PinnedSessionRecord = existing ?? {
       sessionId: request.sessionId,
@@ -1795,6 +1815,7 @@ export class XacpxSessionManager {
       return {
         kind: "opencli",
         session,
+        allocation,
         task: buildOpencliRoleTaskSpec({
           role,
           provider: chosen.provider,
@@ -1823,6 +1844,7 @@ export class XacpxSessionManager {
     return {
       kind: "acp",
       session,
+      allocation,
       launch: buildAcpProviderLaunchSpec({
         provider: acpProvider,
         role,
@@ -1998,7 +2020,7 @@ export class XacpxSessionManager {
           request,
           environment,
           turnSignal,
-          new Set(),
+          NO_EXCLUDED_CANDIDATES,
           false
         );
       return await this.policy.executeWithAllocationFallback(
@@ -2023,7 +2045,7 @@ export class XacpxSessionManager {
     request: PlanSessionRequest,
     environment: NodeJS.ProcessEnv,
     signal: AbortSignal | undefined,
-    excluded: ReadonlySet<string>,
+    excluded: ExcludedCandidates,
     provisional: boolean
   ): Promise<SessionTurnResult> {
     if (signal?.aborted) {
@@ -2075,7 +2097,11 @@ export class XacpxSessionManager {
         error instanceof ManagedTurnAdmissionDenied &&
         error.reason !== "session_turn_in_progress"
       )
-        throw new AllocationAttemptRejected(plan.session, error);
+        throw new AllocationAttemptRejected(
+          plan.session,
+          error,
+          "candidate_unavailable"
+        );
       if (!provisional && error instanceof AllocationAttemptRejected)
         throw error.cause;
       throw error;
@@ -2134,7 +2160,8 @@ export class XacpxSessionManager {
       role: plan.session.role,
       cwd: plan.session.cwd,
       transport: plan.kind,
-      clientSurface
+      clientSurface,
+      allocation: plan.allocation
     } as const;
     this.beginSessionActivity(
       plan.session,
@@ -2203,6 +2230,9 @@ export class XacpxSessionManager {
             // The local owner or authenticated service definitively refused
             // admission. There is no remote turn to cancel or reconcile.
             isExecutorStarted = false;
+            // The refusal settles the outcome, so the session is not pinned to
+            // this provider: another candidate may serve the request.
+            if (provisional) this.clearPinnedSession(request.sessionId);
             try {
               this.settleRecoveryTicket(ticket);
             } catch (settlementError) {
@@ -2435,14 +2465,31 @@ export class XacpxSessionManager {
           });
         }
       }
+      // A provider that refused the request without doing the work settles the
+      // outcome: there is nothing to reconcile and nothing to replay, so
+      // another candidate may serve the request. The refusal is safe on the
+      // provider's own evidence -- it refused the model or the request
+      // itself -- and it is safe whether it arrived before the request was
+      // submitted or after. A turn that ran and answered with an error is
+      // not a refusal: the provider did the work of the turn, so what that
+      // work produced -- a tool call, a partial answer -- is unknown, and an
+      // unknown outcome is never replayed.
+      const refusedWithoutWork =
+        error instanceof AcpStartupRejected ||
+        error instanceof OpencliRoleTurnRejected ||
+        (isSafeRejectionFailureClass(effectiveFailureClass) &&
+          !(error instanceof AcpTurnFailure));
       if (
         provisional &&
         !cancelled &&
-        !isExecutorStarted &&
-        error instanceof AcpStartupRejected &&
+        refusedWithoutWork &&
         !this.pins.has(request.sessionId)
       ) {
-        throw new AllocationAttemptRejected(plan.session, error);
+        throw new AllocationAttemptRejected(
+          plan.session,
+          error,
+          "safe_rejection"
+        );
       }
       if (
         error instanceof RequestError &&

@@ -263,7 +263,8 @@ function recordTurnRouterEvent(event: XacpxTurnEvent): void {
     origin,
     provider: event.provider,
     model: event.model,
-    workspace: { key: path.basename(event.cwd), cwd: event.cwd }
+    workspace: { key: path.basename(event.cwd), cwd: event.cwd },
+    ...(event.allocation !== undefined && { allocation: event.allocation })
   };
   if (event.type === "turn_started") {
     recordRouterEvent({

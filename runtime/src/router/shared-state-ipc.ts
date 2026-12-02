@@ -30,6 +30,7 @@ import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import {
   type DiscoveredProviderModel,
   loadRoutingConfig,
+  NO_EXCLUDED_CANDIDATES,
   type RoutingConfig,
   RoutingPolicy
 } from "./routing.ts";
@@ -621,7 +622,7 @@ export class SharedRouterStateServer {
         const candidate = policy.selectSessionCandidate(
           role as string,
           null,
-          new Set(),
+          NO_EXCLUDED_CANDIDATES,
           {
             capability: "specialized_executor"
           }

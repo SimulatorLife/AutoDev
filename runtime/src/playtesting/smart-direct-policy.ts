@@ -27,7 +27,11 @@ import {
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { type Candidate, type RoutingPolicy } from "../router/routing.ts";
+import {
+  type Candidate,
+  NO_EXCLUDED_CANDIDATES,
+  type RoutingPolicy
+} from "../router/routing.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
 import {
   CodexDecisionError,
@@ -287,7 +291,7 @@ function selectSmartDirectCandidate(
   // structured-output executor today. Which provider can serve it is a
   // capability the execution contract declares, not a provider name chosen
   // here: a second place that names the provider is a second policy.
-  return policy.selectSessionCandidate("smart", null, new Set(), {
+  return policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
     capability: "specialized_executor",
     ...(model !== undefined && { model })
   });

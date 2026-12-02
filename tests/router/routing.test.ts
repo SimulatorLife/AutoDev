@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { type AllocationCandidateVerdict } from "@simulatorlife/autodev-core";
 import {
+  AllocationAttemptRejected,
+  NO_EXCLUDED_CANDIDATES,
   RoutingPolicy,
   type RoutingRuntime,
   validateRoutingConfig
@@ -977,7 +980,7 @@ test("a specialized executor is a capability constraint, not a provider name", (
       "provider_cannot_serve_capability"
     );
   }
-  const candidate = policy.selectSessionCandidate("smart", null, new Set(), {
+  const candidate = policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
     capability: "specialized_executor"
   });
   assert.equal(candidate.provider, "codex");
@@ -986,7 +989,7 @@ test("a specialized executor is a capability constraint, not a provider name", (
   // so instead of quietly serving another provider.
   assert.throws(
     () =>
-      policy.selectSessionCandidate("smart", null, new Set(), {
+      policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
         capability: "specialized_executor",
         provider: "claude"
       }),
@@ -994,7 +997,7 @@ test("a specialized executor is a capability constraint, not a provider name", (
   );
   assert.throws(
     () =>
-      policy.selectSessionCandidate("smart", null, new Set(), {
+      policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
         capability: "specialized_executor",
         model: "no-such-model"
       }),
@@ -1009,7 +1012,7 @@ test("Router candidate selection records selected and excluded policy outcomes",
     ROUTING_POLICY.configFile,
     process.env
   );
-  const candidate = policy.selectSessionCandidate("smart", null, new Set(), {
+  const candidate = policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
     capability: "specialized_executor"
   });
   assert.equal(candidate.provider, "codex");
@@ -1086,7 +1089,7 @@ test("pinned candidate selection records its selected and rejected outcomes", ()
   );
   assert.throws(
     () =>
-      policy.selectSessionCandidate("smart", pin, new Set(), {
+      policy.selectSessionCandidate("smart", pin, NO_EXCLUDED_CANDIDATES, {
         provider: "not-a-provider"
       }),
     /execution constraints conflict/u
@@ -1293,12 +1296,111 @@ test("the verdict and the selection agree on the candidate the policy would take
       policy.selectSessionCandidate(
         "explorer",
         null,
-        new Set(
-          verdict.map(
-            (candidate) => `${candidate.provider}/${candidate.model ?? ""}`
-          )
+        new Map(
+          verdict.map((candidate) => [
+            `${candidate.provider}/${candidate.model ?? ""}`,
+            "already_attempted" as const
+          ])
         )
       ),
     /unavailable|execution constraints/u
   );
+});
+
+test("the allocation trail names every candidate and the one the request used", () => {
+  const cooling = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env,
+    { isCooling: () => true }
+  );
+  // A role with nothing to serve still answers with the reason each of its
+  // candidates was refused.
+  const refused = cooling.allocationTrail("explorer", null);
+  assert.ok(refused.length > 0, "the explorer role has candidates to judge");
+  for (const candidate of refused) {
+    assert.equal(candidate.status, "excluded");
+    assert.equal(candidate.reason, "cooling_down");
+    assert.equal(candidate.detail, "cooling down");
+  }
+
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  const chosen = policy.selectSessionCandidate("explorer");
+  const trail = policy.allocationTrail("explorer", chosen);
+  // The candidate the request used is the one the trail names as selected,
+  // and every other candidate is named with the reason it was refused.
+  const selected = trail.filter((candidate) => candidate.status === "selected");
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0]?.provider, chosen.provider);
+  assert.equal(selected[0]?.model, chosen.model);
+  assert.equal(selected[0]?.reason, null);
+  for (const candidate of trail) {
+    if (candidate.status !== "excluded") continue;
+    assert.ok(
+      candidate.reason,
+      `${candidate.provider} is excluded without a reason`
+    );
+  }
+});
+
+test("an exclusion carries the reason the attempt was refused", async () => {
+  resetTelemetryExporter();
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env
+  );
+  const first = policy.selectSessionCandidate("explorer");
+  let attempts = 0;
+  const served = await policy.executeWithAllocationFallback("explorer", async () => {
+    attempts += 1;
+    if (attempts === 1)
+      throw new AllocationAttemptRejected(
+        { provider: first.provider, model: first.model },
+        new Error("the provider refused the request"),
+        "safe_rejection"
+      );
+    return "served";
+  });
+  assert.equal(served, "served");
+  assert.equal(attempts, 2);
+
+  // The exclusion is reported where it happened, with the reason the attempt
+  // was refused, so the diagnostics trail says why the candidate was left.
+  const exclusions = getFinishedSpans()
+    .filter((span) => span.name === "autodev.router.allocation")
+    .map((span) => ({
+      provider: span.attributes["gen_ai.provider.name"],
+      model: span.attributes["gen_ai.request.model"],
+      outcome: span.attributes["autodev.router.allocation.outcome"],
+      reason: span.attributes["autodev.router.allocation.reason"]
+    }))
+    .filter((span) => span.outcome === "excluded");
+  assert.ok(
+    exclusions.some(
+      (span) =>
+        span.provider === first.provider && span.reason === "safe_rejection"
+    ),
+    `the refused candidate ${first.provider} is not reported as a safe rejection`
+  );
+
+  // The trail names the candidate the chain left with the reason it was
+  // left, not only the fact that it was left.
+  const trail = policy.allocationTrail(
+    "explorer",
+    null,
+    {},
+    new Map([[`${first.provider}/${first.model}`, "safe_rejection" as const]])
+  );
+  const excluded = trail.find(
+    (candidate) =>
+      candidate.provider === first.provider && candidate.model === first.model
+  );
+  assert.equal(excluded?.status, "excluded");
+  assert.equal(excluded?.reason, "safe_rejection");
+  assert.match(String(excluded?.detail), /refused the request without doing/u);
 });

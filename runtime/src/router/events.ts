@@ -1,4 +1,5 @@
 import {
+  type AllocationCandidateVerdict,
   type ClientSurface,
   isClientSurface,
   SIGN_IN_REQUIRED_FAILURE_CLASS
@@ -73,6 +74,16 @@ export interface RouterEvent {
   errorCode: string | null;
   syscall: string | null;
   selection: string | null;
+  /**
+  The candidates the routing policy walked for this request: every provider
+  it refused before the one it chose, each with the reason it was refused.
+
+  The event is the request's own record, so it carries the decision that
+  produced it: a reader who sees which provider served the request can also
+  see which providers were refused and why, without reading the allocation
+  telemetry or asking the Control API.
+  */
+  allocation: readonly AllocationCandidateVerdict[];
   normalizedItemIds: number;
   droppedReasoningItems: number;
 }
@@ -107,6 +118,7 @@ export interface RecordRouterEventInput {
   syscall?: string | null | undefined;
   origin?: string | null | undefined;
   selection?: string | null | undefined;
+  allocation?: readonly AllocationCandidateVerdict[] | undefined;
   normalizedItemIds?: number | undefined;
   droppedReasoningItems?: number | undefined;
 }
@@ -318,6 +330,7 @@ export class RouterEventRecorder {
       errorCode: input.errorCode ?? null,
       syscall: input.syscall ?? null,
       selection: input.selection ?? null,
+      allocation: input.allocation ?? [],
       normalizedItemIds: input.normalizedItemIds ?? 0,
       droppedReasoningItems: input.droppedReasoningItems ?? 0
     };
