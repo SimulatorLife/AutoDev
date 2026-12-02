@@ -21,25 +21,32 @@ state, so a restart neither forgets a retry moment nor spends another read.
 A provider that is waiting keeps the entry it had -- state, error, windows
 and retry moment carried forward unchanged -- so the Console keeps showing
 what was last read and why it is not newer.
+
+A provider whose credential can change under the same lane needs its quota
+evidence bound to the credential that answered the read. The poll owns that
+binding: it captures the credential before a read and accepts the report
+against it, so a report collected under one account can never refuse a
+candidate another account would serve, and a credential that changed while
+the read ran cannot be read as an answer about the credential the Runtime
+holds now. Evidence that names no credential is not evidence: it is dropped
+rather than guessed at.
 */
 import {
-  authoritativeQuotaScope,
   type CandidateQuotaExclusion,
   candidateQuotaExclusion,
+  authoritativeQuotaScope,
   isFreshQuotaEntry,
   isQuotaAxiProvider,
   isQuotaAxiReport,
   isRecord,
+  type ProviderCredential,
   publicQuotaEntry,
   type QuotaAxiProvider,
   type QuotaAxiReport,
   quotaEntryForCandidate
 } from "@simulatorlife/autodev-core";
 
-import {
-  type CodexQuotaCredential,
-  readCodexQuotaCredential
-} from "../providers/codex-auth.ts";
+import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
 
 type QuotaAxiEntry = QuotaAxiProvider;
 
@@ -99,9 +106,10 @@ export interface QuotaPollPersistence {
     Record<string, readonly RoutingQuotaObservation[]>
   >;
   /**
-  Private native Codex credential generation; never part of the public report.
+  The credential generation each bound provider's evidence belongs to; never
+  part of the public report, and only a digest.
   */
-  readonly codexCredentialGeneration?: string;
+  readonly credentialGenerations?: Readonly<Record<string, string>>;
 }
 
 interface RoutingQuotaObservation {
@@ -123,6 +131,80 @@ function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
   return Number.isFinite(retryAt) && retryAt > nowMs;
 }
 
+/**
+How a provider's routing evidence is bound to the credential that answered
+the read.
+
+A default lane key is not proof of which credential answered: the evidence
+names the account it was collected under, and it has to be read through the
+credential's own source.
+*/
+interface CredentialBinding {
+  /**
+  The credential the provider's evidence must be attributed to.
+  */
+  readonly credential: () => ProviderCredential | null;
+  /**
+  Whether the entry was read through that credential's own source.
+  */
+  readonly readThrough: (entry: QuotaAxiEntry) => boolean;
+}
+
+/**
+The providers whose quota evidence is bound to a credential.
+
+Only a provider whose credential can change under the same lane needs one:
+Codex reads its native OAuth account, which can be switched or rotated while
+the lane key stays the same.
+*/
+const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialBinding>> = {
+  codex: {
+    credential: readCodexQuotaCredential,
+    readThrough: (entry) =>
+      entry.source === "oauth" &&
+      Array.isArray(entry.accountKeys) &&
+      entry.accountKeys.includes("codex-home")
+  }
+};
+
+/**
+A read that has begun.
+
+The poll holds the credential it saw before the read, so the report that
+comes back is bound to the credential that answered it. A credential that
+changed while the read ran produced a report about a credential the Runtime
+no longer holds, and such a report is not evidence.
+*/
+export interface QuotaPollRead {
+  /**
+  What this read asks quota-axi for.
+  */
+  readonly plan: QuotaPollPlan;
+  /**
+  Take the report this read produced, at the time it was taken.
+  */
+  accept(report: QuotaAxiReport, nowMs: number): void;
+}
+
+/**
+How the poll is configured.
+*/
+export interface QuotaPollOptions {
+  /**
+  The shortest time between two vendor reads of one provider, for vendors
+  whose quota endpoint cannot be read on every poll tick. A provider absent
+  here is read on every tick.
+  */
+  readonly intervals?: Readonly<Record<string, number>>;
+  /**
+  The credential each bound provider's evidence is attributed to. A provider
+  that declares no reader here is read with the credential the Runtime holds.
+  */
+  readonly credentials?: Readonly<
+    Record<string, () => ProviderCredential | null>
+  >;
+}
+
 export class QuotaPoll {
   private current: QuotaAxiReport | null = null;
   private readonly readAt = new Map<string, number>();
@@ -131,33 +213,58 @@ export class QuotaPoll {
     readonly RoutingQuotaObservation[]
   >();
   private readonly intervals: Readonly<Record<string, number>>;
-  private readonly codexCredential: () => CodexQuotaCredential | null;
-  private codexCredentialGeneration: string | undefined;
+  private readonly credentials: Readonly<
+    Record<string, () => ProviderCredential | null>
+  >;
+  private readonly boundGenerations = new Map<string, string>();
 
-  constructor(
-    intervals: Readonly<Record<string, number>> = QUOTA_READ_INTERVAL_MS,
-    codexCredential: () => CodexQuotaCredential | null = readCodexQuotaCredential
-  ) {
-    this.intervals = intervals;
-    this.codexCredential = codexCredential;
-  }
-
-  private invalidateCodexEvidence(): void {
-    this.codexCredentialGeneration = undefined;
-    this.routingEvidence.delete("codex");
+  constructor(options: QuotaPollOptions = {}) {
+    this.intervals = options.intervals ?? QUOTA_READ_INTERVAL_MS;
+    this.credentials = options.credentials ?? {};
   }
 
   /**
-  A default lane key is not proof of which credential answered. Native
-  OAuth, a verified matching account and the same credential generation
-  before and after collection are required for fresh Codex routing evidence.
-  A failed read may retain already-bound evidence only for that generation.
+  The binding a provider's evidence is held to, with the credential reader
+  the caller injected when it declared one.
   */
-  private bindCodexEntry(
+  private bindingFor(provider: string): CredentialBinding | null {
+    const declared = CREDENTIAL_BINDINGS[provider];
+    const injected = this.credentials[provider];
+    if (declared === undefined)
+      return injected === undefined
+        ? null
+        : { credential: injected, readThrough: () => true };
+    return injected === undefined
+      ? declared
+      : { credential: injected, readThrough: declared.readThrough };
+  }
+
+  /**
+  Drop the evidence a provider holds: it was collected under a credential
+  that no longer answers, so it describes nothing the Runtime can act on.
+  */
+  private invalidateEvidence(provider: string): void {
+    this.boundGenerations.delete(provider);
+    this.routingEvidence.delete(provider);
+  }
+
+  /**
+  Bind the evidence this entry carries to the credential that answered it.
+
+  A provider whose evidence is bound to a credential keeps only evidence that
+  names one: the credential the poll saw before the read, the account the
+  entry reports and the source it was read through must all agree. Evidence
+  that names no credential is not evidence, and it is dropped rather than
+  guessed at.
+  */
+  private bindEvidence(
+    provider: string,
     entry: QuotaAxiEntry,
-    before: CodexQuotaCredential | null
+    before: ProviderCredential | null
   ): boolean {
-    const after = this.codexCredential();
+    const binding = this.bindingFor(provider);
+    if (binding === null) return true;
+    const after = binding.credential();
     const account = isRecord(entry.account) ? entry.account : null;
     if (
       !before ||
@@ -169,25 +276,22 @@ export class QuotaPoll {
         account.accountId !== after.accountId) ||
       account?.identityStatus === "unverified"
     ) {
-      this.invalidateCodexEvidence();
+      this.invalidateEvidence(provider);
       return false;
     }
-    if (this.codexCredentialGeneration !== after.generation)
-      this.invalidateCodexEvidence();
-    if (!isFreshQuotaEntry(entry) || entry.state.reused === true)
-      return (
-        this.codexCredentialGeneration === after.generation &&
-        entry.state.reused !== true
-      );
-    if (
-      entry.source !== "oauth" ||
-      !entry.accountKeys?.includes("codex-home") ||
-      account?.accountId !== after.accountId
-    ) {
-      this.invalidateCodexEvidence();
+    if (this.boundGenerations.get(provider) !== after.generation)
+      this.invalidateEvidence(provider);
+    // A reused entry is an earlier answer served from the collector's cache,
+    // not a reading; a reading that is not fresh says nothing new and must
+    // not unbind what is already bound.
+    if (entry.state.reused === true) return false;
+    if (!isFreshQuotaEntry(entry))
+      return this.boundGenerations.get(provider) === after.generation;
+    if (!binding.readThrough(entry) || account?.accountId !== after.accountId) {
+      this.invalidateEvidence(provider);
       return false;
     }
-    this.codexCredentialGeneration = after.generation;
+    this.boundGenerations.set(provider, after.generation);
     return true;
   }
 
@@ -212,12 +316,12 @@ export class QuotaPoll {
   /**
   The read this tick should make, or `null` when every provider is waiting
   and there is nothing to ask.
-  
+
   The first read asks every provider. After that the set is closed over the
   providers the report already carries, which is quota-axi's own provider
   list for a pinned version.
   */
-  plan(nowMs: number): QuotaPollPlan | null {
+  private plan(nowMs: number): QuotaPollPlan | null {
     if (this.current === null || this.current.providers.length === 0)
       return { providers: null, deferred: new Set() };
     const deferred = new Set<string>();
@@ -231,14 +335,55 @@ export class QuotaPoll {
   }
 
   /**
-  Take the report a plan's read produced: the providers that were read, plus
-  the carried entries of the ones that were deferred.
+  The bound providers this read covers.
   */
-  accept(
+  private boundProviders(plan: QuotaPollPlan): string[] {
+    const covered = plan.providers;
+    const bound = [
+      ...new Set([
+        ...Object.keys(CREDENTIAL_BINDINGS),
+        ...Object.keys(this.credentials)
+      ])
+    ];
+    return bound.filter(
+      (provider) => covered === null || covered.includes(provider)
+    );
+  }
+
+  /**
+  Begin a read.
+
+  The poll captures the credential of every bound provider this read covers
+  before the read runs, so the report that comes back is bound to the
+  credential that answered it. A credential that changed while the read ran
+  produced a report about a credential the Runtime no longer holds, and that
+  report is not evidence.
+  */
+  beginRead(nowMs: number): QuotaPollRead | null {
+    const plan = this.plan(nowMs);
+    if (plan === null) return null;
+    const credentials = new Map<string, ProviderCredential | null>();
+    for (const provider of this.boundProviders(plan)) {
+      credentials.set(
+        provider,
+        this.bindingFor(provider)?.credential() ?? null
+      );
+    }
+    return {
+      plan,
+      accept: (report, at) => this.acceptReport(report, plan, credentials, at)
+    };
+  }
+
+  /**
+  Take the report a read produced: the providers that were read, plus the
+  carried entries of the ones that were deferred.
+  */
+  private acceptReport(
     next: QuotaAxiReport,
     plan: QuotaPollPlan,
-    nowMs: number,
-    codexBefore: CodexQuotaCredential | null = null
+    credentials: ReadonlyMap<string, ProviderCredential | null>,
+    nowMs: number
   ): void {
     if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
     const reportTime = Date.parse(next.generatedAt);
@@ -250,11 +395,16 @@ export class QuotaPoll {
       const rawEntry = quotaEntryForCandidate(next, route);
       if (!rawEntry) {
         // Ambiguous or changed credential selection must not inherit a block.
-        if (provider === "codex") this.invalidateCodexEvidence();
-        else this.routingEvidence.delete(provider);
+        this.invalidateEvidence(provider);
         continue;
       }
-      if (provider === "codex" && !this.bindCodexEntry(rawEntry, codexBefore))
+      if (
+        !this.bindEvidence(
+          provider,
+          rawEntry,
+          credentials.get(provider) ?? null
+        )
+      )
         continue;
       const entry = publicQuotaEntry(rawEntry);
       if (
@@ -309,8 +459,7 @@ export class QuotaPoll {
         continue;
       }
 
-      if (provider === "codex") this.invalidateCodexEvidence();
-      else this.routingEvidence.delete(provider);
+      this.invalidateEvidence(provider);
       this.readAt.set(provider, nowMs);
     }
     if (previous === null || plan.deferred.size === 0) {
@@ -335,13 +484,15 @@ export class QuotaPoll {
       ? "agy"
       : candidate.provider;
     const observations = this.routingEvidence.get(identity) ?? [];
-    if (
-      identity === "codex" &&
-      (observations.length === 0 ||
-        !this.codexCredentialGeneration ||
-        this.codexCredential()?.generation !== this.codexCredentialGeneration)
-    )
-      return null;
+    if (observations.length === 0) return null;
+    // Evidence bound to a credential speaks about that credential: it cannot
+    // refuse a candidate once the credential in force is a different one.
+    const binding = this.bindingFor(identity);
+    if (binding !== null) {
+      const bound = this.boundGenerations.get(identity);
+      const current = binding.credential();
+      if (bound === undefined || current?.generation !== bound) return null;
+    }
     for (const observation of observations) {
       const exclusion = candidateQuotaExclusion(
         observation.entry,
@@ -360,8 +511,8 @@ export class QuotaPoll {
       report: this.current,
       readAt: Object.fromEntries(this.readAt),
       routingEvidence: Object.fromEntries(this.routingEvidence),
-      ...(this.codexCredentialGeneration && {
-        codexCredentialGeneration: this.codexCredentialGeneration
+      ...(this.boundGenerations.size > 0 && {
+        credentialGenerations: Object.fromEntries(this.boundGenerations)
       })
     };
   }
@@ -374,9 +525,9 @@ export class QuotaPoll {
     this.current = null;
     this.readAt.clear();
     this.routingEvidence.clear();
-    this.codexCredentialGeneration = undefined;
+    this.boundGenerations.clear();
     if (value === null || typeof value !== "object") return false;
-    const { report, readAt, routingEvidence, codexCredentialGeneration } =
+    const { report, readAt, routingEvidence, credentialGenerations } =
       value as Partial<QuotaPollPersistence>;
     if (!isQuotaAxiReport(report)) return false;
     this.current = {
@@ -384,10 +535,20 @@ export class QuotaPoll {
       providers: report.providers.map(publicQuotaEntry)
     };
     if (
-      typeof codexCredentialGeneration === "string" &&
-      CREDENTIAL_GENERATION.test(codexCredentialGeneration)
-    )
-      this.codexCredentialGeneration = codexCredentialGeneration;
+      credentialGenerations !== null &&
+      typeof credentialGenerations === "object"
+    ) {
+      for (const [provider, generation] of Object.entries(
+        credentialGenerations
+      )) {
+        if (
+          typeof generation === "string" &&
+          CREDENTIAL_GENERATION.test(generation) &&
+          this.bindingFor(provider) !== null
+        )
+          this.boundGenerations.set(provider, generation);
+      }
+    }
     if (readAt !== null && typeof readAt === "object") {
       for (const [provider, at] of Object.entries(readAt)) {
         if (typeof at === "number" && Number.isFinite(at))
@@ -400,7 +561,8 @@ export class QuotaPoll {
         if (
           quotaEntryForCandidate(report, route) === null ||
           !Array.isArray(observations) ||
-          (provider === "codex" && !this.codexCredentialGeneration)
+          (this.bindingFor(provider) !== null &&
+            !this.boundGenerations.has(provider))
         )
           continue;
         const valid = observations.filter(
@@ -470,7 +632,7 @@ export function mergeQuotaPollPersistence(
   const readAt: Record<string, number> = { ...a.readAt };
   const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> =
     {};
-  let codexCredentialGeneration: string | undefined;
+  const credentialGenerations: Record<string, string> = {};
   for (const provider of providers) {
     const oldAt = a.readAt[provider] ?? -Infinity;
     const newAt = b.readAt[provider] ?? -Infinity;
@@ -484,16 +646,16 @@ export function mergeQuotaPollPersistence(
     if (time !== undefined) readAt[provider] = time;
     const route = provider === "agy" ? "antigravity-gemini" : provider;
     if (quotaEntryForCandidate(selected.report, route) === null) continue;
-    if (provider === "codex")
-      codexCredentialGeneration = selected.codexCredentialGeneration;
+    const bound = selected.credentialGenerations?.[provider];
+    if (bound !== undefined) credentialGenerations[provider] = bound;
     // Never resurrect discarded evidence from a losing generation. Only a
-    // proven matching Codex credential permits cross-snapshot scope merging.
-    const isSameBoundCodex =
-      provider === "codex" &&
-      codexCredentialGeneration !== undefined &&
-      a.codexCredentialGeneration === b.codexCredentialGeneration;
+    // proven matching credential permits cross-snapshot scope merging.
+    const isSameBinding =
+      bound !== undefined &&
+      a.credentialGenerations?.[provider] ===
+        b.credentialGenerations?.[provider];
     const observations = new Map<string, RoutingQuotaObservation>();
-    const sources = isSameBoundCodex
+    const sources = isSameBinding
       ? [selected, selected === a ? b : a]
       : [selected];
     for (const item of sources.flatMap(
@@ -514,6 +676,8 @@ export function mergeQuotaPollPersistence(
     report: { ...latest, providers: entries },
     readAt,
     routingEvidence,
-    ...(codexCredentialGeneration && { codexCredentialGeneration })
+    ...(Object.keys(credentialGenerations).length > 0 && {
+      credentialGenerations
+    })
   };
 }

@@ -40,7 +40,6 @@ import {
 import { shutdownDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
-import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
 import { settledWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
@@ -225,9 +224,11 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     quotaAxiRefresh = new Promise<void>((resolve, reject) => {
       // A provider whose vendor named a retry moment, or whose last read is
       // younger than its read interval, is not asked on this tick; it keeps
-      // its entry meanwhile.
-      const plan = QUOTA_POLL.plan(Date.now());
-      if (plan === null) {
+      // its entry meanwhile. The poll owns the read: it captures the
+      // credential each bound provider's evidence must be attributed to
+      // before the read runs.
+      const read = QUOTA_POLL.beginRead(Date.now());
+      if (read === null) {
         // Every provider is waiting. Reading anyway is the request the vendors
         // asked us not to make.
         resolve();
@@ -237,13 +238,9 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         // quota-axi returns 1 when every provider failed, but still emits its
         // authoritative report. Preserve that report instead of interpreting
         // the exit status as a replacement availability model.
-        const codexBefore =
-          plan.providers === null || plan.providers.includes("codex")
-            ? readCodexQuotaCredential()
-            : null;
         const outcome = await runCommand(
           quotaAxiExecutable,
-          quotaAxiArguments(plan),
+          quotaAxiArguments(read.plan),
           {
             cwd: runtimePackageRoot,
             env: claudeQuotaAxiEnvironment({
@@ -274,7 +271,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
           // A parse error can quote unredacted audit output.
           throw new Error("quota-axi produced invalid JSON.");
         }
-        QUOTA_POLL.accept(report, plan, Date.now(), codexBefore);
+        read.accept(report, Date.now());
         scheduleRouterStatePersist();
       })()
         .then(() => resolve())

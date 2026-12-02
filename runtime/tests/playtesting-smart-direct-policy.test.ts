@@ -27,7 +27,7 @@ import {
   SmartDirectVisualPolicy
 } from "../src/playtesting/smart-direct-policy.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
-import { QUOTA_POLL } from "../src/router/quota-poll.ts";
+import { QuotaPoll } from "../src/router/quota-poll.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
@@ -826,10 +826,21 @@ test("an unspecified Router effort leaves the decision turn's own default alone"
 });
 
 test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity decisions", async () => {
+  // The quota evidence is bound to the credential that answered the read, so
+  // the regression reads a poll of its own: the shared poll answers for the
+  // credential the host holds, not for a fixture.
+  const credential = {
+    accountId: "fixture-account",
+    generation: "a".repeat(64)
+  };
+  const quotaPoll = new QuotaPoll({ credentials: { codex: () => credential } });
   const routingPolicy = new RoutingPolicy(
     ROUTING_POLICY.config,
     ROUTING_POLICY.configFile,
-    {}
+    {},
+    {
+      quotaExclusion: (candidate, now) => quotaPoll.exclusion(candidate, now)
+    }
   );
   routingPolicy.setProviderAssignment("codex", "subagent", {
     priority: 1,
@@ -874,8 +885,6 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     assert.equal(requests.length, 0);
   };
   COOLDOWNS.clear("codex");
-  const originalQuota = QUOTA_POLL.persistenceSnapshot();
-  QUOTA_POLL.restore(null);
   try {
     routingPolicy.setProviderEnabled("codex", false);
     await denied(makePolicy(), /execution constraints/u);
@@ -885,14 +894,16 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     routingPolicy.setModelEnabled("codex", "gpt-6-sol", true);
     await denied(makePolicy("gpt-6-luna"), /execution constraints/u);
     const now = Date.now();
-    QUOTA_POLL.accept(
+    quotaPoll.beginRead(now)!.accept(
       {
         schemaVersion: 5,
         generatedAt: new Date(now).toISOString(),
         providers: [
           {
             provider: "codex",
+            source: "oauth",
             accountKeys: ["codex-home"],
+            account: { accountId: credential.accountId },
             windows: [
               {
                 id: "weekly",
@@ -919,11 +930,10 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
           }
         ]
       },
-      { providers: null, deferred: new Set() },
       now
     );
     await denied(makePolicy(), /quota exhausted/u);
-    QUOTA_POLL.restore(null);
+    quotaPoll.restore(null);
     COOLDOWNS.cooldownProvider("codex", { failureClass: "quota_exhausted" });
     await denied(makePolicy(), /cooling down/u);
     COOLDOWNS.clear("codex");
@@ -950,7 +960,6 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
       )
     )();
   } finally {
-    QUOTA_POLL.restore(originalQuota);
     COOLDOWNS.clear("codex");
   }
 });

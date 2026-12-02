@@ -60,6 +60,13 @@ const RATE_LIMITED_CLAUDE = provider("claude", {
 const FULL_READ: QuotaPollPlan = { providers: null, deferred: new Set() };
 
 /**
+The plan a read at `at` would make.
+*/
+function planAt(poll: QuotaPoll, at: number): QuotaPollPlan | null {
+  return poll.beginRead(at)?.plan ?? null;
+}
+
+/**
 A poll that has made one full read of `providers` at `at`.
 */
 function pollAfterRead(
@@ -67,22 +74,22 @@ function pollAfterRead(
   at = NOW,
   intervals?: Readonly<Record<string, number>>
 ): QuotaPoll {
-  const poll = new QuotaPoll(intervals);
-  assert.deepEqual(poll.plan(at), FULL_READ);
-  poll.accept(report(providers), FULL_READ, at);
+  const poll = new QuotaPoll(intervals === undefined ? {} : { intervals });
+  assert.deepEqual(planAt(poll, at), FULL_READ);
+  poll.beginRead(at)!.accept(report(providers), at);
   return poll;
 }
 
 test("the first read asks every provider quota-axi knows", () => {
   const poll = new QuotaPoll();
   assert.equal(poll.report, null);
-  assert.deepEqual(poll.plan(NOW), FULL_READ);
+  assert.deepEqual(planAt(poll, NOW), FULL_READ);
 });
 
 test("a provider that was refused is not read again before its retry moment", () => {
   const poll = pollAfterRead([RATE_LIMITED_CLAUDE, provider("codex")]);
 
-  const plan = poll.plan(NOW + CLAUDE_INTERVAL + MINUTE);
+  const plan = planAt(poll, NOW + CLAUDE_INTERVAL + MINUTE);
   assert.deepEqual(plan?.providers, ["codex"]);
   assert.deepEqual([...(plan?.deferred ?? [])], ["claude"]);
 });
@@ -105,7 +112,7 @@ test("a stale reading served under a refusal is held to the same retry moment", 
     provider("codex")
   ]);
 
-  const plan = poll.plan(NOW + CLAUDE_INTERVAL + MINUTE);
+  const plan = planAt(poll, NOW + CLAUDE_INTERVAL + MINUTE);
   assert.deepEqual(plan?.providers, ["codex"]);
   assert.ok(plan?.deferred.has("claude"));
 });
@@ -113,7 +120,7 @@ test("a stale reading served under a refusal is held to the same retry moment", 
 test("a retry moment that has passed is asked again", () => {
   const poll = pollAfterRead([RATE_LIMITED_CLAUDE]);
   assert.deepEqual(
-    poll.plan(Date.parse("2026-11-15T17:38:16.000Z")),
+    planAt(poll, Date.parse("2026-11-15T17:38:16.000Z")),
     FULL_READ
   );
 });
@@ -123,8 +130,8 @@ test("a refusal that names no retry moment waits only for the read interval", ()
     provider("claude", { state: { status: "rate_limited", stale: false } })
   ]);
 
-  assert.equal(poll.plan(NOW + MINUTE), null);
-  assert.deepEqual(poll.plan(NOW + CLAUDE_INTERVAL), FULL_READ);
+  assert.equal(planAt(poll, NOW + MINUTE), null);
+  assert.deepEqual(planAt(poll, NOW + CLAUDE_INTERVAL), FULL_READ);
 });
 
 test("Claude's quota is read at most once per its read interval", () => {
@@ -138,11 +145,11 @@ test("Claude's quota is read at most once per its read interval", () => {
   ]);
 
   for (let tick = 1; tick * MINUTE < CLAUDE_INTERVAL; tick += 1) {
-    const plan = poll.plan(NOW + tick * MINUTE);
-    assert.deepEqual(plan?.providers, ["codex"], `tick ${tick}`);
-    poll.accept(report([provider("codex")]), plan!, NOW + tick * MINUTE);
+    const read = poll.beginRead(NOW + tick * MINUTE)!;
+    assert.deepEqual(read.plan.providers, ["codex"], `tick ${tick}`);
+    read.accept(report([provider("codex")]), NOW + tick * MINUTE);
   }
-  assert.deepEqual(poll.plan(NOW + CLAUDE_INTERVAL), FULL_READ);
+  assert.deepEqual(planAt(poll, NOW + CLAUDE_INTERVAL), FULL_READ);
 });
 
 test("providers without a read interval are read on every tick", () => {
@@ -152,12 +159,12 @@ test("providers without a read interval are read on every tick", () => {
     provider("minimax", { state: { status: "auth_required", stale: false } })
   ]);
 
-  assert.deepEqual(poll.plan(NOW + MINUTE), FULL_READ);
+  assert.deepEqual(planAt(poll, NOW + MINUTE), FULL_READ);
 });
 
 test("a tick on which every provider is waiting reads nothing", () => {
   const poll = pollAfterRead([RATE_LIMITED_CLAUDE]);
-  assert.equal(poll.plan(NOW + MINUTE), null);
+  assert.equal(planAt(poll, NOW + MINUTE), null);
 });
 
 test("a deferred provider keeps its own entry while it waits", () => {
@@ -166,13 +173,9 @@ test("a deferred provider keeps its own entry while it waits", () => {
   // what was last read and saying why it is not newer.
   const poll = pollAfterRead([RATE_LIMITED_CLAUDE, provider("codex")]);
   const at = NOW + MINUTE;
-  const plan = poll.plan(at)!;
+  const read = poll.beginRead(at)!;
 
-  poll.accept(
-    report([provider("codex")], "2026-11-15T16:41:18.000Z"),
-    plan,
-    at
-  );
+  read.accept(report([provider("codex")], "2026-11-15T16:41:18.000Z"), at);
   const merged = poll.report!;
   assert.deepEqual(
     merged.providers.map((entry) => entry.provider),
@@ -188,7 +191,7 @@ test("a deferred provider keeps its own entry while it waits", () => {
 test("a read with nothing deferred is the report that was read", () => {
   const poll = pollAfterRead([provider("codex")]);
   const next = report([provider("claude")], "2026-11-15T16:41:18.000Z");
-  poll.accept(next, FULL_READ, NOW + MINUTE);
+  poll.beginRead(NOW + MINUTE)!.accept(next, NOW + MINUTE);
   assert.deepEqual(poll.report, next);
 });
 
@@ -202,27 +205,27 @@ test("a restarted router keeps the retry moment and the read interval", () => {
   const persisted = structuredClone(before.persistenceSnapshot());
 
   const after = new QuotaPoll({
-    claude: CLAUDE_INTERVAL,
-    minimax: 10 * MINUTE
+    intervals: { claude: CLAUDE_INTERVAL, minimax: 10 * MINUTE }
   });
   assert.equal(after.restore(persisted), true);
   assert.deepEqual(after.report, before.report);
-  assert.equal(after.plan(NOW + 2 * MINUTE), null);
-  assert.deepEqual(after.plan(NOW + 10 * MINUTE)?.providers, ["minimax"]);
+  assert.equal(planAt(after, NOW + 2 * MINUTE), null);
+  assert.deepEqual(planAt(after, NOW + 10 * MINUTE)?.providers, ["minimax"]);
 });
 
 test("a report that is not quota-axi's own is refused and the last report is kept", () => {
   // The poll publishes quota-axi's report, not something shaped like it. A
   // read that produced anything else leaves the poll with the report it
   // already had rather than with a half-parsed one.
-  const poll = pollAfterRead([provider("claude")]);
+  const poll = pollAfterRead([provider("claude")], NOW, {});
   assert.throws(
     () =>
-      poll.accept(
-        { generatedAt: "not a time", providers: [] } as never,
-        FULL_READ,
-        NOW + MINUTE
-      ),
+      poll
+        .beginRead(NOW + MINUTE)!
+        .accept(
+          { generatedAt: "not a time", providers: [] } as never,
+          NOW + MINUTE
+        ),
     /Invalid quota-axi report/u
   );
   assert.deepEqual(
@@ -241,7 +244,7 @@ test("a malformed persisted record is discarded and the poll reads everything", 
     const poll = pollAfterRead([RATE_LIMITED_CLAUDE]);
     assert.equal(poll.restore(value), false);
     assert.equal(poll.report, null);
-    assert.deepEqual(poll.plan(NOW), FULL_READ);
+    assert.deepEqual(planAt(poll, NOW), FULL_READ);
   }
 });
 
@@ -255,7 +258,7 @@ test("a persisted record with unusable read times keeps only the usable ones", (
     true
   );
   assert.deepEqual(poll.persistenceSnapshot().readAt, { codex: NOW });
-  assert.deepEqual(poll.plan(NOW + MINUTE), FULL_READ);
+  assert.deepEqual(planAt(poll, NOW + MINUTE), FULL_READ);
 });
 
 test("a read that includes Claude reads it through Claude Code inference", () => {
@@ -338,18 +341,21 @@ test("authoritative exhaustion excludes only the matching route and expires at t
 test("a failed quota read preserves a known deadline and a newer valid recovery releases it", () => {
   const candidate = { provider: "claude", model: "claude-opus-4-7" };
   const poll = pollAfterRead([exhaustedProvider("claude")]);
-  const failedAt = NOW + MINUTE;
-  poll.accept(
-    report([RATE_LIMITED_CLAUDE], new Date(failedAt).toISOString()),
-    FULL_READ,
-    failedAt
-  );
+  // Claude is read again only once its read interval has passed; the refused
+  // read that follows keeps the deadline the last good reading proved.
+  const failedAt = NOW + CLAUDE_INTERVAL;
+  poll
+    .beginRead(failedAt)!
+    .accept(
+      report([RATE_LIMITED_CLAUDE], new Date(failedAt).toISOString()),
+      failedAt
+    );
   assert.ok(poll.exclusion(candidate, failedAt));
   const restarted = new QuotaPoll();
   assert.equal(restarted.restore(poll.persistenceSnapshot()), true);
   assert.ok(restarted.exclusion(candidate, failedAt));
-  const recoveredAt = NOW + 2 * MINUTE;
-  restarted.accept(
+  const recoveredAt = Date.parse("2026-11-15T17:38:16.000Z");
+  restarted.beginRead(recoveredAt)!.accept(
     report(
       [
         provider("claude", {
@@ -376,7 +382,6 @@ test("a failed quota read preserves a known deadline and a newer valid recovery 
       ],
       new Date(recoveredAt).toISOString()
     ),
-    FULL_READ,
     recoveredAt
   );
   assert.equal(restarted.exclusion(candidate, recoveredAt), null);
@@ -423,23 +428,22 @@ test("an older generation cannot overwrite newer per-provider quota evidence", (
   const stale = pollAfterRead([provider("claude"), provider("codex")]);
   const current = pollAfterRead([provider("claude"), provider("codex")]);
   const newAt = NOW + MINUTE;
-  current.accept(
-    report(
-      [exhaustedProvider("claude"), provider("codex")],
-      new Date(newAt).toISOString()
-    ),
-    FULL_READ,
-    newAt
-  );
+  current
+    .beginRead(newAt)!
+    .accept(
+      report(
+        [exhaustedProvider("claude"), provider("codex")],
+        new Date(newAt).toISOString()
+      ),
+      newAt
+    );
   const laterAt = NOW + 2 * MINUTE;
-  stale.accept(
-    report([provider("codex")], new Date(laterAt).toISOString()),
-    {
-      providers: ["codex"],
-      deferred: new Set(["claude"])
-    },
-    laterAt
-  );
+  stale
+    .beginRead(laterAt)!
+    .accept(
+      report([provider("codex")], new Date(laterAt).toISOString()),
+      laterAt
+    );
   const merged = new QuotaPoll();
   assert.ok(
     merged.restore(
@@ -535,7 +539,7 @@ test("Codex quota evidence binds the native OAuth account and credential generat
   const first = { accountId: "fixture-account-a", generation: "a".repeat(64) };
   const second = { accountId: "fixture-account-b", generation: "b".repeat(64) };
   let current: typeof first | null = first;
-  const poll = new QuotaPoll({}, () => current);
+  const poll = new QuotaPoll({ credentials: { codex: () => current } });
   const candidate = { provider: "codex", model: "gpt-6-luna" };
   const entry = {
     ...exhaustedProvider("codex"),
@@ -544,10 +548,10 @@ test("Codex quota evidence binds the native OAuth account and credential generat
     account: { accountId: first.accountId, email: "fixture@example.test" },
     attempts: [{ source: "oauth", status: "success" }]
   } as QuotaProvider;
-  poll.accept(report([entry]), FULL_READ, NOW, first);
+  poll.beginRead(NOW)!.accept(report([entry]), NOW);
   assert.ok(poll.exclusion(candidate, NOW));
   const snapshot = poll.persistenceSnapshot();
-  assert.equal(snapshot.codexCredentialGeneration, first.generation);
+  assert.equal(snapshot.credentialGenerations?.codex, first.generation);
   const serialized = JSON.stringify(snapshot);
   assert.doesNotMatch(
     serialized,
@@ -555,7 +559,7 @@ test("Codex quota evidence binds the native OAuth account and credential generat
   );
   assert.equal(JSON.stringify(poll.report).includes(first.generation), false);
 
-  const restored = new QuotaPoll({}, () => current);
+  const restored = new QuotaPoll({ credentials: { codex: () => current } });
   assert.ok(restored.restore(snapshot));
   assert.ok(restored.exclusion(candidate, NOW));
   current = { ...first, generation: "c".repeat(64) };
@@ -572,49 +576,46 @@ test("Codex quota evidence binds the native OAuth account and credential generat
   );
 
   const later = NOW + MINUTE;
-  poll.accept(
-    report([entry], new Date(later).toISOString()),
-    FULL_READ,
-    later,
-    first
-  );
+  // The poll captured the credential before the read; a credential that
+  // rotates while the read runs answers about the credential it replaced.
+  const rotating = poll.beginRead(later)!;
+  current = { ...second, generation: "d".repeat(64) };
+  rotating.accept(report([entry], new Date(later).toISOString()), later);
   assert.equal(
     poll.exclusion(candidate, later),
     null,
     "credential changed during collection"
   );
-  assert.equal(poll.persistenceSnapshot().codexCredentialGeneration, undefined);
-  poll.accept(
-    report([entry], new Date(later).toISOString()),
-    FULL_READ,
-    later,
-    second
+  assert.equal(
+    poll.persistenceSnapshot().credentialGenerations?.codex,
+    undefined
   );
+  current = second;
+  poll
+    .beginRead(later)!
+    .accept(report([entry], new Date(later).toISOString()), later);
   assert.equal(
     poll.exclusion(candidate, later),
     null,
     "collector account differs from native account"
   );
   const other = { ...entry, account: { accountId: second.accountId } };
-  poll.accept(
-    report([{ ...other, source: "cli-rpc" }], new Date(later).toISOString()),
-    FULL_READ,
-    later,
-    second
-  );
+  poll
+    .beginRead(later)!
+    .accept(
+      report([{ ...other, source: "cli-rpc" }], new Date(later).toISOString()),
+      later
+    );
   assert.equal(
     poll.exclusion(candidate, later),
     null,
     "CLI fallback is not the native OAuth source"
   );
-  poll.accept(
-    report([other], new Date(later).toISOString()),
-    FULL_READ,
-    later,
-    second
-  );
+  poll
+    .beginRead(later)!
+    .accept(report([other], new Date(later).toISOString()), later);
   assert.ok(poll.exclusion(candidate, later));
-  const { codexCredentialGeneration: _generation, ...legacy } =
+  const { credentialGenerations: _generations, ...legacy } =
     poll.persistenceSnapshot();
   assert.ok(restored.restore(legacy));
   assert.equal(
@@ -635,36 +636,33 @@ test("Codex failed reads retain only bound evidence and cross-generation merges 
   const second = { accountId: "fixture-b", generation: "b".repeat(64) };
   let current = first;
   const candidate = { provider: "codex", model: "gpt-6-luna" };
-  const poll = new QuotaPoll({}, () => current);
+  const poll = new QuotaPoll({ credentials: { codex: () => current } });
   const entry = {
     ...exhaustedProvider("codex"),
     source: "oauth" as const,
     accountKeys: ["codex-home"],
     account: { accountId: first.accountId }
   };
-  poll.accept(report([entry]), FULL_READ, NOW, first);
+  poll.beginRead(NOW)!.accept(report([entry]), NOW);
   const original = poll.persistenceSnapshot();
   const failed = provider("codex", {
     accountKeys: ["codex-home"],
     state: { status: "rate_limited", stale: false }
   });
   const later = NOW + MINUTE;
-  poll.accept(
-    report([failed], new Date(later).toISOString()),
-    FULL_READ,
-    later,
-    first
-  );
+  poll
+    .beginRead(later)!
+    .accept(report([failed], new Date(later).toISOString()), later);
   assert.ok(poll.exclusion(candidate, later));
   current = second;
-  poll.accept(
-    report([failed], new Date(later + MINUTE).toISOString()),
-    FULL_READ,
-    later + MINUTE,
-    second
-  );
+  poll
+    .beginRead(later + MINUTE)!
+    .accept(
+      report([failed], new Date(later + MINUTE).toISOString()),
+      later + MINUTE
+    );
   assert.equal(poll.exclusion(candidate, later + MINUTE), null);
-  const merged = new QuotaPoll({}, () => current);
+  const merged = new QuotaPoll({ credentials: { codex: () => current } });
   assert.ok(
     merged.restore(
       mergeQuotaPollPersistence(poll.persistenceSnapshot(), original)
@@ -672,7 +670,7 @@ test("Codex failed reads retain only bound evidence and cross-generation merges 
   );
   assert.equal(merged.exclusion(candidate, later + MINUTE), null);
   assert.equal(
-    merged.persistenceSnapshot().codexCredentialGeneration,
+    merged.persistenceSnapshot().credentialGenerations?.codex,
     undefined
   );
 });
@@ -683,20 +681,21 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
     exhaustedProvider("claude"),
     provider("codex")
   ]);
-  const next = new QuotaPoll();
+  const next = new QuotaPoll({ intervals: {} });
   assert.ok(next.restore(original.persistenceSnapshot()));
   const later = NOW + MINUTE;
-  next.accept(
-    report(
-      [
-        provider("claude", { accountKeys: ["unbound-profile"] }),
-        provider("codex")
-      ],
-      new Date(later).toISOString()
-    ),
-    FULL_READ,
-    later
-  );
+  next
+    .beginRead(later)!
+    .accept(
+      report(
+        [
+          provider("claude", { accountKeys: ["unbound-profile"] }),
+          provider("codex")
+        ],
+        new Date(later).toISOString()
+      ),
+      later
+    );
   const merged = new QuotaPoll();
   assert.ok(
     merged.restore(
@@ -707,13 +706,11 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
     )
   );
   assert.equal(merged.exclusion(candidate, later), null);
-  const missing = new QuotaPoll();
+  const missing = new QuotaPoll({ intervals: {} });
   assert.ok(missing.restore(original.persistenceSnapshot()));
-  missing.accept(
-    report([provider("codex")], new Date(later).toISOString()),
-    FULL_READ,
-    later
-  );
+  missing
+    .beginRead(later)!
+    .accept(report([provider("codex")], new Date(later).toISOString()), later);
   assert.ok(
     merged.restore(
       mergeQuotaPollPersistence(

@@ -1,4 +1,18 @@
 /**
+The credential a provider's quota evidence must be attributed to.
+
+`generation` is a digest of the credential: it changes when the credential
+rotates or the account switches, and it carries neither the credential nor
+the account identity. `accountId` names the account the credential belongs
+to, so evidence collected under one account can never refuse a candidate
+that another account would serve.
+*/
+export interface ProviderCredential {
+  readonly accountId: string;
+  readonly generation: string;
+}
+
+/**
 The fixed provider roles an operator assigns a provider to.
 
 These are the canonical roles a provider can serve, and they are fixed: a

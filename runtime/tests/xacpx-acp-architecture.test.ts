@@ -1983,6 +1983,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
 
 test("root and delegated selection share Router quota eligibility and never launch an exhausted candidate", async () => {
   const saved = QUOTA_POLL.persistenceSnapshot();
+  QUOTA_POLL.restore(null);
   const policy = new RoutingPolicy(
     ROUTING_POLICY.config,
     ROUTING_POLICY.configFile,
@@ -1998,7 +1999,7 @@ test("root and delegated selection share Router quota eligibility and never laun
     }
   }
   const now = Date.now();
-  QUOTA_POLL.accept(
+  QUOTA_POLL.beginRead(now)!.accept(
     {
       generatedAt: new Date(now).toISOString(),
       schemaVersion: 5,
@@ -2029,7 +2030,6 @@ test("root and delegated selection share Router quota eligibility and never laun
         }
       ]
     },
-    { providers: null, deferred: new Set() },
     now
   );
   const manager = new XacpxSessionManager({ policy });
@@ -2185,9 +2185,11 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
       };
       try {
         if (
-          scenario === "typed-prompt" ||
-          scenario === "cleanup-failure" ||
-          scenario === "timeout-cleanup-failure"
+          [
+            "typed-prompt",
+            "cleanup-failure",
+            "timeout-cleanup-failure"
+          ].includes(scenario)
         ) {
           await assert.rejects(
             manager.executeTurn(request),

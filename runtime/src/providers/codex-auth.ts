@@ -12,6 +12,8 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import type { ProviderCredential } from "@simulatorlife/autodev-core";
+
 /**
 The Codex auth file the codex route authenticates with. It is resolved per
 call so a deployment -- or a test -- can point the router at a specific
@@ -52,14 +54,6 @@ function parseCodexAuth(
   return { token, accountId };
 }
 
-export interface CodexQuotaCredential {
-  /**
-  Transient comparison only; never include in quota persistence or telemetry.
-  */
-  readonly accountId: string;
-  readonly generation: string;
-}
-
 /**
 Only bind the native credential file that both the Router and quota-axi
 select. The digest distinguishes token rotation as well as account changes.
@@ -67,7 +61,7 @@ No raw credential or account identity crosses the persistence boundary.
 */
 export function readCodexQuotaCredential(
   environment: NodeJS.ProcessEnv = process.env
-): CodexQuotaCredential | null {
+): ProviderCredential | null {
   try {
     const file = codexAuthFile(environment);
     const quotaFile = path.join(
