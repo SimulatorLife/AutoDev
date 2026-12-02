@@ -16,6 +16,7 @@ import {
   PLAYTESTS_HUMAN_STUDY_SCHEMA,
   withdrawHumanStudyParticipant
 } from "../src/playtesting/index.ts";
+import { compareStrings } from "../src/shared/sorting.ts";
 
 function makeStudy(
   overrides: Partial<HumanPlaytestStudy> = {}
@@ -423,8 +424,8 @@ test("importHumanStudyResponses quarantines an independent duplicate participant
     "duplicate-participant-episode-instrument"
   );
   assert.deepEqual(
-    [...outcome.quarantined[0]!.responseIds].sort(),
-    [base.responseId, duplicate.responseId].sort()
+    [...outcome.quarantined[0]!.responseIds].sort(compareStrings),
+    [base.responseId!, duplicate.responseId!].sort(compareStrings)
   );
 });
 

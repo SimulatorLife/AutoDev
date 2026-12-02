@@ -3,6 +3,7 @@ Deterministic, bounded aggregation of exact frozen playtest metric packets.
 */
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import type {
   PlaytestCrossSessionMetricAggregate,
   PlaytestCrossSessionMetricAggregation,
@@ -177,11 +178,7 @@ function collectMetricAggregates(input: {
     PlaytestCrossSessionMetricAggregation["omittedMetrics"][number]
   >();
   const packets = [...input.packets].sort((left, right) =>
-    left.episodeId < right.episodeId
-      ? -1
-      : left.episodeId > right.episodeId
-        ? 1
-        : 0
+    compareStrings(left.episodeId, right.episodeId)
   );
   for (const { packet } of packets) {
     if (packet.schema !== PLAYTESTS_EVIDENCE_PACKET_SCHEMA) {
@@ -347,7 +344,7 @@ function aggregateRows(
     sourcePackets.map((source, index) => [source.packetId, index])
   );
   return [...accumulators]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(([left], [right]) => compareStrings(left, right))
     .map(([, accumulator]) => aggregateRow(accumulator, sourceIndexByPacketId));
 }
 
@@ -355,7 +352,7 @@ function aggregateRow(
   accumulator: MetricAccumulator,
   sourceIndexByPacketId: ReadonlyMap<string, number>
 ): PlaytestCrossSessionMetricAggregate {
-  const packetIds = [...accumulator.packetIds].sort();
+  const packetIds = [...accumulator.packetIds].sort(compareStrings);
   const sourcePacketIndices = packetIds
     .map((packetId) => {
       const index = sourceIndexByPacketId.get(packetId);
@@ -375,7 +372,7 @@ function aggregateRow(
     denominator,
     opportunityCount,
     missing,
-    missingReasons: [...accumulator.missingReasons].sort(),
+    missingReasons: [...accumulator.missingReasons].sort(compareStrings),
     estimate: denominator === 0 ? null : numerator / denominator,
     coverage:
       opportunityCount === null
@@ -489,11 +486,7 @@ function normalizeMetricPacketReferences(input: {
     return { episodeId, batchId, packetId: packet.packetId };
   });
   return references.sort((left, right) =>
-    left.episodeId < right.episodeId
-      ? -1
-      : left.episodeId > right.episodeId
-        ? 1
-        : 0
+    compareStrings(left.episodeId, right.episodeId)
   );
 }
 

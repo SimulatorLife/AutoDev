@@ -15,6 +15,7 @@ import {
   aggregateHumanStudyResponses,
   aggregatePlaytestPreferenceResponses,
   assertHumanStudyPreferencePlan,
+  compareStrings,
   HUMAN_STUDY_SMALL_CELL_SUPPRESSION_THRESHOLD,
   type HumanPlaytestStudy,
   type HumanStudyConstructAggregate,
@@ -516,7 +517,7 @@ function sameStudy(
   const serialize = (study: HumanPlaytestStudy): string =>
     JSON.stringify(
       Object.keys(study)
-        .sort()
+        .sort(compareStrings)
         .map((key) => [key, study[key as keyof HumanPlaytestStudy]])
     );
   return serialize(left) === serialize(right);
@@ -532,9 +533,7 @@ export function hashHumanStudyPxiItemConstructMapping(
   mapping: HumanStudyPxiItemConstructMapping
 ): string {
   const items = [...mapping.items]
-    .sort((left, right) =>
-      left.itemId < right.itemId ? -1 : left.itemId > right.itemId ? 1 : 0
-    )
+    .sort((left, right) => compareStrings(left.itemId, right.itemId))
     .map(({ itemId, constructId }) => ({ itemId, constructId }));
   return createHash("sha256")
     .update(JSON.stringify({ instrumentHash: mapping.instrumentHash, items }))

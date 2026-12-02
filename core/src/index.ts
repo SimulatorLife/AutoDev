@@ -22,6 +22,7 @@ export * from "./routing/types.ts";
 export * from "./shared/control-characters.ts";
 export * from "./shared/object-guards.ts";
 export * from "./shared/sha256.ts";
+export * from "./shared/sorting.ts";
 export * from "./skills/scope.ts";
 export * from "./skills/types.ts";
 export * from "./tools/types.ts";

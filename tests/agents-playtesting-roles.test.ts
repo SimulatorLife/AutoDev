@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { parse } from "smol-toml";
 
 const repositoryRoot = new URL("../", import.meta.url);
@@ -107,7 +108,7 @@ test("playtester.toml is read-only, leaf-only, and run/read-scoped", () => {
   assert.equal(serverEnabled(servers, "playtest"), true);
   const tools = enabledTools(servers, "playtest");
   assert.deepEqual(
-    [...tools].sort(),
+    [...tools].sort(compareStrings),
     [
       "playtest.activeRuns",
       "playtest.cancel",
@@ -118,7 +119,7 @@ test("playtester.toml is read-only, leaf-only, and run/read-scoped", () => {
       "playtest.readWindow",
       "playtest.run",
       "playtest.wait"
-    ].sort()
+    ].sort(compareStrings)
   );
   // Run-only/result-read authority: never evidence-review, compare, or
   // findings/issue-write commands reserved for playtest-analyst/root.
@@ -161,7 +162,7 @@ test("playtest-analyst.toml reuses autodev/smart but overrides to read-only, evi
   assert.equal(serverEnabled(servers, "playtest"), true);
   const playtestTools = enabledTools(servers, "playtest");
   assert.deepEqual(
-    [...playtestTools].sort(),
+    [...playtestTools].sort(compareStrings),
     [
       "playtest.compare",
       "playtest.listEpisodes",
@@ -172,7 +173,7 @@ test("playtest-analyst.toml reuses autodev/smart but overrides to read-only, evi
       "playtest.submitReview",
       "playtest.submitDiscoveryReview",
       "playtest.submitCrossSessionSynthesis"
-    ].sort()
+    ].sort(compareStrings)
   );
   // Evidence/review authority only: never run/branch gameplay or write
   // findings/issues directly.

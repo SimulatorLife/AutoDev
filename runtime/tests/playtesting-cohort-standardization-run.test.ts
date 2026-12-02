@@ -29,6 +29,7 @@ import test from "node:test";
 import {
   assertPlaytestBenchmark,
   assertPlaytestNumericResults,
+  compareStrings,
   type PlaytestAdapterBatch,
   type PlaytestBenchmark,
   playtestBenchmarkHashInput,
@@ -319,7 +320,7 @@ function run(
   buildSha: string,
   cohortRows: Readonly<Record<string, readonly PlaytestNumericResult[]>>
 ) {
-  const cohortIds = Object.keys(cohortRows).sort();
+  const cohortIds = Object.keys(cohortRows).sort(compareStrings);
   return {
     batch: batch(buildSha, cohortIds),
     episodes: cohortIds.map((cohort) =>

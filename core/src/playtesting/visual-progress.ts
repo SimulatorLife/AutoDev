@@ -17,6 +17,7 @@ Infrastructure-free: no Runtime/Data/Console imports, no network, no
 filesystem.
 */
 
+import { compareStrings } from "../shared/sorting.ts";
 import type { WorkspaceVisualPlaytestProgressPolicy } from "../workspaces/visual-playtesting.ts";
 import type { PlaytestVisualObservation } from "./visual-control.ts";
 
@@ -107,7 +108,7 @@ export function playtestVisualProgressState(
     controls: observation.controls
       .filter((control) => control.enabled)
       .map((control) => control.controlId)
-      .sort(),
+      .sort(compareStrings),
     loading: observation.visibleWarnings.includes(
       PLAYTESTS_VISUAL_LOADING_WARNING
     )

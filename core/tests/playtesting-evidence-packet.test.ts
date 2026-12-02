@@ -29,6 +29,7 @@ import {
   PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V2,
   PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V3
 } from "../src/playtesting/index.ts";
+import { compareStrings } from "../src/shared/sorting.ts";
 
 const WORKSPACE_ID = "owner/evidence-fixture";
 const BATCH_ID = "batch-evidence-1";
@@ -466,10 +467,10 @@ test("cross-session aggregate uses ratio-of-sums and keeps exact metric strata",
     ]
   });
   assert.equal(separated.rows.length, 2);
-  assert.deepEqual(separated.rows.map((row) => row.cohort).sort(), [
-    "expert",
-    "novice"
-  ]);
+  assert.deepEqual(
+    separated.rows.map((row) => row.cohort).sort(compareStrings),
+    ["expert", "novice"]
+  );
 });
 
 test("cross-session aggregates never sum non-episode independent-unit counts", () => {

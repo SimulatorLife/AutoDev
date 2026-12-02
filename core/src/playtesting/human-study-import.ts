@@ -14,6 +14,7 @@ See docs/playtesting-measurement-contract.md#7-human-labels-and-change-sensitivi
 and docs/playtesting-target-state.md Human-calibrated quality scoring.
 */
 
+import { compareStrings } from "../shared/sorting.ts";
 import {
   type HumanExperienceResponse,
   type HumanPlaytestStudy,
@@ -705,9 +706,6 @@ function scanNumericText(input: string, start: number): number | null {
   return scanExponent(input, fractionEnd);
 }
 
-function compareStrings(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
 function finiteTimestamp(value: string): number | null {
   if (!isIsoTimestamp(value)) return null;
   const parsed = Date.parse(value);

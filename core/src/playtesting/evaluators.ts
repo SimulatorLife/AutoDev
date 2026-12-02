@@ -10,6 +10,7 @@ reasons are always reported alongside the estimate so a caller cannot
 read a partial-coverage ratio as a complete one.
 */
 
+import { compareStrings } from "../shared/sorting.ts";
 import { makePlaytestProvenance } from "./registry.ts";
 import {
   type PlaytestMiniPxiCategory,
@@ -253,8 +254,8 @@ function deepEqual(a: unknown, b: unknown): boolean {
     typeof b === "object" &&
     b !== null
   ) {
-    const aKeys = Object.keys(a as Record<string, unknown>).sort();
-    const bKeys = Object.keys(b as Record<string, unknown>).sort();
+    const aKeys = Object.keys(a as Record<string, unknown>).sort(compareStrings);
+    const bKeys = Object.keys(b as Record<string, unknown>).sort(compareStrings);
     if (aKeys.length !== bKeys.length) return false;
     return aKeys.every(
       (key, index) =>

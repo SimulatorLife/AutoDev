@@ -13,6 +13,7 @@ computation, so the exact math stays independently verifiable.
 See docs/playtesting-measurement-contract.md#7-human-labels-and-change-sensitivity.
 */
 
+import { compareStrings } from "../shared/sorting.ts";
 import { type HumanPlaytestStudy } from "./artifacts.ts";
 import {
   aggregateMiniPxiEnj,
@@ -86,10 +87,6 @@ export interface HumanStudyConstructAggregate {
 export interface HumanStudyPairedArmBuildIds {
   readonly a: string;
   readonly b: string;
-}
-
-function compareStrings(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function aggregateHumanStudyItem(

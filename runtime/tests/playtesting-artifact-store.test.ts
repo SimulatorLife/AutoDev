@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
   defaultPlaytestArtifactsRoot,
   PlaytestArtifactConfigurationError as PlaytestArtifactConfigError,
@@ -833,7 +835,7 @@ test("cleanup removes expired references, blobs, and windows while preserving ac
     assert.equal(cleanupResult.removedRefs, 2);
     assert.equal(cleanupResult.removedBlobs, 1);
     assert.equal(cleanupResult.removedWindows, 1);
-    assert.deepEqual(cleanupResult.expiredRefs.slice().sort(), [
+    assert.deepEqual(cleanupResult.expiredRefs.slice().sort(compareStrings), [
       "item-1",
       "window-1"
     ]);

@@ -8,6 +8,7 @@ cross-session context) stay owned by their respective packet modules.
 */
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
   type PlaytestEvidenceOmittedArtifact,
   type PlaytestEvidenceSuppliedArtifact,
@@ -373,7 +374,7 @@ export function selectedWindowsFrom(
   return ranges.map((range) => ({
     startStep: range.startStep,
     endStep: range.endStep,
-    selectionReasons: [...range.reasons].sort(),
+    selectionReasons: [...range.reasons].sort(compareStrings),
     steps: trace.slice(range.startStep, range.endStep + 1)
   }));
 }

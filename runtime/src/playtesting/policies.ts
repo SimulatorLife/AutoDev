@@ -3,7 +3,10 @@ Small code-owned gameplay policy interfaces and safe deterministic baselines.
 */
 import { createHmac } from "node:crypto";
 
-import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";
+import {
+  compareStrings,
+  type PlaytestJsonValue
+} from "@simulatorlife/autodev-core";
 
 export interface PlaytestPolicyContext {
   readonly seed: string;
@@ -213,7 +216,7 @@ export function createFirstLegalPlaytestPolicy(
         );
       }
       return {
-        actionId: [...actions].sort()[0]!,
+        actionId: [...actions].sort(compareStrings)[0]!,
         prediction: null
       };
     }

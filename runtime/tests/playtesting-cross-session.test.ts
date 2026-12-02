@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type {
-  PlaytestBatch,
-  PlaytestEpisode
+import {
+  compareStrings,
+  type PlaytestBatch,
+  type PlaytestEpisode
 } from "@simulatorlife/autodev-core";
 
 import {
@@ -250,7 +251,10 @@ test("every selected session is returned as a packet or a named receipt", async 
     ...result.receipts.map((receipt) => receipt.episodeId)
   ];
   // The invariant: nothing silently disappears.
-  assert.deepEqual([...new Set(accounted)].sort(), [...requested].sort());
+  assert.deepEqual(
+    [...new Set(accounted)].sort(compareStrings),
+    [...requested].sort(compareStrings)
+  );
   const byId = new Map(
     result.receipts.map((receipt) => [receipt.episodeId, receipt])
   );

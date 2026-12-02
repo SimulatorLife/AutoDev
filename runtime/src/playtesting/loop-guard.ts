@@ -1,7 +1,10 @@
 /**
 AutoDev adapter for Jev Playtest Lab's pinned generic loop primitives.
 */
-import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";
+import {
+  compareStrings,
+  type PlaytestJsonValue
+} from "@simulatorlife/autodev-core";
 
 import {
   LoopGuard,
@@ -39,7 +42,7 @@ function canonicalJsonValue(value: PlaytestJsonValue): PlaytestJsonValue {
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
       Object.keys(value as { readonly [key: string]: PlaytestJsonValue })
-        .sort()
+        .sort(compareStrings)
         .map((key) => [
           key,
           canonicalJsonValue(

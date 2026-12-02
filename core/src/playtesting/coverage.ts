@@ -4,6 +4,7 @@ Frozen per-batch coverage plans and counts for game-owned metric cells.
 
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import type {
   PlaytestCoverageManifest,
   PlaytestCoverageManifestCell
@@ -354,7 +355,7 @@ function coverageCellFor(parameters: {
     observedIndependentUnits: isIndependentUnitsKnown
       ? observedIndependentUnits
       : null,
-    missingReasons: [...missingReasons].sort(),
+    missingReasons: [...missingReasons].sort(compareStrings),
     status
   };
 }

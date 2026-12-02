@@ -42,6 +42,7 @@ operation, not a malformed input.
 */
 import {
   assertPlaytestAdapterEpisode,
+  compareStrings,
   type PlaytestAdapterBatch,
   type PlaytestBenchmark,
   type PlaytestBuildCohortObservations,
@@ -126,7 +127,7 @@ function derivePlaytestCohortObservations(
   }
 
   const cohortObservations: Record<string, PlaytestCohortObservation> = {};
-  for (const cohort of [...totals.keys()].sort()) {
+  for (const cohort of totals.keys().toArray().sort(compareStrings)) {
     const total = totals.get(cohort)!;
     cohortObservations[cohort] = {
       numerator: total.numerator,
@@ -272,10 +273,10 @@ export function standardizePlaytestCohorts(
   > = {};
   const refusals: PlaytestCohortBuildRefusal[] = [];
 
-  for (const buildId of [...byBuild.keys()].sort()) {
+  for (const buildId of byBuild.keys().toArray().sort(compareStrings)) {
     const totals = byBuild.get(buildId)!;
     const observed: Record<string, PlaytestCohortObservation> = {};
-    for (const cohort of [...totals.keys()].sort()) {
+    for (const cohort of totals.keys().toArray().sort(compareStrings)) {
       observed[cohort] = totals.get(cohort)!;
     }
     buildObservations[buildId] = observed;
@@ -283,10 +284,10 @@ export function standardizePlaytestCohorts(
     const observedKeys = Object.keys(observed);
     const unobservedCohorts = weighted
       .filter((cohort) => !observedKeys.includes(cohort))
-      .sort();
+      .sort(compareStrings);
     const unweightedCohorts = observedKeys
       .filter((cohort) => !weighted.includes(cohort))
-      .sort();
+      .sort(compareStrings);
     if (unobservedCohorts.length > 0 || unweightedCohorts.length > 0) {
       refusals.push({
         buildId,
@@ -308,7 +309,7 @@ export function standardizePlaytestCohorts(
     });
   }
 
-  const buildIds = Object.keys(buildObservations).sort();
+  const buildIds = Object.keys(buildObservations).sort(compareStrings);
   return {
     result:
       refusals.length > 0
@@ -324,13 +325,13 @@ export function standardizePlaytestCohorts(
           }),
     buildObservations,
     contributingEpisodesByBuild: Object.fromEntries(
-      [...contributingEpisodesByBuild].sort(([a], [b]) =>
-        a < b ? -1 : a > b ? 1 : 0
+      [...contributingEpisodesByBuild].sort(([left], [right]) =>
+        compareStrings(left, right)
       )
     ),
     skippedRowsByBuild: Object.fromEntries(
-      [...skippedRowsByBuild].sort(([a], [b]) =>
-        a < b ? -1 : a > b ? 1 : 0
+      [...skippedRowsByBuild].sort(([left], [right]) =>
+        compareStrings(left, right)
       )
     ),
     refusals

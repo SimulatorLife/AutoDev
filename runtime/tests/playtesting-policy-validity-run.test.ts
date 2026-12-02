@@ -20,6 +20,7 @@ import {
   assertPlaytestEvidenceLocator,
   buildPlaytestCoverageManifestDraft,
   buildPlaytestPolicyValidity,
+  compareStrings,
   defaultPlaytestRegistryDefaults,
   expandPlaytestRegistry,
   type PlaytestAdapterAssignmentManifest,
@@ -523,7 +524,7 @@ test("records are returned in a stable order regardless of input order", () => {
   const ordered = records.map(
     (record) => `${record.validity.policyId}/${record.validity.cohortId}`
   );
-  assert.deepEqual(ordered, [...ordered].sort());
+  assert.deepEqual(ordered, [...ordered].sort(compareStrings));
   assert.deepEqual(ordered, ["heuristic/novice", "tactical-policy/novice"]);
 
   // The manifest lists `heuristic` first; reversing the batch's declared ids

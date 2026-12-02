@@ -2,6 +2,8 @@
 Deterministic, strict JSON encoding for hashes of Playtesting manifests.
 */
 
+import { compareStrings } from "../shared/sorting.ts";
+
 export function canonicalPlaytestJson(value: unknown): string {
   return encode(value, new Set());
 }
@@ -43,7 +45,7 @@ function encode(value: unknown, ancestors: Set<object>): string {
     const encoded =
       "{" +
       Object.keys(record)
-        .sort()
+        .sort(compareStrings)
         .map(
           (key) => JSON.stringify(key) + ":" + encode(record[key], ancestors)
         )

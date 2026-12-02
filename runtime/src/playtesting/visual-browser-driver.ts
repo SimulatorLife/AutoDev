@@ -17,6 +17,7 @@ import {
   admitPlaytestVisualAction,
   assertPlaytestVisualObservation,
   assertWorkspaceVisualPlaytestTargetApproval,
+  compareStrings,
   PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
   PLAYTESTS_CONTROL_CHANGED_REFUSAL,
   PLAYTESTS_STALE_OBSERVATION_REFUSAL,
@@ -61,7 +62,7 @@ function resolveChromiumExecutablePath(
     try {
       const entries = readdirSync(root)
         .filter((entry) => entry.startsWith("chromium-"))
-        .sort()
+        .sort(compareStrings)
         .reverse();
       for (const entry of entries) {
         const candidates = [

@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
   classifyPlaytestPreferenceSensitivity,
+  compareStrings,
   type ControlApiPlaytestingHumanConsentResponse,
   type ControlApiPlaytestingHumanImportResponse,
   type ControlApiPlaytestingHumanQuarantinesResponse,
@@ -577,7 +578,7 @@ function sameStudy(
   const stable = (study: HumanPlaytestStudy) =>
     JSON.stringify(
       Object.keys(study)
-        .sort()
+        .sort(compareStrings)
         .map((key) => [key, study[key as keyof HumanPlaytestStudy]])
     );
   return stable(left) === stable(right);
