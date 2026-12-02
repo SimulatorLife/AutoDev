@@ -13,6 +13,7 @@ import {
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { compareStrings } from "../shared/sorting.ts";
 import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
 import { ConfigError, parseTomlFile, type TomlTable } from "./config-files.ts";
 
@@ -136,7 +137,7 @@ export function renderBridgeMcpCatalogue(source: string): string {
   }
 
   const catalogue: Record<string, Record<string, unknown>> = {};
-  for (const name of Object.keys(servers).sort()) {
+  for (const name of Object.keys(servers).sort(compareStrings)) {
     const server = servers[name];
     if (!isRecord(server)) continue;
     catalogue[name] = renderServerEntry(name, server);

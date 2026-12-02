@@ -113,7 +113,8 @@ function pageRequest(
   limit = scope.limit
 ): PlaytestingPageRequest {
   const filters: Partial<Record<PlaytestingFilterKey, string>> = {};
-  for (const key of PLAYTESTING_FILTERS_BY_RESOURCE[resource]) {
+  const resourceFilters = PLAYTESTING_FILTERS_BY_RESOURCE[resource];
+  for (const key of resourceFilters) {
     const value = scope.filters[key];
     if (value) filters[key] = value;
   }

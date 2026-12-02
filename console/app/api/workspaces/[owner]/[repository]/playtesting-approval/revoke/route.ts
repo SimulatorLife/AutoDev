@@ -52,7 +52,7 @@ const MAX_FORM_BODY_BYTES = 4096;
 const REVISION_PATTERN = /^[1-9]\d*$/u;
 const MAX_REASON_LENGTH = 1024;
 
-function acceptsJson(request: NextRequest): boolean {
+function doesAcceptJson(request: NextRequest): boolean {
   return request.headers.get("accept")?.includes("application/json") === true;
 }
 
@@ -86,7 +86,7 @@ export async function POST(
     refusal: ControlRefusalReason = "request_invalid",
     status = 400
   ): NextResponse =>
-    acceptsJson(request)
+    doesAcceptJson(request)
       ? sendMutationJson({ kind: "refused", refusal }, status)
       : redirectTo(withControlFailure(returnTo));
   if (!isSameOriginMutation(request))
@@ -129,7 +129,7 @@ export async function POST(
   );
   if (result.kind !== "ok") {
     const refusal = workspacePlaytestingRefusalFor(result);
-    if (!acceptsJson(request)) {
+    if (!doesAcceptJson(request)) {
       return redirectTo(withControlRefusal(returnTo, refusal));
     }
     let currentApproval:
@@ -147,7 +147,7 @@ export async function POST(
       responseStatus(result)
     );
   }
-  return acceptsJson(request)
+  return doesAcceptJson(request)
     ? sendMutationJson({ kind: "ok", data: result.data })
     : redirectTo(returnTo);
 }

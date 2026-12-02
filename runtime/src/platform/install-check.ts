@@ -36,6 +36,7 @@ import {
   type RuntimeSourceTree
 } from "../shared/runtime-source-release.ts";
 import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
   antigravitySkillsStatus,
   missingAntigravityPermissions
@@ -501,7 +502,7 @@ function checkRouterGenerations(
 
   const retained = readdirSync(paths.codexHome)
     .filter((name) => name.startsWith(".src-") && !name.includes(".tmp-"))
-    .sort();
+    .sort(compareStrings);
   writeErrorLine(
     `info router generations: published=${currentGeneration ?? "none"} active=${active ?? "none"} retiring=${retiring} rollback=${rollback} retained=[${retained.join(",")}]`
   );
@@ -514,7 +515,7 @@ function projectedCommandFiles(
   try {
     return readdirSync(projectedDir)
       .filter((entry) => entry.endsWith(".md"))
-      .sort();
+      .sort(compareStrings);
   } catch (error) {
     if (
       (error as NodeJS.ErrnoException).code === "ENOENT" &&

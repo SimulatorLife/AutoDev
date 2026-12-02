@@ -6,6 +6,8 @@ import {
   parseRuleSyncFrontmatter
 } from "@simulatorlife/autodev-data/rulesync-parser";
 
+import { compareStrings } from "../shared/sorting.ts";
+
 /**
 The canonical skills the installer links into `$HOME/.agents/skills`.
 
@@ -29,7 +31,7 @@ export function userLevelSkills(skillsRoot: string): string[] {
         readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8")
       )
     )
-    .sort();
+    .sort(compareStrings);
 }
 
 /**

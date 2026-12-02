@@ -1,4 +1,3 @@
-
 /**
 Probe whether Codex can write to `.git` under the repository's command rules.
 
@@ -679,5 +678,9 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  process.exit(await main(process.argv.slice(2)));
+  finishCli(await main(process.argv.slice(2)));
+}
+
+function finishCli(exitCode: number): void {
+  process.exitCode = exitCode;
 }

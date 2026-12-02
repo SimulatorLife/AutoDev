@@ -9,6 +9,7 @@ import {
   nativeSessionIdentity,
   type NativeSessionObservation
 } from "../shared/native-session-observation.ts";
+import { compareStrings } from "../shared/sorting.ts";
 
 /**
 Shared state machine for session/agent activity that spans request gaps.
@@ -985,9 +986,7 @@ export function createAgentActivityTracker({
     }
     const sorted: AgentActivityLiveSessionIdentity[] = Array.from(
       grouped.values()
-    ).sort((a, b) =>
-      a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0
-    );
+    ).sort((a, b) => compareStrings(a.sessionId, b.sessionId));
     return {
       identitiesObserved: sorted.slice(
         0,

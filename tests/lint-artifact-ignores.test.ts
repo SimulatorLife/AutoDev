@@ -78,3 +78,17 @@ test("ESLint accepts Next dynamic routes but still checks filenames", async () =
     true
   );
 });
+
+test("ESLint accepts browser globals but rejects captured values in Playwright callbacks", async () => {
+  const eslint = new ESLint({ cwd: repositoryRoot });
+  const [result] = await eslint.lintText(
+    'const captured = "outside";\npage.evaluate(() => document.title + captured);\n',
+    { filePath: "console/e2e/lint-browser-probe.spec.ts" }
+  );
+  assert.ok(result);
+  const isolationErrors = result.messages.filter(
+    (message) => message.ruleId === "unicorn/isolated-functions"
+  );
+  assert.equal(isolationErrors.length, 1);
+  assert.match(isolationErrors[0]?.message ?? "", /captured/u);
+});

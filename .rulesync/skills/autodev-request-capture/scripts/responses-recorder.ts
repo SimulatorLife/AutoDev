@@ -117,12 +117,17 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  await runCli();
+}
+
+async function runCli(): Promise<void> {
   const record = argument("--record");
   if (!record) {
     process.stderr.write(
       "usage: responses-recorder.ts --record <file.jsonl> [--turns <turns.json>] [--port <port>]\n"
     );
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const turnsFile = argument("--turns");
   let turns: SseEvent[][] | null = null;
@@ -133,7 +138,8 @@ if (
       process.stderr.write(
         `${error instanceof Error ? error.message : String(error)}\n`
       );
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
   }
   const server = await startRecorder({

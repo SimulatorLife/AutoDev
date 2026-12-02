@@ -43,6 +43,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
   updateAntigravityPermissions,
   updateAntigravitySkills
@@ -1936,7 +1937,7 @@ export function materializeCommands(
     try {
       projectedFiles = readdirSync(projectedDir)
         .filter((entry) => entry.endsWith(".md"))
-        .sort();
+        .sort(compareStrings);
     } catch (error) {
       if (
         (error as NodeJS.ErrnoException).code === "ENOENT" &&
@@ -1987,7 +1988,7 @@ export function materializeCommands(
         ...staleEntries.map((entry) => entry.replace(MD_EXTENSION_PATTERN, ""))
       );
     }
-    return updated.sort();
+    return updated.sort(compareStrings);
   } finally {
     rmSync(projectedHome, { recursive: true, force: true });
   }

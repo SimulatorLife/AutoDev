@@ -33,9 +33,9 @@ export default async function McpsPage({
     external?: string | string[];
   }>;
 } = {}): Promise<React.JSX.Element> {
-  const resolvedParams = await searchParams;
-  const tunnelOutcome = resolvedParams?.tunnel;
-  const externalOutcome = resolvedParams?.external;
+  const resolvedParameters = await searchParams;
+  const tunnelOutcome = resolvedParameters?.tunnel;
+  const externalOutcome = resolvedParameters?.external;
   const { section, config } = readNodeContext("/mcps");
   if (!config) {
     return React.createElement(

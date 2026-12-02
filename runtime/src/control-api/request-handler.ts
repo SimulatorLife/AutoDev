@@ -181,6 +181,7 @@ import {
   getDefaultExecutionContract,
   isExecutionContractObserved
 } from "../shared/execution-contract.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import { githubWorkflowsView } from "./github.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
 import {
@@ -1276,7 +1277,7 @@ function configuredRoleExposure(
   }
   return Array.from(exposure, ([name, exposedRoles]) => ({
     name,
-    roles: Array.from(exposedRoles).sort()
+    roles: Array.from(exposedRoles).sort(compareStrings)
   })).sort((left, right) =>
     CONTROL_API_COLLATOR.compare(left.name, right.name)
   );
@@ -1394,7 +1395,7 @@ function mcpLaunchGeneration(entries: readonly McpLaunchEntry[]): string {
       bearerTokenEnvVar: entry.bearerTokenEnvVar,
       httpHeaders: Object.fromEntries(
         Object.entries(entry.httpHeaders).sort(([left], [right]) =>
-          left < right ? -1 : left > right ? 1 : 0
+          compareStrings(left, right)
         )
       )
     }))
@@ -1622,7 +1623,7 @@ function publicMcpLaunch(
   entry: McpLaunchEntry
 ): ControlApiMcpDeclaredServer & ControlApiMcpAppliedServer {
   const { httpHeaders, ...launch } = entry;
-  return { ...launch, httpHeaderNames: Object.keys(httpHeaders).sort() };
+  return { ...launch, httpHeaderNames: Object.keys(httpHeaders).sort(compareStrings) };
 }
 
 function mcpAppliedView(
@@ -5133,7 +5134,7 @@ async function patchProviderLimits(
     return;
   }
   const body = parsed.body;
-  const keys = Object.keys(body).sort();
+  const keys = Object.keys(body).sort(compareStrings);
   if (
     keys.length !== 2 ||
     keys[0] !== "acrossSessions" ||

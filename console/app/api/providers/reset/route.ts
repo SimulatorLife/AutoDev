@@ -34,7 +34,6 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const resource = "providers/reset";
   const failed = mutationFailure(ROUTE, providersPath());
   if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
 
@@ -44,6 +43,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const returnTo = form.get("returnTo");
   if (!isProvidersReturnPath(returnTo))
     return failed({ cause: "invalid_return_path" });
+  const resource = "providers/reset";
   if (form.get("confirm") !== "true") {
     logMutationRejection({ route: ROUTE, cause: "invalid_fields", resource });
     return redirectTo(withControlRefusal(returnTo, "confirmation_missing"));

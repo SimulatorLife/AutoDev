@@ -75,7 +75,7 @@ interface TargetSubmission {
   readonly progressPolicy: WorkspaceVisualPlaytestProgressPolicy | undefined;
 }
 
-function acceptsJson(request: NextRequest): boolean {
+function doesAcceptJson(request: NextRequest): boolean {
   return request.headers.get("accept")?.includes("application/json") === true;
 }
 
@@ -92,7 +92,7 @@ function failure(
   refusal: ControlRefusalReason,
   status: number
 ): NextResponse {
-  return acceptsJson(request)
+  return doesAcceptJson(request)
     ? jsonResult({ kind: "refused", refusal }, status)
     : redirectTo(withControlRefusal(returnTo, refusal));
 }
@@ -190,8 +190,8 @@ function parseSubmission(
   form: URLSearchParams,
   workspaceId: string
 ): TargetSubmission | null {
-  if ([...form.keys()].some((key) => !FORM_KEYS.has(key)) ||
-    [...new Set(form.keys())].some(
+  if (form.keys().some((key) => !FORM_KEYS.has(key)) ||
+    new Set(form.keys()).values().some(
       (key) => key !== "inputCapabilities" && form.getAll(key).length !== 1
     ) || (form.get("workspaceId") !== workspaceId)) return null;
   const expectedRevision = parseExpectedRevision(form.get("expectedRevision"));
@@ -206,13 +206,13 @@ function parseSubmission(
   const progressPolicy = parseProgressPolicy(form);
   if (
     expectedRevision === undefined ||
+    additionalOrigins === null ||
+    inputCapabilities === null ||
     !TARGET_ID_PATTERN.test(targetId) ||
     name.length === 0 ||
     name.length > 160 ||
     entryUrl.length === 0 ||
     entryUrl.length > 2048 ||
-    additionalOrigins === null ||
-    inputCapabilities === null ||
     inputCapabilities.length === 0 ||
     inputCapabilities.some((value) =>
       !(WORKSPACE_VISUAL_PLAYTEST_INPUTS as readonly string[]).includes(value)
@@ -295,14 +295,14 @@ export async function POST(
     config
   );
   if (result.kind === "ok") {
-    return acceptsJson(request)
+    return doesAcceptJson(request)
       ? jsonResult({ kind: "ok", data: result.data })
       : redirectTo(returnTo);
   }
-  const refusal = workspacePlaytestingRefusalFor(result);
-  if (!acceptsJson(request)) {
+  if (!doesAcceptJson(request)) {
     return redirectTo(withControlFailure(returnTo));
   }
+  const refusal = workspacePlaytestingRefusalFor(result);
   let currentTargets;
   if (refusal === "conflicted" || refusal === "forbidden") {
     const current = await fetchWorkspaceVisualPlaytestTargets(

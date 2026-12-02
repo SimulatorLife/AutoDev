@@ -25,6 +25,7 @@ import {
 import { roleContract } from "../shared/execution-contract.ts";
 import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -236,8 +237,12 @@ export function compareGatewayToolInventory(
 ): GatewayToolListingReport {
   const expected = new Set(expectedTools);
   const actual = new Set(actualTools);
-  const missingTools = [...expected].filter((tool) => !actual.has(tool)).sort();
-  const unexpectedTools = [...actual].filter((tool) => !expected.has(tool)).sort();
+  const missingTools = [...expected]
+    .filter((tool) => !actual.has(tool))
+    .sort(compareStrings);
+  const unexpectedTools = [...actual]
+    .filter((tool) => !expected.has(tool))
+    .sort(compareStrings);
   const unpublishedContractServers = contractServers.filter(
     (server) => actualTools.every((tool) => !tool.startsWith(qualifiedPrefix(server)))
   );
@@ -259,8 +264,8 @@ export function compareGatewayToolInventory(
   return {
     role,
     status,
-    expectedTools: [...expected].sort(),
-    actualTools: [...actual].sort(),
+    expectedTools: [...expected].sort(compareStrings),
+    actualTools: [...actual].sort(compareStrings),
     missingTools,
     unexpectedTools,
     unpublishedContractServers,

@@ -54,7 +54,7 @@ read.
 */
 function toolCatalogueObservation(
   validity: "valid" | "invalid" | "not-observed",
-  executionContractObserved: boolean
+  isExecutionContractObserved: boolean
 ): CatalogueObservation {
   if (validity === "invalid") {
     return { kind: "invalid", reason: null };
@@ -66,7 +66,7 @@ function toolCatalogueObservation(
         "The RuleSync tool declaration was not observed, so the catalogue's contents could not be read."
     };
   }
-  if (!executionContractObserved) {
+  if (!isExecutionContractObserved) {
     return {
       kind: "not-observed",
       reason:

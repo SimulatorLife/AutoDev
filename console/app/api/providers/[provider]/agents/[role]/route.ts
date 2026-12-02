@@ -66,8 +66,8 @@ export async function POST(
     return failed({ cause: "invalid_return_path" });
   const rawModel = form.get("model");
   if (
-    form.size !== 4 ||
     rawModel === null ||
+    form.size !== 4 ||
     form.get("provider") !== provider ||
     form.get("role") !== role
   ) {

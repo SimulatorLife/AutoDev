@@ -40,7 +40,7 @@ import { readControlApiConfig } from "../../../src/lib/server/control-api.ts";
 import {
   describeUsageEndpointFailure,
   type UsageSearchParams as UsageSearchParameters,
-  usageSelectionFromSearchParams
+  usageSelectionFromSearchParams as usageSelectionFromSearchParameters
 } from "../../../src/lib/server/openlit-usage.ts";
 import { loadUsageActiveSessions } from "../../../src/lib/server/usage-active-sessions.ts";
 import {
@@ -90,7 +90,7 @@ function refuse(message: string): NextResponse {
   );
 }
 
-function ok(body: UsageApiPayload): NextResponse {
+function ok(body: UsageApiPayload | UsageRefreshPayload): NextResponse {
   return NextResponse.json(body, {
     status: 200,
     headers: NO_STORE_HEADERS
@@ -129,7 +129,7 @@ async function providerAttemptSource(
     range: "7D",
     values: { provider: [provider] }
   });
-  if (result.kind === "not-configured") return NOT_CONFIGURED;
+  if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
   if (result.kind !== "ok") return UNAVAILABLE;
   return {
     kind: "available",
@@ -154,23 +154,17 @@ async function toolCallSource(
     values: {},
     customRange: { startDate, endDate }
   });
-  if (result.kind === "not-configured") return NOT_CONFIGURED;
+  if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
   if (result.kind !== "ok") return UNAVAILABLE;
   return { kind: "available", callsByTool: result.data.metrics.callsByTool };
-}
-
-function okRefresh(body: UsageRefreshPayload): NextResponse {
-  return NextResponse.json(body, {
-    status: 200,
-    headers: NO_STORE_HEADERS
-  });
 }
 
 function usageSearchParameters(
   searchParameters: URLSearchParams
 ): UsageSearchParameters {
   const collected: Record<string, string | readonly string[]> = {};
-  for (const key of new Set(searchParameters.keys())) {
+  const uniqueKeys = new Set(searchParameters.keys());
+  for (const key of uniqueKeys) {
     const values = searchParameters.getAll(key);
     collected[key] = values.length === 1 ? (values[0] ?? "") : values;
   }
@@ -180,7 +174,7 @@ function usageSearchParameters(
 async function dashboardRefreshResponse(
   searchParameters: URLSearchParams
 ): Promise<NextResponse> {
-  const selection = usageSelectionFromSearchParams(
+  const selection = usageSelectionFromSearchParameters(
     usageSearchParameters(searchParameters)
   );
   if (!isHistoricalUsageSelection(selection)) {
@@ -191,7 +185,7 @@ async function dashboardRefreshResponse(
     { forceRefresh: true }
   );
   if (result.kind === "ok") {
-    return okRefresh({
+    return ok({
       schema: USAGE_API_SCHEMA,
       scope: DASHBOARD_REFRESH_SCOPE,
       status: "ok",
@@ -199,7 +193,7 @@ async function dashboardRefreshResponse(
     });
   }
   const failure = describeUsageEndpointFailure(result);
-  return okRefresh({
+  return ok({
     schema: USAGE_API_SCHEMA,
     scope: DASHBOARD_REFRESH_SCOPE,
     status: "error",
@@ -214,21 +208,21 @@ async function activeSessionsRefreshResponse(): Promise<NextResponse> {
   const live = await loadUsageActiveSessions(readControlApiConfig());
   const observedAt = new Date().toISOString();
   if (live.kind === "ok") {
-    return okRefresh({
+    return ok({
       schema: USAGE_API_SCHEMA,
       scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
       status: "ok",
       observedAt
     });
   }
-  return okRefresh({
+  return ok({
     schema: USAGE_API_SCHEMA,
     scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
     status: "error",
     observedAt,
     failureCode: live.code,
     failureMessage:
-      live.kind === "not-configured"
+      live.kind === NOT_CONFIGURED.kind
         ? "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state."
         : live.message,
     httpStatus: null

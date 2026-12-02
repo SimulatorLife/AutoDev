@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { compareStrings } from "./sorting.ts";
+
 export interface RoleSkillsPolicy {
   readonly includeInstructions?: boolean;
   readonly bundledEnabled?: boolean;
@@ -346,7 +348,7 @@ export function findRoleContract(
   if (workspaceSkills.length === 0) return global;
   const skills = [
     ...new Set([...skillNames(global.skills), ...workspaceSkills])
-  ].sort();
+  ].sort(compareStrings);
   return { ...global, skills };
 }
 
@@ -417,7 +419,7 @@ export function hasRoleContract(role: unknown): role is string {
 Sorted canonical role names declared in `config/execution-contract.json`.
 */
 export function declaredRoleNames(): string[] {
-  return Object.keys(getDefaultExecutionContract().roles).sort();
+  return Object.keys(getDefaultExecutionContract().roles).sort(compareStrings);
 }
 
 /**

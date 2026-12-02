@@ -1,4 +1,3 @@
-
 /**
 Probe how Codex loads the command rules in "$CODEX_HOME/rules".
 
@@ -340,5 +339,9 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  process.exit(await main(process.argv.slice(2)));
+  finishCli(await main(process.argv.slice(2)));
+}
+
+function finishCli(exitCode: number): void {
+  process.exitCode = exitCode;
 }

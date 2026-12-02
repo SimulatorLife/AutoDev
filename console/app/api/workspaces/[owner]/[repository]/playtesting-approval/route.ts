@@ -57,7 +57,7 @@ const REVISION_PATTERN = /^[1-9]\d*$/u;
 const INTEGER_PATTERN = /^\d+$/u;
 const ISSUE_REPORTING_VALUES = new Set(["disabled", "review"]);
 
-function acceptsJson(request: NextRequest): boolean {
+function doesAcceptJson(request: NextRequest): boolean {
   return request.headers.get("accept")?.includes("application/json") === true;
 }
 
@@ -173,8 +173,8 @@ function parseApprovalSubmission(
     limits === null ||
     retentionDaysRaw === null ||
     !INTEGER_PATTERN.test(retentionDaysRaw) ||
-    !Number.isSafeInteger(retentionDays) ||
     issueReporting === null ||
+    !Number.isSafeInteger(retentionDays) ||
     !ISSUE_REPORTING_VALUES.has(issueReporting) ||
     (humanStudyRaw !== "true" && humanStudyRaw !== "false")
   ) {
@@ -203,12 +203,12 @@ async function respondToApprovalResult(
   result: Awaited<ReturnType<typeof postWorkspacePlaytestApproval>>
 ): Promise<NextResponse> {
   if (result.kind === "ok") {
-    return acceptsJson(request)
+    return doesAcceptJson(request)
       ? sendMutationJson({ kind: "ok", data: result.data })
       : redirectTo(returnTo);
   }
   const refusal = workspacePlaytestingRefusalFor(result);
-  if (!acceptsJson(request)) {
+  if (!doesAcceptJson(request)) {
     return redirectTo(withControlRefusal(returnTo, refusal));
   }
   let currentApproval: ControlApiWorkspacePlaytestApprovalResponse | undefined;
@@ -237,7 +237,7 @@ export async function POST(
     refusal: ControlRefusalReason = "request_invalid",
     status = 400
   ): NextResponse =>
-    acceptsJson(request)
+    doesAcceptJson(request)
       ? sendMutationJson({ kind: "refused", refusal }, status)
       : redirectTo(withControlFailure(returnTo));
   if (!isSameOriginMutation(request)) {

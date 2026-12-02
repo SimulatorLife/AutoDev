@@ -17,6 +17,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { compareStrings } from "../shared/sorting.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
 
 export type JsonValue =
@@ -357,7 +358,7 @@ export function antigravitySkillsStatus(
       const registered = entryPath(entry);
       return registered && obsolete.has(registered) ? [registered] : [];
     })
-    .sort();
+    .sort(compareStrings);
   const managed = entries.some((entry) => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry))
       return false;

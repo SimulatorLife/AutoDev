@@ -36,6 +36,7 @@ import {
   type RuntimeWorkerRelease,
   verifyRuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
   isUnixSocketListening,
   listenOnOwnedUnixSocket
@@ -739,7 +740,7 @@ export class RouterIngressSupervisor {
               ? { id: rollbackId, releaseName: rollbackRelease.name }
               : null,
             retiringGenerationIds,
-            protectedReleases: [...protectedReleases].sort(),
+            protectedReleases: [...protectedReleases].sort(compareStrings),
             updatedAt: new Date().toISOString()
           },
           null,

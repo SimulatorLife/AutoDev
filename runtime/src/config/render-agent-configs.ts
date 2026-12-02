@@ -15,6 +15,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/role-prompts";
 import { parse } from "smol-toml";
 
+import { compareStrings } from "../shared/sorting.ts";
 import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
 import {
   ConfigError,
@@ -207,7 +208,7 @@ export function renderAgentDirectory(
   const { base, leaf, codeSearch: code } = shared;
   const sources = readdirSync(sourceDir)
     .filter((name) => name.endsWith(".toml") && name !== "orchestrator.toml")
-    .sort();
+    .sort(compareStrings);
   if (sources.length === 0)
     throw new ConfigError(`no role TOML files found under ${sourceDir}`);
   for (const name of sources)

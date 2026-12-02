@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { compareStrings } from "../shared/sorting.ts";
+
 /**
 The trust hashes Codex requires for the hooks it is asked to run.
 
@@ -140,19 +142,11 @@ function sortedValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortedValue);
   if (isRecord(value)) {
     const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort(compareByCodeUnit))
+    for (const key of Object.keys(value).sort(compareStrings))
       sorted[key] = sortedValue(value[key]);
     return sorted;
   }
   return value;
-}
-
-/**
-The ordering Codex's canonical JSON uses: by code unit, not by locale.
-*/
-function compareByCodeUnit(left: string, right: string): number {
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
 }
 
 /**

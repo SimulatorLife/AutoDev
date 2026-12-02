@@ -16,6 +16,7 @@ import {
 } from "../config/render-chatgpt-supergateway.ts";
 import { stopChild } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 import {
@@ -46,7 +47,7 @@ async function allocateLoopbackPort(): Promise<number> {
 async function listAllTools(client: Client): Promise<string[]> {
   const tools: string[] = [];
   await listPaginatedMcpTools(client, (tool) => tools.push(tool.name));
-  return tools.sort();
+  return tools.sort(compareStrings);
 }
 
 function assertApprovedCapabilities(client: Client): void {
@@ -114,7 +115,7 @@ async function probeLocalSurface(
     reportPhase("local endpoint tools/list and capability validation");
     assertApprovedCapabilities(client);
     const tools = await listAllTools(client);
-    if (JSON.stringify(tools) !== JSON.stringify([...expected].sort()))
+    if (JSON.stringify(tools) !== JSON.stringify([...expected].sort(compareStrings)))
       throw new Error(
         `Local surface ${endpoint.pathname} does not list its role's granted tools`
       );

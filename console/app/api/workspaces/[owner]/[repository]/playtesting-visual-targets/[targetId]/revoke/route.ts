@@ -33,7 +33,7 @@ const MAX_BODY_BYTES = 4096;
 const REVISION_PATTERN = /^[1-9]\d*$/u;
 const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
-function acceptsJson(request: NextRequest): boolean {
+function doesAcceptJson(request: NextRequest): boolean {
   return request.headers.get("accept")?.includes("application/json") === true;
 }
 
@@ -71,7 +71,7 @@ export async function POST(
     refusal: ControlRefusalReason = "request_invalid",
     status = 400
   ): NextResponse =>
-    acceptsJson(request)
+    doesAcceptJson(request)
       ? jsonResult({ kind: "refused", refusal }, status)
       : redirectTo(withControlFailure(returnTo));
   if (!isSameOriginMutation(request)) {
@@ -85,7 +85,7 @@ export async function POST(
   const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
   if (
     !form ||
-    [...form.keys()].some(
+    form.keys().some(
       (key) =>
         ![
           "returnTo",
@@ -95,7 +95,7 @@ export async function POST(
           "reason"
         ].includes(key)
     ) ||
-    [...new Set(form.keys())].some((key) => form.getAll(key).length !== 1)
+    new Set(form.keys()).values().some((key) => form.getAll(key).length !== 1)
   ) {
     return failed();
   }
@@ -132,12 +132,12 @@ export async function POST(
     config
   );
   if (result.kind === "ok") {
-    return acceptsJson(request)
+    return doesAcceptJson(request)
       ? jsonResult({ kind: "ok", data: result.data })
       : redirectTo(returnTo);
   }
   const refusal = workspacePlaytestingRefusalFor(result);
-  if (!acceptsJson(request)) {
+  if (!doesAcceptJson(request)) {
     return redirectTo(withControlRefusal(returnTo, refusal));
   }
   let currentTargets:

@@ -38,6 +38,7 @@ import {
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import { compareStrings } from "../shared/sorting.ts";
 
 const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY =
@@ -122,7 +123,7 @@ export function checkoutStamp(root: string): string {
       .split("\0")
       .filter(Boolean)
   ]);
-  for (const relativePath of [...changedPaths].sort()) {
+  for (const relativePath of [...changedPaths].sort(compareStrings)) {
     const file = path.resolve(root, relativePath);
     hash.update("\0").update(relativePath).update("\0");
     try {

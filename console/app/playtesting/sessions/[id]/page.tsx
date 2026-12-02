@@ -51,7 +51,7 @@ A missing episode is only "pending" when a live run owns it. Any other
 missing episode is missing for good, and saying "initializing" for it would
 leave the operator waiting for something that will never arrive.
 */
-async function liveRunOwnsSession(
+async function doesLiveRunOwnSession(
   workspaceId: string,
   episodeId: string,
   config: ControlApiConfig
@@ -76,6 +76,18 @@ async function liveRunOwnsSession(
 The page's answer while the episode's first frames are still being written.
 */
 function sessionPendingContent(episodeId: string): React.JSX.Element {
+  const heading = React.createElement(
+    "h2",
+    { className: "text-lg font-semibold text-fg" },
+    "Session Initializing"
+  );
+  const description = React.createElement(
+    "p",
+    { className: MUTED_BODY_CLASS },
+    "Episode " +
+      episodeId +
+      " is scheduled or starting in an active playtesting run. Waiting for initial frames and telemetry…"
+  );
   return React.createElement(
     "section",
     {
@@ -89,18 +101,8 @@ function sessionPendingContent(episodeId: string): React.JSX.Element {
       React.createElement(
         "div",
         null,
-        React.createElement(
-          "h2",
-          { className: "text-lg font-semibold text-fg" },
-          "Session Initializing"
-        ),
-        React.createElement(
-          "p",
-          { className: MUTED_BODY_CLASS },
-          "Episode " +
-            episodeId +
-            " is scheduled or starting in an active playtesting run. Waiting for initial frames and telemetry…"
-        )
+        heading,
+        description
       ),
       React.createElement(PlaytestingSessionLiveWatch, { isLive: true })
     )
@@ -254,7 +256,7 @@ export default async function PlaytestingSessionPage({
       result.kind === "http-error" &&
       result.status === 404 &&
       result.code === "autodev_control_playtesting_episode_not_found" &&
-      (await liveRunOwnsSession(scope.workspaceId, id, config));
+      (await doesLiveRunOwnSession(scope.workspaceId, id, config));
     return React.createElement(
       ConsolePageShell,
       { section },
@@ -272,8 +274,7 @@ export default async function PlaytestingSessionPage({
   let windowUnavailable: string | undefined;
   if (traceWindowPlan.kind === "outside-range") {
     windowUnavailable = `Step ${requestedStep} is outside this episode's recorded range.`;
-  }
-  if (traceWindowPlan.kind === "window") {
+  } else if (traceWindowPlan.kind === "window") {
     const windowResult = await fetchPlaytestingWindow(
       {
         workspaceId: scope.workspaceId,

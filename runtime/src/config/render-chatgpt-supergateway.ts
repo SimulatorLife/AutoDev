@@ -16,6 +16,7 @@ import {
 } from "../mcp/chatgpt-backend-pool.ts";
 import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
   MCP_FILESYSTEM_READ_ONLY_ENV,
   MCP_SERVER_COCOINDEX,
@@ -188,7 +189,7 @@ export function qualifiedToolNames(
           tools.map((tool) => toolPrefix + tool)
         )
     )
-  ].sort();
+  ].sort(compareStrings);
 }
 
 // Workspace selection is a gateway lifecycle capability of a role with

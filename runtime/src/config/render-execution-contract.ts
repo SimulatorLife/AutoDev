@@ -13,6 +13,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { parse as parseToml } from "smol-toml";
 
+import { compareStrings } from "../shared/sorting.ts";
 import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
 import { ConfigError, readJsonFile } from "./config-files.ts";
 
@@ -318,7 +319,7 @@ export function renderExecutionContract(
   );
   if (missingRootMcp.length > 0)
     throw new ConfigError(
-      `orchestrator capability TOML is not enabled in root config: ${missingRootMcp.sort().join(", ")}`
+      `orchestrator capability TOML is not enabled in root config: ${missingRootMcp.sort(compareStrings).join(", ")}`
     );
 
   return {

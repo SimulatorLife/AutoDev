@@ -40,6 +40,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
 
@@ -1329,12 +1330,12 @@ export class RoutingPolicy {
     }
     return {
       roleAssignments,
-      disabledProviders: [...this.disabledProviders].sort(),
-      disabledModels: [...this.disabledModels].sort(),
-      disabledAgentRoles: [...this.disabledAgentRoles].sort(),
+      disabledProviders: [...this.disabledProviders].sort(compareStrings),
+      disabledModels: [...this.disabledModels].sort(compareStrings),
+      disabledAgentRoles: [...this.disabledAgentRoles].sort(compareStrings),
       agentEnablementRevisions: Object.fromEntries(
         [...this.agentEnablementRevisions.entries()].sort(([left], [right]) =>
-          left < right ? -1 : left > right ? 1 : 0
+          compareStrings(left, right)
         )
       ),
       providerLimits: Object.fromEntries(this.providerLimits),
@@ -1841,7 +1842,7 @@ export class RoutingPolicy {
       if (candidate.provider === provider) models.add(candidate.model);
     }
     return {
-      models: [...models].sort().map((model) => ({
+      models: [...models].sort(compareStrings).map((model) => ({
         model,
         exclusion: QUOTA_POLL.exclusion({ provider, model }, now)
       }))

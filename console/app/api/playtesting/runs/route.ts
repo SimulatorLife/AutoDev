@@ -109,7 +109,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const workspaceId =
     request.nextUrl.searchParams.get("workspaceId")?.trim() ?? "";
   if (
-    [...request.nextUrl.searchParams.keys()].some(
+    request.nextUrl.searchParams.keys().some(
       (key) => key !== "workspaceId"
     ) ||
     !WORKSPACE_ID_PATTERN.test(workspaceId)
@@ -155,7 +155,7 @@ function parseAssignment(value: unknown): PlaytestLaunchAssignment | null {
   if (scenario === null || policy === null || seed === null) return null;
   const goal: string | null =
     record.goal === undefined ? null : boundedText(record.goal, 1000);
-  if (record.goal !== undefined && goal === null) return null;
+  if (goal === null && record.goal !== undefined) return null;
   const maxSteps = record.maxSteps;
   if (
     maxSteps !== undefined &&
@@ -287,7 +287,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
   const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
-  if (!form || [...form.keys()].some((key) => !ALLOWED_FIELDS.has(key))) {
+  if (!form || form.keys().some((key) => !ALLOWED_FIELDS.has(key))) {
     return jsonErrorResponse(
       400,
       "autodev_console_playtesting_invalid_request",

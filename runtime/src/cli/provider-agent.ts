@@ -42,6 +42,7 @@ import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
+import { compareStrings } from "../shared/sorting.ts";
 
 const repositoryRoot = path.resolve(
   resolveRuntimeSourceRoot(import.meta.dirname)
@@ -539,7 +540,7 @@ function analystCodexOverrides(
       ...Object.keys(configuredPlugins),
       ...Object.keys(rolePlugins)
     ]);
-    for (const plugin of [...pluginNames].sort()) {
+    for (const plugin of [...pluginNames].sort(compareStrings)) {
       const rolePlugin = tomlRecord(rolePlugins[plugin]);
       arguments_.push(
         `plugins.${configKey(plugin)}.enabled=${rolePlugin?.enabled === true}`
@@ -891,7 +892,7 @@ function browserTesterCodexOverrides(
     ...Object.keys(tomlRecord(baseConfig.plugins)),
     ...Object.keys(rolePlugins)
   ]);
-  for (const name of [...configuredPlugins].sort()) {
+  for (const name of [...configuredPlugins].sort(compareStrings)) {
     const rolePlugin = tomlRecord(rolePlugins[name]);
     arguments_.push(
       `plugins.${configKey(name)}.enabled=${rolePlugin?.enabled === true}`
@@ -989,7 +990,7 @@ function playtesterCodexOverrides(
     ...Object.keys(tomlRecord(baseConfig.plugins)),
     ...Object.keys(rolePlugins)
   ]);
-  for (const name of [...configuredPlugins].sort()) {
+  for (const name of [...configuredPlugins].sort(compareStrings)) {
     const rolePlugin = tomlRecord(rolePlugins[name]);
     arguments_.push(
       `plugins.${configKey(name)}.enabled=${rolePlugin?.enabled === true}`

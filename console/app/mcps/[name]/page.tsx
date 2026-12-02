@@ -43,12 +43,9 @@ function mcpSaveOutcome(
   value: string | string[] | undefined
 ): McpDeclarationSaveOutcome | undefined {
   const outcome = firstSearchParameter(value);
-  return outcome === "conflict" ||
-    outcome === "validation" ||
-    outcome === "apply-failed" ||
-    outcome === "failed"
-    ? outcome
-    : undefined;
+  return (["conflict", "validation", "apply-failed", "failed"] as const).find(
+    (candidate) => candidate === outcome
+  );
 }
 
 /**

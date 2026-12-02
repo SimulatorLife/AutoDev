@@ -58,6 +58,7 @@ export default function RootLayout({
 }: {
   readonly children: React.ReactNode;
 }): React.JSX.Element {
+  const loadingFallback = React.createElement(ConsoleLoadingShell);
   return React.createElement(
     "html",
     { lang: "en" },
@@ -74,7 +75,7 @@ export default function RootLayout({
       }),
       React.createElement(
         React.Suspense,
-        { fallback: React.createElement(ConsoleLoadingShell) },
+        { fallback: loadingFallback },
         children
       ),
       React.createElement(FormNavigationOwner)

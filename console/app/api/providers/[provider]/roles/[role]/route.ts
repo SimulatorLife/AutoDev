@@ -75,7 +75,7 @@ function parseModel(raw: string | null): string | null {
 function parseReasoningEffort(raw: string | null): string | null {
   if (raw === null) return null;
   const trimmed = raw.trim();
-  return trimmed.length > 0 && trimmed !== "default" ? trimmed : null;
+  return trimmed !== "default" && trimmed.length > 0 ? trimmed : null;
 }
 
 export async function POST(
@@ -107,9 +107,9 @@ export async function POST(
     (form.size === 5 && !hasEffort) || (form.size === 6 && hasEffort);
   if (
     priority === null ||
+    !validFieldCount ||
     form.get("provider") !== provider ||
-    form.get("role") !== role ||
-    !validFieldCount
+    form.get("role") !== role
   ) {
     return failed({ cause: "invalid_fields", resource }, returnTo);
   }

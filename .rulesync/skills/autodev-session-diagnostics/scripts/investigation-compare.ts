@@ -2,6 +2,7 @@
 Descriptive comparison of investigation metrics in session-trace --json files.
 */
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const metricNames = [
   "toolCalls",
@@ -187,7 +188,11 @@ export function compareInvestigations(before: Trace[], after: Trace[]) {
     )
   };
 }
-if (process.argv[1]?.endsWith("investigation-compare.ts")) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  runCli();
+}
+
+function runCli(): void {
   const [beforeFile, afterFile, ...extra] = process.argv.slice(2);
   if (!beforeFile || !afterFile || extra.length > 0) {
     process.stderr.write(

@@ -111,6 +111,7 @@ import {
   readRuntimeSecret,
   resolveManagedSecret
 } from "../shared/runtime-secrets.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
   MCP_SERVER_COMMANDS,
   MCP_SERVER_FILESYSTEM,
@@ -554,7 +555,7 @@ function remoteSecretAvailability(
     }
   }
   return Object.fromEntries(
-    [...names].sort().map((name) => [name, hasSecret(name, environment)])
+    [...names].sort(compareStrings).map((name) => [name, hasSecret(name, environment)])
   );
 }
 
@@ -1396,7 +1397,7 @@ export async function verifyPublishedInventory(
     const listing = await probeLiveToolListing(endpoint, key);
     if (listing.status !== "ok")
       throw new Error(`Live MCP inventory for '${role}' could not be listed (${listing.status})`);
-    const actual = [...listing.tools].sort();
+    const actual = [...listing.tools].sort(compareStrings);
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       const missing = expected.filter((tool) => !actual.includes(tool));
       // Never log unknown upstream tool definitions or credentials.

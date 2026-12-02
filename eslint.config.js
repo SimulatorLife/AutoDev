@@ -721,6 +721,19 @@ export default defineConfig([
     }
   },
 
+  // Playwright evaluate callbacks run in the browser. Model that execution
+  // environment so isolated-functions still rejects captured local variables.
+  {
+    files: ["console/e2e/**/*.{ts,tsx}"],
+    languageOptions: { globals: globals.browser },
+    rules: {
+      "unicorn/isolated-functions": [
+        "error",
+        { overrideGlobals: globals.browser }
+      ]
+    }
+  },
+
   /* Tests keep correctness/import rules while retaining bounded fixture headroom. */
   {
     files: TEST_FILES,

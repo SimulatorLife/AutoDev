@@ -7,6 +7,7 @@ probe source, exclusion list or executable. Only a digest leaves the probe.
 import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 
+import { compareStrings } from "../shared/sorting.ts";
 import type { CommandEquivalence } from "./command-scheduler.ts";
 import {
   type CommandDefinition,
@@ -127,6 +128,22 @@ try {
 }
 `;
 
+/**
+Order environment and executable entries by their key.
+
+The revision hash below covers these entries, so their order is part of the
+identity of a verified command. The key is what the entry is named by and
+the value follows it, so the entries are ordered by their key -- in the
+code-unit order the Runtime uses everywhere -- rather than by the joined
+"key,value" text an implicit sort would have compared.
+*/
+function compareEntriesByKey(
+  left: readonly [string, string],
+  right: readonly [string, string]
+): number {
+  return compareStrings(left[0], right[0]);
+}
+
 export function commandInputEquivalence(
   catalogueRevision: string,
   commandId: string,
@@ -153,9 +170,9 @@ export function commandInputEquivalence(
     return createHash("sha256")
       .update(JSON.stringify([
         catalogueRevision, commandId, definition, prepared.executable,
-        prepared.args, prepared.cwd, Object.entries(prepared.env).sort(),
+        prepared.args, prepared.cwd, Object.entries(prepared.env).sort(compareEntriesByKey),
         [scope.workspace, scope.scratch, scope.cache].map((root) => realpathSync(root)),
-        Object.entries(scope.executables).sort().map(([name, file]) =>
+        Object.entries(scope.executables).sort(compareEntriesByKey).map(([name, file]) =>
           [name, identity(file)]
         ),
         identity(process.execPath),

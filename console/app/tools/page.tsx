@@ -41,7 +41,6 @@ export default async function ToolsPage({
     fetchTools(config),
     (searchParams ?? Promise.resolve({})) as Promise<ToolsSearchParameters>
   ]);
-  const listFilters = readToolsFilters(resolvedSearch);
   if (result.kind !== "ok") {
     return React.createElement(
       ConsolePageShell,
@@ -54,6 +53,7 @@ export default async function ToolsPage({
     );
   }
 
+  const listFilters = readToolsFilters(resolvedSearch);
   return React.createElement(
     ConsolePageShell,
     {

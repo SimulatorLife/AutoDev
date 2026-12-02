@@ -108,7 +108,7 @@ export default async function PromptDetailPage({
       : Promise.resolve(null)
   ]);
   const history =
-    prompt.kind === "command" && versionsResult !== null
+    versionsResult !== null && prompt.kind === "command"
       ? promptHistoryState(
           versionsResult.kind === "ok" ? versionsResult.data : null
         )

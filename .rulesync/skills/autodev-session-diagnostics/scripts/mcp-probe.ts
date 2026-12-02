@@ -1,4 +1,3 @@
-
 /**
 Start one AutoDev MCP server the way Codex does and exercise it.
 
@@ -234,12 +233,17 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  await runCli();
+}
+
+async function runCli(): Promise<void> {
   const options = parseArguments(process.argv.slice(2));
   if (!options) {
     process.stderr.write(
       "usage: mcp-probe.ts <server> [--cwd DIR] [--call <tool> '<json-args>']... [--timeout-ms N]\n"
     );
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const result = await probe(options);
   process.stdout.write(
@@ -253,5 +257,5 @@ if (
     process.stdout.write(
       `SERVER EXITED code=${result.exited.code} signal=${result.exited.signal}\n--- stderr tail ---\n${result.stderrTail}\n`
     );
-  process.exit(result.exited || result.calls.some((call) => !call.ok) ? 1 : 0);
+  process.exitCode = result.exited || result.calls.some((call) => !call.ok) ? 1 : 0;
 }

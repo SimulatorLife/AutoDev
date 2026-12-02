@@ -25,6 +25,8 @@ import {
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { compareStrings } from "../shared/sorting.ts";
+
 export type RuntimeFileMode = 0o644 | 0o755;
 
 export interface RulesyncGenerateOptions {
@@ -313,7 +315,7 @@ export function computeRepoPathsFingerprint(
   for (const extra of extras) {
     hash.update(`extra:${extra}\0`);
   }
-  const uniquePaths = [...new Set(relativePaths)].sort();
+  const uniquePaths = [...new Set(relativePaths)].sort(compareStrings);
   for (const relativePath of uniquePaths) {
     hashTreePath(hash, path.join(resolvedRoot, relativePath), relativePath);
   }

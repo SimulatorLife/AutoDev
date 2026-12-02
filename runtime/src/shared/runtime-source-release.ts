@@ -5,6 +5,8 @@ import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 
+import { compareStrings } from "./sorting.ts";
+
 export const RUNTIME_SOURCE_GENERATION_PREFIX = ".src-";
 export const RUNTIME_WORKER_ENTRY = path.join("router", "server.ts");
 const SOURCE_GENERATION_PATTERN = /^\.src-[a-f0-9]{16}$/u;
@@ -32,10 +34,7 @@ export function runtimeSourceGenerationName(tree: RuntimeSourceTree): string {
   const hash = createHash("sha256");
   const paths = tree.files.keys().toArray();
   // Keep the publisher's original code-unit ordering across locales.
-  paths.sort((left, right) => {
-    if (left === right) return 0;
-    return left < right ? -1 : 1;
-  });
+  paths.sort(compareStrings);
   for (const relativePath of paths) {
     const content = Buffer.from(tree.files.get(relativePath)!);
     hash.update(`${relativePath}\0${content.length}\0`);
