@@ -1310,3 +1310,47 @@ export function recordRouterIngressEvent(event: RouterIngressEvent): void {
     logTelemetryError("router_ingress_event_failed");
   }
 }
+
+export interface XacpxRecoveryTelemetryEvent {
+  readonly phase:
+    | "blocked"
+    | "recheck_scheduled"
+    | "opencli_reconciled"
+    | "auto_recovered";
+  readonly scope?: "coordinator" | "delegate" | "worker" | "peer";
+  readonly transport?: "acp" | "opencli";
+  readonly state?: string;
+  readonly attempts?: number;
+}
+
+/**
+Emit a categorical telemetry span for XACPX delegation recovery transitions.
+Never records prompts, workspace paths, or secrets.
+*/
+export function recordXacpxRecoveryEvent(
+  event: XacpxRecoveryTelemetryEvent
+): void {
+  const attributes: Record<string, string | number> = {
+    "autodev.xacpx.recovery.phase": event.phase
+  };
+  if (event.scope) attributes["autodev.xacpx.recovery.scope"] = event.scope;
+  if (event.transport)
+    attributes["autodev.xacpx.recovery.transport"] = event.transport;
+  if (event.state) attributes["autodev.xacpx.recovery.state"] = event.state;
+  if (event.attempts !== undefined)
+    attributes["autodev.xacpx.recovery.attempts"] = event.attempts;
+  try {
+    const span = ensureOtelInitialized().startSpan("autodev.xacpx.recovery", {
+      kind: SpanKind.INTERNAL,
+      attributes
+    });
+    span.setStatus(
+      event.phase === "blocked"
+        ? { code: SpanStatusCode.ERROR, message: event.state ?? "blocked" }
+        : { code: SpanStatusCode.OK }
+    );
+    span.end();
+  } catch {
+    logTelemetryError("xacpx_recovery_event_failed");
+  }
+}

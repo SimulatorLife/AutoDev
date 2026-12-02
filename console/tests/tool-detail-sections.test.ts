@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ToolCatalogItem } from "@simulatorlife/autodev-core";
+import { compareStrings, type ToolCatalogItem } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -57,11 +57,17 @@ test("every tools detail section carries a stable hook and some content", () => 
 
   const found = Array.from(
     markup.matchAll(/data-section="([^"]+)"/g),
-    (m) => m[1]
+    (match) => {
+      const section = match[1];
+      if (section === undefined) {
+        throw new Error("expected a captured tools section");
+      }
+      return section;
+    }
   );
   assert.deepEqual(
-    [...found].sort(),
-    [...SECTIONS].sort(),
+    [...found].sort(compareStrings),
+    [...SECTIONS].sort(compareStrings),
     `tools detail must expose exactly its four sections, got: ${found.join(", ") || "(none)"}`
   );
 

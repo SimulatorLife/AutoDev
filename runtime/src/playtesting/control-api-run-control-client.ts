@@ -47,6 +47,11 @@ const PLAYTEST_CONTROL_ROLES = new Set([
   "root",
   "operator"
 ]);
+const CAPABILITY_READINESS_STATUSES: ReadonlySet<unknown> = new Set([
+  "ready",
+  "check-required",
+  "unavailable"
+]);
 const MAX_RESPONSE_BYTES = 1_000_000;
 const MAX_ACTIVE_RUNS = 64;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -412,9 +417,7 @@ export function createPlaytestControlApiRunClient(
           const readiness = record(modes[mode]);
           return (
             !readiness ||
-            (readiness.status !== "ready" &&
-              readiness.status !== "check-required" &&
-              readiness.status !== "unavailable") ||
+            !CAPABILITY_READINESS_STATUSES.has(readiness.status) ||
             !Array.isArray(readiness.reasons)
           );
         })

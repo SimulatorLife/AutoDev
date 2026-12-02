@@ -39,7 +39,7 @@ function parseOptions(arguments_: readonly string[]): BenchmarkOptions {
   const iterations = Number(values.get("iterations") ?? DEFAULT_ITERATIONS);
   const delayMs = Number(values.get("delay-ms") ?? DEFAULT_DELAY_MS);
   if (
-    !Number.isInteger(iterations) ||
+    !Number.isSafeInteger(iterations) ||
     iterations < 1 ||
     !Number.isFinite(delayMs) ||
     delayMs < 0

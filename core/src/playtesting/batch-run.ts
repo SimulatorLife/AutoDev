@@ -89,7 +89,7 @@ design; an exact repeated (scenario, policy, version, seed) cell is not.
 */
 export function assertPlaytestBatchAssignments(
   assignments: readonly PlaytestBatchAssignment[],
-  allowUnresolvedCohorts = false
+  shouldAllowUnresolvedCohorts = false
 ): void {
   if (
     !Array.isArray(assignments) ||
@@ -113,7 +113,7 @@ export function assertPlaytestBatchAssignments(
       !isText(assignment.policyId) ||
       !isText(assignment.policyVersion) ||
       (!isText(assignment.cohort) &&
-        (!allowUnresolvedCohorts || assignment.cohort !== null)) ||
+        (!shouldAllowUnresolvedCohorts || assignment.cohort !== null)) ||
       !isText(assignment.seed) ||
       !Number.isSafeInteger(assignment.maxSteps) ||
       assignment.maxSteps < 1 ||
@@ -411,7 +411,7 @@ function approvedOrigin(value: string): string | null {
       hostname === "localhost" || hostname === "[::1]" || loopbackIpv4;
     if (
       (url.protocol !== "https:" && url.protocol !== "http:") ||
-      (url.protocol === "http:" && !loopback) ||
+      (!loopback && url.protocol === "http:") ||
       url.username !== "" ||
       url.password !== "" ||
       url.pathname !== "/" ||

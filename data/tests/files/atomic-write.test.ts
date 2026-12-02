@@ -15,6 +15,8 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
   atomicWrite,
   AtomicWriteDirectoryError,
@@ -105,5 +107,8 @@ for (let index = 0; index < 20; index += 1)
   );
   const parsed = JSON.parse(readFileSync(file, "utf8")) as { index: number };
   assert.equal(parsed.index, 19);
-  assert.deepEqual(readdirSync(directory).sort(), ["state.json", "writer.ts"]);
+  assert.deepEqual(
+    readdirSync(directory).sort(compareStrings),
+    ["state.json", "writer.ts"]
+  );
 });

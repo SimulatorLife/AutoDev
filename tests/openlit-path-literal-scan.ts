@@ -30,6 +30,9 @@ as the finding allowed:
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 function isDir(p: string): boolean {
   try {
     return statSync(p).isDirectory();
@@ -288,7 +291,7 @@ export function clientSourceModules(client: string): string[] {
     .filter((file) => /\.tsx?$/u.test(file))
     .filter((file) => !file.includes(`${sep}__tests__${sep}`))
     .map((file) => relative(source, file))
-    .sort();
+    .sort(compareStrings);
 }
 
 /**
@@ -313,5 +316,5 @@ export function pagesOutsideMiddleware(client: string): string[] {
     .filter((page) =>
       patterns.every((p) => !matchesAsMatcherPrefix(p, new Set([page])))
     )
-    .sort();
+    .sort(compareStrings);
 }

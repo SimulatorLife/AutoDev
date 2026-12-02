@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -280,7 +281,7 @@ test("the state-coloured button is one vocabulary, and it is a pointer target", 
 });
 
 test("the three state tones are the ones the pill has always had", () => {
-  assert.deepEqual(Object.keys(STATE_PILL_TONE_CLASS).sort(), [
+  assert.deepEqual(Object.keys(STATE_PILL_TONE_CLASS).sort(compareStrings), [
     "off",
     "on",
     "unknown"

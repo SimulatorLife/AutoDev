@@ -25,6 +25,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
@@ -704,7 +705,7 @@ test(
       const aborted = assert.rejects(reader.read());
       await activate("generation-middle", entries[1]!);
       await activate("generation-new", entries[2]!);
-      assert.deepEqual(await protectedReleases(), [...names].sort());
+      assert.deepEqual(await protectedReleases(), [...names].sort(compareStrings));
       await aborted;
       // Traffic retirement is not process retirement; retain the closure while
       // the supervisor is still waiting for graceful shutdown/escalation.

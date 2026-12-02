@@ -36,13 +36,12 @@ import {
   importHumanStudyPreferenceResponses,
   importHumanStudyResponses,
   isRecord,
+  isSamePlaytestBuild,
   parseHumanStudyExportRows,
   type PlaytestHumanPreferenceCounts,
   PLAYTESTS_HUMAN_INSTRUMENTS,
   PLAYTESTS_HUMAN_STUDY_SCHEMA,
-  PLAYTESTS_MEASUREMENT_VERSION,
-  samePlaytestBuild
-} from "@simulatorlife/autodev-core";
+  PLAYTESTS_MEASUREMENT_VERSION} from "@simulatorlife/autodev-core";
 
 const FORMAT = "autodev-restricted-human-study-v2";
 const LEGACY_FORMAT = "autodev-restricted-human-study-v1";
@@ -54,6 +53,12 @@ const WRITER_LOCK_FILE = ".human-study-writer.lock";
 const WRITER_LOCK_WAIT_MS = 1000;
 const WRITER_LOCK_POLL_MS = 25;
 const WRITER_LOCK_METADATA_MAX_BYTES = 1024;
+const HUMAN_PREFERENCE_ANSWERS = new Set([
+  "A",
+  "B",
+  "tie",
+  "unable-to-judge"
+]);
 const LOCK_SLEEP_CELL = new Int32Array(new SharedArrayBuffer(4));
 const DEFAULT_RESTRICTED_HUMAN_STUDY_PATH = [
   "playtesting",
@@ -128,7 +133,7 @@ function restrictHumanStudyValidators(
       validators.isWorkspaceAllowed(study, workspaceId),
     isBuildAllowed: (study, build) =>
       study.allowedBuilds.some((allowed) =>
-        samePlaytestBuild(allowed, build)
+        isSamePlaytestBuild(allowed, build)
       ) && validators.isBuildAllowed(study, build),
     isParticipantWithdrawn: (study, participantId) =>
       state.withdrawnTokens.includes(hashParticipant(state, participantId)) ||
@@ -250,8 +255,8 @@ function preferenceResponseMatchesStudy(
     response.consentScope !== study.consentScope ||
     response.questionVersion !== plan.questionVersion ||
     response.questionHash !== plan.questionHash ||
-    !samePlaytestBuild(response.buildA, plan.buildA) ||
-    !samePlaytestBuild(response.buildB, plan.buildB) ||
+    !isSamePlaytestBuild(response.buildA, plan.buildA) ||
+    !isSamePlaytestBuild(response.buildB, plan.buildB) ||
     typeof response.episodeA !== "string" ||
     response.episodeA.length === 0 ||
     typeof response.episodeB !== "string" ||
@@ -263,10 +268,7 @@ function preferenceResponseMatchesStudy(
     typeof response.submittedAt !== "string" ||
     (response.order !== "A-first" && response.order !== "B-first") ||
     (response.answer !== null &&
-      response.answer !== "A" &&
-      response.answer !== "B" &&
-      response.answer !== "tie" &&
-      response.answer !== "unable-to-judge") ||
+      !HUMAN_PREFERENCE_ANSWERS.has(response.answer)) ||
     typeof response.withdrawn !== "boolean"
   ) {
     return false;
@@ -421,9 +423,9 @@ function validateLegacyStateHeader(
   const withdrawalSalt = value.withdrawalSalt;
   if (
     !study ||
+    typeof withdrawalSalt !== "string" ||
     typeof study.studyId !== "string" ||
     stateFileKey(study.studyId) !== name ||
-    typeof withdrawalSalt !== "string" ||
     !SHA256_TOKEN_PATTERN.test(withdrawalSalt) ||
     !Array.isArray(value.responses) ||
     !Array.isArray(value.consents) ||
@@ -1198,8 +1200,8 @@ export class RestrictedHumanResponseRepository {
     const byParticipant = new Map<string, ParticipantExposures>();
     for (const response of this.activeResponses(state)) {
       if (response.completionStatus !== "completed") continue;
-      const isA = samePlaytestBuild(response.build, plan.buildA);
-      const isB = samePlaytestBuild(response.build, plan.buildB);
+      const isA = isSamePlaytestBuild(response.build, plan.buildA);
+      const isB = isSamePlaytestBuild(response.build, plan.buildB);
       if (!isA && !isB) continue;
       const exposures = byParticipant.get(
         response.pseudonymousParticipantId
@@ -1305,7 +1307,7 @@ export class RestrictedHumanResponseRepository {
               response.episodeId === episodeId &&
               response.exposureStartedAt === startedAt &&
               response.exposureEndedAt === endedAt &&
-              samePlaytestBuild(response.build, build)
+              isSamePlaytestBuild(response.build, build)
           );
         return (
           study.preferencePlan !== undefined &&

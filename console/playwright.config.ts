@@ -33,7 +33,7 @@ function configuredPort(
 ): number | null {
   if (value === undefined) return null;
   const port = Number(value);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`${name} must be between 1 and 65535.`);
   }
   return port;

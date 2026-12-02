@@ -763,7 +763,7 @@ function pageReadInBrowser(patterns: PageReadPatterns): RawPageReport {
     const title = element.getAttribute("title");
     if (title?.trim()) return title.trim().slice(0, 512);
     const tag = element.tagName.toLowerCase();
-    if (tag === "input" || tag === "textarea" || tag === "select") return "";
+    if (["input", "textarea", "select"].includes(tag)) return "";
     return (element.textContent ?? "").trim().slice(0, 512);
   };
   /**

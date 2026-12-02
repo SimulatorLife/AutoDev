@@ -3,6 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const repositoryRoot = path.join(import.meta.dirname, "..", "..");
 
 function source(relativePath: string): string {
@@ -37,7 +40,7 @@ function sourceFiles(directory: string): string[] {
       found.push(path.relative(repositoryRoot, child));
     }
   }
-  return found.sort();
+  return found.sort(compareStrings);
 }
 
 test("no Console module re-exports a symbol owned by another module", () => {

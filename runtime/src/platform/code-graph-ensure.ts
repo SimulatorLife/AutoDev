@@ -215,7 +215,7 @@ function acquireLock(lock: string): boolean {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       const owner = Number(readFileSync(lock, "utf8").trim());
-      if (Number.isInteger(owner) && owner > 0 && processAlive(owner))
+      if (Number.isSafeInteger(owner) && owner > 0 && processAlive(owner))
         return false;
       rmSync(lock, { force: true });
     }

@@ -35,7 +35,7 @@ function encode(value: unknown, ancestors: Set<object>): string {
   }
   if (typeof value === "object" && value !== null) {
     const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) {
+    if (prototype !== null && prototype !== Object.prototype) {
       throw new TypeError("Canonical Playtest JSON requires plain objects.");
     }
     if (ancestors.has(value))

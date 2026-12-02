@@ -702,7 +702,9 @@ export async function runApprovedCommand(
         try {
           supervisor.disconnect();
         } catch {
-          /* exit handler settles */
+          /*
+          exit handler settles
+          */
         }
       }
     };

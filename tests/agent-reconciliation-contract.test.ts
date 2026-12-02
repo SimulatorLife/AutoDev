@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import {
   AGENT_ACTIVITY_KINDS,
   AGENT_ACTIVITY_STATES,
@@ -17,6 +18,7 @@ import {
 } from "@simulatorlife/autodev-runtime/router/http";
 import { loadRouterState } from "@simulatorlife/autodev-runtime/router/persistence";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
+
 
 type AgentActivityState = (typeof AGENT_ACTIVITY_STATES)[number];
 
@@ -118,10 +120,10 @@ function evalOps(
           : context.status;
         const keys = Object.keys(
           (target as Record<string, unknown>) ?? {}
-        ).sort();
+        ).sort(compareStrings);
         assert.deepEqual(
           keys,
-          [...(op.expected as string[])].sort(),
+          [...(op.expected as string[])].sort(compareStrings),
           `${name}: shape${op.field ? ` of ${op.field}` : ""}`
         );
         break;
@@ -280,14 +282,14 @@ describe("agent reconciliation contract: constants and module surface", () => {
   });
 
   test("AGENT_ACTIVITY_KINDS exposes only session and bridge_subagent", () => {
-    assert.deepEqual([...AGENT_ACTIVITY_KINDS].sort(), [
+    assert.deepEqual([...AGENT_ACTIVITY_KINDS].sort(compareStrings), [
       "bridge_subagent",
       "session"
     ]);
   });
 
   test("AGENT_ACTIVITY_STATES includes the eight documented tracker states", () => {
-    assert.deepEqual([...AGENT_ACTIVITY_STATES].sort(), [
+    assert.deepEqual([...AGENT_ACTIVITY_STATES].sort(compareStrings), [
       "active",
       "failed",
       "finished",

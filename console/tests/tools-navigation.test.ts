@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { ToolCatalogItem } from "@simulatorlife/autodev-core";
+import { compareStrings, type ToolCatalogItem } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -155,7 +155,7 @@ test("the source filter keeps the active role and resets to /tools when 'all' is
 
   const sources = anchorsWith(markup, "data-source-filter");
   assert.deepEqual(
-    sources.map((entry) => entry.value).sort(),
+    sources.map((entry) => entry.value).sort(compareStrings),
     ["all", "mcp", "native", "plugin"],
     `expected one button per source, got: ${sources.map((entry) => `${entry.value}->${entry.href}`).join(", ")}`
   );
@@ -196,7 +196,7 @@ test("the role filter keeps the active source and clears the role when 'all' is 
   // a complete vocabulary even when a source filter is active -- picking a
   // role from a neighbouring source has to be reachable from this view.
   assert.deepEqual(
-    roles.map((entry) => entry.value).sort(),
+    roles.map((entry) => entry.value).sort(compareStrings),
     ["all", "default", "orchestrator", "validator", "worker"],
     `expected an 'all' chip plus one per observed role, got: ${roles.map((entry) => `${entry.value}->${entry.href}`).join(", ")}`
   );
@@ -217,7 +217,7 @@ test("a clean URL still renders four source buttons and an 'all' role chip", () 
   const markup = renderTools({ source: "all", role: "" });
 
   const sources = anchorsWith(markup, "data-source-filter");
-  assert.deepEqual(sources.map((entry) => entry.value).sort(), [
+  assert.deepEqual(sources.map((entry) => entry.value).sort(compareStrings), [
     "all",
     "mcp",
     "native",
@@ -234,7 +234,7 @@ test("a clean URL still renders four source buttons and an 'all' role chip", () 
   }
 
   const roles = anchorsWith(markup, "data-role-filter");
-  assert.deepEqual(roles.map((entry) => entry.value).sort(), [
+  assert.deepEqual(roles.map((entry) => entry.value).sort(compareStrings), [
     "all",
     "default",
     "orchestrator",
@@ -305,7 +305,7 @@ test("the canonical edit-surface link reflects the section's owner and preserves
   // tool does not, so the edit column renders the "Not cataloged" muted text
   // for that row rather than a link.
   assert.deepEqual(
-    edits.map((entry) => entry.value).sort(),
+    edits.map((entry) => entry.value).sort(compareStrings),
     ["agents", "mcps", "prompts"],
     `expected one edit link per surface, got: ${edits.map((entry) => `${entry.value}->${entry.href}`).join(", ")}`
   );
@@ -340,7 +340,7 @@ test("role filter chips preserve their role href and accessibility label", () =>
   // has no role chip in the rendered scope here because the source filter
   // narrows the table to MCP entries that match -- both fixtures happen to
   // be MCP, but only the first exposes `default` and `worker`.
-  assert.deepEqual(chips.map((entry) => entry.value).sort(), [
+  assert.deepEqual(chips.map((entry) => entry.value).sort(compareStrings), [
     "default",
     "worker"
   ]);

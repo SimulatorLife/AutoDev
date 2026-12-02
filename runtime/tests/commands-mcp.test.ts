@@ -796,11 +796,7 @@ test(
       for (let attempt = 0; attempt < 200; attempt += 1) {
         const observed = await client.experimental.tasks.getTask(taskId);
         status = observed.status;
-        if (
-          status === "completed" ||
-          status === "failed" ||
-          status === "cancelled"
-        )
+        if (["completed", "failed", "cancelled"].includes(status))
           break;
         await delay(25);
       }

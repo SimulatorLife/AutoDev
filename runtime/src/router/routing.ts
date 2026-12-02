@@ -48,6 +48,14 @@ import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
 import { recordRouterAllocationDecision } from "./telemetry.ts";
 
+const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "disabled"]);
+
+function isProviderRolePriority(
+  value: unknown
+): value is ProviderRoleAssignment["priority"] {
+  return PROVIDER_ROLE_PRIORITIES.has(value);
+}
+
 export const ROLE_NAMES = [
   "default",
   "docs-researcher",
@@ -231,7 +239,7 @@ function normaliseLimit(value: unknown): number | null {
     value === undefined ||
     typeof value !== "number" ||
     !Number.isFinite(value) ||
-    !Number.isInteger(value) ||
+    !Number.isSafeInteger(value) ||
     value < 1
   )
     return null;
@@ -393,13 +401,7 @@ persisted value from becoming an active routing decision.
 function readRoleAssignment(value: unknown): ProviderRoleAssignment | null {
   if (!isRecord(value)) return null;
   const { priority } = value;
-  if (
-    priority !== 1 &&
-    priority !== 2 &&
-    priority !== 3 &&
-    priority !== "disabled"
-  )
-    return null;
+  if (!isProviderRolePriority(priority)) return null;
   const reasoningEffort = nonEmptyString(value.reasoningEffort)
     ? value.reasoningEffort.trim()
     : null;

@@ -3,7 +3,9 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { parseRuleSyncCommand } from "@simulatorlife/autodev-data/rulesync-parser";
+
 
 type ReviewStatus =
   "NO_CHANGE" | "INSUFFICIENT_EVIDENCE" | "PROPOSED" | "APPLIED" | "BLOCKED";
@@ -91,7 +93,7 @@ test("behavioral scenarios cover conflicting decisions", () => {
   const names = cases.map((item) => item.id);
   assert.equal(new Set(names).size, names.length);
   assert.ok(cases.length >= 12);
-  assert.deepEqual([...new Set(cases.map((item) => item.category))].sort(), [
+  assert.deepEqual([...new Set(cases.map((item) => item.category))].sort(compareStrings), [
     "authorization",
     "deduplication",
     "environment",
@@ -152,8 +154,8 @@ for (const item of cases) {
       const result = JSON.parse(execution.stdout) as EvaluationResult;
       assert.equal(result.status, item.expect.status, item.id);
       assert.deepEqual(
-        result.candidates.map((candidate) => candidate.kind).sort(),
-        [...item.expect.kinds].sort(),
+        result.candidates.map((candidate) => candidate.kind).sort(compareStrings),
+        [...item.expect.kinds].sort(compareStrings),
         item.id
       );
       for (const decision of item.expect.decisions) {

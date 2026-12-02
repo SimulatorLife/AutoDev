@@ -198,13 +198,13 @@ export function rangeAround(
   lastStep: number,
   radius: number,
   reason: "event-bearing-step" | "terminal" | "ordinary-sample",
-  mandatory: boolean
+  isMandatory: boolean
 ): SelectionRange {
   return {
     startStep: Math.max(0, step - radius),
     endStep: Math.min(lastStep, step + radius),
     reasons: new Set([reason]),
-    mandatory
+    mandatory: isMandatory
   };
 }
 

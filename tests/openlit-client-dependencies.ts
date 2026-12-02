@@ -28,7 +28,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join } from "node:path";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import ts from "typescript";
+
 
 /**
 The result of auditing one client tree against its own lockfile.
@@ -219,7 +221,7 @@ export function auditClientDependencies(
   const uninstalled = declared.filter((name) => !installed.has(name));
 
   return {
-    unresolved: [...unresolved].sort(),
-    uninstalled: uninstalled.sort()
+    unresolved: [...unresolved].sort(compareStrings),
+    uninstalled: uninstalled.sort(compareStrings)
   };
 }

@@ -5,7 +5,7 @@ import type {
   HumanPlaytestStudy,
   PlaytestHumanPreferencePlan
 } from "./artifacts.ts";
-import { samePlaytestBuild } from "./build-identity.ts";
+import { isSamePlaytestBuild } from "./build-identity.ts";
 import {
   type PlaytestNumericInterval,
   PLAYTESTS_HUMAN_STUDY_SCHEMA
@@ -207,7 +207,7 @@ function assertPreferencePlanShape(plan: PlaytestHumanPreferencePlan): void {
   }
   assertVersionedReference(plan.buildA, "buildA");
   assertVersionedReference(plan.buildB, "buildB");
-  if (samePlaytestBuild(plan.buildA, plan.buildB)) {
+  if (isSamePlaytestBuild(plan.buildA, plan.buildB)) {
     throw new TypeError(
       "Human preference plan must compare two distinct builds."
     );
@@ -243,17 +243,17 @@ export function assertHumanStudyPreferencePlan(
   const plan = study.preferencePlan;
   if (plan === undefined) return;
   assertPreferencePlanShape(plan);
-  const matchesAllowedBuild = (
+  const isAllowedBuild = (
     planned: PlaytestHumanPreferencePlan["buildA"]
   ): boolean =>
-    study.allowedBuilds.some((allowed) => samePlaytestBuild(allowed, planned));
+    study.allowedBuilds.some((allowed) => isSamePlaytestBuild(allowed, planned));
   if (
     study.schema !== PLAYTESTS_HUMAN_STUDY_SCHEMA ||
     study.approved !== true ||
     study.orderDesign !== "AB/BA" ||
     study.independentUnit !== "participant" ||
-    !matchesAllowedBuild(plan.buildA) ||
-    !matchesAllowedBuild(plan.buildB)
+    !isAllowedBuild(plan.buildA) ||
+    !isAllowedBuild(plan.buildB)
   ) {
     throw new TypeError(
       "Preference plan requires an approved, counterbalanced participant-level study of two allowed builds."

@@ -218,9 +218,11 @@ test("router spans omit absent clientSurface while metrics label null as unknown
     .flatMap((sm) => sm.metrics)
     .filter(
       (m) =>
-        m.descriptor.name === "autodev.router.logical_requests" ||
-        m.descriptor.name === "gen_ai.client.operation.duration" ||
-        m.descriptor.name === "gen_ai.client.token.usage"
+        [
+          "autodev.router.logical_requests",
+          "gen_ai.client.operation.duration",
+          "gen_ai.client.token.usage"
+        ].includes(m.descriptor.name)
     )
     .flatMap((m) =>
       m.dataPoints.map((dp) => ({

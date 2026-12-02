@@ -9,14 +9,17 @@ import {
   type ChildProcessByStdio,
   spawn
 } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse
 } from "node:http";
+import path from "node:path";
 import type { Readable } from "node:stream";
 
 import { isRecord } from "@simulatorlife/autodev-core";
+import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
 import {
@@ -33,7 +36,9 @@ import {
   type OpencliProvider,
   type OpencliSite
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { z } from "zod";
 
+import { readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
 import { isLoopbackAddress, routerAuthorizationValid } from "../router/auth.ts";
 import { type ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
@@ -47,9 +52,16 @@ import {
   resolveOpencliBrowserExecutable
 } from "./opencli-browser.ts";
 import {
+  OPENCLI_SETTLEMENT_REASONS,
+  OpencliExecutionStore,
+  opencliRequestDigest,
+  type OpencliSettlementReason
+} from "./opencli-executions.ts";
+import {
   executeOpencliRoleTurn,
   OPENCLI_DEFAULT_PORT,
   OPENCLI_ROLE_TURN_PATH,
+  OPENCLI_ROLE_TURNS_PREFIX,
   OPENCLI_ROUTER_AUTH_VARIABLE,
   opencliRoleTurnSchema
 } from "./opencli-role.ts";
@@ -106,6 +118,7 @@ export interface OpencliRunRequest {
   readonly args: readonly string[];
   readonly signal: AbortSignal;
   readonly onProgress?: (record: Record<string, unknown>) => void;
+  readonly onSpawned?: (pid: number, startIdentity: string | null) => void;
   /**
   Run only on a site page that is already open: never start the dedicated
   browser or open a page. Background probes set it, and get
@@ -163,11 +176,17 @@ export function processRunner(
     arguments_: readonly string[],
     environment: NodeJS.ProcessEnv,
     signal: AbortSignal,
-    onProgress: OpencliRunRequest["onProgress"]
+    onProgress: OpencliRunRequest["onProgress"],
+    onSpawned: OpencliRunRequest["onSpawned"]
   ): Promise<JsonRecord[]> =>
     new Promise((resolve, reject) => {
       if (signal.aborted) {
-        reject(new OpencliCommandError("turn cancelled", "CANCELLED", null));
+        reject(
+          new OpencliCommandError("turn cancelled", "CANCELLED", null, {
+            settled: true,
+            settlementReason: "rejected_before_start"
+          })
+        );
         return;
       }
       const dedicatedEndpoint = environment.OPENCLI_CDP_ENDPOINT || null;
@@ -185,6 +204,15 @@ export function processRunner(
         }
       ) as ChildProcessByStdio<null, Readable, Readable>;
       live.add(child);
+      if (child.pid) {
+        let startIdentity: string | null = null;
+        try {
+          startIdentity = readProcessStartIdentitySync(child.pid);
+        } catch {
+          // Best-effort process start identity for durable observability.
+        }
+        onSpawned?.(child.pid, startIdentity);
+      }
       let stdout = "";
       let stderr = "";
       child.stdout.setEncoding("utf8");
@@ -257,7 +285,8 @@ export function processRunner(
             new OpencliCommandError(
               "turn cancelled: opencli did not exit after SIGKILL",
               "CANCELLED",
-              null
+              null,
+              { settled: false, settlementReason: "cleanup_unverified" }
             )
           );
         }, CANCEL_SETTLE_MS);
@@ -276,7 +305,8 @@ export function processRunner(
             new OpencliCommandError(
               `OpenCLI could not start process: ${reason}`,
               "COMMAND_EXEC",
-              null
+              null,
+              { settled: true, settlementReason: "provider_failed" }
             )
           );
         }
@@ -287,7 +317,12 @@ export function processRunner(
         if (isSettled) return;
         isSettled = true;
         if (signal.aborted) {
-          reject(new OpencliCommandError("turn cancelled", "CANCELLED", code));
+          reject(
+            new OpencliCommandError("turn cancelled", "CANCELLED", code, {
+              settled: true,
+              settlementReason: "cancelled"
+            })
+          );
           return;
         }
         try {
@@ -295,7 +330,8 @@ export function processRunner(
             throw new OpencliCommandError(
               `OpenCLI process terminated: ${terminationSignal ?? "unknown reason"}`,
               "COMMAND_EXEC",
-              null
+              null,
+              { settled: true, settlementReason: "provider_failed" }
             );
           }
           const rows = parseOpencliOutput(stdout, code);
@@ -303,13 +339,24 @@ export function processRunner(
             throw new OpencliCommandError(
               `OpenCLI exited with code ${code}`,
               "COMMAND_EXEC",
-              code
+              code,
+              { settled: true, settlementReason: "provider_failed" }
             );
           }
           resolve(rows);
         } catch (error) {
-          if (error instanceof OpencliCommandError && stderr.trim()) {
-            error.message = `${error.message}; stderr: ${stderr.trim().slice(-800)}`;
+          if (error instanceof OpencliCommandError) {
+            const message = stderr.trim()
+              ? `${error.message}; stderr: ${stderr.trim().slice(-800)}`
+              : error.message;
+            reject(
+              new OpencliCommandError(message, error.code, error.exitCode, {
+                settled: true,
+                settlementReason: error.settlementReason ?? "provider_failed",
+                executionId: error.executionId
+              })
+            );
+            return;
           }
           reject(error);
         }
@@ -319,11 +366,18 @@ export function processRunner(
     args,
     signal,
     onProgress,
+    onSpawned,
     existingPageOnly
   }) => {
     const site = args[0] as OpencliSite;
     if (!OPENCLI_SITES.includes(site)) {
-      return spawnOpencli(args, childEnvironment, signal, onProgress);
+      return spawnOpencli(
+        args,
+        childEnvironment,
+        signal,
+        onProgress,
+        onSpawned
+      );
     }
     return browser.run(
       site,
@@ -345,7 +399,8 @@ export function processRunner(
               releaseForeground();
             }
             onProgress?.(record);
-          }
+          },
+          onSpawned
         ),
       {
         // Only the operations that open a menu with a native click need the
@@ -387,21 +442,43 @@ export interface OpencliHealthServerOptions {
   Trusted Runtime-to-browser-service credential; absent disables turns.
   */
   readonly roleTurnToken?: string;
+  readonly executionStore?: OpencliExecutionStore;
   readonly browserHealth?: () => {
     readonly ready: boolean;
     readonly error: string | null;
   };
 }
 
+interface ActiveExecution {
+  readonly abort: AbortController;
+  readonly done: Promise<void>;
+  shuttingDown: boolean;
+}
+
+const uuidSchema = z.string().uuid();
+
 export function createOpencliHealthServer(
   options: OpencliHealthServerOptions
 ): {
   handle(request: IncomingMessage, response: ServerResponse): Promise<void>;
+  close(): Promise<void>;
 } {
+  const isOwnsStore = !options.executionStore;
+  const executionStore =
+    options.executionStore ?? new OpencliExecutionStore(null);
+  const activeExecutions = new Map<string, ActiveExecution>();
   const modelLists = new Map<
     OpencliSite,
     { at: number; models: readonly string[] }
   >();
+
+  function isAuthorizedRoleRequest(request: IncomingMessage): boolean {
+    return (
+      Boolean(options.roleTurnToken) &&
+      isLoopbackAddress(request.socket.remoteAddress) &&
+      routerAuthorizationValid(request, options.roleTurnToken!)
+    );
+  }
 
   async function discoverSiteModels(
     site: OpencliSite
@@ -438,26 +515,128 @@ export function createOpencliHealthServer(
     response: ServerResponse
   ): Promise<void> {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (url.pathname.startsWith(OPENCLI_ROLE_TURNS_PREFIX)) {
+      const sendLookupError = (
+        status: number,
+        message: string,
+        code: string
+      ): void => {
+        if (!response.destroyed) {
+          sendJson(response, status, {
+            ok: false,
+            durable: executionStore.durable,
+            error: { message, code, exitCode: null }
+          });
+        }
+      };
+      if (!isAuthorizedRoleRequest(request)) {
+        sendLookupError(
+          401,
+          "OpenCLI execution lookup is not authorized.",
+          "AUTH_REQUIRED"
+        );
+        return;
+      }
+      const suffix = url.pathname.slice(OPENCLI_ROLE_TURNS_PREFIX.length);
+      const isCancel =
+        request.method === "POST" && suffix.endsWith("/cancel");
+      const rawId = isCancel ? suffix.slice(0, -"/cancel".length) : suffix;
+      let executionId: string;
+      try {
+        executionId = decodeURIComponent(rawId);
+      } catch {
+        sendLookupError(400, "Invalid OpenCLI execution id.", "INVALID_OUTPUT");
+        return;
+      }
+      if (!uuidSchema.safeParse(executionId).success) {
+        sendLookupError(400, "Invalid OpenCLI execution id.", "INVALID_OUTPUT");
+        return;
+      }
+      if (request.method === "GET" && !suffix.includes("/")) {
+        const execution = executionStore.get(executionId);
+        if (!execution) {
+          sendLookupError(
+            404,
+            "OpenCLI execution not found.",
+            "EXECUTION_NOT_FOUND"
+          );
+          return;
+        }
+        sendJson(response, 200, {
+          ok: true,
+          durable: executionStore.durable,
+          execution
+        });
+        return;
+      }
+      if (isCancel && !rawId.includes("/")) {
+        const active = activeExecutions.get(executionId);
+        if (active) {
+          executionStore.markCancelling(executionId);
+          active.abort.abort();
+          let waitTimer: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            active.done,
+            new Promise<void>((resolve) => {
+              waitTimer = setTimeout(resolve, CANCEL_SETTLE_MS + 1000);
+              waitTimer.unref?.();
+            })
+          ]);
+          if (waitTimer) clearTimeout(waitTimer);
+        }
+        const execution = executionStore.get(executionId);
+        if (!execution) {
+          sendLookupError(
+            404,
+            "OpenCLI execution not found.",
+            "EXECUTION_NOT_FOUND"
+          );
+          return;
+        }
+        sendJson(response, 200, {
+          ok: true,
+          durable: executionStore.durable,
+          execution
+        });
+        return;
+      }
+      sendLookupError(404, "OpenCLI execution route not found.", "NOT_FOUND");
+      return;
+    }
+
     if (url.pathname === OPENCLI_ROLE_TURN_PATH && request.method === "POST") {
       const fail = (
         status: number,
         message: string,
         code: string,
-        exitCode: number | null = null
+        exitCode: number | null = null,
+        meta?: {
+          readonly executionId?: string;
+          readonly state?: string;
+          readonly settled?: boolean;
+          readonly settlementReason?: OpencliSettlementReason | null;
+        }
       ): void => {
         if (!response.destroyed) {
           sendJson(response, status, {
             ok: false,
+            ...(meta?.executionId !== undefined && {
+              executionId: meta.executionId
+            }),
+            ...(meta?.state !== undefined && { state: meta.state }),
+            ...(meta?.settled !== undefined && { settled: meta.settled }),
+            ...(meta?.settlementReason !== undefined && {
+              settlementReason: meta.settlementReason
+            }),
             error: { message, code, exitCode }
           });
         }
       };
-      if (
-        !options.roleTurnToken ||
-        !isLoopbackAddress(request.socket.remoteAddress) ||
-        !routerAuthorizationValid(request, options.roleTurnToken)
-      ) {
-        fail(401, "OpenCLI role turn is not authorized.", "AUTH_REQUIRED");
+      if (!isAuthorizedRoleRequest(request)) {
+        fail(401, "OpenCLI role turn is not authorized.", "AUTH_REQUIRED", null, {
+          settled: true,
+          settlementReason: "rejected_before_start"
+        });
         return;
       }
       let body: unknown;
@@ -473,12 +652,18 @@ export function createOpencliHealthServer(
         }
         body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
       } catch {
-        fail(400, "Invalid OpenCLI role turn body.", "INVALID_OUTPUT");
+        fail(400, "Invalid OpenCLI role turn body.", "INVALID_OUTPUT", null, {
+          settled: true,
+          settlementReason: "rejected_before_start"
+        });
         return;
       }
       const parsed = opencliRoleTurnSchema.safeParse(body);
       if (!parsed.success) {
-        fail(400, "Invalid OpenCLI role turn body.", "INVALID_OUTPUT");
+        fail(400, "Invalid OpenCLI role turn body.", "INVALID_OUTPUT", null, {
+          settled: true,
+          settlementReason: "rejected_before_start"
+        });
         return;
       }
       const task = parsed.data;
@@ -492,35 +677,205 @@ export function createOpencliHealthServer(
         fail(
           403,
           "OpenCLI transport cannot serve this role surface.",
-          "AUTH_REQUIRED"
+          "AUTH_REQUIRED",
+          null,
+          {
+            ...(task.executionId !== undefined && {
+              executionId: task.executionId
+            }),
+            settled: true,
+            settlementReason: "rejected_before_start"
+          }
         );
         return;
       }
+      const executionId = task.executionId ?? randomUUID();
+      const admission = executionStore.admit({
+        executionId,
+        role: task.role,
+        provider: task.provider,
+        model: task.model,
+        conversationId: task.conversationId,
+        requestDigest: opencliRequestDigest(task)
+      });
+      if (admission.status === "conflict") {
+        fail(
+          409,
+          "OpenCLI execution id already exists with different parameters.",
+          "EXECUTION_CONFLICT",
+          null,
+          {
+            executionId,
+            settled: true,
+            settlementReason: "rejected_before_start"
+          }
+        );
+        return;
+      }
+      if (admission.status === "existing") {
+        const existing = admission.record;
+        if (existing.state === "completed" && existing.result) {
+          if (!response.destroyed) {
+            sendJson(response, 200, {
+              ok: true,
+              executionId,
+              state: existing.state,
+              settled: existing.settled,
+              settlementReason: existing.settlementReason,
+              result: existing.result
+            });
+          }
+          return;
+        }
+        if (existing.state === "failed" || existing.state === "cancelled") {
+          const prior = existing.error ?? {
+            message: "OpenCLI execution previously failed.",
+            code: "COMMAND_EXEC",
+            exitCode: null
+          };
+          fail(502, prior.message, prior.code, prior.exitCode, {
+            executionId,
+            state: existing.state,
+            settled: existing.settled,
+            settlementReason: existing.settlementReason
+          });
+          return;
+        }
+        fail(
+          409,
+          "OpenCLI execution is already in progress.",
+          "EXECUTION_IN_PROGRESS",
+          null,
+          {
+            executionId,
+            state: existing.state,
+            settled: false,
+            settlementReason: null
+          }
+        );
+        return;
+      }
+
       const disconnected = new AbortController();
+      let resolveDone!: () => void;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const active: ActiveExecution = {
+        abort: disconnected,
+        done,
+        shuttingDown: false
+      };
+      activeExecutions.set(executionId, active);
       const onClose = (): void => {
-        if (!response.writableEnded) disconnected.abort();
+        if (response.writableEnded) {
+          return;
+        }
+
+        executionStore.markCancelling(executionId);
+        disconnected.abort();
       };
       response.once("close", onClose);
+      let isChildSpawned = false;
+      const trackedRun: OpencliRunner = (runRequest) =>
+        options.run({
+          ...runRequest,
+          onSpawned: (pid, startIdentity) => {
+            isChildSpawned = true;
+            executionStore.markRunning(executionId, pid, startIdentity);
+            runRequest.onSpawned?.(pid, startIdentity);
+          }
+        });
       try {
         const signal = AbortSignal.any([
           disconnected.signal,
           AbortSignal.timeout(task.timeoutSeconds * 1000)
         ]);
-        const result = await executeOpencliRoleTurn(task, options.run, signal);
-        if (!response.destroyed) sendJson(response, 200, { ok: true, result });
+        const result = await executeOpencliRoleTurn(task, trackedRun, signal);
+        const terminal = executionStore.markTerminal(executionId, {
+          state: "completed",
+          settled: true,
+          settlementReason: "completed",
+          conversationId: result.conversationId,
+          result: {
+            outputText: result.outputText,
+            exitCode: 0,
+            conversationId: result.conversationId
+          }
+        });
+        if (!response.destroyed) {
+          sendJson(response, 200, {
+            ok: true,
+            executionId,
+            state: terminal?.state ?? "completed",
+            settled: true,
+            settlementReason: "completed",
+            result
+          });
+        }
       } catch (error) {
         if (error instanceof OpencliCommandError) {
-          fail(502, error.message, error.code, error.exitCode);
+          const isSettled = error.settled !== false;
+          const isCancelled =
+            error.code === "CANCELLED" || disconnected.signal.aborted;
+          const knownReason = (
+            OPENCLI_SETTLEMENT_REASONS as readonly string[]
+          ).includes(error.settlementReason ?? "")
+            ? (error.settlementReason as OpencliSettlementReason)
+            : null;
+          const settlementReason: OpencliSettlementReason = isSettled
+            ? active.shuttingDown
+              ? "service_shutdown_settled"
+              : (knownReason ??
+                (isCancelled ? "cancelled" : "provider_failed"))
+            : "cleanup_unverified";
+          const state = isCancelled ? "cancelled" : "failed";
+          executionStore.markTerminal(executionId, {
+            state,
+            settled: isSettled,
+            settlementReason,
+            error: {
+              message: error.message,
+              code: error.code,
+              exitCode: error.exitCode
+            }
+          });
+          fail(502, error.message, error.code, error.exitCode, {
+            executionId,
+            state,
+            settled: isSettled,
+            settlementReason
+          });
         } else {
           // Never expose the complete command (which contains the prompt).
-          fail(
-            502,
-            "OpenCLI browser service could not execute the turn; inspect service health.",
-            "COMMAND_EXEC"
-          );
+          const message =
+            "OpenCLI browser service could not execute the turn; inspect service health.";
+          const isSettled = !isChildSpawned;
+          const settlementReason: OpencliSettlementReason = isSettled
+            ? active.shuttingDown
+              ? "service_shutdown_settled"
+              : disconnected.signal.aborted
+                ? "cancelled"
+                : "provider_failed"
+            : "cleanup_unverified";
+          const state = disconnected.signal.aborted ? "cancelled" : "failed";
+          executionStore.markTerminal(executionId, {
+            state,
+            settled: isSettled,
+            settlementReason,
+            error: { message, code: "COMMAND_EXEC", exitCode: null }
+          });
+          fail(502, message, "COMMAND_EXEC", null, {
+            executionId,
+            state,
+            settled: isSettled,
+            settlementReason
+          });
         }
       } finally {
         response.off("close", onClose);
+        activeExecutions.delete(executionId);
+        resolveDone();
       }
       return;
     }
@@ -572,7 +927,29 @@ export function createOpencliHealthServer(
     });
   }
 
-  return { handle };
+  async function close(): Promise<void> {
+    const pending: Promise<void>[] = [];
+    for (const [executionId, active] of activeExecutions) {
+      active.shuttingDown = true;
+      executionStore.markCancelling(executionId);
+      active.abort.abort();
+      pending.push(active.done);
+    }
+    if (pending.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, CANCEL_SETTLE_MS + 1000);
+          timer.unref?.();
+        })
+      ]);
+      if (timer) clearTimeout(timer);
+    }
+    if (isOwnsStore) executionStore.close();
+  }
+
+  return { handle, close };
 }
 
 const IS_MAIN = isEntryPoint(import.meta.url);
@@ -595,9 +972,13 @@ if (IS_MAIN) {
     live,
     browser
   );
+  const executionStore = new OpencliExecutionStore(
+    path.join(autodevRunDirectory(), "opencli-executions")
+  );
   const roleTurnToken = process.env[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
   const healthServer = createOpencliHealthServer({
     run: runner,
+    executionStore,
     ...(roleTurnToken && { roleTurnToken }),
     browserHealth: () => {
       const error = browser.unavailableReason;
@@ -612,9 +993,14 @@ if (IS_MAIN) {
     process.once(signal, () => {
       if (isShuttingDown) return;
       isShuttingDown = true;
-      for (const child of live) child.kill("SIGTERM");
       if (server.listening) server.close();
-      void runner.close().finally(() => process.exit(0));
+      void healthServer
+        .close()
+        .catch(() => {})
+        .finally(() => {
+          executionStore.close();
+          void runner.close().finally(() => process.exit(0));
+        });
     });
   }
   // The browser starts on the first turn that needs a site page, not here:

@@ -11,7 +11,7 @@ export async function mapConcurrentOrdered<T, R>(
   concurrency: number,
   map: (item: T, index: number) => Promise<R>
 ): Promise<R[]> {
-  if (!Number.isInteger(concurrency) || concurrency < 1) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
     throw new RangeError("Concurrency must be a positive integer.");
   }
 

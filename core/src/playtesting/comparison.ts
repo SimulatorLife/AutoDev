@@ -346,7 +346,7 @@ export function buildPlaytestComparison(arguments_: {
   const expectedCandidateUnits = new Set(
     arguments_.pairingEvidence.pairs.map((pair) => pair.candidate.episodeId)
   );
-  const matchesAssignments = (
+  const areAssignmentsMatching = (
     actual: readonly string[],
     expected: ReadonlySet<string>
   ): boolean =>
@@ -357,8 +357,8 @@ export function buildPlaytestComparison(arguments_: {
     (metric) =>
       metric.baseline.assigned === arguments_.pairingEvidence.pairs.length &&
       metric.candidate.assigned === arguments_.pairingEvidence.pairs.length &&
-      matchesAssignments(metric.baselineUnitIds, expectedBaselineUnits) &&
-      matchesAssignments(metric.candidateUnitIds, expectedCandidateUnits)
+      areAssignmentsMatching(metric.baselineUnitIds, expectedBaselineUnits) &&
+      areAssignmentsMatching(metric.candidateUnitIds, expectedCandidateUnits)
   );
   const pairing = assignedCountsMatchPairing
     ? assessedPairing

@@ -95,7 +95,7 @@ function applyNumericFields(
     "skipped"
   ] as const) {
     const value = saved[field];
-    if (Number.isInteger(value) && (value as number) >= 0) {
+    if (Number.isSafeInteger(value) && (value as number) >= 0) {
       current[field] = value as number;
     }
   }

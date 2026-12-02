@@ -296,7 +296,7 @@ export function parsePlaytestingScope(
   const view = isView(rawView) ? rawView : "overview";
   const layout = rawLayout === "grid" ? "grid" : "list";
   const isLayoutInvalid =
-    rawLayout !== undefined && rawLayout !== "list" && rawLayout !== "grid";
+    rawLayout !== undefined && !["list", "grid"].includes(rawLayout);
   const parsedFilters = normalizedFilters(input, view);
   const parsedLimit = parseLimit(rawLimit);
   const parsedStep = parseStep(rawStep);

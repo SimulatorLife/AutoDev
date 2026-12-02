@@ -452,7 +452,7 @@ const SESSION_SPAN_INTEGER_KEYS = [
 function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (code === 0x7f || code <= 0x1f) return true;
   }
   return false;
 }
@@ -543,17 +543,17 @@ function parseOpenLITSessionUsage(
   const offset = sessionNumber(value.offset, true);
   const estimatedCostUsd = sessionNumber(value.estimatedCostUsd, false);
   if (
+    estimatedCostUsd === undefined ||
+    offset === null ||
+    offset === undefined ||
     total === undefined ||
     limit === undefined ||
     limit === null ||
     limit !== requestedPage.limit ||
     limit < 1 ||
     limit > MAX_SESSION_SPANS ||
-    offset === undefined ||
-    offset === null ||
     offset !== requestedPage.offset ||
     offset > MAX_SESSION_SPAN_OFFSET ||
-    estimatedCostUsd === undefined ||
     value.spans.length > limit ||
     (total !== null &&
       (offset + value.spans.length > total ||
@@ -604,11 +604,11 @@ function parseOpenLITSessionUsage(
     >;
     const costUsd = sessionNumber(candidate.costUsd, false);
     if (
+      costUsd === undefined ||
       Object.values(labels).includes(undefined) ||
       typeof labels.operationName !== "string" ||
       Object.values(counts).includes(undefined) ||
-      typeof counts.durationNs !== "number" ||
-      costUsd === undefined
+      typeof counts.durationNs !== "number"
     )
       return null;
 
@@ -835,7 +835,7 @@ function parseWidgetResult(candidate: unknown): OpenLITWidgetResult | null {
 
   const ratio =
     candidate.ratio === undefined ? undefined : parseRatio(candidate.ratio);
-  if (candidate.ratio !== undefined && ratio === null) return null;
+  if (ratio === null && candidate.ratio !== undefined) return null;
   return {
     key: candidate.key as UsageWidgetId,
     querySucceeded: candidate.querySucceeded,

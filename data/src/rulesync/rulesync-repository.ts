@@ -442,9 +442,9 @@ that was asked.
 */
 function isCommandHistoryPage(page: RuleSyncCommandHistoryPage): boolean {
   return (
-    Number.isInteger(page.offset) &&
+    Number.isSafeInteger(page.offset) &&
     page.offset >= 0 &&
-    Number.isInteger(page.limit) &&
+    Number.isSafeInteger(page.limit) &&
     page.limit >= 1 &&
     page.limit <= RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE
   );
@@ -1910,9 +1910,9 @@ export class RuleSyncRepository {
       if (!entry) continue;
       const [versionHash, updatedAt] = entry.split("\0", 2);
       if (
+        !updatedAt ||
         !versionHash ||
         !GIT_REVISION_PATTERN.test(versionHash) ||
-        !updatedAt ||
         !Number.isFinite(Date.parse(updatedAt))
       ) {
         // Git answered with something that is not a revision and a date, so

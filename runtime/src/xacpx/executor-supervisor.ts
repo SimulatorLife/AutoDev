@@ -31,6 +31,7 @@ export interface ExecutorLaunch {
 /** Optional diagnostic descriptor is separate from the settlement receipt.
 Old workers continue to read the unchanged settlement proof format. */
 export interface ExecutorTicket {
+  readonly ticketId?: string;
   readonly receipt: number;
   readonly diagnostics?: number;
 }
@@ -95,7 +96,9 @@ export function appendExecutorDiagnostic(
   try {
     recordLeaseTransition(descriptor, JSON.stringify(event) + "\n");
   } catch {
-    /* evidence remains unavailable */
+    /*
+    evidence remains unavailable
+    */
   }
 }
 
@@ -189,6 +192,11 @@ export async function startExecutor(
 }> {
   if (signal?.aborted) {
     throw new ExecutorStartFailure("ACP launch cancelled before spawning.");
+  }
+  if (!path.isAbsolute(launch.program)) {
+    throw new ExecutorStartFailure(
+      `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
+    );
   }
   let payload: string;
   try {

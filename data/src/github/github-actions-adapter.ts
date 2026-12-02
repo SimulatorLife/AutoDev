@@ -299,7 +299,7 @@ function validateWorkflowPage(
       `GitHub Actions workflow result is partial; more than ${limit} workflows may exist`
     );
   }
-  if (currentCount + page.items.length === limit && hasNextPage) {
+  if (hasNextPage && currentCount + page.items.length === limit) {
     throwPartialResult(
       `GitHub Actions workflow result is partial; more than ${limit} workflows may exist`
     );
@@ -321,7 +321,7 @@ async function collectPaginatedItems(
     const hasNextPage = response.headers.link?.includes('rel="next"') ?? false;
     if (
       page.incompleteResults === true ||
-      (page.items.length === 0 && hasNextPage)
+      (hasNextPage && page.items.length === 0)
     ) {
       throwPartialResult(
         `GitHub Actions API returned an incomplete ${field} collection`
@@ -555,10 +555,10 @@ function rethrowRequestError(
         ? (cause as { name: string }).name
         : "";
   if (
-    timedOut ||
-    controller.signal.aborted ||
     errorName === "AbortError" ||
-    errorName === "TimeoutError"
+    errorName === "TimeoutError" ||
+    timedOut ||
+    controller.signal.aborted
   ) {
     throw requestTimeoutError(timeoutMs);
   }
@@ -724,7 +724,7 @@ export class GithubActionsAdapter {
           this.timeoutMs
         );
       } catch (error: unknown) {
-        if (!response.ok && !isTimedOut && !controller.signal.aborted) {
+        if (!isTimedOut && !response.ok && !controller.signal.aborted) {
           return (
             paginationConflictResponse(response) ??
             responseWithBody(response, new Uint8Array(), url.href)

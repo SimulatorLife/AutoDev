@@ -3,6 +3,20 @@ import type {
   GithubWorkflowRun
 } from "@simulatorlife/autodev-core";
 
+const IN_PROGRESS_STATUSES = new Set([
+  "in_progress",
+  "queued",
+  "waiting",
+  "requested",
+  "pending"
+]);
+const FAILED_CONCLUSIONS = new Set([
+  "failure",
+  "timed_out",
+  "action_required",
+  "startup_failure"
+]);
+
 /**
 Compute run statistics precisely scoped to the returned/time-filtered set.
 Success rate is successful conclusions divided by completed sampled runs;
@@ -21,12 +35,7 @@ export function computeRunStats(
   let cancelledRuns = 0;
 
   for (const run of runs) {
-    const isProgress =
-      run.status === "in_progress" ||
-      run.status === "queued" ||
-      run.status === "waiting" ||
-      run.status === "requested" ||
-      run.status === "pending";
+    const isProgress = IN_PROGRESS_STATUSES.has(run.status);
 
     if (isProgress) {
       inProgressRuns++;
@@ -38,10 +47,8 @@ export function computeRunStats(
     if (run.conclusion === "success") {
       successfulRuns++;
     } else if (
-      run.conclusion === "failure" ||
-      run.conclusion === "timed_out" ||
-      run.conclusion === "action_required" ||
-      run.conclusion === "startup_failure"
+      typeof run.conclusion === "string" &&
+      FAILED_CONCLUSIONS.has(run.conclusion)
     ) {
       failedRuns++;
     } else if (run.conclusion === "cancelled") {

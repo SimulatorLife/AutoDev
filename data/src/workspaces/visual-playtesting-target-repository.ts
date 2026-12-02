@@ -267,7 +267,7 @@ export class WorkspaceVisualPlaytestTargetRepository {
     create: boolean
   ): string | null {
     const directory = path.join(this.root, digest(workspaceId));
-    if (!existsSync(directory) && !create) return null;
+    if (!create && !existsSync(directory)) return null;
     ensurePrivateDirectory(directory, this.root);
     return directory;
   }

@@ -27,6 +27,10 @@
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <!-- Allow graceful shutdown to cancel in-flight opencli turns and record
+       durable settlement before launchd force-terminates the service. -->
+  <key>ExitTimeOut</key>
+  <integer>15</integer>
 
   <key>EnvironmentVariables</key>
   <dict>

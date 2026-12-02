@@ -270,7 +270,7 @@ export function resolveAgentActivityTtlMs(
   environment: Record<string, string | undefined> = process.env
 ): number {
   const parsed = Number.parseInt(environment?.[AGENT_ACTIVITY_TTL_ENV] ?? "");
-  return Number.isInteger(parsed) && parsed > 0
+  return Number.isSafeInteger(parsed) && parsed > 0
     ? parsed
     : DEFAULT_AGENT_ACTIVITY_TTL_MS;
 }
@@ -396,7 +396,7 @@ export function createAgentActivityTracker({
   now = () => Date.now()
 }: { ttlMs?: number; now?: () => number } = {}) {
   const effectiveTtlMs =
-    Number.isInteger(ttlMs) && ttlMs > 0
+    Number.isSafeInteger(ttlMs) && ttlMs > 0
       ? ttlMs
       : DEFAULT_AGENT_ACTIVITY_TTL_MS;
   const subjects = new Map<string, ActivityRecord>();

@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isPlaytestVisualProgressStuck,
   PLAYTESTS_VISUAL_LOADING_WARNING,
   PLAYTESTS_VISUAL_PROGRESS_VERSION,
   PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
@@ -19,7 +20,6 @@ import {
   playtestVisualProgressOutcome,
   playtestVisualProgressPolicy,
   playtestVisualProgressState,
-  playtestVisualProgressStuck,
   type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 
@@ -192,6 +192,28 @@ test("the game advances when the screen, the progress or the controls change", (
       controls: [control()]
     })
   );
+  const screenChanged = playtestVisualProgressState(
+    observation({
+      phaseEvidence: "Simulation Active",
+      progressEvidence: "10%",
+      controls: [control()]
+    })
+  );
+  const progressChanged = playtestVisualProgressState(
+    observation({
+      phaseEvidence: "Main Menu",
+      progressEvidence: "20%",
+      controls: [control()]
+    })
+  );
+  const pauseControl = control({ controlId: "control-pause" });
+  const controlsChanged = playtestVisualProgressState(
+    observation({
+      phaseEvidence: "Main Menu",
+      progressEvidence: "10%",
+      controls: [control(), pauseControl]
+    })
+  );
 
   assert.equal(
     playtestVisualProgressOutcome(before, before),
@@ -199,44 +221,17 @@ test("the game advances when the screen, the progress or the controls change", (
     "the same screen twice is no advance"
   );
   assert.equal(
-    playtestVisualProgressOutcome(
-      before,
-      playtestVisualProgressState(
-        observation({
-          phaseEvidence: "Simulation Active",
-          progressEvidence: "10%",
-          controls: [control()]
-        })
-      )
-    ),
+    playtestVisualProgressOutcome(before, screenChanged),
     "advanced",
     "a new screen is an advance"
   );
   assert.equal(
-    playtestVisualProgressOutcome(
-      before,
-      playtestVisualProgressState(
-        observation({
-          phaseEvidence: "Main Menu",
-          progressEvidence: "20%",
-          controls: [control()]
-        })
-      )
-    ),
+    playtestVisualProgressOutcome(before, progressChanged),
     "advanced",
     "a new progress reading is an advance"
   );
   assert.equal(
-    playtestVisualProgressOutcome(
-      before,
-      playtestVisualProgressState(
-        observation({
-          phaseEvidence: "Main Menu",
-          progressEvidence: "10%",
-          controls: [control(), control({ controlId: "control-pause" })]
-        })
-      )
-    ),
+    playtestVisualProgressOutcome(before, controlsChanged),
     "advanced",
     "a new affordance is an advance"
   );
@@ -252,7 +247,7 @@ test("the episode ends when the game has not advanced for as long as allowed", (
   const policy = { maxUnchangedDecisions: 3, maxUnchangedMs: 60_000 };
 
   assert.equal(
-    playtestVisualProgressStuck({
+    isPlaytestVisualProgressStuck({
       unchangedSteps: 2,
       unchangedMs: 59_000,
       policy
@@ -260,7 +255,7 @@ test("the episode ends when the game has not advanced for as long as allowed", (
     false
   );
   assert.equal(
-    playtestVisualProgressStuck({
+    isPlaytestVisualProgressStuck({
       unchangedSteps: 3,
       unchangedMs: 1000,
       policy
@@ -269,7 +264,7 @@ test("the episode ends when the game has not advanced for as long as allowed", (
     "the decision threshold ends the episode"
   );
   assert.equal(
-    playtestVisualProgressStuck({
+    isPlaytestVisualProgressStuck({
       unchangedSteps: 1,
       unchangedMs: 60_000,
       policy
@@ -284,7 +279,7 @@ test("an approval that carries no thresholds is never cut short for not advancin
   // not advancing unless the operator asked it to.
   assert.equal(playtestVisualProgressPolicy(target()), null);
   assert.equal(
-    playtestVisualProgressStuck({
+    isPlaytestVisualProgressStuck({
       unchangedSteps: 10_000,
       unchangedMs: 10_000_000,
       policy: null
@@ -323,7 +318,7 @@ test("a configured policy is the operator's, as written", () => {
     maxUnchangedMs: 500_000
   });
   assert.equal(
-    playtestVisualProgressStuck({
+    isPlaytestVisualProgressStuck({
       unchangedSteps: 2,
       unchangedMs: 19_999,
       policy: unreachable
@@ -332,7 +327,7 @@ test("a configured policy is the operator's, as written", () => {
     "a threshold above the step cap never fires"
   );
   assert.equal(
-    playtestVisualProgressStuck({
+    isPlaytestVisualProgressStuck({
       unchangedSteps: 50,
       unchangedMs: 500_000,
       policy: unreachable

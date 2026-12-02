@@ -3,6 +3,8 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
   assertOpenlitPatchSeries,
   OPENLIT_PATCH_NAMES
@@ -13,7 +15,7 @@ const patchesDir = join(import.meta.dirname, "..", "patches", "openlit");
 function onDisk(): string[] {
   return readdirSync(patchesDir)
     .filter((file) => file.endsWith(".patch"))
-    .sort();
+    .sort(compareStrings);
 }
 
 test("the maintained patch series matches the patches on disk, exactly and in order", () => {

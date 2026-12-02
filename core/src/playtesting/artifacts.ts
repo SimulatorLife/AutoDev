@@ -1547,7 +1547,7 @@ export function assertPlaytestObservationContract(
       "Observation conformanceFixtureHash must be a SHA-256 digest or null."
     );
   }
-  if (value.uiEquivalence === "verified" && fixtureHash === null) {
+  if (fixtureHash === null && value.uiEquivalence === "verified") {
     throw new TypeError(
       "A verified observation requires a conformance fixture."
     );

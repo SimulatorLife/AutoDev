@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { COOLDOWNS as cooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
+
 
 type JsonRecord = Record<string, any>;
 cooldowns.setRuntime({
@@ -226,7 +228,7 @@ describe("cooldown behavior", () => {
         failureClass: "authentication"
       });
       assert.deepEqual(
-        Object.keys(config).sort(),
+        Object.keys(config).sort(compareStrings),
         [
           "cooldownUntil",
           "durationMs",
@@ -234,7 +236,7 @@ describe("cooldown behavior", () => {
           "provider",
           "resetsAt",
           "streak"
-        ].sort()
+        ].sort(compareStrings)
       );
       assert.equal(config.provider, "claude");
       assert.equal(config.kind, "config");

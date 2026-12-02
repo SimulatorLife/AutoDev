@@ -199,15 +199,25 @@ function addToIndex<Key, Value>(
 }
 
 function githubWorkflowState(state: string | undefined): GithubWorkflowState {
-  if (
-    state === "active" ||
-    state === "disabled_manually" ||
-    state === "disabled_inactivity" ||
-    state === "deleted"
-  ) {
+  if (isKnownGithubWorkflowState(state)) {
     return state;
   }
   return "unknown";
+}
+
+const KNOWN_GITHUB_WORKFLOW_STATES: ReadonlySet<string> = new Set([
+  "active",
+  "disabled_manually",
+  "disabled_inactivity",
+  "deleted"
+]);
+
+function isKnownGithubWorkflowState(
+  state: string | undefined
+): state is GithubWorkflowState {
+  return (
+    state !== undefined && KNOWN_GITHUB_WORKFLOW_STATES.has(state)
+  );
 }
 
 interface ProjectedGithubWorkflows {

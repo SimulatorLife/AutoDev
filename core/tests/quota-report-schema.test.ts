@@ -5,9 +5,9 @@ import {
   antigravityRouteForScope,
   antigravityRouteWindows,
   authoritativeExhaustion,
-  authoritativeQuotaScope,
   candidateQuotaExclusion,
   exhaustedQuotaByProvider,
+  isAuthoritativeQuotaScope,
   isFreshQuotaEntry,
   isQuotaAxiReport,
   type QuotaAxiProvider,
@@ -149,7 +149,7 @@ test("an exhausted scope is read from quota-axi's own runway verdict", () => {
     }
   });
   const availability = entry.quotaSemantics!.effectiveAvailability[0]!;
-  assert.equal(authoritativeQuotaScope(entry, availability), true);
+  assert.equal(isAuthoritativeQuotaScope(entry, availability), true);
   const exhaustion = authoritativeExhaustion(entry, availability);
   assert.deepEqual(exhaustion, {
     scope: "gemini",

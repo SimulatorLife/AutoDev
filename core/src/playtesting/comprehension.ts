@@ -320,7 +320,7 @@ function classifyHumanEvidence(
 
 function interventionRiskDifference(
   intervention: PlaytestControlledIntervention | null | undefined,
-  humanEvidenceQualified: boolean,
+  isHumanEvidenceQualified: boolean,
   reasons: string[]
 ): {
   readonly difference: number | null;
@@ -355,7 +355,7 @@ function interventionRiskDifference(
   ) {
     throw new TypeError("Malformed controlled-intervention evidence.");
   }
-  if (!humanEvidenceQualified) {
+  if (!isHumanEvidenceQualified) {
     reasons.push(
       "Controlled warning/UI intervention requires qualified consented human evidence before causal interpretation."
     );

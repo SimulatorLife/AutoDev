@@ -32,11 +32,7 @@ function assertMetricSemantics(
   ) {
     throw new TypeError(`${label} metric semantics are incomplete.`);
   }
-  if (
-    value.source !== "deterministic" &&
-    value.source !== "critic" &&
-    value.source !== "human"
-  ) {
+  if (!["deterministic", "critic", "human"].includes(value.source)) {
     throw new TypeError(`${label} metric source is unsupported.`);
   }
   if (
@@ -341,7 +337,7 @@ export function assessPlaytestPairing(
     evidence.requestedMode === "paired-counterfactual" &&
     isAllCounterfactualEvidenceMatches;
   const couplingDiagnostics =
-    evidence.requestedMode === "paired-counterfactual" && !counterfactual
+    !counterfactual && evidence.requestedMode === "paired-counterfactual"
       ? counterfactualLimitations
       : [];
 

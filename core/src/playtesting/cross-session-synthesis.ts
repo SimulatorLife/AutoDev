@@ -94,10 +94,9 @@ function assertEvidenceReferences(
     assertPlaytestEvidenceLocator(reference.locator);
     citedEpisodes.add(reference.episodeId);
     if (
-      reference.locator.kind !== "episode" &&
-      reference.locator.kind !== "replay-segment" &&
-      reference.locator.kind !== "event" &&
-      reference.locator.kind !== "frame"
+      !["episode", "replay-segment", "event", "frame"].includes(
+        reference.locator.kind
+      )
     ) {
       throw new TypeError(
         "Cross-session synthesis citations may reference only packet-supplied session evidence."

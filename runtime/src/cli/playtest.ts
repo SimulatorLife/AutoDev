@@ -16,6 +16,7 @@ import path from "node:path";
 import {
   assertPlaytestObservationContract,
   expandPlaytestRegistry,
+  isGenericPlaytestAdapter,
   type PlaytestAdapterBinding,
   type PlaytestJsonSchema,
   type PlaytestObservationContract,
@@ -23,9 +24,7 @@ import {
   PLAYTESTS_INTEGRATION_DIR,
   PLAYTESTS_REQUIRED_BINDINGS,
   resolvePlaytestAdapterBinding,
-  unboundPlaytestMethods,
-  usesGenericPlaytestAdapter
-} from "@simulatorlife/autodev-core";
+  unboundPlaytestMethods} from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import {
@@ -382,7 +381,7 @@ function checkAdapterBinding(
 
   const binding = parsed.value as PlaytestAdapterBinding;
   const command = configAdapterCommand(checkoutRoot);
-  if (command !== null && !usesGenericPlaytestAdapter(command)) {
+  if (command !== null && !isGenericPlaytestAdapter(command)) {
     problems.push({
       severity: "error",
       code: "invalid-binding",

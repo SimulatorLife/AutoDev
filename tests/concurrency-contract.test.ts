@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import {
   type ConcurrencyDenialRecord,
   getDefaultConcurrencyManager,
   parseConcurrencyConfig,
   PROCESS_FALLBACK_SESSION_KEY
 } from "@simulatorlife/autodev-runtime/router/concurrency";
+
 
 type JsonRecord = Record<string, any>;
 
@@ -71,8 +73,8 @@ function runParseScenario(name: string, scenario: JsonRecord): Promise<void> {
         assert.equal(result[key], value, `${name}: ${key}`);
       }
       assert.equal(
-        Object.keys(result).sort().join(","),
-        ["file", ...Object.keys(expected)].sort().join(","),
+        Object.keys(result).sort(compareStrings).join(","),
+        ["file", ...Object.keys(expected)].sort(compareStrings).join(","),
         `${name}: result key set`
       );
     } finally {
@@ -85,7 +87,7 @@ function runAdmissionScenario(name: string, scenario: JsonRecord): void {
   getDefaultConcurrencyManager().resetConcurrencyTelemetry();
   try {
     const configuredLimit = scenario.configuredLimit;
-    if (!Number.isInteger(configuredLimit) || configuredLimit <= 0) {
+    if (!Number.isSafeInteger(configuredLimit) || configuredLimit <= 0) {
       throw new Error(`${name}: configuredLimit must be a positive integer`);
     }
     for (const op of scenario.operations ?? []) {
@@ -128,10 +130,10 @@ function runAdmissionScenario(name: string, scenario: JsonRecord): void {
         case "status_shape": {
           const keys = Object.keys(
             getDefaultConcurrencyManager().concurrencyStatus()
-          ).sort();
+          ).sort(compareStrings);
           assert.deepEqual(
             keys,
-            [...op.expected].sort(),
+            [...op.expected].sort(compareStrings),
             `${name}: status shape`
           );
           break;

@@ -24,6 +24,17 @@ result could not be confirmed: the page says which one happened rather than
 reporting one generic failure for all of them.
 */
 export type WorkspaceConfigSaveOutcome = "conflict" | "validation" | "failed";
+const WORKSPACE_CONFIG_SAVE_OUTCOMES = new Set<string>([
+  "conflict",
+  "validation",
+  "failed"
+]);
+
+function isWorkspaceConfigSaveOutcome(
+  outcome: string
+): outcome is WorkspaceConfigSaveOutcome {
+  return WORKSPACE_CONFIG_SAVE_OUTCOMES.has(outcome);
+}
 
 /**
 The outcome a query value names, when it names one.
@@ -35,9 +46,7 @@ export function workspaceSaveOutcomeFromQuery(
   value: string | readonly string[] | undefined
 ): WorkspaceConfigSaveOutcome | undefined {
   const outcome = typeof value === "string" ? value : value?.[0];
-  return outcome === "conflict" ||
-    outcome === "validation" ||
-    outcome === "failed"
+  return typeof outcome === "string" && isWorkspaceConfigSaveOutcome(outcome)
     ? outcome
     : undefined;
 }

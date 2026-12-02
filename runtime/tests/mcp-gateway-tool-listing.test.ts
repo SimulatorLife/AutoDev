@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import { listPaginatedMcpTools } from "../src/mcp/tool-discovery.ts";
 import { REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
 import {
@@ -24,7 +26,7 @@ test("live inventory distinguishes stale gateway grants from unavailable delegat
   assert.deepEqual(healthy.missingDelegationTools, []);
   const stale = compareGatewayToolInventory(role, servers, tools, [filesystem]);
   assert.equal(stale.status, "inventory-mismatch");
-  assert.deepEqual(stale.missingTools, tools.slice(1).sort());
+  assert.deepEqual(stale.missingTools, tools.slice(1).sort(compareStrings));
   assert.deepEqual(stale.unpublishedContractServers, ["xacpx"]);
   const narrowed = compareGatewayToolInventory(
     role,

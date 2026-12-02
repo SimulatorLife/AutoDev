@@ -72,11 +72,7 @@ export function validatePlaytestCadenceConfig(
       throw new TypeError(`Invalid budget parameters for tier ${tierName}.`);
     }
   }
-  if (
-    config.retryableInfrastructureAttempts !== 0 &&
-    config.retryableInfrastructureAttempts !== 1 &&
-    config.retryableInfrastructureAttempts !== 2
-  ) {
+  if (![0, 1, 2].includes(config.retryableInfrastructureAttempts)) {
     throw new TypeError("retryableInfrastructureAttempts must be 0, 1, or 2.");
   }
 }

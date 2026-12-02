@@ -143,10 +143,10 @@ function assertRelativeConfigPath(
 ): asserts value is string {
   if (
     typeof value !== "string" ||
+    value === "." ||
     value.trim().length === 0 ||
     value !== value.trim() ||
     value.length > 1024 ||
-    value === "." ||
     hasControlCharacters(value) ||
     value.startsWith("/") ||
     value.startsWith("\\") ||

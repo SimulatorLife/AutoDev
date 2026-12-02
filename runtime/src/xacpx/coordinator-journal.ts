@@ -1,5 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, lstatSync, openSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  lstatSync,
+  openSync,
+  readdirSync,
+  rmSync
+} from "node:fs";
 import path from "node:path";
 
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
@@ -29,6 +36,24 @@ import {
   xacpxTaskRecordSchema
 } from "./orchestration-contracts.ts";
 
+const ticketMetadataSchema = z
+  .object({
+    ticketId: z.string().uuid(),
+    workerSession: z.string().min(1),
+    taskId: z.string().min(1).nullable(),
+    role: z.string().min(1),
+    cwd: z.string().min(1),
+    readOnly: z.boolean(),
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    transport: z.enum(["acp", "opencli"]),
+    executionId: z.string().uuid().optional(),
+    admittedAt: z.string()
+  })
+  .strict();
+
+export type ExecutorTicketMetadata = z.infer<typeof ticketMetadataSchema>;
+
 const snapshotSchema = z
   .object({
     version: z.literal(1),
@@ -41,6 +66,7 @@ const snapshotSchema = z
     // Absent means legacy dirty history, for which no receipts can prove
     // settlement. Present means every executor launch was ticketed.
     recoveryTickets: z.array(z.string().uuid()).optional(),
+    ticketMetadata: z.record(z.string().uuid(), ticketMetadataSchema).optional(),
     tasks: z.array(xacpxTaskRecordSchema),
     groups: z.array(xacpxGroupRecordSchema),
     peers: z.array(xacpxPeerRequestRecordSchema)
@@ -54,6 +80,7 @@ export interface XacpxCoordinatorCheckpoint {
   createdAt: string;
   mayHaveExecuted: boolean;
   recoveryTickets?: string[];
+  ticketMetadata?: Record<string, ExecutorTicketMetadata>;
   tasks: XacpxTaskRecord[];
   groups: XacpxGroupRecord[];
   peers: XacpxPeerRequestRecord[];
@@ -108,23 +135,203 @@ const diagnosticSchema = z.discriminatedUnion("event", [
     .strict(),
   z
     .object({
+      event: z.literal("observation_warning"),
+      at: diagnosticAt,
+      consecutiveFailures: z.number().int().positive()
+    })
+    .strict(),
+  z
+    .object({
+      event: z.literal("observation_recovered"),
+      at: diagnosticAt,
+      priorFailures: z.number().int().positive()
+    })
+    .strict(),
+  z
+    .object({
       event: z.literal("settlement"),
       at: diagnosticAt,
       outcome: z.enum(["settled", "failed"]),
-      reason: z.enum(ACP_EXECUTOR_FAILURE_REASONS).optional()
+      reason: z.string().min(1).max(256).optional(),
+      source: z.enum(["acp", "opencli"]).optional()
     })
     .strict()
 ]);
 
-interface ExecutorReceiptEvidence {
+export interface ExecutorReceiptEvidence {
   readonly ticketId: string;
   readonly state:
-    "settled" | "unrecorded" | "failed" | "invalid" | "unreadable";
+    | "settled"
+    | "unrecorded"
+    | "failed"
+    | "invalid"
+    | "unreadable";
   readonly reason?: string;
   readonly recordDigest?: string;
   readonly diagnostics?: readonly z.infer<typeof diagnosticSchema>[];
   readonly diagnosticsState?: "invalid" | "unreadable";
   readonly diagnosticsDigest?: string;
+}
+
+export type XacpxRecoveryState =
+  | "none"
+  | "active_cleanup"
+  | "recoverable_interruption"
+  | "provider_failure"
+  | "missing_evidence"
+  | "failed_process_observation"
+  | "legacy_recovery_state"
+  | "genuinely_unresolved";
+
+export interface XacpxBlockingScope {
+  readonly scope: "coordinator" | "worker_and_path";
+  readonly ticketId?: string;
+  readonly executionId?: string;
+  readonly workerSession?: string;
+  readonly taskId?: string | null;
+  readonly role?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly transport?: "acp" | "opencli";
+  readonly cwd?: string;
+  readonly readOnly?: boolean;
+  readonly settlementState: string;
+  readonly failureReason?: string;
+}
+
+function classifyCheckpointRecovery(
+  snapshot: XacpxCoordinatorCheckpoint,
+  receipts: readonly ExecutorReceiptEvidence[] | null,
+  legacyDirty: boolean,
+  terminal: boolean
+): {
+  readonly recoveryState: XacpxRecoveryState;
+  readonly blockingScopes: readonly XacpxBlockingScope[];
+  readonly recommendedAction: string;
+} {
+  if (!snapshot.mayHaveExecuted && terminal) {
+    return {
+      recoveryState: "none",
+      blockingScopes: [],
+      recommendedAction: "No recovery action needed."
+    };
+  }
+  if (legacyDirty) {
+    return {
+      recoveryState: "legacy_recovery_state",
+      blockingScopes: [
+        {
+          scope: "coordinator",
+          cwd: snapshot.workspaceRoot,
+          settlementState: "legacy_untracked"
+        }
+      ],
+      recommendedAction:
+        "Verify no prior worker subprocesses remain running, then run `autodev xacpx reconcile` with the inspected checkpointDigest."
+    };
+  }
+  if (!receipts || receipts.length === 0) {
+    return {
+      recoveryState: "missing_evidence",
+      blockingScopes: [
+        {
+          scope: "coordinator",
+          cwd: snapshot.workspaceRoot,
+          settlementState: "missing_tickets"
+        }
+      ],
+      recommendedAction:
+        "Prior execution was recorded without machine settlement tickets. Verify no subprocesses remain and run `autodev xacpx reconcile`."
+    };
+  }
+  const unresolved = receipts.filter((receipt) => receipt.state !== "settled");
+  if (unresolved.length === 0) {
+    return {
+      recoveryState: "recoverable_interruption",
+      blockingScopes: [],
+      recommendedAction:
+        "All executor receipts are settled; automatic reconciliation will clear this checkpoint without manual intervention."
+    };
+  }
+  const blockingScopes: XacpxBlockingScope[] = unresolved.map((receipt) => {
+    const meta = snapshot.ticketMetadata?.[receipt.ticketId];
+    const admitted = receipt.diagnostics?.find((d) => d.event === "admitted");
+    const workerSession =
+      meta?.workerSession ?? admitted?.attribution.workerSession;
+    const taskId = meta?.taskId ?? admitted?.attribution.taskId;
+    const role = meta?.role ?? admitted?.attribution.role;
+    const provider = meta?.provider ?? admitted?.attribution.provider;
+    const model = meta?.model ?? admitted?.attribution.model;
+    const transport = meta?.transport ?? admitted?.attribution.transport;
+    return {
+      scope: meta ? "worker_and_path" : "coordinator",
+      ticketId: receipt.ticketId,
+      ...(meta?.executionId && { executionId: meta.executionId }),
+      ...(workerSession && { workerSession }),
+      ...(taskId !== undefined && { taskId }),
+      ...(role && { role }),
+      ...(provider && { provider }),
+      ...(model && { model }),
+      ...(transport && { transport }),
+      cwd: meta?.cwd ?? snapshot.workspaceRoot,
+      ...(meta !== undefined && { readOnly: meta.readOnly }),
+      settlementState: receipt.state,
+      ...(receipt.reason && { failureReason: receipt.reason })
+    };
+  });
+
+  if (
+    unresolved.some(
+      (receipt) => receipt.state === "invalid" || receipt.state === "unreadable"
+    )
+  ) {
+    return {
+      recoveryState: "missing_evidence",
+      blockingScopes,
+      recommendedAction:
+        "One or more executor receipts are unreadable or corrupted. Inspect the receipts and verify subprocesses manually before reconciling."
+    };
+  }
+  if (
+    unresolved.some(
+      (receipt) =>
+        receipt.state === "failed" && receipt.reason === "observation_failed"
+    )
+  ) {
+    return {
+      recoveryState: "failed_process_observation",
+      blockingScopes,
+      recommendedAction:
+        "Process-tree observation failed during prior cleanup. Verify the reported PIDs have exited, then run `autodev xacpx reconcile`."
+    };
+  }
+  if (unresolved.some((receipt) => receipt.state === "failed")) {
+    return {
+      recoveryState: "genuinely_unresolved",
+      blockingScopes,
+      recommendedAction:
+        "Executor cleanup reported a failure. Verify no lingering worker subprocesses exist, then run `autodev xacpx reconcile`."
+    };
+  }
+  const allOpencliUnrecorded = unresolved.every((receipt) => {
+    const meta = snapshot.ticketMetadata?.[receipt.ticketId];
+    const admitted = receipt.diagnostics?.find((d) => d.event === "admitted");
+    return (meta?.transport ?? admitted?.attribution.transport) === "opencli";
+  });
+  if (allOpencliUnrecorded) {
+    return {
+      recoveryState: "recoverable_interruption",
+      blockingScopes,
+      recommendedAction:
+        "OpenCLI turn settlement is awaiting confirmation from the OpenCLI browser service; automatic reconciliation is in progress."
+    };
+  }
+  return {
+    recoveryState: "active_cleanup",
+    blockingScopes,
+    recommendedAction:
+      "Detached executor supervisor has not yet written its settlement receipt; automatic recovery will unblock once settlement completes."
+  };
 }
 
 export function inspectCoordinatorCheckpoint(
@@ -147,21 +354,32 @@ export function inspectCoordinatorCheckpoint(
   // Preserve legacy digests; receipt-aware attestations bind both the exact
   // checkpoint and the current private receipt observations.
   const digestInput = receipts === null ? snapshot : { snapshot, receipts };
+  const legacyDirty =
+    snapshot.mayHaveExecuted && snapshot.recoveryTickets === undefined;
+  const terminal =
+    snapshot.tasks.every((task) =>
+      ["completed", "failed", "cancelled"].includes(task.status)
+    ) &&
+    snapshot.peers.every(
+      (peer) => !["running", "needs_confirmation"].includes(peer.status)
+    );
+  const classification = classifyCheckpointRecovery(
+    snapshot,
+    receipts,
+    legacyDirty,
+    terminal
+  );
   return {
     coordinatorSession: snapshot.coordinatorSession,
     workspace: snapshot.workspaceRoot,
     checkpointDigest: createHash("sha256")
       .update(JSON.stringify(digestInput))
       .digest("hex"),
-    legacyDirty:
-      snapshot.mayHaveExecuted && snapshot.recoveryTickets === undefined,
-    terminal:
-      snapshot.tasks.every((task) =>
-        ["completed", "failed", "cancelled"].includes(task.status)
-      ) &&
-      snapshot.peers.every(
-        (peer) => !["running", "needs_confirmation"].includes(peer.status)
-      ),
+    legacyDirty,
+    terminal,
+    recoveryState: classification.recoveryState,
+    blockingScopes: classification.blockingScopes,
+    recommendedAction: classification.recommendedAction,
     recoveryTickets: snapshot.recoveryTickets?.length ?? null,
     settledTickets:
       receipts?.filter((receipt) => receipt.state === "settled").length ?? null,
@@ -209,7 +427,8 @@ export function reconcileCoordinatorCheckpoint(
   // Preserve the original receipts and record their observations in the audit;
   // never fabricate a machine settlement receipt or replay prior work.
   journal.recordOperatorReconciliation(digest, evidence, receipts);
-  journal.save({ ...snapshot, mayHaveExecuted: false, recoveryTickets: [] });
+  const { ticketMetadata: _discarded, ...rest } = snapshot;
+  journal.save({ ...rest, mayHaveExecuted: false, recoveryTickets: [] });
 }
 
 function directory(root: string, session: string): string {
@@ -241,6 +460,19 @@ function decode(
       );
     ids.add(task.taskId);
   }
+  if (parsed.ticketMetadata) {
+    for (const [key, meta] of Object.entries(parsed.ticketMetadata)) {
+      if (
+        meta.ticketId !== key ||
+        !path.isAbsolute(meta.cwd) ||
+        !isPathWithin(root, physicalPath(meta.cwd))
+      ) {
+        throw new Error(
+          "XACPX coordinator checkpoint contains invalid ticket metadata."
+        );
+      }
+    }
+  }
   if (
     parsed.groups.some((group) => group.coordinatorSession !== session) ||
     parsed.peers.some(
@@ -252,6 +484,61 @@ function decode(
     );
   // All optional fields come from JSON, which cannot contain explicit undefined.
   return parsed as XacpxCoordinatorCheckpoint;
+}
+
+function ticketPathInDirectory(dir: string, id: string): string {
+  if (!z.string().uuid().safeParse(id).success)
+    throw new Error("Invalid executor ticket.");
+  return path.join(dir, `executor-${id}.receipt`);
+}
+
+function diagnosticPathInDirectory(dir: string, id: string): string {
+  return ticketPathInDirectory(dir, id) + ".diagnostics";
+}
+
+function inspectReceiptInDirectory(
+  dir: string,
+  ticketId: string
+): ExecutorReceiptEvidence {
+  try {
+    const raw = privateRead(ticketPathInDirectory(dir, ticketId));
+    const recordDigest = createHash("sha256").update(raw).digest("hex");
+    if (raw === ACP_EXECUTOR_SETTLED.trim())
+      return { ticketId, state: "settled", recordDigest };
+    if (!raw) return { ticketId, state: "unrecorded", recordDigest };
+    const reason = ACP_EXECUTOR_FAILURE_REASONS.find(
+      (candidate) => raw === `failed=${candidate}`
+    );
+    return reason
+      ? { ticketId, state: "failed", reason, recordDigest }
+      : { ticketId, state: "invalid", recordDigest };
+  } catch {
+    return { ticketId, state: "unreadable" };
+  }
+}
+
+function inspectTicketInDirectory(
+  dir: string,
+  ticketId: string
+): ExecutorReceiptEvidence {
+  const receipt = inspectReceiptInDirectory(dir, ticketId);
+  try {
+    const raw = privateRead(diagnosticPathInDirectory(dir, ticketId));
+    if (!raw) return receipt; // old receipt, unchanged digest
+    const diagnosticsDigest = createHash("sha256").update(raw).digest("hex");
+    if (raw.length > 32_768)
+      return { ...receipt, diagnosticsDigest, diagnosticsState: "invalid" };
+    try {
+      const diagnostics = raw
+        .split("\n")
+        .map((line) => diagnosticSchema.parse(JSON.parse(line)));
+      return { ...receipt, diagnosticsDigest, diagnostics };
+    } catch {
+      return { ...receipt, diagnosticsDigest, diagnosticsState: "invalid" };
+    }
+  } catch {
+    return { ...receipt, diagnosticsState: "unreadable" };
+  }
 }
 
 /**
@@ -331,6 +618,11 @@ export function openXacpxCoordinatorJournal(
   inspectTickets(
     ids: readonly string[] | undefined
   ): ExecutorReceiptEvidence[] | null;
+  recordAuthoritativeSettlement(
+    ticketId: string,
+    source: "opencli",
+    reason?: string
+  ): boolean;
   discardTickets(ids: readonly string[]): void;
   recordOperatorReconciliation(
     digest: string,
@@ -349,51 +641,13 @@ export function openXacpxCoordinatorJournal(
     const raw = privateRead(file);
     const previous = raw ? decode(raw, session, workspace) : null;
     let isClosed = false;
-    const ticketFile = (id: string): string => {
-      if (!z.string().uuid().safeParse(id).success)
-        throw new Error("Invalid executor ticket.");
-      return path.join(dir, `executor-${id}.receipt`);
-    };
-    const diagnosticFile = (id: string) => ticketFile(id) + ".diagnostics";
-    const inspectReceipt = (ticketId: string): ExecutorReceiptEvidence => {
-      try {
-        const raw = privateRead(ticketFile(ticketId));
-        const recordDigest = createHash("sha256").update(raw).digest("hex");
-        if (raw === ACP_EXECUTOR_SETTLED.trim())
-          return { ticketId, state: "settled", recordDigest };
-        if (!raw) return { ticketId, state: "unrecorded", recordDigest };
-        const reason = ACP_EXECUTOR_FAILURE_REASONS.find(
-          (candidate) => raw === `failed=${candidate}`
-        );
-        return reason
-          ? { ticketId, state: "failed", reason, recordDigest }
-          : { ticketId, state: "invalid", recordDigest };
-      } catch {
-        return { ticketId, state: "unreadable" };
-      }
-    };
-    const inspectTicket = (ticketId: string): ExecutorReceiptEvidence => {
-      const receipt = inspectReceipt(ticketId);
-      try {
-        const raw = privateRead(diagnosticFile(ticketId));
-        if (!raw) return receipt; // old receipt, unchanged digest
-        const diagnosticsDigest = createHash("sha256")
-          .update(raw)
-          .digest("hex");
-        if (raw.length > 32_768)
-          return { ...receipt, diagnosticsDigest, diagnosticsState: "invalid" };
-        try {
-          const diagnostics = raw
-            .split("\n")
-            .map((line) => diagnosticSchema.parse(JSON.parse(line)));
-          return { ...receipt, diagnosticsDigest, diagnostics };
-        } catch {
-          return { ...receipt, diagnosticsDigest, diagnosticsState: "invalid" };
-        }
-      } catch {
-        return { ...receipt, diagnosticsState: "unreadable" };
-      }
-    };
+    const ticketFile = (id: string): string => ticketPathInDirectory(dir, id);
+    const diagnosticFile = (id: string): string =>
+      diagnosticPathInDirectory(dir, id);
+    const inspectReceipt = (ticketId: string): ExecutorReceiptEvidence =>
+      inspectReceiptInDirectory(dir, ticketId);
+    const inspectTicket = (ticketId: string): ExecutorReceiptEvidence =>
+      inspectTicketInDirectory(dir, ticketId);
     const allocateTicket = (
       record: (id: string) => void,
       attribution?: ExecutorAttribution
@@ -419,7 +673,11 @@ export function openXacpxCoordinatorJournal(
           recordLeaseTransition(diagnostics, JSON.stringify(admitted) + "\n");
         }
         record(id); // durable inclusion before the descriptor reaches an executor
-        return { receipt, ...(diagnostics !== undefined && { diagnostics }) };
+        return {
+          ticketId: id,
+          receipt,
+          ...(diagnostics !== undefined && { diagnostics })
+        };
       } catch (error) {
         closeSync(receipt);
         if (diagnostics !== undefined) closeSync(diagnostics);
@@ -453,6 +711,47 @@ export function openXacpxCoordinatorJournal(
         if (isClosed) throw new Error("XACPX coordinator journal is closed.");
         return ids?.map(inspectTicket) ?? null;
       },
+      recordAuthoritativeSettlement(ticketId, source, reason) {
+        if (isClosed) throw new Error("XACPX coordinator journal is closed.");
+        const current = inspectReceipt(ticketId);
+        if (current.state === "settled") return true;
+        if (current.state !== "unrecorded") return false;
+        const receiptFd = openSync(
+          ticketFile(ticketId),
+          constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW,
+          0o600
+        );
+        try {
+          recordLeaseTransition(receiptFd, ACP_EXECUTOR_SETTLED);
+        } finally {
+          closeSync(receiptFd);
+        }
+        try {
+          const diagFd = openSync(
+            diagnosticFile(ticketId),
+            constants.O_WRONLY |
+              constants.O_CREAT |
+              constants.O_APPEND |
+              constants.O_NOFOLLOW,
+            0o600
+          );
+          try {
+            const event = diagnosticSchema.parse({
+              event: "settlement",
+              at: new Date().toISOString(),
+              outcome: "settled",
+              source,
+              ...(reason !== undefined && { reason })
+            });
+            recordLeaseTransition(diagFd, JSON.stringify(event) + "\n");
+          } finally {
+            closeSync(diagFd);
+          }
+        } catch {
+          // Receipt settlement is authoritative; diagnostics are best-effort.
+        }
+        return true;
+      },
       discardTickets(ids) {
         if (isClosed) return;
         for (const id of ids) {
@@ -460,7 +759,9 @@ export function openXacpxCoordinatorJournal(
             rmSync(ticketFile(id), { force: true });
             rmSync(diagnosticFile(id), { force: true });
           } catch {
-            /* retained evidence is harmless */
+            /*
+            retained evidence is harmless
+            */
           }
         }
       },
@@ -488,4 +789,234 @@ export function openXacpxCoordinatorJournal(
     closeSync(lease);
     throw error;
   }
+}
+
+export interface CoordinatorJournalSummary {
+  readonly directoryHash: string;
+  readonly coordinatorSession: string;
+  readonly workspace: string;
+  readonly liveOwner: boolean;
+  readonly mayHaveExecuted: boolean;
+  readonly terminal: boolean;
+  readonly legacyDirty: boolean;
+  readonly recoveryState: XacpxRecoveryState;
+  readonly blockingScopes: readonly XacpxBlockingScope[];
+  readonly recommendedAction: string;
+  readonly recoveryTickets: number | null;
+  readonly settledTickets: number | null;
+  readonly checkpointDigest: string;
+}
+
+/**
+Enumerate persisted coordinator journals under `root` without modifying state.
+Live leased journals are still summarized from their persisted checkpoint when
+readable, with `liveOwner: true`.
+*/
+export function listCoordinatorJournals(
+  root: string
+): CoordinatorJournalSummary[] {
+  const rootStat = lstatSync(root, { throwIfNoEntry: false });
+  if (!rootStat?.isDirectory()) return [];
+  const summaries: CoordinatorJournalSummary[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(root, entry.name);
+    let lease: number | null = null;
+    let isLiveOwner = false;
+    try {
+      assertPrivateDirectory(dir);
+      lease = tryAcquireRuntimeDirectoryLease(dir, "shared");
+      isLiveOwner = lease === null;
+      const raw = privateRead(path.join(dir, "checkpoint.json"));
+      if (!raw) continue;
+      const parsed = snapshotSchema.parse(JSON.parse(raw)) as XacpxCoordinatorCheckpoint;
+      const receipts =
+        parsed.recoveryTickets?.map((id) => inspectTicketInDirectory(dir, id)) ??
+        null;
+      const report = inspectCoordinatorCheckpoint(parsed, receipts);
+      summaries.push({
+        directoryHash: entry.name,
+        coordinatorSession: report.coordinatorSession,
+        workspace: report.workspace,
+        liveOwner: isLiveOwner,
+        mayHaveExecuted: parsed.mayHaveExecuted,
+        terminal: report.terminal,
+        legacyDirty: report.legacyDirty,
+        recoveryState: report.recoveryState,
+        blockingScopes: report.blockingScopes,
+        recommendedAction: report.recommendedAction,
+        recoveryTickets: report.recoveryTickets,
+        settledTickets: report.settledTickets,
+        checkpointDigest: report.checkpointDigest
+      });
+    } catch {
+      // Skip unreadable or non-journal directories.
+    } finally {
+      if (lease !== null) closeSync(lease);
+    }
+  }
+  return summaries.sort((a, b) =>
+    a.coordinatorSession.localeCompare(b.coordinatorSession)
+  );
+}
+
+/**
+Safely auto-reconcile unleased dirty coordinator journals whose admitted
+executors have all produced authoritative settlement proof (either ACP
+`settled=1` receipts on disk or confirmed settled OpenCLI executions).
+Never touches leased journals, legacy dirty checkpoints, failed receipts, or
+unverified executions.
+*/
+export async function reconcileUnleasedCoordinatorJournals(
+  root: string,
+  options: {
+    readonly reconcileOpencli?: (
+      executionId: string
+    ) => Promise<{ readonly settled: boolean; readonly reason?: string } | null>;
+  } = {}
+): Promise<{
+  readonly inspected: number;
+  readonly reconciled: readonly string[];
+  readonly remainingDirty: readonly string[];
+}> {
+  const rootStat = lstatSync(root, { throwIfNoEntry: false });
+  if (!rootStat?.isDirectory()) {
+    return { inspected: 0, reconciled: [], remainingDirty: [] };
+  }
+  let inspected = 0;
+  const reconciled: string[] = [];
+  const remainingDirty: string[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(root, entry.name);
+    let snapshot: XacpxCoordinatorCheckpoint | null = null;
+    try {
+      assertPrivateDirectory(dir);
+      const raw = privateRead(path.join(dir, "checkpoint.json"));
+      if (!raw) continue;
+      snapshot = snapshotSchema.parse(JSON.parse(raw)) as XacpxCoordinatorCheckpoint;
+    } catch {
+      continue;
+    }
+    if (!snapshot.mayHaveExecuted) continue;
+    inspected += 1;
+    const preTickets = snapshot.recoveryTickets;
+    if (!preTickets || preTickets.length === 0) {
+      remainingDirty.push(snapshot.coordinatorSession);
+      continue;
+    }
+    // Perform any async OpenCLI authority queries BEFORE acquiring the
+    // exclusive directory lease so we never hold a lock across an await.
+    const verifiedOpencli = new Map<string, string | undefined>();
+    if (options.reconcileOpencli) {
+      for (const ticketId of preTickets) {
+        const receipt = inspectTicketInDirectory(dir, ticketId);
+        if (receipt.state !== "unrecorded") continue;
+        const meta = snapshot.ticketMetadata?.[ticketId];
+        const admitted = receipt.diagnostics?.find(
+          (d) => d.event === "admitted"
+        );
+        const transport = meta?.transport ?? admitted?.attribution.transport;
+        if (transport !== "opencli") continue;
+        const executionId = meta?.executionId ?? ticketId;
+        const outcome = await options
+          .reconcileOpencli(executionId)
+          .catch(() => null);
+        if (outcome?.settled) {
+          verifiedOpencli.set(ticketId, outcome.reason);
+        }
+      }
+    }
+    let journal: ReturnType<typeof openXacpxCoordinatorJournal>;
+    try {
+      journal = openXacpxCoordinatorJournal(
+        root,
+        snapshot.coordinatorSession,
+        snapshot.workspaceRoot
+      );
+    } catch (error) {
+      if (error instanceof XacpxJournalLeaseUnavailable) {
+        continue; // Live owner handles its own reconciliation.
+      }
+      remainingDirty.push(snapshot.coordinatorSession);
+      continue;
+    }
+    try {
+      const current = journal.readCurrent();
+      if (!current || !current.mayHaveExecuted) continue;
+      const tickets = current.recoveryTickets;
+      if (!tickets || tickets.length === 0) {
+        remainingDirty.push(current.coordinatorSession);
+        continue;
+      }
+      for (const [ticketId, reason] of verifiedOpencli) {
+        if (tickets.includes(ticketId)) {
+          journal.recordAuthoritativeSettlement(ticketId, "opencli", reason);
+        }
+      }
+      if (!journal.ticketsSettled(tickets)) {
+        remainingDirty.push(current.coordinatorSession);
+        continue;
+      }
+      const now = new Date().toISOString();
+      const updatedTasks = current.tasks.map((task) => {
+        if (["completed", "failed", "cancelled"].includes(task.status)) {
+          return task;
+        }
+        const summary =
+          "Previous Router generation lost; executor cleanup verified.";
+        return {
+          ...task,
+          status: "failed" as const,
+          summary,
+          updatedAt: now,
+          eventSeq: task.eventSeq + 1,
+          events: [
+            ...task.events,
+            {
+              seq: task.eventSeq + 1,
+              at: now,
+              type: "status_changed" as const,
+              status: "failed" as const,
+              summary
+            }
+          ]
+        };
+      });
+      const updatedPeers = current.peers.map((peer) =>
+        peer.status === "running"
+          ? {
+              ...peer,
+              status: "failed" as const,
+              error:
+                "Previous Router generation lost; executor cleanup verified.",
+              updatedAt: now,
+              completedAt: now
+            }
+          : peer.status === "needs_confirmation"
+            ? {
+                ...peer,
+                status: "cancelled" as const,
+                updatedAt: now,
+                cancelledAt: now
+              }
+            : peer
+      );
+      const { ticketMetadata: _discarded, ...rest } = current;
+      journal.save({
+        ...rest,
+        mayHaveExecuted: false,
+        recoveryTickets: [],
+        tasks: updatedTasks,
+        peers: updatedPeers
+      });
+      journal.discardTickets(tickets);
+      reconciled.push(current.coordinatorSession);
+    } catch {
+      remainingDirty.push(snapshot.coordinatorSession);
+    } finally {
+      journal.close();
+    }
+  }
+  return { inspected, reconciled, remainingDirty };
 }

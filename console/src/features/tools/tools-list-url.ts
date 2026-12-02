@@ -59,7 +59,7 @@ export const TOOL_SOURCE_LABEL: Readonly<
 };
 
 export function isToolSource(value: string): value is ToolSource {
-  return value === "native" || value === "mcp" || value === "plugin";
+  return ["native", "mcp", "plugin"].includes(value);
 }
 
 /**

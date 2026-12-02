@@ -212,7 +212,7 @@ export interface PlaytestCohortStandardizationResult {
 ---------- internal validation helpers (typed `unknown` -> assertion) ----------
 */
 
-function nonEmptyString(value: unknown): value is string {
+function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -257,7 +257,7 @@ function assertPlaytestBuildCohortObservations(
   if (!isRecord(value)) {
     throw new TypeError(`${label} must be an object.`);
   }
-  if (!nonEmptyString(value.buildId)) {
+  if (!isNonEmptyString(value.buildId)) {
     throw new TypeError(`${label}.buildId must be a non-empty string.`);
   }
   if (!isRecord(value.cohortObservations)) {
@@ -271,7 +271,7 @@ function assertPlaytestBuildCohortObservations(
   }
   const seen = new Set<string>();
   for (const key of cohortKeys) {
-    if (!nonEmptyString(key) || seen.has(key)) {
+    if (!isNonEmptyString(key) || seen.has(key)) {
       throw new TypeError(
         `${label}.cohortObservations contains an empty or duplicate cohort key "${key}".`
       );
@@ -319,7 +319,7 @@ function assertPlaytestCohortStandardizationInput(
   // narrowing of the benchmark record.
   const cohortWeights: Readonly<Record<string, number>> = value.benchmark
     .cohortWeights as Readonly<Record<string, number>>;
-  if (!nonEmptyString(value.benchmark.benchmarkId)) {
+  if (!isNonEmptyString(value.benchmark.benchmarkId)) {
     throw new TypeError(
       `${label}.benchmark.benchmarkId must be a non-empty string.`
     );
@@ -332,7 +332,7 @@ function assertPlaytestCohortStandardizationInput(
       `${label}.benchmark.version must be a positive safe integer.`
     );
   }
-  if (!nonEmptyString(value.benchmark.contentHash)) {
+  if (!isNonEmptyString(value.benchmark.contentHash)) {
     throw new TypeError(
       `${label}.benchmark.contentHash must be a non-empty string.`
     );
@@ -353,7 +353,7 @@ function assertPlaytestCohortStandardizationInput(
     if (!isRecord(build)) {
       throw new TypeError(`${labelForBuild} must be an object.`);
     }
-    if (!nonEmptyString(build.buildId)) {
+    if (!isNonEmptyString(build.buildId)) {
       throw new TypeError(
         `${labelForBuild}.buildId must be a non-empty string.`
       );
@@ -641,7 +641,7 @@ function buildCohortRows(
       eligible,
       observedRate: observedRateOf(obs),
       sampleProportion:
-        obs.denominator === 0 || totalObserved === 0
+        totalObserved === 0 || obs.denominator === 0
           ? null
           : obs.denominator / totalObserved,
       cohortCoverage: cohortCoverageOf(obs)

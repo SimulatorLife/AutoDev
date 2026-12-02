@@ -58,7 +58,7 @@ Concurrent callers still share one read whether it succeeds or fails, so a
 burst of navigation cannot turn one expensive read into many.
 */
 
-import type { UsageFilterSelection } from "@simulatorlife/autodev-core";
+import { compareStrings, type UsageFilterSelection } from "@simulatorlife/autodev-core";
 
 import { type ConsoleUsageResult, loadOpenLITUsage } from "./openlit-usage.ts";
 
@@ -159,10 +159,10 @@ export function usageTelemetryCacheKey(
   selection: UsageFilterSelection
 ): string {
   const values: Record<string, readonly string[]> = {};
-  for (const axis of Object.keys(selection.values).sort()) {
+  for (const axis of Object.keys(selection.values).sort(compareStrings)) {
     const axisValues = selection.values[axis as keyof typeof selection.values];
     if (axisValues === undefined) continue;
-    values[axis] = [...axisValues].sort();
+    values[axis] = [...axisValues].sort(compareStrings);
   }
   return JSON.stringify({
     range: selection.range,

@@ -184,11 +184,7 @@ export function runOutcome(run: GithubWorkflowRun): RunOutcomeFilter {
     return "failed";
   }
   if (run.conclusion === "cancelled") return "cancelled";
-  if (
-    run.status === "in_progress" ||
-    run.status === "queued" ||
-    run.status === "waiting"
-  ) {
+  if (["in_progress", "queued", "waiting"].includes(run.status)) {
     return "in-progress";
   }
   return "all";

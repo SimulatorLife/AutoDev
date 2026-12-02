@@ -760,11 +760,13 @@ export function encodeHumanSummary(
   // Enforce privacy: never allow raw participant responses, participant IDs, or free text in Data
   for (const key of Object.keys(artifact)) {
     if (
-      key === "participantId" ||
-      key === "pseudonymousParticipantId" ||
-      key === "freeText" ||
-      key === "text" ||
-      key === "responseId"
+      [
+        "participantId",
+        "pseudonymousParticipantId",
+        "freeText",
+        "text",
+        "responseId"
+      ].includes(key)
     ) {
       throw new TypeError(
         `Participant-identifying or raw response field "${key}" is prohibited in Playtesting Data persistence.`
@@ -1290,9 +1292,13 @@ function migrateAssignmentManifest(
     return value as unknown as PlaytestAssignmentManifest;
   }
   if (
-    value.schema !== PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA_V1 &&
-    value.schema !== PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA_V2 &&
-    value.schema !== PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA_V3
+    !(
+      [
+        PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA_V1,
+        PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA_V2,
+        PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA_V3
+      ] as readonly unknown[]
+    ).includes(value.schema)
   ) {
     throw new PlaytestSourceUnavailableError(
       "ClickHouse frozen assignment inventory has an unsupported schema"
@@ -1529,10 +1535,14 @@ function migrateBatchArtifact(
 ): PlaytestBatch {
   const schema = artifact.schema;
   if (
-    schema !== PLAYTESTS_BATCH_SCHEMA &&
-    schema !== PLAYTESTS_BATCH_SCHEMA_V3 &&
-    schema !== PLAYTESTS_BATCH_SCHEMA_V2 &&
-    schema !== PLAYTESTS_BATCH_SCHEMA_V1
+    !(
+      [
+        PLAYTESTS_BATCH_SCHEMA,
+        PLAYTESTS_BATCH_SCHEMA_V3,
+        PLAYTESTS_BATCH_SCHEMA_V2,
+        PLAYTESTS_BATCH_SCHEMA_V1
+      ] as readonly unknown[]
+    ).includes(schema)
   ) {
     throw new PlaytestSourceUnavailableError(
       "ClickHouse returned an unsupported playtest batch schema"
@@ -1651,9 +1661,9 @@ function migrateLegacyPacketReceipts(input: {
     return [];
   }
   if (
-    input.assignmentInventory.status !== "frozen" ||
-    typeof batchId !== "string" ||
     typeof createdAt !== "string" ||
+    typeof batchId !== "string" ||
+    input.assignmentInventory.status !== "frozen" ||
     !Number.isFinite(Date.parse(createdAt)) ||
     !Array.isArray(input.reviewSelection.selected)
   ) {
@@ -1833,9 +1843,13 @@ export function migrateLegacyEpisodeForStorage(
     "revision"
   );
   if (
-    artifact.schema === PLAYTESTS_EPISODE_SCHEMA_V5 ||
-    artifact.schema === PLAYTESTS_EPISODE_SCHEMA_V6 ||
-    artifact.schema === PLAYTESTS_EPISODE_SCHEMA_V7
+    (
+      [
+        PLAYTESTS_EPISODE_SCHEMA_V5,
+        PLAYTESTS_EPISODE_SCHEMA_V6,
+        PLAYTESTS_EPISODE_SCHEMA_V7
+      ] as readonly unknown[]
+    ).includes(artifact.schema)
   ) {
     assertEpisodeAssignmentIdentity(artifact, "v5");
     assertEpisodeBranchLineage(artifact, "v5");
@@ -2043,12 +2057,14 @@ export function decodeFinding(row: Record<string, unknown>): PlaytestFinding {
 
 function isLegacyReviewSchema(schema: unknown): boolean {
   return (
-    schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V1 ||
-    schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V2 ||
-    schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V3 ||
-    schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V4 ||
-    schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V5
-  );
+    [
+      PLAYTESTS_SESSION_REVIEW_SCHEMA_V1,
+      PLAYTESTS_SESSION_REVIEW_SCHEMA_V2,
+      PLAYTESTS_SESSION_REVIEW_SCHEMA_V3,
+      PLAYTESTS_SESSION_REVIEW_SCHEMA_V4,
+      PLAYTESTS_SESSION_REVIEW_SCHEMA_V5
+    ] as readonly unknown[]
+  ).includes(schema);
 }
 
 function notRecordedReviewCompleteness(

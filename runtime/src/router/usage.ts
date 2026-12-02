@@ -518,7 +518,7 @@ export function restoreUsageBucket(
     "toolCalls"
   ] as const) {
     const value = saved[field];
-    if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
       target[field] = value;
     }
   }
@@ -1330,7 +1330,7 @@ export class UsageTracker {
     bucket.durationMs += duration;
     bucket.maxDurationMs = Math.max(bucket.maxDurationMs, duration);
     bucket.toolCalls +=
-      Number.isInteger(toolCalls) && toolCalls > 0 ? toolCalls : 0;
+      Number.isSafeInteger(toolCalls) && toolCalls > 0 ? toolCalls : 0;
     if (outcome !== "success") {
       bucket.lastFailure = {
         timestamp,
@@ -1854,7 +1854,7 @@ function restoreWorkspaceCounters(
   const skillUses = saved.skillUses;
   if (
     typeof skillUses === "number" &&
-    Number.isInteger(skillUses) &&
+    Number.isSafeInteger(skillUses) &&
     skillUses >= 0
   ) {
     current.skillUses = skillUses;

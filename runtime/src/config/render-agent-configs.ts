@@ -32,6 +32,7 @@ export const BASE_MARKER = "{{AUTODEV_BASE_PROMPT}}";
 export const LEAF_MARKER = "{{AUTODEV_LEAF_PROMPT}}";
 export const CODE_SEARCH_MARKER = "{{AUTODEV_CODE_SEARCH_PROMPT}}";
 export const ROLE_MARKER = "{{AUTODEV_ROLE_PROMPT}}";
+const UNSUPPORTED_REASONING_EFFORTS: ReadonlySet<TomlValue> = new Set(["none", "high"]);
 // Auth-related launch keys are propagated from .rulesync/mcp.jsonc into each
 // rendered role TOML so a Codex role loader that only sees `enabled = true`
 // still has the full server definition (url + transport + auth). HTTP MCP
@@ -172,8 +173,7 @@ export function renderRole(
   validateMcpServers(config, source);
   if (
     config.model_reasoning_effort !== undefined &&
-    config.model_reasoning_effort !== "none" &&
-    config.model_reasoning_effort !== "high"
+    !UNSUPPORTED_REASONING_EFFORTS.has(config.model_reasoning_effort)
   )
     throw new ConfigError(
       `${source}: unsupported model_reasoning_effort '${config.model_reasoning_effort}'`

@@ -130,7 +130,7 @@ export function playtestVisualProgressOutcome(
     previous === null ||
     previous.phase !== current.phase ||
     previous.progress !== current.progress ||
-    !sameControls(previous.controls, current.controls)
+    !areControlsSame(previous.controls, current.controls)
   )
     return "advanced";
   return "unchanged";
@@ -150,7 +150,7 @@ episode without a policy is never cut short for not advancing: the Runtime
 still measures the run and still tells the decision backend what it
 measured, but it does not decide on its own that a game is stuck.
 */
-export function playtestVisualProgressStuck(input: {
+export function isPlaytestVisualProgressStuck(input: {
   readonly unchangedSteps: number;
   readonly unchangedMs: number;
   readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
@@ -168,7 +168,7 @@ Whether two control lists name the same controls.
 The lists are sorted, so this is a set comparison: the order the page
 happened to list the controls in is not part of the state.
 */
-function sameControls(
+function areControlsSame(
   previous: readonly string[],
   current: readonly string[]
 ): boolean {

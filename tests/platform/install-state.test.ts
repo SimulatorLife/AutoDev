@@ -20,7 +20,7 @@ test("bridge auth token is private and stable across installs", () =>
     assert.match(tokens.opencli, /^[0-9a-f]{64}$/u);
     assert.equal("Copilot" in tokens, false);
     const contents =
-      `OTHER=value\n` + `CODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
+      `OTHER=value\nCODEX_ROUTER_OPENCLI_API_KEY=${tokens.opencli}\n`;
     assert.equal(readFileSync(path, "utf8"), contents);
     assert.equal(lstatSync(path).mode & 0o777, 0o600);
     assert.deepEqual(ensureBridgeRouterAuth(path), tokens);

@@ -7,6 +7,11 @@ const repositoryRoot = "/workspace/autodev";
 const codexHome = "/home/operator/.codex";
 const playwrightCli = `${repositoryRoot}/runtime/node_modules/playwright-core/cli.js`;
 const browserCache = `${codexHome}/provider-runtime/opencli/browsers`;
+const pinnedBrowserFiles = new Set([
+  playwrightCli,
+  `${browserCache}/chromium-1243/INSTALLATION_COMPLETE`,
+  `${browserCache}/ffmpeg-1011/INSTALLATION_COMPLETE`
+]);
 
 function dependencies(
   overrides: {
@@ -99,9 +104,7 @@ test("skips Playwright download when the pinned Chromium and ffmpeg markers alre
     { repositoryRoot, codexHome },
     {
       fileExists: (filePath) =>
-        filePath === playwrightCli ||
-        filePath === `${browserCache}/chromium-1243/INSTALLATION_COMPLETE` ||
-        filePath === `${browserCache}/ffmpeg-1011/INSTALLATION_COMPLETE`,
+        pinnedBrowserFiles.has(filePath),
       createDirectory: () => {
         isCreatedDirectory = true;
       },
@@ -134,9 +137,7 @@ test("reinstalls when the Playwright manifest bumps the pinned Chromium revision
     { repositoryRoot, codexHome },
     {
       fileExists: (filePath) =>
-        filePath === playwrightCli ||
-        filePath === `${browserCache}/chromium-1243/INSTALLATION_COMPLETE` ||
-        filePath === `${browserCache}/ffmpeg-1011/INSTALLATION_COMPLETE`,
+        pinnedBrowserFiles.has(filePath),
       createDirectory: () => undefined,
       readFile: (filePath) => {
         if (filePath !== manifestPath)

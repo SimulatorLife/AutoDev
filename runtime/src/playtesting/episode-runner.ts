@@ -18,6 +18,8 @@ import {
   type GameSnapshotResult,
   type GameStepResult,
   isRecord,
+  isSamePlaytestCheckpoint,
+  isSamePlaytestRngCheckpoint,
   normalizeGameMetricEvaluations,
   type PlaytestAdapterEpisode,
   type PlaytestArtifactReference,
@@ -39,8 +41,6 @@ import {
   type PlaytestProvenance,
   PLAYTESTS_EPISODE_SCHEMA,
   PLAYTESTS_GAME_OUTCOMES,
-  samePlaytestCheckpoint,
-  samePlaytestRngCheckpoint,
   SHA256_PATTERN,
   type WorkspacePlaytestApproval,
   type WorkspacePlaytestBuild
@@ -791,7 +791,7 @@ async function initializeBranch(
     rngCheckpoint: replay.value.rngCheckpoint
   };
   if (
-    !samePlaytestCheckpoint(replayCheckpoint, branch.manifest.parentCheckpoint)
+    !isSamePlaytestCheckpoint(replayCheckpoint, branch.manifest.parentCheckpoint)
   ) {
     throw new TypeError(
       "The replayed hidden state or RNG differs from the parent checkpoint."
@@ -811,7 +811,7 @@ async function initializeBranch(
     snapshot.value.snapshot === null ||
     snapshot.value.integrityHash === null ||
     snapshot.value.stateHash !== branch.manifest.parentCheckpoint.stateHash ||
-    !samePlaytestCheckpoint(
+    !isSamePlaytestCheckpoint(
       checkpointFromSnapshot(snapshot.value),
       branch.manifest.parentCheckpoint
     )
@@ -830,7 +830,7 @@ async function initializeBranch(
   if (
     fork.value.initialStateHash !==
       branch.manifest.parentCheckpoint.stateHash ||
-    !samePlaytestRngCheckpoint(
+    !isSamePlaytestRngCheckpoint(
       fork.value.rngCheckpoint,
       branch.manifest.parentCheckpoint.rngCheckpoint
     )
@@ -949,7 +949,7 @@ async function runOneStep(
     if (
       options.branch &&
       step === 0 &&
-      !samePlaytestCheckpoint(
+      !isSamePlaytestCheckpoint(
         checkpoint,
         options.branch.manifest.parentCheckpoint
       )

@@ -14,6 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const repositoryRoot = join(import.meta.dirname, "..");
 const patchesDirectory = join(repositoryRoot, "patches", "openlit");
 const buildScript = join(
@@ -28,7 +31,7 @@ const imageId = `sha256:${"a".repeat(64)}`;
 function patchSetHash(): string {
   const patchFiles = readdirSync(patchesDirectory)
     .filter((name) => name.endsWith(".patch"))
-    .sort()
+    .sort(compareStrings)
     .map((name) => readFileSync(join(patchesDirectory, name)));
   return createHash("sha256")
     .update(Buffer.concat(patchFiles))

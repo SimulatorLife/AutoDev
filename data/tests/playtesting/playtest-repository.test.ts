@@ -1764,9 +1764,9 @@ function latestSyntheticRows(
   if (table === "playtest_launch_intents") return rows;
   const keyColumn = tableKeyColumn(table);
   const versionColumn =
-    table === "playtest_batches" ||
-    table === "playtest_episodes" ||
-    table === "playtest_human_summaries"
+    ["playtest_batches", "playtest_episodes", "playtest_human_summaries"].includes(
+      table
+    )
       ? "revision"
       : "version";
   const latest = new Map<string, Record<string, unknown>>();

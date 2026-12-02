@@ -797,7 +797,7 @@ function VisualPlaytestLaunchCockpit({
                   ],
                   [
                     "Artifact storage",
-                    Number.isInteger(
+                    Number.isSafeInteger(
                       primaryTarget.limits.artifactBytesPerEpisode / 1_048_576
                     )
                       ? `${(primaryTarget.limits.artifactBytesPerEpisode / 1_048_576).toLocaleString("en-US")} MiB`

@@ -320,7 +320,7 @@ function assertBoundedId(id: string): void {
 function isBoundedRevision(value: unknown): value is number {
   return (
     typeof value === "number" &&
-    Number.isInteger(value) &&
+    Number.isSafeInteger(value) &&
     value >= 0 &&
     value < 2 ** 31
   );
@@ -1160,9 +1160,7 @@ export class PlaytestAdapterClient {
     );
     const dataDisposition =
       isRecord(data) &&
-      (data.episodeDisposition === "unchanged" ||
-        data.episodeDisposition === "aborted" ||
-        data.episodeDisposition === "unknown")
+      ["unchanged", "aborted", "unknown"].includes(data.episodeDisposition)
         ? data.episodeDisposition
         : "unknown";
     const disposition: PlaytestAdapterDisposition = isAppError

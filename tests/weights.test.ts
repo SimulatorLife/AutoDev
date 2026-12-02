@@ -117,7 +117,7 @@ test("existing scheduled policy remains structurally valid", () => {
     );
     assert.match(prompt.path, /^\.rulesync\/commands\/[^/]+\.md$/u);
     assert.ok(
-      Number.isInteger(prompt.complexity) &&
+      Number.isSafeInteger(prompt.complexity) &&
         prompt.complexity >= 1 &&
         prompt.complexity <= 3
     );

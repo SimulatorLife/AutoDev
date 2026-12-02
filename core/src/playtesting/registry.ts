@@ -434,7 +434,7 @@ function assertScoreBand(
     throw new TypeError(`Score band ${field} must be a plain object.`);
   }
   const score = band.score;
-  if (score !== 0 && score !== 1 && score !== 2 && score !== 3 && score !== 4) {
+  if (typeof score !== "number" || ![0, 1, 2, 3, 4].includes(score)) {
     throw new TypeError(
       `Score band ${field}.score must be an integer in [0,4].`
     );
@@ -442,11 +442,7 @@ function assertScoreBand(
   for (const [key, value] of Object.entries(band)) {
     if (key === "score") continue;
     if (
-      key !== "equals" &&
-      key !== "greaterThan" &&
-      key !== "atMost" &&
-      key !== "atLeast" &&
-      key !== "lessThan"
+      !["equals", "greaterThan", "atMost", "atLeast", "lessThan"].includes(key)
     ) {
       throw new TypeError(
         `Score band ${field}.${key} is not an allowed boundary field.`

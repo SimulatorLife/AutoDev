@@ -408,9 +408,12 @@ export class ProviderCooldowns {
     };
 
     if (
-      failureClass === "authentication" ||
-      failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS ||
-      failureClass === "invalid_model"
+      failureClass !== null &&
+      [
+        "authentication",
+        SIGN_IN_REQUIRED_FAILURE_CLASS,
+        "invalid_model"
+      ].includes(failureClass)
     ) {
       return record("config", this.config.providerCooldownMs);
     }

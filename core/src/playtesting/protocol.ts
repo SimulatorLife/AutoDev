@@ -292,9 +292,8 @@ export function assertPlaytestJsonRpcError(
       );
     }
     if (
-      data.episodeDisposition !== "unchanged" &&
-      data.episodeDisposition !== "aborted" &&
-      data.episodeDisposition !== "unknown"
+      typeof data.episodeDisposition !== "string" ||
+      !["unchanged", "aborted", "unknown"].includes(data.episodeDisposition)
     ) {
       throw new TypeError("Application error episodeDisposition is invalid.");
     }
@@ -325,9 +324,9 @@ export function assertPlaytestJsonRpcResponse(
 function assertUniqueStringArray(
   value: unknown,
   field: string,
-  predicate: (entry: unknown) => boolean
+  isValidEntry: (entry: unknown) => boolean
 ): asserts value is readonly string[] {
-  if (!Array.isArray(value) || value.length === 0 || !value.every(predicate)) {
+  if (!Array.isArray(value) || value.length === 0 || !value.every(isValidEntry)) {
     throw new TypeError(
       `Capability advertisement ${field} must be a non-empty valid array.`
     );

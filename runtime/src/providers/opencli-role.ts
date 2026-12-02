@@ -14,6 +14,7 @@ may act through; the model then calls the app's native MCP tools, exactly
 as it would in a hand-written ChatGPT conversation.
 */
 
+
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -25,6 +26,12 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { z } from "zod";
 
+import {
+  OPENCLI_EXECUTION_STATES,
+  OPENCLI_SETTLEMENT_REASONS,
+  type OpencliExecutionRecord,
+  opencliExecutionRecordSchema
+} from "./opencli-executions.ts";
 import {
   answeredIn,
   GEMINI_REPLY_PREFIX,
@@ -66,6 +73,7 @@ export function opencliProviderSite(provider: string): OpencliSite | null {
 }
 
 export interface OpencliRoleTaskSpec {
+  readonly executionId?: string;
   readonly role: string;
   readonly provider: OpencliProvider;
   readonly site: OpencliSite;
@@ -143,6 +151,7 @@ export function composeOpencliRolePrompt(options: {
 Build the task one site-driven role turn executes.
 */
 export function buildOpencliRoleTaskSpec(options: {
+  readonly executionId?: string;
   readonly role: string;
   readonly provider: OpencliProvider;
   readonly model: string;
@@ -157,6 +166,7 @@ export function buildOpencliRoleTaskSpec(options: {
   readonly timeoutSeconds?: number;
 }): OpencliRoleTaskSpec {
   return {
+    ...(options.executionId && { executionId: options.executionId }),
     role: options.role,
     provider: options.provider,
     site: OPENCLI_PROVIDER_SITES[options.provider],
@@ -180,14 +190,17 @@ export function buildOpencliRoleTaskSpec(options: {
 }
 
 /**
-Only the trusted Runtime uses this internal, loopback service route.
+Only the trusted Runtime uses these internal, loopback service routes.
 */
 export const OPENCLI_ROLE_TURN_PATH = "/internal/role-turn";
+export const OPENCLI_ROLE_TURNS_PREFIX = "/internal/role-turns/";
 export const OPENCLI_ROUTER_AUTH_VARIABLE = "CODEX_ROUTER_OPENCLI_API_KEY";
 export const OPENCLI_DEFAULT_PORT = 4004;
 const TURN_TRANSPORT_GRACE_MS = 30_000;
+const STATUS_QUERY_TIMEOUT_MS = 5000;
 
 export const opencliRoleTurnSchema = z.strictObject({
+  executionId: z.string().uuid().optional(),
   role: z.string().min(1).max(128),
   provider: z.enum(OPENCLI_PROVIDERS),
   model: z.string().min(1).max(128),
@@ -214,9 +227,20 @@ const resultSchema = z.strictObject({
   conversationId: z.string().min(1)
 });
 const responseSchema = z.discriminatedUnion("ok", [
-  z.strictObject({ ok: z.literal(true), result: resultSchema }),
+  z.strictObject({
+    ok: z.literal(true),
+    result: resultSchema,
+    executionId: z.string().uuid().optional(),
+    state: z.enum(OPENCLI_EXECUTION_STATES).optional(),
+    settled: z.boolean().optional(),
+    settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable().optional()
+  }),
   z.strictObject({
     ok: z.literal(false),
+    executionId: z.string().uuid().optional(),
+    state: z.enum(OPENCLI_EXECUTION_STATES).optional(),
+    settled: z.boolean().optional(),
+    settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable().optional(),
     error: z.strictObject({
       message: z.string(),
       code: z.string(),
@@ -224,6 +248,179 @@ const responseSchema = z.discriminatedUnion("ok", [
     })
   })
 ]);
+
+const executionLookupResponseSchema = z.discriminatedUnion("ok", [
+  z.strictObject({
+    ok: z.literal(true),
+    durable: z.boolean().optional(),
+    execution: opencliExecutionRecordSchema
+  }),
+  z.strictObject({
+    ok: z.literal(false),
+    durable: z.boolean().optional(),
+    error: z.strictObject({
+      message: z.string(),
+      code: z.string(),
+      exitCode: z.number().int().nullable()
+    })
+  })
+]);
+
+export type OpencliExecutionLookupResult =
+  | { readonly status: "found"; readonly execution: OpencliExecutionRecord; readonly durable: boolean }
+  | { readonly status: "not_found"; readonly durable: boolean }
+  | { readonly status: "unavailable"; readonly message: string };
+
+function resolveOpencliServiceEndpoint(
+  environment: NodeJS.ProcessEnv = process.env
+): { readonly baseUrl: string; readonly token: string } {
+  const token = environment[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
+  if (!token) {
+    throw new OpencliRoleTurnRejected(
+      "OpenCLI Runtime service credential is missing; reconcile the installer.",
+      "AUTH_REQUIRED",
+      null
+    );
+  }
+  const host = environment.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1";
+  if (!["127.0.0.1", "::1", "[::1]", "localhost"].includes(host)) {
+    throw new OpencliRoleTurnRejected(
+      "OpenCLI role execution requires a loopback browser service.",
+      "COMMAND_EXEC",
+      null
+    );
+  }
+  const port = Number(
+    environment.CODEX_OPENCLI_PROXY_PORT || OPENCLI_DEFAULT_PORT
+  );
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+    throw new OpencliRoleTurnRejected(
+      "Invalid OpenCLI service port.",
+      "COMMAND_EXEC",
+      null
+    );
+  }
+  const authority = host === "::1" ? "[::1]" : host;
+  return { baseUrl: `http://${authority}:${port}`, token };
+}
+
+/**
+Query the authoritative OpenCLI browser service for a previously admitted
+execution's durable state and settlement status.
+*/
+export async function queryOpencliRoleTurn(
+  executionId: string,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly environment?: NodeJS.ProcessEnv;
+  } = {}
+): Promise<OpencliExecutionLookupResult> {
+  if (!z.string().uuid().safeParse(executionId).success) {
+    return { status: "unavailable", message: "Invalid OpenCLI execution id." };
+  }
+  let endpoint: { readonly baseUrl: string; readonly token: string };
+  try {
+    endpoint = resolveOpencliServiceEndpoint(options.environment);
+  } catch (error) {
+    return { status: "unavailable", message: errorMessage(error) };
+  }
+  const deadline = AbortSignal.timeout(STATUS_QUERY_TIMEOUT_MS);
+  const requestSignal = options.signal
+    ? AbortSignal.any([options.signal, deadline])
+    : deadline;
+  let response: Response;
+  try {
+    response = await fetch(
+      `${endpoint.baseUrl}${OPENCLI_ROLE_TURNS_PREFIX}${encodeURIComponent(executionId)}`,
+      {
+        method: "GET",
+        headers: { authorization: `Bearer ${endpoint.token}` },
+        redirect: "error",
+        signal: requestSignal
+      }
+    );
+  } catch (error) {
+    return { status: "unavailable", message: errorMessage(error) };
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  const parsed = executionLookupResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    return {
+      status: "unavailable",
+      message: `OpenCLI status endpoint returned an invalid payload (HTTP ${response.status}).`
+    };
+  }
+  if (parsed.data.ok) {
+    return {
+      status: "found",
+      execution: parsed.data.execution,
+      durable: parsed.data.durable === true
+    };
+  }
+  if (response.status === 404 && parsed.data.error.code === "EXECUTION_NOT_FOUND") {
+    return { status: "not_found", durable: parsed.data.durable === true };
+  }
+  return { status: "unavailable", message: parsed.data.error.message };
+}
+
+/**
+Request cancellation of an in-flight OpenCLI execution and return its updated
+authoritative state from the browser service.
+*/
+export async function cancelOpencliRoleTurn(
+  executionId: string,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly environment?: NodeJS.ProcessEnv;
+  } = {}
+): Promise<OpencliExecutionLookupResult> {
+  if (!z.string().uuid().safeParse(executionId).success) {
+    return { status: "unavailable", message: "Invalid OpenCLI execution id." };
+  }
+  let endpoint: { readonly baseUrl: string; readonly token: string };
+  try {
+    endpoint = resolveOpencliServiceEndpoint(options.environment);
+  } catch (error) {
+    return { status: "unavailable", message: errorMessage(error) };
+  }
+  const deadline = AbortSignal.timeout(STATUS_QUERY_TIMEOUT_MS + 5000);
+  const requestSignal = options.signal
+    ? AbortSignal.any([options.signal, deadline])
+    : deadline;
+  let response: Response;
+  try {
+    response = await fetch(
+      `${endpoint.baseUrl}${OPENCLI_ROLE_TURNS_PREFIX}${encodeURIComponent(executionId)}/cancel`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${endpoint.token}` },
+        redirect: "error",
+        signal: requestSignal
+      }
+    );
+  } catch (error) {
+    return { status: "unavailable", message: errorMessage(error) };
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  const parsed = executionLookupResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    return {
+      status: "unavailable",
+      message: `OpenCLI cancel endpoint returned an invalid payload (HTTP ${response.status}).`
+    };
+  }
+  if (parsed.data.ok) {
+    return {
+      status: "found",
+      execution: parsed.data.execution,
+      durable: parsed.data.durable === true
+    };
+  }
+  if (response.status === 404 && parsed.data.error.code === "EXECUTION_NOT_FOUND") {
+    return { status: "not_found", durable: parsed.data.durable === true };
+  }
+  return { status: "unavailable", message: parsed.data.error.message };
+}
 
 /**
 Execute the native site command only inside the existing browser owner.
@@ -358,36 +555,32 @@ export async function runOpencliRoleTurn(
     throw new OpencliRoleTurnRejected(
       "OpenCLI turn cancelled before admission.",
       "CANCELLED",
-      null
+      null,
+      {
+        settled: true,
+        settlementReason: "rejected_before_start",
+        executionId: task.executionId
+      }
     );
   }
-  const token = process.env[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
-  if (!token) {
+  let endpoint: { readonly baseUrl: string; readonly token: string };
+  try {
+    endpoint = resolveOpencliServiceEndpoint();
+  } catch (error) {
+    if (error instanceof OpencliRoleTurnRejected) throw error;
     throw new OpencliRoleTurnRejected(
-      "OpenCLI Runtime service credential is missing; reconcile the installer.",
-      "AUTH_REQUIRED",
-      null
-    );
-  }
-  const host = process.env.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1";
-  if (!["127.0.0.1", "::1", "[::1]", "localhost"].includes(host)) {
-    throw new OpencliRoleTurnRejected(
-      "OpenCLI role execution requires a loopback browser service.",
+      errorMessage(error),
       "COMMAND_EXEC",
-      null
-    );
-  }
-  const port = Number(
-    process.env.CODEX_OPENCLI_PROXY_PORT || OPENCLI_DEFAULT_PORT
-  );
-  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-    throw new OpencliRoleTurnRejected(
-      "Invalid OpenCLI service port.",
-      "COMMAND_EXEC",
-      null
+      null,
+      {
+        settled: true,
+        settlementReason: "rejected_before_start",
+        executionId: task.executionId
+      }
     );
   }
   const parsedBody = opencliRoleTurnSchema.safeParse({
+    ...(task.executionId && { executionId: task.executionId }),
     role: task.role,
     provider: task.provider,
     model: task.model,
@@ -401,7 +594,12 @@ export async function runOpencliRoleTurn(
     throw new OpencliRoleTurnRejected(
       "Invalid OpenCLI role turn body.",
       "INVALID_OUTPUT",
-      null
+      null,
+      {
+        settled: true,
+        settlementReason: "rejected_before_start",
+        executionId: task.executionId
+      }
     );
   }
   const body = parsedBody.data;
@@ -409,44 +607,80 @@ export async function runOpencliRoleTurn(
     body.timeoutSeconds * 1000 + TURN_TRANSPORT_GRACE_MS
   );
   const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  const authority = host === "::1" ? "[::1]" : host;
+
+  const recoverFromAuthority = async (
+    fallbackError: OpencliCommandError
+  ): Promise<OpencliRunResult> => {
+    if (!body.executionId) throw fallbackError;
+    const lookup = signal?.aborted
+      ? await cancelOpencliRoleTurn(body.executionId)
+      : await queryOpencliRoleTurn(body.executionId);
+    if (lookup.status !== "found") throw fallbackError;
+    const record = lookup.execution;
+    if (
+      record.settled &&
+      record.state === "completed" &&
+      record.result &&
+      !signal?.aborted
+    ) {
+      return record.result;
+    }
+    if (record.settled) {
+      throw new OpencliCommandError(
+        record.error?.message ?? fallbackError.message,
+        record.error?.code ?? fallbackError.code,
+        record.error?.exitCode ?? fallbackError.exitCode,
+        {
+          settled: true,
+          settlementReason: record.settlementReason ?? undefined,
+          executionId: record.executionId
+        }
+      );
+    }
+    throw fallbackError;
+  };
+
   let response: Response;
   try {
-    response = await fetch(
-      `http://${authority}:${port}${OPENCLI_ROLE_TURN_PATH}`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json"
-        },
-        redirect: "error",
-        body: JSON.stringify(body),
-        signal: requestSignal
-      }
-    );
+    response = await fetch(`${endpoint.baseUrl}${OPENCLI_ROLE_TURN_PATH}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${endpoint.token}`,
+        "content-type": "application/json"
+      },
+      redirect: "error",
+      body: JSON.stringify(body),
+      signal: requestSignal
+    });
   } catch {
-    throw new OpencliCommandError(
-      signal?.aborted
-        ? "OpenCLI turn cancelled."
-        : deadline.aborted
-          ? "OpenCLI browser service turn deadline exceeded."
-          : "OpenCLI browser service unavailable; reconcile the installed Runtime.",
-      signal?.aborted ? "CANCELLED" : "COMMAND_EXEC",
-      null
+    return await recoverFromAuthority(
+      new OpencliCommandError(
+        signal?.aborted
+          ? "OpenCLI turn cancelled."
+          : deadline.aborted
+            ? "OpenCLI browser service turn deadline exceeded."
+            : "OpenCLI browser service unavailable; reconcile the installed Runtime.",
+        signal?.aborted ? "CANCELLED" : "COMMAND_EXEC",
+        null,
+        { settled: false, executionId: body.executionId }
+      )
     );
   }
   const bodyResult: unknown = await response.json().catch(() => null);
   const parsed = responseSchema.safeParse(bodyResult);
   if (!parsed.success) {
-    throw new OpencliCommandError(
-      `OpenCLI browser service returned an invalid result (HTTP ${response.status}).`,
-      "INVALID_OUTPUT",
-      null
+    return await recoverFromAuthority(
+      new OpencliCommandError(
+        `OpenCLI browser service returned an invalid result (HTTP ${response.status}).`,
+        "INVALID_OUTPUT",
+        null,
+        { settled: false, executionId: body.executionId }
+      )
     );
   }
   if (!parsed.data.ok) {
     const error = parsed.data.error;
+    const executionId = parsed.data.executionId ?? body.executionId;
     // The authenticated role endpoint emits these statuses only before
     // executing the site command. A 502 or lost response may follow a
     // submitted turn and must never be classified as non-start.
@@ -454,16 +688,29 @@ export async function runOpencliRoleTurn(
       throw new OpencliRoleTurnRejected(
         error.message,
         error.code,
-        error.exitCode
+        error.exitCode,
+        {
+          settled: true,
+          settlementReason:
+            parsed.data.settlementReason ?? "rejected_before_start",
+          executionId
+        }
       );
     }
-    throw new OpencliCommandError(error.message, error.code, error.exitCode);
+    throw new OpencliCommandError(error.message, error.code, error.exitCode, {
+      settled: parsed.data.settled === true,
+      settlementReason: parsed.data.settlementReason ?? undefined,
+      executionId
+    });
   }
   if (!response.ok) {
-    throw new OpencliCommandError(
-      `OpenCLI browser service returned HTTP ${response.status}.`,
-      "COMMAND_EXEC",
-      null
+    return await recoverFromAuthority(
+      new OpencliCommandError(
+        `OpenCLI browser service returned HTTP ${response.status}.`,
+        "COMMAND_EXEC",
+        null,
+        { settled: false, executionId: body.executionId }
+      )
     );
   }
   return parsed.data.result;

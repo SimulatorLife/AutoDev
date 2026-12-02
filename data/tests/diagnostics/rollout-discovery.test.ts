@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
   findSessionRollouts,
   listRecentSessions,
@@ -19,12 +21,12 @@ test("a thread id finds its whole session, and a session id finds its subagents"
     const fromChild = findSessionRollouts(sessionsRoot, CHILD).map((file) =>
       file.includes(ROOT) ? "root" : file.includes(CHILD) ? "child" : "other"
     );
-    assert.deepEqual(fromChild.sort(), ["child", "root"]);
+    assert.deepEqual(fromChild.sort(compareStrings), ["child", "root"]);
 
     const fromRoot = findSessionRollouts(sessionsRoot, ROOT).map((file) =>
       file.includes(CHILD) ? "child" : file.includes(ROOT) ? "root" : "other"
     );
-    assert.deepEqual(fromRoot.sort(), ["child", "root"]);
+    assert.deepEqual(fromRoot.sort(compareStrings), ["child", "root"]);
   } finally {
     cleanup();
   }

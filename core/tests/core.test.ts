@@ -8,6 +8,7 @@ import {
   CANONICAL_SECTION_PURPOSE,
   canonicalNavGroupOf,
   canonicalSectionPurpose,
+  compareStrings,
   isApprovalPolicy,
   isCanonicalNavGroupId,
   isCanonicalNavSection,
@@ -103,8 +104,8 @@ test("every canonical resource says what it is for, in one sentence", () => {
   // paths of the fourteenth, which is how Playtesting came to be the one
   // surface whose header named a resource without saying what it owns.
   assert.deepEqual(
-    Object.keys(CANONICAL_SECTION_PURPOSE).sort(),
-    [...CANONICAL_NAVIGATION].sort()
+    Object.keys(CANONICAL_SECTION_PURPOSE).sort(compareStrings),
+    [...CANONICAL_NAVIGATION].sort(compareStrings)
   );
 
   const sentences = new Set<string>();

@@ -248,10 +248,11 @@ export function readProcessStartIdentitySync(pid: number): string | null {
       stdout?: Buffer | string;
       stderr?: Buffer | string;
     };
+    const stderr = String(failure.stderr ?? "").trim();
     if (
       failure.status === 1 &&
       !String(failure.stdout ?? "").trim() &&
-      !String(failure.stderr ?? "").trim()
+      (!stderr || /process id too large/iu.test(stderr))
     ) {
       return null;
     }
@@ -283,10 +284,11 @@ export async function readProcessStartIdentity(
       stdout?: Buffer | string;
       stderr?: Buffer | string;
     };
+    const stderr = String(failure.stderr ?? "").trim();
     if (
       failure.code === 1 &&
       !String(failure.stdout ?? "").trim() &&
-      !String(failure.stderr ?? "").trim()
+      (!stderr || /process id too large/iu.test(stderr))
     ) {
       return null;
     }
@@ -323,14 +325,14 @@ export function startProcessTreeObserver(
   const maxFailures =
     options.maxConsecutiveFailures ??
     PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES;
-  let stopped = false;
+  let isStopped = false;
   let observing: Promise<void> | undefined;
   let consecutiveFailures = 0;
   let transientFailures = 0;
-  let persistentlyFailed = false;
+  let isPersistentlyFailed = false;
 
   const tick = (): void => {
-    if (stopped || observing || options.isActive?.() === false) return;
+    if (isStopped || observing || options.isActive?.() === false) return;
     observing = tree
       .observe()
       .then(() => {
@@ -343,8 +345,8 @@ export function startProcessTreeObserver(
         consecutiveFailures += 1;
         transientFailures += 1;
         if (consecutiveFailures >= maxFailures) {
-          if (!persistentlyFailed) {
-            persistentlyFailed = true;
+          if (!isPersistentlyFailed) {
+            isPersistentlyFailed = true;
             options.onPersistentFailure?.(consecutiveFailures);
           }
         } else {
@@ -361,7 +363,7 @@ export function startProcessTreeObserver(
 
   return {
     async stop(): Promise<void> {
-      stopped = true;
+      isStopped = true;
       clearInterval(timer);
       await observing;
     },
@@ -372,7 +374,7 @@ export function startProcessTreeObserver(
       return transientFailures;
     },
     get persistentlyFailed(): boolean {
-      return persistentlyFailed;
+      return isPersistentlyFailed;
     }
   };
 }

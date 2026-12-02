@@ -16,7 +16,7 @@ import type {
   PlaytestScoreBand
 } from "./types.ts";
 
-function bandMatches(band: PlaytestScoreBand, ratio: number): boolean {
+function doesBandMatch(band: PlaytestScoreBand, ratio: number): boolean {
   const matches: boolean[] = [];
   if (band.equals !== undefined) matches.push(ratio === band.equals);
   if (band.greaterThan !== undefined) matches.push(ratio > band.greaterThan);
@@ -33,7 +33,7 @@ function resolveScoreBand(
   rubric: PlaytestDimensionRubric,
   ratio: number
 ): 0 | 1 | 2 | 3 | 4 {
-  const matches = rubric.scoreBands.filter((band) => bandMatches(band, ratio));
+  const matches = rubric.scoreBands.filter((band) => doesBandMatch(band, ratio));
   if (matches.length === 0) {
     throw new TypeError(
       `Ratio ${String(ratio)} did not match any score band for dimension "${rubric.dimensionId}".`

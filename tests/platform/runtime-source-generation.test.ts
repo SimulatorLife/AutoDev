@@ -19,6 +19,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { checkRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/install-check";
 import {
   ensureIngressControlSecret,
@@ -54,7 +55,7 @@ function tree(
 function generations(home: string): string[] {
   return readdirSync(home)
     .filter((name) => name.startsWith(".src-"))
-    .sort();
+    .sort(compareStrings);
 }
 
 test("an install publishes the tree as a generation and points src at it", () => {
@@ -129,7 +130,7 @@ test("changed content swaps src to a new generation and keeps the replaced one",
   assert.equal(readlinkSync(path.join(home, "src")), second.generation);
   assert.deepEqual(
     generations(home),
-    [first.generation, second.generation].sort()
+    [first.generation, second.generation].sort(compareStrings)
   );
   // The replaced generation's mtime is when it stopped being current.
   assert.equal(lstatSync(path.join(home, first.generation)).mtimeMs, 2000);
@@ -186,7 +187,7 @@ test("generations past their retention, and abandoned builds, are collected", ()
 
   // `old` was replaced on day 10, within the retention; nothing replaced is
   // old enough yet.
-  assert.deepEqual([...current.collected].sort(), [
+  assert.deepEqual([...current.collected].sort(compareStrings), [
     `.src-feedface.tmp-${deadPid}`,
     `src.swap-${deadPid}`
   ]);

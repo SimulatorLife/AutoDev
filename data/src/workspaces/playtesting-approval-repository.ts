@@ -271,7 +271,7 @@ export class WorkspacePlaytestApprovalRepository {
     create: boolean
   ): string | null {
     const directory = path.join(this.root, workspaceKey(workspaceId));
-    if (!existsSync(directory) && !create) return null;
+    if (!create && !existsSync(directory)) return null;
     ensurePrivateDirectory(directory, this.root);
     return directory;
   }

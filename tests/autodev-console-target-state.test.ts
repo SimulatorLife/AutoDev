@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CANONICAL_NAVIGATION } from "@simulatorlife/autodev-core";
+import { CANONICAL_NAVIGATION,compareStrings } from "@simulatorlife/autodev-core";
 
 const repositoryRoot = new URL("../", import.meta.url);
 const targetStatePath = new URL(
@@ -90,8 +90,8 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
 
   // Every canonical nav resource from core/src/navigation.ts must be presented.
   assert.deepEqual(
-    presented.slice().sort(),
-    [...CANONICAL_NAVIGATION].slice().sort(),
+    presented.slice().sort(compareStrings),
+    [...CANONICAL_NAVIGATION].slice().sort(compareStrings),
     "every CANONICAL_NAVIGATION entry must be presented in the target doc"
   );
 
@@ -126,7 +126,7 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
   // members from the target doc's tree (mirroring the document; no invented
   // group assignments).
   assert.deepEqual(
-    groups.Configure.slice().sort(),
+    groups.Configure.slice().sort(compareStrings),
     [
       "Agents",
       "Hooks",
@@ -141,12 +141,12 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
     "Configure tree keeps canonical resources and the migration-tracked Overview target"
   );
   assert.deepEqual(
-    groups.Observe.slice().sort(),
+    groups.Observe.slice().sort(compareStrings),
     ["Evaluations", "Playtesting", "Usage"],
     "Observe must list exactly its three canonical nav resources"
   );
   assert.deepEqual(
-    groups.Operate.slice().sort(),
+    groups.Operate.slice().sort(compareStrings),
     ["GitHub", "Workspaces"],
     "Operate must list exactly its two canonical nav resources"
   );
@@ -493,7 +493,7 @@ test("documentation keeps one broad target-state authority", () => {
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => `docs/${entry.name}`)
     .concat("README.md")
-    .sort();
+    .sort(compareStrings);
   assert.ok(
     normativeDocumentation.length > 5,
     "the doc tree is what this rule governs, not a fixed list of files"

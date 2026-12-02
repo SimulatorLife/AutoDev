@@ -231,7 +231,7 @@ Every other refusal is terminal. A refusal that says the action was not
 allowed, that the game needs setup, or that the episode is out of budget
 does not change because the page was read again.
 */
-export function playtestActionRefusalMeansPageMoved(
+export function isPlaytestActionRefusalFromPageMovement(
   reason: PlaytestVisualActionRefusalReason
 ): boolean {
   return (
@@ -272,7 +272,7 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function validBounds(
+function areBoundsValid(
   value: unknown,
   viewport: PlaytestVisualViewport
 ): boolean {
@@ -296,7 +296,7 @@ function validBounds(
   );
 }
 
-function validViewport(value: unknown): value is PlaytestVisualViewport {
+function isValidViewport(value: unknown): value is PlaytestVisualViewport {
   return (
     isRecord(value) &&
     hasOnlyKeys(value, ["width", "height", "deviceScaleFactor"]) &&
@@ -312,7 +312,7 @@ function validViewport(value: unknown): value is PlaytestVisualViewport {
   );
 }
 
-function validArtifactReference(value: unknown, maxBytes: number): boolean {
+function isValidArtifactReference(value: unknown, maxBytes: number): boolean {
   return (
     isRecord(value) &&
     Object.keys(value).every((key) =>
@@ -356,7 +356,7 @@ function assertVisualControl(
     typeof value.enabled !== "boolean" ||
     typeof value.focused !== "boolean" ||
     !["none", "text-entry", "password"].includes(String(value.inputKind)) ||
-    !validBounds(value.bounds, viewport)
+    !areBoundsValid(value.bounds, viewport)
   ) {
     throw new TypeError("Visual observation contains an invalid control.");
   }
@@ -410,8 +410,8 @@ export function assertPlaytestVisualObservation(
     !isText(value.capturedAt, 40) ||
     !Number.isFinite(Date.parse(value.capturedAt)) ||
     new Date(value.capturedAt).toISOString() !== value.capturedAt ||
-    !validViewport(viewport) ||
-    !validArtifactReference(
+    !isValidViewport(viewport) ||
+    !isValidArtifactReference(
       value.frame,
       target.limits.artifactBytesPerEpisode
     ) ||
@@ -567,7 +567,7 @@ export interface PlaytestVisualActionAdmissionInput {
   readonly maxObservationAgeMs: number;
 }
 
-function sameViewport(
+function isSameViewport(
   left: PlaytestVisualViewport,
   right: PlaytestVisualViewport
 ): boolean {
@@ -681,7 +681,7 @@ function targetGateReason(
   if (age < 0 || age > input.maxObservationAgeMs) {
     return PLAYTESTS_STALE_OBSERVATION_REFUSAL;
   }
-  if (!sameViewport(input.currentViewport, input.observation.viewport)) {
+  if (!isSameViewport(input.currentViewport, input.observation.viewport)) {
     return "viewport-changed";
   }
   return null;

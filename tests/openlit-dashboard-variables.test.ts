@@ -33,6 +33,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const PATCH1 = join(
   repositoryRoot,
@@ -425,9 +428,9 @@ test("resolveVariableScope: valid override replaces the spec scope; invalid drop
 });
 
 test("scopesForSignal lists every AttributeScope a signal accepts", () => {
-  assert.deepEqual(scopesForSignal("traces").sort(), ["resource", "span"]);
-  assert.deepEqual(scopesForSignal("logs").sort(), ["log", "resource"]);
-  assert.deepEqual(scopesForSignal("metrics").sort(), ["metric", "resource"]);
+  assert.deepEqual(scopesForSignal("traces").sort(compareStrings), ["resource", "span"]);
+  assert.deepEqual(scopesForSignal("logs").sort(compareStrings), ["log", "resource"]);
+  assert.deepEqual(scopesForSignal("metrics").sort(compareStrings), ["metric", "resource"]);
 });
 
 test("variableToFilter honors a valid scope override", () => {

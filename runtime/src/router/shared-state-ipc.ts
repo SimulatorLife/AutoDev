@@ -305,7 +305,7 @@ export class SharedRouterStateServer {
 
   private restoreDiskSection(section: string, value: unknown): void {
     if (section === "concurrency" && isRecord(value)) {
-      if (Number.isInteger(value.denials) && (value.denials as number) >= 0) {
+      if (Number.isSafeInteger(value.denials) && (value.denials as number) >= 0) {
         this.concurrency.denials = value.denials as number;
       }
       if (isRecord(value.denialsByReason)) {
@@ -329,14 +329,14 @@ export class SharedRouterStateServer {
         const limit = value.storedLimit;
         if (
           limit === null ||
-          (typeof limit === "number" && Number.isInteger(limit) && limit >= 0)
+          (typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0)
         ) {
           this.concurrency.storedLimit = limit;
         }
       }
       if (
         typeof value.revision === "number" &&
-        Number.isInteger(value.revision)
+        Number.isSafeInteger(value.revision)
       ) {
         this.concurrency.revision = value.revision;
       }
@@ -532,7 +532,7 @@ export class SharedRouterStateServer {
       case "set_concurrency_limit": {
         const expectedRevision =
           typeof payload.expectedRevision === "number" &&
-          Number.isInteger(payload.expectedRevision)
+          Number.isSafeInteger(payload.expectedRevision)
             ? payload.expectedRevision
             : undefined;
         if (
@@ -750,7 +750,7 @@ export class SharedRouterStateServer {
         const now = Date.now();
         for (const [sessionKey, rawCount] of Object.entries(slotsBySession)) {
           const count =
-            typeof rawCount === "number" && Number.isInteger(rawCount)
+            typeof rawCount === "number" && Number.isSafeInteger(rawCount)
               ? Math.max(0, rawCount)
               : 0;
           if (count === 0) continue;

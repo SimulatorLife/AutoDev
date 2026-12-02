@@ -13,7 +13,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { parse } from "smol-toml";
+
 
 const FIXTURE_PATH = fileURLToPath(
   new URL(
@@ -112,8 +114,8 @@ test("portable scalars are byte-for-byte pinned", async () => {
   const portable = loadPortable(PORTABLE_PATH);
 
   assert.deepEqual(
-    [...fixture.portableScalars].sort(),
-    Object.keys(fixture.scalars).sort()
+    [...fixture.portableScalars].sort(compareStrings),
+    Object.keys(fixture.scalars).sort(compareStrings)
   );
 
   for (const [key, expected] of Object.entries(fixture.scalars)) {
@@ -158,8 +160,8 @@ test("six required sections are present and shaped", async () => {
 
   assert.deepEqual(fixture.requiredSections, EXPECTED_SECTIONS);
   assert.deepEqual(
-    [...fixture.requiredSections].sort(),
-    [...EXPECTED_SECTIONS].sort()
+    [...fixture.requiredSections].sort(compareStrings),
+    [...EXPECTED_SECTIONS].sort(compareStrings)
   );
 
   for (const section of EXPECTED_SECTIONS) {
@@ -249,7 +251,7 @@ test("MCP servers stay out of the portable source and skills.config.name is pinn
 
   assert.deepEqual(
     fixture.skillsConfigNamesRequired,
-    [...EXPECTED_SKILLS].sort()
+    [...EXPECTED_SKILLS].sort(compareStrings)
   );
 
   // `.rulesync/mcp.jsonc` is the only MCP source; the installer composes its
@@ -272,8 +274,8 @@ test("MCP servers stay out of the portable source and skills.config.name is pinn
     assert.ok(names.includes(name), `skills.config missing entry: ${name}`);
   }
   assert.deepEqual(
-    names.slice().sort(),
-    [...EXPECTED_SKILLS].sort(),
+    names.slice().sort(compareStrings),
+    [...EXPECTED_SKILLS].sort(compareStrings),
     "skills.config.name set drifted from the contract fixture"
   );
 });

@@ -16,6 +16,7 @@ read server-side to be read at all.
 
 import {
   type AcpPinRecord,
+  compareStrings,
   formatClientSurface,
   type SessionDiagnosticsReport,
   type SessionRouterEventRow,
@@ -370,13 +371,13 @@ function renderContextHeader(
     : report.threads
         .map((thread) => thread.start)
         .filter((value): value is string => typeof value === "string")
-        .sort()[0];
+        .sort(compareStrings)[0];
   const ended = native
     ? (native.endedAt ?? undefined)
     : report.threads
         .map((thread) => thread.end)
         .filter((value): value is string => typeof value === "string")
-        .sort()
+        .sort(compareStrings)
         .at(-1);
   const openThread = report.live?.openThreads.some(
     (thread) => thread.id === root?.id

@@ -13,7 +13,9 @@ import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { parse } from "smol-toml";
+
 
 type JsonObject = Record<string, unknown>;
 type McpServer = JsonObject;
@@ -153,7 +155,7 @@ test("source declares each launch definition consistently", () => {
   const document = source();
   const shared = serverMap(document.mcpServers);
   assert.deepEqual(
-    Object.keys(document).sort(),
+    Object.keys(document).sort(compareStrings),
     [
       "$schema",
       "antigravity-cli",
@@ -161,9 +163,9 @@ test("source declares each launch definition consistently", () => {
       "codexcli",
       "copilotcli",
       "mcpServers"
-    ].sort()
+    ].sort(compareStrings)
   );
-  assert.deepEqual(Object.keys(shared).sort(), [
+  assert.deepEqual(Object.keys(shared).sort(compareStrings), [
     "cocoindex-code",
     "codegraphcontext",
     "commands",
@@ -237,7 +239,7 @@ test("Codex projection matches the Codex declaration without mutating the portab
     ).mcp_servers
   );
   const expected = declared("codexcli");
-  assert.deepEqual(Object.keys(generated).sort(), Object.keys(expected).sort());
+  assert.deepEqual(Object.keys(generated).sort(compareStrings), Object.keys(expected).sort(compareStrings));
   for (const [name, server] of Object.entries(expected)) {
     const projected: JsonObject = {};
     for (const key of [
@@ -286,8 +288,8 @@ test("user-level files list exactly each target declaration and preserve non-MCP
     const servers = readMcpFile(join(home, relativePath));
     const expected = declared(target);
     assert.deepEqual(
-      Object.keys(servers).sort(),
-      Object.keys(expected).sort(),
+      Object.keys(servers).sort(compareStrings),
+      Object.keys(expected).sort(compareStrings),
       target
     );
     const urlKey = urlKeys[target] ?? "url";

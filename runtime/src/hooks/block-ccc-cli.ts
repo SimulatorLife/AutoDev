@@ -63,7 +63,7 @@ export function maskHeredocBodies(command: string): string {
       index += 2;
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === "`") {
+    if (["'", '"', "`"].includes(ch)) {
       quote = ch;
       index += 1;
       continue;
@@ -170,7 +170,7 @@ export function splitShellSegments(command: string): string[] {
       index += 1;
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === "`") {
+    if (["'", '"', "`"].includes(ch)) {
       quote = ch;
       current += ch;
       index += 1;

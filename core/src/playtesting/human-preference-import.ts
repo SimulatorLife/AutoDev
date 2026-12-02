@@ -20,6 +20,12 @@ const MAX_COLUMNS = 256;
 const MAX_FIELD_CHARACTERS = 16_384;
 const RESPONSE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
 const POSITIVE_INTEGER_PATTERN = /^[1-9]\d{0,8}$/u;
+const PREFERENCE_ANSWERS: ReadonlySet<string> = new Set([
+  "A",
+  "B",
+  "tie",
+  "unable-to-judge"
+]);
 
 export interface HumanStudyPreferenceExportManifest {
   readonly studyIdColumn: string;
@@ -189,7 +195,7 @@ function manifestColumns(
   return columns;
 }
 
-function rowMatchesManifest(
+function doesRowMatchManifest(
   row: HumanStudyRawRow,
   columns: readonly string[]
 ): boolean {
@@ -206,15 +212,14 @@ function rowMatchesManifest(
 
 function readAnswer(value: string): PlaytestPreferenceAnswer | null {
   if (value === "") return null;
-  if (
-    value === "A" ||
-    value === "B" ||
-    value === "tie" ||
-    value === "unable-to-judge"
-  ) {
+  if (isPreferenceAnswer(value)) {
     return value;
   }
   throw new TypeError("Preference answer is outside its closed vocabulary.");
+}
+
+function isPreferenceAnswer(value: string): value is PlaytestPreferenceAnswer {
+  return PREFERENCE_ANSWERS.has(value);
 }
 
 function readRow(
@@ -474,7 +479,7 @@ function parseCandidate(
         )
       };
     }
-    if (!rowMatchesManifest(row, columns)) {
+    if (!doesRowMatchManifest(row, columns)) {
       throw new TypeError("Preference row does not match its exact manifest.");
     }
     const parsed = readRow(row, manifest);
@@ -553,12 +558,12 @@ function isCurrentAmendment(
     prior.exposureBStartedAt === response.exposureBStartedAt &&
     prior.exposureBEndedAt === response.exposureBEndedAt &&
     prior.order === response.order &&
-    sameVersionedBuild(prior.buildA, response.buildA) &&
-    sameVersionedBuild(prior.buildB, response.buildB)
+    isSameVersionedBuild(prior.buildA, response.buildA) &&
+    isSameVersionedBuild(prior.buildB, response.buildB)
   );
 }
 
-function sameVersionedBuild(
+function isSameVersionedBuild(
   left: PlaytestVersionedReference,
   right: PlaytestVersionedReference
 ): boolean {
@@ -645,7 +650,7 @@ function partitionParticipantCandidates(
     const amendment = group.some((entry) => entry.response.supersedes !== null);
     if (
       group.length > 1 ||
-      (participantsWithExisting.has(participantId) && !amendment)
+      (!amendment && participantsWithExisting.has(participantId))
     ) {
       quarantined.push({
         studyId: study.studyId,

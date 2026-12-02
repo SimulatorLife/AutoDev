@@ -4,6 +4,9 @@ import { builtinModules } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const repositoryRoot = path.join(import.meta.dirname, "..", "..");
 
 function source(relativePath: string): string {
@@ -21,7 +24,7 @@ function typescriptFiles(directory: string): string[] {
       found.push(path.relative(repositoryRoot, child));
     }
   }
-  return found.sort();
+  return found.sort(compareStrings);
 }
 
 const platformRoot = path.join("runtime", "src", "platform");
@@ -149,7 +152,7 @@ test("Core reaches no Node built-in", () => {
         (hit) => `${file}:${hit.line} imports ${hit.specifier}`
       )
     )
-    .sort();
+    .sort(compareStrings);
 
   assert.deepEqual(offenders, []);
 });

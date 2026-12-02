@@ -33,7 +33,7 @@ export async function startRouterIngressProcess(
   }
   const port = Number(environment.CODEX_MODEL_ROUTER_PORT ?? "4100");
   const host = environment.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
-  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+  if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
     throw new Error("Invalid ingress public port");
   }
   // Every configuration error is raised before anything listens, so a bad

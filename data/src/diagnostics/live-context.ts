@@ -176,7 +176,7 @@ export function hasOpenTurn(file: string): boolean {
   const { text, full } = readTailText(file, 256 * 1024);
   // A long turn's start can lie far before the tail; read the whole file then.
   let { started, ended } = turnMarkers(text);
-  if (started < 0 && ended < 0 && !full)
+  if (!full && started < 0 && ended < 0)
     ({ started, ended } = turnMarkers(readFileSync(file, "utf8")));
   return started > ended;
 }

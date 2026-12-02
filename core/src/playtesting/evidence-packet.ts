@@ -70,6 +70,12 @@ const MAX_PACKET_WINDOWS = MAX_EVIDENCE_PACKET_WINDOWS;
 export const MAX_PACKET_CROSS_SESSION_SESSIONS = 4;
 const MAX_PACKET_STEPS = MAX_EVIDENCE_PACKET_STEPS;
 const MAX_PACKET_BYTES = MAX_EVIDENCE_PACKET_BYTES;
+const SUPPORTED_EVIDENCE_PACKET_SCHEMAS: ReadonlySet<string> = new Set([
+  PLAYTESTS_EVIDENCE_PACKET_SCHEMA,
+  PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V3,
+  PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V2,
+  PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V1
+]);
 export const PLAYTESTS_EVIDENCE_PACKET_MAX_TOKENS = 32_768;
 type ConfirmatoryAdapterEpisode = PlaytestAdapterEpisode & {
   readonly identity: PlaytestEpisodeIdentity & {
@@ -648,12 +654,10 @@ function assertPlaytestEvidencePacketInputs(
   }
 }
 
-function validPacketIdentity(value: Record<string, unknown>): boolean {
+function isValidPacketIdentity(value: Record<string, unknown>): boolean {
   return (
-    (value.schema === PLAYTESTS_EVIDENCE_PACKET_SCHEMA ||
-      value.schema === PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V3 ||
-      value.schema === PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V2 ||
-      value.schema === PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V1) &&
+    typeof value.schema === "string" &&
+    SUPPORTED_EVIDENCE_PACKET_SCHEMAS.has(value.schema) &&
     isPlaytestEvidencePacketId(value.packetId) &&
     isText(value.workspaceId) &&
     isText(value.batchId) &&
@@ -671,7 +675,7 @@ function validPacketIdentity(value: Record<string, unknown>): boolean {
   );
 }
 
-function validPacketOutcomeAndMeasurement(
+function isValidPacketOutcomeAndMeasurement(
   value: Record<string, unknown>
 ): boolean {
   return (
@@ -700,7 +704,7 @@ function validPacketOutcomeAndMeasurement(
   );
 }
 
-function validPacketReviewMetadata(value: Record<string, unknown>): boolean {
+function isValidPacketReviewMetadata(value: Record<string, unknown>): boolean {
   return (
     isText(value.chronologicalSummary, 4096) &&
     isText(value.traceArtifactId) &&
@@ -744,9 +748,9 @@ export function assertPlaytestEvidencePacket(
     );
   }
   if (
-    !validPacketIdentity(value) ||
-    !validPacketOutcomeAndMeasurement(value) ||
-    !validPacketReviewMetadata(value)
+    !isValidPacketIdentity(value) ||
+    !isValidPacketOutcomeAndMeasurement(value) ||
+    !isValidPacketReviewMetadata(value)
   ) {
     throw new TypeError("Playtest evidence packet fields are invalid.");
   }

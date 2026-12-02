@@ -531,7 +531,7 @@ function assertExperimentLifecycleState(experiment: PlaytestExperiment): void {
   const { state, approvalId, attemptIds, comparisonId, ownerDecision } =
     experiment;
   const rule = EXPERIMENT_LIFECYCLE_RULES[state];
-  if (rule.approvalRequired && approvalId === null) {
+  if (approvalId === null && rule.approvalRequired) {
     throw new TypeError(
       `PlaytestExperiment state "${state}" requires an approvalId bound into its frozen design.`
     );
@@ -546,22 +546,22 @@ function assertExperimentLifecycleState(experiment: PlaytestExperiment): void {
       `PlaytestExperiment state "${state}" cannot carry execution attempts.`
     );
   }
-  if (rule.comparisonRequirement === "required" && comparisonId === null) {
+  if (comparisonId === null && rule.comparisonRequirement === "required") {
     throw new TypeError(
       `PlaytestExperiment state "${state}" requires a stored comparisonId.`
     );
   }
-  if (rule.comparisonRequirement === "none" && comparisonId !== null) {
+  if (comparisonId !== null && rule.comparisonRequirement === "none") {
     throw new TypeError(
       `PlaytestExperiment state "${state}" cannot carry a comparisonId.`
     );
   }
-  if (rule.ownerDecisionRequired && ownerDecision === null) {
+  if (ownerDecision === null && rule.ownerDecisionRequired) {
     throw new TypeError(
       `PlaytestExperiment state "${state}" requires an ownerDecision.`
     );
   }
-  if (!rule.ownerDecisionRequired && ownerDecision !== null) {
+  if (ownerDecision !== null && !rule.ownerDecisionRequired) {
     throw new TypeError(
       `PlaytestExperiment state "${state}" cannot carry an ownerDecision.`
     );

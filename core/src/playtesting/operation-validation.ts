@@ -241,9 +241,10 @@ function assertNonRevisionBoundParameters(
         "game.fork.alternativeActionId"
       );
       if (
-        value.rngPolicy !== "same-stream" &&
-        value.rngPolicy !== "independent-stream" &&
-        value.rngPolicy !== "declared-policy"
+        typeof value.rngPolicy !== "string" ||
+        !["same-stream", "independent-stream", "declared-policy"].includes(
+          value.rngPolicy
+        )
       ) {
         throw new TypeError("game.fork.rngPolicy is unsupported.");
       }
@@ -562,9 +563,8 @@ function assertInvariantsResult(
       throw new TypeError("game.invariants invariant IDs must be unique.");
     ids.add(item.invariantId);
     if (
-      item.result !== "passed" &&
-      item.result !== "failed" &&
-      item.result !== "not-observed"
+      typeof item.result !== "string" ||
+      !["passed", "failed", "not-observed"].includes(item.result)
     ) {
       throw new TypeError("game.invariants result is invalid.");
     }
@@ -636,9 +636,8 @@ function assertReplayResult(result: unknown): void {
   nonEmptyString(value.episodeId, "game.replay.episodeId");
   nonNegativeInteger(value.revision, "game.replay.revision");
   if (
-    value.replayStatus !== "verified" &&
-    value.replayStatus !== "diverged" &&
-    value.replayStatus !== "unavailable"
+    typeof value.replayStatus !== "string" ||
+    !["verified", "diverged", "unavailable"].includes(value.replayStatus)
   ) {
     throw new TypeError("game.replay replayStatus is invalid.");
   }
@@ -744,9 +743,8 @@ function assertCancelResult(
   if (typeof value.acknowledged !== "boolean")
     throw new TypeError("game.cancel acknowledged must be a boolean.");
   if (
-    value.episodeDisposition !== "unchanged" &&
-    value.episodeDisposition !== "aborted" &&
-    value.episodeDisposition !== "unknown"
+    typeof value.episodeDisposition !== "string" ||
+    !["unchanged", "aborted", "unknown"].includes(value.episodeDisposition)
   ) {
     throw new TypeError("game.cancel episodeDisposition is invalid.");
   }

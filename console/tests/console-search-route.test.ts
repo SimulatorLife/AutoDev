@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import { GET } from "../app/api/console/search/route.ts";
 
 async function withSearchRoute(
@@ -64,7 +66,7 @@ test("console search API identifies partial failures and returns the available c
     "workspaces"
   ]);
   assert.equal(body.models.schema, "autodev-control-models-v2");
-  assert.deepEqual([...requests].sort(), [
+  assert.deepEqual([...requests].sort(compareStrings), [
     "http://control.test/control/agents",
     "http://control.test/control/models",
     "http://control.test/control/providers",

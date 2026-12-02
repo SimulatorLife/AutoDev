@@ -6,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
   listEnabled,
   loadWorkspaceCatalog,
@@ -102,13 +104,16 @@ test("the owner validates and indexes the canonical registry", () => {
 
 test("the canonical catalog names exactly the current SimulatorLife workspaces", () => {
   const catalog = loadWorkspaceCatalog(canonicalCatalogPath);
-  assert.deepEqual(catalog.list.map((workspace) => workspace.id).sort(), [
-    "SimulatorLife/3DSpider",
-    "SimulatorLife/AutoDev",
-    "SimulatorLife/Colourful-Life",
-    "SimulatorLife/GMLoop",
-    "SimulatorLife/RacingGame"
-  ]);
+  assert.deepEqual(
+    catalog.list.map((workspace) => workspace.id).sort(compareStrings),
+    [
+      "SimulatorLife/3DSpider",
+      "SimulatorLife/AutoDev",
+      "SimulatorLife/Colourful-Life",
+      "SimulatorLife/GMLoop",
+      "SimulatorLife/RacingGame"
+    ]
+  );
 });
 
 test("every canonical workspace names a usable branch", () => {

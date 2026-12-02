@@ -10,12 +10,11 @@ import {
   assertPlaytestGameConfig,
   assertPlaytestObservationContract,
   expandPlaytestRegistry,
+  isGenericPlaytestAdapter,
   playtestBenchmarkHashInput,
   PLAYTESTS_GENERIC_ADAPTER_COMMAND,
   PLAYTESTS_MEASUREMENT_VERSION,
-  resolvePlaytestAdapterBinding,
-  usesGenericPlaytestAdapter
-} from "@simulatorlife/autodev-core";
+  resolvePlaytestAdapterBinding} from "@simulatorlife/autodev-core";
 
 import { playtestManifestHash } from "../src/playtesting/hash-chain.ts";
 import { sha256 } from "./support/hash.ts";
@@ -45,7 +44,7 @@ test("checked-in synthetic playtest config binds a valid rubric, observation, an
   assertPlaytestGameConfig(config);
   const bindingResult = resolvePlaytestAdapterBinding(binding);
   assert.equal(bindingResult.kind, "resolved");
-  assert.ok(usesGenericPlaytestAdapter(config.adapter.command));
+  assert.ok(isGenericPlaytestAdapter(config.adapter.command));
   assert.deepEqual(config.adapter.command, PLAYTESTS_GENERIC_ADAPTER_COMMAND);
   assertPlaytestObservationContract(observation);
   assertPlaytestBenchmark(benchmark);

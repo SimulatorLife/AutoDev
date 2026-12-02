@@ -202,7 +202,7 @@ function optionalIntegerInRange(
   if (value === undefined) return undefined;
   if (
     typeof value !== "number" ||
-    !Number.isInteger(value) ||
+    !Number.isSafeInteger(value) ||
     value < min ||
     value > max
   ) {

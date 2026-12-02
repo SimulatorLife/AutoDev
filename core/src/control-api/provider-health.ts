@@ -115,7 +115,7 @@ Whether the provider is unavailable because its account must be signed in
 again: its health reads unavailable, and the active failure evidence that
 decides it is `sign_in_required`.
 */
-export function providerSignInRequired(
+export function isProviderSignInRequired(
   health: ControlApiProviderHealth | null
 ): boolean {
   return (

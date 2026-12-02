@@ -20,7 +20,7 @@ import {
   type HumanPlaytestStudy,
   PLAYTESTS_HUMAN_INSTRUMENTS
 } from "./artifacts.ts";
-import { samePlaytestBuild } from "./build-identity.ts";
+import { isSamePlaytestBuild } from "./build-identity.ts";
 import { assertHumanStudyPreferencePlan } from "./human-preference.ts";
 import {
   type PlaytestMiniPxiItem,
@@ -660,7 +660,7 @@ function isDigit(code: number): boolean {
 }
 
 function isJsonWhitespace(code: number): boolean {
-  return code === 9 || code === 10 || code === 13 || code === 32;
+  return [9, 10, 13, 32].includes(code);
 }
 
 function scanDigits(input: string, index: number): number {
@@ -673,7 +673,7 @@ function scanInteger(input: string, index: number): number | null {
     return isDigit(input.charCodeAt(index + 1)) ? null : index + 1;
   }
   const first = input.charCodeAt(index);
-  return isDigit(first) && first !== 48 ? scanDigits(input, index + 1) : null;
+  return first !== 48 && isDigit(first) ? scanDigits(input, index + 1) : null;
 }
 
 function scanFraction(input: string, index: number): number | null {
@@ -993,7 +993,7 @@ function hasOrderedTimestamps(fields: RowFields): boolean {
   );
 }
 
-function orderMatchesDesign(study: HumanPlaytestStudy, order: string): boolean {
+function doesOrderMatchDesign(study: HumanPlaytestStudy, order: string): boolean {
   if (study.orderDesign === SINGLE_BUILD_ORDER)
     return order === SINGLE_BUILD_ORDER;
   if (order === SINGLE_BUILD_ORDER) return false;
@@ -1036,7 +1036,7 @@ function validateRowShape(
           fields.completionStatus
         ) ||
         !(HUMAN_STUDY_ORDERS as readonly string[]).includes(fields.order) ||
-        !orderMatchesDesign(study, fields.order) ||
+        !doesOrderMatchDesign(study, fields.order) ||
         !hasOrderedTimestamps(fields),
       REJECT_MALFORMED,
       "Study identity, completion status, order, or timestamp sequence is invalid."
@@ -1044,12 +1044,12 @@ function validateRowShape(
   ]);
 }
 
-function studyAllowsBuild(
+function doesStudyAllowBuild(
   study: HumanPlaytestStudy,
   build: PlaytestVersionedReference
 ): boolean {
   return study.allowedBuilds.some((allowed) =>
-    samePlaytestBuild(allowed, build)
+    isSamePlaytestBuild(allowed, build)
   );
 }
 
@@ -1068,7 +1068,7 @@ function validateTrustedRow(
     ],
     [
       () =>
-        !studyAllowsBuild(study, fields.build) ||
+        !doesStudyAllowBuild(study, fields.build) ||
         !validators.isBuildAllowed(study, fields.build),
       "wrong-build",
       "Response build is not approved for this study."
@@ -1464,7 +1464,7 @@ function detectDuplicates(
   const quarantined: HumanStudyDuplicateQuarantine[] = [];
   for (const ids of lineages.values()) {
     const firstNewId = [...ids].find((id) => candidates.has(id));
-    if (ids.size < 2 || firstNewId === undefined) continue;
+    if (firstNewId === undefined || ids.size < 2) continue;
     const first = candidates.get(firstNewId)!.items[0]!;
     quarantined.push({
       studyId: first.studyId,

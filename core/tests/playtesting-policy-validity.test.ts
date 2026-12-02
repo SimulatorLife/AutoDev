@@ -134,11 +134,9 @@ test("an unmeasured criterion is insufficient, not passed", () => {
 });
 
 test("measured metrics are applied against the caller's preregistered bounds", () => {
-  assert.equal(buildPlaytestPolicyValidity(input()).competence, "passed");
-  assert.equal(
-    playtestHumanProxyRefusal(buildPlaytestPolicyValidity(input())),
-    null
-  );
+  const validity = buildPlaytestPolicyValidity(input());
+  assert.equal(validity.competence, "passed");
+  assert.equal(playtestHumanProxyRefusal(validity), null);
 
   for (const [name, overrides] of [
     ["legalityRate", { legalityRate: 0.5 }],

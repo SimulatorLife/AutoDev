@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
   chatgptRoleEnvironment,
   chatgptSupergatewayEnvironment,
@@ -557,7 +559,7 @@ test("canonical .rulesync/permissions.jsonc derives reviewed ChatGPT MCP permiss
   const summary = parseRulesyncExternalMcpPermissions(
     readFileSync(permissionsUrl, "utf8")
   );
-  assert.deepEqual([...summary.allowedServers].sort(), [
+  assert.deepEqual([...summary.allowedServers].sort(compareStrings), [
     "context7",
     "exa",
     "filesystem",
@@ -566,7 +568,7 @@ test("canonical .rulesync/permissions.jsonc derives reviewed ChatGPT MCP permiss
     "openaiDeveloperDocs",
     "xacpx"
   ]);
-  assert.deepEqual([...summary.deniedServers].sort(), [
+  assert.deepEqual([...summary.deniedServers].sort(compareStrings), [
     "playtest",
     "playwright"
   ]);

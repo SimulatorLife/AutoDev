@@ -389,14 +389,14 @@ Fails closed (`true`) if the OS process table cannot be read while `kill(pid, 0)
 reports a live PID.
 */
 function isProcessAlive(pid: number, expectedStart: string | null = null): boolean {
-  let exists = false;
+  let isExists = false;
   try {
     process.kill(pid, 0);
-    exists = true;
+    isExists = true;
   } catch (error) {
-    exists = (error as NodeJS.ErrnoException).code !== "ESRCH";
+    isExists = (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
-  if (!exists) return false;
+  if (!isExists) return false;
   if (!expectedStart) return true;
   try {
     const currentStart = readProcessStartIdentitySync(pid);

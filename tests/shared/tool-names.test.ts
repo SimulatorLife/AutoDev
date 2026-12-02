@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import {
   ALL_DOCUMENTED_EXCEPTIONS,
   ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS,
@@ -37,6 +38,7 @@ import {
   WEB_FETCH_TOOL,
   WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
+
 
 test("canonical Codex code-mode tool names are pinned", () => {
   assert.equal(EXEC_TOOL, "exec");
@@ -224,8 +226,8 @@ test("the audit classifier routes names to the right bucket", () => {
     "NotAToolName"
   ]);
   assert.deepEqual(
-    audit.canonical.sort(),
-    [EXEC_TOOL, MULTI_AGENT_SPAWN_TOOL, WEB_SEARCH_TOOL].sort()
+    audit.canonical.sort(compareStrings),
+    [EXEC_TOOL, MULTI_AGENT_SPAWN_TOOL, WEB_SEARCH_TOOL].sort(compareStrings)
   );
   assert.equal(audit.exceptions.length, 3);
   assert.ok(

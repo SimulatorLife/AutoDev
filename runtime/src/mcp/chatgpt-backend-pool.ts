@@ -228,6 +228,29 @@ export function classifyXacpxStartupFailure(stderr: string): string {
   return "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics";
 }
 
+const XACPX_GENERATION_LOST_PATTERN =
+  /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
+
+function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
+  if (
+    isRecord(response.error) &&
+    typeof response.error.message === "string" &&
+    XACPX_GENERATION_LOST_PATTERN.test(response.error.message)
+  ) {
+    return true;
+  }
+  const result = isRecord(response.result) ? response.result : null;
+  if (!result || result.isError !== true || !Array.isArray(result.content)) {
+    return false;
+  }
+  return result.content.some(
+    (entry) =>
+      isRecord(entry) &&
+      typeof entry.text === "string" &&
+      XACPX_GENERATION_LOST_PATTERN.test(entry.text)
+  );
+}
+
 const MAX_XACPX_STARTUP_STDERR = 8192;
 
 const CLIENT_METHODS = new Set([
@@ -1916,9 +1939,8 @@ class PooledBackendController {
     // controller; never relay resource operations to arbitrary backends.
     const approvedResourceMethod =
       this.hasApprovedUiResource() &&
-      (method === "resources/list" ||
-        method === "resources/templates/list" ||
-        method === "resources/read");
+      typeof method === "string" &&
+      ["resources/list", "resources/templates/list", "resources/read"].includes(method);
     if (
       typeof method !== "string" ||
       (!CLIENT_METHODS.has(method) && !approvedResourceMethod)
@@ -2195,23 +2217,44 @@ class PooledBackendController {
                 verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
               }
             }
-            const response = await this.sendRawRequest(
-              backend,
-              "tools/call",
-              forwardedParameters,
-              id,
-              sessionId,
-              parameters?.task === undefined
-                ? commandRequestTimeout(
-                    this.toolCallTimeoutMs,
-                    backend.commandTimeoutMs?.(toolName)
-                  )
-                : this.toolCallTimeoutMs,
-              owner,
-              signal,
-              undefined,
-              invocation
-            );
+            const sendToolCall = (targetBackend: LiveBackend) =>
+              this.sendRawRequest(
+                targetBackend,
+                "tools/call",
+                forwardedParameters,
+                id,
+                sessionId,
+                parameters?.task === undefined
+                  ? commandRequestTimeout(
+                      this.toolCallTimeoutMs,
+                      targetBackend.commandTimeoutMs?.(toolName)
+                    )
+                  : this.toolCallTimeoutMs,
+                owner,
+                signal,
+                undefined,
+                invocation
+              );
+            let response = await sendToolCall(backend);
+            if (
+              this.spec.kind === "stdio" &&
+              this.spec.server === MCP_SERVER_XACPX &&
+              !signal?.aborted &&
+              isXacpxGenerationLostResponse(response)
+            ) {
+              // xacpx-ipc-proxy guarantees ORCHESTRATION_SESSION_GENERATION_LOST
+              // is emitted before forwarding to any worker (zero side effects).
+              // Recycle the stale xacpx frontend once so existing conversations
+              // seamlessly re-register against the active Router generation.
+              if (this.live === backend) {
+                this.live = null;
+                this.cachedInitialize = null;
+                this.cachedTools = null;
+              }
+              await backend.close().catch(() => {});
+              const freshBackend = await this.ensureStarted();
+              response = await sendToolCall(freshBackend);
+            }
             if (graphWorkspace !== undefined) {
               if (toolName === "list_indexed_repositories") {
                 const listed = verifyCodeGraphWorkspaceListing(

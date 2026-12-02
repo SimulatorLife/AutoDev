@@ -115,9 +115,7 @@ function assertLoopbackCdpWs(wsUrl: string): void {
   }
   if (
     parsed.protocol !== "ws:" ||
-    (parsed.hostname !== "127.0.0.1" &&
-      parsed.hostname !== "localhost" &&
-      parsed.hostname !== "[::1]")
+    !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)
   ) {
     throw new OpencliBrowserUnavailableError(
       "CDP returned a non-loopback target"
@@ -785,7 +783,7 @@ export class OpencliBrowser {
           ActivePort is written asynchronously during startup.
           */
         }
-        if (port !== null && Number.isInteger(port) && port > 0) {
+        if (port !== null && Number.isSafeInteger(port) && port > 0) {
           this.port = port;
           // eslint-disable-next-line no-await-in-loop -- the browser is ready once CDP answers.
           if (await this.version()) {

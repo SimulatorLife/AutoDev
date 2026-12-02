@@ -755,12 +755,7 @@ export function splitSegments(command: string): string[] {
       current += character;
       continue;
     }
-    if (
-      character === ";" ||
-      character === "|" ||
-      character === "&" ||
-      character === "\n"
-    ) {
+    if (";|&\n".includes(character)) {
       segments.push(current);
       current = "";
       continue;

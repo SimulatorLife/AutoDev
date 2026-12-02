@@ -186,7 +186,12 @@ export function geminiModelLimit(
   return new OpencliCommandError(
     `Gemini usage limit reached${model ? ` for ${model}` : ""}${resetsAt ? `; resets at ${resetsAt}` : ""}`,
     GEMINI_MODEL_LIMIT,
-    error.exitCode
+    error.exitCode,
+    {
+      settled: error.settled,
+      settlementReason: error.settlementReason,
+      executionId: error.executionId
+    }
   );
 }
 
@@ -220,15 +225,32 @@ for (const site of OPENCLI_SITES) {
   }
 }
 
+export interface OpencliCommandErrorOptions {
+  readonly settled?: boolean | undefined;
+  readonly settlementReason?: string | null | undefined;
+  readonly executionId?: string | null | undefined;
+}
+
 export class OpencliCommandError extends Error {
   readonly code: string;
   readonly exitCode: number | null;
+  readonly settled: boolean | undefined;
+  readonly settlementReason: string | null;
+  readonly executionId: string | null;
 
-  constructor(message: string, code: string, exitCode: number | null) {
+  constructor(
+    message: string,
+    code: string,
+    exitCode: number | null,
+    options: OpencliCommandErrorOptions = {}
+  ) {
     super(message);
     this.name = "OpencliCommandError";
     this.code = code;
     this.exitCode = exitCode;
+    this.settled = options.settled;
+    this.settlementReason = options.settlementReason ?? null;
+    this.executionId = options.executionId ?? null;
   }
 }
 

@@ -64,8 +64,8 @@ export function resolvePathWithExistingAncestor(target: string): string {
     } catch (error) {
       const parent = path.dirname(ancestor);
       if (
-        (error as NodeJS.ErrnoException).code !== "ENOENT" ||
-        parent === ancestor
+        parent === ancestor ||
+        (error as NodeJS.ErrnoException).code !== "ENOENT"
       ) {
         throw error;
       }

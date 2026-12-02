@@ -17,10 +17,11 @@ import {
   buildPlaytestCoverageManifestDraft,
   buildPlaytestEvidencePacket,
   canonicalPlaytestJson,
+  isPlaytestActionRefusalFromPageMovement,
+  isPlaytestVisualProgressStuck,
   PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
   PLAYTEST_VISUAL_ACTION_SCHEMA,
   PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
-  playtestActionRefusalMeansPageMoved,
   type PlaytestAdapterAssignmentManifest,
   type PlaytestAdapterBatch,
   type PlaytestAdapterBranchOperation,
@@ -103,7 +104,6 @@ import {
   playtestVisualProgressPolicy,
   type PlaytestVisualProgressState,
   playtestVisualProgressState,
-  playtestVisualProgressStuck,
   recordPlaytestOwnerDecision,
   selectPlaytestBatchReviews,
   SHA256_PATTERN,
@@ -866,9 +866,7 @@ export function authorizeWorkspace(
   assertSessionIdentity(session);
   if (requestedWorkspaceId && requestedWorkspaceId !== session.workspaceId) {
     if (
-      session.role !== "root" &&
-      session.role !== "orchestrator" &&
-      session.role !== "operator"
+      !["root", "orchestrator", "operator"].includes(session.role)
     ) {
       throw new PlaytestMcpAuthorizationError(
         'Cross-workspace playtest operation is not permitted (requested: "' +
@@ -945,10 +943,9 @@ function assertSessionWorkspaceRole(
   workspace: WorkspaceCatalogRead["workspaces"][number]
 ): void {
   if (
-    session.role === "operator" ||
-    session.role === "root" ||
-    session.role === "orchestrator" ||
-    session.role === "control-viewer"
+    ["operator", "root", "orchestrator", "control-viewer"].includes(
+      session.role
+    )
   )
     return;
   if (
@@ -4185,10 +4182,12 @@ function playerDebriefAfterExit(
   exit: VisualEpisodeExit
 ): PlaytestPlayerDebriefV1 {
   if (
-    current.status === "complete" ||
-    current.status === PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS ||
-    current.status === "absent" ||
-    current.status === "unavailable"
+    [
+      "complete",
+      PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
+      "absent",
+      "unavailable"
+    ].includes(current.status)
   ) {
     return current;
   }
@@ -4416,9 +4415,11 @@ the episode, the second is infrastructure loss.
 function isSmartDirectBudgetExhaustion(error: unknown): boolean {
   return (
     error instanceof SmartDirectPolicyError &&
-    (error.code === "request-budget-exhausted" ||
-      error.code === "token-budget-exhausted" ||
-      error.code === "response-usage-exceeds-budget")
+    [
+      "request-budget-exhausted",
+      "token-budget-exhausted",
+      "response-usage-exceeds-budget"
+    ].includes(error.code)
   );
 }
 
@@ -4724,7 +4725,7 @@ async function actVisualStep(input: {
   if (receipt.status === "dispatched") {
     return { outcome: { status: "dispatched" }, playerDebrief, stepCount };
   }
-  if (playtestActionRefusalMeansPageMoved(receipt.reason)) {
+  if (isPlaytestActionRefusalFromPageMovement(receipt.reason)) {
     return { outcome: { status: "page-moved" }, playerDebrief, stepCount };
   }
   return {
@@ -4915,7 +4916,7 @@ async function runVisualEpisodeSteps(input: {
     // episode.
     input.capturedFrames.push(obsResult.observation.frame);
     if (
-      playtestVisualProgressStuck({
+      isPlaytestVisualProgressStuck({
         unchangedSteps,
         unchangedMs,
         policy: progressPolicy

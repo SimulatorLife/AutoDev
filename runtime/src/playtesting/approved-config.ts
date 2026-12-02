@@ -19,6 +19,7 @@ import {
   assertPlaytestObservationContract,
   assertWorkspacePlaytestApproval,
   expandPlaytestRegistry,
+  isGenericPlaytestAdapter,
   type PlaytestAdapterBinding,
   type PlaytestBenchmark,
   playtestBenchmarkHashInput,
@@ -29,7 +30,6 @@ import {
   PLAYTESTS_INTEGRATION_DIR,
   PLAYTESTS_MEASUREMENT_VERSION,
   resolvePlaytestAdapterBinding,
-  usesGenericPlaytestAdapter,
   type WorkspacePlaytestApproval
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
@@ -234,7 +234,7 @@ function assertMatchesApproval(
   config: PlaytestGameConfig,
   approval: WorkspacePlaytestApproval
 ): void {
-  if (!usesGenericPlaytestAdapter(config.adapter.command)) {
+  if (!isGenericPlaytestAdapter(config.adapter.command)) {
     fail(
       "command-mismatch",
       "Approved Playtesting requires AutoDev's generic adapter; game-written protocol adapters are not supported."

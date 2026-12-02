@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+
 
 const repositoryRoot = path.join(import.meta.dirname, "..");
 
@@ -21,7 +23,7 @@ function runtimeSources(directory = "runtime/src"): string[] {
       found.push(path.relative(repositoryRoot, child));
     }
   }
-  return found.sort();
+  return found.sort(compareStrings);
 }
 
 test("errorMessage keeps the reason for Errors and for whatever else was thrown", () => {

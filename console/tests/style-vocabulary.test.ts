@@ -277,9 +277,9 @@ function topLevelTernaryPositions(expression: string): [number, number] | null {
   let colon = -1;
   let index = 0;
   for (const character of bare) {
-    if (character === "(" || character === "[" || character === "{") {
+    if ("([{".includes(character)) {
       depth += 1;
-    } else if (character === ")" || character === "]" || character === "}") {
+    } else if (")]}".includes(character)) {
       depth -= 1;
     } else if (depth === 0 && character === "?" && question === -1) {
       question = index;

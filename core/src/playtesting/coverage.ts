@@ -322,8 +322,8 @@ function coverageCellFor(parameters: {
   ) {
     status = "partial";
   } else if (
-    observedOpportunities >= plan.requiredOpportunities &&
     isIndependentUnitsKnown &&
+    observedOpportunities >= plan.requiredOpportunities &&
     observedIndependentUnits >= plan.requiredIndependentUnits
   ) {
     status = "covered";
@@ -527,13 +527,13 @@ function assertCoverageCellCounts(
         cell.observedIndependentUnits > cell.observedEpisodes
       : cell.observedIndependentUnits !== null;
   if (
+    isIndependentUnitsInvalid ||
     cell.observedEpisodes > cell.assignedEpisodes ||
     cell.missingAssignments > cell.assignedEpisodes ||
     cell.missingMetricResults > cell.assignedEpisodes ||
     outcomeCounts > cell.assignedEpisodes ||
     cell.eligibleOpportunities + cell.missingOpportunities >
       cell.observedOpportunities ||
-    isIndependentUnitsInvalid ||
     (cell.unsupportedReason === null &&
       (cell.requiredOpportunities < 1 || cell.requiredIndependentUnits < 1)) ||
     cell.status !== coverageCellStatus(cell, mode)

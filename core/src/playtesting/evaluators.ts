@@ -216,7 +216,7 @@ export function evaluateRepeatForecastError(
       continue;
     }
     denominator += 1;
-    if (!deepEqual(probe.expected, probe.actual)) numerator += 1;
+    if (!isDeepEqual(probe.expected, probe.actual)) numerator += 1;
   }
   return {
     metricId: "repeat-forecast-error",
@@ -241,12 +241,12 @@ export function evaluateRepeatForecastError(
   };
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+function isDeepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== typeof b) return false;
   if (Array.isArray(a) && Array.isArray(b)) {
     if (a.length !== b.length) return false;
-    return a.every((value, index) => deepEqual(value, b[index]));
+    return a.every((value, index) => isDeepEqual(value, b[index]));
   }
   if (
     typeof a === "object" &&
@@ -264,7 +264,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
     return aKeys.every(
       (key, index) =>
         key === bKeys[index] &&
-        deepEqual(
+        isDeepEqual(
           (a as Record<string, unknown>)[key],
           (b as Record<string, unknown>)[key]
         )

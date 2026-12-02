@@ -3,10 +3,9 @@ import test from "node:test";
 
 import {
   type ControlApiProviderHealth,
+  isProviderSignInRequired,
   providerActiveFailure,
-  providerHealthReadiness,
-  providerSignInRequired
-} from "../src/index.ts";
+  providerHealthReadiness} from "../src/index.ts";
 
 function health(
   overrides: Partial<ControlApiProviderHealth> = {}
@@ -288,23 +287,23 @@ test("a provider needs a sign-in only while a sign-in decides its verdict", () =
     failureClass: "sign_in_required",
     status: 401
   };
-  assert.equal(providerSignInRequired(null), false);
+  assert.equal(isProviderSignInRequired(null), false);
   assert.equal(
-    providerSignInRequired(
+    isProviderSignInRequired(
       health({ lastSuccessAt: "2026-11-12T12:00:00.000Z", lastFailure: signIn })
     ),
     true
   );
   // Serving again since: recovered.
   assert.equal(
-    providerSignInRequired(
+    isProviderSignInRequired(
       health({ lastSuccessAt: "2026-11-12T14:00:00.000Z", lastFailure: signIn })
     ),
     false
   );
   // A failed check after the sign-in failure for another reason decides it.
   assert.equal(
-    providerSignInRequired(
+    isProviderSignInRequired(
       health({
         lastFailure: signIn,
         lastCheck: {
@@ -319,7 +318,7 @@ test("a provider needs a sign-in only while a sign-in decides its verdict", () =
   );
   // The live cooldown is the Runtime's current verdict.
   assert.equal(
-    providerSignInRequired(
+    isProviderSignInRequired(
       health({
         lastFailure: {
           at: "2026-11-12T13:30:00.000Z",

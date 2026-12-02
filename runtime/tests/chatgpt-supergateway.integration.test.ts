@@ -35,6 +35,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import {
   chatgptSupergatewayEnvironment,
@@ -141,7 +142,7 @@ async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
 
 const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map(
   (name) => "workspace__" + name
-).sort();
+).sort(compareStrings);
 
 function conversationDigest(conversationId: string): string {
   return createHash("sha256")
@@ -460,12 +461,12 @@ test(
 
       const tools = await client.listTools();
       assert.deepEqual(
-        tools.tools.map((tool) => tool.name).sort(),
+        tools.tools.map((tool) => tool.name).sort(compareStrings),
         [
           "filesystem__list_allowed_directories",
           "filesystem__read_text_file",
           ...workspaceToolNames
-        ].sort()
+        ].sort(compareStrings)
       );
       assert.ok(
         tools.tools
@@ -1223,7 +1224,7 @@ test(
       const names = async (current: Client) =>
         (await current.listTools({}, { timeout: 20_000 })).tools
           .map((tool) => tool.name)
-          .sort();
+          .sort(compareStrings);
       assert.deepEqual(await names(client), [
         "stable__image",
         "stable__read",
@@ -1799,7 +1800,7 @@ test(
         plist,
         /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/u
       );
-      assert.deepEqual(Object.keys(first.grants).sort(), [
+      assert.deepEqual(Object.keys(first.grants).sort(compareStrings), [
         "cocoindex-code",
         "codegraphcontext",
         "filesystem",
@@ -2851,14 +2852,14 @@ test(
 
       const listed = await client.listTools();
       assert.deepEqual(
-        listed.tools.map((t) => t.name).sort(),
+        listed.tools.map((t) => t.name).sort(compareStrings),
         [
           "context7__query-docs",
           "filesystem__read_text_file",
           "googleDeveloperKnowledge__query-docs",
           "lsp__find_symbol",
           ...workspaceToolNames
-        ].sort()
+        ].sort(compareStrings)
       );
       const remoteTool = listed.tools.find(
         (t) => t.name === "context7__query-docs"
@@ -3138,12 +3139,12 @@ test(
       assert.equal(capabilities?.prompts, undefined);
       const listed = await primary.listTools({}, { timeout: 45_000 });
       assert.deepEqual(
-        listed.tools.map((tool) => tool.name).sort(),
+        listed.tools.map((tool) => tool.name).sort(compareStrings),
         [
           "filesystem__list_allowed_directories",
           "filesystem__read_text_file",
           ...workspaceToolNames
-        ].sort()
+        ].sort(compareStrings)
       );
       const read = await callPrimary({
         name: "filesystem__read_text_file",
@@ -3642,7 +3643,7 @@ test(
             "utf8"
           ).trim()
         );
-        if (Number.isInteger(daemonPid) && daemonPid > 0) {
+        if (Number.isSafeInteger(daemonPid) && daemonPid > 0) {
           process.kill(daemonPid, "SIGKILL");
         }
       } catch {
@@ -4197,13 +4198,13 @@ test(
           names.map((name) => server + "__" + name)
         ),
         ...workspaceToolNames
-      ].sort();
+      ].sort(compareStrings);
       assert.deepEqual(
-        (await clientA.listTools()).tools.map((tool) => tool.name).sort(),
+        (await clientA.listTools()).tools.map((tool) => tool.name).sort(compareStrings),
         expectedTools
       );
       assert.deepEqual(
-        (await clientB.listTools()).tools.map((tool) => tool.name).sort(),
+        (await clientB.listTools()).tools.map((tool) => tool.name).sort(compareStrings),
         expectedTools
       );
 
@@ -4778,7 +4779,7 @@ lines.on("line", (line) => {
       await runOneShotSession(99);
       assert.equal(pool.stats()["orchestrator.demo"]?.spawns, 2);
       grandchildPid = Number(readFileSync(grandchildPidFile, "utf8").trim());
-      assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+      assert.ok(Number.isSafeInteger(grandchildPid) && grandchildPid > 0);
       process.kill(grandchildPid, 0);
     } finally {
       await pool.close();

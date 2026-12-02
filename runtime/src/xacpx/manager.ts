@@ -34,9 +34,9 @@ import {
   type Stream
 } from "@agentclientprotocol/sdk";
 import {
+  type AllocationCandidateVerdict,
   type ClientSurface,
   clientSurfaceFromCoordinatorSession,
-  type AllocationCandidateVerdict,
   isRecord,
   isSafeRejectionFailureClass,
   SIGN_IN_REQUIRED_FAILURE_CLASS
@@ -102,13 +102,17 @@ import {
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import {
   buildOpencliRoleTaskSpec,
+  cancelOpencliRoleTurn,
   isOpencliProvider,
+  type OpencliExecutionLookupResult,
   type OpencliRoleTaskSpec,
   OpencliRoleTurnRejected,
   type OpencliRunner,
   type OpencliRunResult,
+  queryOpencliRoleTurn,
   runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
+import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import {
   ACP_EXECUTOR_FAILURE_REASONS,
@@ -184,11 +188,10 @@ export type XacpxTurnEvent = {
   readonly transport: "acp" | "opencli";
   readonly clientSurface?: ClientSurface | null;
   /**
-  The candidates the routing policy judged for this turn: every provider the
-  role names, each with the reason it was refused, and the candidate this
-  request used marked as the one that was chosen. The turn's diagnostics
-  trail carries it, so the record of the turn says why the turn went where it
-  went.
+  The candidates the routing policy walked for this turn: every provider it
+  refused before the one it chose, each with the reason it was refused. The
+  turn's diagnostics trail carries it, so the record of the turn says why the
+  turn went where it went.
   */
   readonly allocation?: readonly AllocationCandidateVerdict[];
 } & (
@@ -441,7 +444,7 @@ function codexErrorEnvelope(
       !isRecord(value) ||
       value.type !== "error" ||
       typeof value.status !== "number" ||
-      !Number.isInteger(value.status) ||
+      !Number.isSafeInteger(value.status) ||
       value.status < 400 ||
       value.status > 599 ||
       !isRecord(value.error) ||
@@ -536,11 +539,11 @@ function classifyAcpDiagnostic(
     if (lastNonEmptyIndex > 0) {
       const candidate = lines[lastNonEmptyIndex]!.trim();
       if (candidate.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(candidate)) {
-        let inFence = false;
+        let isInFence = false;
         for (let index = 0; index < lastNonEmptyIndex; index += 1) {
-          if (/^\s*```/u.test(lines[index]!)) inFence = !inFence;
+          if (/^\s*```/u.test(lines[index]!)) isInFence = !isInFence;
         }
-        if (!inFence) {
+        if (!isInFence) {
           const limit = classifyCliLimit(candidate);
           if (limit) {
             const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
@@ -604,7 +607,14 @@ interface LiveOpencliSessionHandle {
   readonly repository: string;
   conversationId: string | null;
   active: { controller: AbortController; settled: Promise<void> } | null;
+  /**
+  Conversation outcome is uncertain: refuse further follow-ups on this session.
+  */
   uncertain: boolean;
+  /**
+  Subprocess cleanup is unverified: requires recovery before releasing scope.
+  */
+  cleanupUncertain: boolean;
 }
 
 interface LiveAcpSessionHandle {
@@ -1508,6 +1518,10 @@ export class XacpxSessionManager {
   private readonly eventSink: XacpxTurnEventSink | null;
   private readonly acpTransportFactory: AcpTransportFactory;
   private readonly opencliRunner: OpencliRunner;
+  private readonly opencliReconciler: (
+    executionId: string,
+    options?: { readonly cancel?: boolean }
+  ) => Promise<OpencliExecutionLookupResult>;
   private readonly pinLedger: AcpPinLedgerPublisher | null;
   private readonly closingSessions = new Map<string, Promise<boolean>>();
   private readonly activeTurns = new Map<string, ActiveTurn>();
@@ -1546,13 +1560,19 @@ export class XacpxSessionManager {
       : undefined;
   }
 
-  private settleRecoveryTicket(ticket: ExecutorTicket | undefined): void {
+  private settleRecoveryTicket(
+    ticket: ExecutorTicket | undefined,
+    source?: "acp" | "opencli",
+    reason?: string
+  ): void {
     if (!ticket) return;
     recordLeaseTransition(ticket.receipt, ACP_EXECUTOR_SETTLED);
     appendExecutorDiagnostic(ticket.diagnostics, {
       event: "settlement",
       at: new Date().toISOString(),
-      outcome: "settled"
+      outcome: "settled",
+      ...(source !== undefined && { source }),
+      ...(reason !== undefined && { reason })
     });
   }
 
@@ -1577,6 +1597,10 @@ export class XacpxSessionManager {
     readonly eventSink?: XacpxTurnEventSink | null;
     readonly acpTransportFactory?: AcpTransportFactory;
     readonly opencliRunner?: OpencliRunner;
+    readonly opencliReconciler?: (
+      executionId: string,
+      options?: { readonly cancel?: boolean }
+    ) => Promise<OpencliExecutionLookupResult>;
     readonly pinLedger?: AcpPinLedgerPublisher | null;
     readonly activityTracker?: AgentActivityTracker;
   }) {
@@ -1585,8 +1609,21 @@ export class XacpxSessionManager {
     this.acpTransportFactory =
       options?.acpTransportFactory ?? defaultAcpTransportFactory;
     this.opencliRunner = options?.opencliRunner ?? runOpencliRoleTurn;
+    this.opencliReconciler =
+      options?.opencliReconciler ??
+      ((executionId, reconcileOptions) =>
+        reconcileOptions?.cancel
+          ? cancelOpencliRoleTurn(executionId)
+          : queryOpencliRoleTurn(executionId));
     this.pinLedger = options?.pinLedger ?? null;
     this.activityTracker = options?.activityTracker ?? agentActivity;
+  }
+
+  reconcileOpencliExecution(
+    executionId: string,
+    options?: { readonly cancel?: boolean }
+  ): Promise<OpencliExecutionLookupResult> {
+    return this.opencliReconciler(executionId, options);
   }
 
   getPinnedSession(sessionId: string): PinnedSessionRecord | null {
@@ -1775,16 +1812,16 @@ export class XacpxSessionManager {
     ) {
       throw new Error("Pinned OpenCLI session repository cannot change.");
     }
+    // The request's own record of the decision: every candidate the tier
+    // names, each with the reason it was refused, and the candidate this
+    // request used marked as the one that was chosen. The request's
+    // diagnostics trail carries it, so an operator can read why a request
+    // went where it went without reading the allocation telemetry.
     const chosen = this.selectCandidateForSession(
       request.sessionId,
       role,
       excluded
     );
-    // The request's own record of the decision: every candidate the role
-    // names, each with the reason it was refused, and the candidate this
-    // request used marked as the one that was chosen. The request's
-    // diagnostics trail carries it, so an operator can read why a request
-    // went where it went without reading the allocation telemetry.
     const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
 
     const session: PinnedSessionRecord = existing ?? {
@@ -2178,7 +2215,8 @@ export class XacpxSessionManager {
         repository: plan.task.repository ?? "",
         conversationId: null,
         active: null,
-        uncertain: false
+        uncertain: false,
+        cleanupUncertain: false
       };
       this.opencliSessions.set(request.sessionId, opencli);
     }
@@ -2194,6 +2232,7 @@ export class XacpxSessionManager {
         let result: OpencliRunResult;
         let ticket: ExecutorTicket | undefined;
         let isRunnerInvoked = false;
+        let isTicketSettled = false;
         isExecutorStarted = true;
         recordLaunch("started", plan.session);
         try {
@@ -2203,7 +2242,18 @@ export class XacpxSessionManager {
             "OpenCLI request submitted; awaiting provider"
           );
           isRunnerInvoked = true;
-          result = await this.opencliRunner(plan.task, controller.signal);
+          const taskWithExecutionId: OpencliRoleTaskSpec = ticket?.ticketId
+            ? { ...plan.task, executionId: ticket.ticketId }
+            : plan.task;
+          result = await this.opencliRunner(
+            taskWithExecutionId,
+            controller.signal
+          );
+          // Once opencliRunner resolves, the subprocess has exited and settled.
+          // Validate the response after recording settlement so response-shape
+          // errors do not misclassify a settled execution as uncertain cleanup.
+          this.settleRecoveryTicket(ticket, "opencli", "completed");
+          isTicketSettled = true;
           this.reportTurnProgress(
             request.sessionId,
             "OpenCLI response received; settling turn"
@@ -2223,10 +2273,14 @@ export class XacpxSessionManager {
             );
           }
           opencli.conversationId = result.conversationId;
-          this.settleRecoveryTicket(ticket);
         } catch (error) {
           isOpencliCancelled = controller.signal.aborted;
-          if (!isRunnerInvoked || error instanceof OpencliRoleTurnRejected) {
+          if (isTicketSettled) {
+            // Subprocess settlement was already recorded durably, so executor
+            // cleanup is verified. Mark conversation outcome uncertain so
+            // follow-up turns never replay on a mismatched/cancelled chat.
+            opencli.uncertain = true;
+          } else if (!isRunnerInvoked || error instanceof OpencliRoleTurnRejected) {
             // The local owner or authenticated service definitively refused
             // admission. There is no remote turn to cancel or reconcile.
             isExecutorStarted = false;
@@ -2234,13 +2288,56 @@ export class XacpxSessionManager {
             // this provider: another candidate may serve the request.
             if (provisional) this.clearPinnedSession(request.sessionId);
             try {
-              this.settleRecoveryTicket(ticket);
+              this.settleRecoveryTicket(
+                ticket,
+                "opencli",
+                error instanceof OpencliRoleTurnRejected
+                  ? (error.settlementReason ?? "rejected_before_start")
+                  : "rejected_before_start"
+              );
+              isTicketSettled = true;
             } catch (settlementError) {
               opencli.uncertain = true;
+              opencli.cleanupUncertain = true;
+              throw settlementError;
+            }
+          } else if (
+            error instanceof OpencliCommandError &&
+            error.settled === true
+          ) {
+            // Authoritative settlement from the OpenCLI browser owner: the
+            // subprocess exited cleanly, so task failure is separate from
+            // executor cleanup and does not quarantine the coordinator.
+            const failureLimit = classifyCliLimit(error.message);
+            const opencliFailureClass = turnFailureClass(
+              "upstream_error",
+              failureLimit
+            );
+            if (
+              provisional &&
+              opencli.conversationId === null &&
+              isSafeRejectionFailureClass(opencliFailureClass)
+            ) {
+              this.clearPinnedSession(request.sessionId);
+            } else {
+              opencli.uncertain = true;
+            }
+            try {
+              this.settleRecoveryTicket(
+                ticket,
+                "opencli",
+                error.settlementReason ??
+                  (isOpencliCancelled ? "cancelled" : "provider_failed")
+              );
+              isTicketSettled = true;
+            } catch (settlementError) {
+              opencli.uncertain = true;
+              opencli.cleanupUncertain = true;
               throw settlementError;
             }
           } else {
             opencli.uncertain = true;
+            opencli.cleanupUncertain = true;
           }
           throw error;
         } finally {
@@ -2468,12 +2565,12 @@ export class XacpxSessionManager {
       // A provider that refused the request without doing the work settles the
       // outcome: there is nothing to reconcile and nothing to replay, so
       // another candidate may serve the request. The refusal is safe on the
-      // provider's own evidence -- it refused the model or the request
-      // itself -- and it is safe whether it arrived before the request was
-      // submitted or after. A turn that ran and answered with an error is
-      // not a refusal: the provider did the work of the turn, so what that
-      // work produced -- a tool call, a partial answer -- is unknown, and an
-      // unknown outcome is never replayed.
+      // provider's own evidence -- it refused the model, the request shape or
+      // the authentication -- and it is safe whether it arrived before the
+      // request was submitted or after. A turn that ran and answered with an
+      // error is not a refusal: the provider did the work of the turn, so
+      // what that work produced -- a tool call, a partial answer -- is
+      // unknown, and an unknown outcome is never replayed.
       const refusedWithoutWork =
         error instanceof AcpStartupRejected ||
         error instanceof OpencliRoleTurnRejected ||
@@ -2584,7 +2681,7 @@ export class XacpxSessionManager {
         opencli.active.controller.abort();
         await opencli.active.settled;
       }
-      if (opencli?.uncertain && parent) {
+      if (opencli?.cleanupUncertain && parent) {
         this.uncertainWorkerCleanup.set(sessionId, parent);
         this.uncertainCoordinatorCleanup.add(parent);
       }
@@ -2593,7 +2690,9 @@ export class XacpxSessionManager {
         await closeLiveAcpSession(live);
         this.liveSessions.delete(sessionId);
       }
-      this.uncertainWorkerCleanup.delete(sessionId);
+      if (!opencli?.cleanupUncertain) {
+        this.uncertainWorkerCleanup.delete(sessionId);
+      }
       const hadPin = this.clearPinnedSession(sessionId);
       this.finishSessionActivity(sessionId);
       return live !== undefined || hadPin;

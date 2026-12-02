@@ -124,7 +124,7 @@ export function assertPlaytestCheckpointDigest(
   assertPlaytestRngCheckpoint(value.rngCheckpoint, field + ".rngCheckpoint");
 }
 
-export function samePlaytestRngCheckpoint(
+export function isSamePlaytestRngCheckpoint(
   left: GameRngCheckpoint,
   right: GameRngCheckpoint
 ): boolean {
@@ -138,13 +138,13 @@ export function samePlaytestRngCheckpoint(
   );
 }
 
-export function samePlaytestCheckpoint(
+export function isSamePlaytestCheckpoint(
   left: PlaytestCheckpointDigest,
   right: PlaytestCheckpointDigest
 ): boolean {
   return (
     left.stateHash === right.stateHash &&
-    samePlaytestRngCheckpoint(left.rngCheckpoint, right.rngCheckpoint)
+    isSamePlaytestRngCheckpoint(left.rngCheckpoint, right.rngCheckpoint)
   );
 }
 
@@ -269,7 +269,7 @@ export function assertPlaytestBranchLineage(
   const checkpoint = value.parentCheckpoint as PlaytestCheckpointDigest;
   if (
     value.forkStateHash !== checkpoint.stateHash ||
-    !samePlaytestRngCheckpoint(
+    !isSamePlaytestRngCheckpoint(
       value.forkRngCheckpoint as GameRngCheckpoint,
       checkpoint.rngCheckpoint
     )

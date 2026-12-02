@@ -203,6 +203,15 @@ import { handleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-p
 
 export type { GithubWorkflowsViewOptions } from "./github.ts";
 
+const EMPTY_REASONING_EFFORTS: ReadonlySet<unknown> = new Set([undefined, null, ""]);
+const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "disabled"]);
+
+function isProviderRolePriority(
+  value: unknown
+): value is ProviderRoleAssignment["priority"] {
+  return PROVIDER_ROLE_PRIORITIES.has(value);
+}
+
 /**
 The session-diagnostics routes, as the dispatcher calls them.
 
@@ -453,7 +462,7 @@ function isAgentLimitBody(value: unknown): boolean {
     value === null ||
     (typeof value === "number" &&
       Number.isFinite(value) &&
-      Number.isInteger(value) &&
+      Number.isSafeInteger(value) &&
       value >= 1)
   );
 }
@@ -4356,7 +4365,7 @@ async function patchProviderRole(
   const model = body.model ?? null;
   const rawEffort = body.reasoningEffort;
   const reasoningEffort =
-    rawEffort === undefined || rawEffort === null || rawEffort === ""
+    EMPTY_REASONING_EFFORTS.has(rawEffort)
       ? null
       : typeof rawEffort === "string"
         ? rawEffort.trim()
@@ -4369,11 +4378,7 @@ async function patchProviderRole(
     : undefined;
   const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
 
-  const isPriorityIsValid =
-    priority === 1 ||
-    priority === 2 ||
-    priority === 3 ||
-    priority === "disabled";
+  const isPriorityIsValid = isProviderRolePriority(priority);
   // Model routeability depends on mutable assignments and discovery state. It
   // is checked inside the serialized mutation turn below, not against a value
   // that may be cleared or disabled while this request waits in the queue.
@@ -4395,7 +4400,7 @@ async function patchProviderRole(
   if (
     Object.keys(body).some(
       (key) =>
-        key !== "priority" && key !== "model" && key !== "reasoningEffort"
+        !["priority", "model", "reasoningEffort"].includes(key)
     ) ||
     !isPriorityIsValid ||
     !isModelTypeIsValid ||
@@ -7215,11 +7220,11 @@ async function externalWorkspaceAdmissionsRoute(
     if (error instanceof ExternalWorkspaceAdmissionError) {
       audit("error", error.code);
       const status =
-        error.code === "invalid_input" || error.code === "workspace_refused"
+        ["invalid_input", "workspace_refused"].includes(error.code)
           ? 400
-          : error.code === "already_bound" ||
-              error.code === "revision_mismatch" ||
-              error.code === "capacity_exceeded"
+        : ["already_bound", "revision_mismatch", "capacity_exceeded"].includes(
+            error.code
+          )
             ? 409
             : 503;
       sendControlError(

@@ -1,0 +1,1335 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync
+} from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { connect as connectUnixSocket } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  AGENT_METHODS,
+  AgentApp,
+  CLIENT_METHODS,
+  PROTOCOL_VERSION
+} from "@agentclientprotocol/sdk";
+
+import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
+import {
+  CONTROL_API_DIAGNOSTICS_PATH,
+  handleControlApiDiagnosticsRequest
+} from "../src/control-api/diagnostics.ts";
+import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import {
+  CommandProcessTree,
+  type ProcessRecord,
+  readProcessStartIdentitySync,
+  startProcessTreeObserver
+} from "../src/mcp/command-process-tree.ts";
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import {
+  createWorkspaceLease,
+  inspectCommandLeases
+} from "../src/mcp/commands-main.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { createOpencliHealthServer } from "../src/providers/opencli.ts";
+import { OpencliExecutionStore } from "../src/providers/opencli-executions.ts";
+import {
+  buildOpencliRoleTaskSpec,
+  cancelOpencliRoleTurn,
+  OPENCLI_ROUTER_AUTH_VARIABLE,
+  queryOpencliRoleTurn,
+  runOpencliRoleTurn
+} from "../src/providers/opencli-role.ts";
+import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
+import { COOLDOWNS } from "../src/router/cooldown/index.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import {
+  listCoordinatorJournals,
+  openXacpxCoordinatorJournal,
+  reconcileUnleasedCoordinatorJournals
+} from "../src/xacpx/coordinator-journal.ts";
+import {
+  ACP_EXECUTOR_SETTLED,
+  ExecutorCleanupFailure
+} from "../src/xacpx/executor-supervisor.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+if (process.env.CODEX_HOME) {
+  ensureLocalAdmission(process.env.CODEX_HOME);
+}
+
+interface RpcReply {
+  readonly id: string;
+  readonly ok: boolean;
+  readonly result?: unknown;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+async function sendIpc(
+  socketPath: string,
+  method: string,
+  parameters: Record<string, unknown>
+): Promise<RpcReply> {
+  return await new Promise<RpcReply>((resolve, reject) => {
+    const socket = connectUnixSocket(socketPath);
+    socket.setEncoding("utf8");
+    let buffer = "";
+    const id = `req-${randomUUID().slice(0, 8)}`;
+    socket.once("error", reject);
+    socket.once("connect", () => {
+      socket.write(`${JSON.stringify({ id, method, params: parameters })}\n`);
+    });
+    socket.on("data", (chunk: string) => {
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline === -1) return;
+      const line = buffer.slice(0, newline);
+      socket.end();
+      resolve(JSON.parse(line) as RpcReply);
+    });
+  });
+}
+
+async function rpcOk<T>(
+  socketPath: string,
+  method: string,
+  parameters: Record<string, unknown>
+): Promise<T> {
+  const reply = await sendIpc(socketPath, method, parameters);
+  assert.equal(reply.ok, true, `${method} failed: ${reply.error?.message}`);
+  return reply.result as T;
+}
+
+function createScriptedAcpTransport(
+  onPrompt: (promptText: string, index: number) => Promise<{
+    readonly text: string;
+    readonly failClose?: boolean;
+  }>
+) {
+  let launches = 0;
+  let prompts = 0;
+  return {
+    get launches() {
+      return launches;
+    },
+    get prompts() {
+      return prompts;
+    },
+    factory: async (_launch: unknown, receipt?: number) => {
+      launches += 1;
+      const launchNumber = launches;
+      let shouldFailClose = false;
+      const ownedReceipt =
+        receipt === undefined ? undefined : openSync(`/dev/fd/${receipt}`, "a");
+      const agent = new AgentApp({
+        name: "scripted-acp"
+      });
+      agent.onRequest(AGENT_METHODS.initialize, () => ({
+        protocolVersion: PROTOCOL_VERSION,
+        agentCapabilities: { loadSession: false }
+      }));
+      agent.onRequest(AGENT_METHODS.session_new, () => ({
+        sessionId: `acp-sess-${launchNumber}`
+      }));
+      agent.onRequest(AGENT_METHODS.session_prompt, async (context) => {
+        prompts += 1;
+        const textBlock = context.params.prompt.find(
+          (block): block is { type: "text"; text: string } =>
+            block.type === "text"
+        );
+        const outcome = await onPrompt(textBlock?.text ?? "", prompts);
+        shouldFailClose = outcome.failClose === true;
+        if (outcome.text) {
+          await context.client.notify(CLIENT_METHODS.session_update, {
+            sessionId: context.params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: outcome.text }
+            }
+          });
+        }
+        return { stopReason: "end_turn" as const };
+      });
+      let isClosed = false;
+      return {
+        target: agent,
+        isAlive: () => !isClosed,
+        close: async () => {
+          if (shouldFailClose) {
+            throw new ExecutorCleanupFailure("supervisor_exit_timeout");
+          }
+          if (isClosed) return;
+          isClosed = true;
+          if (ownedReceipt !== undefined) {
+            try {
+              writeSync(ownedReceipt, ACP_EXECUTOR_SETTLED);
+            } finally {
+              closeSync(ownedReceipt);
+            }
+          }
+        }
+      };
+    }
+  };
+}
+
+function makeSubagentPolicy(providers: readonly string[]): RoutingPolicy {
+  const policy = new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    {}
+  );
+  for (const id of policy.providerIds()) {
+    const index = providers.indexOf(id);
+    policy.setProviderAssignment(id, "subagent", {
+      priority: index === -1 ? "disabled" : index === 0 ? 1 : 2,
+      model: null
+    });
+  }
+  return policy;
+}
+
+test("process-tree observer tolerates isolated transient snapshot glitches and fails closed on persistent failures", async () => {
+  const selfPid = process.pid;
+  const selfStart = readProcessStartIdentitySync(selfPid);
+  assert.ok(selfStart, "current process must report an OS start identity");
+  assert.equal(readProcessStartIdentitySync(999_999), null);
+
+  let callCount = 0;
+  let transientCount = 0;
+  let recoveredCount = 0;
+  let persistentCount = 0;
+  const fakeSnapshot = async (): Promise<Map<number, ProcessRecord>> => {
+    callCount += 1;
+    // Fail calls 2 and 3 (transient), recover on call 4, then fail persistently from call 5 onward.
+    if (callCount === 2 || callCount === 3 || callCount >= 5) {
+      throw new Error("simulated ps timeout");
+    }
+    return new Map<number, ProcessRecord>([
+      [selfPid, { parent: 1, group: selfPid, state: "S", started: selfStart! }],
+      [424_242, { parent: selfPid, group: 424_242, state: "S", started: "Wed Dec  2 10:00:00 2026" }]
+    ]);
+  };
+  const tree = new CommandProcessTree(424_242, {
+    snapshot: fakeSnapshot,
+    signal: () => {},
+    now: () => performance.now(),
+    pause: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  });
+  await tree.observe(); // call 1 succeeds
+  const observer = startProcessTreeObserver(tree, {
+    intervalMs: 10,
+    maxConsecutiveFailures: 3,
+    isActive: () => persistentCount === 0,
+    onTransientFailure: () => {
+      transientCount += 1;
+    },
+    onRecovered: () => {
+      recoveredCount += 1;
+    },
+    onPersistentFailure: () => {
+      persistentCount += 1;
+    }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  await observer.stop();
+  assert.equal(recoveredCount, 1, "transient failures must recover without poisoning");
+  assert.equal(persistentCount, 1, "persistent failures must still fail closed");
+  assert.ok(transientCount >= 2);
+});
+
+test("CommandProcessTree.terminate retries transient snapshot failures within budget", async () => {
+  const selfPid = process.pid;
+  const selfStart = readProcessStartIdentitySync(selfPid)!;
+  let calls = 0;
+  const tree = new CommandProcessTree(424_243, {
+    snapshot: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Map<number, ProcessRecord>([
+          [selfPid, { parent: 1, group: selfPid, state: "S", started: selfStart }],
+          [424_243, { parent: selfPid, group: 424_243, state: "S", started: "Wed Dec  2 10:00:00 2026" }]
+        ]);
+      }
+      if (calls === 2) {
+        throw new Error("transient ps timeout during terminate");
+      }
+      return new Map<number, ProcessRecord>([
+        [selfPid, { parent: 1, group: selfPid, state: "S", started: selfStart }]
+      ]);
+    },
+    signal: () => {},
+    now: () => performance.now(),
+    pause: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  });
+  await tree.observe();
+  await tree.terminate();
+  assert.ok(calls >= 3);
+});
+
+test("mid-turn Antigravity quota banner cools provider, preserves partial output, settles cleanly, and reallocates next task", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ag-quota-")));
+  const journalDir = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const policy = makeSubagentPolicy(["antigravity-gemini", "copilot"]);
+  COOLDOWNS.clear("antigravity-gemini");
+  COOLDOWNS.clear("copilot");
+  const scripted = createScriptedAcpTransport(async (_prompt, index) => {
+    if (index === 1) {
+      return {
+        text: "I started reading the repository files.\n⚠️ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h15m."
+      };
+    }
+    return { text: "FALLBACK_SUCCEEDED" };
+  });
+  const manager = new XacpxSessionManager({
+    policy,
+    acpTransportFactory: scripted.factory
+  });
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: root,
+    coordinatorJournalDirectory: journalDir,
+    repositoryRoot: REPO_ROOT
+  });
+  try {
+    const coordinatorSession = "coord-ag-quota";
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession,
+      workspace: root
+    });
+    const first = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession,
+      targetAgent: "explorer",
+      cwd: root,
+      task: "inspect repo"
+    });
+    const firstWatch = await rpcOk<{ task: { status: string; resultText: string; summary: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession, taskId: first.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(firstWatch.task.status, "failed");
+    assert.match(firstWatch.task.resultText, /I started reading/u);
+    assert.match(firstWatch.task.summary, /Individual quota reached/u);
+    assert.equal(
+      COOLDOWNS.isCooling("antigravity-gemini", Date.now()),
+      true,
+      "antigravity-gemini must be cooled down after mid-turn quota banner"
+    );
+    assert.equal(
+      manager.hasUncertainCoordinatorCleanup(coordinatorSession),
+      false,
+      "cleanly settled quota failure must not leave coordinator cleanup uncertain"
+    );
+    // Next delegation should proceed immediately without ORCHESTRATION_RECOVERY_REQUIRED
+    // and route to the eligible fallback provider (copilot).
+    const second = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+      sourceHandle: coordinatorSession,
+      targetAgent: "explorer",
+      cwd: root,
+      task: "retry on eligible provider"
+    });
+    const secondWatch = await rpcOk<{ task: { status: string; resultText: string; summary: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession, taskId: second.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(secondWatch.task.status, "completed");
+    assert.equal(secondWatch.task.resultText, "FALLBACK_SUCCEEDED");
+    assert.match(secondWatch.task.summary, /copilot\//u);
+  } finally {
+    await ipc.close();
+    await manager.closeAllSessions();
+    COOLDOWNS.clear("antigravity-gemini");
+    COOLDOWNS.clear("copilot");
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("OpenCLI durable execution store handles lost responses, idempotency, graceful shutdown, and crash fail-closed", async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-store-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const storeDir = path.join(root, "opencli-executions");
+  const store = new OpencliExecutionStore(storeDir, "instance-1");
+  const token = "opencli-resilience-token";
+  let runInvocations = 0;
+  let isDropResponseOnce = false;
+  let blockTurn: (() => void) | null = null;
+  let nextMode: "ok" | "provider_fail" | "hang" = "ok";
+
+  const service = createOpencliHealthServer({
+    roleTurnToken: token,
+    executionStore: store,
+    run: async ({ signal, onSpawned }) => {
+      runInvocations += 1;
+      onSpawned?.(process.pid, readProcessStartIdentitySync(process.pid));
+      if (nextMode === "provider_fail") {
+        throw new OpencliCommandError("Gemini quota exhausted", "MODEL_LIMIT", 1, {
+          settled: true,
+          settlementReason: "provider_failed"
+        });
+      }
+      if (nextMode === "hang") {
+        return await new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(
+              new OpencliCommandError("turn cancelled", "CANCELLED", null, {
+                settled: true,
+                settlementReason: "cancelled"
+              })
+            );
+          });
+          blockTurn = () => {};
+        });
+      }
+      return [{ response: "OPENCLI_OK", conversationId: "conv-123" }];
+    }
+  });
+
+  const server = createServer((request, response) => {
+    if (isDropResponseOnce && request.url === "/internal/role-turn") {
+      isDropResponseOnce = false;
+      // Let the handler complete and record terminal settlement, then destroy the
+      // socket before the client can read the response body.
+      const originalEnd = response.end.bind(response);
+      response.end = ((..._arguments: unknown[]) => {
+        response.socket?.destroy();
+        return response;
+      }) as typeof response.end;
+      void service.handle(request, response).finally(() => {
+        response.end = originalEnd;
+      });
+      return;
+    }
+    void service.handle(request, response);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await service.close();
+    store.close();
+    server.closeAllConnections();
+    server.close();
+  });
+
+  const port = (server.address() as AddressInfo).port;
+  const previousEnvironment = {
+    [OPENCLI_ROUTER_AUTH_VARIABLE]: process.env[OPENCLI_ROUTER_AUTH_VARIABLE],
+    CODEX_OPENCLI_PROXY_HOST: process.env.CODEX_OPENCLI_PROXY_HOST,
+    CODEX_OPENCLI_PROXY_PORT: process.env.CODEX_OPENCLI_PROXY_PORT
+  };
+  process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = token;
+  process.env.CODEX_OPENCLI_PROXY_HOST = "127.0.0.1";
+  process.env.CODEX_OPENCLI_PROXY_PORT = String(port);
+  t.after(() => {
+    for (const [k, v] of Object.entries(previousEnvironment)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  // 1. Lost HTTP response after execution completes recovers via GET /internal/role-turns/:id without replaying!
+  const exec1 = randomUUID();
+  isDropResponseOnce = true;
+  const task1 = buildOpencliRoleTaskSpec({
+    executionId: exec1,
+    role: "explorer",
+    provider: "opencli-chatgpt",
+    model: "opencli-chatgpt-balanced",
+    sessionId: "s1",
+    workspace: REPO_ROOT,
+    mcpApp: "AutoDev explorer",
+    systemPrompt: "",
+    task: "Reply OK"
+  });
+  const recovered = await runOpencliRoleTurn(task1);
+  assert.deepEqual(recovered, {
+    outputText: "OPENCLI_OK",
+    exitCode: 0,
+    conversationId: "conv-123"
+  });
+  assert.equal(runInvocations, 1, "lost HTTP response must recover without replaying");
+
+  // 2. Re-sending the same executionId is idempotent (no second run), and digest conflict returns 409.
+  const duplicate = await runOpencliRoleTurn(task1);
+  assert.equal(duplicate.outputText, "OPENCLI_OK");
+  assert.equal(runInvocations, 1, "idempotent executionId must never replay");
+  await assert.rejects(
+    runOpencliRoleTurn({ ...task1, prompt: "Different prompt!" }),
+    (error: unknown) =>
+      error instanceof OpencliCommandError &&
+      error.code === "EXECUTION_CONFLICT" &&
+      error.settled === true
+  );
+  assert.equal(runInvocations, 1);
+
+  // 3. Authoritative provider failure returns settled: true.
+  const exec2 = randomUUID();
+  nextMode = "provider_fail";
+  await assert.rejects(
+    runOpencliRoleTurn({ ...task1, executionId: exec2 }),
+    (error: unknown) =>
+      error instanceof OpencliCommandError &&
+      error.code === "MODEL_LIMIT" &&
+      error.settled === true &&
+      error.settlementReason === "provider_failed"
+  );
+  const queried = await queryOpencliRoleTurn(exec2);
+  assert.equal(queried.status, "found");
+  assert.equal(queried.execution.settled, true);
+  assert.equal(queried.execution.state, "failed");
+
+  // 4. Cancellation endpoint settles an in-flight turn cleanly.
+  const exec3 = randomUUID();
+  nextMode = "hang";
+  const inFlight = runOpencliRoleTurn({ ...task1, executionId: exec3 }).catch(
+    (error: unknown) => error
+  );
+  while (!blockTurn) await new Promise((r) => setTimeout(r, 10));
+  const cancelled = await cancelOpencliRoleTurn(exec3);
+  assert.equal(cancelled.status, "found");
+  assert.equal(cancelled.execution.settled, true);
+  assert.equal(cancelled.execution.state, "cancelled");
+  const error3 = await inFlight;
+  assert.ok(error3 instanceof OpencliCommandError && error3.settled === true);
+
+  // 5. Durable SQLite file has 0600 permissions and startup reconciliation marks crashed running turns unsettled.
+  const sqliteFile = path.join(storeDir, "executions.sqlite");
+  assert.ok(existsSync(sqliteFile));
+  assert.equal(statSync(sqliteFile).mode & 0o077, 0);
+
+  const crashAdmittedId = randomUUID();
+  const crashRunningId = randomUUID();
+  store.admit({
+    executionId: crashAdmittedId,
+    role: "explorer",
+    provider: "opencli-chatgpt",
+    model: "opencli-chatgpt-balanced",
+    conversationId: null,
+    requestDigest: "digest-admitted"
+  });
+  store.admit({
+    executionId: crashRunningId,
+    role: "explorer",
+    provider: "opencli-chatgpt",
+    model: "opencli-chatgpt-balanced",
+    conversationId: null,
+    requestDigest: "digest-running"
+  });
+  store.markRunning(crashRunningId, 999_998, "Wed Dec  2 10:00:00 2026");
+
+  // Reopen store as a new service instance simulating a crash restart.
+  const restarted = new OpencliExecutionStore(storeDir, "instance-2");
+  try {
+    const recAdmitted = restarted.get(crashAdmittedId);
+    assert.equal(recAdmitted?.settled, true);
+    assert.equal(recAdmitted?.settlementReason, "rejected_before_start");
+    const recRunning = restarted.get(crashRunningId);
+    assert.equal(recRunning?.settled, false);
+    assert.equal(recRunning?.settlementReason, "cleanup_unverified");
+  } finally {
+    restarted.close();
+  }
+});
+
+test("scoped autonomous recovery isolates unresolved paths, preserves healthy persistent workers, and auto-reconciles OpenCLI and ACP settlement", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-scoped-rec-")));
+  const packageA = path.join(root, "pkg-a");
+  const packageB = path.join(root, "pkg-b");
+  mkdirSync(packageA);
+  mkdirSync(packageB);
+  const journalDir = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const policy = makeSubagentPolicy(["copilot"]);
+  COOLDOWNS.clear("copilot");
+
+  const scripted = createScriptedAcpTransport(async (prompt) => {
+    if (prompt.includes("FAIL_CLEANUP_A")) {
+      return { text: "partial-a", failClose: true };
+    }
+    return { text: `DONE:${prompt}` };
+  });
+  const manager = new XacpxSessionManager({
+    policy,
+    acpTransportFactory: scripted.factory
+  });
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: root,
+    coordinatorJournalDirectory: journalDir,
+    repositoryRoot: REPO_ROOT
+  });
+  try {
+    const coord = "coord-scoped";
+    const otherCoord = "coord-independent";
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession: coord,
+      workspace: root
+    });
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession: otherCoord,
+      workspace: root
+    });
+
+    // 1. Establish a healthy persistent worker in pkg-b.
+    const healthyTask = await rpcOk<{ taskId: string; workerSession: string }>(
+      socketPath,
+      "delegate.request",
+      {
+        sourceHandle: coord,
+        targetAgent: "worker",
+        cwd: packageB,
+        task: "ESTABLISH_B"
+      }
+    );
+    const healthyWatch = await rpcOk<{ task: { status: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession: coord, taskId: healthyTask.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(healthyWatch.task.status, "completed");
+
+    // 2. Run a parallel worker in pkg-a whose cleanup fails (uncertain receipt).
+    const brokenTask = await rpcOk<{ taskId: string; workerSession: string }>(
+      socketPath,
+      "delegate.request",
+      {
+        sourceHandle: coord,
+        targetAgent: "worker",
+        cwd: packageA,
+        parallel: true,
+        task: "FAIL_CLEANUP_A"
+      }
+    );
+    const brokenWatch = await rpcOk<{ task: { status: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession: coord, taskId: brokenTask.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(brokenWatch.task.status, "failed");
+
+    // 3. Overlapping work in pkg-a MUST be blocked with ORCHESTRATION_RECOVERY_REQUIRED!
+    const blockedA = await sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coord,
+      targetAgent: "worker",
+      cwd: packageA,
+      task: "MUST_BLOCK_A"
+    });
+    assert.equal(blockedA.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+    assert.match(blockedA.error?.message ?? "", /pkg-a/u);
+
+    // 4. Disjoint work in pkg-b AND messaging the healthy persistent worker in pkg-b MUST SUCCEED!
+    const followUpB = await rpcOk<{ status: string; resultText: string }>(
+      socketPath,
+      "agent.send",
+      {
+        coordinatorSession: coord,
+        to: healthyTask.workerSession,
+        message: "FOLLOWUP_B"
+      }
+    );
+    assert.equal(followUpB.status, "injected");
+    assert.match(followUpB.resultText, /FOLLOWUP_B/u);
+
+    // 5. Concurrent independent conversation MUST SUCCEED without interference!
+    const otherTask = await rpcOk<{ taskId: string }>(
+      socketPath,
+      "delegate.request",
+      {
+        sourceHandle: otherCoord,
+        targetAgent: "explorer",
+        cwd: packageA,
+        task: "OTHER_CONVERSATION"
+      }
+    );
+    const otherWatch = await rpcOk<{ task: { status: string } }>(
+      socketPath,
+      "task.watch",
+      {
+        coordinatorSession: otherCoord,
+        taskId: otherTask.taskId,
+        timeoutMs: 5000
+      }
+    );
+    assert.equal(otherWatch.task.status, "completed");
+
+    // 6. Inspect reports structured blockingScopes and uncertainWorkers.
+    const inspection = ipc.operatorRecovery({
+      action: "inspect",
+      coordinatorSession: coord,
+      workspace: root
+    }) as {
+      recoveryState: string;
+      blockingScopes: Array<{ cwd?: string; workerSession?: string }>;
+      uncertainWorkers: string[];
+      executorReceipts: Array<{ ticketId: string; state: string }>;
+    };
+    assert.equal(inspection.recoveryState, "active_cleanup");
+    assert.ok(
+      inspection.blockingScopes.some(
+        (scope) =>
+          scope.cwd === packageA &&
+          scope.workerSession === brokenTask.workerSession
+      )
+    );
+    assert.deepEqual(inspection.uncertainWorkers, [brokenTask.workerSession]);
+
+    // 7. Write settled=1\n for the broken pkg-a worker's receipt; verify pkg-a unblocks
+    // while the healthy persistent worker in pkg-b stays pinned and reusable!
+    const brokenScope = inspection.blockingScopes.find(
+      (s) => s.workerSession === brokenTask.workerSession
+    ) as { ticketId?: string } | undefined;
+    assert.ok(brokenScope?.ticketId);
+    const brokenTicketId = brokenScope.ticketId;
+    const coordHash = readdirSync(journalDir).find((entry) =>
+      existsSync(
+        path.join(journalDir, entry, `executor-${brokenTicketId}.receipt`)
+      )
+    )!;
+    appendFileSync(
+      path.join(journalDir, coordHash, `executor-${brokenTicketId}.receipt`),
+      ACP_EXECUTOR_SETTLED
+    );
+
+    // Delegation in pkg-a should now automatically reconcile and succeed!
+    const unblockedA = await rpcOk<{ taskId: string }>(
+      socketPath,
+      "delegate.request",
+      {
+        sourceHandle: coord,
+        targetAgent: "worker",
+        cwd: packageA,
+        task: "UNBLOCKED_A"
+      }
+    );
+    const unblockedWatch = await rpcOk<{ task: { status: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession: coord, taskId: unblockedA.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(unblockedWatch.task.status, "completed");
+    // Healthy persistent worker in pkg-b is STILL pinned!
+    assert.ok(
+      manager.getPinnedSession(healthyTask.workerSession),
+      "healthy persistent worker must survive recovery of an unrelated uncertain worker"
+    );
+  } finally {
+    await ipc.close();
+    await manager.closeAllSessions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("startup unleased journal reconciliation clears settled journals and preserves genuinely failed ones", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-unleased-")));
+  const journalDir = path.join(root, "journal");
+  const ws = path.join(root, "ws");
+  mkdirSync(ws);
+  try {
+    // Journal 1: OpenCLI ticket confirmed settled by authority.
+    let ticketOpencli = "";
+    const index1 = openXacpxCoordinatorJournal(journalDir, "coord-opencli-settled", ws);
+    index1.save({
+      version: 1,
+      coordinatorSession: "coord-opencli-settled",
+      workspaceRoot: ws,
+      createdAt: new Date().toISOString(),
+      mayHaveExecuted: true,
+      recoveryTickets: [],
+      tasks: [],
+      groups: [],
+      peers: []
+    });
+    const t1 = index1.createAttributedTicket(
+      (id) => {
+        ticketOpencli = id;
+        index1.save({
+          version: 1,
+          coordinatorSession: "coord-opencli-settled",
+          workspaceRoot: ws,
+          createdAt: new Date().toISOString(),
+          mayHaveExecuted: true,
+          recoveryTickets: [id],
+          tasks: [],
+          groups: [],
+          peers: []
+        });
+      },
+      {
+        workerSession: "child-1",
+        taskId: "task-1",
+        role: "explorer",
+        provider: "opencli-chatgpt",
+        model: "opencli-chatgpt-balanced",
+        transport: "opencli"
+      }
+    );
+    const { closeSync, writeSync } = await import("node:fs");
+    closeSync(t1.receipt);
+    if (t1.diagnostics !== undefined) closeSync(t1.diagnostics);
+    index1.close();
+
+    // Journal 2: ACP ticket with failed=termination_failed (must stay dirty!).
+    const index2 = openXacpxCoordinatorJournal(journalDir, "coord-acp-failed", ws);
+    const t2 = index2.createAttributedTicket(
+      (id) => {
+        index2.save({
+          version: 1,
+          coordinatorSession: "coord-acp-failed",
+          workspaceRoot: ws,
+          createdAt: new Date().toISOString(),
+          mayHaveExecuted: true,
+          recoveryTickets: [id],
+          tasks: [],
+          groups: [],
+          peers: []
+        });
+      },
+      {
+        workerSession: "child-2",
+        taskId: "task-2",
+        role: "worker",
+        provider: "codex",
+        model: "gpt-6-luna",
+        transport: "acp"
+      }
+    );
+    writeSync(t2.receipt, "failed=termination_failed\n");
+    closeSync(t2.receipt);
+    if (t2.diagnostics !== undefined) closeSync(t2.diagnostics);
+    index2.close();
+
+    const result = await reconcileUnleasedCoordinatorJournals(journalDir, {
+      reconcileOpencli: async (executionId) =>
+        executionId === ticketOpencli
+          ? { settled: true, reason: "service_shutdown_settled" }
+          : null
+    });
+    assert.deepEqual(result.reconciled, ["coord-opencli-settled"]);
+    assert.deepEqual(result.remainingDirty, ["coord-acp-failed"]);
+
+    const listed = listCoordinatorJournals(journalDir);
+    const opencliSummary = listed.find(
+      (entry) => entry.coordinatorSession === "coord-opencli-settled"
+    );
+    const failedSummary = listed.find(
+      (entry) => entry.coordinatorSession === "coord-acp-failed"
+    );
+    assert.equal(opencliSummary?.recoveryState, "none");
+    assert.equal(failedSummary?.recoveryState, "genuinely_unresolved");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Commands MCP lease detects PID reuse via OS start identity and scheduler auto-reconciles late supervisor settlement", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-cmd-lease-")));
+  const runDir = path.join(root, "run");
+  mkdirSync(runDir, { mode: 0o700 });
+  try {
+    // 1. PID reuse: write a lock pointing to our own live PID, but with an old start time.
+    const lockFile = path.join(runDir, "command-reuse0123456789ab.lock");
+    writeFileSync(
+      lockFile,
+      [
+        `holder=${process.pid}`,
+        "holder-start=Mon Jan  1 00:00:00 2020",
+        "prepared=1",
+        `command=${process.pid}`,
+        "command-start=Mon Jan  1 00:00:00 2020",
+        "supervised-settled=1"
+      ].join("\n") + "\n",
+      { mode: 0o600 }
+    );
+    const reports = inspectCommandLeases(runDir);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.isHolderAlive, false, "PID with mismatched start identity must not look alive");
+    assert.equal(reports[0]?.isCommandAlive, false, "command PID with mismatched start identity must not look alive");
+    assert.equal(reports[0]?.state, "abandoned");
+
+    // 2. Late supervisor settlement clears uncertain workspace in CommandScheduler
+    // and createWorkspaceLease.reconcileSettled() clears settled abandoned locks.
+    const lateWsKey = "abcd0123456789ef";
+    const lateLock = path.join(runDir, `command-${lateWsKey}.lock`);
+    writeFileSync(
+      lateLock,
+      [
+        "holder=999997",
+        "holder-start=Mon Jan  1 00:00:00 2020",
+        "prepared=1",
+        "command=999996",
+        "command-start=Mon Jan  1 00:00:00 2020",
+        "uncertain=1"
+      ].join("\n") + "\n",
+      { mode: 0o600 }
+    );
+    const lateLease = createWorkspaceLease(runDir, lateWsKey);
+    assert.equal(
+      lateLease.reconcileSettled(),
+      false,
+      "unsettled uncertain lease must remain locked"
+    );
+    const scheduler = new CommandScheduler();
+    const makeLease = () => ({
+      descriptor: -1,
+      markPrepared: () => {},
+      markSupervised: () => {},
+      markCommand: () => {},
+      noteCommand: () => {},
+      markUncertain: () => {},
+      release: () => {}
+    });
+    const firstOutcome = await scheduler.submit({
+      workspace: root,
+      commandId: "echo",
+      signal: new AbortController().signal,
+      timeoutMs: 5000,
+      authorize: () => {},
+      acquire: () => makeLease(),
+      reconcileSettled: () => lateLease.reconcileSettled(),
+      run: async (_signal, _lease, cleanupUncertain) => {
+        cleanupUncertain();
+        return {
+          commandId: "echo",
+          status: "failed",
+          exitCode: null,
+          durationMs: 10,
+          stdout: "",
+          stderr: "cleanup timeout",
+          outputTruncated: false
+        };
+      }
+    });
+    assert.equal(firstOutcome.cleanupVerified, false);
+
+    // While lock is still unsettled, scheduler refuses new work for the workspace.
+    const blockedOutcome = await scheduler.submit({
+      workspace: root,
+      commandId: "echo",
+      signal: new AbortController().signal,
+      timeoutMs: 5000,
+      authorize: () => {},
+      acquire: () => makeLease(),
+      reconcileSettled: () => lateLease.reconcileSettled(),
+      run: async () => {
+        throw new Error("must not execute while uncertain");
+      }
+    });
+    assert.equal(blockedOutcome.result.status, "infrastructure_error");
+    assert.match(blockedOutcome.result.stderr, /reconcil|uncertain/iu);
+
+    // Detached supervisor writes supervised-settled=1 and exits: next run reconciles automatically!
+    appendFileSync(lateLock, "supervised-settled=1\n");
+    const recoveredOutcome = await scheduler.submit({
+      workspace: root,
+      commandId: "echo",
+      signal: new AbortController().signal,
+      timeoutMs: 5000,
+      authorize: () => {},
+      acquire: () => makeLease(),
+      reconcileSettled: () => lateLease.reconcileSettled(),
+      run: async () => ({
+        commandId: "echo",
+        status: "succeeded",
+        exitCode: 0,
+        durationMs: 5,
+        stdout: "recovered\n",
+        stderr: "",
+        outputTruncated: false
+      })
+    });
+    assert.equal(recoveredOutcome.result.status, "succeeded");
+    assert.equal(recoveredOutcome.result.stdout, "recovered\n");
+    assert.equal(existsSync(lateLock), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("ChatGPT backend pool recycles stale xacpx frontend once on ORCHESTRATION_SESSION_GENERATION_LOST", async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-pool-recycle-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const counterFile = path.join(root, "spawns.txt");
+  const fakeXacpx = path.join(root, "fake-xacpx.mjs");
+  writeFileSync(
+    fakeXacpx,
+    `import { appendFileSync, readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const counterFile = ${JSON.stringify(counterFile)};
+appendFileSync(counterFile, "1\\n");
+const spawnNumber = readFileSync(counterFile, "utf8").trim().split("\\n").length;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: "2025-03-26",
+        capabilities: { tools: {} },
+        serverInfo: { name: "fake-xacpx", version: "1.0.0" }
+      }
+    }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        tools: [{ name: "task_list", description: "list", inputSchema: { type: "object" } }]
+      }
+    }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    if (spawnNumber === 1) {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "ORCHESTRATION_SESSION_GENERATION_LOST: The Router worker that owned this XACPX coordinator is gone." }]
+        }
+      }) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          content: [{ type: "text", text: "RECOVERED_ON_SPAWN_" + spawnNumber }]
+        }
+      }) + "\\n");
+    }
+  }
+});
+`,
+    { mode: 0o755 }
+  );
+
+  const pool = await startChatgptBackendPool(
+    {
+      version: 1,
+      servers: {
+        xacpx: {
+          kind: "stdio",
+          server: "xacpx",
+          command: process.execPath,
+          args: [fakeXacpx],
+          cwd: root,
+          tools: ["task_list"]
+        }
+      }
+    },
+    {
+      token: "pool-recycle-token",
+      gatewayEnv: {
+        HOME: root,
+        PATH: process.env.PATH ?? "/usr/bin:/bin"
+      }
+    }
+  );
+  t.after(() => pool.close());
+
+  const headers = {
+    authorization: `Bearer ${pool.token}`,
+    "content-type": "application/json",
+    accept: "application/json"
+  };
+  const initRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0" }
+      }
+    })
+  });
+  assert.equal(initRes.status, 200);
+  const mcpSession = initRes.headers.get("mcp-session-id")!;
+
+  const callRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+    method: "POST",
+    headers: { ...headers, "mcp-session-id": mcpSession },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "task_list", arguments: {} }
+    })
+  });
+  assert.equal(callRes.status, 200);
+  const payload = (await callRes.json()) as {
+    result?: { isError?: boolean; content?: Array<{ text?: string }> };
+  };
+  assert.notEqual(payload.result?.isError, true);
+  assert.equal(payload.result?.content?.[0]?.text, "RECOVERED_ON_SPAWN_2");
+});
+
+test("Control API /control/diagnostics/recovery and CLI xacpx list expose actionable recovery status", async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-diag-rec-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const codexHome = path.join(root, "codex");
+  const runDir = path.join(codexHome, "run");
+  const journalDir = path.join(runDir, "xacpx-coordinators");
+  const ws = path.join(root, "ws");
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(ws);
+  chmodSync(runDir, 0o700);
+
+  const journal = openXacpxCoordinatorJournal(journalDir, "diag-coord", ws);
+  const ticket = journal.createAttributedTicket(
+    (id) => {
+      journal.save({
+        version: 1,
+        coordinatorSession: "diag-coord",
+        workspaceRoot: ws,
+        createdAt: new Date().toISOString(),
+        mayHaveExecuted: true,
+        recoveryTickets: [id],
+        tasks: [],
+        groups: [],
+        peers: []
+      });
+    },
+    {
+      workerSession: "child-diag",
+      taskId: "task-diag",
+      role: "explorer",
+      provider: "copilot",
+      model: "copilot",
+      transport: "acp"
+    }
+  );
+  const { closeSync, writeSync } = await import("node:fs");
+  writeSync(ticket.receipt, "failed=observation_failed\n");
+  closeSync(ticket.receipt);
+  if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
+  journal.close();
+
+  // CLI list command
+  assert.equal(dispatchXacpxRecoveryCommand("list", ["--dirty"], journalDir), 0);
+
+  // Control API diagnostics endpoint
+  const server = createServer((request, res) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    void handleControlApiDiagnosticsRequest(request, res, pathname, { codexHome });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const jsonRes = await fetch(
+    `http://127.0.0.1:${port}${CONTROL_API_DIAGNOSTICS_PATH}/recovery?dirtyOnly=1`
+  );
+  assert.equal(jsonRes.status, 200);
+  const body = (await jsonRes.json()) as {
+    summary: { blockedCoordinators: number };
+    xacpxCoordinators: Array<{
+      coordinatorSession: string;
+      recoveryState: string;
+      blockingScopes: Array<{ failureReason?: string }>;
+    }>;
+  };
+  assert.equal(body.summary.blockedCoordinators, 1);
+  assert.equal(body.xacpxCoordinators[0]?.coordinatorSession, "diag-coord");
+  assert.equal(
+    body.xacpxCoordinators[0]?.recoveryState,
+    "failed_process_observation"
+  );
+  assert.equal(
+    body.xacpxCoordinators[0]?.blockingScopes[0]?.failureReason,
+    "observation_failed"
+  );
+
+  const textRes = await fetch(
+    `http://127.0.0.1:${port}${CONTROL_API_DIAGNOSTICS_PATH}/recovery?format=text`
+  );
+  assert.equal(textRes.status, 200);
+  const text = await textRes.text();
+  assert.match(text, /failed_process_observation/u);
+  assert.match(text, /diag-coord/u);
+});
+
+test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI turns auto-reconcile via authority", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-xacpx-opencli-")));
+  const journalDir = path.join(root, "journal");
+  const socketPath = path.join(root, "ipc.sock");
+  const policy = makeSubagentPolicy(["opencli-chatgpt"]);
+  COOLDOWNS.clear("opencli-chatgpt");
+
+  let mode: "settled_fail" | "unsettled_disconnect" | "ok" = "settled_fail";
+  let isAuthoritySettled = false;
+  let capturedExecutionId: string | undefined;
+
+  const manager = new XacpxSessionManager({
+    policy,
+    opencliRunner: async (task) => {
+      capturedExecutionId = task.executionId;
+      if (mode === "settled_fail") {
+        throw new OpencliCommandError("temporary site error", "COMMAND_EXEC", 1, {
+          settled: true,
+          settlementReason: "provider_failed",
+          executionId: task.executionId
+        });
+      }
+      if (mode === "unsettled_disconnect") {
+        throw new OpencliCommandError(
+          "OpenCLI browser service unavailable",
+          "COMMAND_EXEC",
+          null,
+          { settled: false, executionId: task.executionId }
+        );
+      }
+      return { outputText: "OPENCLI_DELEGATED_OK", exitCode: 0, conversationId: "chat-ok-1" };
+    },
+    opencliReconciler: async (executionId) => {
+      if (!isAuthoritySettled || executionId !== capturedExecutionId) {
+        return {
+          status: "found",
+          durable: true,
+          execution: {
+            executionId,
+            role: "github-worker",
+            provider: "opencli-chatgpt",
+            model: "opencli-chatgpt-balanced",
+            conversationId: null,
+            state: "running",
+            settled: false,
+            settlementReason: null,
+            result: null,
+            error: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            settledAt: null
+          }
+        };
+      }
+      return {
+        status: "found",
+        durable: true,
+        execution: {
+          executionId,
+          role: "github-worker",
+          provider: "opencli-chatgpt",
+          model: "opencli-chatgpt-balanced",
+          conversationId: null,
+          state: "cancelled",
+          settled: true,
+          settlementReason: "cancelled",
+          result: null,
+          error: { message: "turn cancelled", code: "CANCELLED", exitCode: null },
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          settledAt: new Date().toISOString()
+        }
+      };
+    }
+  });
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: root,
+    coordinatorJournalDirectory: journalDir,
+    repositoryRoot: REPO_ROOT
+  });
+  try {
+    const coord = "coord-opencli-rec";
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession: coord,
+      workspace: root
+    });
+
+    // 1. Clean settled OpenCLI provider failure does NOT quarantine the coordinator.
+    const t1 = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+      sourceHandle: coord,
+      targetAgent: "github-worker",
+      cwd: root,
+      task: "first opencli turn"
+    });
+    const w1 = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
+      coordinatorSession: coord,
+      taskId: t1.taskId,
+      timeoutMs: 5000
+    });
+    assert.equal(w1.task.status, "failed");
+    assert.equal(manager.hasUncertainCoordinatorCleanup(coord), false);
+    COOLDOWNS.clear("opencli-chatgpt");
+
+    // 2. Unsettled transport disconnect blocks overlapping scope until OpenCLI authority settles.
+    mode = "unsettled_disconnect";
+    const t2 = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+      sourceHandle: coord,
+      targetAgent: "github-worker",
+      cwd: root,
+      task: "disconnect opencli turn"
+    });
+    const w2 = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
+      coordinatorSession: coord,
+      taskId: t2.taskId,
+      timeoutMs: 5000
+    });
+    assert.equal(w2.task.status, "failed");
+    assert.ok(capturedExecutionId);
+    COOLDOWNS.clear("opencli-chatgpt");
+
+    const blocked = await sendIpc(socketPath, "delegate.request", {
+      sourceHandle: coord,
+      targetAgent: "github-worker",
+      cwd: root,
+      task: "blocked while running"
+    });
+    assert.equal(blocked.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
+
+    // 3. Once OpenCLI authority reports settled: true, next delegation reconciles automatically!
+    isAuthoritySettled = true;
+    mode = "ok";
+    const t3 = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+      sourceHandle: coord,
+      targetAgent: "github-worker",
+      cwd: root,
+      task: "recovered opencli turn"
+    });
+    const w3 = await rpcOk<{ task: { status: string; resultText: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession: coord, taskId: t3.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(w3.task.status, "completed");
+    assert.equal(w3.task.resultText, "OPENCLI_DELEGATED_OK");
+  } finally {
+    await ipc.close();
+    await manager.closeAllSessions();
+    COOLDOWNS.clear("opencli-chatgpt");
+    rmSync(root, { recursive: true, force: true });
+  }
+});

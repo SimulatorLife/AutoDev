@@ -13,8 +13,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-
-import { isRecord } from "@simulatorlife/autodev-core";
+import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import {
@@ -74,7 +73,7 @@ test("standing project policy discovers unregistered workspaces without granting
     f.policy
       .list()
       .map((entry) => entry.name)
-      .sort(),
+      .sort(compareStrings),
     ["AutoDev", "RacingGame"]
   );
   assert.equal(f.policy.resolve("racinggame"), f.projectB);
@@ -442,8 +441,8 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         _meta: meta(conversation)
       });
     assert.deepEqual(
-      (await workspace.listTools()).tools.map((tool) => tool.name).sort(),
-      [...WORKSPACE_CONTROL_TOOLS].sort()
+      (await workspace.listTools()).tools.map((tool) => tool.name).sort(compareStrings),
+      [...WORKSPACE_CONTROL_TOOLS].sort(compareStrings)
     );
     assert.match(
       content(

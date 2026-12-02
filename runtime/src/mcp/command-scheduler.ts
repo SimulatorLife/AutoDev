@@ -647,7 +647,9 @@ export class CommandScheduler {
         try {
           request.observeCleanup?.(isCleanupVerified);
         } catch {
-          /* telemetry is not authority */
+          /*
+          telemetry is not authority
+          */
         }
       }
       this.running.delete(execution);

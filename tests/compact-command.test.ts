@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const source = readFileSync(
   new URL("../.rulesync/commands/compact.md", import.meta.url),
   "utf8"
@@ -94,8 +97,8 @@ const fixtures = JSON.parse(
 
 test("regression scenarios are complete and consistent", () => {
   assert.deepEqual(
-    fixtures.map((item) => item.id).sort(),
-    Object.keys(policyCases).sort()
+    fixtures.map((item) => item.id).sort(compareStrings),
+    Object.keys(policyCases).sort(compareStrings)
   );
   for (const item of fixtures) {
     assert.ok(item.conversation.length > 30);

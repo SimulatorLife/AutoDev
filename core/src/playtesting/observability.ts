@@ -57,7 +57,7 @@ export interface PlaytestEventTaxonomy {
   readonly events: readonly PlaytestEventDefinition[];
 }
 
-function nonEmpty(value: unknown): value is string {
+function isNonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -91,7 +91,7 @@ function assertEventSource(source: unknown): void {
   }
   if (source.kind === "game") {
     assertOnlyKeys(source, ["kind", "emitterId"], "Game event source");
-    if (!nonEmpty(source.emitterId)) {
+    if (!isNonEmpty(source.emitterId)) {
       throw new TypeError("Game event emitterId must be non-empty.");
     }
     return;
@@ -102,7 +102,7 @@ function assertEventSource(source: unknown): void {
       ["kind", "detectorRef", "codeHash"],
       "Detector event source"
     );
-    if (!nonEmpty(source.detectorRef) || !isHash(source.codeHash)) {
+    if (!isNonEmpty(source.detectorRef) || !isHash(source.codeHash)) {
       throw new TypeError(
         "Detector event source requires detectorRef and a SHA-256 codeHash."
       );
@@ -142,10 +142,10 @@ function assertEventDefinition(value: unknown, eventIds: Set<string>): void {
     "stepField",
     "revisionField"
   ]) {
-    if (!nonEmpty(value[key]))
+    if (!isNonEmpty(value[key]))
       throw new TypeError("Event definition " + key + " must be non-empty.");
   }
-  if (value.actorField !== null && !nonEmpty(value.actorField)) {
+  if (value.actorField !== null && !isNonEmpty(value.actorField)) {
     throw new TypeError(
       "Event actorField must be a non-empty field name or null."
     );
@@ -156,7 +156,7 @@ function assertEventDefinition(value: unknown, eventIds: Set<string>): void {
   eventIds.add(eventId);
   if (
     !Array.isArray(value.eligibilityFlags) ||
-    !value.eligibilityFlags.every(nonEmpty)
+    !value.eligibilityFlags.every(isNonEmpty)
   ) {
     throw new TypeError(
       "Event eligibilityFlags must be an array of non-empty names."
@@ -181,7 +181,7 @@ export function assertPlaytestEventTaxonomy(
   assertOnlyKeys(value, EVENT_TAXONOMY_KEYS, "Event taxonomy");
   if (value.schemaVersion !== 1)
     throw new TypeError("Event taxonomy schemaVersion must be 1.");
-  if (!nonEmpty(value.workspaceId) || !nonEmpty(value.taxonomyVersion)) {
+  if (!isNonEmpty(value.workspaceId) || !isNonEmpty(value.taxonomyVersion)) {
     throw new TypeError(
       "Event taxonomy requires workspaceId and taxonomyVersion."
     );

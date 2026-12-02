@@ -522,8 +522,8 @@ function assertDebriefStatusMatchesEpisode(
         );
       }
       if (
-        report.source.authorRole === "player" &&
-        policyId !== "smart-direct"
+        policyId !== "smart-direct" &&
+        report.source.authorRole === "player"
       ) {
         throw new TypeError(
           "Player authorship requires the approved Smart-direct policy."

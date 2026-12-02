@@ -169,7 +169,7 @@ export const PLAYTESTS_GENERIC_ADAPTER_COMMAND: readonly string[] = [
 /**
 True when this adapter is AutoDev's, not a game-supplied command.
 */
-export function usesGenericPlaytestAdapter(
+export function isGenericPlaytestAdapter(
   command: readonly string[]
 ): boolean {
   return (
@@ -198,7 +198,7 @@ const EXPORT_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const PATH_SEGMENT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const RNG_VERSION_PATTERN = /^[A-Za-z\d][A-Za-z\d._:+@-]{0,127}$/u;
 
-function validReference(value: unknown): boolean {
+function isValidReference(value: unknown): boolean {
   if (
     !isRecord(value) ||
     typeof value.export !== "string" ||
@@ -268,7 +268,7 @@ function bindingMethodsError(value: Record<string, unknown>): string | null {
   for (const [method, reference] of Object.entries(bindings)) {
     if (
       !(PLAYTESTS_BINDABLE_METHODS as readonly string[]).includes(method) ||
-      !validReference(reference)
+      !isValidReference(reference)
     ) {
       return `The binding for "${method}" is not a resolvable protocol reference.`;
     }

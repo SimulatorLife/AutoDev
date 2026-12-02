@@ -49,7 +49,7 @@ export function remoteTransportErrorMessage(error: unknown): string {
   if (
     error instanceof StreamableHTTPError &&
     typeof error.code === "number" &&
-    Number.isInteger(error.code) &&
+    Number.isSafeInteger(error.code) &&
     error.code >= 400 &&
     error.code <= 599
   ) {

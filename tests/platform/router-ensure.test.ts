@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { LaunchdClient } from "@simulatorlife/autodev-runtime/platform/launchd";
 import {
   __testing,
@@ -20,6 +21,7 @@ import {
   type RouterEnsureResult,
   runRouterEnsure
 } from "@simulatorlife/autodev-runtime/platform/router-ensure";
+
 
 function withTemporaryHome<T>(callback: (home: string) => T): T {
   const previous = process.env.CODEX_HOME;
@@ -797,7 +799,7 @@ test("runRouterEnsure returns healthy-launchd when the loaded job owns the liste
     );
     assert.equal(result.status, "healthy-launchd");
     assert.equal(result.exitCode, 0);
-    assert.deepEqual(bridgeEnsures.sort(), ["copilot", "opencli"]);
+    assert.deepEqual(bridgeEnsures.sort(compareStrings), ["copilot", "opencli"]);
   });
 });
 

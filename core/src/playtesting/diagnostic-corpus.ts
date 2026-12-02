@@ -144,7 +144,7 @@ function validateWindow(value: DiagnosticWindow, field: string): void {
   }
 }
 
-function overlaps(a: DiagnosticWindow, b: DiagnosticWindow): boolean {
+function areWindowsOverlapping(a: DiagnosticWindow, b: DiagnosticWindow): boolean {
   return (
     a.episodeId === b.episodeId &&
     a.stratumId === b.stratumId &&
@@ -211,18 +211,18 @@ function scoreSource(
   );
   const referenceOwner = new Map<number, number>();
   const predictionReference = new Map<number, number>();
-  const augment = (predictionIndex: number, visited: Set<number>): boolean => {
+  const canAugment = (predictionIndex: number, visited: Set<number>): boolean => {
     const prediction = orderedPredictions[predictionIndex]!;
     for (const [
       referenceIndex,
       orderedReference
     ] of orderedReferences.entries()) {
       const reference = orderedReference!;
-      if (!overlaps(prediction, reference) || visited.has(referenceIndex))
+      if (!areWindowsOverlapping(prediction, reference) || visited.has(referenceIndex))
         continue;
       visited.add(referenceIndex);
       const currentOwner = referenceOwner.get(referenceIndex);
-      if (currentOwner === undefined || augment(currentOwner, visited)) {
+      if (currentOwner === undefined || canAugment(currentOwner, visited)) {
         referenceOwner.set(referenceIndex, predictionIndex);
         predictionReference.set(predictionIndex, referenceIndex);
         return true;
@@ -235,7 +235,7 @@ function scoreSource(
     predictionIndex < orderedPredictions.length;
     predictionIndex += 1
   ) {
-    augment(predictionIndex, new Set());
+    canAugment(predictionIndex, new Set());
   }
 
   const matches = Array.from(
@@ -252,13 +252,13 @@ function scoreSource(
     (prediction) => !matchedPredictionIds.has(prediction.predictionId)
   );
   const unresolvedExcluded = unmatched.filter((prediction) =>
-    unresolvedReferences.some((reference) => overlaps(prediction, reference))
+    unresolvedReferences.some((reference) => areWindowsOverlapping(prediction, reference))
   );
   const falsePositives = unmatched.filter(
     (prediction) => !unresolvedExcluded.includes(prediction)
   );
   const duplicatePredictions = falsePositives.filter((prediction) =>
-    positiveReferences.some((reference) => overlaps(prediction, reference))
+    positiveReferences.some((reference) => areWindowsOverlapping(prediction, reference))
   );
   const scoredPredictions = matches.length + falsePositives.length;
   const isRecallAvailable = isCoverageComplete;

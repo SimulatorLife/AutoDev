@@ -4,6 +4,11 @@ Same-origin and bounded form parsing shared by server-side mutation routes.
 
 const CONTENT_LENGTH_PATTERN = /^\d+$/u;
 const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+const FORM_CONTENT_TYPES = new Set([
+  FORM_CONTENT_TYPE,
+  `${FORM_CONTENT_TYPE}; charset=utf-8`,
+  `${FORM_CONTENT_TYPE};charset=utf-8`
+]);
 
 /**
 Whether this request carries a URL-encoded form body.
@@ -17,11 +22,7 @@ function isUrlEncodedFormRequest(request: Request): boolean {
   const contentType = (request.headers.get("content-type") ?? "")
     .trim()
     .toLowerCase();
-  return (
-    contentType === FORM_CONTENT_TYPE ||
-    contentType === `${FORM_CONTENT_TYPE}; charset=utf-8` ||
-    contentType === `${FORM_CONTENT_TYPE};charset=utf-8`
-  );
+  return FORM_CONTENT_TYPES.has(contentType);
 }
 
 /**

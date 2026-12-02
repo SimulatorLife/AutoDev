@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -78,10 +79,10 @@ test("the list row and the workspace's own page carry the same control", () => {
 
   assert.equal(list.action, CONFIGURATION_ACTION);
   assert.equal(detail.action, CONFIGURATION_ACTION);
-  assert.deepEqual([...list.fields].sort(), [...detail.fields].sort());
+  assert.deepEqual([...list.fields].sort(compareStrings), [...detail.fields].sort(compareStrings));
   // The control writes a workspace's whole configuration: enablement, base
   // branch and role scope, and the revision the write is compared against.
-  assert.deepEqual([...new Set(list.fields)].sort(), [
+  assert.deepEqual([...new Set(list.fields)].sort(compareStrings), [
     "agentRoles",
     "agentRolesMode",
     "baseBranch",

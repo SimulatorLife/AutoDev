@@ -30,7 +30,7 @@ function* causedErrors(
   error: unknown,
   depth = 0
 ): Generator<{ code?: unknown; name?: unknown }> {
-  if (depth > 5 || typeof error !== "object" || error === null) return;
+  if (typeof error !== "object" || error === null || depth > 5) return;
   yield error;
   const wrapped = error as {
     code?: unknown;

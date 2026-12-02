@@ -183,10 +183,14 @@ launchd services and the live provider surfaces still carry the previous state.
   trusted authority), provisions private scratch, cache and task-record roots
   outside the workspace, and takes a
   workspace-wide exclusive lease so two sessions cannot race over the same
-  build outputs. The lease records its holder, command root and explicit
-  settlement. Reclaim requires settlement and dead holder/root; uncertainty
-  fails closed even if the root has exited. An operator can inspect and release
-  a lease with `autodev lease list` and `autodev lease release`. The approved
+  build outputs. The lease records its holder, command/supervisor root, OS
+  start identities (`holder-start`, `command-start`) for PID-reuse verification,
+  and explicit settlement. Reclaim requires verified settlement and dead
+  holder/root (including late `supervised-settled=1` written by an independent
+  `command-supervisor`, which `CommandScheduler` reconciles automatically);
+  unsettled uncertainty fails closed even if the root has exited. An operator
+  can inspect and release a lease with `autodev lease list`,
+  `autodev lease release`, and `GET /control/diagnostics/recovery`. The approved
   catalogue read refuses final-file symlinks, multiple hard links, and
   non-owner/group-or-other-writable files. The parent directory and installed
   Runtime still require an independently protected trust boundary.

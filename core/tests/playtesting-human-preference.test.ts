@@ -148,44 +148,46 @@ test("excess exclusions and low participant counts block preference claims", () 
     )
   );
 
-  const tooFew = classifyPlaytestPreferenceSensitivity(
-    input({
-      counts: {
-        eligibleParticipants: 4,
-        preferA: 0,
-        preferB: 4,
-        ties: 0,
-        unableToJudge: 0,
-        missing: 0
-      },
-      study: study(
-        plan({
-          minimumIndependentParticipants: 5,
-          maximumExclusionRate: 0
-        })
-      ),
-      interval: preciseInterval(0.6, 1)
-    })
-  );
+  const tooFewPlan = plan({
+    minimumIndependentParticipants: 5,
+    maximumExclusionRate: 0
+  });
+  const tooFewStudy = study(tooFewPlan);
+  const tooFewInput = input({
+    counts: {
+      eligibleParticipants: 4,
+      preferA: 0,
+      preferB: 4,
+      ties: 0,
+      unableToJudge: 0,
+      missing: 0
+    },
+    study: tooFewStudy,
+    interval: preciseInterval(0.6, 1)
+  });
+  const tooFew = classifyPlaytestPreferenceSensitivity(tooFewInput);
   assert.equal(tooFew.decision, "inconclusive");
   assert.ok(tooFew.reasons.includes("insufficient-independent-participants"));
 });
 
 test("zero decisive responses are explicit rather than imputed to chance", () => {
-  const result = classifyPlaytestPreferenceSensitivity(
-    input({
-      counts: {
-        eligibleParticipants: 5,
-        preferA: 0,
-        preferB: 0,
-        ties: 2,
-        unableToJudge: 2,
-        missing: 1
-      },
-      study: study(plan({ maximumExclusionRate: 1 - Number.EPSILON })),
-      interval: null
-    })
-  );
+  const permissivePlan = plan({
+    maximumExclusionRate: 1 - Number.EPSILON
+  });
+  const permissiveStudy = study(permissivePlan);
+  const zeroResponseInput = input({
+    counts: {
+      eligibleParticipants: 5,
+      preferA: 0,
+      preferB: 0,
+      ties: 2,
+      unableToJudge: 2,
+      missing: 1
+    },
+    study: permissiveStudy,
+    interval: null
+  });
+  const result = classifyPlaytestPreferenceSensitivity(zeroResponseInput);
   assert.equal(result.probabilityBPreferred, null);
   assert.equal(result.exclusionRate, 1);
   assert.equal(result.decision, "inconclusive");
@@ -208,11 +210,11 @@ test("malformed tallies, gates and ungrounded intervals are rejected", () => {
       ),
     /partition all eligible participants/
   );
+  const excessiveMarginPlan = plan({ practicalMargin: 0.5 });
+  const excessiveMarginStudy = study(excessiveMarginPlan);
+  const excessiveMarginInput = input({ study: excessiveMarginStudy });
   assert.throws(
-    () =>
-      classifyPlaytestPreferenceSensitivity(
-        input({ study: study(plan({ practicalMargin: 0.5 })) })
-      ),
+    () => classifyPlaytestPreferenceSensitivity(excessiveMarginInput),
     /Human preference plan is invalid/
   );
   assert.throws(
@@ -334,19 +336,15 @@ test("approved preference plan binds the question, exact allowed build pair and 
 });
 
 test("preference plan refuses unapproved builds, single-build and non-independent designs", () => {
+  const disallowedBuild = {
+    id: "build-C",
+    version: "1",
+    contentHash: "d".repeat(64)
+  };
+  const disallowedBuildPlan = plan({ buildB: disallowedBuild });
+  const disallowedBuildStudy = study(disallowedBuildPlan);
   assert.throws(
-    () =>
-      assertHumanStudyPreferencePlan(
-        study(
-          plan({
-            buildB: {
-              id: "build-C",
-              version: "1",
-              contentHash: "d".repeat(64)
-            }
-          })
-        )
-      ),
+    () => assertHumanStudyPreferencePlan(disallowedBuildStudy),
     /two allowed builds/
   );
   assert.throws(
@@ -382,33 +380,28 @@ test("preference plan refuses unapproved builds, single-build and non-independen
 });
 
 test("preference interval method and version must exactly match the approved plan", () => {
+  const mismatchedIntervalPlan = plan({
+    interval: {
+      method: "other-method",
+      libraryVersion: "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6",
+      confidenceLevel: 0.95,
+      resamples: null,
+      seed: null
+    }
+  });
+  const mismatchedIntervalStudy = study(mismatchedIntervalPlan);
+  const mismatchedIntervalInput = input({ study: mismatchedIntervalStudy });
   assert.throws(
-    () =>
-      classifyPlaytestPreferenceSensitivity(
-        input({
-          study: study(
-            plan({
-              interval: {
-                method: "other-method",
-                libraryVersion: "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6",
-                confidenceLevel: 0.95,
-                resamples: null,
-                seed: null
-              }
-            })
-          )
-        })
-      ),
+    () => classifyPlaytestPreferenceSensitivity(mismatchedIntervalInput),
     /does not match the frozen study plan/
   );
 });
 
 test("preference classifier accepts only an approved study with its bound plan", () => {
+  const unapprovedStudy = study(plan(), { approved: false });
+  const unapprovedInput = input({ study: unapprovedStudy });
   assert.throws(
-    () =>
-      classifyPlaytestPreferenceSensitivity(
-        input({ study: study(plan(), { approved: false }) })
-      ),
+    () => classifyPlaytestPreferenceSensitivity(unapprovedInput),
     /approved, counterbalanced/
   );
   assert.throws(

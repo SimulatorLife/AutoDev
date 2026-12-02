@@ -99,10 +99,9 @@ test("benchmark content hash binds the frozen cohort weight distribution", () =>
   );
   // And a freshly-recomputed hash on the original manifest still equals
   // its stored contentHash; this is the stability half of the binding.
-  assert.equal(
-    benchmark.contentHash,
-    sha256(playtestBenchmarkHashInput(benchmarkInput()))
-  );
+  const expectedHashInput = playtestBenchmarkHashInput(benchmarkInput());
+  const expectedHash = sha256(expectedHashInput);
+  assert.equal(benchmark.contentHash, expectedHash);
 });
 
 test("benchmark rejects unnormalized scenario weights, duplicate seeds, and duplicate metrics", () => {

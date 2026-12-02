@@ -25,16 +25,19 @@ const RESOURCE_MAX_LEN = 200;
 const REASON_MAX_LEN = 80;
 const SUMMARY_MAX_LEN = 160;
 const ERROR_MAX_LEN = 160;
+const OUTCOMES = new Set(["ok", "denied", "error"]);
 
 function bound(value: string | null, max: number): string | null {
   if (value === null) return null;
   return value.length > max ? value.slice(0, max) : value;
 }
 
+function isOutcome(value: string): value is "ok" | "denied" | "error" {
+  return OUTCOMES.has(value);
+}
+
 function readOutcome(value: unknown): "ok" | "denied" | "error" | null {
-  return value === "ok" || value === "denied" || value === "error"
-    ? value
-    : null;
+  return typeof value === "string" && isOutcome(value) ? value : null;
 }
 
 /**

@@ -89,7 +89,7 @@ export interface PlaytestClaimVerdict {
   readonly reasons: readonly string[];
 }
 
-function locatorExists(
+function doesLocatorExist(
   locator: PlaytestEvidenceLocator,
   index: PlaytestKnownEvidenceIndex
 ): boolean {
@@ -174,7 +174,7 @@ export function verifyPlaytestClaim(
   let isAnySupporting = false;
   for (const locator of claim.evidenceRefs) {
     const locatorLabel = `${locator.kind}:${locator.id}`;
-    if (!locatorExists(locator, index)) {
+    if (!doesLocatorExist(locator, index)) {
       reasons.push(`Locator ${locatorLabel} does not exist.`);
       continue;
     }
@@ -938,7 +938,7 @@ export function assertPlaytestFindingEvidenceStatusConsistent(
   }
   if (finding.evidenceStatus === "verified") {
     const unresolved = finding.evidenceRefs.filter(
-      (locator) => !locatorExists(locator, index)
+      (locator) => !doesLocatorExist(locator, index)
     );
     if (unresolved.length > 0) {
       throw new TypeError(

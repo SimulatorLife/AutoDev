@@ -603,7 +603,7 @@ function validateBootstrapInput(input: PlaytestBootstrapInput): void {
   }
   if (
     input.resamples !== undefined &&
-    (!Number.isInteger(input.resamples) || input.resamples <= 0)
+    (!Number.isSafeInteger(input.resamples) || input.resamples <= 0)
   ) {
     throw new PlaytestStatisticInputError(
       `Bootstrap resamples must be a positive integer; received ${input.resamples}.`
@@ -621,7 +621,7 @@ function validateBootstrapInput(input: PlaytestBootstrapInput): void {
   }
   if (
     input.seed !== undefined &&
-    (!Number.isInteger(input.seed) || !Number.isSafeInteger(input.seed))
+    (!Number.isSafeInteger(input.seed) || !Number.isSafeInteger(input.seed))
   ) {
     throw new PlaytestStatisticInputError(
       `Bootstrap seed must be a safe integer; received ${input.seed}.`

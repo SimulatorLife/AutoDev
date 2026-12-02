@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  providerHealthReadiness,
-  providerSignInRequired
-} from "@simulatorlife/autodev-core";
+  isProviderSignInRequired,
+  providerHealthReadiness} from "@simulatorlife/autodev-core";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import {
@@ -239,7 +238,7 @@ test("a bridge whose account is signed out fails its check as a sign-in", async 
     assert.equal(result.check.ok, false);
     assert.equal(result.check.failureClass, "sign_in_required");
     assert.equal(result.check.detail, "Not logged in to chatgpt");
-    assert.equal(providerSignInRequired(result.health), true);
+    assert.equal(isProviderSignInRequired(result.health), true);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalCredential === undefined) delete process.env[CREDENTIAL];

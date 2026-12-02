@@ -41,6 +41,15 @@ import {
   type SessionMetaPayload
 } from "./rollout-discovery.ts";
 
+const RESPONSE_ITEM_PAYLOAD_TYPES = new Set([
+  "message",
+  "reasoning",
+  "custom_tool_call",
+  "function_call",
+  "custom_tool_call_output",
+  "function_call_output"
+]);
+
 /**
 The `turn_context` record: carries the model the turn ran against.
 */
@@ -302,14 +311,7 @@ function isResponseItemPayload(
   payload: unknown
 ): payload is ResponseItemPayload {
   if (!isRecord(payload) || typeof payload.type !== "string") return false;
-  return (
-    payload.type === "message" ||
-    payload.type === "reasoning" ||
-    payload.type === "custom_tool_call" ||
-    payload.type === "function_call" ||
-    payload.type === "custom_tool_call_output" ||
-    payload.type === "function_call_output"
-  );
+  return RESPONSE_ITEM_PAYLOAD_TYPES.has(payload.type);
 }
 
 function isEventMessagePayload(
@@ -462,8 +464,8 @@ function toolsOfCall(payload: ResponseItemPayload): string[] {
   }
   const name = typeof payload.name === "string" ? payload.name : "?";
   if (
-    payload.type === "custom_tool_call" &&
     name === "exec" &&
+    payload.type === "custom_tool_call" &&
     typeof payload.input === "string"
   ) {
     const nested: string[] = [];
@@ -1065,7 +1067,7 @@ function recordTurnEvent(
   payload: EventMessagePayload | undefined,
   accumulator: ThreadTraceAccumulator
 ): void {
-  if (record.type !== "event_msg" || !payload) return;
+  if (!payload || record.type !== "event_msg") return;
   recordStartedTurn(at, payload, accumulator);
   recordCompletedTurn(at, payload, accumulator);
 }

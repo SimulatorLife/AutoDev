@@ -4,7 +4,7 @@ Compare immutable game-build references across JSON/string boundaries.
 
 import type { PlaytestVersionedReference } from "./types.ts";
 
-export function samePlaytestBuild(
+export function isSamePlaytestBuild(
   left: PlaytestVersionedReference | null | undefined,
   right: PlaytestVersionedReference | null | undefined
 ): boolean {

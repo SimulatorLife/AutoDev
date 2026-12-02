@@ -1012,17 +1012,17 @@ function assertMetricAggregationStatus(value: MetricAggregationEnvelope): void {
   const { status, rows, sourcePackets, omittedMetrics, reason } = value;
   if (
     (status === "available" &&
-      (rows.length === 0 || omittedMetrics.length > 0 || reason !== null)) ||
+      (reason !== null || rows.length === 0 || omittedMetrics.length > 0)) ||
     (status === "partial" &&
-      (rows.length === 0 || omittedMetrics.length === 0 || reason !== null)) ||
+      (reason !== null || rows.length === 0 || omittedMetrics.length === 0)) ||
     (status === "no-applicable-metrics" &&
-      (rows.length > 0 ||
-        omittedMetrics.length > 0 ||
-        reason !== "no-applicable-metric-rows")) ||
-    (status === "insufficient-packets" &&
-      (sourcePackets.length >= 2 ||
+      (reason !== "no-applicable-metric-rows" ||
         rows.length > 0 ||
-        reason !== "fewer-than-two-packets")) ||
+        omittedMetrics.length > 0)) ||
+    (status === "insufficient-packets" &&
+      (reason !== "fewer-than-two-packets" ||
+        sourcePackets.length >= 2 ||
+        rows.length > 0)) ||
     (status === "unavailable" &&
       (rows.length > 0 ||
         ![

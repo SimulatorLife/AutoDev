@@ -202,7 +202,7 @@ export class RouterIngressSupervisor {
     this.shutdownTimeoutMs =
       options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
     if (
-      !Number.isInteger(this.shutdownTimeoutMs) ||
+      !Number.isSafeInteger(this.shutdownTimeoutMs) ||
       this.shutdownTimeoutMs < 1 ||
       this.shutdownTimeoutMs > 2_147_483_647
     ) {
@@ -571,7 +571,7 @@ export class RouterIngressSupervisor {
           payload.type === "autodev-router-worker-listening" &&
           payload.generationId === id &&
           typeof payload.port === "number" &&
-          Number.isInteger(payload.port) &&
+          Number.isSafeInteger(payload.port) &&
           payload.port > 0 &&
           payload.port <= 65_535
         ) {

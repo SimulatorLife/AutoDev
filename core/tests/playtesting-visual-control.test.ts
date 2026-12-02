@@ -5,9 +5,9 @@ import {
   admitPlaytestVisualAction,
   assertPlaytestVisualAction,
   assertPlaytestVisualObservation,
+  isPlaytestActionRefusalFromPageMovement,
   PLAYTEST_VISUAL_ACTION_SCHEMA,
   PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
-  playtestActionRefusalMeansPageMoved,
   type PlaytestVisualAction,
   type PlaytestVisualActionRefusalReason,
   type PlaytestVisualObservation,
@@ -208,8 +208,8 @@ test("only a refusal that says the page moved is recoverable", () => {
   // The two owners of a refusal both say the same thing when the page no
   // longer offers what the observation promised, and the episode answers that
   // by looking again.
-  assert.equal(playtestActionRefusalMeansPageMoved("control-changed"), true);
-  assert.equal(playtestActionRefusalMeansPageMoved("stale-observation"), true);
+  assert.equal(isPlaytestActionRefusalFromPageMovement("control-changed"), true);
+  assert.equal(isPlaytestActionRefusalFromPageMovement("stale-observation"), true);
   // Every other refusal is final: the action was not allowed, the game needs
   // setup, or the episode is out of budget, and none of those changes because
   // the page was read again.
@@ -226,7 +226,7 @@ test("only a refusal that says the page moved is recoverable", () => {
   ];
   for (const reason of finalRefusals) {
     assert.equal(
-      playtestActionRefusalMeansPageMoved(reason),
+      isPlaytestActionRefusalFromPageMovement(reason),
       false,
       `${reason} must not send the episode back to observe`
     );

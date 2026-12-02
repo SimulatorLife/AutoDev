@@ -467,7 +467,7 @@ export class ConcurrencyManager {
 
   restoreTelemetry(saved?: Partial<ConcurrencyTelemetry> | null): void {
     if (!saved || typeof saved !== "object") return;
-    if (Number.isInteger(saved.denials) && (saved.denials as number) >= 0) {
+    if (Number.isSafeInteger(saved.denials) && (saved.denials as number) >= 0) {
       this.telemetry.denials = saved.denials as number;
     }
     if (saved.denialsByReason && typeof saved.denialsByReason === "object") {
@@ -496,7 +496,7 @@ export class ConcurrencyManager {
       const value = saved.storedLimit;
       if (
         value === null ||
-        (typeof value === "number" && Number.isInteger(value) && value >= 0)
+        (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
       ) {
         this.storedLimit = value as number | null;
       } else if (value === undefined) {
@@ -505,7 +505,7 @@ export class ConcurrencyManager {
     }
     if (
       typeof saved.revision === "number" &&
-      Number.isInteger(saved.revision)
+      Number.isSafeInteger(saved.revision)
     ) {
       this.revision = saved.revision;
     }

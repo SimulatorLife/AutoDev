@@ -126,9 +126,8 @@ export class XacpxOrchestrationSocketRouter {
       }
     };
     if (
-      method === "peer.delegate" ||
-      method === "peer.approve" ||
-      method === "peer.get"
+      typeof method === "string" &&
+      ["peer.delegate", "peer.approve", "peer.get"].includes(method)
     ) {
       recordEntry(result);
     } else if (method === "peer.list" && Array.isArray(result)) {
@@ -175,14 +174,15 @@ export class XacpxOrchestrationSocketRouter {
         ? (this.peerRequestCoordinators.get(peerRequestId) ?? null)
         : null);
     const isCloseMethod =
-      parsed.method === "coordinator.close" ||
-      parsed.method === "coordinator.unregister_external" ||
-      parsed.method === XACPX_WORKSPACE_RETIRE_METHOD;
+      typeof parsed.method === "string" &&
+      [
+        "coordinator.close",
+        "coordinator.unregister_external",
+        XACPX_WORKSPACE_RETIRE_METHOD
+      ].includes(parsed.method);
     const isPeerAffinityResponseMethod =
-      parsed.method === "peer.delegate" ||
-      parsed.method === "peer.approve" ||
-      parsed.method === "peer.get" ||
-      parsed.method === "peer.list";
+      typeof parsed.method === "string" &&
+      ["peer.delegate", "peer.approve", "peer.get", "peer.list"].includes(parsed.method);
     const registrationWorkspace =
       parsed.method === "coordinator.register_external" &&
       typeof parsed.params?.workspace === "string"

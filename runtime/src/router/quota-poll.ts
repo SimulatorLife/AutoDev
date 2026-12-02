@@ -34,7 +34,7 @@ rather than guessed at.
 import {
   type CandidateQuotaExclusion,
   candidateQuotaExclusion,
-  authoritativeQuotaScope,
+  isAuthoritativeQuotaScope,
   isFreshQuotaEntry,
   isQuotaAxiProvider,
   isQuotaAxiReport,
@@ -427,7 +427,7 @@ export class QuotaPoll {
       const scopes = entry.quotaSemantics?.effectiveAvailability;
       if (!Array.isArray(scopes)) continue;
       for (const scope of scopes) {
-        if (!authoritativeQuotaScope(entry, scope)) continue;
+        if (!isAuthoritativeQuotaScope(entry, scope)) continue;
         const old = observations.get(scope.scope);
         if (old && observedAt < old.observedAt) continue;
         observations.set(scope.scope, {
@@ -581,7 +581,7 @@ export class QuotaPoll {
             return (
               Array.isArray(scopes) &&
               scopes.length === 1 &&
-              authoritativeQuotaScope(observation.entry, scopes[0]!)
+              isAuthoritativeQuotaScope(observation.entry, scopes[0]!)
             );
           }
         );

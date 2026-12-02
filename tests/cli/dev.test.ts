@@ -14,6 +14,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  compareStrings,
   CONTROL_API_CONTRACT,
   CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
   LOCAL_CONTROL_API_ACTOR
@@ -797,7 +798,7 @@ test("macOS opens Docker when daemon is absent and then starts OpenLIT", async (
   // environment or the Usage service token.
   const desktopEnvironment = commands[1]?.options.env ?? {};
   assert.deepEqual(
-    Object.keys(desktopEnvironment).sort(),
+    Object.keys(desktopEnvironment).sort(compareStrings),
     ["HOME", "LOGNAME", "PATH", "USER"].filter(
       (name) => name === "PATH" || Boolean(process.env[name])
     )

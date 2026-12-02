@@ -137,7 +137,7 @@ function parseStagingDirPid(entry: string): number | null {
     separatorIndex === -1 ? normalized : normalized.slice(0, separatorIndex);
   if (!DIGITS_ONLY_PATTERN.test(pidToken)) return null;
   const pid = Number(pidToken);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
 function normalizeGeneratedTypeReference(
@@ -305,7 +305,7 @@ function readLockPid(
   const raw = dependencies.readFile(pidFile).trim();
   if (!DIGITS_ONLY_PATTERN.test(raw)) return null;
   const pid = Number(raw);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
 function isStaleLock(

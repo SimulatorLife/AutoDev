@@ -1025,6 +1025,21 @@ export async function runChatgptTunnelDaemon(
   return superviseChild(tunnel, "tunnel-client");
 }
 
+function isChatgptTunnelMode(
+  mode: string | undefined
+): mode is "reconcile" | "enable" | "disable" {
+  switch (mode) {
+    case "reconcile":
+    case "enable":
+    case "disable": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
 if (isEntryPoint(import.meta.url)) {
   const [mode, repositoryRoot, home, codexHome] = process.argv.slice(2);
   if (!repositoryRoot || !home || !codexHome)
@@ -1054,7 +1069,7 @@ if (isEntryPoint(import.meta.url)) {
     process.exitCode = await runChatgptTunnelDaemon(paths);
   } else if (mode === "check") {
     process.exitCode = (await checkChatgptTunnel(paths)) ? 0 : 1;
-  } else if (mode === "reconcile" || mode === "enable" || mode === "disable") {
+  } else if (isChatgptTunnelMode(mode)) {
     try {
       await ensureChatgptTunnel(paths, mode);
     } catch (error) {

@@ -27,6 +27,7 @@ import {
   CallToolResultSchema,
   CreateTaskResultSchema
 } from "@modelcontextprotocol/sdk/types.js";
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 
@@ -94,7 +95,7 @@ test(
     t.after(() => close());
 
     const listed = await client.listTools();
-    const names = listed.tools.map((tool) => tool.name).sort();
+    const names = listed.tools.map((tool) => tool.name).sort(compareStrings);
     assert.deepEqual(names, [
       "build",
       "duplicates",
@@ -163,7 +164,7 @@ test(
     const { client, close } = await connect(workspace, "validator");
     t.after(() => close());
     const listed = await client.listTools();
-    assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
+    assert.deepEqual(listed.tools.map((tool) => tool.name).sort(compareStrings), [
       "duplicates",
       "duplicates_similar",
       "git_blame",
@@ -239,11 +240,7 @@ test(
     for (let attempt = 0; attempt < 60; attempt += 1) {
       const observed = await client.experimental.tasks.getTask(taskId);
       status = observed.status;
-      if (
-        status === "completed" ||
-        status === "failed" ||
-        status === "cancelled"
-      ) {
+      if (["completed", "failed", "cancelled"].includes(status)) {
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));

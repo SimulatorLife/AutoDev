@@ -11,6 +11,12 @@ export type ReconciliationKind =
   | "obsolete-runtime-path"
   | "obsolete-runtime-hook"
   | "obsolete-runtime-directory";
+const RECONCILIATION_KINDS: ReadonlySet<string> = new Set([
+  "obsolete-launchagent",
+  "obsolete-runtime-path",
+  "obsolete-runtime-hook",
+  "obsolete-runtime-directory"
+]);
 
 export function stalePaths(paths: readonly string[]): string[] {
   return paths.filter((path) => {
@@ -69,12 +75,7 @@ function cli(argv: string[]): number {
 }
 
 function isKind(value: string | undefined): value is ReconciliationKind {
-  return (
-    value === "obsolete-launchagent" ||
-    value === "obsolete-runtime-path" ||
-    value === "obsolete-runtime-hook" ||
-    value === "obsolete-runtime-directory"
-  );
+  return value !== undefined && RECONCILIATION_KINDS.has(value);
 }
 
 if (isEntryPoint(import.meta.url)) {

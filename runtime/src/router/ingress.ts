@@ -254,7 +254,7 @@ export class RouterIngress {
     this.retirementDrainTimeoutMs =
       options.retirementDrainTimeoutMs ?? DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS;
     if (
-      !Number.isInteger(this.retirementDrainTimeoutMs) ||
+      !Number.isSafeInteger(this.retirementDrainTimeoutMs) ||
       this.retirementDrainTimeoutMs < 1 ||
       this.retirementDrainTimeoutMs > 2_147_483_647
     ) {
@@ -332,7 +332,7 @@ export class RouterIngress {
       if (
         !endpoint.id ||
         endpoint.host !== "127.0.0.1" ||
-        !Number.isInteger(endpoint.port) ||
+        !Number.isSafeInteger(endpoint.port) ||
         endpoint.port < 1 ||
         endpoint.port > 65_535
       )

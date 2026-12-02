@@ -118,7 +118,8 @@ function flattenCommandValue(raw: unknown): string {
     const record = value as Record<string, unknown>;
     const next =
       record.cmd ?? record.command ?? record.script ?? record.value ?? null;
-    if (next === undefined || next === null || next === value) break;
+    const stopValues: readonly unknown[] = [undefined, null, value];
+    if (stopValues.includes(next)) break;
     value = next;
   }
   if (Array.isArray(value)) {

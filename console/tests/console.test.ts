@@ -18,6 +18,7 @@ import {
   CANONICAL_NAVIGATION,
   type CanonicalNavSection,
   type ChatgptTunnelStatus,
+  compareStrings,
   CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
   type ControlApiAgentDetailResponse,
   type ControlApiMcpAppliedResponse,
@@ -437,8 +438,8 @@ test("every canonical navigation resource has its own icon, and no icon is orpha
     `These nav icons belong to no canonical section: ${orphaned.join(", ")}`
   );
   assert.deepEqual(
-    [...NAV_ICONS].sort(),
-    [...CANONICAL_NAVIGATION].sort(),
+    [...NAV_ICONS].sort(compareStrings),
+    [...CANONICAL_NAVIGATION].sort(compareStrings),
     "The nav icon set and the canonical navigation must be the same fourteen resources"
   );
 
@@ -6254,7 +6255,7 @@ test("McpDetailView renders exactly one data-section panel per tab with no conte
       exposedRoles: ["orchestrator"]
     }
   ];
-  const observedSectionIds = new Set();
+  const observedSectionIds = new Set<string>();
   for (const tab of MCP_DETAIL_TABS) {
     const markup = renderToStaticMarkup(
       React.createElement(McpDetailView, {
@@ -6273,10 +6274,14 @@ test("McpDetailView renders exactly one data-section panel per tab with no conte
       1,
       "expected exactly one rendered data-section for tab " + tab.id
     );
-    observedSectionIds.add(sectionMatches[0]);
+    const sectionId = sectionMatches[0];
+    if (sectionId === undefined) {
+      throw new Error("expected a rendered data-section for tab " + tab.id);
+    }
+    observedSectionIds.add(sectionId);
   }
   assert.deepEqual(
-    [...observedSectionIds].sort(),
+    [...observedSectionIds].sort(compareStrings),
     [
       'data-section="mcp-activity"',
       'data-section="mcp-configuration"',
@@ -6287,7 +6292,7 @@ test("McpDetailView renders exactly one data-section panel per tab with no conte
       'data-section="mcp-resources"',
       'data-section="mcp-role-access"',
       'data-section="mcp-tools"'
-    ].sort()
+    ].sort(compareStrings)
   );
 });
 
@@ -14033,7 +14038,7 @@ test("a Disabled role's rendered form still submits the five fields its route re
     submitted.push(name);
   }
   assert.deepEqual(
-    [...submitted].sort(),
+    [...submitted].sort(compareStrings),
     ["model", "priority", "provider", "reasoningEffort", "returnTo", "role"],
     "the Disabled role's form must submit every field the route demands"
   );
@@ -14140,7 +14145,7 @@ test("a Disabled role preserves its exact assignment while provider discovery is
     submitted.push(name);
   }
   assert.deepEqual(
-    [...submitted].sort(),
+    [...submitted].sort(compareStrings),
     ["model", "priority", "provider", "reasoningEffort", "returnTo", "role"],
     "the role must still submit every field the route demands"
   );
@@ -18035,7 +18040,7 @@ test("the monospace family has one spelling per role", () => {
   // where the size comes from `TAG_SHAPE` or from the element itself.
   const CANONICAL = new Set(
     [MONO_ID_CLASS, MONO_VALUE_CLASS, MONO_META_CLASS].map((c) =>
-      [...new Set(c.split(/\s+/))].sort().join(" ")
+      [...new Set(c.split(/\s+/))].sort(compareStrings).join(" ")
     )
   );
   const FEATURES = join(import.meta.dirname, "..", "src", "features");
@@ -18050,7 +18055,7 @@ test("the monospace family has one spelling per role", () => {
     )) {
       const value = (m[2] ?? "").trim();
       if (value.includes("${")) continue; // composed at runtime
-      if (!CANONICAL.has([...new Set(value.split(/\s+/))].sort().join(" ")))
+      if (!CANONICAL.has([...new Set(value.split(/\s+/))].sort(compareStrings).join(" ")))
         continue;
       offenders.push(`${name}: ${value}`);
     }
@@ -18669,9 +18674,9 @@ test("client behavior stays in explicitly approved interaction islands", () => {
     }
   }
 
-  const approvedClientPaths = [...approvedClientModules.keys()].sort();
+  const approvedClientPaths = [...approvedClientModules.keys()].sort(compareStrings);
   assert.deepEqual(
-    clientDirective.sort(),
+    clientDirective.sort(compareStrings),
     approvedClientPaths,
     "every client boundary must be registered, and every registration must exist"
   );
@@ -19623,8 +19628,14 @@ test("ChatgptTunnelPanel and fetchChatgptTunnel render status without leaking se
   assert.doesNotMatch(readyMarkup, /value="configure"/u);
   const actions = Array.from(
     readyMarkup.matchAll(/name="action" value="([a-z]+)"/gu),
-    (match) => match[1]
-  ).sort();
+    (match) => {
+      const action = match[1];
+      if (action === undefined) {
+        throw new Error("expected a captured tunnel action");
+      }
+      return action;
+    }
+  ).sort(compareStrings);
   assert.deepEqual(actions, ["disable", "forget", "rotate"]);
 });
 

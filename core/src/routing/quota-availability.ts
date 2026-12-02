@@ -17,7 +17,7 @@ export type QuotaAvailability = QuotaAxiAvailability;
 /**
 Both exhaustion and recovery require known, trusted bounding windows.
 */
-export function authoritativeQuotaScope(
+export function isAuthoritativeQuotaScope(
   entry: QuotaAxiProvider,
   availability: QuotaAvailability
 ): boolean {
@@ -49,7 +49,7 @@ export function authoritativeExhaustion(
   entry: QuotaAxiProvider,
   availability: QuotaAvailability
 ): ProviderQuotaExhaustion | null {
-  if (!authoritativeQuotaScope(entry, availability)) return null;
+  if (!isAuthoritativeQuotaScope(entry, availability)) return null;
   const limitingWindowId = availability.runway?.limitingWindowId;
   if (
     typeof limitingWindowId !== "string" ||

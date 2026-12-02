@@ -42,6 +42,18 @@ import {
 } from "./codex-decision.ts";
 
 export const SMART_DIRECT_POLICY_VERSION = "1" as const;
+const CODEX_REASONING_EFFORTS: ReadonlySet<string> = new Set([
+  "low",
+  "medium",
+  "high"
+]);
+
+function isCodexReasoningEffort(
+  effort: string
+): effort is NonNullable<CodexDecisionRequest["reasoningEffort"]> {
+  return CODEX_REASONING_EFFORTS.has(effort);
+}
+
 /**
 Hard ceiling on a single decision.
 */
@@ -311,7 +323,7 @@ function decisionEffort(
 ): CodexDecisionRequest["reasoningEffort"] {
   const effort = candidate.reasoningEffort;
   if (effort === null || effort === undefined) return null;
-  if (effort !== "low" && effort !== "medium" && effort !== "high") {
+  if (!isCodexReasoningEffort(effort)) {
     throw new SmartDirectPolicyError(
       "codex-unavailable",
       "The assigned reasoning effort is not supported by the tool-less decision executor."

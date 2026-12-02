@@ -144,7 +144,7 @@ export function parseChangeStatuses(stdout: string): {
     if (letter === "A") statuses.push("added");
     else if (letter === "D") statuses.push("deleted");
     else if (letter === "R") statuses.push("renamed");
-    else if (letter === "M" || letter === "T" || letter === "C")
+    else if (["M", "T", "C"].includes(letter))
       statuses.push("modified");
     // An unrecognised status means git told us about a change we cannot
     // classify, so the commit is partial rather than quietly undercounted.
@@ -183,7 +183,7 @@ export function parseNumstat(stdout: string): {
     }
     const parsedAdded = Number(added);
     const parsedRemoved = Number(removed);
-    if (!Number.isInteger(parsedAdded) || !Number.isInteger(parsedRemoved)) {
+    if (!Number.isSafeInteger(parsedAdded) || !Number.isSafeInteger(parsedRemoved)) {
       isPartial = true;
       continue;
     }

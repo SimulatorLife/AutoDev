@@ -4,6 +4,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const root = new URL("../../", import.meta.url);
 const trackedFiles = execFileSync(
   "git",
@@ -81,8 +84,8 @@ test("approved non-TypeScript files remain explicit and bounded", () => {
         (file) =>
           /\.(?:c?js|mjs|py|sh)$/u.test(file) && approvedLegacyFiles.has(file)
       )
-      .sort(),
-    [...approvedLegacyFiles].sort()
+      .sort(compareStrings),
+    [...approvedLegacyFiles].sort(compareStrings)
   );
 });
 

@@ -409,7 +409,7 @@ export function servicePort(
 ): number {
   const raw = value === undefined ? "" : String(value).trim();
   const port = raw ? Number(raw) : fallback;
-  if (!Number.isInteger(port) || port < 1024 || port > 65_535)
+  if (!Number.isSafeInteger(port) || port < 1024 || port > 65_535)
     throw new Error(`${name} must be an integer from 1024 to 65535`);
   return port;
 }

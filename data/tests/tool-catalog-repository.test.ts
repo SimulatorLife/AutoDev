@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import type { RuleSyncMcpState } from "@simulatorlife/autodev-core";
+import {
+  compareStrings,
+  type RuleSyncMcpState
+} from "@simulatorlife/autodev-core";
 import { ToolCatalogAdapter } from "@simulatorlife/autodev-data";
 
 const MCP_FIXTURE = `{
@@ -128,10 +131,10 @@ test("ToolCatalogAdapter joins declared MCP/plugin tools with execution-contract
     assert.equal(goto?.source, "mcp");
     assert.equal(goto?.sourceAuthority, "execution-contract");
     assert.equal(goto?.availability, "configured");
-    assert.deepEqual([...(goto?.exposedRoles ?? [])].sort(), [
-      "explorer",
-      "orchestrator"
-    ]);
+    assert.deepEqual(
+      [...(goto?.exposedRoles ?? [])].sort(compareStrings),
+      ["explorer", "orchestrator"]
+    );
 
     const requestUserInput = result.tools.find(
       (t) => t.server === "codex_app" && t.name === "request_user_input"

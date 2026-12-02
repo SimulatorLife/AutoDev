@@ -5,7 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import * as ts from "typescript";
+
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -99,7 +101,7 @@ function sourceFiles(directory: string): string[] {
     if (entry.isDirectory()) found.push(...sourceFiles(child));
     else if (/\.(?:ts|tsx)$/u.test(entry.name)) found.push(child);
   }
-  return found.sort();
+  return found.sort(compareStrings);
 }
 
 /**
@@ -119,7 +121,7 @@ function workspaceFiles(workspace: {
       files.push(relative);
     }
   }
-  return files.sort();
+  return files.sort(compareStrings);
 }
 
 /**

@@ -6,10 +6,9 @@ import {
   assertPlaytestAdapterResult,
   assertPlaytestAssignmentBranch,
   assertPlaytestBranchLineage,
+  isSamePlaytestCheckpoint,
   type PlaytestAssignmentBranch,
-  type PlaytestBranchLineage,
-  samePlaytestCheckpoint
-} from "../src/playtesting/index.ts";
+  type PlaytestBranchLineage} from "../src/playtesting/index.ts";
 
 const digest = (letter: string): string => letter.repeat(64);
 
@@ -47,23 +46,23 @@ function branchSource(): PlaytestAssignmentBranch {
 }
 
 test("checkpoint equality requires exact hidden-state and reproducible RNG identity", () => {
-  assert.equal(samePlaytestCheckpoint(checkpoint, checkpoint), true);
+  assert.equal(isSamePlaytestCheckpoint(checkpoint, checkpoint), true);
   assert.equal(
-    samePlaytestCheckpoint(checkpoint, {
+    isSamePlaytestCheckpoint(checkpoint, {
       ...checkpoint,
       stateHash: digest("d")
     }),
     false
   );
   assert.equal(
-    samePlaytestCheckpoint(checkpoint, {
+    isSamePlaytestCheckpoint(checkpoint, {
       ...checkpoint,
       rngCheckpoint: { ...rng, stateHash: digest("e") }
     }),
     false
   );
   assert.equal(
-    samePlaytestCheckpoint(checkpoint, {
+    isSamePlaytestCheckpoint(checkpoint, {
       ...checkpoint,
       rngCheckpoint: { ...rng, reproducible: false }
     }),

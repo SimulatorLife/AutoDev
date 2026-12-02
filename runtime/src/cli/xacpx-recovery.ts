@@ -19,6 +19,7 @@ import {
 import {
   hasXacpxCoordinatorJournal,
   inspectCoordinatorCheckpoint,
+  listCoordinatorJournals,
   openXacpxCoordinatorJournal,
   reconcileCoordinatorCheckpoint,
   XacpxJournalLeaseUnavailable
@@ -26,6 +27,7 @@ import {
 import { unsupportedChoice } from "./command-choice.ts";
 
 export const XACPX_RECOVERY_COMMANDS = [
+  "list",
   "inspect",
   "reconcile",
   "inspect-live",
@@ -68,6 +70,23 @@ export function dispatchXacpxRecoveryCommand(
       command,
       XACPX_RECOVERY_COMMANDS
     );
+  if (command === "list") {
+    const isDirtyOnly = arguments_.includes("--dirty");
+    if (
+      arguments_.some((argument) => argument !== "--dirty") ||
+      arguments_.length > 1
+    ) {
+      throw new ConfigError("xacpx list accepts only an optional --dirty flag.");
+    }
+    const journals = listCoordinatorJournals(root);
+    const filtered = isDirtyOnly
+      ? journals.filter(
+          (entry) => entry.mayHaveExecuted || entry.recoveryState !== "none"
+        )
+      : journals;
+    writeLine(JSON.stringify(filtered, null, 2));
+    return 0;
+  }
   const isInspect = command.startsWith("inspect");
   const [session, workspace, digest, evidence] = arguments_;
   if (

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { type AllocationCandidateVerdict } from "@simulatorlife/autodev-core";
 import {
   AllocationAttemptRejected,
   NO_EXCLUDED_CANDIDATES,

@@ -374,7 +374,7 @@ export function summarizeRouter(
   acpPin?: AcpPinRecord | null
 ): SessionRouterSummary {
   const mine = routerEventsForThread(thread, rows);
-  if (mine.length === 0 && acpPin) {
+  if (acpPin && mine.length === 0) {
     return {
       thread: thread.id,
       model: thread.model,

@@ -4,6 +4,9 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
+
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const statusPayload = {
   schema: "autodev-router-status-v2",
@@ -232,7 +235,7 @@ test("router status JSON exposes only the operational runtime contract", async (
   const { stdout } = await runStatusCli(statusPayload, ["--json"]);
   const result = JSON.parse(stdout);
 
-  assert.deepEqual(Object.keys(result).sort(), [
+  assert.deepEqual(Object.keys(result).sort(compareStrings), [
     "agents",
     "concurrency",
     "inFlightRequests",

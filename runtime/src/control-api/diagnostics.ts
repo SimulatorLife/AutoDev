@@ -38,6 +38,10 @@ import {
 } from "@simulatorlife/autodev-data/diagnostics";
 
 import { errorBody, sendJson } from "../router/proxy.ts";
+import {
+  collectRecoveryDiagnostics,
+  renderRecoveryDiagnosticsText
+} from "../router/recovery-diagnostics.ts";
 
 /**
 The base path the diagnostics routes are mounted under.
@@ -47,6 +51,7 @@ export const CONTROL_API_DIAGNOSTICS_PATH = "/control/diagnostics";
 const RECENT_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/sessions/recent`;
 const SCAN_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/sessions/scan`;
 const HOOKS_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/hooks`;
+const RECOVERY_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/recovery`;
 const SESSIONS_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/sessions`;
 
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";
@@ -243,6 +248,20 @@ const SESSION_PARAMS = [
 const RECENT_PARAMS = ["format", "limit"] as const;
 const SCAN_PARAMS = ["format", "limit"] as const;
 const HOOKS_PARAMS = ["format", "sinceDays"] as const;
+const RECOVERY_PARAMS = ["format", "dirtyOnly"] as const;
+
+function handleRecoveryRoute(
+  response: ServerResponse,
+  parameters: URLSearchParams,
+  codexHome: string
+): void {
+  rejectUnknownParameters(parameters, RECOVERY_PARAMS);
+  const format = formatParameter(parameters);
+  const isDirtyOnly = booleanParameter(parameters, "dirtyOnly", false);
+  const body = collectRecoveryDiagnostics(codexHome, isDirtyOnly);
+  if (format === "text") sendText(response, renderRecoveryDiagnosticsText(body));
+  else sendJsonBody(response, body);
+}
 
 /**
 Handle one diagnostics request.
@@ -324,6 +343,10 @@ export async function handleControlApiDiagnosticsRequest(
       if (format === "text")
         sendText(response, renderHookDenialsReport(body.summary));
       else sendJsonBody(response, body);
+      return true;
+    }
+    if (pathname === RECOVERY_PATH) {
+      handleRecoveryRoute(response, parameters, codexHome);
       return true;
     }
     if (pathname.startsWith(`${SESSIONS_PATH}/`)) {

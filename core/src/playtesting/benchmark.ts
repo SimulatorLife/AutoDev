@@ -92,7 +92,7 @@ export function assertPlaytestCohortWeights(
   }
 }
 
-function nonEmpty(value: unknown): value is string {
+function isNonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -108,7 +108,7 @@ function assertUniqueStrings(
 ): asserts value is string[] {
   if (
     !Array.isArray(value) ||
-    value.some((entry) => !nonEmpty(entry)) ||
+    value.some((entry) => !isNonEmpty(entry)) ||
     new Set(value).size !== value.length
   ) {
     throw new TypeError(`${label} must contain unique non-empty strings.`);
@@ -169,8 +169,8 @@ function assertScenarioInventory(value: unknown): void {
   for (const [index, scenario] of value.entries()) {
     if (
       !isRecord(scenario) ||
-      !nonEmpty(scenario.scenarioId) ||
-      !nonEmpty(scenario.family) ||
+      !isNonEmpty(scenario.scenarioId) ||
+      !isNonEmpty(scenario.family) ||
       !Number.isFinite(scenario.weight) ||
       (scenario.weight as number) <= 0 ||
       scenarioIds.has(scenario.scenarioId)
@@ -200,7 +200,7 @@ function assertSeedInventory(value: unknown): void {
   for (const [index, seed] of value.entries()) {
     if (
       !isRecord(seed) ||
-      !nonEmpty(seed.seed) ||
+      !isNonEmpty(seed.seed) ||
       seeds.has(seed.seed) ||
       !["discovery", "confirmation", "regression"].includes(
         String(seed.purpose)
@@ -226,7 +226,7 @@ function assertPolicyVersions(value: unknown): void {
     );
   }
   for (const [policyId, version] of Object.entries(value)) {
-    if (!nonEmpty(policyId) || !nonEmpty(version)) {
+    if (!isNonEmpty(policyId) || !isNonEmpty(version)) {
       throw new TypeError(
         "Benchmark policy IDs and versions must be non-empty."
       );
@@ -311,7 +311,7 @@ export function assertPlaytestBenchmark(
 ): asserts value is PlaytestBenchmark {
   if (!isRecord(value)) throw new TypeError("Benchmark must be an object.");
   assertOnlyKeys(value, BENCHMARK_KEYS, "Benchmark");
-  if (!nonEmpty(value.benchmarkId) || !nonEmpty(value.workspaceId)) {
+  if (!isNonEmpty(value.benchmarkId) || !isNonEmpty(value.workspaceId)) {
     throw new TypeError("Benchmark requires a stable ID and workspace.");
   }
   if (!Number.isSafeInteger(value.version) || (value.version as number) < 1) {
@@ -340,7 +340,7 @@ export function assertPlaytestBenchmark(
     "refreshPolicy",
     "createdBy"
   ]) {
-    if (!nonEmpty(value[key]))
+    if (!isNonEmpty(value[key]))
       throw new TypeError(`Benchmark ${key} must be non-empty.`);
   }
   for (const key of [

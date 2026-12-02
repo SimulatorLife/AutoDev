@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import {
   chatgptSupergatewayEnvironment,
@@ -207,7 +208,7 @@ test(
       // Canonical server and tool names: no gateway prefix.
       const listed = (await client.listTools()).tools
         .map((tool) => tool.name)
-        .sort();
+        .sort(compareStrings);
       assert.deepEqual(listed, ["list_allowed_directories", "read_text_file"]);
 
       const grantFor = (workspace: string, role = "worker") =>

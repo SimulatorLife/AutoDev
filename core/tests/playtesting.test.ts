@@ -264,6 +264,23 @@ test("expandPlaytestRegistry fills defaults by shallow replacement and rejects a
   );
 });
 
+test("expandPlaytestRegistry rejects metric versions outside the safe integer range", () => {
+  const input = buildFixtureRegistryInput();
+  const firstMetric = input.metricDefinitions[0];
+  assert.ok(firstMetric);
+  const invalid = {
+    ...input,
+    metricDefinitions: [
+      { ...firstMetric, version: Number.MAX_SAFE_INTEGER + 1 }
+    ]
+  };
+
+  assert.throws(
+    () => expandPlaytestRegistry(invalid),
+    /version must be an integer/u
+  );
+});
+
 test("expandPlaytestRegistry rejects a metric missing a required field after expansion", () => {
   const input = buildFixtureRegistryInput();
   const broken = {
@@ -331,13 +348,13 @@ test("expandPlaytestRegistry rejects a dimension rubric missing a score band", (
 // --- §1 deterministic fixture evaluators ------------------------------------
 
 test("evaluateLegalActionRejection: 2 rejected among 10 fresh requests is 0.20", () => {
-  const fresh = (rejected: boolean) => ({
+  const fresh = (wasRejected: boolean) => ({
     requestId: "r",
     offeredIds: ["a", "b"],
     expectedRevision: 1,
     currentRevision: 1,
     executedId: "a",
-    rejected
+    rejected: wasRejected
   });
   const events = [
     ...Array.from({ length: 2 }, () => fresh(true)),
@@ -682,6 +699,22 @@ test("allocatePlaytestSurveillanceStrata rejects a budget smaller than the numbe
   assert.throws(
     () => allocatePlaytestSurveillanceStrata(groups, 2),
     /cannot cover 3 nonempty strata/u
+  );
+});
+
+test("sampling rejects budgets outside the safe integer range", () => {
+  const unsafeBudget = Number.MAX_SAFE_INTEGER + 1;
+  assert.throws(
+    () => allocatePlaytestSurveillanceStrata([], unsafeBudget),
+    /Surveillance budget must be a non-negative integer/u
+  );
+  assert.throws(
+    () => samplePlaytestSurveillance([], unsafeBudget, "seed"),
+    /Surveillance budget must be a non-negative integer/u
+  );
+  assert.throws(
+    () => samplePlaytestDiscovery([], unsafeBudget, "seed", "rank"),
+    /Discovery budget must be a non-negative integer/u
   );
 });
 

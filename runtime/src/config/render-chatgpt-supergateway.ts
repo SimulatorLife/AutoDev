@@ -507,7 +507,7 @@ export function renderChatgptSupergatewayConfig(
     throw new Error("ChatGPT MCP workspace must be absolute");
   if (local && !path.isAbsolute(local.apiKeyFile))
     throw new Error("Local gateway API key file must be absolute");
-  if (!Number.isInteger(http.port) || http.port < 1024 || http.port > 65_535)
+  if (!Number.isSafeInteger(http.port) || http.port < 1024 || http.port > 65_535)
     throw new Error(
       "ChatGPT Supergateway port must be an integer from 1024 to 65535"
     );
@@ -623,10 +623,7 @@ export function isApprovedRemoteUrl(rawUrl: unknown): rawUrl is string {
     if (parsed.protocol === "https:") return true;
     return (
       parsed.protocol === "http:" &&
-      (parsed.hostname === "127.0.0.1" ||
-        parsed.hostname === "localhost" ||
-        parsed.hostname === "::1" ||
-        parsed.hostname === "[::1]")
+      ["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsed.hostname)
     );
   } catch {
     return false;

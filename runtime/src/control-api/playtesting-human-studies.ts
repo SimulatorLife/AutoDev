@@ -258,6 +258,21 @@ interface HumanStudyRoute {
   readonly studyId: string | null;
   readonly action: HumanStudyAction;
 }
+
+const HUMAN_STUDY_ACTIONS: ReadonlySet<string> = new Set([
+  "consents",
+  "import",
+  "withdrawals",
+  "validation",
+  "quarantines"
+]);
+
+function isHumanStudyAction(
+  action: string | undefined
+): action is HumanStudyAction {
+  return action !== undefined && HUMAN_STUDY_ACTIONS.has(action);
+}
+
 interface WorkspaceQuery {
   readonly workspaceId: string;
   readonly params: URLSearchParams;
@@ -331,13 +346,7 @@ function routeFor(pathname: string): HumanStudyRoute | null {
   if (!ENTITY_ID_PATTERN.test(studyId)) return null;
   if (parts.length === 2) {
     const action = parts[1];
-    if (
-      action === "consents" ||
-      action === "import" ||
-      action === "withdrawals" ||
-      action === "validation" ||
-      action === "quarantines"
-    ) {
+    if (isHumanStudyAction(action)) {
       return { studyId, action };
     }
   }
@@ -1697,9 +1706,9 @@ export async function handlePlaytestingHumanStudyControlApiRequest(
       )
   };
   const expectedMethod =
-    route.action === "validation" ||
-    route.action === "quarantines" ||
-    route.action === "preference-quarantines"
+    ["validation", "quarantines", "preference-quarantines"].includes(
+      route.action
+    )
       ? "GET"
       : "POST";
   if ((request.method ?? "GET") !== expectedMethod) {
