@@ -71,14 +71,14 @@ async function findProblems(
       `${routePath} at ${width}px has ${levelOne.length} level-one headings`
     );
   }
-  structure.headings.forEach((heading, index) => {
+  for (const [index, heading] of structure.headings.entries()) {
     const previous = structure.headings[index - 1];
     if (previous !== undefined && heading.level > previous.level + 1) {
       problems.push(
         `${routePath} at ${width}px skips from h${previous.level} to h${heading.level} at "${heading.text}"`
       );
     }
-  });
+  }
   for (const id of structure.duplicateIds) {
     problems.push(`${routePath} at ${width}px repeats the id "${id}"`);
   }

@@ -41,7 +41,7 @@ export interface BarChartDatum {
   readonly valueText: string;
 }
 
-export interface BarChartProps {
+export interface BarChartProperties {
   /**
   `null` means the source was not observed, which is different from "observed
   and empty". The two never collapse into an empty chart, because an empty
@@ -74,7 +74,7 @@ export function BarChart({
   emptyMessage,
   barClass,
   valueClass = "text-fg"
-}: BarChartProps): React.JSX.Element {
+}: BarChartProperties): React.JSX.Element {
   // Unobserved and empty are different facts, so they keep different
   // components -- but they occupy the same slot in the same panel, so they
   // share one treatment. A reader comparing two charts should not be able to

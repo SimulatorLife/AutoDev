@@ -11,6 +11,7 @@ import {
 import {
   buildPlaytestCoverageManifestDraft,
   buildPlaytestFindingIdentity,
+  compareStrings,
   CONTROL_API_CONTRACT,
   CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
   type ControlApiHookDeclaration,
@@ -1843,13 +1844,7 @@ async function didHandleSyntheticAnalysisMutation(
               batchId: packet.batchId,
               packetId: packet.packetId
             }))
-            .sort((left, right) =>
-              left.episodeId < right.episodeId
-                ? -1
-                : left.episodeId > right.episodeId
-                  ? 1
-                  : 0
-            );
+            .sort((left, right) => compareStrings(left.episodeId, right.episodeId));
           const metricSourceIndex = sourcePackets.findIndex(
             (source) => source.episodeId === episode.episodeId
           );
@@ -2018,9 +2013,9 @@ function isSyntheticVisualLaunchShapeValid(
   limits: unknown
 ): boolean {
   if (
-    !playtestingState.isSyntheticVisualReadinessEnabled ||
     !limits ||
     typeof limits !== "object" ||
+    !playtestingState.isSyntheticVisualReadinessEnabled ||
     Array.isArray(limits) ||
     Object.keys(launch).length !== SYNTHETIC_VISUAL_LAUNCH_KEYS.size ||
     Object.keys(launch).some((key) => !SYNTHETIC_VISUAL_LAUNCH_KEYS.has(key)) ||
@@ -3313,10 +3308,16 @@ no enablement to change and no revision to offer -- which is the state the
 Console has to keep distinct from "disabled".
 */
 const INITIAL_AGENT_ENABLEMENT_REVISION = "a".repeat(64);
-const agentEnablement: Record<
-  string,
-  { mutable: boolean; enabled: boolean; revision: string }
-> = {
+interface FixtureAgentEnablement {
+  mutable: boolean;
+  enabled: boolean;
+  revision: string;
+}
+
+const agentEnablement: Record<string, FixtureAgentEnablement> & {
+  default: FixtureAgentEnablement;
+  worker: FixtureAgentEnablement;
+} = {
   default: {
     mutable: true,
     enabled: true,
@@ -3508,7 +3509,7 @@ async function didHandleSyntheticSkillRoleMutation(
     response.writeHead(405).end();
     return true;
   }
-  const name = decodeURIComponent(match[1]);
+  const name = decodeURIComponent(match[1] ?? "");
   const body = await readJsonBody(request);
   const expectedRevision = body?.expectedRevision;
   const roles = body?.roles;
@@ -3622,7 +3623,7 @@ async function didHandleAgentEnablementMutation(
   const match = url.pathname.match(AGENT_DETAIL_ROUTE);
   if (match === null || request.method !== "PATCH") return false;
 
-  const role = decodeURIComponent(match[1]);
+  const role = decodeURIComponent(match[1] ?? "");
   const body = await readJsonBody(request);
   const enabled = body?.enabled;
   const expectedRevision = body?.expectedRevision;
@@ -4792,6 +4793,10 @@ function didHandleCatalogResourceRead(
     });
     return true;
   }
+  return didHandleAgentAndSkillCatalogRead(url, response);
+}
+
+function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): boolean {
   if (url.pathname === "/control/agents") {
     // Two agents: one whose enablement the Runtime reported and one whose
     // enablement it could not report. The second is the state the Console
@@ -4953,19 +4958,24 @@ function didHandleCatalogResourceRead(
     });
     return true;
   }
+  return didHandleCatalogDetailRead(url, response);
+}
+
+function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean {
   const agentDetail = url.pathname.match(AGENT_DETAIL_ROUTE);
   if (agentDetail !== null) {
+    const role = decodeURIComponent(agentDetail[1] ?? "");
     sendJson(response, {
       schema: "autodev-control-agent-detail-v3",
-      id: decodeURIComponent(agentDetail[1]),
-      role: decodeURIComponent(agentDetail[1]),
+      id: role,
+      role,
       kind: "orchestrator",
       readOnly: false,
       configured: true,
       valid: true,
       status: "configured",
       convergence: "converged",
-      enablement: agentEnablementFor(decodeURIComponent(agentDetail[1])),
+      enablement: agentEnablementFor(role),
       primaryModel: "claude",
       allowedProviders: ["claude"],
       mcps: ["lsp"],

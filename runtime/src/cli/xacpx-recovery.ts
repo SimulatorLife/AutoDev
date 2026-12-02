@@ -13,13 +13,15 @@ import {
 import { writeLine } from "../shared/output.ts";
 import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
 import {
+  operatorRecoveryRequestSchema,
+  type XacpxOperatorRecoveryRequest
+} from "../shared/xacpx-recovery-contract.ts";
+import {
   hasXacpxCoordinatorJournal,
   inspectCoordinatorCheckpoint,
   openXacpxCoordinatorJournal,
-  operatorRecoveryRequestSchema,
   reconcileCoordinatorCheckpoint,
-  XacpxJournalLeaseUnavailable,
-  type XacpxOperatorRecoveryRequest
+  XacpxJournalLeaseUnavailable
 } from "../xacpx/coordinator-journal.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 

@@ -2,10 +2,7 @@
 targets: ["*"]
 description: Evaluate AutoDev and recent sessions to improve usage/token/model efficiency.
 ---
-
-# AutoDev Efficiency Audit & Optimization
-
-**Goal:** Analyze recent AutoDev sessions, code, and metrics to minimize token usage, context overhead, latency, and unnecessary work while maintaining or improving results.
+Analyze recent AutoDev sessions, code, and metrics to minimize token usage, context overhead, latency, and unnecessary work while maintaining or improving results.
 
 ## 1. Audit Areas
 

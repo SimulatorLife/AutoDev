@@ -921,6 +921,56 @@ export interface EndLogicalRequestSpanOptions {
   provider?: string | null | undefined;
 }
 
+export type RouterAllocationOutcome = "selected" | "excluded";
+
+export type RouterAllocationReason =
+  | "selected"
+  | "intent_mismatch"
+  | "role_mcp_unavailable"
+  | "already_attempted"
+  | "quota_exhausted"
+  | "cooling_down"
+  | "provider_ineligible"
+  | "pinned_session_conflict"
+  | "candidate_unavailable";
+
+/**
+Record the policy's decision for one configured provider/model candidate.
+Candidate decisions are span-only: they explain why an attempt did or did not
+start without adding request, session, or model identifiers to metric labels.
+*/
+export function recordRouterAllocationDecision(options: {
+  provider: string;
+  model: string | null;
+  role: string;
+  outcome: RouterAllocationOutcome;
+  reason: RouterAllocationReason;
+}): void {
+  const provider = sanitizeCategoricalLabel(options.provider);
+  const role = safeAutoDevAgentRole(options.role);
+  if (!provider || !role) return;
+
+  const attributes: Record<string, string> = {
+    "autodev.router.allocation.outcome": options.outcome,
+    "autodev.router.allocation.reason": options.reason,
+    [ATTR_GEN_AI_PROVIDER_NAME]: provider,
+    [ATTR_AUTODEV_AGENT_ROLE]: role
+  };
+  const model = sanitizeCategoricalLabel(options.model);
+  if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
+
+  try {
+    const span = ensureOtelInitialized().startSpan(
+      "autodev.router.allocation",
+      { kind: SpanKind.INTERNAL, attributes }
+    );
+    span.setStatus({ code: SpanStatusCode.OK });
+    span.end();
+  } catch {
+    logTelemetryError("allocation_decision_failed");
+  }
+}
+
 export function endLogicalRequestSpan(
   span: Span,
   options: EndLogicalRequestSpanOptions

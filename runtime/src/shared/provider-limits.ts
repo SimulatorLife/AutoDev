@@ -144,7 +144,7 @@ export function classifyCliLimit(
     // the same clock the router cools down against.
     resetsAt: absoluteResetsAt ?? resetsAtFromDuration(text, now),
     source: LIMIT_SOURCE_INFERRED,
-    exitCode: Number.isInteger(exitCode) ? exitCode : null
+    exitCode: Number.isSafeInteger(exitCode) ? exitCode : null
   };
 }
 

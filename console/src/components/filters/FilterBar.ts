@@ -51,7 +51,7 @@ export interface FilterBarField {
   readonly value: string;
 }
 
-export interface FilterBarProps {
+export interface FilterBarProperties {
   /**
   Accessible name for the form, e.g. "Usage filters".
   */
@@ -117,7 +117,7 @@ export function FilterBar({
   submitLabel = "Apply filters",
   submitTestId,
   dataAttributes
-}: FilterBarProps): React.JSX.Element {
+}: FilterBarProperties): React.JSX.Element {
   return React.createElement(
     "form",
     {
@@ -154,7 +154,7 @@ export function FilterBar({
   );
 }
 
-export interface FilterSearchFieldProps {
+export interface FilterSearchFieldProperties {
   readonly name: string;
   readonly defaultValue: string;
   /**
@@ -185,7 +185,7 @@ export function FilterSearchField({
   label,
   placeholder,
   testId
-}: FilterSearchFieldProps): React.JSX.Element {
+}: FilterSearchFieldProperties): React.JSX.Element {
   const id = `filter-${name}`;
   return React.createElement(
     "div",

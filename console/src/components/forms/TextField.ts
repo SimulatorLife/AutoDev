@@ -27,7 +27,7 @@ wrong elsewhere in this codebase:
   contract with the route and two controls on one page can legitimately submit
   the same field from different forms.
 */
-export interface TextFieldProps {
+export interface TextFieldProperties {
   readonly name: string;
   /**
   DOM id for the control, required when one control repeats on a page.
@@ -84,7 +84,7 @@ export function TextField({
   className,
   testId,
   dataAttributes
-}: TextFieldProps): React.JSX.Element {
+}: TextFieldProperties): React.JSX.Element {
   const controlId = id ?? `text-${name}`;
   // A textarea keeps its own vertical padding, and the shared control chrome
   // carries the select's `py-1.5`, which is sized for a single line beside a

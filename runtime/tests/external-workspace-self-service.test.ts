@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempDisposableSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,9 +21,16 @@ import {
   revokeExternalWorkspace,
   selectExternalWorkspace
 } from "../src/mcp/external-workspace-admission.ts";
-import { createGatewayAdmission, ensureLocalAdmission, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import {
+  createGatewayAdmission,
+  ensureLocalAdmission,
+  readLocalAdmission
+} from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
-import { nominatedWorkspacePaths, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
+import {
+  nominatedWorkspacePaths,
+  WORKSPACE_CONTROL_TOOLS
+} from "../src/mcp/workspace-control.ts";
 
 const A = "1234567890abcdef12345678";
 const B = "abcdef1234567890abcdef12";
@@ -33,17 +46,38 @@ function fixture(directory: string) {
     mkdirSync(path.join(project, ".git"), { recursive: true });
   }
   ensureLocalAdmission(codexHome);
-  const policy = createExternalProjectPolicy({ home, codexHome, repositoryRoot: projectA });
+  const policy = createExternalProjectPolicy({
+    home,
+    codexHome,
+    repositoryRoot: projectA
+  });
   return { home, codexHome, projectA, projectB, outside, policy };
 }
 
 test("standing project policy discovers unregistered workspaces without granting container or redirected paths", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-self-service-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-self-service-")
+  );
   const f = fixture(root.path);
-  assert.deepEqual(f.policy.list().map((entry) => entry.name).sort(), ["AutoDev", "RacingGame"]);
+  assert.deepEqual(
+    f.policy
+      .list()
+      .map((entry) => entry.name)
+      .sort(),
+    ["AutoDev", "RacingGame"]
+  );
   assert.equal(f.policy.resolve("racinggame"), f.projectB);
-  assert.equal(f.policy.resolve(path.join(f.projectB, "new.txt"), true), f.projectB);
-  for (const denied of [f.home, f.codexHome, f.outside, path.dirname(f.projectB), "/"]) {
+  assert.equal(
+    f.policy.resolve(path.join(f.projectB, "new.txt"), true),
+    f.projectB
+  );
+  for (const denied of [
+    f.home,
+    f.codexHome,
+    f.outside,
+    path.dirname(f.projectB),
+    "/"
+  ]) {
     assert.throws(() => f.policy.resolve(denied));
   }
   const alias = path.join(f.home, "Alias");
@@ -57,46 +91,149 @@ test("standing project policy discovers unregistered workspaces without granting
 });
 
 test("only known workspace-bearing schemas can nominate a first assignment", () => {
-  assert.deepEqual(nominatedWorkspacePaths("filesystem", "read_text_file", { path: "/project/file" }), ["/project/file"]);
-  assert.deepEqual(nominatedWorkspacePaths("filesystem", "read_text_file", { path: "relative" }), []);
-  assert.deepEqual(nominatedWorkspacePaths("filesystem", "read_multiple_files", { paths: ["/a", "relative"] }), []);
-  assert.deepEqual(nominatedWorkspacePaths("commands", "git_status", { path: "/project" }), []);
-  assert.deepEqual(nominatedWorkspacePaths("xacpx", "delegate_request", { task: "/project" }), []);
-  assert.deepEqual(nominatedWorkspacePaths("xacpx", "delegate_request", { workingDirectory: "/project" }), ["/project"]);
+  assert.deepEqual(
+    nominatedWorkspacePaths("filesystem", "read_text_file", {
+      path: "/project/file"
+    }),
+    ["/project/file"]
+  );
+  assert.deepEqual(
+    nominatedWorkspacePaths("filesystem", "read_text_file", {
+      path: "relative"
+    }),
+    []
+  );
+  assert.deepEqual(
+    nominatedWorkspacePaths("filesystem", "read_multiple_files", {
+      paths: ["/a", "relative"]
+    }),
+    []
+  );
+  assert.deepEqual(
+    nominatedWorkspacePaths("commands", "git_status", { path: "/project" }),
+    []
+  );
+  assert.deepEqual(
+    nominatedWorkspacePaths("xacpx", "delegate_request", { task: "/project" }),
+    []
+  );
+  assert.deepEqual(
+    nominatedWorkspacePaths("xacpx", "delegate_request", {
+      workingDirectory: "/project"
+    }),
+    ["/project"]
+  );
 });
 
 test("self-service assignments are idempotent, renewal preserves scope, switching requires explicit settlement and revocation persists", () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-self-service-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-self-service-")
+  );
   const f = fixture(root.path);
   const keys = readLocalAdmission(f.codexHome);
   assert.ok(keys);
   const now = Date.now();
-  const first = selectExternalWorkspace(f, { conversationKey: A, role: ROLE, nomination: "AutoDev", now });
-  const second = selectExternalWorkspace(f, { conversationKey: B, role: ROLE, nomination: "RacingGame", now });
+  const first = selectExternalWorkspace(f, {
+    conversationKey: A,
+    role: ROLE,
+    nomination: "AutoDev",
+    now
+  });
+  const second = selectExternalWorkspace(f, {
+    conversationKey: B,
+    role: ROLE,
+    nomination: "RacingGame",
+    now
+  });
   assert.notEqual(first.session, second.session);
-  assert.deepEqual(selectExternalWorkspace(f, { conversationKey: A, role: ROLE, nomination: f.projectA, now }), first);
-  assert.throws(() => selectExternalWorkspace(f, { conversationKey: A, role: ROLE, nomination: f.projectB, now }), /already bound/u);
-  assert.throws(() => selectExternalWorkspace(f, { conversationKey: A, role: ROLE, nomination: f.projectB, change: true, now }), /active or unsettled/u);
+  assert.deepEqual(
+    selectExternalWorkspace(f, {
+      conversationKey: A,
+      role: ROLE,
+      nomination: f.projectA,
+      now
+    }),
+    first
+  );
+  assert.throws(
+    () =>
+      selectExternalWorkspace(f, {
+        conversationKey: A,
+        role: ROLE,
+        nomination: f.projectB,
+        now
+      }),
+    /already bound/u
+  );
+  assert.throws(
+    () =>
+      selectExternalWorkspace(f, {
+        conversationKey: A,
+        role: ROLE,
+        nomination: f.projectB,
+        change: true,
+        now
+      }),
+    /active or unsettled/u
+  );
   const renewed = resolveSelectedExternalWorkspace(f, keys.secret, {
-    conversationKey: A, role: ROLE, now: now + SESSION_GRANT_TTL_MS + 1
+    conversationKey: A,
+    role: ROLE,
+    now: now + SESSION_GRANT_TTL_MS + 1
   });
   assert.equal(renewed?.session, first.session);
   assert.equal(renewed?.workspace, f.projectA);
   const changed = selectExternalWorkspace(f, {
-    conversationKey: A, role: ROLE, nomination: f.projectB, change: true,
-    canChange: () => true, now: now + SESSION_GRANT_TTL_MS + 2
+    conversationKey: A,
+    role: ROLE,
+    nomination: f.projectB,
+    change: true,
+    canChange: () => true,
+    now: now + SESSION_GRANT_TTL_MS + 2
   });
   assert.notEqual(changed.session, first.session);
   assert.notEqual(changed.session, second.session);
-  revokeExternalWorkspace({ codexHome: f.codexHome, conversationKey: A, role: ROLE, now: now + SESSION_GRANT_TTL_MS + 3 });
-  assert.equal(resolveSelectedExternalWorkspace(f, keys.secret, { conversationKey: A, role: ROLE, now: now + SESSION_GRANT_TTL_MS + 4 }), null);
-  assert.throws(() => selectExternalWorkspace(f, { conversationKey: A, role: ROLE, nomination: f.projectA, now: now + SESSION_GRANT_TTL_MS + 5 }), /revoked/u);
+  revokeExternalWorkspace({
+    codexHome: f.codexHome,
+    conversationKey: A,
+    role: ROLE,
+    now: now + SESSION_GRANT_TTL_MS + 3
+  });
+  assert.equal(
+    resolveSelectedExternalWorkspace(f, keys.secret, {
+      conversationKey: A,
+      role: ROLE,
+      now: now + SESSION_GRANT_TTL_MS + 4
+    }),
+    null
+  );
+  assert.throws(
+    () =>
+      selectExternalWorkspace(f, {
+        conversationKey: A,
+        role: ROLE,
+        nomination: f.projectA,
+        now: now + SESSION_GRANT_TTL_MS + 5
+      }),
+    /revoked/u
+  );
   const override = admitExternalWorkspace({
-    codexHome: f.codexHome, env: { HOME: f.home, CODEX_HOME: f.codexHome },
-    conversationKey: A, role: ROLE, workspace: f.projectA, admittedBy: "operator",
+    codexHome: f.codexHome,
+    env: { HOME: f.home, CODEX_HOME: f.codexHome },
+    conversationKey: A,
+    role: ROLE,
+    workspace: f.projectA,
+    admittedBy: "operator",
     now: now + SESSION_GRANT_TTL_MS + 6
   });
-  assert.equal(resolveSelectedExternalWorkspace(f, keys.secret, { conversationKey: A, role: ROLE, now: now + SESSION_GRANT_TTL_MS + 7 })?.session, override.binding.session);
+  assert.equal(
+    resolveSelectedExternalWorkspace(f, keys.secret, {
+      conversationKey: A,
+      role: ROLE,
+      now: now + SESSION_GRANT_TTL_MS + 7
+    })?.session,
+    override.binding.session
+  );
 });
 
 const BACKEND = `
@@ -124,60 +261,251 @@ readline.createInterface({input:process.stdin}).on("line", line => {
 `;
 
 test("real SDK clients use unbound workspace tools and two isolated lazily provisioned backend scopes", async () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-self-service-pool-"));
+  using root = mkdtempDisposableSync(
+    path.join(tmpdir(), "autodev-self-service-pool-")
+  );
   const f = fixture(root.path);
   writeFileSync(path.join(f.projectA, "marker.txt"), "alpha");
   writeFileSync(path.join(f.projectB, "marker.txt"), "beta");
-  const pool = await startChatgptBackendPool({
-    version: 1,
-    servers: {
-      "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: ROLE, tools: [...WORKSPACE_CONTROL_TOOLS] },
-      "orchestrator.filesystem": { kind: "external-admitted", server: "filesystem", role: ROLE, tools: ["read_text_file", "list_allowed_directories"] }
+  const pool = await startChatgptBackendPool(
+    {
+      version: 1,
+      servers: {
+        "orchestrator.workspace": {
+          kind: "workspace-control",
+          server: "workspace",
+          role: ROLE,
+          tools: [...WORKSPACE_CONTROL_TOOLS]
+        },
+        "orchestrator.filesystem": {
+          kind: "external-admitted",
+          server: "filesystem",
+          role: ROLE,
+          tools: ["read_text_file", "list_allowed_directories"]
+        }
+      }
+    },
+    {
+      gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome },
+      admission: createGatewayAdmission({
+        repositoryRoot: f.projectA,
+        home: f.home,
+        codexHome: f.codexHome,
+        node: process.execPath,
+        catalogueWorkspace: f.projectA,
+        runtimeSource: path.resolve(import.meta.dirname, "../src"),
+        backend: () => ({ command: process.execPath, args: ["-e", BACKEND] })
+      })
     }
-  }, {
-    gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome },
-    admission: createGatewayAdmission({
-      repositoryRoot: f.projectA, home: f.home, codexHome: f.codexHome,
-      node: process.execPath, catalogueWorkspace: f.projectA,
-      runtimeSource: path.resolve(import.meta.dirname, "../src"),
-      backend: () => ({ command: process.execPath, args: ["-e", BACKEND] })
-    })
-  });
+  );
   const clients: Client[] = [];
   async function connect(route: string) {
     const client = new Client({ name: "workspace-test", version: "1.0.0" });
     clients.push(client);
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.${route}`), {
-      requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-    }));
+    await client.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.${route}`),
+        {
+          requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        }
+      )
+    );
     return client;
   }
   const meta = (conversation: string) => ({ "openai/session": conversation });
   const content = (value: unknown) => JSON.stringify(value);
+  const goalPayload = (value: unknown): Record<string, unknown> => {
+    const envelope = JSON.parse(content(value)) as {
+      content?: Array<{ type: string; text?: string }>;
+    };
+    const text = envelope.content?.find((item) => item.type === "text")?.text;
+    assert.ok(text);
+    return JSON.parse(text) as Record<string, unknown>;
+  };
   try {
     const workspace = await connect("workspace");
     const files = await connect("filesystem");
     const rawA = "conversation-alpha";
     const rawB = "conversation-beta";
-    assert.deepEqual((await workspace.listTools()).tools.map((tool) => tool.name).sort(), [...WORKSPACE_CONTROL_TOOLS].sort());
-    assert.match(content(await workspace.callTool({ name: "get_workspace", arguments: {}, _meta: meta(rawA) })), /unbound/u);
-    assert.match(content(await workspace.callTool({ name: "list_workspaces", arguments: {}, _meta: meta(rawA) })), /RacingGame/u);
-    await assert.rejects(() => files.callTool({ name: "list_allowed_directories", arguments: {}, _meta: meta(rawA) }), /not authorized/u);
-    assert.match(content(await workspace.callTool({ name: "set_workspace", arguments: { workspace: "AutoDev" }, _meta: meta(rawA) })), /assigned/u);
+    const callWorkspace = (
+      name: string,
+      arguments_: Record<string, unknown>,
+      conversation: string
+    ) =>
+      workspace.callTool({
+        name,
+        arguments: arguments_,
+        _meta: meta(conversation)
+      });
+    assert.deepEqual(
+      (await workspace.listTools()).tools.map((tool) => tool.name).sort(),
+      [...WORKSPACE_CONTROL_TOOLS].sort()
+    );
+    assert.match(
+      content(
+        await workspace.callTool({
+          name: "get_workspace",
+          arguments: {},
+          _meta: meta(rawA)
+        })
+      ),
+      /unbound/u
+    );
+    assert.match(
+      content(
+        await workspace.callTool({
+          name: "list_workspaces",
+          arguments: {},
+          _meta: meta(rawA)
+        })
+      ),
+      /RacingGame/u
+    );
+    await assert.rejects(
+      () =>
+        files.callTool({
+          name: "list_allowed_directories",
+          arguments: {},
+          _meta: meta(rawA)
+        }),
+      /not authorized/u
+    );
+    const unboundGoal = await callWorkspace("get_goal", {}, rawA);
+    assert.equal(unboundGoal.isError, true);
+    assert.match(
+      content(
+        await workspace.callTool({
+          name: "set_workspace",
+          arguments: { workspace: "AutoDev" },
+          _meta: meta(rawA)
+        })
+      ),
+      /assigned/u
+    );
+    const initialGoal = await callWorkspace("get_goal", {}, rawA);
+    assert.deepEqual(goalPayload(initialGoal), {
+      status: "empty",
+      revision: 0,
+      goal: null
+    });
+    const setGoal = {
+      expectedRevision: 0,
+      idempotencyKey: "set-goal-key-000001",
+      title: "Fix the scoped API",
+      progressPercent: 15,
+      evidence: ["Authenticated workspace assigned"]
+    };
+    const firstSet = await callWorkspace("set_goal", setGoal, rawA);
+    const retriedSet = await callWorkspace("set_goal", setGoal, rawA);
+    assert.equal(firstSet.isError ?? false, false);
+    assert.equal(content(retriedSet), content(firstSet));
+    assert.equal(goalPayload(firstSet).revision, 1);
+    const updateGoal = {
+      expectedRevision: 1,
+      idempotencyKey: "update-goal-key-0001",
+      status: "blocked",
+      progressPercent: 45,
+      progressSummary: "Waiting on review",
+      evidence: ["Review requested"],
+      continuationRequest: "requested"
+    };
+    const firstUpdate = await callWorkspace("update_goal", updateGoal, rawA);
+    assert.equal(goalPayload(firstUpdate).revision, 2);
+    const retriedUpdate = await callWorkspace("update_goal", updateGoal, rawA);
+    assert.equal(content(retriedUpdate), content(firstUpdate));
+    const updatedGoal = await workspace.callTool({
+      name: "get_goal",
+      arguments: {},
+      _meta: meta(rawA)
+    });
+    const updatedPayload = goalPayload(updatedGoal);
+    assert.equal(updatedPayload.status, "set");
+    const updatedFields = updatedPayload.goal as Record<string, unknown>;
+    assert.equal(updatedFields.status, "blocked");
+    assert.equal(updatedFields.continuationRequest, "requested");
+    assert.deepEqual(updatedFields.evidence, ["Review requested"]);
+    const staleGoalUpdate = await callWorkspace(
+      "update_goal",
+      {
+        ...updateGoal,
+        idempotencyKey: "stale-goal-key-0001",
+        expectedRevision: 1
+      },
+      rawA
+    );
+    assert.equal(staleGoalUpdate.isError, true);
     const [alpha, beta] = await Promise.all([
-      files.callTool({ name: "read_text_file", arguments: { path: path.join(f.projectA, "marker.txt") }, _meta: meta(rawA) }),
-      files.callTool({ name: "read_text_file", arguments: { path: path.join(f.projectB, "marker.txt") }, _meta: meta(rawB) })
+      files.callTool({
+        name: "read_text_file",
+        arguments: { path: path.join(f.projectA, "marker.txt") },
+        _meta: meta(rawA)
+      }),
+      files.callTool({
+        name: "read_text_file",
+        arguments: { path: path.join(f.projectB, "marker.txt") },
+        _meta: meta(rawB)
+      })
     ]);
     assert.match(content(alpha), /alpha/u);
     assert.match(content(beta), /beta/u);
-    assert.match(content(await workspace.callTool({ name: "get_workspace", arguments: {}, _meta: meta(rawB) })), /RacingGame/u);
-    const cross = await files.callTool({ name: "read_text_file", arguments: { path: path.join(f.projectB, "marker.txt") }, _meta: meta(rawA) });
+    assert.match(
+      content(
+        await workspace.callTool({
+          name: "get_workspace",
+          arguments: {},
+          _meta: meta(rawB)
+        })
+      ),
+      /RacingGame/u
+    );
+    const otherScopeGoal = await callWorkspace("get_goal", {}, rawB);
+    assert.deepEqual(goalPayload(otherScopeGoal), {
+      status: "empty",
+      revision: 0,
+      goal: null
+    });
+    const clearGoal = {
+      expectedRevision: 2,
+      idempotencyKey: "clear-goal-key-000001"
+    };
+    const firstClear = await callWorkspace("clear_goal", clearGoal, rawA);
+    assert.equal(goalPayload(firstClear).revision, 3);
+    const retriedClear = await callWorkspace("clear_goal", clearGoal, rawA);
+    assert.equal(content(retriedClear), content(firstClear));
+    const clearedGoal = await callWorkspace("get_goal", {}, rawA);
+    assert.deepEqual(goalPayload(clearedGoal), {
+      status: "empty",
+      revision: 3,
+      goal: null
+    });
+    const cross = await files.callTool({
+      name: "read_text_file",
+      arguments: { path: path.join(f.projectB, "marker.txt") },
+      _meta: meta(rawA)
+    });
     assert.equal(cross.isError, true);
-    const denied = await workspace.callTool({ name: "set_workspace", arguments: { workspace: "RacingGame" }, _meta: meta(rawA) });
+    const denied = await workspace.callTool({
+      name: "set_workspace",
+      arguments: { workspace: "RacingGame" },
+      _meta: meta(rawA)
+    });
     assert.equal(denied.isError, true);
-    const switched = await workspace.callTool({ name: "change_workspace", arguments: { workspace: "RacingGame" }, _meta: meta(rawA) });
+    const switched = await workspace.callTool({
+      name: "change_workspace",
+      arguments: { workspace: "RacingGame" },
+      _meta: meta(rawA)
+    });
     assert.equal(switched.isError ?? false, false);
-    assert.match(content(await files.callTool({ name: "read_text_file", arguments: { path: path.join(f.projectB, "marker.txt") }, _meta: meta(rawA) })), /beta/u);
+    assert.match(
+      content(
+        await files.callTool({
+          name: "read_text_file",
+          arguments: { path: path.join(f.projectB, "marker.txt") },
+          _meta: meta(rawA)
+        })
+      ),
+      /beta/u
+    );
   } finally {
     await Promise.allSettled(clients.map((client) => client.close()));
     await pool.close();

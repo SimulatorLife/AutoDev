@@ -38,9 +38,8 @@ test("every status the Console shows is named", async ({ page }) => {
     const found = await page.evaluate(() => {
       const findings: string[] = [];
       let counted = 0;
-      for (const element of Array.from(
-        document.querySelectorAll<HTMLElement>("[data-status]")
-      )) {
+      const statuses = document.querySelectorAll<HTMLElement>("[data-status]");
+      for (const element of statuses) {
         const style = getComputedStyle(element);
         if (style.display === "none" || style.visibility === "hidden" || element.closest("[hidden]")) continue;
         counted += 1;
@@ -99,19 +98,16 @@ test("no status shows the code it was given", async ({ page }) => {
     const found = await page.evaluate(() => {
       const findings: string[] = [];
       let counted = 0;
-      for (const element of Array.from(
-        document.querySelectorAll<HTMLElement>("[data-status]")
-      )) {
+      const statuses = document.querySelectorAll<HTMLElement>("[data-status]");
+      for (const element of statuses) {
         const style = getComputedStyle(element);
         if (style.display === "none" || style.visibility === "hidden" || element.closest("[hidden]")) continue;
         counted += 1;
         if (element.getAttribute("role") === "img") continue;
         const shown = (element.textContent ?? "").trim();
-        if (shown.length === 0) continue;
         // The Console's words are sentence-cased. A word that is entirely
         // lower case is the code the service sent.
-        if (shown !== shown.toLowerCase()) continue;
-        if (!/[a-z]/u.test(shown)) continue;
+        if (shown.length === 0 || shown !== shown.toLowerCase() || !/[a-z]/u.test(shown)) continue;
         findings.push(
           `${element.dataset.status ?? "(no status)"} => "${shown}"`
         );

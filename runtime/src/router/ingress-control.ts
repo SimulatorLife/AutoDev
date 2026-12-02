@@ -41,7 +41,15 @@ import {
   isUnixSocketListening,
   listenOnOwnedUnixSocket
 } from "../shared/unix-socket-ownership.ts";
-import { hasXacpxCoordinatorJournal, operatorRecoveryRequestSchema, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCheckpointRequiredVersion, type XacpxOperatorRecoveryRequest } from "../xacpx/coordinator-journal.ts";
+import {
+  operatorRecoveryRequestSchema,
+  type XacpxOperatorRecoveryRequest
+} from "../shared/xacpx-recovery-contract.ts";
+import {
+  hasXacpxCoordinatorJournal,
+  XACPX_COORDINATOR_JOURNAL_ENV,
+  xacpxCheckpointRequiredVersion
+} from "../xacpx/coordinator-journal.ts";
 import {
   createSerialQueue,
   type RouterGenerationEndpoint,

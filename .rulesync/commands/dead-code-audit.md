@@ -2,9 +2,6 @@
 targets: ["*"]
 description: Audit one confirmed dead-code candidate and remove it with evidence-backed safety.
 ---
-
-# Audit one confirmed dead-code candidate
-
 Perform a conservative audit of the repository to locate **confirmed unused/dead or legacy items**, such as:
 - Functions, variables, or classes that are never referenced or imported; 
 - Files, assets, or documentation sections that are redundant or superseded; 
@@ -26,5 +23,3 @@ Each change should be:
 - **Documented** in the commit description, explaining why the removal is safe
 
 If nothing meets the removal criteria, provide a note confirming the audit's no-op completion.
-
-Before editing, discover the target repository's documented conventions and validation commands. Do not assume a particular language, package manager, framework, directory layout, or fixture format. Keep the work to one bounded change, preserve unrelated work, and never weaken tests or add compatibility shims.

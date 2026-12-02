@@ -3,7 +3,7 @@ import React from "react";
 import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
 import { MUTED_BODY_CLASS, SECTION_LABEL_CLASS } from "../ui/text-classes.ts";
 
-export interface StatCardProps {
+export interface StatCardProperties {
   readonly title: string;
   readonly value: string | number;
   readonly subtitle?: React.ReactNode;
@@ -45,7 +45,7 @@ export function StatCard({
   subtitle,
   trend,
   badge
-}: StatCardProps): React.JSX.Element {
+}: StatCardProperties): React.JSX.Element {
   // "Not observed" is the absence of a measurement, not a measurement, and
   // rendering it in the value slot at value scale broke two things at once.
   //

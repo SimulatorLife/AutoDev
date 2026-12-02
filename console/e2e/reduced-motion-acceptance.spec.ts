@@ -35,16 +35,16 @@ test("no motion runs when the operator asked for reduced motion", async ({
     const found = await page.evaluate(() => {
       const findings: string[] = [];
       let counted = 0;
-      for (const element of Array.from(document.querySelectorAll("main *"))) {
+      const elements = document.querySelectorAll("main *");
+      for (const element of elements) {
         const style = getComputedStyle(element);
         if (style.display === "none" || style.visibility === "hidden" || element.closest("[hidden]") || !element.checkVisibility()) continue;
         // Every rendered element is examined, whether or not it animates: the
         // count is what says the sweep read the page rather than an error
         // page.
         counted += 1;
-        if (style.animationName === "none") continue;
         // An animation that is paused is not motion.
-        if (style.animationPlayState === "paused") continue;
+        if (style.animationName === "none" || style.animationPlayState === "paused") continue;
         findings.push(
           `<${element.tagName.toLowerCase()}> ${style.animationName} "${(element.textContent ?? "").trim().slice(0, 24)}"`
         );

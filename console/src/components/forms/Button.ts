@@ -107,7 +107,7 @@ const QUIET_BUTTON_BEFORE_SIZE_CLASS = "rounded-md border border-border";
 const QUIET_BUTTON_AFTER_SIZE_CLASS = `transition-colors hover:bg-hover ${BUTTON_POINTER_CLASS} disabled:cursor-not-allowed disabled:opacity-60 ${BUSY_AFTER_CLASS}`;
 export const QUIET_BUTTON_CLASS = `${QUIET_BUTTON_BEFORE_SIZE_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS} ${QUIET_BUTTON_AFTER_SIZE_CLASS}`;
 
-export interface ButtonProps {
+export interface ButtonProperties {
   /**
   Optional here so callers can pass the label as `createElement`'s child.
   */
@@ -218,7 +218,7 @@ export function Button({
   ariaControls,
   ariaExpanded,
   ariaPressed
-}: ButtonProps): React.JSX.Element {
+}: ButtonProperties): React.JSX.Element {
   return React.createElement(
     "button",
     {

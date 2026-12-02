@@ -39,13 +39,13 @@ import {
   sameXacpxCoordinatorSession,
   stableXacpxCoordinatorSession
 } from "../shared/xacpx-coordinator-session.ts";
+import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import {
   inspectCoordinatorCheckpoint,
   openXacpxCoordinatorJournal,
   reconcileCoordinatorCheckpoint,
   XACPX_COORDINATOR_JOURNAL_ENV,
-  type XacpxCoordinatorCheckpoint,
-  type XacpxOperatorRecoveryRequest
+  type XacpxCoordinatorCheckpoint
 } from "./coordinator-journal.ts";
 import {
   AcpSessionCleanupFailure,

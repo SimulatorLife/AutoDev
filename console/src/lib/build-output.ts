@@ -17,7 +17,7 @@ export const CONSOLE_DEV_DIST_DIR = ".next-dev";
 
 const STAGING_DIST_DIR_PATTERN = /^\.next-staging-[A-Za-z0-9-]+$/u;
 
-export function consoleDistDir(
+export function consoleDistributionDirectory(
   phase: string,
   stagedBuildDir = process.env.AUTODEV_CONSOLE_BUILD_DIST_DIR,
   stagedServerDir = process.env.AUTODEV_CONSOLE_SERVE_DIST_DIR

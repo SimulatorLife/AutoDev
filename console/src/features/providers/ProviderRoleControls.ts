@@ -11,7 +11,7 @@ import React from "react";
 import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectField.ts";
 import {
   HierarchicalSelect,
-  type HierarchicalSelectProps as HierarchicalSelectProperties
+  type HierarchicalSelectProperties as HierarchicalSelectProperties
 } from "../../components/forms/HierarchicalSelect.ts";
 import { Icon, type IconName } from "../../components/icons/Icon.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";

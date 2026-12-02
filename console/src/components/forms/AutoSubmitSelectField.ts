@@ -2,7 +2,7 @@
 
 import React from "react";
 
-import { SelectField, type SelectFieldProps as SelectFieldProperties } from "./SelectField.ts";
+import { SelectField, type SelectFieldProperties as SelectFieldProperties } from "./SelectField.ts";
 import { SUBMIT_ON_CHANGE_ATTRIBUTE } from "./submit-on-change.ts";
 
 /**
@@ -12,7 +12,7 @@ stays unconfirmed, so auto-submitting on every change would submit a
 partial, unintended selection. Multi-selects keep the shared
 {@link SelectField} and an explicit submit action instead.
 */
-export type AutoSubmitSelectFieldProps = Omit<
+export type AutoSubmitSelectFieldProperties = Omit<
   SelectFieldProperties,
   "onChange" | "multiple" | "value"
 >;
@@ -38,7 +38,7 @@ component new props objects even when the values in them are unchanged,
 which is how a refused write is told apart from no write at all.
 */
 export function AutoSubmitSelectField(
-  properties: AutoSubmitSelectFieldProps
+  properties: AutoSubmitSelectFieldProperties
 ): React.JSX.Element {
   const { dataAttributes, defaultValue, options, ...fieldProperties } = properties;
   const confirmed = typeof defaultValue === "string" ? defaultValue : undefined;

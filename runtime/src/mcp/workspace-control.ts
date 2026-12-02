@@ -15,16 +15,25 @@ import {
   MCP_SERVER_LSP,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import {
+  chatgptGoalMutationInputSchema,
+  chatgptGoalSetInputSchema,
+  type ChatgptGoalScope,
+  type ChatgptGoalStore,
+  chatgptGoalUpdateInputSchema
+} from "./chatgpt-goals.ts";
 
 export const WORKSPACE_CONTROL_SERVER = "workspace";
 export const WORKSPACE_CONTROL_TOOLS = [
-  "list_workspaces", "get_workspace", "set_workspace", "change_workspace"
+  "list_workspaces", "get_workspace", "set_workspace", "change_workspace",
+  "get_goal", "set_goal", "update_goal", "clear_goal"
 ] as const;
 export type WorkspaceControlTool = typeof WORKSPACE_CONTROL_TOOLS[number];
 
 export interface WorkspaceControl {
   list(): readonly { name: string; workspace: string }[];
   get(conversationKey: string, role: string): { workspace: string; session: string } | null;
+  readonly goals: ChatgptGoalStore;
   select(
     conversationKey: string,
     role: string,
@@ -76,6 +85,102 @@ export function createWorkspaceControlServer(options: {
     const binding = options.control.get(key, options.role);
     return binding ? { status: "assigned", workspace: binding.workspace } : { status: "unbound" };
   }));
+
+  const executeForAssignedWorkspace = (
+    meta: unknown,
+    operation: (scope: ChatgptGoalScope) => unknown | Promise<unknown>
+  ) =>
+    execute(meta, (key) => {
+      const binding = options.control.get(key, options.role);
+      if (!binding)
+        throw new Error("An assigned workspace is required to access goals.");
+      return operation({
+        conversationKey: key,
+        role: options.role,
+        workspace: binding.workspace,
+        session: binding.session
+      });
+    });
+
+  if (allowed.has("get_goal"))
+    server.registerTool(
+      "get_goal",
+      {
+        description:
+          "Get the durable goal for this authenticated binding; use for a standalone /goal command and before resuming goal work. Progress and evidence are caller-reported; continuation transport is unqualified.",
+        inputSchema: z.object({}).strict(),
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false
+        }
+      },
+      (_arguments, extra) =>
+        executeForAssignedWorkspace(extra._meta, (scope) => ({
+          ...options.control.goals.get(scope),
+          continuationTransport: "unqualified"
+        }))
+    );
+
+  if (allowed.has("set_goal"))
+    server.registerTool(
+      "set_goal",
+      {
+        description:
+          "When the user explicitly submits /goal followed by an objective, resolve their authorized workspace, call get_goal, then register the objective here before beginning work. Do not activate from quoted examples or generated prompts. This records one goal for the current authenticated binding; automatic continuation is not yet qualified. Read the revision first; idempotency keys are retained for 24 hours.",
+        inputSchema: chatgptGoalSetInputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        }
+      },
+      (input, extra) =>
+        executeForAssignedWorkspace(extra._meta, (scope) =>
+          options.control.goals.set(scope, input)
+        )
+    );
+
+  if (allowed.has("update_goal"))
+    server.registerTool(
+      "update_goal",
+      {
+        description:
+          "Update fields on this conversation-and-workspace goal using its current revision and an idempotency key. Use paused for /goal pause, open for /goal resume, and completion_requested with evidence for a proposed completion; this does not verify completion. A continuationRequest of requested records a request only and never submits a turn.",
+        inputSchema: chatgptGoalUpdateInputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        }
+      },
+      (input, extra) =>
+        executeForAssignedWorkspace(extra._meta, (scope) =>
+          options.control.goals.update(scope, input)
+        )
+    );
+
+  if (allowed.has("clear_goal"))
+    server.registerTool(
+      "clear_goal",
+      {
+        description:
+          "Clear this conversation-and-workspace goal at the current revision. The cleared revision remains as a tombstone so stale retries cannot recreate it; idempotency keys are retained for 24 hours.",
+        inputSchema: chatgptGoalMutationInputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false
+        }
+      },
+      (input, extra) =>
+        executeForAssignedWorkspace(extra._meta, (scope) =>
+          options.control.goals.clear(scope, input)
+        )
+    );
 
   for (const [name, change] of [["set_workspace", false], ["change_workspace", true]] as const) {
     if (!allowed.has(name)) continue;

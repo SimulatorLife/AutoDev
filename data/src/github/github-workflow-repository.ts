@@ -2,9 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { compareStrings, 
-  GithubWorkflowCatalogStatus,
-  GithubWorkflowDefinition
+import {
+  compareStrings,
+  type GithubWorkflowCatalogStatus,
+  type GithubWorkflowDefinition
 } from "@simulatorlife/autodev-core";
 import { parseDocument } from "yaml";
 

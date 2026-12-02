@@ -142,7 +142,7 @@ function isTyping(target: EventTarget | null): boolean {
   if (target === null || !(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName.toLowerCase();
-  return tag === "input" || tag === "textarea" || tag === "select";
+  return ["input", "textarea", "select"].includes(tag);
 }
 
 /**
@@ -163,7 +163,7 @@ function shortcutForThisMachine(): Shortcut {
   return { badge: agent.includes("Mac") ? "⌘K" : "Ctrl K" };
 }
 
-export interface CommandPaletteProps {
+export interface CommandPaletteProperties {
   /**
   The resource the operator is on, when they are on one.
   
@@ -203,7 +203,7 @@ on click closes the dialog with it.
 */
 export function CommandPalette({
   activeSection
-}: CommandPaletteProps): React.JSX.Element {
+}: CommandPaletteProperties): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [shortcut, setShortcut] = React.useState<Shortcut | null>(null);
@@ -248,17 +248,16 @@ export function CommandPalette({
   );
 
   React.useEffect(() => {
-    if (!open || recordsLoaded) return;
-    let isCancelled = false;
-    setRecordStatus("Loading search records.");
-    void globalThis
-      .fetch("/api/console/search")
-      .then(async (response) => ({
-        ok: response.ok,
-        data: (await response.json()) as unknown
-      }))
-      .then(({ ok, data }) => {
-        if (isCancelled) return;
+    const controller = new AbortController();
+
+    async function loadRecords(): Promise<void> {
+      setRecordStatus("Loading search records.");
+      try {
+        const response = await fetch("/api/console/search", {
+          signal: controller.signal
+        });
+        const data: unknown = await response.json();
+        if (controller.signal.aborted) return;
         if (data === null || typeof data !== "object") {
           setRecordStatus(searchFailureMessage(["endpoint"]));
           return;
@@ -269,7 +268,7 @@ export function CommandPalette({
         )
           ? body.unavailableSources.filter(isSearchSource)
           : [];
-        if (!ok && unavailableSources.length === 0) {
+        if (!response.ok && unavailableSources.length === 0) {
           unavailableSources.push("endpoint");
         }
         setRecordData(
@@ -281,16 +280,18 @@ export function CommandPalette({
           setRecordsLoaded(false);
         } else {
           setRecordStatus("");
-          setRecordsLoaded(ok);
+          setRecordsLoaded(response.ok);
         }
-      })
-      .catch(() => {
-        if (isCancelled) return;
+      } catch {
+        if (controller.signal.aborted) return;
         setRecordStatus(searchFailureMessage(["endpoint"]));
         setRecordsLoaded(false);
-      });
+      }
+    }
+
+    if (open && !recordsLoaded) void loadRecords();
     return () => {
-      isCancelled = true;
+      controller.abort();
     };
   }, [open, recordsLoaded]);
 

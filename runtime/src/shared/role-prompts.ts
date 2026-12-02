@@ -31,14 +31,14 @@ export function readPromptFileText(
 }
 
 export function loadSharedRolePromptParts(
-  promptDir: string,
+  promptDirectory: string,
   options: { readonly required?: boolean } = {}
 ): RolePromptParts {
   return {
-    base: readPromptFileText(path.join(promptDir, "base.md"), options),
-    leaf: readPromptFileText(path.join(promptDir, "leaf.md"), options),
+    base: readPromptFileText(path.join(promptDirectory, "base.md"), options),
+    leaf: readPromptFileText(path.join(promptDirectory, "leaf.md"), options),
     codeSearch: readPromptFileText(
-      path.join(promptDir, "code-search.md"),
+      path.join(promptDirectory, "code-search.md"),
       options
     )
   };
@@ -57,8 +57,8 @@ export function composeRoleSystemPrompt(
 ): string {
   const normalized = role.trim().toLowerCase();
   const contract = roleContract(normalized);
-  const promptDir = path.join(repositoryRoot, "agents", "prompts");
-  const shared = loadSharedRolePromptParts(promptDir, { required: false });
+  const promptDirectory = path.join(repositoryRoot, "agents", "prompts");
+  const shared = loadSharedRolePromptParts(promptDirectory, { required: false });
   const parts: string[] = [];
   if (shared.base) parts.push(shared.base);
   if (contract.kind !== "orchestrator" && shared.leaf) {
@@ -73,7 +73,7 @@ export function composeRoleSystemPrompt(
     parts.push(shared.codeSearch);
   }
   const rolePrompt = readPromptFileText(
-    path.join(promptDir, "roles", `${normalized}.md`),
+    path.join(promptDirectory, "roles", `${normalized}.md`),
     { required: false }
   );
   if (rolePrompt) parts.push(rolePrompt);

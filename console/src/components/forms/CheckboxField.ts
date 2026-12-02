@@ -31,7 +31,7 @@ The accessible name is the visible label. A checkbox whose name is only in an
 `aria-label` is a control the operator can see but not read, and the Console's
 rule is recognition over recall in both directions.
 */
-export interface CheckboxFieldProps {
+export interface CheckboxFieldProperties {
   readonly name: string;
   /**
   The visible label, which is also the control's accessible name.
@@ -120,7 +120,7 @@ export function CheckboxField({
   labelAttributes,
   testId,
   dataAttributes
-}: CheckboxFieldProps): React.JSX.Element {
+}: CheckboxFieldProperties): React.JSX.Element {
   const isStarted = align === "start";
   return React.createElement(
     "label",

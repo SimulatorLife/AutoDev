@@ -194,7 +194,7 @@ export const ICON_PATHS = {
 
 export type IconName = keyof typeof ICON_PATHS;
 
-export interface IconProps {
+export interface IconProperties {
   readonly name: IconName;
   /**
   Rendered size in pixels. The grid is 24x24 and the stroke scales with the
@@ -214,7 +214,7 @@ export function Icon({
   size = 16,
   className,
   label
-}: IconProps): React.JSX.Element {
+}: IconProperties): React.JSX.Element {
   const isDecorative = label === undefined;
   return React.createElement(
     "svg",

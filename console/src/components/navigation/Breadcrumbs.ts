@@ -24,7 +24,7 @@ export interface BreadcrumbItem {
   readonly href?: string;
 }
 
-export interface BreadcrumbsProps {
+export interface BreadcrumbsProperties {
   /**
   Ordered list of ancestor items followed by the current page item. The
   last entry is treated as the current page; only its `label` is required.
@@ -62,7 +62,7 @@ ever emitted.
 export function Breadcrumbs({
   items,
   ariaLabel
-}: BreadcrumbsProps): React.JSX.Element {
+}: BreadcrumbsProperties): React.JSX.Element {
   const navLabel = ariaLabel ?? "Breadcrumb";
   const lastIndex = items.length - 1;
 

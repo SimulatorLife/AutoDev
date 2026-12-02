@@ -51,6 +51,15 @@ What is wrong with one table on one page, said in a sentence.
 async function findProblems(page: Page): Promise<readonly string[]> {
   return page.evaluate(() => {
     const problems: string[] = [];
+    function hasPaddedBorderedAncestor(region: Element): boolean {
+      for (let ancestor = region.parentElement; ancestor !== null; ancestor = ancestor.parentElement) {
+        const style = getComputedStyle(ancestor);
+        const isBordered = Number(style.borderTopWidth.slice(0, -2)) > 0;
+        const isPadded = Number(style.paddingLeft.slice(0, -2)) >= 16;
+        if (isBordered && isPadded) return true;
+      }
+      return false;
+    }
 
     for (const table of document.querySelectorAll("table")) {
       const region = table.parentElement;
@@ -68,21 +77,11 @@ async function findProblems(page: Page): Promise<readonly string[]> {
       // two competing edges, and 42px of the content column spent on padding
       // and a border the table does not need. A padded, bordered ancestor is
       // what that wrapper looks like from the outside.
-      for (
-        let ancestor = region.parentElement;
-        ancestor !== null;
-        ancestor = ancestor.parentElement
-      ) {
-        const style = getComputedStyle(ancestor);
-        const isBordered = Number.parseFloat(style.borderTopWidth) > 0;
-        const isPadded = Number.parseFloat(style.paddingLeft) >= 16;
-        if (isBordered && isPadded) {
-          problems.push(
-            "the table sits inside a bordered, padded panel, so it gets less of " +
-              "the content column than every other table and reads as a box in a box"
-          );
-          break;
-        }
+      if (hasPaddedBorderedAncestor(region)) {
+        problems.push(
+          "the table sits inside a bordered, padded panel, so it gets less of " +
+            "the content column than every other table and reads as a box in a box"
+        );
       }
     }
 

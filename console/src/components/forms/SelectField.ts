@@ -34,7 +34,7 @@ interface SelectOption {
   readonly disabled?: boolean | undefined;
 }
 
-export interface SelectFieldProps {
+export interface SelectFieldProperties {
   readonly name: string;
   /**
   DOM id for the control, when one control repeats on a page.
@@ -140,7 +140,7 @@ export function SelectField({
   className,
   testId,
   dataAttributes
-}: SelectFieldProps): React.JSX.Element {
+}: SelectFieldProperties): React.JSX.Element {
   const controlId = id ?? `select-${name}`;
   // The wrapper carries the control's box. `max-w-full` on the inner span is
   // what lets a caller's width actually bind: a native select sizes to its

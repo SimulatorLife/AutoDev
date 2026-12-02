@@ -16,6 +16,19 @@ const REPRESENTATIVE_ROUTES = [
 
 const VIEWPORT_WIDTHS = [768, 1280] as const;
 
+function groupCardHeightsByRow(boxes: readonly { top: number; height: number }[]): number[][] {
+  const rows: number[][] = [];
+  for (const box of boxes) {
+    const existing = rows.find((row) => Math.abs((row[0] ?? 0) - box.top) <= 2);
+    if (existing) {
+      existing.push(box.height);
+    } else {
+      rows.push([box.top, box.height]);
+    }
+  }
+  return rows;
+}
+
 for (const width of VIEWPORT_WIDTHS) {
   test(`stat cards in every row share equal rendered height at ${width}px`, async ({
     page
@@ -46,18 +59,7 @@ for (const width of VIEWPORT_WIDTHS) {
           })
         );
 
-        // Group cards by visual row (within 2px top offset tolerance).
-        const rows: number[][] = [];
-        for (const box of boxes) {
-          const existing = rows.find(
-            (row) => Math.abs((row[0] ?? 0) - box.top) <= 2
-          );
-          if (existing) {
-            existing.push(box.height);
-          } else {
-            rows.push([box.top, box.height]);
-          }
-        }
+        const rows = groupCardHeightsByRow(boxes);
 
         for (const row of rows) {
           const heights = row.slice(1);

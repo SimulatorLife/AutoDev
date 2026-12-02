@@ -27,6 +27,7 @@ import {
 } from "../shared/tool-names.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
+import { createChatgptGoalStore } from "./chatgpt-goals.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
   recordPendingExternalAdmission,
@@ -231,6 +232,9 @@ export function createGatewayAdmission(
   };
   const resolveExternal = (conversationKey: string, role: string) =>
     resolveSelectedExternalWorkspace(selection, admission.secret, { conversationKey, role });
+  const goals = createChatgptGoalStore(
+    path.join(mcpGatewayDirectory(context.codexHome), "goals")
+  );
   // The separate catalogue controller cannot execute client tool calls.
   // Reuse the reviewed policy-discovery workspace: the gateway's own
   // private directory is explicitly inaccessible to confined backends.
@@ -241,6 +245,7 @@ export function createGatewayAdmission(
     workspaceControl: {
       list: () => selection.policy.list(),
       get: resolveExternal,
+      goals,
       select(conversationKey, role, nomination, change, canChange) {
         return selectExternalWorkspace(selection, {
           conversationKey, role, nomination, change,

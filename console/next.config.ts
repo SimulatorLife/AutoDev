@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-import { consoleDistDir } from "./src/lib/build-output.ts";
+import { consoleDistributionDirectory } from "./src/lib/build-output.ts";
 import {
   ROUTER_STALE_SECONDS,
   ROUTER_STATIC_STALE_SECONDS
@@ -8,7 +8,7 @@ import {
 
 export default function nextConfig(phase: string): NextConfig {
   return {
-    distDir: consoleDistDir(phase),
+    distDir: consoleDistributionDirectory(phase),
     reactStrictMode: true,
     // The Console's pages are live, so the dynamic reuse window matches the
     // Console's own live-count cadence; Next.js 16 requires static >= 30. See

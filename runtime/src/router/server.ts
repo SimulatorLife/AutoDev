@@ -40,12 +40,13 @@ import {
 import { shutdownDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
+import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
 import { settledWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
-import { operatorRecoveryRequestSchema } from "../xacpx/coordinator-journal.ts";
+import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
 import {
   startXacpxOrchestrationIpcServer,
@@ -235,6 +236,8 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         // quota-axi returns 1 when every provider failed, but still emits its
         // authoritative report. Preserve that report instead of interpreting
         // the exit status as a replacement availability model.
+        const codexBefore = plan.providers === null || plan.providers.includes("codex")
+          ? readCodexQuotaCredential() : null;
         const outcome = await runCommand(
           quotaAxiExecutable,
           quotaAxiArguments(plan),
@@ -258,14 +261,17 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         // outside the two quota-axi uses means the report it printed is not one
         // this poll can trust.
         if (outcome.status === null)
-          throw outcome.error ?? new Error("quota-axi could not be read.");
+          throw new Error("quota-axi could not be read.");
         if (outcome.status !== 0 && outcome.status !== 1)
           throw new Error(`quota-axi exited with status ${outcome.status}.`);
-        QUOTA_POLL.accept(
-          JSON.parse(outcome.stdout) as QuotaAxiReport,
-          plan,
-          Date.now()
-        );
+        let report: QuotaAxiReport;
+        try {
+          report = JSON.parse(outcome.stdout) as QuotaAxiReport;
+        } catch {
+          // A parse error can quote unredacted audit output.
+          throw new Error("quota-axi produced invalid JSON.");
+        }
+        QUOTA_POLL.accept(report, plan, Date.now(), codexBefore);
         scheduleRouterStatePersist();
       })()
         .then(() => resolve())

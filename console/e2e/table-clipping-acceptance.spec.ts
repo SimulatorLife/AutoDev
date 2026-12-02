@@ -54,7 +54,7 @@ for (const path of TABLE_ROUTES) {
       /**
       A region that scrolls does not cut its text; it scrolls to it.
       */
-      const scrolls = (element: Element): boolean => {
+      const doesScroll = (element: Element): boolean => {
         const overflow = getComputedStyle(element).overflowX;
         return overflow === "auto" || overflow === "scroll";
       };
@@ -62,7 +62,7 @@ for (const path of TABLE_ROUTES) {
       /**
       A cell that carries its own whole text in a title, on purpose.
       */
-      const carriesItsOwnText = (element: Element): boolean => {
+      const hasOwnText = (element: Element): boolean => {
         const title = element.getAttribute("title");
         const text = (element.textContent ?? "").trim();
         return title !== null && title.includes(text);
@@ -74,7 +74,7 @@ for (const path of TABLE_ROUTES) {
       const cutBy = (element: Element): string | null => {
         if (element.children.length > 0) return null;
         const text = (element.textContent ?? "").trim();
-        if ((text.length === 0) || isHidden(element) || scrolls(element) || carriesItsOwnText(element) || (element.scrollWidth <= element.clientWidth + 1)) return null;
+        if ((text.length === 0) || isHidden(element) || doesScroll(element) || hasOwnText(element) || (element.scrollWidth <= element.clientWidth + 1)) return null;
         return `"${text.slice(0, 40)}" needs ${String(element.scrollWidth)}px and has ${String(element.clientWidth)}px`;
       };
 

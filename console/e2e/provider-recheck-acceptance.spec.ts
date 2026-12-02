@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { waitForPageContent } from "./acceptance-helpers.ts";
 
@@ -50,7 +51,7 @@ test("every provider row offers a re-check control that asks Runtime to re-check
           provider,
           action: form.getAttribute("action") ?? "",
           method: form.getAttribute("method") ?? "",
-          fields: Array.from(form.querySelectorAll("input")).map(
+          fields: Array.from(form.querySelectorAll("input"),
             (input) => `${input.name}=${input.value}`
           ),
           accessibleName: button?.getAttribute("aria-label") ?? "",
@@ -67,7 +68,7 @@ test("every provider row offers a re-check control that asks Runtime to re-check
     );
     expect(control.method).toBe("POST");
     // The route accepts exactly these two fields and refuses anything else.
-    expect(control.fields.sort()).toEqual([
+    expect(control.fields.toSorted(compareStrings)).toEqual([
       `provider=${control.provider}`,
       "returnTo=/providers"
     ]);

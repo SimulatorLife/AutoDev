@@ -105,7 +105,7 @@ export interface FormSubmissionResult {
   readonly error?: string | undefined;
 }
 
-export interface FormNavigationOwnerProps {
+export interface FormNavigationOwnerProperties {
   readonly router?: FormNavigationRouter | undefined;
   readonly initialFeedback?:
     | {
@@ -351,7 +351,7 @@ export function extractFormData(
   return parameters;
 }
 
-function checkFormConstraints(
+function areFormConstraintsSatisfied(
   form: FormLike,
   submitter?: SubmitterLike | null
 ): boolean {
@@ -904,7 +904,7 @@ export function handleFormSubmission(
     });
   }
 
-  if (!checkFormConstraints(form, submitter)) {
+  if (!areFormConstraintsSatisfied(form, submitter)) {
     event.preventDefault();
     return Promise.resolve({
       intercepted: true,
@@ -1032,24 +1032,19 @@ export function registerFormNavigation(
 
   const handleClick = (event: Event): void => {
     const targetElement = (event as MouseEvent).target;
-    if (
-      targetElement &&
-      typeof (targetElement as Element).closest === "function"
-    ) {
-      const submitter = (targetElement as Element).closest(
-        'button[type="submit"], input[type="submit"], button:not([type]), input[type="image"]'
-      );
-      if (submitter) {
-        lastSubmitter = submitter as HTMLElement;
-        if (clearSubmitterTimer !== null) {
-          clearTimeout(clearSubmitterTimer);
-        }
-        clearSubmitterTimer = setTimeout(() => {
-          lastSubmitter = null;
-          clearSubmitterTimer = null;
-        }, 500);
-      }
+    if (!targetElement || typeof (targetElement as Element).closest !== "function") return;
+    const submitter = (targetElement as Element).closest(
+      'button[type="submit"], input[type="submit"], button:not([type]), input[type="image"]'
+    );
+    if (!submitter) return;
+    lastSubmitter = submitter as HTMLElement;
+    if (clearSubmitterTimer !== null) {
+      clearTimeout(clearSubmitterTimer);
     }
+    clearSubmitterTimer = setTimeout(() => {
+      lastSubmitter = null;
+      clearSubmitterTimer = null;
+    }, 500);
   };
 
   const handleSubmit = (event: Event): void => {
@@ -1076,7 +1071,9 @@ export function registerFormNavigation(
     void handleFormSubmission(
       {
         defaultPrevented: event.defaultPrevented,
-        preventDefault: () => event.preventDefault(),
+        // handleFormSubmission decides whether to intercept synchronously,
+        // before returning the navigation promise.
+        preventDefault: event.preventDefault.bind(event),
         target: event.target,
         submitter
       },
@@ -1127,7 +1124,7 @@ router navigation, in-place server component refreshes, and accessible feedback.
 export function FormNavigationOwner({
   router: routerProperty,
   initialFeedback
-}: FormNavigationOwnerProps = {}): React.JSX.Element {
+}: FormNavigationOwnerProperties = {}): React.JSX.Element {
   let nextRouter: FormNavigationRouter | null = null;
   try {
     nextRouter = useRouter();
@@ -1204,9 +1201,7 @@ export function FormNavigationOwner({
   // commits directly and move focus to the requested target element once it
   // settles in the DOM.
   React.useEffect(() => {
-    if (typeof document === "undefined" || typeof window === "undefined") {
-      return;
-    }
+    // Effects run only after the browser mounts this client component.
     let pending: { readonly url: string; readonly fragmentId: string } | null =
       null;
     let observer: MutationObserver | null = null;
@@ -1219,14 +1214,15 @@ export function FormNavigationOwner({
 
     const tryFocusPending = (): void => {
       if (!pending) return;
-      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      const { pathname, search, hash } = globalThis.location;
+      const current = `${pathname}${search}${hash}`;
       if (current !== pending.url) return;
-      const escaped = escapeCssSelector(pending.fragmentId);
-      const element = document.querySelector<HTMLElement>(`[id="${escaped}"]`);
-      if (element && typeof element.focus === "function") {
-        clearPending();
-        element.focus({ preventScroll: true });
-      }
+      const element = document.querySelector<HTMLElement>(
+        `#${CSS.escape(pending.fragmentId)}`
+      );
+      if (!element || typeof element.focus !== "function") return;
+      clearPending();
+      element.focus({ preventScroll: true });
     };
 
     const handleAnchorClick = (event: MouseEvent): void => {
@@ -1247,11 +1243,11 @@ export function FormNavigationOwner({
       if (anchorTarget !== null && anchorTarget !== "_self") return;
       let parsed: URL;
       try {
-        parsed = new URL(anchor.href, window.location.href);
+        parsed = new URL(anchor.href, globalThis.location.href);
       } catch {
         return;
       }
-      if (parsed.origin !== window.location.origin || parsed.hash.length < 2) {
+      if (parsed.origin !== globalThis.location.origin || parsed.hash.length < 2) {
         return;
       }
       let fragmentId: string;
@@ -1271,7 +1267,7 @@ export function FormNavigationOwner({
         tryFocusPending();
       });
       observer.observe(document.body, { childList: true, subtree: true });
-      window.requestAnimationFrame(() => tryFocusPending());
+      globalThis.requestAnimationFrame(tryFocusPending);
     };
 
     const handleHashChange = (): void => {
@@ -1279,13 +1275,13 @@ export function FormNavigationOwner({
     };
 
     document.addEventListener("click", handleAnchorClick, { capture: true });
-    window.addEventListener("hashchange", handleHashChange);
+    globalThis.addEventListener("hashchange", handleHashChange);
     return () => {
       clearPending();
       document.removeEventListener("click", handleAnchorClick, {
         capture: true
       });
-      window.removeEventListener("hashchange", handleHashChange);
+      globalThis.removeEventListener("hashchange", handleHashChange);
     };
   }, []);
 

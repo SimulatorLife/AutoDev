@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import type { QuotaAxiResponse } from "quota-axi";
 
+import { readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
 import {
   mergeQuotaPollPersistence,
   QUOTA_READ_INTERVAL_MS,
@@ -260,6 +263,7 @@ test("a read that includes Claude reads it through Claude Code inference", () =>
   // needs, so quota-axi can read Claude only from an inference call.
   assert.deepEqual(quotaAxiArguments(FULL_READ), [
     "--json",
+    "--full",
     "--no-credential-refresh",
     "--allow-claude-inference"
   ]);
@@ -270,6 +274,7 @@ test("a read that includes Claude reads it through Claude Code inference", () =>
     }),
     [
       "--json",
+      "--full",
       "--no-credential-refresh",
       "--provider=claude,codex",
       "--allow-claude-inference"
@@ -281,7 +286,7 @@ test("a read without Claude never asks for inference", () => {
   // quota-axi rejects the inference flag on a read that leaves Claude out.
   assert.deepEqual(
     quotaAxiArguments({ providers: ["codex"], deferred: new Set(["claude"]) }),
-    ["--json", "--no-credential-refresh", "--provider=codex"]
+    ["--json", "--full", "--no-credential-refresh", "--provider=codex"]
   );
 });
 
@@ -395,4 +400,120 @@ test("installed quota-axi interprets Argon independently and Router consumes its
   assert.equal(poll.exclusion({ provider: "antigravity-argon", model: "gemini-4-argon-high" }, NOW)?.resetsAt, resetsAt);
   assert.equal(poll.exclusion({ provider: "antigravity-gemini", model: "gemini-3.8-flash-high" }, NOW), null);
   assert.equal(poll.exclusion({ provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" }, NOW), null);
+});
+
+
+test("Codex quota evidence binds the native OAuth account and credential generation without exposing audit identities", () => {
+  const first = { accountId: "fixture-account-a", generation: "a".repeat(64) };
+  const second = { accountId: "fixture-account-b", generation: "b".repeat(64) };
+  let current: typeof first | null = first;
+  const poll = new QuotaPoll({}, () => current);
+  const candidate = { provider: "codex", model: "gpt-6-luna" };
+  const entry = {
+    ...exhaustedProvider("codex"), source: "oauth" as const,
+    accountKeys: ["codex-home"], account: { accountId: first.accountId, email: "fixture@example.test" },
+    attempts: [{ source: "oauth", status: "success" }]
+  } as QuotaProvider;
+  poll.accept(report([entry]), FULL_READ, NOW, first);
+  assert.ok(poll.exclusion(candidate, NOW));
+  const snapshot = poll.persistenceSnapshot();
+  assert.equal(snapshot.codexCredentialGeneration, first.generation);
+  const serialized = JSON.stringify(snapshot);
+  assert.doesNotMatch(serialized, /fixture-account-a|fixture@example.test|"attempts"/u);
+  assert.equal(JSON.stringify(poll.report).includes(first.generation), false);
+
+  const restored = new QuotaPoll({}, () => current);
+  assert.ok(restored.restore(snapshot));
+  assert.ok(restored.exclusion(candidate, NOW));
+  current = { ...first, generation: "c".repeat(64) };
+  assert.equal(restored.exclusion(candidate, NOW), null, "same-account token rotation invalidates evidence");
+  current = second;
+  assert.equal(poll.exclusion(candidate, NOW), null, "account switch invalidates before the next poll");
+
+  const later = NOW + MINUTE;
+  poll.accept(report([entry], new Date(later).toISOString()), FULL_READ, later, first);
+  assert.equal(poll.exclusion(candidate, later), null, "credential changed during collection");
+  assert.equal(poll.persistenceSnapshot().codexCredentialGeneration, undefined);
+  poll.accept(report([entry], new Date(later).toISOString()), FULL_READ, later, second);
+  assert.equal(poll.exclusion(candidate, later), null, "collector account differs from native account");
+  const other = { ...entry, account: { accountId: second.accountId } };
+  poll.accept(report([{ ...other, source: "cli-rpc" }], new Date(later).toISOString()), FULL_READ, later, second);
+  assert.equal(poll.exclusion(candidate, later), null, "CLI fallback is not the native OAuth source");
+  poll.accept(report([other], new Date(later).toISOString()), FULL_READ, later, second);
+  assert.ok(poll.exclusion(candidate, later));
+  const { codexCredentialGeneration: _generation, ...legacy } = poll.persistenceSnapshot();
+  assert.ok(restored.restore(legacy));
+  assert.equal(restored.exclusion(candidate, later), null, "legacy evidence has no credential binding");
+  current = null;
+  assert.equal(poll.exclusion(candidate, later), null, "sign-out removes authoritative evidence");
+});
+
+test("Codex failed reads retain only bound evidence and cross-generation merges do not resurrect invalidations", () => {
+  const first = { accountId: "fixture-a", generation: "a".repeat(64) };
+  const second = { accountId: "fixture-b", generation: "b".repeat(64) };
+  let current = first;
+  const candidate = { provider: "codex", model: "gpt-6-luna" };
+  const poll = new QuotaPoll({}, () => current);
+  const entry = {
+    ...exhaustedProvider("codex"), source: "oauth" as const,
+    accountKeys: ["codex-home"], account: { accountId: first.accountId }
+  };
+  poll.accept(report([entry]), FULL_READ, NOW, first);
+  const original = poll.persistenceSnapshot();
+  const failed = provider("codex", { accountKeys: ["codex-home"], state: { status: "rate_limited", stale: false } });
+  const later = NOW + MINUTE;
+  poll.accept(report([failed], new Date(later).toISOString()), FULL_READ, later, first);
+  assert.ok(poll.exclusion(candidate, later));
+  current = second;
+  poll.accept(report([failed], new Date(later + MINUTE).toISOString()), FULL_READ, later + MINUTE, second);
+  assert.equal(poll.exclusion(candidate, later + MINUTE), null);
+  const merged = new QuotaPoll({}, () => current);
+  assert.ok(merged.restore(mergeQuotaPollPersistence(poll.persistenceSnapshot(), original)));
+  assert.equal(merged.exclusion(candidate, later + MINUTE), null);
+  assert.equal(merged.persistenceSnapshot().codexCredentialGeneration, undefined);
+});
+
+test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence from a retiring worker", () => {
+  const candidate = { provider: "claude", model: "claude-opus-4-7" };
+  const original = pollAfterRead([exhaustedProvider("claude"), provider("codex")]);
+  const next = new QuotaPoll();
+  assert.ok(next.restore(original.persistenceSnapshot()));
+  const later = NOW + MINUTE;
+  next.accept(report([provider("claude", { accountKeys: ["unbound-profile"] }), provider("codex")], new Date(later).toISOString()), FULL_READ, later);
+  const merged = new QuotaPoll();
+  assert.ok(merged.restore(mergeQuotaPollPersistence(next.persistenceSnapshot(), original.persistenceSnapshot())));
+  assert.equal(merged.exclusion(candidate, later), null);
+  const missing = new QuotaPoll();
+  assert.ok(missing.restore(original.persistenceSnapshot()));
+  missing.accept(report([provider("codex")], new Date(later).toISOString()), FULL_READ, later);
+  assert.ok(merged.restore(mergeQuotaPollPersistence(original.persistenceSnapshot(), missing.persistenceSnapshot())));
+  assert.equal(merged.exclusion(candidate, later), null);
+  assert.equal(merged.report?.providers.some((row) => row.provider === "claude"), false);
+});
+
+
+test("native Codex credential generation changes on file rotation and refuses alternate or missing files", () => {
+  const root = mkdtempSync("/tmp/autodev-codex-quota-");
+  const file = path.join(root, "auth.json");
+  const env = { CODEX_HOME: root };
+  try {
+    assert.equal(readCodexQuotaCredential(env), null);
+    const writeCredential = (accessToken: string, accountId: string) =>
+      writeFileSync(file, JSON.stringify({ tokens: { access_token: accessToken, account_id: accountId } }), { mode: 0o600 });
+    writeCredential("fixture-token-a", "fixture-account");
+    const first = readCodexQuotaCredential(env);
+    assert.ok(first);
+    assert.equal(first.accountId, "fixture-account");
+    assert.match(first.generation, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(readCodexQuotaCredential(env), first);
+    writeCredential("fixture-token-b", "fixture-account");
+    const rotated = readCodexQuotaCredential(env);
+    assert.ok(rotated);
+    assert.notEqual(rotated.generation, first.generation);
+    assert.equal(readCodexQuotaCredential({ ...env, CODEX_ROUTER_AUTH_FILE: path.join(root, "other.json") }), null);
+    rmSync(file);
+    assert.equal(readCodexQuotaCredential(env), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -9,7 +9,7 @@ import {
   type FormElementLike,
   type FormLike,
   FormNavigationOwner,
-  type FormNavigationOwnerProps as FormNavigationOwnerProperties,
+  type FormNavigationOwnerProperties as FormNavigationOwnerProperties,
   type FormNavigationRouter,
   type FormNavigationStatus,
   type FormSubmissionEvent,

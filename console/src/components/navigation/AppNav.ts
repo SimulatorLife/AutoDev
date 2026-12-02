@@ -17,7 +17,7 @@ import { NavigationLink } from "./NavigationLink.ts";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "autodev.console.sidebar.collapsed";
 const SIDEBAR_COMPACT_QUERY = "(max-width: 1279px)";
 
-export interface AppNavProps {
+export interface AppNavProperties {
   /**
   The section the operator is on, when they are on one.
   
@@ -60,7 +60,7 @@ decides the rest at first paint.
 export function AppNav({
   activeSection,
   counts
-}: AppNavProps): React.JSX.Element {
+}: AppNavProperties): React.JSX.Element {
   const [isCollapsed, setIsCollapsed] = React.useState(false);
   const [hasExplicitPreference, setHasExplicitPreference] =
     React.useState(false);

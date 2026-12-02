@@ -79,7 +79,7 @@ export const CODE_BLOCK_HEIGHT_CLASS = {
 
 export type CodeBlockHeight = keyof typeof CODE_BLOCK_HEIGHT_CLASS;
 
-export interface CodeBlockProps {
+export interface CodeBlockProperties {
   /**
   The exact text to display. Rendered verbatim, never reformatted.
   */
@@ -105,7 +105,7 @@ export function CodeBlock({
   ariaLabel,
   dataAttributes,
   className
-}: CodeBlockProps): React.JSX.Element {
+}: CodeBlockProperties): React.JSX.Element {
   return React.createElement(
     "pre",
     {
@@ -123,7 +123,7 @@ export function CodeBlock({
   );
 }
 
-export interface CodeEditorProps {
+export interface CodeEditorProperties {
   /**
   Form control name the edited text submits under.
   */
@@ -152,7 +152,7 @@ export function CodeEditor({
   id,
   rows = 24,
   dataAttributes
-}: CodeEditorProps): React.JSX.Element {
+}: CodeEditorProperties): React.JSX.Element {
   return React.createElement("textarea", {
     id,
     name,

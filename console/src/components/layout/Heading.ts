@@ -64,7 +64,7 @@ min-content width, overflows the panel, and `break-words` does nothing.
 export const ENTITY_TITLE_CLASS =
   "min-w-0 text-xl sm:text-2xl font-bold text-fg break-words";
 
-export interface EntityTitleProps {
+export interface EntityTitleProperties {
   readonly children?: React.ReactNode | undefined;
   /**
   Render monospaced. Identifiers — canonical tool names, record ids, MCP
@@ -80,7 +80,7 @@ export function EntityTitle({
   children,
   mono = false,
   className
-}: EntityTitleProps): React.JSX.Element {
+}: EntityTitleProperties): React.JSX.Element {
   return React.createElement(
     "h2",
     {

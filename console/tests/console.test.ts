@@ -63,7 +63,7 @@ import {
 } from "../src/components/filters/resolve-filter.ts";
 import {
   AutoSubmitSelectField,
-  type AutoSubmitSelectFieldProps as AutoSubmitSelectFieldProperties
+  type AutoSubmitSelectFieldProperties as AutoSubmitSelectFieldProperties
 } from "../src/components/forms/AutoSubmitSelectField.ts";
 import { HierarchicalSelect } from "../src/components/forms/HierarchicalSelect.ts";
 import { SUBMIT_ON_CHANGE_SCRIPT } from "../src/components/forms/submit-on-change.ts";
@@ -193,7 +193,7 @@ import {
 import {
   CONSOLE_BUILD_DIST_DIR,
   CONSOLE_DEV_DIST_DIR,
-  consoleDistDir
+  consoleDistributionDirectory
 } from "../src/lib/build-output.ts";
 import {
   CONTROL_REFUSAL_REASONS,
@@ -15575,9 +15575,9 @@ test("next dev and the production build never share a dist directory", () => {
   // read the production build from console/.next.
   assert.equal(CONSOLE_BUILD_DIST_DIR, ".next");
   assert.notEqual(CONSOLE_DEV_DIST_DIR, CONSOLE_BUILD_DIST_DIR);
-  assert.equal(consoleDistDir(PHASE_DEVELOPMENT_SERVER), CONSOLE_DEV_DIST_DIR);
-  assert.equal(consoleDistDir(PHASE_PRODUCTION_BUILD), CONSOLE_BUILD_DIST_DIR);
-  assert.equal(consoleDistDir(PHASE_PRODUCTION_SERVER), CONSOLE_BUILD_DIST_DIR);
+  assert.equal(consoleDistributionDirectory(PHASE_DEVELOPMENT_SERVER), CONSOLE_DEV_DIST_DIR);
+  assert.equal(consoleDistributionDirectory(PHASE_PRODUCTION_BUILD), CONSOLE_BUILD_DIST_DIR);
+  assert.equal(consoleDistributionDirectory(PHASE_PRODUCTION_SERVER), CONSOLE_BUILD_DIST_DIR);
 });
 
 test("ToolsView applies URL-addressable source and role filters without losing catalog coverage banner", () => {

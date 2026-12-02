@@ -62,6 +62,27 @@ test("readRuntimeSecret reads only the exact key from the protected Runtime file
   }
 });
 
+test("Keychain writes reject control characters without calling security", () => {
+  const environment = { USER: "tester", AUTODEV_DISABLE_KEYCHAIN: "0" };
+  const dependencies = {
+    platform: "darwin" as const,
+    runSecurity: () => {
+      assert.fail("Invalid credentials must not reach security");
+    }
+  };
+  for (const code of [0, 9, 10, 13, 31, 127]) {
+    const control = String.fromCharCode(code);
+    assert.throws(
+      () => writeKeychainSecret(`service${control}`, "value", environment, dependencies),
+      /Invalid Keychain service name/u
+    );
+    assert.throws(
+      () => writeKeychainSecret("service", `value${control}`, environment, dependencies),
+      /free of control characters/u
+    );
+  }
+});
+
 test("resolveManagedSecret prefers explicit environment overrides over Keychain", () => {
   const calls: string[][] = [];
   const dependencies = {

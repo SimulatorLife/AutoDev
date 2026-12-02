@@ -43,6 +43,10 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
+import {
+  recordRouterAllocationDecision,
+  type RouterAllocationReason
+} from "./telemetry.ts";
 
 export const ROLE_NAMES = [
   "default",
@@ -1904,6 +1908,95 @@ export class RoutingPolicy {
     return cooling ? "cooling down" : null;
   }
 
+  private isCandidateIntentMatched(
+    candidate: Pick<Candidate, "provider" | "model">,
+    constraints: {
+      readonly provider?: string;
+      readonly model?: string;
+      readonly capability?: ProviderCapability;
+    }
+  ): boolean {
+    return (
+      (constraints.provider === undefined ||
+        candidate.provider === constraints.provider) &&
+      (constraints.model === undefined || candidate.model === constraints.model) &&
+      (constraints.capability === undefined ||
+        this.providerCapabilityReason(candidate.provider, constraints.capability) ===
+          null)
+    );
+  }
+
+  private evaluateAllocationCandidate(
+    candidate: Candidate,
+    role: string,
+    isIntentMatched: boolean,
+    excluded: ReadonlySet<string>,
+    now: number
+  ): {
+    eligible: boolean;
+    blocker: string | null;
+    reason:
+      | "selected"
+      | "intent_mismatch"
+      | "role_mcp_unavailable"
+      | "already_attempted"
+      | "quota_exhausted"
+      | "cooling_down"
+      | "candidate_unavailable";
+  } {
+    if (!isIntentMatched)
+      return {
+        eligible: false,
+        blocker: "does not match the requested execution constraints",
+        reason: "intent_mismatch"
+      };
+    if (!this.providerReachesRoleMcp(candidate.provider, role))
+      return {
+        eligible: false,
+        blocker: `cannot reach the MCP surface of role '${role}'`,
+        reason: "role_mcp_unavailable"
+      };
+    if (excluded.has(providerModelKey(candidate.provider, candidate.model)))
+      return {
+        eligible: true,
+        blocker: "already attempted",
+        reason: "already_attempted"
+      };
+
+    const blocker = this.allocationBlocker(candidate, now);
+    return {
+      eligible: true,
+      blocker,
+      reason: blocker?.startsWith("quota exhausted")
+        ? "quota_exhausted"
+        : blocker === "cooling down"
+          ? "cooling_down"
+          : blocker
+            ? "candidate_unavailable"
+            : "selected"
+    };
+  }
+
+  private recordConfiguredProviderExclusions(
+    tier: string | null,
+    scope: ProviderRole,
+    role: string
+  ): void {
+    if (!tier) return;
+    for (const { provider } of this.excludedProviders(tier, scope)) {
+      const model =
+        this.governingAssignment(provider, scope)?.model ??
+        this.configuredModel(provider, tier);
+      recordRouterAllocationDecision({
+        provider,
+        model: model ?? null,
+        role,
+        outcome: "excluded",
+        reason: "provider_ineligible"
+      });
+    }
+  }
+
   private selectPinnedCandidate(
     pinned: SessionSelectionPin,
     role: string,
@@ -1911,13 +2004,24 @@ export class RoutingPolicy {
     scope: ProviderRole
   ): Candidate {
     const { sessionId, provider, model, reasoningEffort } = pinned;
+    const recordExcluded = (reason: RouterAllocationReason): void => {
+      recordRouterAllocationDecision({
+        provider,
+        model,
+        role,
+        outcome: "excluded",
+        reason
+      });
+    };
     if (pinned.role !== role) {
+      recordExcluded("pinned_session_conflict");
       throw new Error(
         `Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`
       );
     }
     const disabledReason = this.routeDisabledReason(pinned, scope);
     if (disabledReason === "model_disabled") {
+      recordExcluded("candidate_unavailable");
       throw new Error(
         `Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`
       );
@@ -1928,22 +2032,38 @@ export class RoutingPolicy {
       this
         .effectiveProviderGroups(tier, scope)
         .some((group) => group.includes(provider));
-    if (
-      !route ||
-      disabledReason !== null ||
-      !isRanked ||
-      !this.providerReachesRoleMcp(provider, role)
-    ) {
+    if (!route || disabledReason !== null || !isRanked) {
+      recordExcluded("provider_ineligible");
+      throw new Error(
+        `Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`
+      );
+    }
+    if (!this.providerReachesRoleMcp(provider, role)) {
+      recordExcluded("role_mcp_unavailable");
       throw new Error(
         `Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`
       );
     }
     const blocked = this.allocationBlocker({ provider, model });
     if (blocked) {
+      recordExcluded(
+        blocked.startsWith("quota exhausted")
+          ? "quota_exhausted"
+          : blocked === "cooling down"
+            ? "cooling_down"
+            : "candidate_unavailable"
+      );
       throw new Error(
         `Pinned provider '${provider}' is ${blocked}; start a new session instead of hopping mid-session.`
       );
     }
+    recordRouterAllocationDecision({
+      provider,
+      model,
+      role,
+      outcome: "selected",
+      reason: "selected"
+    });
     return { ...route, model, reasoningEffort };
   }
 
@@ -2003,14 +2123,17 @@ export class RoutingPolicy {
 
     if (this.isAgentEnabled(role) === false)
       throw new AllocationUnavailableError(`Agent role '${role}' is disabled.`);
-    const matchesIntent = (candidate: Pick<Candidate, "provider" | "model">): boolean =>
-      (constraints.provider === undefined || candidate.provider === constraints.provider) &&
-      (constraints.model === undefined || candidate.model === constraints.model) &&
-      (constraints.capability === undefined ||
-        this.providerCapabilityReason(candidate.provider, constraints.capability) === null);
     if (pinned) {
-      if (!matchesIntent(pinned))
+      if (!this.isCandidateIntentMatched(pinned, constraints)) {
+        recordRouterAllocationDecision({
+          provider: pinned.provider,
+          model: pinned.model,
+          role,
+          outcome: "excluded",
+          reason: "intent_mismatch"
+        });
         throw new AllocationUnavailableError("Requested execution constraints conflict with the established session pin.");
+      }
       return this.selectPinnedCandidate(pinned, role, tier, scope);
     }
 
@@ -2018,19 +2141,31 @@ export class RoutingPolicy {
       scope === "orchestrator"
         ? this.orchestratorCandidates()
         : this.roleCandidates(role);
-    const eligible = rawCandidates.filter((candidate) =>
-      matchesIntent(candidate) && this.providerReachesRoleMcp(candidate.provider, role)
-    );
+    this.recordConfiguredProviderExclusions(tier, scope, role);
     const rejected: string[] = [];
     const now = Date.now();
-    for (const candidate of eligible) {
-      const blocker = excluded.has(providerModelKey(candidate.provider, candidate.model))
-        ? "already attempted"
-        : this.allocationBlocker(candidate, now);
-      if (!blocker) return candidate;
-      rejected.push(`${candidate.provider}/${candidate.model}: ${blocker}`);
+    let eligibleCount = 0;
+    for (const candidate of rawCandidates) {
+      const decision = this.evaluateAllocationCandidate(
+        candidate,
+        role,
+        this.isCandidateIntentMatched(candidate, constraints),
+        excluded,
+        now
+      );
+      if (decision.eligible) eligibleCount++;
+      recordRouterAllocationDecision({
+        provider: candidate.provider,
+        model: candidate.model,
+        role,
+        outcome: decision.blocker ? "excluded" : "selected",
+        reason: decision.reason
+      });
+      if (!decision.blocker) return candidate;
+      if (decision.eligible)
+        rejected.push(`${candidate.provider}/${candidate.model}: ${decision.blocker}`);
     }
-    if (eligible.length > 0) {
+    if (eligibleCount > 0) {
       throw new AllocationUnavailableError(
         `All eligible provider candidates for role '${role}' are unavailable: ${rejected.join("; ")}.`
       );

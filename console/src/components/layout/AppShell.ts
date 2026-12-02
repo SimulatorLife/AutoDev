@@ -24,7 +24,7 @@ import { PageBody } from "./PageBody.ts";
 import { DETAIL_PANEL_CLASS, DETAIL_PANEL_SHAPE } from "./Panel.ts";
 import { SkipLink } from "./SkipLink.ts";
 
-export interface AppShellProps {
+export interface AppShellProperties {
   /**
   The section this page belongs to.
   
@@ -61,7 +61,7 @@ export function AppShell({
   children,
   actions,
   description
-}: AppShellProps): React.JSX.Element {
+}: AppShellProperties): React.JSX.Element {
   /**
   What the page calls itself in the header.
   
@@ -417,7 +417,7 @@ export function ConsoleNotFoundPage({
   );
 }
 
-export interface ConsoleErrorPageProps {
+export interface ConsoleErrorPageProperties {
   readonly error: Error & { readonly digest?: string };
   readonly reset: () => void;
   /**
@@ -463,7 +463,7 @@ export function ConsoleErrorPage({
   reset,
   activeSection,
   title
-}: ConsoleErrorPageProps): React.JSX.Element {
+}: ConsoleErrorPageProperties): React.JSX.Element {
   const escape = failureEscape(activeSection);
   // The page's own name. A page that belongs to a section is named by that
   // section; a page that belongs to none names itself, because there is no

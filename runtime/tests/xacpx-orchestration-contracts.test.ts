@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import test from "node:test";
 
-import {
-  openXacpxCoordinatorJournal
-} from "../src/xacpx/coordinator-journal.ts";
+import { operatorRecoveryRequestSchema } from "../src/shared/xacpx-recovery-contract.ts";
+import { openXacpxCoordinatorJournal } from "../src/xacpx/coordinator-journal.ts";
 import {
   xacpxGroupRecordSchema,
   xacpxPeerRequestRecordSchema,
@@ -60,6 +59,30 @@ function peerRecord(overrides: Record<string, unknown> = {}) {
     ...overrides
   };
 }
+
+test("the shared recovery contract accepts only scoped operator requests", () => {
+  const scope = { coordinatorSession: "coordinator-1", workspace: "/tmp/workspace" };
+  const inspect = { action: "inspect", ...scope };
+  const reconcile = {
+    action: "reconcile",
+    ...scope,
+    checkpointDigest: "a".repeat(64),
+    evidence: "Verified executor cleanup"
+  };
+  assert.deepEqual(operatorRecoveryRequestSchema.parse(inspect), inspect);
+  assert.deepEqual(operatorRecoveryRequestSchema.parse(reconcile), reconcile);
+  const invalid = [
+    { ...inspect, workspace: "relative" },
+    { ...inspect, coordinatorSession: " " },
+    { ...inspect, unexpected: true },
+    { ...reconcile, checkpointDigest: "wrong" },
+    { ...reconcile, evidence: " " },
+    { ...reconcile, action: "inspect" }
+  ];
+  for (const request of invalid) {
+    assert.equal(operatorRecoveryRequestSchema.safeParse(request).success, false);
+  }
+});
 
 test("the task record contract accepts the record the IPC server produces", () => {
   assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord()).success, true);

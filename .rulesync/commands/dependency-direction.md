@@ -2,11 +2,6 @@
 targets: ["*"]
 description: Ensure that foundational abstractions remain independent of the higher-level concepts that consume them, with clear ownership and proper dependency direction.
 ---
-
-# Dependency Direction and Ownership
-
-## Principle
-
 Foundational abstractions must remain independent of the higher-level concepts that consume them. Each value, behavior, and policy should have a clear owner, with dependencies flowing toward reusable foundations.
 
 ## Problem

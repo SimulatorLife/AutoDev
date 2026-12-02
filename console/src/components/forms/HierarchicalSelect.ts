@@ -40,7 +40,7 @@ interface HierarchicalSelectLevel {
   readonly options: readonly HierarchicalSelectOption[];
 }
 
-export interface HierarchicalSelectProps {
+export interface HierarchicalSelectProperties {
   readonly id: string;
   readonly label: string;
   /**
@@ -104,7 +104,7 @@ export function HierarchicalSelect({
   className,
   menuClassName,
   disabledReason
-}: HierarchicalSelectProps): React.JSX.Element {
+}: HierarchicalSelectProperties): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const wrapperClass = `${SELECT_CONTROL_WRAPPER_CLASS} ${className ?? ""}`;
   if (disabledReason !== undefined) {

@@ -18,10 +18,11 @@ import {
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 
+import { hasControlCharacters } from "@simulatorlife/autodev-core";
+
 const LINE_BREAK = /\r?\n/u;
 const SECURITY_CLI = "/usr/bin/security";
 const SECURITY_TIMEOUT_MS = 5000;
-const CONTROL_CHAR_PATTERN = /[\u{0}-\u{1F}\u{7F}]/u;
 
 /**
 Secrets managed through macOS Keychain by AutoDev.
@@ -146,11 +147,11 @@ export function writeKeychainSecret(
   if (
     !service.trim() ||
     /\s/u.test(service) ||
-    CONTROL_CHAR_PATTERN.test(service)
+    hasControlCharacters(service)
   ) {
     throw new Error("Invalid Keychain service name");
   }
-  if (!value || CONTROL_CHAR_PATTERN.test(value)) {
+  if (!value || hasControlCharacters(value)) {
     throw new Error(
       `Keychain secret ${service} must be non-empty and free of control characters`
     );

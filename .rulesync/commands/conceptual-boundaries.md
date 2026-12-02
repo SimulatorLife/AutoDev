@@ -2,8 +2,7 @@
 targets: ["*"]
 description: Identify and implement one high-value opportunity to unify unnecessarily separate systems, components, behaviors, or effects.
 ---
-
-Review the codebase holistically to identify and implement **one high-value opportunity to consolidate separate implementations that fundamentally represent the same or closely related concepts.**
+Review the codebase holistically to identify and implement one high-value opportunity to consolidate separate implementations that fundamentally represent the same or closely related concepts.
 
 **Discovery criteria — look for:**
 

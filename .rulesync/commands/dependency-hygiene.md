@@ -2,9 +2,6 @@
 targets: ["*"]
 description: Improve dependency hygiene by removing or updating one safe, evidence-backed unused or redundant entry.
 ---
-
-# Improve dependency hygiene
-
 Audit the target repository's documented dependency manifests and lockfiles for one safe, evidence-backed hygiene improvement:
 - an unused/redundant dependency to remove
 - a deprecated API use to upgrade/migrate

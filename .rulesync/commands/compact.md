@@ -2,10 +2,7 @@
 targets: ["*"]
 description: Generate a handoff summary for manual or runtime context compaction.
 ---
-
-# Context Compaction
-
-Condense the conversation above into a structured checkpoint for another LLM to resume the current task.
+Condense/compact the conversation above into a structured checkpoint for another LLM to resume the current task.
 
 Rules:
 - Use concise engineering prose and terse, single-line bullets; no narrative or nested lists.

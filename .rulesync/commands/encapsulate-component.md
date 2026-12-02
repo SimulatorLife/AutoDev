@@ -2,10 +2,7 @@
 targets: ["*"]
 description: Refactor one fragmented component by consolidating its responsibilities into a cohesive boundary with a clear public API.
 ---
-
-## Refactor Component Encapsulation
-
-Find one instance (or use the developer-specified scope, if provided) where a cohesive component's responsibilities are fragmented across exported low-level functions, files, or modules, forcing callers to coordinate implementation details.
+Perform a refactor to improve component encapsulation in the codebase. Find one instance (or use the developer-specified scope, if provided) where a cohesive component's responsibilities are fragmented across exported low-level functions, files, or modules, forcing callers to coordinate implementation details.
 
 ### Why This Is a Code Smell
 

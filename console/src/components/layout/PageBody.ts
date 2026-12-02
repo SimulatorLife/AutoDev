@@ -20,7 +20,7 @@ separation, and a smaller gap makes a stack of boxes read as one box.
 */
 export const PAGE_SECTION_STACK_CLASS = "flex flex-col gap-6";
 
-export interface PageBodyProps {
+export interface PageBodyProperties {
   /**
   The resource this page renders, written to `data-feature`. It is the page's
   stable hook for tests and browser assertions, so it belongs to the template
@@ -59,7 +59,7 @@ export function PageBody({
   children,
   as = "div",
   className
-}: PageBodyProps): React.JSX.Element {
+}: PageBodyProperties): React.JSX.Element {
   return React.createElement(
     as,
     {

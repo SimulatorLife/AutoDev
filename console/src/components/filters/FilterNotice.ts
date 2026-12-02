@@ -23,7 +23,7 @@ No icon: the icon set is closed and deliberately carries no warning glyph,
 because colour plus a written label survives a monochrome rendering.
 */
 
-export interface FilterNoticeProps {
+export interface FilterNoticeProperties {
   /**
   Carried straight from `resolveFilter`; empty means nothing to report.
   */
@@ -32,7 +32,7 @@ export interface FilterNoticeProps {
 
 export function FilterNotice({
   filters
-}: FilterNoticeProps): React.JSX.Element | null {
+}: FilterNoticeProperties): React.JSX.Element | null {
   if (filters.length === 0) {
     return null;
   }

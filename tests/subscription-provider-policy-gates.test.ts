@@ -45,10 +45,11 @@ function trackedRuntimeTexts(): RuntimeTexts {
     { cwd: REPO_ROOT, encoding: "utf8" }
   );
   const texts: RuntimeTexts = {};
-  for (const path of listed.split("\n").filter(Boolean)) {
+  for (const path of listed.split("\n")) {
     // Tests are not runtime: the root suite and every workspace package's
     // own suite (`runtime/tests/`, `data/tests/`, ...) set fake credentials.
     if (
+      path === "" ||
       path.startsWith("docs/") ||
       /(?:^|\/)tests\//u.test(path) ||
       path.endsWith(".md")
@@ -66,22 +67,7 @@ function trackedRuntimeTexts(): RuntimeTexts {
   return texts;
 }
 
-function route(provider: string): string {
-  const routing = normalizedSource(
-    readFileSync(join(REPO_ROOT, "runtime/src/router/routing.ts"), "utf8")
-  );
-  const match = routing.match(
-    new RegExp(String.raw`\{ provider: ['"]${provider}['"],[^}]*\}`)
-  );
-  assert.ok(match, `router route for ${provider}`);
-  return match[0];
-}
-
 const texts = trackedRuntimeTexts();
-const router = normalizedSource(
-  readFileSync(join(REPO_ROOT, "runtime/src/router/server.ts"), "utf8")
-);
-
 for (const [needle, reason] of UNSUPPORTED_SUBSCRIPTION_TRANSPORTS) {
   test(`no runtime file uses ${reason}`, () => {
     const consumers = Object.keys(texts).filter((path) =>

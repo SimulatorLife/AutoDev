@@ -25,6 +25,7 @@ import {
   METRIC_GIT_LINES_ADDED,
   METRIC_GIT_LINES_REMOVED,
   recordGitCommit,
+  recordRouterAllocationDecision,
   recordSkillReadTelemetry,
   resetTelemetryExporter,
   resetTrackedGitCommitsForTest,
@@ -176,6 +177,37 @@ test("physical attempt spans retain only a source-confirmed conversation thread 
   endAttemptSpan(unattributed, { status: "ok" });
   const attempts = findAttemptSpans(snapshotSpans());
   assert.equal(attempts[1]?.attributes["gen_ai.conversation.id"], undefined);
+});
+
+test("Router allocation spans report bounded candidate outcomes without request details", () => {
+  installExporter();
+  recordRouterAllocationDecision({
+    provider: "minimax",
+    model: "MiniMax-M3",
+    role: "worker",
+    outcome: "excluded",
+    reason: "quota_exhausted"
+  });
+  recordRouterAllocationDecision({
+    provider: "bad\nprovider",
+    model: "private-prompt-content",
+    role: "worker",
+    outcome: "excluded",
+    reason: "candidate_unavailable"
+  });
+
+  const allocation = snapshotSpans().filter(
+    (span) => span.name === "autodev.router.allocation"
+  );
+  assert.equal(allocation.length, 1);
+  assert.deepEqual(allocation[0]?.attributes, {
+    "autodev.router.allocation.outcome": "excluded",
+    "autodev.router.allocation.reason": "quota_exhausted",
+    "gen_ai.provider.name": "minimax",
+    "gen_ai.request.model": "MiniMax-M3",
+    "autodev.agent.role": "worker"
+  });
+  assert.equal(allocation[0]?.status.code, 1);
 });
 
 test(

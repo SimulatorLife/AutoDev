@@ -52,8 +52,7 @@ test("every interactive target meets the 24px floor", async ({ page }) => {
         "[role='switch']"
       ].join(",");
 
-      const targets = Array.from(document.querySelectorAll(selector))
-        .map((element) => {
+      const targets = Array.from(document.querySelectorAll(selector), (element) => {
           const style = getComputedStyle(element);
           const rect = element.getBoundingClientRect();
           return { element, rect, style };

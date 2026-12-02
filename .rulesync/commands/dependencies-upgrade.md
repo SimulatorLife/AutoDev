@@ -2,7 +2,6 @@
 targets: ["*"]
 description: Upgrade all dependencies in this project to their latest available versions.
 ---
-
 Upgrade all dependencies in this project (including devDependencies and lockfiles) to their latest available versions.
 
 After upgrading:

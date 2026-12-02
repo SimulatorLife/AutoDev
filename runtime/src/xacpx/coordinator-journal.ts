@@ -49,20 +49,6 @@ export interface XacpxCoordinatorCheckpoint {
 
 export const XACPX_COORDINATOR_JOURNAL_ENV = "AUTODEV_XACPX_COORDINATOR_JOURNAL_DIR";
 
-const operatorRecoveryScope = {
-  coordinatorSession: z.string().trim().min(1).max(1024),
-  workspace: z.string().max(4096).refine((value) => path.isAbsolute(value))
-};
-export const operatorRecoveryRequestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("inspect"), ...operatorRecoveryScope }).strict(),
-  z.object({
-    action: z.literal("reconcile"), ...operatorRecoveryScope,
-    checkpointDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-    evidence: z.string().trim().min(1).max(4096)
-  }).strict()
-]);
-export type XacpxOperatorRecoveryRequest = z.infer<typeof operatorRecoveryRequestSchema>;
-
 const diagnosticLabel = z.string().min(1).max(1024);
 const diagnosticPid = z.number().int().positive();
 const diagnosticAt = z.string().datetime();

@@ -115,20 +115,12 @@ test("Tools source/role filters and resource/tab links navigate in place without
   ).toBeVisible();
 
   await page.evaluate((token) => {
-    (
-      globalThis as typeof globalThis & {
-        __autodevNavigationMountToken?: string;
-      }
-    ).__autodevNavigationMountToken = token;
+    document.documentElement.dataset.autodevNavigationMountToken = token;
   }, MOUNTED_DOCUMENT_TOKEN);
   const readMountToken = (): Promise<string | undefined> =>
     page.evaluate(
       () =>
-        (
-          globalThis as typeof globalThis & {
-            __autodevNavigationMountToken?: string;
-          }
-        ).__autodevNavigationMountToken
+        document.documentElement.dataset.autodevNavigationMountToken
     );
 
   await page.locator('[data-source-filter="mcp"]').click();
@@ -329,11 +321,7 @@ test("Provider detail reuses provider-wide controls and navigates in place", asy
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(PROVIDERS_TAB_URL);
   await page.evaluate((token) => {
-    (
-      globalThis as typeof globalThis & {
-        __autodevProviderDetailDocumentToken?: string;
-      }
-    ).__autodevProviderDetailDocumentToken = token;
+    document.documentElement.dataset.autodevProviderDetailDocumentToken = token;
   }, MOUNTED_DOCUMENT_TOKEN);
 
   await page
@@ -353,11 +341,7 @@ test("Provider detail reuses provider-wide controls and navigates in place", asy
   expect(
     await page.evaluate(
       () =>
-        (
-          globalThis as typeof globalThis & {
-            __autodevProviderDetailDocumentToken?: string;
-          }
-        ).__autodevProviderDetailDocumentToken
+        document.documentElement.dataset.autodevProviderDetailDocumentToken
     )
   ).toBe(MOUNTED_DOCUMENT_TOKEN);
   expect(await doesDocumentFitViewport(page)).toBe(true);
