@@ -901,7 +901,8 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
     assert.deepEqual(predecessor, {
       id: "gen-a",
       state: "retiring",
-      inFlight: 2
+      inFlight: 2,
+      activeExecutions: 0
     });
     await pendingWatch.release();
     assert.deepEqual(await pendingWatch.response, {

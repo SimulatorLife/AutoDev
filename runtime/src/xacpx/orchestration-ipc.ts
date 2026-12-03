@@ -126,6 +126,12 @@ export interface XacpxOrchestrationIpcOptions {
   readonly repositoryRoot?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly coordinatorJournalDirectory?: string;
+  /**
+  Called with the number of running worker operations (delegated turns,
+  follow-up prompts and peer executions) whenever it changes. A managed
+  Router worker forwards it so its generation is not retired under them.
+  */
+  readonly onActiveOperationsChanged?: (count: number) => void;
 }
 
 export interface XacpxOrchestrationIpcHandle {
@@ -228,6 +234,15 @@ export async function startXacpxOrchestrationIpcServer(
   const executions = new Map<string, DelegatedExecution>();
   const waiters = new Map<string, Set<() => void>>();
   const workerOperations = new Map<string, Set<Promise<void>>>();
+  let activeOperationCount = 0;
+  const reportActiveOperations = (delta: 1 | -1): void => {
+    activeOperationCount += delta;
+    try {
+      options.onActiveOperationsChanged?.(activeOperationCount);
+    } catch {
+      // Reporting must never change an operation's outcome.
+    }
+  };
   const workerTurnTails = new Map<string, Promise<void>>();
   const workerToCoordinator = new Map<string, string>();
   const sockets = new Set<Socket>();
@@ -988,7 +1003,13 @@ export async function startXacpxOrchestrationIpcServer(
       workerOperations.get(workerSession) ?? new Set<Promise<void>>();
     operations.add(completion.promise);
     workerOperations.set(workerSession, operations);
+    reportActiveOperations(1);
+    let isFinished = false;
     return () => {
+      if (!isFinished) {
+        isFinished = true;
+        reportActiveOperations(-1);
+      }
       operations.delete(completion.promise);
       if (operations.size === 0) workerOperations.delete(workerSession);
       try {

@@ -351,7 +351,7 @@ test("cutover preserves established SSE and waits for safe retirement", async ()
     );
     assert.deepEqual(
       ingress.getStatus().generations.find((entry) => entry.id === "previous"),
-      { id: "previous", state: "retiring", inFlight: 1 }
+      { id: "previous", state: "retiring", inFlight: 1, activeExecutions: 0 }
     );
     const next = await fetch(base + "/", {
       method: "POST",
@@ -430,7 +430,8 @@ test(
       assert.deepEqual(ingress.getStatus().generations[0], {
         id: "previous",
         state: "retiring",
-        inFlight: 2
+        inFlight: 2,
+        activeExecutions: 0
       });
       const next = await fetch(base + "/stream");
       const nextReader = next.body!.getReader();
@@ -442,8 +443,8 @@ test(
       await ingress.waitForRetirement("previous");
       await Promise.all([streamAborted, stallAborted]);
       assert.deepEqual(ingress.getStatus().generations, [
-        { id: "previous", state: "retired", inFlight: 0 },
-        { id: "successor", state: "active", inFlight: 1 }
+        { id: "previous", state: "retired", inFlight: 0, activeExecutions: 0 },
+        { id: "successor", state: "active", inFlight: 1, activeExecutions: 0 }
       ]);
       assert.deepEqual(
         events.filter((event) => event.generationId === "previous"),
@@ -464,6 +465,137 @@ test(
       );
       assert.equal((await nextReader.read()).done, true);
       assert.equal(await (await fetch(base)).text(), "successor");
+    } finally {
+      await Promise.all([
+        close(ingress.server),
+        close(previous.server),
+        close(successor.server)
+      ]);
+    }
+  }
+);
+
+test(
+  "running delegated executions hold a retiring generation past its drain deadline",
+  { timeout: 10_000 },
+  async () => {
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({
+      retirementDrainTimeoutMs: 200,
+      onEvent: (event) => {
+        events.push(event);
+      }
+    });
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    try {
+      await ingress.listen(0, "127.0.0.1");
+      const address = ingress.server.address();
+      assert.ok(address && typeof address !== "string");
+      const base = "http://127.0.0.1:" + address.port;
+      await ingress.activateGeneration(previous.endpoint);
+      // A long-poll watch of a running child, admitted on the predecessor.
+      const watchAdmitted = new Promise<void>((resolve) => {
+        previous.server.once("request", () => resolve());
+      });
+      let isWatchSettled = false;
+      const watchAborted = (async () => {
+        try {
+          await assert.rejects(fetch(base + "/stall", { method: "POST" }));
+        } finally {
+          isWatchSettled = true;
+        }
+      })();
+      await watchAdmitted;
+      ingress.setGenerationActiveExecutions("previous", 1);
+
+      await ingress.activateGeneration(successor.endpoint);
+      await delay(500);
+      assert.equal(isWatchSettled, false);
+      assert.deepEqual(ingress.getStatus().generations[0], {
+        id: "previous",
+        state: "retiring",
+        inFlight: 1,
+        activeExecutions: 1
+      });
+      assert.equal(await (await fetch(base)).text(), "successor");
+
+      ingress.setGenerationActiveExecutions("previous", 0);
+      await ingress.waitForRetirement("previous");
+      await watchAborted;
+      assert.deepEqual(
+        events.filter((event) => event.generationId === "previous"),
+        [
+          { phase: "generation_activated", generationId: "previous" },
+          {
+            phase: "generation_drain_held",
+            generationId: "previous",
+            inFlight: 1,
+            activeExecutions: 1
+          },
+          {
+            phase: "generation_drain_deadline_expired",
+            generationId: "previous",
+            inFlight: 1
+          },
+          { phase: "generation_retired", generationId: "previous" }
+        ]
+      );
+    } finally {
+      await Promise.all([
+        close(ingress.server),
+        close(previous.server),
+        close(successor.server)
+      ]);
+    }
+  }
+);
+
+test(
+  "the execution ceiling bounds a hold whose executions never settle",
+  { timeout: 10_000 },
+  async () => {
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({
+      retirementDrainTimeoutMs: 100,
+      executionDrainCeilingMs: 400,
+      onEvent: (event) => {
+        events.push(event);
+      }
+    });
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    try {
+      await ingress.listen(0, "127.0.0.1");
+      const address = ingress.server.address();
+      assert.ok(address && typeof address !== "string");
+      const base = "http://127.0.0.1:" + address.port;
+      await ingress.activateGeneration(previous.endpoint);
+      const admitted = new Promise<void>((resolve) => {
+        previous.server.once("request", () => resolve());
+      });
+      const aborted = assert.rejects(fetch(base + "/stall", { method: "POST" }));
+      await admitted;
+      ingress.setGenerationActiveExecutions("previous", 2);
+      const startedAt = performance.now();
+      await ingress.activateGeneration(successor.endpoint);
+      await ingress.waitForRetirement("previous");
+      await aborted;
+      assert.ok(performance.now() - startedAt >= 350);
+      assert.deepEqual(
+        events
+          .filter((event) => event.generationId === "previous")
+          .map((event) => event.phase),
+        [
+          "generation_activated",
+          "generation_drain_held",
+          "generation_drain_deadline_expired",
+          "generation_retired"
+        ]
+      );
+      // Reports after retirement are ignored.
+      ingress.setGenerationActiveExecutions("previous", 0);
+      assert.equal(ingress.getStatus().generations[0]?.state, "retired");
     } finally {
       await Promise.all([
         close(ingress.server),
@@ -535,6 +667,16 @@ test("ingress rejects invalid retirement deadlines", () => {
     assert.throws(
       () => new RouterIngress({ retirementDrainTimeoutMs }),
       /Invalid ingress retirement drain timeout/
+    );
+  }
+  for (const executionDrainCeilingMs of [100, 1.5, NaN, 2_147_483_648]) {
+    assert.throws(
+      () =>
+        new RouterIngress({
+          retirementDrainTimeoutMs: 200,
+          executionDrainCeilingMs
+        }),
+      /Invalid ingress execution drain ceiling/
     );
   }
 });

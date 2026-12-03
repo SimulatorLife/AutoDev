@@ -64,6 +64,7 @@ import {
   PORT,
   recordProviderSignIn
 } from "./http.ts";
+import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import {
   isClientDisconnectError,
   ROUTER_INSTANCE_ID,
@@ -519,7 +520,20 @@ export function startRouterServer(port = PORT, host = HOST): Server {
           if (workerXacpxSocket) {
             const handle = await startXacpxOrchestrationIpcServer({
               socketPath: workerXacpxSocket,
-              manager: SHARED_XACPX_SESSION_MANAGER
+              manager: SHARED_XACPX_SESSION_MANAGER,
+              ...(workerGenerationId && {
+                onActiveOperationsChanged: (activeExecutions: number) => {
+                  if (!process.connected || !process.send) return;
+                  process.send(
+                    {
+                      type: WORKER_EXECUTIONS_MESSAGE,
+                      generationId: workerGenerationId,
+                      activeExecutions
+                    },
+                    () => {}
+                  );
+                }
+              })
             });
             if (isCleanedUp || processShutdown) {
               await handle.close();

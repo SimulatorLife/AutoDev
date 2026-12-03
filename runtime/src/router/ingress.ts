@@ -22,6 +22,11 @@ may hold it past the ordinary drain deadline. Matches the Router's longest
 upstream turn, so a turn admitted just before cutover can finish.
 */
 const DEFAULT_EXECUTION_DRAIN_CEILING_MS = 7_200_000;
+/**
+Private parent-IPC message a managed worker sends whenever its count of
+running delegated executions changes; it holds the worker's retirement.
+*/
+export const WORKER_EXECUTIONS_MESSAGE = "autodev-router-worker-executions";
 export const SESSION_GENERATION_LOST = Symbol("session_generation_lost");
 export const SESSION_AFFINITY_UNAVAILABLE = Symbol(
   "session_affinity_unavailable"
@@ -493,8 +498,13 @@ export class RouterIngress {
   */
   setGenerationActiveExecutions(generationId: string, count: number): void {
     const generation = this.generations.get(generationId);
-    if (!generation || generation.state === "retired") return;
-    if (!Number.isSafeInteger(count) || count < 0) return;
+    if (
+      !generation ||
+      generation.state === "retired" ||
+      !Number.isSafeInteger(count) ||
+      count < 0
+    )
+      return;
     generation.activeExecutions = count;
     if (
       count === 0 &&

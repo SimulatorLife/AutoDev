@@ -369,6 +369,67 @@ test("mid-turn Antigravity quota banner cools provider, preserves partial output
   }
 });
 
+test("delegated turns report running worker operations until their turn settles", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ops-")));
+  const socketPath = path.join(root, "ipc.sock");
+  const policy = makeSubagentPolicy(["copilot"]);
+  COOLDOWNS.clear("copilot");
+  const release = Promise.withResolvers<void>();
+  const scripted = createScriptedAcpTransport(async () => {
+    await release.promise;
+    return { text: "DONE" };
+  });
+  const manager = new XacpxSessionManager({
+    policy,
+    acpTransportFactory: scripted.factory
+  });
+  const reported: number[] = [];
+  const ipc = await startXacpxOrchestrationIpcServer({
+    socketPath,
+    manager,
+    authorizedWorkspaceRoot: root,
+    coordinatorJournalDirectory: path.join(root, "journal"),
+    repositoryRoot: REPO_ROOT,
+    onActiveOperationsChanged: (count) => {
+      reported.push(count);
+    }
+  });
+  try {
+    const coordinatorSession = "coord-active-ops";
+    await rpcOk(socketPath, "coordinator.register_external", {
+      coordinatorSession,
+      workspace: root
+    });
+    const delegated = await rpcOk<{ taskId: string }>(
+      socketPath,
+      "delegate.request",
+      {
+        sourceHandle: coordinatorSession,
+        targetAgent: "explorer",
+        cwd: root,
+        task: "hold until released"
+      }
+    );
+    assert.deepEqual(reported, [1]);
+    release.resolve();
+    const watched = await rpcOk<{ task: { status: string } }>(
+      socketPath,
+      "task.watch",
+      { coordinatorSession, taskId: delegated.taskId, timeoutMs: 5000 }
+    );
+    assert.equal(watched.task.status, "completed");
+    // The operation ends after the turn's settlement, not with the RPC.
+    for (let attempt = 0; attempt < 50 && reported.at(-1) !== 0; attempt += 1)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(reported, [1, 0]);
+  } finally {
+    await ipc.close();
+    await manager.closeAllSessions();
+    COOLDOWNS.clear("copilot");
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("OpenCLI durable execution store handles lost responses, idempotency, graceful shutdown, and crash fail-closed", async (t) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-store-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
