@@ -18,7 +18,6 @@ import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/e
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { runCommandSync } from "../shared/subprocess.ts";
-
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { ensureOpencliProxy } from "./opencli-ensure.ts";

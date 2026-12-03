@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import {
     readRepositoryInstallCache,
     runtimeFileMatches,
     runtimeLinkMatches,
+    runRulesyncGitignore,
     runtimeTarget,
     skillLinkMatches,
     writeRepositoryInstallCache
@@ -200,4 +201,15 @@ test("repo install cache persists across reads and fingerprints detect file modi
         writeFileSync(skillFile, "# demo v2\n");
         const updatedFingerprint = computeRepositoryPathsFingerprint(directory, [".rulesync"], ["rulesync:test"]);
         assert.notEqual(updatedFingerprint, initialFingerprint);
+    }));
+
+test("a failing rulesync run throws with rulesync's own reason and leaves the cache unstamped", () =>
+    withTemporaryDirectory((directory) => {
+        const bin = join(directory, "node_modules", ".bin");
+        mkdirSync(bin, { recursive: true });
+        const rulesync = join(bin, "rulesync");
+        writeFileSync(rulesync, "#!/bin/sh\necho 'rulesync: .rulesync/rules is unreadable' >&2\nexit 3\n");
+        chmodSync(rulesync, 0o755);
+        assert.throws(() => runRulesyncGitignore(directory), /exit 3[\s\S]*\.rulesync\/rules is unreadable/u);
+        assert.equal(readRepositoryInstallCache(directory).rulesyncGitignore, undefined);
     }));

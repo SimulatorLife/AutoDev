@@ -97,7 +97,7 @@ test("the blocking form writes its input and closes the stream", () => {
 test("a command that has to succeed returns its output", () => {
     // execa strips the one final newline; callers that need the bare value trim
     // anyway, and nothing depends on it.
-    assert.equal(runCheckedCommandSync(process.execPath, ["-e", "process.stdout.write('ready\\n')"]), "ready");
+    assert.equal(runCheckedCommandSync(process.execPath, ["-e", String.raw`process.stdout.write('ready\n')`]), "ready");
 });
 
 test("a failing command's own report reaches the caller instead of being discarded", () => {
@@ -105,8 +105,8 @@ test("a failing command's own report reaches the caller instead of being discard
     // failure writes its reason to stderr; either has to survive the throw,
     // or the operator is left with a stage name and no reason.
     const script = [
-        "process.stdout.write('CHECK mcp_target FAIL main channel is required\\n');",
-        "process.stderr.write('fatal: not a git repository\\n');",
+        String.raw`process.stdout.write('CHECK mcp_target FAIL main channel is required\n');`,
+        String.raw`process.stderr.write('fatal: not a git repository\n');`,
         "process.exit(2);"
     ].join(" ");
     assert.throws(

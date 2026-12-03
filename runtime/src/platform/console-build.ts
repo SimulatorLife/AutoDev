@@ -6,7 +6,6 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { runCheckedCommandSync } from "../shared/subprocess.ts";
-
 import { computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
 
 export interface ConsoleBuildOptions {

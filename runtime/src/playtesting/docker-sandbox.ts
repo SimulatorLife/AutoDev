@@ -32,7 +32,6 @@ import {
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { type CommandOptions, runCheckedCommandSync } from "../shared/subprocess.ts";
-
 import type { PlaytestAdapterExit, PlaytestAdapterStreams } from "./adapter-client.ts";
 import { type ApprovedPlaytestDefinition, loadApprovedPlaytestDefinition } from "./approved-config.ts";
 

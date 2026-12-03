@@ -837,6 +837,11 @@ export function buildProviderPrompt(prompt: string, settings: RoleExecutionSetti
     ].join("\n");
 }
 
+async function codexCheckStatus(binary: string, arguments_: string[], environment: NodeJS.ProcessEnv): Promise<number> {
+    const result = await runCommand(binary, arguments_, { stdio: "ignore", env: environment });
+    return result.status ?? 1;
+}
+
 export function runCodex(
     binary: string,
     arguments_: string[],
@@ -845,12 +850,7 @@ export function runCodex(
     signal?: AbortSignal
 ): Promise<number> {
     if (signal?.aborted) return Promise.reject(new Error("Router allocation connection closed before execution."));
-    if (checkOnly) {
-        return runCommand(binary, arguments_, {
-            stdio: "ignore",
-            env: environment
-        }).then((result) => result.status ?? 1);
-    }
+    if (checkOnly) return codexCheckStatus(binary, arguments_, environment);
     return new Promise<number>((resolve, reject) => {
         const child = spawn(binary, arguments_, {
             stdio: ["ignore", "inherit", "inherit"],
