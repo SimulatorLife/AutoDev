@@ -20,6 +20,7 @@ import path from "node:path";
 
 import type { ChatgptTunnelStatus } from "@simulatorlife/autodev-core";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import satisfies from "semver/functions/satisfies.js";
 import { z } from "zod";
 
 import { parseCliVersion } from "../providers/cli-versions.ts";
@@ -158,16 +159,16 @@ export function tunnelClientMcpEnvironment(
   };
 }
 
+/**
+The oldest tunnel-client release whose header-file and discovery options the
+LaunchAgent relies on. Pre-releases never satisfy it: semver excludes them from
+a range unless the range names the same tuple.
+*/
+const TUNNEL_CLIENT_SUPPORTED_RANGE = ">=0.0.21";
+
 export function tunnelClientSupported(version: string): boolean {
   const parsed = parseCliVersion(version);
-  const match = parsed
-    ? /^(\d+)\.(\d+)\.(\d+)(?:\+[\da-z.-]+)?$/iu.exec(parsed)
-    : null;
-  if (!match) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  return major > 0 || minor > 0 || patch >= 21;
+  return parsed !== null && satisfies(parsed, TUNNEL_CLIENT_SUPPORTED_RANGE);
 }
 
 function tunnelBinary(environment: NodeJS.ProcessEnv): string {

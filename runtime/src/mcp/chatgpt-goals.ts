@@ -1,9 +1,12 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES,
+  type ChatgptGoalProbeAmbiguity,
+  chatgptGoalProbeAmbiguitySchema,
   type ChatgptGoalProbeEvidence,
   isChatgptConversationDigest
 } from "@simulatorlife/autodev-core";
@@ -103,8 +106,9 @@ const goalProbeReceiptSchema = z.strictObject({
   reportAuthorizationDigest: z.string().regex(RECORD_KEY_PATTERN).optional(),
   bridgeReport: z.strictObject({
     outcome: goalProbeBridgeOutcomeSchema,
-    reportedAt: z.number().int().nonnegative().safe()
-  }).optional()
+    reportedAt: z.number().int().nonnegative().safe(),
+    ambiguity: chatgptGoalProbeAmbiguitySchema.optional()
+  }).refine(({ outcome, ambiguity }) => ambiguity === undefined || outcome === "ambiguous").optional()
 }).refine((receipt) =>
   (!receipt.reportAuthorizationDigest && !receipt.bridgeReport && !receipt.widgetResourceUri) || receipt.claimedAt !== null
 );
@@ -133,6 +137,7 @@ export function goalProbeReceiptEvidence(receipt: GoalProbeReceipt): Omit<Chatgp
     }),
     ...(receipt.widgetResourceUri && { widgetResourceUri: receipt.widgetResourceUri }),
     widgetBridgeOutcome: receipt.bridgeReport?.outcome ?? "not_observed",
+    ...(receipt.bridgeReport?.ambiguity && { widgetBridgeAmbiguity: receipt.bridgeReport.ambiguity }),
     ...(receipt.bridgeReport && { widgetReportedAt: new Date(receipt.bridgeReport.reportedAt).toISOString() }),
     hostDelivery: "not_observed" as const
   };
@@ -149,7 +154,10 @@ export interface GoalProbeScope {
 export interface GoalProbeReceiptStore {
   issue(conversationKey: string, role: string, receiptId: string, now: number): void;
   claim(scope: GoalProbeScope, receiptId: string, revision: number | null, widgetResourceUri: string, now: number): string | null;
-  report(scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome, now: number): boolean;
+  report(
+    scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome,
+    now: number, ambiguity?: ChatgptGoalProbeAmbiguity
+  ): boolean;
   get(conversationKey: string, role: string, now: number): GoalProbeReceipt | null;
   listRecent(now?: number): readonly ChatgptGoalProbeEvidence[];
 }
@@ -447,7 +455,7 @@ export const chatgptGoalClearToolInputSchema = chatgptGoalMutationInputSchema.ex
   )
 });
 
-const goalSchema = z
+const goalDataSchema = z
   .strictObject({
     id: z.string().uuid(),
     title: titleSchema,
@@ -484,9 +492,14 @@ const goalSchema = z
     continuationRequest: continuationRequestSchema,
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
-  })
+  });
+
+const goalSchema = goalDataSchema
   .transform((goal) => ({
     ...goal,
+    verifiedChecks: goal.verifiedChecks.map((check) =>
+      !check.stale && isGoalCheckStale(check) ? { ...check, stale: true } : check
+    ),
     // Normalize legacy records as well as newly written goals.
     continuationRequest:
       goal.status === "open"
@@ -495,48 +508,60 @@ const goalSchema = z
   }));
 export type ChatgptGoal = z.infer<typeof goalSchema>;
 
-export type ChatgptGoalVerificationStatus =
-  | "verified"
-  | "failed"
-  | "stale"
-  | "unverified";
+const goalVerificationStatusSchema = z.enum(["verified", "failed", "stale", "unverified"]);
+export type ChatgptGoalVerificationStatus = z.infer<typeof goalVerificationStatusSchema>;
 
-export interface ChatgptGoalVerificationSummary {
-  readonly status: ChatgptGoalVerificationStatus;
-  readonly passedChecks: readonly string[];
-  readonly failedChecks: readonly string[];
-  readonly staleChecks: readonly string[];
-  readonly missingChecks: readonly string[];
-  readonly remediatedValidatorFailures: readonly string[];
-}
+const checkNamesSchema = z.array(checkNameSchema);
+const goalVerificationSchema = z.strictObject({
+  status: goalVerificationStatusSchema,
+  passedChecks: checkNamesSchema,
+  failedChecks: checkNamesSchema,
+  staleChecks: checkNamesSchema,
+  missingChecks: checkNamesSchema,
+  remediatedValidatorFailures: checkNamesSchema
+});
+export type ChatgptGoalVerificationSummary = z.infer<typeof goalVerificationSchema>;
 
-export interface ChatgptGoalRemainingBudget {
-  readonly continuationsRemaining: number;
-  readonly activeElapsedMs: number;
-  readonly wallTimeMinutesRemaining: number;
-  readonly noProgressContinuationsRemaining: number;
-}
+const goalRemainingBudgetSchema = z.strictObject({
+  continuationsRemaining: z.number().int().nonnegative(),
+  activeElapsedMs: z.number().int().nonnegative(),
+  wallTimeMinutesRemaining: z.number().int().nonnegative(),
+  noProgressContinuationsRemaining: z.number().int().nonnegative()
+});
+export type ChatgptGoalRemainingBudget = z.infer<typeof goalRemainingBudgetSchema>;
 
-const mutationResponseSchema = z.strictObject({
+export const chatgptGoalLookupInputSchema = z.strictObject({});
+export const chatgptGoalLookupOutputSchema = z.strictObject({
+  status: z.enum(["unbound", "empty", "set"]),
+  revision: revisionSchema.optional(),
+  goal: goalDataSchema.omit({
+    workspaceProgressOperations: true,
+    validationProgressChecks: true
+  }).nullable(),
+  verification: goalVerificationSchema.optional(),
+  remainingBudget: goalRemainingBudgetSchema.optional(),
+  continuationTransport: z.literal("unqualified"),
+  userConfirmedContinuation: z.enum(["configured", "unavailable"])
+});
+
+export const chatgptGoalMutationOutputSchema = z.strictObject({
   status: z.enum(["set", "updated", "cleared", "already_clear"]),
   revision: revisionSchema,
   goalId: z.string().uuid().nullable(),
   goalStatus: goalPersistedStatusSchema.optional(),
   workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
-  verificationStatus: z
-    .enum(["verified", "failed", "stale", "unverified"])
-    .optional(),
-  missingChecks: z.array(checkNameSchema).optional(),
-  failedChecks: z.array(checkNameSchema).optional(),
-  staleChecks: z.array(checkNameSchema).optional(),
-  remediatedValidatorFailures: z.array(checkNameSchema).optional(),
+  verificationStatus: goalVerificationStatusSchema.optional(),
+  missingChecks: checkNamesSchema.optional(),
+  failedChecks: checkNamesSchema.optional(),
+  staleChecks: checkNamesSchema.optional(),
+  remediatedValidatorFailures: checkNamesSchema.optional(),
   stopReason: stopReasonSchema.nullable().optional()
 });
 
 const receiptV1Schema = z.strictObject({
   idempotencyDigest: z.string().regex(/^[0-9a-f]{64}$/u),
   requestDigest: z.string().regex(/^[0-9a-f]{64}$/u),
-  response: mutationResponseSchema,
+  response: chatgptGoalMutationOutputSchema,
   expiresAt: z.number().safe()
 });
 
@@ -544,7 +569,7 @@ const receiptV2Schema = z.strictObject({
   scopeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
   idempotencyDigest: z.string().regex(/^[0-9a-f]{64}$/u),
   requestDigest: z.string().regex(/^[0-9a-f]{64}$/u),
-  response: mutationResponseSchema,
+  response: chatgptGoalMutationOutputSchema,
   expiresAt: z.number().safe()
 });
 
@@ -600,7 +625,7 @@ type StoredGoalV1 = z.infer<typeof storedGoalV1Schema>;
 type StoredGoalV2 = z.infer<typeof storedGoalV2Schema>;
 type ReceiptV1 = z.infer<typeof receiptV1Schema>;
 type ReceiptV2 = z.infer<typeof receiptV2Schema>;
-export type MutationResponse = z.infer<typeof mutationResponseSchema>;
+export type MutationResponse = z.infer<typeof chatgptGoalMutationOutputSchema>;
 
 const CROSS_BINDING_GOAL_ERROR =
   "An active goal for this conversation belongs to a different role, workspace, or session binding.";
@@ -1600,11 +1625,14 @@ function continuationAvailability(
   { revision, remainingBudget, nowIso }: ContinuationWaitState,
   hasPendingCommand: () => boolean
 ): ChatgptGoalContinuationDispatchResult | null {
-  const isAutomaticUnavailable =
-    context.mode === "automatic" && context.transportState === "user_confirmed_only";
+  // No ordinary Chat adapter currently supplies source-verified conversation
+  // binding, turn readiness and permitted unattended dispatch. A transport
+  // capability alone is not evidence of any of those per-turn requirements.
+  // Keep this store boundary closed until a qualified adapter can provide them.
+  const isAutomaticUnavailable = context.mode === "automatic";
   if (isAutomaticUnavailable || context.transportState === "unavailable" || context.transportState === "unqualified") {
     const message = isAutomaticUnavailable
-      ? "Automatic unattended continuation requires a live-qualified native turn-readiness signal; use user-confirmed continuation instead."
+      ? "Automatic continuation is unqualified: verified browser conversation binding, native turn readiness and permitted unattended dispatch are required. Use user-confirmed continuation where available."
       : context.transportUnavailableReason ?? "Continuation transport is currently unavailable.";
     return {
       dispatched: false,
@@ -2085,7 +2113,8 @@ export function createChatgptGoalStore(
       });
     },
 
-    report(scope, token, revision, outcome, now) {
+    report(scope, token, revision, outcome, now, ambiguity) {
+      if ((outcome === "ambiguous") !== (ambiguity !== undefined)) return false;
       return withWriteLock(() => {
         const conversationDigest = probeConversationDigest(scope.conversationKey);
         const receipts = readProbeHistory(now);
@@ -2097,8 +2126,11 @@ export function createChatgptGoalStore(
         if (!timingSafeEqual(Buffer.from(presented, "hex"), Buffer.from(receipt.reportAuthorizationDigest, "hex"))) {
           return false;
         }
-        if (receipt.bridgeReport) return receipt.bridgeReport.outcome === outcome;
-        receipt.bridgeReport = { outcome, reportedAt: now };
+        if (receipt.bridgeReport) {
+          return receipt.bridgeReport.outcome === outcome &&
+            isDeepStrictEqual(receipt.bridgeReport.ambiguity, ambiguity);
+        }
+        receipt.bridgeReport = { outcome, reportedAt: now, ...(ambiguity && { ambiguity }) };
         privateWrite(probeHistoryFile, JSON.stringify({ version: 1, receipts }));
         return true;
       });

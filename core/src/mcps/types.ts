@@ -391,6 +391,14 @@ export interface ChatgptGoalOperatorView {
 
 export const CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES = ["acknowledged", "denied", "ambiguous", "not_sent"] as const;
 
+export const CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS = [
+  "acknowledgment_timeout", "malformed_reply", "resource_teardown", "tool_cancelled"
+] as const;
+
+export type ChatgptGoalProbeAmbiguity =
+  | { readonly reason: typeof CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS[number] }
+  | { readonly reason: "rpc_error"; readonly rpcErrorCode: number };
+
 export interface ChatgptGoalProbeEvidence {
   readonly probeId: string;
   readonly role: string;
@@ -400,6 +408,7 @@ export interface ChatgptGoalProbeEvidence {
   readonly reportExpiresAt?: string;
   readonly widgetResourceUri?: string;
   readonly widgetBridgeOutcome: "not_observed" | typeof CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES[number];
+  readonly widgetBridgeAmbiguity?: ChatgptGoalProbeAmbiguity;
   readonly widgetReportedAt?: string;
   readonly hostDelivery: "not_observed";
 }

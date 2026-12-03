@@ -238,6 +238,7 @@ test("process-tree observer tolerates isolated transient snapshot glitches and f
     pause: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
   });
   await tree.observe(); // call 1 succeeds
+  const persistentFailure = Promise.withResolvers<void>();
   const observer = startProcessTreeObserver(tree, {
     intervalMs: 10,
     maxConsecutiveFailures: 3,
@@ -250,10 +251,18 @@ test("process-tree observer tolerates isolated transient snapshot glitches and f
     },
     onPersistentFailure: () => {
       persistentCount += 1;
+      persistentFailure.resolve();
     }
   });
-  await new Promise((resolve) => setTimeout(resolve, 180));
-  await observer.stop();
+  const deadline = setTimeout(() => {
+    persistentFailure.reject(new Error("The observer did not report a persistent failure."));
+  }, 5000);
+  try {
+    await persistentFailure.promise;
+  } finally {
+    clearTimeout(deadline);
+    await observer.stop();
+  }
   assert.equal(recoveredCount, 1, "transient failures must recover without poisoning");
   assert.equal(persistentCount, 1, "persistent failures must still fail closed");
   assert.ok(transientCount >= 2);

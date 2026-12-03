@@ -43,6 +43,14 @@ import {
   hasGoalContinuationWidget,
   hasGoalUiResource
 } from "./chatgpt-goal-ui.ts";
+import {
+  chatgptGoalClearToolInputSchema,
+  chatgptGoalLookupInputSchema,
+  chatgptGoalLookupOutputSchema,
+  chatgptGoalMutationOutputSchema,
+  chatgptGoalStartToolInputSchema,
+  chatgptGoalUpdateToolInputSchema
+} from "./chatgpt-goals.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
 import {
@@ -105,48 +113,40 @@ export async function verifyApprovedMcpInventory(
   await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
 }
 
-const goalUiInputSchemas = new Map<string, unknown>([
-  [GOAL_UI_TOOL, z.toJSONSchema(renderGoalProbeInputSchema, { target: "draft-7", io: "input" })],
-  [GOAL_UI_STATUS_TOOL, z.toJSONSchema(goalProbeStatusInputSchema, { target: "draft-7", io: "input" })],
-  [GOAL_UI_CLAIM_TOOL, z.toJSONSchema(probeBridgeInputSchema, { target: "draft-7", io: "input" })],
-  [GOAL_CONTINUE_TOOL, z.toJSONSchema(requestContinuationInputSchema, { target: "draft-7", io: "input" })],
-  [GOAL_CONTINUE_BRIDGE_TOOL, z.toJSONSchema(continuationBridgeInputSchema, { target: "draft-7", io: "input" })]
-]);
+const goalSchemas = {
+  get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
+  set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalMutationOutputSchema],
+  update_goal: [chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
+  clear_goal: [chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
+  [GOAL_UI_TOOL]: [renderGoalProbeInputSchema, renderGoalProbeOutputSchema],
+  [GOAL_UI_STATUS_TOOL]: [goalProbeStatusInputSchema, goalProbeStatusOutputSchema],
+  [GOAL_UI_CLAIM_TOOL]: [probeBridgeInputSchema, probeBridgeOutputSchema],
+  [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema],
+  [GOAL_CONTINUE_BRIDGE_TOOL]: [continuationBridgeInputSchema, continuationBridgeOutputSchema]
+} satisfies Record<string, readonly [z.ZodObject, z.ZodObject]>;
 
-const goalUiOutputSchemas = new Map<string, unknown>([
-  [GOAL_UI_TOOL, z.toJSONSchema(renderGoalProbeOutputSchema, { target: "draft-7", io: "output" })],
-  [GOAL_UI_CLAIM_TOOL, z.toJSONSchema(probeBridgeOutputSchema, { target: "draft-7", io: "output" })],
-  [GOAL_UI_STATUS_TOOL, z.toJSONSchema(goalProbeStatusOutputSchema, { target: "draft-7", io: "output" })],
-  [GOAL_CONTINUE_TOOL, z.toJSONSchema(requestContinuationOutputSchema, { target: "draft-7", io: "output" })],
-  [GOAL_CONTINUE_BRIDGE_TOOL, z.toJSONSchema(continuationBridgeOutputSchema, { target: "draft-7", io: "output" })]
-]);
-
-function verifyGoalUiSchemas(tool: Tool, shortName: string): void {
-  const input = goalUiInputSchemas.get(shortName);
-  if (input && !isDeepStrictEqual(tool.inputSchema, input)) {
-    throw new ApprovedMcpInventoryError(`Approved goal UI input schema is missing or invalid for ${tool.name}`);
+const goalToolSchemas = new Map(Object.entries(goalSchemas).map(([name, [input, output]]) => [
+  name,
+  {
+    input: z.toJSONSchema(input, { target: "draft-7", io: "input" }),
+    output: z.toJSONSchema(output, { target: "draft-7", io: "output" })
   }
-  const output = goalUiOutputSchemas.get(shortName);
-  if (output && !isDeepStrictEqual(tool.outputSchema, output)) {
-    throw new ApprovedMcpInventoryError(`Approved goal UI output schema is missing or invalid for ${tool.name}`);
+]));
+
+function verifyGoalToolSchemas(tool: Tool, shortName: string): void {
+  const schemas = goalToolSchemas.get(shortName);
+  if (!schemas) return;
+  if (!isDeepStrictEqual(tool.inputSchema, schemas.input)) {
+    throw new ApprovedMcpInventoryError(`Approved goal input schema is missing or invalid for ${tool.name}`);
+  }
+  if (!isDeepStrictEqual(tool.outputSchema, schemas.output)) {
+    throw new ApprovedMcpInventoryError(`Approved goal output schema is missing or invalid for ${tool.name}`);
   }
 }
 
 function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidget: boolean): void {
   if (!tool.name.startsWith(prefix)) return;
   const shortName = tool.name.slice(prefix.length);
-  if (
-    (shortName === "set_goal" || shortName === "clear_goal") &&
-    !tool.inputSchema.required?.includes("rawCommand")
-  ) {
-    throw new ApprovedMcpInventoryError("Approved goal command tool is missing required command text");
-  }
-  if (
-    shortName === "update_goal" &&
-    !Object.hasOwn(tool.inputSchema.properties ?? {}, "rawCommand")
-  ) {
-    throw new ApprovedMcpInventoryError("Approved goal update is missing its command input");
-  }
   const isDiagnostic = shortName === GOAL_UI_TOOL;
   const isContinuation = shortName === GOAL_CONTINUE_TOOL;
   const expectedUi = hasContinuationWidget || isDiagnostic ? { resourceUri: GOAL_UI_URI } : undefined;
@@ -170,7 +170,7 @@ function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidge
       "Approved goal probe status contract is missing or invalid"
     );
   }
-  verifyGoalUiSchemas(tool, shortName);
+  verifyGoalToolSchemas(tool, shortName);
 }
 
 async function verifyListedMcpInventory(

@@ -1653,7 +1653,13 @@ function spanColumns(): readonly ColumnDef<
     {
       id: "operation",
       header: "Operation",
-      cell: ({ row: { original: span } }) => span.operationName,
+      cell: ({ row: { original: span } }) => span.toolName ?? span.operationName,
+      meta: { weight: 180, align: "tokens" }
+    },
+    {
+      id: "goal",
+      header: "Goal",
+      cell: ({ row: { original: span } }) => span.goalId ?? NOT_OBSERVED_LABEL,
       meta: { weight: 180, align: "tokens" }
     },
     {

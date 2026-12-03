@@ -5,18 +5,10 @@ import { useRouter } from "next/navigation.js";
 import React from "react";
 
 import { ROUTER_STALE_SECONDS } from "../../lib/router-staleness.ts";
-import {
-  isLocalWholePageDestination,
-  navigateToWholePage,
-  warmUpWholePage,
-  type WholePageRouter
-} from "./whole-page-navigation.ts";
+import { isLocalWholePageDestination, navigateToWholePage, warmUpWholePage, type WholePageRouter } from "./whole-page-navigation.ts";
 
-type NavigationLinkProperties = Omit<
-  React.ComponentProps<typeof Link>,
-  "onMouseEnter" | "onTouchStart" | "prefetch"
-> & {
-  readonly dataAttributes?: Readonly<Record<`data-${string}`, string>>;
+type NavigationLinkProperties = Omit<React.ComponentProps<typeof Link>, "onMouseEnter" | "onTouchStart" | "prefetch"> & {
+    readonly dataAttributes?: Readonly<Record<`data-${string}`, string>>;
 };
 
 /**
@@ -27,51 +19,46 @@ destination in a new tab, a middle click opens it in a background tab, and a
 link that carries a download attribute downloads. The Console leaves those
 alone and only takes over the plain click.
 */
-function isPlainNavigationClick(
-  event: React.MouseEvent<HTMLAnchorElement>
-): boolean {
-  const target = event.currentTarget.getAttribute("target");
-  if (target !== null && target !== "_self") return false;
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-    return false;
-  }
-  return event.button === 0;
+function isPlainNavigationClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+    const target = event.currentTarget.getAttribute("target");
+    if (target !== null && target !== "_self") return false;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return false;
+    }
+    return event.button === 0;
 }
 
 /**
 Intent events that authorize one dynamic-route prefetch.
 */
 export interface NavigationIntentHandlers {
-  readonly onMouseEnter: () => void;
-  readonly onTouchStart: () => void;
-  readonly onFocus: React.FocusEventHandler<HTMLAnchorElement>;
+    readonly onMouseEnter: () => void;
+    readonly onTouchStart: () => void;
+    readonly onFocus: React.FocusEventHandler<HTMLAnchorElement>;
 }
 
-export function navigationIntentHandlers(
-  onIntent: () => void,
-  onFocus?: React.FocusEventHandler<HTMLAnchorElement>
-): NavigationIntentHandlers {
-  return {
-    onMouseEnter: onIntent,
-    onTouchStart: onIntent,
-    onFocus: (event) => {
-      onFocus?.(event);
-      onIntent();
-    }
-  };
+export function navigationIntentHandlers(onIntent: () => void, onFocus?: React.FocusEventHandler<HTMLAnchorElement>): NavigationIntentHandlers {
+    return {
+        onMouseEnter: onIntent,
+        onTouchStart: onIntent,
+        onFocus: (event) => {
+            onFocus?.(event);
+            onIntent();
+        }
+    };
 }
 
 function toHrefString(href: React.ComponentProps<typeof Link>["href"]): string {
-  if (typeof href === "string") return href;
-  if (!href) return "";
-  const pathname = href.pathname ?? "";
-  const query =
-    typeof href.query === "string"
-      ? href.query
-      : href.query && typeof href.query === "object"
-        ? new URLSearchParams(href.query as Record<string, string>).toString()
-        : "";
-  return query ? `${pathname}?${query}` : pathname;
+    if (typeof href === "string") return href;
+    if (!href) return "";
+    const pathname = href.pathname ?? "";
+    const query =
+        typeof href.query === "string"
+            ? href.query
+            : href.query && typeof href.query === "object"
+              ? new URLSearchParams(href.query as Record<string, string>).toString()
+              : "";
+    return query ? `${pathname}?${query}` : pathname;
 }
 
 const RECENT_PREFETCHES = new Map<string, number>();
@@ -85,28 +72,25 @@ is fetched afresh, which is what a page of live state wants.
 */
 const PREFETCH_COOLDOWN_MS = ROUTER_STALE_SECONDS * 1000;
 
-export function shouldPrefetch(
-  destination: string,
-  now: number = Date.now()
-): boolean {
-  if (!destination) return false;
-  const last = RECENT_PREFETCHES.get(destination);
-  if (last !== undefined && now - last < PREFETCH_COOLDOWN_MS) {
-    return false;
-  }
-  RECENT_PREFETCHES.set(destination, now);
-  if (RECENT_PREFETCHES.size > 200) {
-    for (const [key, timestamp] of RECENT_PREFETCHES) {
-      if (now - timestamp >= PREFETCH_COOLDOWN_MS) {
-        RECENT_PREFETCHES.delete(key);
-      }
+export function shouldPrefetch(destination: string, now: number = Date.now()): boolean {
+    if (!destination) return false;
+    const last = RECENT_PREFETCHES.get(destination);
+    if (last !== undefined && now - last < PREFETCH_COOLDOWN_MS) {
+        return false;
     }
-  }
-  return true;
+    RECENT_PREFETCHES.set(destination, now);
+    if (RECENT_PREFETCHES.size > 200) {
+        for (const [key, timestamp] of RECENT_PREFETCHES) {
+            if (now - timestamp >= PREFETCH_COOLDOWN_MS) {
+                RECENT_PREFETCHES.delete(key);
+            }
+        }
+    }
+    return true;
 }
 
 export function clearPrefetchCacheForTests(): void {
-  RECENT_PREFETCHES.clear();
+    RECENT_PREFETCHES.clear();
 }
 
 /**
@@ -133,13 +117,13 @@ heading towards. A second intent replaces the first rather than adding
 to it.
 */
 const warmUpState: {
-  pending: { readonly timer: ReturnType<typeof setTimeout> } | null;
+    pending: { readonly timer: ReturnType<typeof setTimeout> } | null;
 } = { pending: null };
 
 function cancelPendingWarmUp(): void {
-  if (warmUpState.pending === null) return;
-  clearTimeout(warmUpState.pending.timer);
-  warmUpState.pending = null;
+    if (warmUpState.pending === null) return;
+    clearTimeout(warmUpState.pending.timer);
+    warmUpState.pending = null;
 }
 
 /**
@@ -151,29 +135,25 @@ the click asks for the destination's page itself, and asks for it at
 once -- so a pointer that arrives and clicks is not delayed by the
 delay.
 */
-export function scheduleWholePageWarmUp(
-  router: WholePageRouter | null,
-  destination: string,
-  delayMs: number = PREFETCH_INTENT_DELAY_MS
-): void {
-  cancelPendingWarmUp();
-  if (router === null || !destination) return;
-  const timer = setTimeout(() => {
-    warmUpState.pending = null;
-    // The cooldown is consulted when the warm-up happens rather than when
-    // the intent was signalled: a destination that was never warmed was
-    // never asked for, and the router would still answer for it.
-    if (!shouldPrefetch(destination)) return;
-    warmUpWholePage(router, destination);
-  }, delayMs);
-  warmUpState.pending = { timer };
+export function scheduleWholePageWarmUp(router: WholePageRouter | null, destination: string, delayMs: number = PREFETCH_INTENT_DELAY_MS): void {
+    cancelPendingWarmUp();
+    if (router === null || !destination) return;
+    const timer = setTimeout(() => {
+        warmUpState.pending = null;
+        // The cooldown is consulted when the warm-up happens rather than when
+        // the intent was signalled: a destination that was never warmed was
+        // never asked for, and the router would still answer for it.
+        if (!shouldPrefetch(destination)) return;
+        warmUpWholePage(router, destination);
+    }, delayMs);
+    warmUpState.pending = { timer };
 }
 
 /**
 Forget the pending warm-up; the tests need a clean slate.
 */
 export function clearPendingWarmUpForTests(): void {
-  cancelPendingWarmUp();
+    cancelPendingWarmUp();
 }
 
 /**
@@ -209,62 +189,53 @@ the router already held the destination's page or had to fetch it. See
 `whole-page-navigation.ts` for why the ask and the navigation belong
 together.
 */
-export function NavigationLink({
-  href,
-  dataAttributes,
-  ...properties
-}: NavigationLinkProperties): React.JSX.Element {
-  let router: ReturnType<typeof useRouter> | null = null;
-  try {
-    router = useRouter();
-  } catch {
-    // In environments without AppRouterContext (such as SSR or unit tests)
-  }
+export function NavigationLink({ href, dataAttributes, ...properties }: NavigationLinkProperties): React.JSX.Element {
+    let router: ReturnType<typeof useRouter> | null = null;
+    try {
+        router = useRouter();
+    } catch {
+        // In environments without AppRouterContext (such as SSR or unit tests)
+    }
 
-  /**
+    /**
   The Console asks for the destination's whole page on intent. See
   `whole-page-navigation.ts` for why the whole page is the answer worth
   having.
   */
-  const prefetch = React.useCallback((): void => {
-    if (!router) return;
-    const destination = toHrefString(href);
-    if (!destination) return;
-    // The warm-up waits for the pointer to settle on this link. A sweep
-    // across the rail enters every link it passes, and warming each of
-    // them is a whole page read for a destination the operator may never
-    // open.
-    scheduleWholePageWarmUp(router, destination);
-  }, [href, router]);
+    const prefetch = React.useCallback((): void => {
+        if (!router) return;
+        const destination = toHrefString(href);
+        if (!destination) return;
+        // The warm-up waits for the pointer to settle on this link. A sweep
+        // across the rail enters every link it passes, and warming each of
+        // them is a whole page read for a destination the operator may never
+        // open.
+        scheduleWholePageWarmUp(router, destination);
+    }, [href, router]);
 
-  const { onClick, onFocus } = properties;
-  const handleClick = React.useCallback(
-    (event: React.MouseEvent<HTMLAnchorElement>): void => {
-      onClick?.(event);
-      if (!router || event.defaultPrevented) return;
-      const destination = toHrefString(href);
-      if (
-        !destination ||
-        !isPlainNavigationClick(event) ||
-        !isLocalWholePageDestination(destination)
-      )
-        return;
-      // The Console owns this navigation: the owner asks for the destination's
-      // whole page and leaves in place, and it leaves again when the answer
-      // arrives. See `whole-page-navigation.ts` for why the two belong
-      // together.
-      event.preventDefault();
-      navigateToWholePage(router, destination, { mode: "push", scroll: true });
-    },
-    [href, onClick, router]
-  );
+    const { onClick, onFocus } = properties;
+    const handleClick = React.useCallback(
+        (event: React.MouseEvent<HTMLAnchorElement>): void => {
+            onClick?.(event);
+            if (!router || event.defaultPrevented) return;
+            const destination = toHrefString(href);
+            if (!destination || !isPlainNavigationClick(event) || !isLocalWholePageDestination(destination)) return;
+            // The Console owns this navigation: the owner asks for the destination's
+            // whole page and leaves in place, and it leaves again when the answer
+            // arrives. See `whole-page-navigation.ts` for why the two belong
+            // together.
+            event.preventDefault();
+            navigateToWholePage(router, destination, { mode: "push", scroll: true });
+        },
+        [href, onClick, router]
+    );
 
-  return React.createElement(Link, {
-    ...properties,
-    href,
-    ...dataAttributes,
-    prefetch: false,
-    onClick: handleClick,
-    ...navigationIntentHandlers(prefetch, onFocus)
-  });
+    return React.createElement(Link, {
+        ...properties,
+        href,
+        ...dataAttributes,
+        prefetch: false,
+        onClick: handleClick,
+        ...navigationIntentHandlers(prefetch, onFocus)
+    });
 }

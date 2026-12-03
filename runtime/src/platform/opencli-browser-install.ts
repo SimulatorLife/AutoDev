@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -6,6 +5,7 @@ import {
   writeErrorLine,
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 export interface OpencliBrowserInstallOptions {
   readonly repositoryRoot: string;
@@ -26,7 +26,7 @@ export interface OpencliBrowserInstallDependencies {
 function defaultDependencies(): OpencliBrowserInstallDependencies {
   return {
     run: (command, arguments_, environment) =>
-      spawnSync(command, [...arguments_], {
+      runCommandSync(command, arguments_, {
         env: environment,
         stdio: "inherit"
       }).status ?? 1,

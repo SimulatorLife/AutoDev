@@ -1358,3 +1358,77 @@ export function recordXacpxRecoveryEvent(
     logTelemetryError("xacpx_recovery_event_failed");
   }
 }
+
+function boundedXacpxStartupFailureClass(
+  value: string | null | undefined
+): string {
+  switch (value) {
+    case "authentication":
+    case "invalid_model":
+    case "quota_exhausted":
+    case "session_limit":
+    case "throttled":
+    case "timeout":
+    case "unavailable":
+    case "upstream_error":
+    case "request_error":
+    case "cleanup_failed":
+    case "cancelled":
+      return value;
+    default:
+      return "unknown";
+  }
+}
+
+export interface XacpxStartupAttemptEvent {
+  readonly provider: string;
+  readonly model: string;
+  readonly sessionId?: string;
+  readonly stage:
+    | "transport"
+    | "initialize"
+    | "auth_status"
+    | "session_new"
+    | "configuration";
+  readonly failureClass?: string | null;
+  readonly cleanup: "verified" | "failed";
+  readonly fallback: "eligible" | "not_eligible";
+}
+
+/**
+Record a failed ACP startup after executor cleanup was attempted. Only
+validated provider/model names, session trace identity and bounded categories
+reach the span; provider messages, paths and prompts are omitted. Fallback
+eligibility is local pre-work evidence, not a Router allocation decision.
+*/
+export function recordXacpxStartupAttempt(
+  event: XacpxStartupAttemptEvent
+): void {
+  const provider = safeProviderName(event.provider);
+  const model = safeModelName(event.model);
+  const attributes: Record<string, string> = {
+    "autodev.xacpx.startup.stage": event.stage,
+    "autodev.xacpx.startup.failure_class": boundedXacpxStartupFailureClass(
+      event.failureClass
+    ),
+    "autodev.xacpx.startup.cleanup": event.cleanup,
+    "autodev.xacpx.startup.fallback": event.fallback
+  };
+  if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
+  if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
+  const sessionId = safeAutoDevSessionId(event.sessionId);
+  if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+  try {
+    const span = ensureOtelInitialized().startSpan(
+      "autodev.xacpx.startup_attempt",
+      { kind: SpanKind.INTERNAL, attributes }
+    );
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: boundedXacpxStartupFailureClass(event.failureClass)
+    });
+    span.end();
+  } catch {
+    logTelemetryError("xacpx_startup_attempt_failed");
+  }
+}

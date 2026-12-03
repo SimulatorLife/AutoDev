@@ -265,14 +265,14 @@ test("a probe claim with an invalid receipt identifier never submits a message",
 });
 
 test("no-click probe reports one bounded bridge outcome without treating it as delivery", () => {
-  for (const [outcome, response] of [
+  for (const [outcome, response, ambiguity] of [
     ["acknowledged", { id: 2, result: {} }],
     ["denied", { id: 2, error: { code: -32_000, message: "Message sending denied" } }],
     ["denied", { id: 2, error: { code: -32_000, message: "Invalid message format" } }],
-    ["ambiguous", { id: 2, error: { code: -32_001, message: "private host detail" } }],
-    ["ambiguous", { id: 2, result: { isError: true } }],
-    ["ambiguous", { id: 2, result: {}, error: { code: -32_000, message: "Message sending denied" } }],
-    ["ambiguous", { id: 2, result: null }]
+    ["ambiguous", { id: 2, error: { code: -32_001, message: "private host detail" } }, { reason: "rpc_error", rpcErrorCode: -32_001 }],
+    ["ambiguous", { id: 2, result: { isError: true } }, { reason: "malformed_reply" }],
+    ["ambiguous", { id: 2, result: {}, error: { code: -32_000, message: "Message sending denied" } }, { reason: "malformed_reply" }],
+    ["ambiguous", { id: 2, result: null }, { reason: "malformed_reply" }]
   ] as const) {
     const host = createHostFixture();
     host.receive(toolHost);
@@ -286,7 +286,7 @@ test("no-click probe reports one bounded bridge outcome without treating it as d
     host.receive({ method: "ui/resource-teardown", id: 42 });
     assert.deepEqual(host.messages.filter((message) => message.method === "tools/call").map((message) => message.params), [
       { name: "workspace__" + GOAL_UI_CLAIM_TOOL, arguments: { permit: "fixture-permit", widgetResourceUri: GOAL_UI_URI } },
-      { name: "workspace__" + GOAL_UI_CLAIM_TOOL, arguments: { settlementToken: "fixture-report-token", outcome } }
+      { name: "workspace__" + GOAL_UI_CLAIM_TOOL, arguments: { settlementToken: "fixture-report-token", outcome, ...(ambiguity && { ambiguity }) } }
     ]);
     assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 1);
   }
@@ -314,13 +314,14 @@ test("a no-click probe retries a lost report reply across gateway restart withou
   const receipt = permits.status(scope.conversationKey, scope.role);
   assert.ok("probeId" in receipt);
   assert.equal(claim.probeId, receipt.probeId);
-  host.receive({ id: 2, result: {} });
+  const ambiguity = { reason: "rpc_error", rpcErrorCode: -32_001 } as const;
+  host.receive({ id: 2, error: { code: ambiguity.rpcErrorCode, message: "Host details" } });
   const firstReport = host.messages.at(-1);
   assert.deepEqual(firstReport?.params, {
     name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-    arguments: { settlementToken, outcome: "acknowledged" }
+    arguments: { settlementToken, outcome: "ambiguous", ambiguity }
   });
-  assert.equal(permits.report(scope, settlementToken, null, "acknowledged"), true);
+  assert.equal(permits.report(scope, settlementToken, null, "ambiguous", ambiguity), true);
 
   now += 15_000;
   host.advance(15_000);
@@ -328,9 +329,11 @@ test("a no-click probe retries a lost report reply across gateway restart withou
   assert.notEqual(retry?.id, firstReport?.id);
   assert.deepEqual(retry?.params, firstReport?.params);
   const restarted = open();
-  assert.equal(restarted.report(scope, settlementToken, null, "acknowledged"), true);
+  assert.equal(restarted.report(scope, settlementToken, null, "ambiguous", ambiguity), true);
+  assert.equal(restarted.report(scope, settlementToken, null, "ambiguous", { ...ambiguity, rpcErrorCode: -32_002 }), false);
   assert.partialDeepStrictEqual(restarted.status(scope.conversationKey, scope.role), {
-    widgetBridgeOutcome: "acknowledged",
+    widgetBridgeOutcome: "ambiguous",
+    widgetBridgeAmbiguity: ambiguity,
     widgetReportedAt: new Date(0).toISOString(),
     hostDelivery: "not_observed"
   });
@@ -452,7 +455,7 @@ test("missing acknowledgments settle visibly without sending or retrying", () =>
     if (automatic) {
       assert.deepEqual(host.messages.at(-1)?.params, {
         name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-        arguments: { settlementToken: "fixture-report-token", outcome: "ambiguous" }
+        arguments: { settlementToken: "fixture-report-token", outcome: "ambiguous", ambiguity: { reason: "acknowledgment_timeout" } }
       });
     }
     host.receive({ method: "ui/resource-teardown", id: 42 });
@@ -510,7 +513,7 @@ test("malformed message replies leave delivery unknown and cannot be replayed", 
     assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 1);
     assert.deepEqual(host.messages.at(-1)?.params, {
       name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-      arguments: { settlementToken: "fixture-report-token", outcome: "ambiguous" }
+      arguments: { settlementToken: "fixture-report-token", outcome: "ambiguous", ambiguity: { reason: "malformed_reply" } }
     });
     assert.equal(host.messages.filter((message) => message.method === "tools/call").length, 2);
   }
@@ -525,6 +528,12 @@ test("teardown and cancellation preserve whether a message was submitted or ackn
     host.receive({ method, id: 42 });
     host.receive({ id: 2, result: {} });
     assert.match(host.status.textContent, /delivery is unknown/u);
+    const report = host.messages.findLast((message) => message.method === "tools/call");
+    const reason = method === "ui/resource-teardown" ? "resource_teardown" : "tool_cancelled";
+    assert.deepEqual(report?.params, {
+      name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+      arguments: { settlementToken: "fixture-report-token", outcome: "ambiguous", ambiguity: { reason } }
+    });
 
     const acknowledged = createHostFixture();
     acknowledged.receive(toolHost);

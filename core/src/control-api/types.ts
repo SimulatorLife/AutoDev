@@ -56,6 +56,7 @@ export {
   CHATGPT_GOALS_SCHEMA_ID,
   CHATGPT_TUNNEL_SCHEMA_ID,
   chatgptGoalOperatorMutationSchema,
+  chatgptGoalProbeAmbiguitySchema,
   chatgptGoalsStatusSchema,
   chatgptTunnelStatusSchema,
   type CommandSchedulerEvidence,

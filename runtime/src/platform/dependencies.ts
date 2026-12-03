@@ -1,4 +1,3 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import {
   accessSync,
   constants as fsConstants,
@@ -21,6 +20,7 @@ import {
   writeErrorLine,
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 export interface DependencyOptions {
   readonly cocoindexPackage: string;
@@ -63,23 +63,18 @@ function defaultDependencies(): DependencyDependencies {
   return {
     commandPath: (command) => resolveCommandOnPath(command),
     capture: (command, arguments_, environment) => {
-      try {
-        return execFileSync(command, [...arguments_], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          env: { ...process.env, ...environment },
-          timeout: 15_000,
-          maxBuffer: 64 * 1024
-        }).trim();
-      } catch {
-        return null;
-      }
+      const result = runCommandSync(command, arguments_, {
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, ...environment },
+        timeoutMs: 15_000
+      });
+      return result.status === 0 ? result.stdout.trim() : null;
     },
     run: (command, arguments_, environment, timeoutMs) =>
-      spawnSync(command, [...arguments_], {
+      runCommandSync(command, arguments_, {
         env: { ...process.env, ...environment },
         stdio: "inherit",
-        timeout: timeoutMs
+        timeoutMs
       }).status ?? 1,
     fileExists: (filePath) => {
       try {

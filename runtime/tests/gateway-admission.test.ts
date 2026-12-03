@@ -220,7 +220,8 @@ test("a session grant verifies only unaltered, unexpired and correctly signed", 
     null,
     "wrong key"
   );
-  const [version, , mac] = grant.split(".", 3);
+  const [version, body, mac] = grant.split(".", 3);
+  assert.ok(version && body && mac);
   const widened = Buffer.from(
     JSON.stringify({ ...claims, role: "orchestrator", expiresAt: 1500 })
   ).toString("base64url");
@@ -228,6 +229,53 @@ test("a session grant verifies only unaltered, unexpired and correctly signed", 
     verifySessionGrant(SECRET, `${version}.${widened}.${mac}`, 1200),
     null,
     "forged role"
+  );
+  const base64UrlAlphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const lastIndex = base64UrlAlphabet.indexOf(mac.at(-1) ?? "");
+  assert.notEqual(lastIndex, -1);
+  const nonCanonicalTrailingBits = `${mac.slice(0, -1)}${base64UrlAlphabet[lastIndex ^ 1]}`;
+  assert.deepEqual(
+    Buffer.from(nonCanonicalTrailingBits, "base64url"),
+    Buffer.from(mac, "base64url"),
+    "sanity check: trailing-bit alias decodes to the same MAC bytes"
+  );
+  for (const [label, aliasMac] of [
+    ["single padding", `${mac}=`],
+    ["double padding", `${mac}==`],
+    ["trailing invalid character", `${mac}!`],
+    ["leading whitespace", ` ${mac}`],
+    ["embedded invalid character", `${mac.slice(0, 10)}!${mac.slice(10)}`],
+    ["noncanonical trailing bits", nonCanonicalTrailingBits]
+  ] as const) {
+    assert.equal(
+      verifySessionGrant(SECRET, `${version}.${body}.${aliasMac}`, 1200),
+      null,
+      label
+    );
+  }
+  let urlSafeGrant = grant;
+  for (
+    let offset = 0;
+    !/[-_]/u.test(urlSafeGrant.split(".", 3)[2] ?? "");
+    offset++
+  ) {
+    urlSafeGrant = issueSessionGrant(SECRET, claims, 1000 + offset, 500);
+  }
+  const [uVersion, uBody, uMac] = urlSafeGrant.split(".", 3);
+  assert.ok(uVersion && uBody && uMac);
+  assert.ok(verifySessionGrant(SECRET, urlSafeGrant, 1200));
+  const stdBase64Mac = uMac.replaceAll("-", "+").replaceAll("_", "/");
+  assert.notEqual(stdBase64Mac, uMac);
+  assert.deepEqual(
+    Buffer.from(stdBase64Mac, "base64url"),
+    Buffer.from(uMac, "base64url"),
+    "sanity check: standard base64 alphabet decodes to the same MAC bytes"
+  );
+  assert.equal(
+    verifySessionGrant(SECRET, `${uVersion}.${uBody}.${stdBase64Mac}`, 1200),
+    null,
+    "standard base64 alphabet alias"
   );
   for (const malformed of [
     undefined,

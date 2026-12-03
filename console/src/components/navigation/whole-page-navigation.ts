@@ -44,12 +44,12 @@ with it.
 export type WholePageNavigationMode = "push" | "replace";
 
 export interface WholePageNavigationOptions {
-  readonly mode?: WholePageNavigationMode | undefined;
-  readonly scroll?: boolean | undefined;
+    readonly mode?: WholePageNavigationMode | undefined;
+    readonly scroll?: boolean | undefined;
 }
 
 export interface WholePageRouter {
-  /**
+    /**
   Ask for the destination's page.
   
   Asking with no kind is asking for the whole page: Next.js's prefetch
@@ -57,15 +57,9 @@ export interface WholePageRouter {
   answers with the route's loading state rather than with the page, and a
   navigation that finds that answer waiting for it never commits.
   */
-  readonly prefetch: (href: string) => void;
-  readonly push: (
-    href: string,
-    options?: { readonly scroll?: boolean }
-  ) => void;
-  readonly replace: (
-    href: string,
-    options?: { readonly scroll?: boolean }
-  ) => void;
+    readonly prefetch: (href: string) => void;
+    readonly push: (href: string, options?: { readonly scroll?: boolean }) => void;
+    readonly replace: (href: string, options?: { readonly scroll?: boolean }) => void;
 }
 
 /**
@@ -75,7 +69,7 @@ A destination that leaves the Console belongs to the browser: the browser
 opens it in the way the operator asked for.
 */
 export function isLocalWholePageDestination(href: string): boolean {
-  return href.startsWith("/") && !href.startsWith("//");
+    return href.startsWith("/") && !href.startsWith("//");
 }
 
 /**
@@ -83,21 +77,21 @@ The identity of a destination: where it is, without the marker that says how
 the answer for it was carried.
 */
 function destinationKey(href: string): string {
-  const url = new URL(href, "http://console.invalid");
-  const parameters = new URLSearchParams(url.search);
-  parameters.delete("_rsc");
-  const query = parameters.toString();
-  return query.length > 0 ? `${url.pathname}?${query}` : url.pathname;
+    const url = new URL(href, "http://console.invalid");
+    const parameters = new URLSearchParams(url.search);
+    parameters.delete("_rsc");
+    const query = parameters.toString();
+    return query.length > 0 ? `${url.pathname}?${query}` : url.pathname;
 }
 
 function destinationKeyOf(requestUrl: string): string | null {
-  try {
-    const url = new URL(requestUrl);
-    if (!url.searchParams.has("_rsc")) return null;
-    return destinationKey(`${url.pathname}${url.search}`);
-  } catch {
-    return null;
-  }
+    try {
+        const url = new URL(requestUrl);
+        if (!url.searchParams.has("_rsc")) return null;
+        return destinationKey(`${url.pathname}${url.search}`);
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -107,11 +101,11 @@ The address bar is the only place a committed navigation shows itself, and
 it is the one thing the owner can read without a clock.
 */
 function isAtDestination(href: string): boolean {
-  const view = globalThis.window;
-  if (view === undefined) return false;
-  const current = view.location;
-  const url = new URL(href, current.href);
-  return current.pathname === url.pathname && current.search === url.search;
+    const view = globalThis.window;
+    if (view === undefined) return false;
+    const current = view.location;
+    const url = new URL(href, current.href);
+    return current.pathname === url.pathname && current.search === url.search;
 }
 
 /**
@@ -126,15 +120,15 @@ const MAX_ATTEMPTS = 3;
 The navigation the owner is on; a newer one replaces it.
 */
 const navigationState: {
-  pendingNavigation: number;
-  activeWaiter: { readonly key: string; readonly run: () => void } | null;
-  activeDestination: string | null;
-  answerObserver: PerformanceObserver | null;
+    pendingNavigation: number;
+    activeWaiter: { readonly key: string; readonly run: () => void } | null;
+    activeDestination: string | null;
+    answerObserver: PerformanceObserver | null;
 } = {
-  pendingNavigation: 0,
-  activeWaiter: null,
-  activeDestination: null,
-  answerObserver: null
+    pendingNavigation: 0,
+    activeWaiter: null,
+    activeDestination: null,
+    answerObserver: null
 };
 
 /**
@@ -146,24 +140,15 @@ nothing -- the browser is keeping that record either way -- and it is an
 event rather than a question, so it does not need a clock to ask it with.
 */
 function installAnswerObserver(): void {
-  if (
-    typeof PerformanceObserver === "undefined" ||
-    navigationState.answerObserver !== null
-  )
-    return;
-  navigationState.answerObserver = new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) {
-      const key = destinationKeyOf(entry.name);
-      if (
-        key === null ||
-        navigationState.activeWaiter === null ||
-        navigationState.activeWaiter.key !== key
-      )
-        continue;
-      navigationState.activeWaiter.run();
-    }
-  });
-  navigationState.answerObserver.observe({ type: "resource", buffered: true });
+    if (typeof PerformanceObserver === "undefined" || navigationState.answerObserver !== null) return;
+    navigationState.answerObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+            const key = destinationKeyOf(entry.name);
+            if (key === null || navigationState.activeWaiter === null || navigationState.activeWaiter.key !== key) continue;
+            navigationState.activeWaiter.run();
+        }
+    });
+    navigationState.answerObserver.observe({ type: "resource", buffered: true });
 }
 
 /**
@@ -174,25 +159,20 @@ page already on its way finds the page in the router's cache instead of
 asking for it while the navigation is on its way.
 */
 export function warmUpWholePage(router: WholePageRouter, href: string): void {
-  if (!router || !isLocalWholePageDestination(href)) return;
-  installAnswerObserver();
-  router.prefetch(href);
+    if (!router || !isLocalWholePageDestination(href)) return;
+    installAnswerObserver();
+    router.prefetch(href);
 }
 
 /**
 Leave for the destination, in place.
 */
-function dispatch(
-  router: WholePageRouter,
-  href: string,
-  mode: WholePageNavigationMode,
-  options: { readonly scroll?: boolean }
-): void {
-  if (mode === "replace") {
-    router.replace(href, { scroll: options.scroll ?? false });
-    return;
-  }
-  router.push(href, { scroll: options.scroll ?? false });
+function dispatch(router: WholePageRouter, href: string, mode: WholePageNavigationMode, options: { readonly scroll?: boolean }): void {
+    if (mode === "replace") {
+        router.replace(href, { scroll: options.scroll ?? false });
+        return;
+    }
+    router.push(href, { scroll: options.scroll ?? false });
 }
 
 /**
@@ -202,22 +182,18 @@ The owner leaves in the same turn as the ask, so a destination the router
 already holds commits at once, and it leaves again for every answer the
 destination produces, so a destination the router had to fetch commits too.
 */
-export function navigateToWholePage(
-  router: WholePageRouter,
-  href: string,
-  options: WholePageNavigationOptions = {}
-): void {
-  if (!router || !isLocalWholePageDestination(href)) return;
-  const mode = options.mode ?? "push";
-  const token = ++navigationState.pendingNavigation;
-  const key = destinationKey(href);
-  let attempts = 0;
+export function navigateToWholePage(router: WholePageRouter, href: string, options: WholePageNavigationOptions = {}): void {
+    if (!router || !isLocalWholePageDestination(href)) return;
+    const mode = options.mode ?? "push";
+    const token = ++navigationState.pendingNavigation;
+    const key = destinationKey(href);
+    let attempts = 0;
 
-  // Ask for the destination's whole page, so that the router holds it by the
-  // time the navigation leaves.
-  warmUpWholePage(router, href);
+    // Ask for the destination's whole page, so that the router holds it by the
+    // time the navigation leaves.
+    warmUpWholePage(router, href);
 
-  /**
+    /**
   Leave for the destination.
   
   The first leave carries the destination's page on its way, which is what
@@ -226,25 +202,24 @@ export function navigateToWholePage(
   itself, and the router does not always commit it. Leaving again, with the
   page in the router's cache by then, is what commits it.
   */
-  const leave = (isFirst: boolean): void => {
-    if (navigationState.pendingNavigation !== token || attempts >= MAX_ATTEMPTS)
-      return;
-    if (!isFirst && isAtDestination(href)) return;
-    attempts += 1;
-    dispatch(router, href, mode, { scroll: options.scroll ?? false });
-  };
+    const leave = (isFirst: boolean): void => {
+        if (navigationState.pendingNavigation !== token || attempts >= MAX_ATTEMPTS) return;
+        if (!isFirst && isAtDestination(href)) return;
+        attempts += 1;
+        dispatch(router, href, mode, { scroll: options.scroll ?? false });
+    };
 
-  navigationState.activeDestination = href;
-  leave(true);
+    navigationState.activeDestination = href;
+    leave(true);
 
-  // A newer navigation replaces the one that was waiting.
-  navigationState.activeWaiter = {
-    key,
-    run: (): void => {
-      if (navigationState.pendingNavigation !== token) return;
-      leave(false);
-    }
-  };
+    // A newer navigation replaces the one that was waiting.
+    navigationState.activeWaiter = {
+        key,
+        run: (): void => {
+            if (navigationState.pendingNavigation !== token) return;
+            leave(false);
+        }
+    };
 }
 
 /**
@@ -273,17 +248,17 @@ a committed navigation shows itself, and it is the one thing the owner can
 read without a clock.
 */
 export function isWholePageNavigationPending(): boolean {
-  if (navigationState.activeDestination === null) return false;
-  return !isAtDestination(navigationState.activeDestination);
+    if (navigationState.activeDestination === null) return false;
+    return !isAtDestination(navigationState.activeDestination);
 }
 
 /**
 Forget the navigation the owner was on; the tests need a clean slate.
 */
 export function clearWholePageNavigationForTests(): void {
-  navigationState.activeWaiter = null;
-  navigationState.activeDestination = null;
-  navigationState.pendingNavigation = 0;
-  navigationState.answerObserver?.disconnect();
-  navigationState.answerObserver = null;
+    navigationState.activeWaiter = null;
+    navigationState.activeDestination = null;
+    navigationState.pendingNavigation = 0;
+    navigationState.answerObserver?.disconnect();
+    navigationState.answerObserver = null;
 }

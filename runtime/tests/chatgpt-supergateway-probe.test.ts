@@ -11,6 +11,7 @@ import {
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
+  type Tool,
   ToolSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
@@ -28,6 +29,14 @@ import {
   GOAL_UI_TOOL,
   GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
+import {
+  chatgptGoalClearToolInputSchema,
+  chatgptGoalLookupInputSchema,
+  chatgptGoalLookupOutputSchema,
+  chatgptGoalMutationOutputSchema,
+  chatgptGoalStartToolInputSchema,
+  chatgptGoalUpdateToolInputSchema
+} from "../src/mcp/chatgpt-goals.ts";
 import {
   inspectLiveMcpInventory,
   verifyApprovedMcpInventory
@@ -155,7 +164,7 @@ test("the live inventory probe rejects stale widget bytes and tool schemas", asy
     assert.deepEqual(await inspect(), {
       status: "contract-mismatch",
       tools: expectedTools,
-      reason: `Approved goal UI input schema is missing or invalid for ${toolName}`
+      reason: `Approved goal input schema is missing or invalid for ${toolName}`
     });
     advertisedTools = listed.tools.map((tool) => tool.name === toolName
       ? { ...tool, outputSchema: { type: "object" } }
@@ -163,7 +172,7 @@ test("the live inventory probe rejects stale widget bytes and tool schemas", asy
     assert.deepEqual(await inspect(), {
       status: "contract-mismatch",
       tools: expectedTools,
-      reason: `Approved goal UI output schema is missing or invalid for ${toolName}`
+      reason: `Approved goal output schema is missing or invalid for ${toolName}`
     });
   } finally {
     await new Promise<void>((resolve) => gateway.close(() => resolve()));
@@ -182,8 +191,15 @@ test("advertised bridge schemas require the fields of exactly one action", () =>
   const claim = { action: "claim", dispatchId, expectedRevision: 0, permit };
   const settle = { action: "settle", dispatchId, settlementToken, outcome: "acknowledged" };
 
-  for (const input of [probeClaim, probeReport]) assert.equal(probe(input).valid, true);
-  for (const input of [{}, { permit }, { ...probeClaim, ...probeReport }]) {
+  const ambiguity = { reason: "rpc_error", rpcErrorCode: -32_001 };
+  const ambiguousReport = { settlementToken, outcome: "ambiguous", ambiguity };
+  for (const input of [probeClaim, probeReport, ambiguousReport]) assert.equal(probe(input).valid, true);
+  for (const input of [
+    {}, { permit }, { ...probeClaim, ...probeReport }, { settlementToken, outcome: "ambiguous" },
+    { ...probeReport, ambiguity },
+    { ...ambiguousReport, ambiguity: { ...ambiguity, message: "Private host error" } },
+    { ...ambiguousReport, ambiguity: { ...ambiguity, rpcErrorCode: 2_147_483_648 } }
+  ]) {
     assert.equal(probe(input).valid, false);
   }
   for (const input of [claim, settle]) assert.equal(continuation(input).valid, true);
@@ -192,39 +208,34 @@ test("advertised bridge schemas require the fields of exactly one action", () =>
   }
 });
 
-test("installer inventory requires command text for goal registration and clearing", async () => {
+test("installer inventory verifies the advertised lifecycle schemas", async () => {
   const { tools } = await fixture().listTools();
-  const inputSchema = { type: "object" as const, properties: { rawCommand: { type: "string" } } };
-  for (const shortName of ["set_goal", "clear_goal"]) {
+  for (const [shortName, input] of [
+    ["get_goal", chatgptGoalLookupInputSchema],
+    ["set_goal", chatgptGoalStartToolInputSchema],
+    ["update_goal", chatgptGoalUpdateToolInputSchema],
+    ["clear_goal", chatgptGoalClearToolInputSchema]
+  ] as const) {
     const name = workspacePrefix + shortName;
-    const verify = (required?: string[]) => verifyApprovedMcpInventory(
-      fixture({
-        listTools: async () => ({
-          tools: [...tools, { name, inputSchema: { ...inputSchema, ...(required && { required }) } }]
-        })
-      }),
+    const output = shortName === "get_goal" ? chatgptGoalLookupOutputSchema : chatgptGoalMutationOutputSchema;
+    const descriptor: Tool = {
+      name,
+      inputSchema: advertisedInput(input),
+      outputSchema: outputSchema(output)
+    };
+    const verify = (tool: Tool) => verifyApprovedMcpInventory(
+      fixture({ listTools: async () => ({ tools: [...tools, tool] }) }),
       [...expectedTools, name],
       workspacePrefix
     );
-    await assert.rejects(verify(), /required command text/u);
-    await verify(["rawCommand"]);
+    await verify(descriptor);
+    const { rawCommand: _rawCommand, ...oldProperties } = descriptor.inputSchema.properties ?? {};
+    const properties = shortName === "get_goal" ? { workspace: { type: "string" } } : oldProperties;
+    await assert.rejects(verify({
+      ...descriptor, inputSchema: { ...descriptor.inputSchema, properties }
+    }), /goal input schema/u);
+    await assert.rejects(verify({ name, inputSchema: descriptor.inputSchema }), /goal output schema/u);
   }
-});
-
-test("installer inventory checks the optional command input for goal updates", async () => {
-  const { tools } = await fixture().listTools();
-  const name = workspacePrefix + "update_goal";
-  const verify = (properties: Record<string, object>) => verifyApprovedMcpInventory(
-    fixture({
-      listTools: async () => ({
-        tools: [...tools, { name, inputSchema: { type: "object", properties } }]
-      })
-    }),
-    [...expectedTools, name],
-    workspacePrefix
-  );
-  await assert.rejects(verify({}), /missing its command input/u);
-  await verify({ rawCommand: { type: "string" } });
 });
 
 test("installer inventory preserves the app-only diagnostic claim metadata", async () => {
@@ -249,7 +260,7 @@ test("installer inventory preserves the app-only diagnostic claim metadata", asy
       fixture({ listTools: async () => ({ tools: [...tools, { ...claim, inputSchema }] }) }),
       expected,
       workspacePrefix
-    ), /goal UI input schema/u);
+    ), /goal input schema/u);
   }
   for (const ui of [{}, { visibility: ["model", "app"] }]) {
     await assert.rejects(
@@ -286,11 +297,11 @@ test("installer inventory preserves the model-only read-only diagnostic status c
   await verify(descriptor);
   await assert.rejects(
     verify({ ...descriptor, inputSchema: { type: "object", properties: { permit: { type: "string" } } } }),
-    /goal UI input schema/u
+    /goal input schema/u
   );
   await assert.rejects(
     verify({ ...descriptor, outputSchema: { type: "object" } }),
-    /goal UI output schema/u
+    /goal output schema/u
   );
   await assert.rejects(verify({
     ...descriptor,
@@ -298,7 +309,7 @@ test("installer inventory preserves the model-only read-only diagnostic status c
       ...descriptor.outputSchema,
       properties: { ...descriptor.outputSchema.properties, hostDelivery: { const: "observed" } }
     }
-  }), /goal UI output schema/u);
+  }), /goal output schema/u);
   await assert.rejects(
     verify({ ...descriptor, _meta: { ui: { visibility: ["app"] } } }),
     /status contract/u
@@ -332,11 +343,11 @@ test("installer inventory requires the reviewed continuation widget and app-only
   await verify([request, bridge]);
   await assert.rejects(
     verify([{ ...request, inputSchema: { ...request.inputSchema, required: [] } }, bridge]),
-    /goal UI input schema/u
+    /goal input schema/u
   );
   const { oneOf: _alternatives, ...flatInput } = continuationInput;
   for (const inputSchema of [{ type: "object" as const, properties: {} }, flatInput]) {
-    await assert.rejects(verify([request, { ...bridge, inputSchema }]), /goal UI input schema/u);
+    await assert.rejects(verify([request, { ...bridge, inputSchema }]), /goal input schema/u);
   }
   await assert.rejects(
     verify([{ ...request, _meta: { ui: { resourceUri: "ui://other" } } }, bridge]),

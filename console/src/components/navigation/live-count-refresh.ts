@@ -1,7 +1,4 @@
-import {
-  browserVisibilitySource,
-  type VisibilitySource
-} from "./visibility.ts";
+import { browserVisibilitySource, type VisibilitySource } from "./visibility.ts";
 import { isWholePageNavigationPending } from "./whole-page-navigation.ts";
 
 /**
@@ -23,7 +20,7 @@ counts of the page the operator is on, and a page that is being replaced
 does not need its counts refreshed.
 */
 export function shouldRefreshLiveCounts(): boolean {
-  return !isWholePageNavigationPending();
+    return !isWholePageNavigationPending();
 }
 
 /**
@@ -49,37 +46,27 @@ is about to read them, so the page refreshes the moment it is shown rather
 than waiting out the remainder of the interval.
 */
 export function startLiveCountRefresh(
-  dispatch: () => void,
-  scheduler: Pick<
-    typeof globalThis,
-    "setInterval" | "clearInterval"
-  > = globalThis,
-  visibility: VisibilitySource = browserVisibilitySource()
+    dispatch: () => void,
+    scheduler: Pick<typeof globalThis, "setInterval" | "clearInterval"> = globalThis,
+    visibility: VisibilitySource = browserVisibilitySource()
 ): () => void {
-  const refreshIfVisible = (): void => {
-    if (!visibility.isVisible()) return;
-    dispatch();
-  };
-  const timer = scheduler.setInterval(
-    refreshIfVisible,
-    LIVE_COUNT_REFRESH_INTERVAL_MS
-  );
-  const stopWatchingVisibility = visibility.onVisible(refreshIfVisible);
-  return () => {
-    scheduler.clearInterval(timer);
-    stopWatchingVisibility();
-  };
+    const refreshIfVisible = (): void => {
+        if (!visibility.isVisible()) return;
+        dispatch();
+    };
+    const timer = scheduler.setInterval(refreshIfVisible, LIVE_COUNT_REFRESH_INTERVAL_MS);
+    const stopWatchingVisibility = visibility.onVisible(refreshIfVisible);
+    return () => {
+        scheduler.clearInterval(timer);
+        stopWatchingVisibility();
+    };
 }
 
 /**
 Connect the page's refresh event to the shared Next router owner.
 */
-export function registerLiveCountRefresh(
-  refresh: () => void,
-  target: EventTarget = globalThis.window
-): () => void {
-  const handleRefresh = (): void => refresh();
-  target.addEventListener(LIVE_COUNT_REFRESH_EVENT, handleRefresh);
-  return () =>
-    target.removeEventListener(LIVE_COUNT_REFRESH_EVENT, handleRefresh);
+export function registerLiveCountRefresh(refresh: () => void, target: EventTarget = globalThis.window): () => void {
+    const handleRefresh = (): void => refresh();
+    target.addEventListener(LIVE_COUNT_REFRESH_EVENT, handleRefresh);
+    return () => target.removeEventListener(LIVE_COUNT_REFRESH_EVENT, handleRefresh);
 }

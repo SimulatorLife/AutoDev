@@ -2037,15 +2037,21 @@ test("goal evidence cannot cross a replacement goal or a workspace mutation", ()
   const fresh = verifiedGoal.verifiedChecks.at(-1);
   assert.partialDeepStrictEqual(fresh, { name: "test", stale: false });
   assert.ok(fresh);
-  const verification = evaluateGoalVerification({
-    ...verifiedGoal,
-    verifiedChecks: [
-      { ...fresh, name: "typecheck", startedAt: undefined },
-      { ...fresh, name: "validator:completed-task", source: "gateway_xacpx_validator" }
-    ]
-  });
-  assert.deepEqual(verification.passedChecks, []);
-  assert.deepEqual(verification.staleChecks, ["typecheck", "validator:completed-task"]);
+  const file = path.join(root.path, "goals", `${goalBindingDigests(BINDING_A).conversation}.json`);
+  const record = JSON.parse(readFileSync(file, "utf8")) as { goal: Record<string, unknown> };
+  const verifiedChecks = [
+    { ...fresh, name: "typecheck", startedAt: undefined },
+    { ...fresh, name: "validator:completed-task", source: "gateway_xacpx_validator" }
+  ];
+  writeFileSync(file, JSON.stringify({ ...record, goal: { ...record.goal, verifiedChecks } }));
+  const [visible] = store.listOperatorGoals([{ ...BINDING_A, workspaceLabel: "Alpha" }]);
+  assert.ok(visible);
+  assert.partialDeepStrictEqual(visible.goal.verifiedChecks, [
+    { name: "typecheck", stale: true },
+    { name: "validator:completed-task", stale: true }
+  ]);
+  assert.deepEqual(visible.verification.passedChecks, []);
+  assert.deepEqual(visible.verification.staleChecks, ["typecheck", "validator:completed-task"]);
 });
 
 test("fresh declared checks reconcile a retained validator failure", () => {
@@ -2380,15 +2386,26 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
     })
   );
 
-  // Automatic unattended dispatch is refused while native turn readiness is unqualified.
-  const autoDenied = store.beginContinuationDispatch(BINDING_A, {
-    mode: "automatic",
-    expectedRevision: 1,
-    transportState: "user_confirmed_only",
-    now: baseNow
-  });
-  assert.equal(autoDenied.dispatched, false);
-  assert.equal(autoDenied.stopReason?.code, "transport_unavailable");
+  // Transport capability alone cannot establish the three native Chat gates.
+  const beforeAutomatic = store.get(BINDING_A);
+  for (const transportState of ["unqualified", "unavailable", "user_confirmed_only", "qualified"] as const) {
+    const autoDenied = store.beginContinuationDispatch(BINDING_A, {
+      mode: "automatic",
+      expectedRevision: 1,
+      transportState,
+      now: baseNow
+    });
+    assert.partialDeepStrictEqual(autoDenied, {
+      dispatched: false,
+      stopped: false,
+      revision: 1,
+      stopReason: { code: "transport_unavailable" },
+      remainingBudget: { continuationsRemaining: 2 }
+    });
+    assert.equal(autoDenied.dispatched, false);
+    assert.match(autoDenied.message, /verified browser conversation binding, native turn readiness and permitted unattended dispatch/u);
+    assert.deepEqual(store.get(BINDING_A), beforeAutomatic);
+  }
 
   // Active work defers continuation without stopping the goal.
   const deferred = store.beginContinuationDispatch(BINDING_A, {

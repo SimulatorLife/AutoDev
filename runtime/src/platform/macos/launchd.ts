@@ -1,6 +1,5 @@
-import { execFileSync } from "node:child_process";
-
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
+import { runCommandSync } from "../../shared/subprocess.ts";
 
 export interface CommandResult {
   stdout: string;
@@ -35,27 +34,14 @@ export class LaunchdError extends Error {
 }
 
 const defaultRunner: CommandRunner = (command, arguments_) => {
-  try {
-    return {
-      stdout: execFileSync(command, arguments_, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"]
-      }),
-      stderr: "",
-      status: 0
-    };
-  } catch (error) {
-    const failure = error as {
-      stdout?: Buffer | string;
-      stderr?: Buffer | string;
-      status?: number | null;
-    };
-    return {
-      stdout: String(failure.stdout ?? ""),
-      stderr: String(failure.stderr ?? ""),
-      status: failure.status ?? 1
-    };
-  }
+  const result = runCommandSync(command, arguments_, {
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  return {
+    stdout: result.stdout,
+    stderr: result.stderr,
+    status: result.status ?? 1
+  };
 };
 
 export interface LaunchdClientOptions {

@@ -536,6 +536,10 @@ export interface UsageSessionSpanSummary {
   readonly traceId: string;
   readonly parentSpanId: string | null;
   readonly operationName: string;
+  /** Optional, source-observed MCP tool identity; older producers omit it. */
+  readonly toolName?: string;
+  /** Trace-only identity of the authenticated goal incarnation. */
+  readonly goalId?: string;
   readonly timestamp: string;
   readonly durationNs: number;
   readonly statusCode: UsageTraceStatus;

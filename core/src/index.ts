@@ -26,6 +26,7 @@ export * from "./shared/sorting.ts";
 export * from "./skills/scope.ts";
 export * from "./skills/types.ts";
 export * from "./tools/types.ts";
+export * from "./usage/chatgpt-conversation-reference.ts";
 export * from "./usage/rules.ts";
 export * from "./usage/session-id.ts";
 export * from "./usage/types.ts";

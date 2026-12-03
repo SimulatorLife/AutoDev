@@ -127,6 +127,8 @@ import type { CommandDefinition, CommandResult } from "./commands-catalogue.ts";
 const ATTR_AUTODEV_WORKSPACE = "autodev.workspace" as const;
 const ATTR_AUTODEV_AGENT_ROLE = "autodev.agent.role" as const;
 const ATTR_AUTODEV_SESSION_ID = "autodev.session.id" as const;
+const ATTR_AUTODEV_GOAL_ID = "autodev.goal.id" as const;
+const GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const ATTR_AUTODEV_MCP_SERVER = "autodev.mcp.server" as const;
 const ATTR_MCP_METHOD_NAME = "mcp.method.name" as const;
 const ATTR_GEN_AI_TOOL_NAME = "gen_ai.tool.name" as const;
@@ -613,6 +615,8 @@ export interface McpToolCallCorrelation {
   The AutoDev session ID the router also attributes, for trace joins.
   */
   readonly sessionId?: string | null;
+  /** Verified goal incarnation at admission; trace context only. */
+  readonly goalId?: string | null;
 }
 
 function correlationAttributes(
@@ -627,11 +631,16 @@ function correlationAttributes(
   if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
   const sessionId = safeAutoDevSessionId(correlation?.sessionId);
   if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+  if (typeof correlation?.goalId === "string" && GOAL_ID_PATTERN.test(correlation.goalId)) {
+    attributes[ATTR_AUTODEV_GOAL_ID] = correlation.goalId;
+  }
   return attributes;
 }
 
 export interface ToolCallOutcome {
   status: "ok" | "error";
+  /** Goal ID returned by the authenticated goal mutation owner (including replays). */
+  readonly resultGoalId?: string;
   /**
   Categorical error tag; never includes tool arguments or output.
   */
@@ -787,6 +796,15 @@ export async function recordToolCallSpan(
 
   try {
     const outcome = await callback();
+    // A registration can create a goal after admission; a replay can return
+    // an older incarnation. Only the owning goal mutation result may override it.
+    if (outcome.status === "ok" && typeof outcome.resultGoalId === "string" && GOAL_ID_PATTERN.test(outcome.resultGoalId)) {
+      try {
+        span.setAttribute(ATTR_AUTODEV_GOAL_ID, outcome.resultGoalId);
+      } catch {
+        // Attribute failure must not change the MCP result.
+      }
+    }
     attachOutcome(span, outcome);
     recordToolCallMetrics(outcome, performance.now() - started, correlation);
     return outcome;

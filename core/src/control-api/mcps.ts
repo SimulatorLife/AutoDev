@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import type { AgentRole } from "../agents/types.ts";
-import { CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES } from "../mcps/types.ts";
+import {
+  CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS,
+  CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES
+} from "../mcps/types.ts";
 import {
   controlApiRevisionSchema,
   reconciliationViewSchema,
@@ -655,6 +658,11 @@ export const chatgptGoalOperatorViewSchema = z
   })
   .readonly();
 
+export const chatgptGoalProbeAmbiguitySchema = z.discriminatedUnion("reason", [
+  z.strictObject({ reason: z.enum(CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS) }),
+  z.strictObject({ reason: z.literal("rpc_error"), rpcErrorCode: z.int32() })
+]);
+
 const chatgptGoalProbeEvidenceSchema = z.strictObject({
   probeId: z.string().uuid(),
   role: z.string().min(1).max(64),
@@ -664,6 +672,7 @@ const chatgptGoalProbeEvidenceSchema = z.strictObject({
   reportExpiresAt: z.iso.datetime().exactOptional(),
   widgetResourceUri: z.string().max(160).exactOptional(),
   widgetBridgeOutcome: z.enum(["not_observed", ...CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES]),
+  widgetBridgeAmbiguity: chatgptGoalProbeAmbiguitySchema.exactOptional(),
   widgetReportedAt: z.iso.datetime().exactOptional(),
   hostDelivery: z.literal("not_observed")
 }).readonly();

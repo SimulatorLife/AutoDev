@@ -428,6 +428,9 @@ const SESSION_SPAN_KEYS = new Set([
   "hopTo",
   "hopReason"
 ]);
+const OPTIONAL_SESSION_SPAN_KEYS = new Set(["toolName", "goalId"]);
+const SESSION_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
+const SESSION_GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const SESSION_SPAN_LABEL_KEYS = [
   "operationName",
   "provider",
@@ -567,8 +570,10 @@ function parseOpenLITSessionUsage(
   for (const candidate of value.spans) {
     if (
       !isRecord(candidate) ||
-      Object.keys(candidate).some((key) => !SESSION_SPAN_KEYS.has(key)) ||
-      Object.keys(candidate).length !== SESSION_SPAN_KEYS.size ||
+      Object.keys(candidate).some((key) => !SESSION_SPAN_KEYS.has(key) && !OPTIONAL_SESSION_SPAN_KEYS.has(key)) ||
+      [...SESSION_SPAN_KEYS].some((key) => !Object.hasOwn(candidate, key)) ||
+      (Object.hasOwn(candidate, "toolName") && (typeof candidate.toolName !== "string" || !SESSION_TOOL_NAME_PATTERN.test(candidate.toolName))) ||
+      (Object.hasOwn(candidate, "goalId") && (typeof candidate.goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(candidate.goalId))) ||
       typeof candidate.spanId !== "string" ||
       !isOpenTelemetrySpanId(candidate.spanId) ||
       spanIds.has(candidate.spanId) ||
@@ -621,6 +626,8 @@ function parseOpenLITSessionUsage(
           ? candidate.parentSpanId.toLowerCase()
           : null,
       operationName: labels.operationName,
+      ...(typeof candidate.toolName === "string" && { toolName: candidate.toolName }),
+      ...(typeof candidate.goalId === "string" && { goalId: candidate.goalId }),
       timestamp: new Date(candidate.timestamp).toISOString(),
       durationNs: counts.durationNs,
       statusCode: candidate.statusCode as UsageTraceStatus,

@@ -1394,6 +1394,8 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             statusCode: "OK",
             provider: "claude",
             conversationId: "codex-thread-123",
+            toolName: "workspace__set_goal",
+            goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3",
             requestedModel: "autodev/orchestrator",
             role: "orchestrator",
             workspace: "SimulatorLife/AutoDev",
@@ -1437,6 +1439,8 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
   assert.equal(result.data.spans[0]?.role, "orchestrator");
   assert.equal(result.data.spans[0]?.provider, "claude");
   assert.equal(result.data.spans[0]?.conversationId, "codex-thread-123");
+  assert.equal(result.data.spans[0]?.toolName, "workspace__set_goal");
+  assert.equal(result.data.spans[0]?.goalId, "45ea1579-ef8a-4706-a3d9-b251e65fccd3");
   assert.equal(result.data.spans[0]?.hopRoute, null);
   assert.equal(Object.hasOwn(result.data, "sessionId"), false);
   assert.equal(result.data.total, 438);
@@ -1474,6 +1478,8 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
 
   assert.equal(result.data.spans[0]?.provider, null);
   assert.equal(result.data.spans[0]?.conversationId, null);
+  assert.equal(result.data.spans[0]?.toolName, undefined);
+  assert.equal(result.data.spans[0]?.goalId, undefined);
 });
 
 test("OpenLITUsageClient asks for the requested page of a session's spans", async () => {
@@ -1559,6 +1565,8 @@ test("OpenLITUsageClient rejects malformed or contradictory v3 session pages", a
       ...valid,
       spans: [{ ...sessionSpan(0), prompt: "private prompt content" }]
     },
+    { ...valid, spans: [{ ...sessionSpan(0), goalId: "private objective" }] },
+    { ...valid, spans: [{ ...sessionSpan(0), toolName: "private arguments" }] },
     { ...valid, status: "unavailable" },
     { ...valid, status: "unavailable", total: null, spans: [] }
   ];

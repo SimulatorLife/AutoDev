@@ -72,7 +72,8 @@ import {
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import {
   type AgentLaunchStage,
-  recordAgentLaunchStage
+  recordAgentLaunchStage,
+  recordXacpxStartupAttempt
 } from "@simulatorlife/autodev-runtime/router/telemetry";
 import {
   type AcpProviderId,
@@ -1473,11 +1474,29 @@ async function connectLiveAcpSession(
     try {
       await disposeAcpTransport(transport, connection, undefined, error);
     } catch (cleanupError) {
+      recordXacpxStartupAttempt({
+        provider: launch.provider,
+        model: launch.model,
+        sessionId: request.sessionId,
+        stage,
+        failureClass: "cleanup_failed",
+        cleanup: "failed",
+        fallback: "not_eligible"
+      });
       throw new AcpSessionCleanupFailure(cleanupError, { stage, kind, error });
     }
     // A startup deadline before prompt submission with verified cleanup
     // is a safe pre-work rejection, not an uncertain or replayed turn.
     if (kind === "deadline") {
+      recordXacpxStartupAttempt({
+        provider: launch.provider,
+        model: launch.model,
+        sessionId: request.sessionId,
+        stage,
+        failureClass: "timeout",
+        cleanup: "verified",
+        fallback: "eligible"
+      });
       throw new AcpStartupRejected(
         `ACP startup deadline elapsed at ${stage}; executor settled.`,
         null,
@@ -1489,7 +1508,19 @@ async function connectLiveAcpSession(
     // rejection is retryable, and only after the transport close succeeded.
     const detail = acpErrorDetail(error);
     const diagnostic = classifyAcpError(launch.provider, error);
-    if (diagnostic && (diagnostic.failureClass || diagnostic.limit)) {
+    const retryable = Boolean(
+      diagnostic && (diagnostic.failureClass || diagnostic.limit)
+    );
+    recordXacpxStartupAttempt({
+      provider: launch.provider,
+      model: launch.model,
+      sessionId: request.sessionId,
+      stage,
+      failureClass: kind === "cancelled" ? "cancelled" : diagnostic?.failureClass ?? null,
+      cleanup: "verified",
+      fallback: retryable && kind !== "cancelled" ? "eligible" : "not_eligible"
+    });
+    if (retryable && diagnostic) {
       throw new AcpStartupRejected(
         detail,
         diagnostic.limit,

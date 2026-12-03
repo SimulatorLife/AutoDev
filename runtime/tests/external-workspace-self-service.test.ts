@@ -811,6 +811,24 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     })).isError, undefined);
     assert.equal(control.get(A, ROLE)?.workspace, project);
 
+    // A mounted continuation widget is a user-confirmed transport, not
+    // evidence of an ordinary Chat turn ending or permission to dispatch.
+    const automatic = await call("request_goal_continuation", {
+      expectedRevision: 1,
+      mode: "automatic"
+    });
+    assert.partialDeepStrictEqual(automatic.structuredContent, {
+      continuationReady: false,
+      continuationTransport: "user_confirmed_only",
+      expectedRevision: 1,
+      continuationsRemaining: 20,
+      stopped: false,
+      stopCode: "transport_unavailable"
+    });
+    assert.ok(isRecord(automatic.structuredContent));
+    assert.equal(automatic.structuredContent.dispatchId, undefined);
+    assert.equal(automatic.structuredContent.continuationPermit, undefined);
+
     const reserve = async (expectedRevision = 1) => {
       const response = await call("request_goal_continuation", { expectedRevision });
       assert.ok(isRecord(response.structuredContent));
@@ -1532,6 +1550,14 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
       evidence: ["The required test passed"]
     });
     assert.notEqual(requestCompletion.isError, true);
+    assert.partialDeepStrictEqual(requestCompletion.structuredContent, {
+      status: "updated", goalStatus: "completion_requested", verificationStatus: "failed",
+      failedChecks: ["validator:unpolled-validator"], missingChecks: ["test"]
+    });
+    const structuredGoal = await call("get_goal", {});
+    assert.partialDeepStrictEqual(structuredGoal.structuredContent, {
+      status: "set", verification: { status: "failed", staleChecks: [], missingChecks: ["test"] }
+    });
     const failedGoal = await getGoal();
     assert.equal(failedGoal.status, "completion_requested");
     assert.partialDeepStrictEqual(failedGoal.verifiedChecks, [{

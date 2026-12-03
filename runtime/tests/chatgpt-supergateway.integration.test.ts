@@ -317,7 +317,10 @@ test("supported tunnel-client version floor", () => {
     tunnelClientSupported("0.0.20+714f2d67844b660af25754f1d19b0360b346b13b"),
     false
   );
+  assert.equal(tunnelClientSupported("tunnel-client version 1.0.0"), true);
   assert.equal(tunnelClientSupported("0.0.21-rc.1"), false);
+  assert.equal(tunnelClientSupported("0.0.22-rc.1"), false);
+  assert.equal(tunnelClientSupported("tunnel-client version 1.2"), false);
   assert.equal(tunnelClientSupported("unknown"), false);
 });
 
@@ -547,7 +550,10 @@ test(
       assert.ok(isRecord(claimed) && claimed.probeAuthorized === true && typeof claimed.settlementToken === "string");
       const report = {
         name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-        arguments: { settlementToken: claimed.settlementToken, outcome: "not_sent" }
+        arguments: {
+          settlementToken: claimed.settlementToken, outcome: "ambiguous",
+          ambiguity: { reason: "rpc_error", rpcErrorCode: -32_001 }
+        }
       };
       assert.equal((await callFirst(report)).isError, true);
       assert.deepEqual((await standaloneCall(report)).structuredContent, { probeOutcomeRecorded: true });
@@ -555,7 +561,8 @@ test(
         name: "workspace__" + GOAL_UI_STATUS_TOOL,
         arguments: {}
       })).structuredContent, {
-        widgetResourceUri: GOAL_UI_URI, hostDelivery: "not_observed", widgetBridgeOutcome: "not_sent"
+        widgetResourceUri: GOAL_UI_URI, hostDelivery: "not_observed", widgetBridgeOutcome: "ambiguous",
+        widgetBridgeAmbiguity: { reason: "rpc_error", rpcErrorCode: -32_001 }
       });
       assert.equal((await standaloneCall(standaloneClaim)).isError, true);
       assert.match(
@@ -572,12 +579,14 @@ test(
       assert.ok(Array.isArray(unboundGoal.content));
       const goalText = unboundGoal.content[0];
       assert.ok(isRecord(goalText) && typeof goalText.text === "string");
-      assert.deepEqual(JSON.parse(goalText.text), {
+      const status = {
         status: "unbound",
         goal: null,
         continuationTransport: "unqualified",
         userConfirmedContinuation: "configured"
-      });
+      };
+      assert.deepEqual(unboundGoal.structuredContent, status);
+      assert.deepEqual(JSON.parse(goalText.text), status);
       const unbound = await callFirst({
         name: "workspace__get_workspace",
         arguments: {}
@@ -4381,7 +4390,8 @@ test(
         manager,
         authorizedWorkspaceRoot: workspace,
         maxConcurrentChildrenPerCoordinator: 2,
-        repositoryRoot: repository
+        repositoryRoot: repository,
+        env: { ...process.env, HOME: home, CODEX_HOME: codexHome }
       });
 
       // 1. Delegate writable worker and read-only explorer through canonical xacpx MCP.

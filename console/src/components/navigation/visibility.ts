@@ -19,11 +19,11 @@ is never proved.
 */
 
 export interface VisibilitySource {
-  /**
+    /**
   Whether the page is currently shown to the operator.
   */
-  readonly isVisible: () => boolean;
-  /**
+    readonly isVisible: () => boolean;
+    /**
   Called when the page becomes visible again, and returns the unsubscribe.
   
   A page that was hidden comes back to counts that are as old as the
@@ -31,7 +31,7 @@ export interface VisibilitySource {
   refresh: the operator is looking at the page again, and the numbers on
   it are the ones they are about to read.
   */
-  readonly onVisible: (listener: () => void) => () => void;
+    readonly onVisible: (listener: () => void) => () => void;
 }
 
 /**
@@ -42,9 +42,9 @@ and it is `"hidden"` for a backgrounded tab and for a minimized window.
 The event is the browser's own signal that the answer changed.
 */
 export interface VisibilityDocumentLike {
-  readonly visibilityState: string;
-  addEventListener: (type: string, listener: () => void) => void;
-  removeEventListener: (type: string, listener: () => void) => void;
+    readonly visibilityState: string;
+    addEventListener: (type: string, listener: () => void) => void;
+    removeEventListener: (type: string, listener: () => void) => void;
 }
 
 /**
@@ -55,10 +55,8 @@ refresh that could not be asked about visibility is a refresh that has
 nothing to skip: it is visible.
 */
 function readBrowserDocument(): VisibilityDocumentLike | undefined {
-  const candidate = (
-    globalThis as { readonly document?: VisibilityDocumentLike }
-  ).document;
-  return candidate ?? undefined;
+    const candidate = (globalThis as { readonly document?: VisibilityDocumentLike }).document;
+    return candidate ?? undefined;
 }
 
 /**
@@ -67,27 +65,18 @@ The unsubscribe of a source that never notifies.
 function unsubscribeNothing(): void {}
 
 function isDocumentVisible(documentReference: VisibilityDocumentLike): boolean {
-  return documentReference.visibilityState !== "hidden";
+    return documentReference.visibilityState !== "hidden";
 }
 
-function watchVisibility(
-  documentReference: VisibilityDocumentLike,
-  listener: () => void
-): () => void {
-  const handleVisibilityChange = (): void => {
-    if (!isDocumentVisible(documentReference)) return;
-    listener();
-  };
-  documentReference.addEventListener(
-    "visibilitychange",
-    handleVisibilityChange
-  );
-  return () => {
-    documentReference.removeEventListener(
-      "visibilitychange",
-      handleVisibilityChange
-    );
-  };
+function watchVisibility(documentReference: VisibilityDocumentLike, listener: () => void): () => void {
+    const handleVisibilityChange = (): void => {
+        if (!isDocumentVisible(documentReference)) return;
+        listener();
+    };
+    documentReference.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+        documentReference.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
 }
 
 /**
@@ -96,18 +85,15 @@ The browser's own visibility answer.
 A page that has no document is visible: the server renders it for an
 operator who asked for it, and there is nothing hidden about that.
 */
-export function browserVisibilitySource(
-  documentReference: VisibilityDocumentLike | undefined = readBrowserDocument()
-): VisibilitySource {
-  if (documentReference === undefined) {
+export function browserVisibilitySource(documentReference: VisibilityDocumentLike | undefined = readBrowserDocument()): VisibilitySource {
+    if (documentReference === undefined) {
+        return {
+            isVisible: () => true,
+            onVisible: () => unsubscribeNothing
+        };
+    }
     return {
-      isVisible: () => true,
-      onVisible: () => unsubscribeNothing
+        isVisible: () => isDocumentVisible(documentReference),
+        onVisible: (listener: () => void) => watchVisibility(documentReference, listener)
     };
-  }
-  return {
-    isVisible: () => isDocumentVisible(documentReference),
-    onVisible: (listener: () => void) =>
-      watchVisibility(documentReference, listener)
-  };
 }

@@ -1,7 +1,10 @@
 import type {
+  ChatgptGoalCheckpointView,
+  ChatgptGoalDispatchAttemptView,
   ChatgptGoalOperatorView,
   ChatgptGoalProbeEvidence,
-  ChatgptGoalsStatus
+  ChatgptGoalsStatus,
+  ChatgptGoalVerifiedCheckView
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -34,16 +37,13 @@ function panelStatus(goals: ChatgptGoalsStatus | null): {
   if (goals === null)
     return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
   const orphanedCount = goals.goals.filter((goal) => goal.orphaned).length;
-  if (orphanedCount > 0) {
-    return {
-      status: "warning",
-      label: `${String(goals.goals.length)} tracked (${String(orphanedCount)} orphaned)`
-    };
-  }
-  if (goals.goals.length > 0) {
-    return { status: "ready", label: `${String(goals.goals.length)} active` };
-  }
-  return { status: "ready", label: "No active goals" };
+  const activeCount = goals.goals.filter(
+    (goal) => !goal.orphaned && goal.status !== "completed" && goal.status !== "cancelled"
+  ).length;
+  const activeLabel = activeCount === 0 ? "No active goals" : `${String(activeCount)} active`;
+  return orphanedCount > 0
+    ? { status: "warning", label: `${activeLabel} · ${String(orphanedCount)} orphaned` }
+    : { status: "ready", label: activeLabel };
 }
 
 function goalBadgeStatus(
@@ -116,7 +116,7 @@ function goalActions(goal: ChatgptGoalOperatorView): React.ReactElement[] {
   const inFlight = goal.inFlightDispatch;
   const isDispatchUnresolved = inFlight?.status === "claimed" || inFlight?.status === "ambiguous";
   if (goal.recordVersion === 2 && !goal.orphaned) {
-    if (goal.status === "open") {
+    if (goal.status === "open" || goal.status === "completion_requested") {
       actions.push(actionForm(goal, "pause", "Pause"));
     }
     const canResume =
@@ -239,10 +239,6 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
   const reserved = goal.budget.maxContinuations - accepted - goal.remainingBudget.continuationsRemaining;
   const held = reserved > 0 ? ` · ${String(reserved)} reserved` : "";
   const budgetText = `${String(accepted)}/${String(goal.budget.maxContinuations)} turns used${held} · ${String(activeMinutes)}/${String(goal.budget.maxWallTimeMinutes)} min · ${String(goal.observedUsage.consecutiveNoProgress)}/${String(goal.budget.maxNoProgressContinuations)} no-progress`;
-  const dispatchText = goal.inFlightDispatch
-    ? `in-flight: ${goal.inFlightDispatch.status}`
-    : `${String(goal.recentDispatches.length)} settled`;
-  const checkpointsText = `${String(goal.checkpoints.length)} checkpoints · ${dispatchText}`;
   const checksText = formatVerificationChecks(goal.verification);
   const criteriaText =
     goal.acceptanceCriteria.length > 0
@@ -293,11 +289,6 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
     ),
     React.createElement(
       DetailValue,
-      { label: "Checkpoints & dispatches" },
-      checkpointsText
-    ),
-    React.createElement(
-      DetailValue,
       { label: "Gateway-verified checks" },
       checksText
     ),
@@ -317,6 +308,85 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
       { label: "Workspace session delegation" },
       delegatedWorkDetails(goal.delegatedWork)
     )
+  );
+}
+
+function historyRow(
+  key: string,
+  label: string,
+  metadata: string,
+  detail?: string | null
+): React.ReactElement {
+  return React.createElement(
+    "li",
+    { key, className: "space-y-1 rounded border border-border p-2" },
+    React.createElement("div", { className: "font-medium" }, label),
+    React.createElement("div", { className: MUTED_BODY_CLASS }, metadata),
+    detail ? React.createElement("p", { className: "break-words" }, detail) : null
+  );
+}
+
+function checkpointRow(checkpoint: ChatgptGoalCheckpointView): React.ReactElement {
+  const status = checkpoint.status.replaceAll("_", " ");
+  return historyRow(
+    `${checkpoint.revision}:${checkpoint.recordedAt}`,
+    `Revision ${String(checkpoint.revision)} · ${status} · ${String(checkpoint.progressPercent)}% reported`,
+    `${checkpoint.recordedAt} · Remaining items ${String(checkpoint.remainingWorkCount)} · Passing checks ${String(checkpoint.verifiedCheckCount)}`,
+    checkpoint.progressSummary
+  );
+}
+
+function dispatchRow(attempt: ChatgptGoalDispatchAttemptView): React.ReactElement {
+  const mode = attempt.mode === "automatic" ? "Automatic" : "User-confirmed";
+  const times = [`Requested ${attempt.requestedAt}`];
+  if (attempt.claimedAt) times.push(`Claimed ${attempt.claimedAt}`);
+  if (attempt.settledAt) times.push(`Settled ${attempt.settledAt}`);
+  times.push(attempt.dispatchId);
+  return historyRow(
+    attempt.dispatchId,
+    `${mode} · ${attempt.status} · revision ${String(attempt.revision)}`,
+    times.join(" · "),
+    attempt.reason
+  );
+}
+
+function checkRow(check: ChatgptGoalVerifiedCheckView): React.ReactElement {
+  const source = check.source === "gateway_command" ? "Commands" : "XACPX validator";
+  const metadata = check.invalidatedAt
+    ? `Observed ${check.observedAt} · Invalidated ${check.invalidatedAt}`
+    : `Observed ${check.observedAt}`;
+  const stale = check.stale ? " · stale" : "";
+  return historyRow(check.id, `${check.name} · ${source} · ${check.outcome}${stale}`, metadata, check.detail);
+}
+
+function historySection(title: string, rows: readonly React.ReactElement[]): React.ReactElement | null {
+  if (rows.length === 0) return null;
+  return React.createElement(
+    "section",
+    { className: "space-y-2" },
+    React.createElement("h4", { className: "font-medium" }, title),
+    React.createElement("ul", { className: "space-y-2 break-words" }, rows)
+  );
+}
+
+function goalHistory(goal: ChatgptGoalOperatorView): React.ReactElement | null {
+  const dispatches = goal.recentDispatches.toReversed();
+  if (goal.inFlightDispatch) dispatches.unshift(goal.inFlightDispatch);
+  const reported = Array.from(
+    new Set(goal.reportedEvidence), (text) => React.createElement("li", { key: text }, text)
+  );
+  const sections = [
+    historySection("Continuation attempts", dispatches.map(dispatchRow)),
+    historySection("Checkpoint history", goal.checkpoints.toReversed().map(checkpointRow)),
+    historySection("Gateway check results", goal.verifiedChecks.toReversed().map(checkRow)),
+    historySection("Reported evidence", reported)
+  ];
+  if (sections.every((section) => section === null)) return null;
+  return React.createElement(
+    "details",
+    { className: "text-sm" },
+    React.createElement("summary", { className: "cursor-pointer font-medium" }, "Goal history"),
+    React.createElement("div", { className: "mt-2 space-y-4" }, ...sections)
   );
 }
 
@@ -354,6 +424,7 @@ function goalCard(goal: ChatgptGoalOperatorView): React.ReactElement {
     goal.clearBlockedReason
       ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.clearBlockedReason)
       : null,
+    goalHistory(goal),
     actionRow
   );
 }
@@ -367,12 +438,22 @@ const probeBridgeOutcomeLabel = {
   not_sent: "No message submitted"
 } as const satisfies Record<ChatgptGoalProbeEvidence["widgetBridgeOutcome"], string>;
 
+const probeAmbiguityLabel = {
+  acknowledgment_timeout: "Host acknowledgment timed out",
+  malformed_reply: "Malformed host reply",
+  resource_teardown: "Widget closed during submission",
+  tool_cancelled: "Tool cancelled during submission"
+} as const satisfies Record<Exclude<
+  NonNullable<ChatgptGoalProbeEvidence["widgetBridgeAmbiguity"]>["reason"], "rpc_error"
+>, string>;
+
 function probeTimestamp(timestamp: string | null | undefined): React.ReactNode {
   return timestamp ? React.createElement("time", { dateTime: timestamp }, timestamp) : PROBE_NOT_RECORDED;
 }
 
 function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElement {
   const deadline = probe.reportExpiresAt ?? probe.expiresAt;
+  const ambiguity = probe.widgetBridgeAmbiguity;
   const details = React.createElement(
     DetailGrid,
     { columns: 2 },
@@ -381,6 +462,11 @@ function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElemen
     React.createElement(DetailValue, { label: "Widget claim" }, probeTimestamp(probe.claimedAt)),
     React.createElement(DetailValue, { label: probe.claimedAt ? "Report deadline" : "Permit expiry" }, probeTimestamp(deadline)),
     React.createElement(DetailValue, { label: "Widget bridge report" }, probeBridgeOutcomeLabel[probe.widgetBridgeOutcome]),
+    ambiguity && React.createElement(
+      DetailValue,
+      { label: "Widget-reported reason" },
+      ambiguity.reason === "rpc_error" ? `Host RPC error ${String(ambiguity.rpcErrorCode)}` : probeAmbiguityLabel[ambiguity.reason]
+    ),
     React.createElement(DetailValue, { label: "Widget report time" }, probeTimestamp(probe.widgetReportedAt)),
     React.createElement(DetailValue, { label: "Ordinary Chat delivery" }, NOT_OBSERVED_LABEL),
     React.createElement(DetailValue, { label: "Widget resource" }, probe.widgetResourceUri ?? PROBE_NOT_RECORDED)

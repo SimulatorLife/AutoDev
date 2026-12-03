@@ -11,29 +11,29 @@ receives `aria-current="page"` so assistive tech identifies it as the
 present location without offering a stale self-link.
 */
 export interface BreadcrumbItem {
-  /**
+    /**
   Visible text for the item.
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   Destination URL for ancestor items. Omit to render the item as a
   non-link span (for example, on the current page or when an ancestor
   has no canonical destination yet). The component never falls back to a
   placeholder `href="#"`.
   */
-  readonly href?: string;
+    readonly href?: string;
 }
 
 export interface BreadcrumbsProperties {
-  /**
+    /**
   Ordered list of ancestor items followed by the current page item. The
   last entry is treated as the current page; only its `label` is required.
   */
-  readonly items: readonly [BreadcrumbItem, ...BreadcrumbItem[]];
-  /**
+    readonly items: readonly [BreadcrumbItem, ...BreadcrumbItem[]];
+    /**
   Accessible label override for the surrounding `<nav>`. Defaults to "Breadcrumb".
   */
-  readonly ariaLabel?: string | undefined;
+    readonly ariaLabel?: string | undefined;
 }
 
 /**
@@ -59,82 +59,71 @@ The trail starts with the supplied ancestors and always ends on the current
 page; no synthetic "Home" entry is added and no placeholder `href="#"` is
 ever emitted.
 */
-export function Breadcrumbs({
-  items,
-  ariaLabel
-}: BreadcrumbsProperties): React.JSX.Element {
-  const navLabel = ariaLabel ?? "Breadcrumb";
-  const lastIndex = items.length - 1;
+export function Breadcrumbs({ items, ariaLabel }: BreadcrumbsProperties): React.JSX.Element {
+    const navLabel = ariaLabel ?? "Breadcrumb";
+    const lastIndex = items.length - 1;
 
-  return React.createElement(
-    "nav",
-    {
-      "aria-label": navLabel,
-      // `min-w-0` so the trail can shrink inside a flex column, and
-      // `max-w-full` so it is bounded by its container rather than by its
-      // longest label.
-      className: "min-w-0 max-w-full text-xs"
-    },
-    React.createElement(
-      "ol",
-      {
-        className:
-          "flex min-w-0 max-w-full flex-wrap items-center list-none p-0 m-0"
-      },
-      ...items.map((item, index) => {
-        const isCurrent = index === lastIndex;
-        return React.createElement(
-          "li",
-          {
-            key: `${item.label}-${index}`,
-            className: "flex min-w-0 max-w-full items-center"
-          },
-          renderItem(item, isCurrent),
-          isCurrent
-            ? null
-            : React.createElement(
-                "span",
-                {
-                  "aria-hidden": "true",
-                  className: SEPARATOR_CLASS
-                },
-                "/"
-              )
-        );
-      })
-    )
-  );
+    return React.createElement(
+        "nav",
+        {
+            "aria-label": navLabel,
+            // `min-w-0` so the trail can shrink inside a flex column, and
+            // `max-w-full` so it is bounded by its container rather than by its
+            // longest label.
+            className: "min-w-0 max-w-full text-xs"
+        },
+        React.createElement(
+            "ol",
+            {
+                className: "flex min-w-0 max-w-full flex-wrap items-center list-none p-0 m-0"
+            },
+            ...items.map((item, index) => {
+                const isCurrent = index === lastIndex;
+                return React.createElement(
+                    "li",
+                    {
+                        key: `${item.label}-${index}`,
+                        className: "flex min-w-0 max-w-full items-center"
+                    },
+                    renderItem(item, isCurrent),
+                    isCurrent
+                        ? null
+                        : React.createElement(
+                              "span",
+                              {
+                                  "aria-hidden": "true",
+                                  className: SEPARATOR_CLASS
+                              },
+                              "/"
+                          )
+                );
+            })
+        )
+    );
 }
 
-function renderItem(
-  item: BreadcrumbItem,
-  isCurrent: boolean
-): React.JSX.Element {
-  if (isCurrent) {
-    return React.createElement(
-      "span",
-      {
-        "aria-current": "page",
-        className: ITEM_PLAIN_CLASS,
-        title: item.label
-      },
-      item.label
-    );
-  }
-  if (item.href) {
-    return React.createElement(
-      NavigationLink,
-      {
-        href: item.href,
-        className: ITEM_LINK_CLASS,
-        title: item.label
-      },
-      item.label
-    );
-  }
-  return React.createElement(
-    "span",
-    { className: ITEM_PLAIN_CLASS, title: item.label },
-    item.label
-  );
+function renderItem(item: BreadcrumbItem, isCurrent: boolean): React.JSX.Element {
+    if (isCurrent) {
+        return React.createElement(
+            "span",
+            {
+                "aria-current": "page",
+                className: ITEM_PLAIN_CLASS,
+                title: item.label
+            },
+            item.label
+        );
+    }
+    if (item.href) {
+        return React.createElement(
+            NavigationLink,
+            {
+                href: item.href,
+                className: ITEM_LINK_CLASS,
+                title: item.label
+            },
+            item.label
+        );
+    }
+    return React.createElement("span", { className: ITEM_PLAIN_CLASS, title: item.label }, item.label);
 }

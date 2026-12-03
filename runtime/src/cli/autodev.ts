@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
@@ -17,6 +16,7 @@ import {
   writeLine
 } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { unsupportedChoice } from "./command-choice.ts";
@@ -26,9 +26,9 @@ import {
   EXTERNAL_SUBCOMMAND_USAGE,
   EXTERNAL_SUBCOMMANDS,
   GATEWAY_COMMANDS,
+  type GatewayCommandBackend,
   GOALS_SUBCOMMAND_USAGE,
-  GOALS_SUBCOMMANDS,
-  type GatewayCommandBackend
+  GOALS_SUBCOMMANDS
 } from "./gateway.ts";
 import {
   dispatchHookCommand,
@@ -102,10 +102,13 @@ function checkRepository(): number {
     ["portable configuration", defaults.rootConfig]
   ] as const)
     assertPath(target, label);
-  execFileSync("git", ["diff", "--check"], {
+  const diffCheck = runCommandSync("git", ["diff", "--check"], {
     cwd: repositoryRoot,
     stdio: "ignore"
   });
+  if (diffCheck.status !== 0) {
+    throw diffCheck.error ?? new Error("git diff --check failed");
+  }
   writeLine(`AutoDev check passed on Node ${process.versions.node}`);
   return 0;
 }

@@ -46,8 +46,8 @@ const claimsSchema = z
   .strict();
 export type SessionGrantClaims = z.infer<typeof claimsSchema>;
 
-function signature(secret: string, body: string): Buffer {
-  return createHmac("sha256", secret).update(body).digest();
+function signature(secret: string, body: string): string {
+  return createHmac("sha256", secret).update(body).digest("base64url");
 }
 
 /**
@@ -66,7 +66,7 @@ export function issueSessionGrant(
   const body = Buffer.from(
     JSON.stringify(claimsSchema.parse({ ...claims, expiresAt: now + ttlMs }))
   ).toString("base64url");
-  return `${GRANT_VERSION}.${body}.${signature(secret, body).toString("base64url")}`;
+  return `${GRANT_VERSION}.${body}.${signature(secret, body)}`;
 }
 
 /**
@@ -81,8 +81,8 @@ export function verifySessionGrant(
   const [version, body, mac, extra] = token.split(".", 4);
   if (version !== GRANT_VERSION || !body || !mac || extra !== undefined)
     return null;
-  const expected = signature(secret, body);
-  const presented = Buffer.from(mac, "base64url");
+  const expected = Buffer.from(signature(secret, body), "utf8");
+  const presented = Buffer.from(mac, "utf8");
   if (
     presented.length !== expected.length ||
     !timingSafeEqual(presented, expected)

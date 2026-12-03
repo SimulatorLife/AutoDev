@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import type { ChatgptGoalProbeAmbiguity } from "@simulatorlife/autodev-core";
+
 import {
   CONTINUATION_PERMIT_TTL_MS,
   GOAL_PROBE_PERMIT_TTL_MS,
@@ -34,7 +36,7 @@ export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
   return tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
 }
-const GOAL_UI_VERSION = "4.3.7";
+const GOAL_UI_VERSION = "4.3.8";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
@@ -98,8 +100,11 @@ export function createGoalProbePermits(
       permits.delete(scope.conversationKey);
       return settlementToken ? { probeId: permit.receiptId, settlementToken } : null;
     },
-    report(scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome): boolean {
-      return receipts.report(scope, token, revision, outcome, now());
+    report(
+      scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome,
+      ambiguity?: ChatgptGoalProbeAmbiguity
+    ): boolean {
+      return receipts.report(scope, token, revision, outcome, now(), ambiguity);
     },
     status(conversationKey: string, role: string) {
       const time = now();
@@ -296,41 +301,42 @@ export const GOAL_UI_HTML = `<!doctype html>
       ...(reason ? { reason } : {})
     });
   };
-  const reportProbeBridgeOutcome = (outcome) => {
+  const reportProbeBridgeOutcome = (outcome, ambiguity) => {
     if (mode !== "probe" || !probeSettlementToken) return;
     const settlementToken = probeSettlementToken;
     probeSettlementToken = undefined;
-    reportSettlement("workspace__${GOAL_UI_CLAIM_TOOL}", { settlementToken, outcome });
+    reportSettlement("workspace__${GOAL_UI_CLAIM_TOOL}", { settlementToken, outcome, ...(ambiguity && { ambiguity }) });
   };
-  const fail = (message, settleOutcome) => {
+  const fail = (message, settleOutcome, ambiguity) => {
     stopWaiting();
     closed = true;
     button.disabled = true;
     status.textContent = message;
     if (settleOutcome) {
       reportContinuationSettlement(settleOutcome, message);
-      reportProbeBridgeOutcome(settleOutcome);
+      reportProbeBridgeOutcome(settleOutcome, ambiguity);
     }
   };
-  const interrupt = () => {
+  const interrupt = (reason) => {
     interrupted = true;
     clearTimeout(settlementReport?.timer);
     if (closed) return;
     if (messagePending) {
-      fail("Interrupted after submission; delivery is unknown. No retry.", "ambiguous");
+      fail("Interrupted after submission; delivery is unknown. No retry.", "ambiguous", { reason });
     } else if (!sent) {
       fail("Interrupted. No message sent. No retry.");
     } else {
       closed = true;
     }
   };
-  const waitForAcknowledgment = (timeoutMessage, settleOutcome) => {
+  const waitForAcknowledgment = (timeoutMessage, settleOutcome, ambiguity) => {
     stopWaiting();
     deadline = Date.now() + acknowledgmentTimeout;
-    deadlineTimer = setTimeout(() => fail(timeoutMessage, settleOutcome), acknowledgmentTimeout);
+    deadlineTimer = setTimeout(() => fail(timeoutMessage, settleOutcome, ambiguity), acknowledgmentTimeout);
   };
   const claimTimeout = "Claim acknowledgment missing or late. No message sent. No retry.";
   const messageTimeout = "Message acknowledgment missing or late; delivery is unknown. No retry.";
+  const acknowledgmentTimeoutReason = { reason: "acknowledgment_timeout" };
   const refresh = () => {
     if (mode === "continuation") {
       button.textContent = "Continue goal";
@@ -347,7 +353,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     button.disabled = true;
     status.textContent = "Request sent; awaiting host acknowledgment. Do not retry automatically.";
     messagePending = true;
-    waitForAcknowledgment(messageTimeout, "ambiguous");
+    waitForAcknowledgment(messageTimeout, "ambiguous", acknowledgmentTimeoutReason);
     const text = customText ??
       "AutoDev MCP Apps transport probe. Reply exactly AUTODEV_GOAL_PROBE_OK. Do not call tools or change any files.";
     post({
@@ -448,10 +454,10 @@ export const GOAL_UI_HTML = `<!doctype html>
     if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
     const data = event.data;
     if (data.method === "ui/resource-teardown") {
-      interrupt();
+      interrupt("resource_teardown");
       post({ id: data.id, result: {} });
     } else if (data.method === "ui/notifications/tool-cancelled") {
-      interrupt();
+      interrupt("tool_cancelled");
     } else if (data.method === "ping" && data.id !== undefined) {
       post({ id: data.id, result: {} });
     } else if (claimPending && !sent && data.method === undefined &&
@@ -532,17 +538,25 @@ export const GOAL_UI_HTML = `<!doctype html>
       messagePending = false;
       stopWaiting();
       if (Date.now() >= deadline) {
-        fail(messageTimeout, "ambiguous");
+        fail(messageTimeout, "ambiguous", acknowledgmentTimeoutReason);
         return;
       }
       if (!hasSuccessfulResult(data)) {
         // The host's generic error response can cover failure after submission.
         // Only explicit refusal or validation errors establish rejection.
-        const rejected = !Object.hasOwn(data, "result") && Number.isInteger(data.error?.code) &&
+        const code = data.error?.code;
+        const hasRpcError = !Object.hasOwn(data, "result") && Number.isInteger(code) &&
+          code >= -2147483648 && code <= 2147483647;
+        const rejected = hasRpcError &&
           (data.error.message === "Message sending denied" || data.error.message === "Invalid message format");
-        fail(rejected
-          ? "Host rejected the message. No retry."
-          : "Message delivery is unknown. No retry.", rejected ? "denied" : "ambiguous");
+        if (rejected) {
+          fail("Host rejected the message. No retry.", "denied");
+          return;
+        }
+        const ambiguity = hasRpcError
+          ? { reason: "rpc_error", rpcErrorCode: code }
+          : { reason: "malformed_reply" };
+        fail("Message delivery is unknown. No retry.", "ambiguous", ambiguity);
         return;
       }
       if (mode === "continuation") {

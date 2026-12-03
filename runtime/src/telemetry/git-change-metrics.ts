@@ -8,19 +8,14 @@ commit actually contains -- and a proxy would let a commit of nine empty
 files look like a large one.
 */
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
+import { runCommand } from "../shared/subprocess.ts";
 import {
   type GitCommitActor,
   gitCommitActorFromEmail
 } from "./git-commit-identity.ts";
 
-const execFileAsync = promisify(execFile);
-
 const GIT_TIMEOUT_MS = 10_000;
-const GIT_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/iu;
 /**
 Git prints `-` in place of a count for binary files.
@@ -105,23 +100,14 @@ async function defaultRunGit(
   repositoryRoot: string,
   arguments_: readonly string[]
 ): Promise<{ readonly exitCode: number; readonly stdout: string }> {
-  try {
-    const result = await execFileAsync(
-      "git",
-      ["-C", repositoryRoot, ...arguments_],
-      {
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: GIT_MAX_BUFFER_BYTES
-      }
-    );
-    return { exitCode: 0, stdout: result.stdout };
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? (error as { code?: unknown }).code
-        : null;
-    return { exitCode: typeof code === "number" ? code : -1, stdout: "" };
-  }
+  const result = await runCommand(
+    "git",
+    ["-C", repositoryRoot, ...arguments_],
+    {
+      timeoutMs: GIT_TIMEOUT_MS
+    }
+  );
+  return { exitCode: result.status ?? -1, stdout: result.stdout };
 }
 
 /**
@@ -144,8 +130,7 @@ export function parseChangeStatuses(stdout: string): {
     if (letter === "A") statuses.push("added");
     else if (letter === "D") statuses.push("deleted");
     else if (letter === "R") statuses.push("renamed");
-    else if (["M", "T", "C"].includes(letter))
-      statuses.push("modified");
+    else if (["M", "T", "C"].includes(letter)) statuses.push("modified");
     // An unrecognised status means git told us about a change we cannot
     // classify, so the commit is partial rather than quietly undercounted.
     else isPartial = true;
@@ -183,7 +168,10 @@ export function parseNumstat(stdout: string): {
     }
     const parsedAdded = Number(added);
     const parsedRemoved = Number(removed);
-    if (!Number.isSafeInteger(parsedAdded) || !Number.isSafeInteger(parsedRemoved)) {
+    if (
+      !Number.isSafeInteger(parsedAdded) ||
+      !Number.isSafeInteger(parsedRemoved)
+    ) {
       isPartial = true;
       continue;
     }

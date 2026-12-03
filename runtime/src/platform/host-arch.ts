@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   accessSync,
   closeSync,
@@ -11,6 +10,7 @@ import {
 import path from "node:path";
 
 import { readNodeRuntimeRange } from "../config/node-runtime.ts";
+import { runCommandSync } from "../shared/subprocess.ts";
 
 export type HostArch = "arm64" | "amd64";
 export type ExecutableArch = HostArch | "universal";
@@ -40,16 +40,12 @@ export function hostArch(
 }
 
 function sysctlReportsArm64(): boolean {
-  try {
-    return (
-      execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"]
-      }).trim() === "1"
-    );
-  } catch {
-    return false;
-  }
+  const result = runCommandSync(
+    "/usr/sbin/sysctl",
+    ["-n", "hw.optional.arm64"],
+    { stdio: ["ignore", "pipe", "ignore"] }
+  );
+  return result.status === 0 && result.stdout.trim() === "1";
 }
 
 /**
@@ -115,19 +111,26 @@ function probeNode(
   environment: NodeJS.ProcessEnv
 ): { executable: string; version: string } | null {
   try {
-    const identity: unknown =
-      candidate === process.execPath
-        ? { executable: process.execPath, version: process.versions.node }
-        : JSON.parse(
-            execFileSync(candidate, ["--eval", NODE_IDENTITY_PROBE], {
-              cwd,
-              env: environment,
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "ignore"],
-              timeout: 5000,
-              maxBuffer: 4096
-            })
-          );
+    let identity: unknown;
+    if (candidate === process.execPath) {
+      identity = {
+        executable: process.execPath,
+        version: process.versions.node
+      };
+    } else {
+      const result = runCommandSync(
+        candidate,
+        ["--eval", NODE_IDENTITY_PROBE],
+        {
+          cwd,
+          env: environment,
+          stdio: ["ignore", "pipe", "ignore"],
+          timeoutMs: 5000
+        }
+      );
+      if (result.status !== 0) return null;
+      identity = JSON.parse(result.stdout);
+    }
     if (
       identity === null ||
       typeof identity !== "object" ||

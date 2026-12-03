@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { unsupportedChoice } from "./command-choice.ts";
 
@@ -25,20 +25,7 @@ const defaultRepositoryBackend: RepositoryCommandBackend = {
       "scripts",
       "bootstrap-repo-exclusions.sh"
     );
-    try {
-      execFileSync(script, arguments_, { stdio: "inherit" });
-      return 0;
-    } catch (error: unknown) {
-      if (
-        error &&
-        typeof error === "object" &&
-        "status" in error &&
-        typeof (error as { status: unknown }).status === "number"
-      ) {
-        return (error as { status: number }).status;
-      }
-      return 1;
-    }
+    return runCommandSync(script, arguments_, { stdio: "inherit" }).status ?? 1;
   }
 };
 

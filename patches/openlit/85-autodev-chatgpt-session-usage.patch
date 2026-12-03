@@ -1,7 +1,17 @@
 diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
 --- a/src/client/src/app/api/autodev/usage/session/route.ts
 +++ b/src/client/src/app/api/autodev/usage/session/route.ts
-@@ -103,7 +103,15 @@
+@@ -44,7 +44,9 @@
+ 	readonly spanId: string;
+ 	readonly traceId: string;
+ 	readonly parentSpanId: string | null;
+ 	readonly operationName: string;
++	readonly toolName?: string;
++	readonly goalId?: string;
+ 	readonly timestamp: string;
+ 	readonly durationNs: number;
+ 	readonly statusCode: UsageSpanStatus;
+@@ -103,7 +105,15 @@
  	});
  }
  
@@ -18,7 +28,7 @@ diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/
  	if (typeof value !== "string" || !SESSION_ID_PATTERN.test(value)) return null;
  	return RESERVED_SESSION_IDS.has(value.toLowerCase()) ? null : value;
  }
-@@ -186,7 +194,7 @@
+@@ -186,7 +196,7 @@
  		? parseUsageTraceSpanId(span.parentSpanId)
  		: null;
  	if (
@@ -27,7 +37,25 @@ diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/
  		span.spanAttributes["autodev.session.id"] !== sessionId ||
  		!spanId ||
  		!traceId ||
-@@ -290,7 +298,7 @@
+@@ -207,10 +217,17 @@
+ 			: "UNKNOWN";
+ 	const attributes = span.spanAttributes;
++	const toolName = attributes["gen_ai.tool.name"];
++	const goalId = attributes["autodev.goal.id"];
+ 	return {
+ 		spanId: spanId.toLowerCase(),
+ 		traceId: traceId.toLowerCase(),
+ 		parentSpanId: parentSpanId?.toLowerCase() ?? null,
+ 		operationName,
++		...(operationName === "execute_tool" && typeof toolName === "string" && /^[A-Za-z0-9_.:-]{1,64}$/u.test(toolName)
++			? { toolName } : {}),
++		...(span.serviceName === "autodev-chatgpt-mcp" && typeof goalId === "string" &&
++			/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(goalId)
++			? { goalId } : {}),
+ 		timestamp: timestamp.toISOString(),
+ 		durationNs: span.durationNs,
+ 		statusCode,
+@@ -290,7 +307,7 @@
  				scope: "resource",
  				key: "service.name",
  				op: "eq",
@@ -36,7 +64,7 @@ diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/
  			},
  			{
  				target: "attribute",
-@@ -326,7 +334,7 @@
+@@ -326,7 +343,7 @@
  			if (isRecord(aggregateRow)) {
  				total = aggregateCount(aggregateRow.total);
  				const cost = aggregateNumber(aggregateRow.cost);
@@ -48,7 +76,7 @@ diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/
 diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
 --- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
 +++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
-@@ -386,7 +386,43 @@
+@@ -386,7 +386,47 @@
  		expect(longBody.hasMore).toBe(true);
  	});
  
@@ -61,6 +89,8 @@ diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.t
 +			spanAttributes: {
 +				"autodev.session.id": sessionId,
 +				"gen_ai.operation.name": "execute_tool",
++				"gen_ai.tool.name": "workspace__set_goal",
++				"autodev.goal.id": "45ea1579-ef8a-4706-a3d9-b251e65fccd3",
 +			},
 +		};
 +		mockListSpans.mockResolvedValueOnce({
@@ -74,6 +104,8 @@ diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.t
 +		expect(body.spans).toHaveLength(1);
 +		expect(body.spans[0]).toEqual(expect.objectContaining({
 +			operationName: "execute_tool", requestedModel: null, costUsd: null,
++			toolName: "workspace__set_goal",
++			goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3",
 +		}));
 +		for (const query of [mockListSpans.mock.calls[0][0], mockAggregateSpans.mock.calls[0][0]]) {
 +			expect(query.filters).toEqual(expect.arrayContaining([

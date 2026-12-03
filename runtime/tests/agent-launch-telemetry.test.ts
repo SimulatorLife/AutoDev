@@ -21,6 +21,7 @@ import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import {
   flushTelemetryMetrics,
   METRIC_AGENT_LAUNCHES,
+  recordXacpxStartupAttempt,
   setTelemetryExporter,
   setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
@@ -33,7 +34,8 @@ const metricExporter = new InMemoryMetricExporter(
   AggregationTemporality.CUMULATIVE
 );
 setTelemetryMetricExporterForTest(metricExporter);
-setTelemetryExporter(new InMemorySpanExporter());
+const spanExporter = new InMemorySpanExporter();
+setTelemetryExporter(spanExporter);
 
 /**
 The cumulative launch counter, keyed `kind stage [reason]`. Counters keep
@@ -225,4 +227,28 @@ test("a delegation the orchestration IPC refuses is a rejected child launch with
     await handle.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("XACPX startup diagnostics retain safe attempt facts and bound failure classes", () => {
+  recordXacpxStartupAttempt({
+    provider: "antigravity",
+    model: "gemini-4-neon-medium",
+    sessionId: "child-worker-8861c4bb",
+    stage: "session_new",
+    failureClass: "private provider diagnostic",
+    cleanup: "verified",
+    fallback: "eligible"
+  });
+
+  const span = spanExporter.getFinishedSpans().at(-1);
+  assert.ok(span);
+  assert.equal(span.name, "autodev.xacpx.startup_attempt");
+  assert.equal(span.attributes["gen_ai.provider.name"], "antigravity");
+  assert.equal(span.attributes["gen_ai.request.model"], "gemini-4-neon-medium");
+  assert.equal(span.attributes["autodev.xacpx.startup.stage"], "session_new");
+  assert.equal(span.attributes["autodev.session.id"], "child-worker-8861c4bb");
+  assert.equal(span.attributes["autodev.xacpx.startup.failure_class"], "unknown");
+  assert.equal(span.attributes["autodev.xacpx.startup.cleanup"], "verified");
+  assert.equal(span.attributes["autodev.xacpx.startup.fallback"], "eligible");
+  assert.equal(JSON.stringify(span.attributes).includes("private provider diagnostic"), false);
 });

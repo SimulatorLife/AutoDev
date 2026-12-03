@@ -104,6 +104,8 @@ import {
 } from "../xacpx/orchestration-contracts.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import {
+  GOAL_CONTINUE_BRIDGE_TOOL,
+  GOAL_CONTINUE_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_URI,
@@ -111,6 +113,7 @@ import {
 } from "./chatgpt-goal-ui.ts";
 import {
   CHATGPT_GOAL_VERIFICATION_COMMANDS,
+  chatgptGoalMutationOutputSchema,
   type ChatgptGoalProviderBlocker,
   type ChatgptGoalScope
 } from "./chatgpt-goals.ts";
@@ -2295,8 +2298,23 @@ class PooledBackendController {
       if (observed) {
         correlation = { ...correlation, sessionId: observed.sessionId };
       }
+      const isGoalMutation = this.spec.kind === "workspace-control" &&
+        GOAL_MUTATION_TOOLS.has(toolName);
       if (this.spec.kind === "workspace-control") {
-        correlation = { ...correlation, role: this.spec.role };
+        correlation = { ...correlation, server: WORKSPACE_CONTROL_SERVER, role: this.spec.role };
+        if (conversation && GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
+          try {
+            const binding = this.workspaceControl?.get(conversation, this.spec.role);
+            if (binding && this.workspaceControl) {
+              const goalId = activeToolGoalId(this.workspaceControl.goals, {
+                conversationKey: conversation, role: this.spec.role, ...binding
+              }, undefined);
+              correlation = { ...correlation, workspace: path.basename(binding.workspace), goalId };
+            }
+          } catch {
+            // Goal correlation is best effort and never affects the tool reply.
+          }
+        }
       }
       const invocation = gatewayInvocation({
         server:
@@ -2420,10 +2438,16 @@ class PooledBackendController {
             const resultObject = isRecord(response.result)
               ? response.result
               : null;
+            const mutation = isGoalMutation && !response.error && resultObject?.isError !== true
+              ? chatgptGoalMutationOutputSchema.safeParse(resultObject?.structuredContent)
+              : null;
             const outcome: ToolCallOutcome =
               response.error || resultObject?.isError === true
                 ? { status: "error", errorType: "tool_error" }
-                : { status: "ok" };
+                : {
+                    status: "ok",
+                    ...(mutation?.success && mutation.data.goalId && { resultGoalId: mutation.data.goalId })
+                  };
             return { response, outcome };
           } finally {
             graphLease?.release();
@@ -2622,6 +2646,11 @@ type ScopeResolution =
 
 
 const GOAL_VERIFICATION_COMMANDS = new Set<string>(CHATGPT_GOAL_VERIFICATION_COMMANDS);
+// Mutation results own their incarnation (including idempotent replays). The
+// other goal controls capture the existing binding before dispatch. Standalone
+// diagnostic probes are intentionally not attributed to a development goal.
+const GOAL_MUTATION_TOOLS = new Set(["set_goal", "update_goal", "clear_goal"]);
+const GOAL_CONTROL_CONTEXT_TOOLS = new Set(["get_goal", GOAL_CONTINUE_TOOL, GOAL_CONTINUE_BRIDGE_TOOL]);
 const GOAL_MUTATING_FILESYSTEM_TOOLS = new Set([
   "write_file",
   "edit_file",
@@ -2669,7 +2698,8 @@ function activeToolGoalId(
 
 async function goalToolAttempt(
   workspaceControl: WorkspaceControl | undefined,
-  { goalScope, delegatedGoalId, toolWorkspace, server, message }: AdmittedScope,
+  { toolWorkspace, server, message }: AdmittedScope,
+  expectedGoalId: string | null,
   signal?: AbortSignal
 ): Promise<GoalToolAttempt | null> {
   if (!workspaceControl || message.method !== "tools/call") return null;
@@ -2680,7 +2710,6 @@ async function goalToolAttempt(
     server === MCP_SERVER_XACPX && (tool === "task_get" || tool === "task_watch");
   const isWorkspaceMutation = typeof tool === "string" && isGoalWorkspaceMutation(server, tool);
   if (!isCommand && !isValidatorPoll && !isWorkspaceMutation) return null;
-  const expectedGoalId = activeToolGoalId(workspaceControl.goals, goalScope, delegatedGoalId);
   const attempt = { expectedGoalId, startedAt: new Date().toISOString() };
   if (!isWorkspaceMutation) return expectedGoalId ? attempt : null;
   if (!toolWorkspace) return null;
@@ -3108,7 +3137,10 @@ class ScopedController {
     const finishOwner = trackActiveCall(this.activeOwners, owner);
     try {
       const workspaceControl = this.options.admission?.workspaceControl;
-      const attempt = await goalToolAttempt(workspaceControl, resolution, signal);
+      const goalId = workspaceControl && resolution.message.method === "tools/call"
+        ? activeToolGoalId(workspaceControl.goals, resolution.goalScope, resolution.delegatedGoalId)
+        : null;
+      const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
       const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
       const goalCommand = attempt?.expectedGoalId && resolution.goalScope &&
         resolution.server === MCP_SERVER_COMMANDS && parameters?.task !== undefined
@@ -3124,7 +3156,7 @@ class ScopedController {
         sessionId,
         signal,
         owner,
-        resolution.correlation,
+        goalId ? { ...resolution.correlation, goalId } : resolution.correlation,
         goalCommand
       );
       if (!goalCommand) {
@@ -3356,7 +3388,7 @@ function admitted(
         typeof tool === "string" && spec.tools.includes(tool);
       const isMutation = typeof tool === "string" && isGoalWorkspaceMutation(spec.server, tool);
       const delegatedGoal =
-        !isExternal && isAdmittedToolCall && (isMutation || spec.server === MCP_SERVER_COMMANDS)
+        !isExternal && isAdmittedToolCall
           ? admission.resolveDelegatedGoal?.(claims)
           : null;
       return {

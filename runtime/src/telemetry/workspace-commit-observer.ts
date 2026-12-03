@@ -34,12 +34,11 @@ for the agent's committer identity are not this module's concern --
 those belong to the agent that actually executes `git commit`.
 */
 
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import PQueue from "p-queue";
 
+import { runCommand } from "../shared/subprocess.ts";
 import {
   type GitCommitChange,
   listCommitsInRange,
@@ -48,16 +47,10 @@ import {
 } from "./git-change-metrics.ts";
 import { safeAutoDevWorkspaceKey as safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
-const execFileAsync = promisify(execFile);
-
 /**
 Timeout for each read-only git invocation (ms).
 */
 const OBSERVE_GIT_TIMEOUT_MS = 10_000;
-/**
-Buffer cap for each read-only git invocation (bytes).
-*/
-const OBSERVE_GIT_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 /**
 Git commit SHA pattern, copied from the shared git-change-metrics helper.
 */
@@ -233,31 +226,18 @@ async function defaultRunGit(
   readonly stdout: string;
   readonly stderr: string;
 }> {
-  try {
-    const result = await execFileAsync(
-      "git",
-      ["-C", repositoryRoot, ...arguments_],
-      {
-        timeout: OBSERVE_GIT_TIMEOUT_MS,
-        maxBuffer: OBSERVE_GIT_MAX_BUFFER_BYTES
-      }
-    );
-    return { exitCode: 0, stdout: result.stdout, stderr: result.stderr };
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? (error as { code?: unknown }).code
-        : null;
-    const stderr =
-      typeof error === "object" && error !== null && "stderr" in error
-        ? (error as { stderr?: unknown }).stderr
-        : "";
-    return {
-      exitCode: typeof code === "number" ? code : -1,
-      stdout: "",
-      stderr: typeof stderr === "string" ? stderr : ""
-    };
-  }
+  const result = await runCommand(
+    "git",
+    ["-C", repositoryRoot, ...arguments_],
+    {
+      timeoutMs: OBSERVE_GIT_TIMEOUT_MS
+    }
+  );
+  return {
+    exitCode: result.status ?? -1,
+    stdout: result.stdout,
+    stderr: result.stderr
+  };
 }
 
 /**

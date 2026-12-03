@@ -40,40 +40,38 @@ way to discover that the control exists at all.
 One page's position in a bounded collection.
 */
 export interface PagePosition {
-  /**
+    /**
   Rows skipped before this page. Always a multiple of `limit`.
   */
-  readonly offset: number;
-  /**
+    readonly offset: number;
+    /**
   Rows the collection asked for. Always one of the accepted page sizes.
   */
-  readonly limit: number;
-  /**
+    readonly limit: number;
+    /**
   Rows the collection reports in total, across every page.
   */
-  readonly total: number;
+    readonly total: number;
 }
 
 export interface PaginationProperties extends PagePosition {
-  /**
+    /**
   What is being paged: "Records", "Experiences". Names the navigation.
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   Href for a target offset. The caller owns the surrounding filters.
   */
-  readonly hrefForOffset: (offset: number) => string;
-  /**
+    readonly hrefForOffset: (offset: number) => string;
+    /**
   Marks the navigation for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
+    readonly testId?: string | undefined;
 }
 
-const NAV_CLASS =
-  "flex flex-wrap items-center gap-3 border-t border-border pt-3 text-sm text-fg-muted";
+const NAV_CLASS = "flex flex-wrap items-center gap-3 border-t border-border pt-3 text-sm text-fg-muted";
 
-const LINK_CLASS =
-  "rounded border border-border-strong bg-surface-raised px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:bg-hover";
+const LINK_CLASS = "rounded border border-border-strong bg-surface-raised px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:bg-hover";
 
 /**
 An unavailable direction keeps the row's shape so the control does not shift
@@ -86,7 +84,7 @@ const INERT_CLASS = `${LINK_CLASS} cursor-not-allowed opacity-60`;
 The first row index past this page.
 */
 function endOfPage(page: PagePosition): number {
-  return page.offset + page.limit;
+    return page.offset + page.limit;
 }
 
 /**
@@ -99,39 +97,38 @@ than an error -- would render a range starting beyond the total, so it says
 what is actually true: the collection has rows, this page does not.
 */
 export function pageRangeLabel(page: PagePosition): string {
-  if (page.total === 0) return "No rows";
-  if (page.offset >= page.total) return "No rows on this page";
-  const first = page.offset + 1;
-  const last = Math.min(endOfPage(page), page.total);
-  return `${first}\u{2013}${last} of ${page.total}`;
+    if (page.total === 0) return "No rows";
+    if (page.offset >= page.total) return "No rows on this page";
+    const first = page.offset + 1;
+    const last = Math.min(endOfPage(page), page.total);
+    return `${first}\u{2013}${last} of ${page.total}`;
 }
 
 /**
 Whether each direction has somewhere to go.
 */
 function pageDirections(page: PagePosition): {
-  readonly hasPrevious: boolean;
-  readonly hasNext: boolean;
+    readonly hasPrevious: boolean;
+    readonly hasNext: boolean;
 } {
-  return {
-    hasPrevious: page.offset > 0,
-    hasNext: endOfPage(page) < page.total
-  };
+    return {
+        hasPrevious: page.offset > 0,
+        hasNext: endOfPage(page) < page.total
+    };
 }
 
 /**
 How many pages the collection holds.
 */
 export function pageCount(page: PagePosition): number {
-  if (page.limit <= 0) return 0;
-  return Math.ceil(page.total / page.limit);
+    if (page.limit <= 0) return 0;
+    return Math.ceil(page.total / page.limit);
 }
 
 /**
 One entry in the page strip: a page, or a gap where pages are skipped.
 */
-export type PageStripEntry =
-  { readonly kind: "page"; readonly page: number } | { readonly kind: "gap" };
+export type PageStripEntry = { readonly kind: "page"; readonly page: number } | { readonly kind: "gap" };
 
 /**
 The pages the strip shows.
@@ -141,130 +138,108 @@ and a window around the page the operator is on -- so the strip is a way
 into the collection, not the collection itself.
 */
 export function pageStrip(page: PagePosition): PageStripEntry[] {
-  const count = pageCount(page);
-  if (count <= 0) return [];
-  if (count <= 5) {
-    return Array.from({ length: count }, (_unused, index) => ({
-      kind: "page" as const,
-      page: index + 1
-    }));
-  }
-  const current = currentPageNumber(page);
-  const entries: PageStripEntry[] = [{ kind: "page", page: 1 }];
-  const start = Math.max(2, current - 1);
-  const end = Math.min(count - 1, current + 1);
-  if (start > 2) entries.push({ kind: "gap" });
-  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-    entries.push({ kind: "page", page: pageNumber });
-  }
-  if (end < count - 1) entries.push({ kind: "gap" });
-  entries.push({ kind: "page", page: count });
-  return entries;
+    const count = pageCount(page);
+    if (count <= 0) return [];
+    if (count <= 5) {
+        return Array.from({ length: count }, (_unused, index) => ({
+            kind: "page" as const,
+            page: index + 1
+        }));
+    }
+    const current = currentPageNumber(page);
+    const entries: PageStripEntry[] = [{ kind: "page", page: 1 }];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(count - 1, current + 1);
+    if (start > 2) entries.push({ kind: "gap" });
+    for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
+        entries.push({ kind: "page", page: pageNumber });
+    }
+    if (end < count - 1) entries.push({ kind: "gap" });
+    entries.push({ kind: "page", page: count });
+    return entries;
 }
 
 /**
 The page the operator is on, counted from one.
 */
 export function currentPageNumber(page: PagePosition): number {
-  if (page.limit <= 0) return 1;
-  return Math.floor(page.offset / page.limit) + 1;
+    if (page.limit <= 0) return 1;
+    return Math.floor(page.offset / page.limit) + 1;
 }
 
-export function Pagination({
-  label,
-  offset,
-  limit,
-  total,
-  hrefForOffset,
-  testId
-}: PaginationProperties): React.JSX.Element | null {
-  // A collection that fits in one page needs no navigation, *unless* the reader
-  // is not on the first page of it: a bookmark past the end of a small
-  // collection is exactly the state with nothing to act on and something to
-  // recover from, so the bar stays to carry Previous.
-  if (offset === 0 && total <= limit) return null;
-  const page = { offset, limit, total };
-  const { hasPrevious, hasNext } = pageDirections(page);
+export function Pagination({ label, offset, limit, total, hrefForOffset, testId }: PaginationProperties): React.JSX.Element | null {
+    // A collection that fits in one page needs no navigation, *unless* the reader
+    // is not on the first page of it: a bookmark past the end of a small
+    // collection is exactly the state with nothing to act on and something to
+    // recover from, so the bar stays to carry Previous.
+    if (offset === 0 && total <= limit) return null;
+    const page = { offset, limit, total };
+    const { hasPrevious, hasNext } = pageDirections(page);
 
-  const direction = (
-    text: string,
-    target: number,
-    relationship: "prev" | "next",
-    isAvailable: boolean
-  ): React.JSX.Element =>
-    isAvailable
-      ? React.createElement(
-          NavigationLink,
-          {
-            href: hrefForOffset(target),
-            rel: relationship,
-            className: LINK_CLASS
-          },
-          text
-        )
-      : React.createElement(
-          "span",
-          { "aria-disabled": "true", className: INERT_CLASS },
-          text
-        );
+    const direction = (text: string, target: number, relationship: "prev" | "next", isAvailable: boolean): React.JSX.Element =>
+        isAvailable
+            ? React.createElement(
+                  NavigationLink,
+                  {
+                      href: hrefForOffset(target),
+                      rel: relationship,
+                      className: LINK_CLASS
+                  },
+                  text
+              )
+            : React.createElement("span", { "aria-disabled": "true", className: INERT_CLASS }, text);
 
-  /**
+    /**
   The pages themselves.
   
   The current page is text rather than a link: it is where the operator
   already is, and `aria-current` says so to assistive technology.
   */
-  const strip = pageStrip(page).map((entry, index) =>
-    entry.kind === "gap"
-      ? React.createElement(
-          "span",
-          {
-            // The strip can carry two gaps -- one on each side of the window --
-            // so the key carries its place rather than its kind.
-            key: `gap-${index}`,
-            "aria-hidden": "true",
-            className: "px-1 text-fg-muted"
-          },
-          "…"
-        )
-      : entry.page === currentPageNumber(page)
-        ? React.createElement(
-            "span",
-            {
-              key: `page-${entry.page}`,
-              "aria-current": "page",
-              className:
-                "inline-flex min-h-6 items-center px-2 text-sm font-medium text-fg"
-            },
-            String(entry.page)
-          )
-        : React.createElement(
-            NavigationLink,
-            {
-              key: `page-${entry.page}`,
-              href: hrefForOffset((entry.page - 1) * page.limit),
-              "aria-label": `Page ${entry.page}`,
-              className:
-                "inline-flex min-h-6 items-center rounded px-2 text-sm text-fg-muted transition-colors hover:bg-hover hover:text-fg"
-            },
-            String(entry.page)
-          )
-  );
+    const strip = pageStrip(page).map((entry, index) =>
+        entry.kind === "gap"
+            ? React.createElement(
+                  "span",
+                  {
+                      // The strip can carry two gaps -- one on each side of the window --
+                      // so the key carries its place rather than its kind.
+                      key: `gap-${index}`,
+                      "aria-hidden": "true",
+                      className: "px-1 text-fg-muted"
+                  },
+                  "…"
+              )
+            : entry.page === currentPageNumber(page)
+              ? React.createElement(
+                    "span",
+                    {
+                        key: `page-${entry.page}`,
+                        "aria-current": "page",
+                        className: "inline-flex min-h-6 items-center px-2 text-sm font-medium text-fg"
+                    },
+                    String(entry.page)
+                )
+              : React.createElement(
+                    NavigationLink,
+                    {
+                        key: `page-${entry.page}`,
+                        href: hrefForOffset((entry.page - 1) * page.limit),
+                        "aria-label": `Page ${entry.page}`,
+                        className: "inline-flex min-h-6 items-center rounded px-2 text-sm text-fg-muted transition-colors hover:bg-hover hover:text-fg"
+                    },
+                    String(entry.page)
+                )
+    );
 
-  return React.createElement(
-    "nav",
-    {
-      "aria-label": `${label} pagination`,
-      className: NAV_CLASS,
-      ...(testId !== undefined && { "data-pagination": testId })
-    },
-    React.createElement("span", { className: "ml-auto" }, pageRangeLabel(page)),
-    direction("Previous", Math.max(0, offset - limit), "prev", hasPrevious),
-    React.createElement(
-      "span",
-      { className: "flex items-center gap-0.5" },
-      ...strip
-    ),
-    direction("Next", endOfPage(page), "next", hasNext)
-  );
+    return React.createElement(
+        "nav",
+        {
+            "aria-label": `${label} pagination`,
+            className: NAV_CLASS,
+            ...(testId !== undefined && { "data-pagination": testId })
+        },
+        React.createElement("span", { className: "ml-auto" }, pageRangeLabel(page)),
+        direction("Previous", Math.max(0, offset - limit), "prev", hasPrevious),
+        React.createElement("span", { className: "flex items-center gap-0.5" }, ...strip),
+        direction("Next", endOfPage(page), "next", hasNext)
+    );
 }

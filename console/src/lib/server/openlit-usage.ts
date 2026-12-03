@@ -5,7 +5,9 @@ Server-only OpenLIT Usage adapter configuration and URL filter parsing.
 import path from "node:path";
 
 import {
+  type ChatgptConversationReference,
   isToolFailureCategory,
+  parseChatgptConversationReference,
   safeAutoDevSessionId,
   type ToolFailureCategory,
   USAGE_VARIABLE_IDS,
@@ -252,6 +254,11 @@ export interface UsageViewState {
   */
   readonly rawSessionId: string;
   /**
+  The typed text read as a ChatGPT conversation UUID or canonical URL, or null
+  when it is an ordinary session id. Lookup text only: it is never an identity.
+  */
+  readonly chatgptReference: ChatgptConversationReference | null;
+  /**
   The validated session id, or null when the typed one is not usable.
   */
   readonly sessionId: string | null;
@@ -322,6 +329,7 @@ export function usageViewStateFromSearchParameters(
   return {
     selection,
     rawSessionId,
+    chatgptReference: parseChatgptConversationReference(rawSessionId),
     sessionId: safeAutoDevSessionId(rawSessionId),
     view: FLEET_VIEWS.has(rawView as UsageFleetView)
       ? (rawView as UsageFleetView)

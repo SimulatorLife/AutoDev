@@ -104,7 +104,16 @@ const STATUS: ChatgptGoalsStatus = {
         settledAt: "2026-12-02T20:55:17.000Z",
         reason: "Message acknowledgment timed out"
       },
-      recentDispatches: [],
+      recentDispatches: [{
+        dispatchId: "22222222-2222-4222-8222-222222222222",
+        revision: 2,
+        mode: "user_confirmed",
+        status: "denied",
+        requestedAt: "2026-12-02T20:54:00.000Z",
+        claimedAt: "2026-12-02T20:54:02.000Z",
+        settledAt: "2026-12-02T20:54:03.000Z",
+        reason: "Host rejected the earlier continuation"
+      }],
       createdAt: "2026-12-02T20:40:00.000Z",
       updatedAt: "2026-12-02T20:56:00.000Z"
     }
@@ -135,6 +144,43 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
   assert.match(html, /Pause/u);
   assert.match(html, /Cancel/u);
   assert.doesNotMatch(html, /name="action" value="clear"/u);
+  assert.match(html, /<summary[^>]*>Goal history<\/summary>/u);
+  assert.match(html, /Continuation attempts/u);
+  assert.match(html, /Message acknowledgment timed out/u);
+  assert.match(html, /Claimed 2026-12-02T20:55:02\.000Z/u);
+  assert.match(html, /Host rejected the earlier continuation/u);
+  assert.match(html, /Checkpoint history/u);
+  assert.match(html, /Remaining items 1 · Passing checks 1/u);
+  assert.match(html, /Gateway check results/u);
+  assert.match(html, /typecheck · Commands · passed/u);
+  assert.match(html, /Reported evidence/u);
+  assert.match(html, /Edited chatgpt-goals\.ts/u);
+});
+
+test("ChatgptGoalsPanel counts current bound goals separately from retained records", () => {
+  const current = STATUS.goals[0]!;
+  const completed = { ...current, recordKey: "b".repeat(64), title: "Finished goal record", status: "completed" as const };
+  const cancelled = { ...current, recordKey: "c".repeat(64), title: "Cancelled goal record", status: "cancelled" as const };
+  const orphaned = { ...current, recordKey: "d".repeat(64), orphaned: true };
+  const render = (goals: ChatgptGoalsStatus["goals"]) =>
+    renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals } }));
+
+  const mixed = render([current, completed, cancelled, orphaned]);
+  assert.match(mixed, /data-chatgpt-goals-status="1 active · 1 orphaned"/u);
+  assert.match(mixed, /Finished goal record/u);
+  assert.match(mixed, /Cancelled goal record/u);
+  const retained = render([completed, cancelled]);
+  assert.match(retained, /data-chatgpt-goals-status="No active goals"/u);
+  assert.match(retained, /Finished goal record/u);
+});
+
+test("ChatgptGoalsPanel lets an operator pause while completion is pending", () => {
+  const goal = { ...STATUS.goals[0]!, status: "completion_requested" as const };
+  const html = renderToStaticMarkup(
+    React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [goal] } })
+  );
+  assert.match(html, /name="action" value="pause"/u);
+  assert.doesNotMatch(html, /name="action" value="resume"/u);
 });
 
 test("ChatgptGoalsPanel requires a settlement note for operator clear", () => {
@@ -184,12 +230,20 @@ test("ChatgptGoalsPanel shows probe acknowledgment separately from delivery evid
         widgetResourceUri: "ui://autodev/goal-probe-v4-3-7.html",
         widgetBridgeOutcome: "acknowledged", widgetReportedAt: "2026-12-02T20:59:12.000Z",
         hostDelivery: "not_observed"
+      }, {
+        probeId: "00000000-0000-4000-8000-000000000021", role: "orchestrator",
+        issuedAt: "2026-12-02T21:00:00.000Z", expiresAt: "2026-12-02T21:01:00.000Z",
+        claimedAt: "2026-12-02T21:00:10.000Z", reportExpiresAt: "2026-12-02T21:01:10.000Z",
+        widgetBridgeOutcome: "ambiguous", widgetReportedAt: "2026-12-02T21:00:12.000Z",
+        widgetBridgeAmbiguity: { reason: "rpc_error", rpcErrorCode: -32_001 },
+        hostDelivery: "not_observed"
       }]
     }
   }));
   assert.match(html, /Automatic probe receipts/u);
   assert.match(html, new RegExp(probeId, "u"));
   assert.match(html, /Host acknowledgment reported/u);
+  assert.match(html, /Widget-reported reason.*Host RPC error -32001/u);
   assert.match(html, /Ordinary Chat delivery.*Not observed/u);
 
   const unavailable = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, {

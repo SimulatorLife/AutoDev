@@ -2,10 +2,7 @@
 
 import React from "react";
 
-import {
-  LIVE_COUNT_REFRESH_EVENT,
-  startLiveCountRefresh
-} from "./live-count-refresh.ts";
+import { LIVE_COUNT_REFRESH_EVENT, startLiveCountRefresh } from "./live-count-refresh.ts";
 
 /**
 The owner of the five-second refresh for a view that shows live counts.
@@ -28,13 +25,7 @@ server components: it is the smallest place that can own the effect without
 making five views client components.
 */
 export function LiveCountRefresh(): React.JSX.Element | null {
-  React.useEffect(
-    () =>
-      startLiveCountRefresh(() =>
-        globalThis.window.dispatchEvent(new Event(LIVE_COUNT_REFRESH_EVENT))
-      ),
-    []
-  );
+    React.useEffect(() => startLiveCountRefresh(() => globalThis.window.dispatchEvent(new Event(LIVE_COUNT_REFRESH_EVENT))), []);
 
-  return null;
+    return null;
 }
