@@ -18,7 +18,7 @@ import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/e
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { httpHealthProbe } from "./health-probe.ts";
-import { LaunchdClient } from "./macos/launchd.ts";
+import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { ensureOpencliProxy } from "./opencli-ensure.ts";
 import { sleep } from "./sleep.ts";
 
@@ -117,7 +117,6 @@ const READY_TIMEOUT_MS_DEFAULT = 5000;
 const INITIAL_BACKOFF_MS_DEFAULT = 50;
 const MAX_BACKOFF_MS_DEFAULT = 1000;
 const PID_PATTERN = /^\d+$/u;
-const LAUNCHD_PID_LINE_PATTERN = /^\s*pid\s*=\s*(\d+)\s*$/u;
 const LOG_LINE_SPLIT_PATTERN = /\r?\n/u;
 const PROCESS_EXIT_ATTEMPTS = 50;
 const PROCESS_EXIT_DELAY_MS = 100;
@@ -338,14 +337,6 @@ export function ensureModelRouter(
   return runRouterEnsure(createDefaultRouterEnsureDependencies(options), options);
 }
 
-function parseLaunchdPid(output: string): number | null {
-  for (const line of output.split("\n")) {
-    const match = LAUNCHD_PID_LINE_PATTERN.exec(line);
-    if (match && match[1] !== undefined) return Number.parseInt(match[1]);
-  }
-  return null;
-}
-
 async function pollRouterReadyWithBackoff(
   dependencies: RouterEnsureDependencies,
   options: RouterEnsureOptions,
@@ -528,7 +519,7 @@ async function ensureViaLaunchd(
 
   if (dependencies.launchd.isLoaded(options.label)) {
     if (await dependencies.probe()) {
-      const ownerPid = parseLaunchdPid(
+      const ownerPid = launchdJobPid(
         safeLaunchctlPrint(dependencies, options) ?? ""
       );
       if (launchdOwnsListener(dependencies, options, ownerPid)) return 0;
@@ -540,7 +531,7 @@ async function ensureViaLaunchd(
       return 1;
     }
     const started = await waitForProbe(dependencies, options);
-    const ownerPid = parseLaunchdPid(
+    const ownerPid = launchdJobPid(
       safeLaunchctlPrint(dependencies, options) ?? ""
     );
     if (started && launchdOwnsListener(dependencies, options, ownerPid))
@@ -561,7 +552,7 @@ async function ensureViaLaunchd(
     return 2;
   }
   const started = await waitForProbe(dependencies, options);
-  const ownerPid = parseLaunchdPid(
+  const ownerPid = launchdJobPid(
     safeLaunchctlPrint(dependencies, options) ?? ""
   );
   if (started && launchdOwnsListener(dependencies, options, ownerPid)) return 0;
@@ -734,7 +725,6 @@ export async function runRouterEnsure(
 }
 
 export const __testing = {
-  parseLaunchdPid,
   waitForProbe,
   acquireLock,
   ensureViaLaunchd,

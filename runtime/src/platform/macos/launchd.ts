@@ -12,6 +12,20 @@ export type CommandRunner = (
   arguments_: string[]
 ) => CommandResult;
 
+const LAUNCHD_PID_LINE_PATTERN = /^\s*pid\s*=\s*(\d+)\s*$/u;
+
+/**
+The PID `launchctl print` reports for a running job, or null when the job
+is loaded but not running.
+*/
+export function launchdJobPid(printOutput: string): number | null {
+  for (const line of printOutput.split("\n")) {
+    const match = LAUNCHD_PID_LINE_PATTERN.exec(line);
+    if (match?.[1] !== undefined) return Number(match[1]);
+  }
+  return null;
+}
+
 export class LaunchdError extends Error {
   readonly result: CommandResult | undefined;
   constructor(message: string, result?: CommandResult) {

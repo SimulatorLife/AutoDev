@@ -135,7 +135,7 @@ import {
   renderLaunchAgent,
   resolveLaunchAgentValues
 } from "./macos/launchagent.ts";
-import { LaunchdClient } from "./macos/launchd.ts";
+import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import {
   availableGrantSelection,
   canReuseReviewedPolicy,
@@ -144,6 +144,13 @@ import {
   previousGrantSelection,
   REQUIRED_XACPX_PEER_TOOLS
 } from "./mcp-gateway-policy-review.ts";
+import {
+  defaultGatewayReplacementDrainDependencies,
+  drainGatewayForReplacement,
+  type GatewayReplacementDrainOutcome,
+  gatewayReplacementStatusFile,
+  serveGatewayReplacementDrain
+} from "./mcp-gateway-replacement.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { waitForProbe } from "./wait-for-probe.ts";
@@ -598,6 +605,14 @@ export interface McpGatewayDependencies {
     key: string
   ): Promise<void>;
   portFree(port: number): boolean;
+  /**
+  Hold the running gateway (launchd `pid`) out of new command launches until
+  the commands it runs have settled, so stopping it cancels none.
+  */
+  drainCommands(
+    pid: number,
+    codexHome: string
+  ): Promise<GatewayReplacementDrainOutcome>;
   wait: typeof waitForProbe;
   run(
     command: string,
@@ -1221,6 +1236,12 @@ export function defaultMcpGatewayDependencies(): McpGatewayDependencies {
     ready: (job, label, port) => serviceReady(job, label, [port]),
     verifyPublishedInventory,
     portFree,
+    drainCommands: (pid, codexHome) =>
+      drainGatewayForReplacement(
+        pid,
+        gatewayReplacementStatusFile(codexHome),
+        defaultGatewayReplacementDrainDependencies(writeLine)
+      ),
     wait: waitForProbe,
     run: runCommand
   };
@@ -1764,6 +1785,18 @@ async function reconcileGateway(
       gatewayLaunchValues(paths, state, launchValues)
     );
 
+    stage = "command drain";
+    const runningPid = wasRunning
+      ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL))
+      : null;
+    if (
+      runningPid !== null &&
+      (await dependencies.drainCommands(runningPid, paths.codexHome)) ===
+        "unsupported"
+    )
+      writeLine(
+        "The running MCP gateway predates command draining; replacing it cancels any command it is running"
+      );
     stage = "launchd stop";
     launchd.bootout(MCP_GATEWAY_LABEL);
     isStopped = true;
@@ -1883,11 +1916,16 @@ export async function runMcpGatewayDaemon(
       commandScheduler: () =>
         backendPool ? commandsScheduler.snapshot() : null
     });
+    const replacement = serveGatewayReplacementDrain({
+      file: gatewayReplacementStatusFile(paths.codexHome),
+      scheduler: commandsScheduler
+    });
     let closing: Promise<void> | undefined;
     const closePool = (): Promise<void> => {
       closing ??= (async () => {
         // Stop publishing live evidence as soon as the gateway stops serving.
         ledger.close();
+        replacement.close();
         await Promise.allSettled([
           commandsScheduler.close(),
           backendPool?.close()

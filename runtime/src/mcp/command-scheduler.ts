@@ -89,6 +89,24 @@ interface RunningCommand {
   accepting: boolean;
 }
 
+/**
+What a gateway replacement drain reports: whether the scheduler has nothing
+left to settle, and the latest deadline (performance clock) of a running
+execution, after which its own timeout would already have ended it.
+*/
+export interface CommandSchedulerQuiescence {
+  readonly quiescent: boolean;
+  readonly activeExecutions: number;
+  readonly latestDeadline: number | null;
+}
+
+/**
+Admission ends a request that would need a new execution while the gateway
+is being replaced. Nothing ran, so resubmitting it is safe.
+*/
+export const REPLACEMENT_NOT_STARTED_MESSAGE =
+  "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts.";
+
 const MAX_PENDING = 64;
 const MAX_RUNNING = 8;
 const MAX_SUBSCRIBERS = 16;
@@ -208,6 +226,7 @@ export class CommandScheduler {
   private readonly uncertain = new Set<string>();
   private pendingCount = 0;
   private draining = false;
+  private quiescing = false;
   private closing: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   private joinChecks = 0;
   private executionStarts = 0;
@@ -266,6 +285,40 @@ export class CommandScheduler {
       this.joinChecks === 0
     )
       this.closing.resolve();
+  }
+
+  /**
+  Stop launching new executions so the gateway can be replaced without
+  cancelling commands it already runs. Running executions keep their
+  subscribers and still accept equivalent joins; a request that would need a
+  new execution ends before launch. `resume` reopens admission.
+  */
+  quiesce(): void {
+    this.quiescing = true;
+    this.drain();
+  }
+
+  resume(): void {
+    this.quiescing = false;
+    this.drain();
+  }
+
+  quiescence(): CommandSchedulerQuiescence {
+    let latestDeadline: number | null = null;
+    for (const { first } of this.running) {
+      const deadline = first.started + first.request.timeoutMs;
+      if (latestDeadline === null || deadline > latestDeadline)
+        latestDeadline = deadline;
+    }
+    return {
+      quiescent:
+        this.quiescing &&
+        this.pendingCount === 0 &&
+        this.running.size === 0 &&
+        this.joinChecks === 0,
+      activeExecutions: this.running.size,
+      latestDeadline
+    };
   }
 
   submit(request: ScheduledCommand): Promise<ScheduledCommandOutcome> {
@@ -495,6 +548,19 @@ export class CommandScheduler {
         const candidate = this.joinCandidate(pending);
         if (candidate) {
           void this.tryJoin(pending, candidate);
+          continue;
+        }
+        if (this.quiescing) {
+          this.dequeue(pending);
+          this.finish(
+            pending,
+            failure(
+              request,
+              "infrastructure_error",
+              REPLACEMENT_NOT_STARTED_MESSAGE,
+              pending.started
+            )
+          );
           continue;
         }
         if (

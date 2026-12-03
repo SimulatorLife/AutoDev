@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   CommandScheduler,
+  REPLACEMENT_NOT_STARTED_MESSAGE,
   type ScheduledCommand
 } from "../src/mcp/command-scheduler.ts";
 import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
@@ -257,4 +258,73 @@ test("read-only inspection remains available for recovery of an uncertain writer
     })
   );
   assert.equal(inspection.result.status, "succeeded");
+});
+
+test("a quiescing scheduler finishes running work and launches nothing new", async () => {
+  const scheduler = new CommandScheduler();
+  const finish = Promise.withResolvers<CommandResult>();
+  const launched = Promise.withResolvers<void>();
+  const launches: string[] = [];
+  const observation = {
+    coalescingKey: "test",
+    revision: async () => "revision-1"
+  };
+  const running = scheduler.submit(
+    request("/workspace/a", "test", {
+      inputObservation: observation,
+      run: () => {
+        launches.push("test");
+        launched.resolve();
+        return finish.promise;
+      }
+    })
+  );
+  // Queued behind the running writer when the drain begins.
+  const queued = scheduler.submit(
+    request("/workspace/a", "lint", {
+      run: async () => {
+        launches.push("lint");
+        return result("lint");
+      }
+    })
+  );
+  await launched.promise;
+  scheduler.quiesce();
+  const notStarted = await queued;
+  assert.equal(notStarted.result.status, "infrastructure_error");
+  assert.equal(notStarted.result.stderr, REPLACEMENT_NOT_STARTED_MESSAGE);
+  assert.equal(notStarted.cleanupVerified, true);
+  // A disjoint workspace would otherwise launch at once.
+  const disjoint = await scheduler.submit(request("/workspace/b", "build"));
+  assert.equal(disjoint.result.stderr, REPLACEMENT_NOT_STARTED_MESSAGE);
+  // An equivalent request still joins the running execution.
+  const joining = Promise.withResolvers<void>();
+  const joined = scheduler.submit(
+    request("/workspace/a", "test", {
+      inputObservation: observation,
+      observeScheduling: (event) => {
+        if (event === "join") joining.resolve();
+      }
+    })
+  );
+  await joining.promise;
+  const draining = scheduler.quiescence();
+  assert.equal(draining.quiescent, false);
+  assert.equal(draining.activeExecutions, 1);
+  assert.ok(draining.latestDeadline !== null);
+  finish.resolve(result("test"));
+  assert.equal((await running).result.status, "succeeded");
+  assert.equal((await joined).result.status, "succeeded");
+  assert.deepEqual(launches, ["test"]);
+  assert.deepEqual(scheduler.quiescence(), {
+    quiescent: true,
+    activeExecutions: 0,
+    latestDeadline: null
+  });
+  scheduler.resume();
+  assert.equal(scheduler.quiescence().quiescent, false);
+  assert.equal(
+    (await scheduler.submit(request("/workspace/b", "build"))).result.status,
+    "succeeded"
+  );
 });

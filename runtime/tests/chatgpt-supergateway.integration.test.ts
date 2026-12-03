@@ -1692,6 +1692,10 @@ function serviceFixture(root: string) {
       return running.has(label) && !failReady.has(label);
     },
     portFree: () => true,
+    drainCommands: async (pid) => {
+      events.push(`drain ${pid}`);
+      return "drained";
+    },
     wait: async ({ probe }) => probe(),
     run: (command, arguments_) => {
       events.push(
@@ -1950,6 +1954,15 @@ test(
       );
       assert.deepEqual([...new Set(approvedHomes)], [codexHome]);
       assert.notEqual(approved.policyDigest, first.policyDigest);
+      // Replacing the running gateway first drains the commands it runs:
+      // stopping it would cancel them.
+      const replaced = events.slice(count);
+      assert.ok(
+        replaced.indexOf("drain 123") !== -1 &&
+          replaced.indexOf("drain 123") <
+            replaced.indexOf(`stop ${MCP_GATEWAY_LABEL}`),
+        replaced.join(", ")
+      );
       // Once approved, the gateway grants the orchestrator role's canonical
       // Commands tools exactly as the execution contract declares them.
       assert.deepEqual(
@@ -2030,6 +2043,30 @@ test(
           }
         ),
         /MCP gateway setup failed \(supergateway config check\): fixture config rejected; previous service configuration retained/u
+      );
+      assert.equal(readFileSync(plistFile, "utf8"), before);
+      assert.equal(readMcpGatewayState(codexHome)?.role, "smart");
+
+      // A drain that cannot prove its commands settled never stops the
+      // gateway: the previous service keeps running them.
+      const drainCount = events.length;
+      await assert.rejects(
+        ensureMcpGateway(
+          paths,
+          { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "orchestrator" },
+          undefined,
+          {
+            ...gatewayDeps,
+            drainCommands: async () => {
+              throw new Error("fixture commands did not settle");
+            }
+          }
+        ),
+        /MCP gateway setup failed \(command drain\): fixture commands did not settle; previous service configuration retained/u
+      );
+      assert.ok(running.has(MCP_GATEWAY_LABEL));
+      assert.ok(
+        !events.slice(drainCount).includes(`stop ${MCP_GATEWAY_LABEL}`)
       );
       assert.equal(readFileSync(plistFile, "utf8"), before);
       assert.equal(readMcpGatewayState(codexHome)?.role, "smart");
