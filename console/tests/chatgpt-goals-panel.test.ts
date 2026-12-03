@@ -53,11 +53,11 @@ const STATUS: ChatgptGoalsStatus = {
                 passedChecks: ["typecheck"],
                 failedChecks: [],
                 staleChecks: [],
-                pendingChecks: [],
-                interruptedChecks: [],
-                unavailableChecks: [],
-                unknownChecks: [],
-                blockedChecks: [],
+                pendingChecks: ["pending-check"],
+                interruptedChecks: ["interrupted-check"],
+                unavailableChecks: ["unavailable-check"],
+                unknownChecks: ["unknown-check"],
+                blockedChecks: ["blocked-check"],
                 missingChecks: ["test"],
                 remediatedValidatorFailures: ["validator:task-4"]
             },
@@ -136,6 +136,11 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
     assert.match(html, /Preserve workspace ownership while verifying goal completion/u);
     assert.match(html, /Verification: unverified/u);
     assert.match(html, /passed: typecheck/u);
+    assert.match(html, /pending: pending-check/u);
+    assert.match(html, /interrupted: interrupted-check/u);
+    assert.match(html, /input unavailable: unavailable-check/u);
+    assert.match(html, /outcome unknown: unknown-check/u);
+    assert.match(html, /blocked: blocked-check/u);
     assert.match(html, /missing: test/u);
     assert.match(html, /validator failures resolved: validator:task-4/u);
     assert.match(html, /2\/20 turns used · 1 reserved/u);
