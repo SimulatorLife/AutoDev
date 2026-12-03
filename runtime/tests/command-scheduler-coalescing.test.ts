@@ -27,8 +27,8 @@ function request(overrides: Partial<ScheduledCommand> = {}): ScheduledCommand {
     timeoutMs: 5000,
     authorize() {},
     acquire: () => ({ noteCommand() {}, release() {} }),
-    equivalence: {
-      key: "approved-revision-and-semantics",
+    inputObservation: {
+      coalescingKey: "approved-revision-and-semantics",
       revision: async () => "inputs-a"
     },
     run: async () => result(),
@@ -193,8 +193,8 @@ for (const revision of ["inputs-b", null]) {
     let launches = 0;
     const first = scheduler.submit(
       request({
-        equivalence: {
-          key: "approved-revision-and-semantics",
+        inputObservation: {
+          coalescingKey: "approved-revision-and-semantics",
           revision: async () => observedRevision
         },
         run: () => {
@@ -208,8 +208,8 @@ for (const revision of ["inputs-b", null]) {
     observedRevision = revision;
     const second = scheduler.submit(
       request({
-        equivalence: {
-          key: "approved-revision-and-semantics",
+        inputObservation: {
+          coalescingKey: "approved-revision-and-semantics",
           revision: async () => revision
         },
         run: async () => {
@@ -233,8 +233,8 @@ test("an unverified start revision preserves its reason and skips a redundant en
   let observations = 0;
   const outcome = await scheduler.submit(
     request({
-      equivalence: {
-        key: "approved-revision-and-semantics",
+      inputObservation: {
+        coalescingKey: "approved-revision-and-semantics",
         revision: async () => {
           observations++;
           return null;
@@ -278,8 +278,8 @@ test("different trusted execution semantics and unauthorized requests never join
     assert.equal(denied.result.status, "infrastructure_error");
     const different = scheduler.submit(
       request({
-        equivalence: {
-          key: "different-approved-policy",
+        inputObservation: {
+          coalescingKey: "different-approved-policy",
           revision: async () => "inputs-a"
         },
         run: async () => {
@@ -332,8 +332,8 @@ test("scheduler shutdown rejects new work and waits for the shared process and p
   await joined.promise;
   const checking = scheduler.submit(
     request({
-      equivalence: {
-        key: "approved-revision-and-semantics",
+      inputObservation: {
+        coalescingKey: "approved-revision-and-semantics",
         revision: async (signal) => {
           observing.resolve(signal);
           return finishObservation.promise;
@@ -393,8 +393,8 @@ test("completion observes inputs only under a surviving authorized subscriber", 
       authorize() {
         if (isRevoked) throw new Error("grant revoked");
       },
-      equivalence: {
-        key: "approved-revision-and-semantics",
+      inputObservation: {
+        coalescingKey: "approved-revision-and-semantics",
         revision: async () => {
           firstObservations++;
           if (isRevoked) throw new Error("revoked observer was invoked");
@@ -410,8 +410,8 @@ test("completion observes inputs only under a surviving authorized subscriber", 
   await running.promise;
   const second = scheduler.submit(
     request({
-      equivalence: {
-        key: "approved-revision-and-semantics",
+      inputObservation: {
+        coalescingKey: "approved-revision-and-semantics",
         revision: async () => {
           secondObservations++;
           return "inputs-a";
@@ -449,8 +449,8 @@ test("revocation during the final input observation cannot certify freshness", a
   const first = scheduler.submit(
     request({
       signal: controller.signal,
-      equivalence: {
-        key: "approved-revision-and-semantics",
+      inputObservation: {
+        coalescingKey: "approved-revision-and-semantics",
         revision: async (signal) => {
           if (++firstObservations === 1) return "inputs-a";
           observing.resolve(signal);

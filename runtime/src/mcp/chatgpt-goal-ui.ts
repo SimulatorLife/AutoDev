@@ -1,17 +1,13 @@
 import { randomUUID } from "node:crypto";
 
-import { CONTINUATION_PERMIT_TTL_MS } from "./chatgpt-goals.ts";
-
-/**
-Diagnostic scope is not a workspace grant. A null binding represents an
-authenticated conversation with no usable workspace authorization.
-*/
-export interface GoalProbeScope {
-  readonly conversationKey: string;
-  readonly role: string;
-  readonly workspace: string | null;
-  readonly session: string | null;
-}
+import {
+  CONTINUATION_PERMIT_TTL_MS,
+  GOAL_PROBE_PERMIT_TTL_MS,
+  type GoalProbeBridgeOutcome,
+  goalProbeReceiptEvidence,
+  type GoalProbeReceiptStore,
+  type GoalProbeScope
+} from "./chatgpt-goals.ts";
 
 export interface GoalContinuationPermitScope {
   readonly conversationKey: string;
@@ -30,118 +26,99 @@ export const GOAL_UI_CLAIM_TOOL = "claim_goal_probe";
 export const GOAL_UI_STATUS_TOOL = "get_goal_probe_status";
 export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
 export const GOAL_CONTINUE_BRIDGE_TOOL = "goal_continuation_bridge";
-export const GOAL_UI_URI = "ui://autodev/goal-probe-v4-1.html";
+
+export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
+  return tools.has(GOAL_CONTINUE_TOOL) && tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
+}
+
+export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
+  return tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
+}
+const GOAL_UI_VERSION = "4.3.7";
+export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
 
-const PROBE_TTL_MS = 60_000;
-const PROBE_RECEIPT_RETENTION_MS = 10 * 60_000;
-const MAX_PROBE_PERMITS = 256;
 const MAX_CONTINUATION_PERMITS = 256;
+export const GOAL_CONTINUATION_PERMIT_LIMIT = "The goal continuation permit limit is reached.";
 
 const scopeKey = (scope: GoalProbeScope) =>
   JSON.stringify([scope.role, scope.workspace, scope.session]);
 
+function pruneExpiredPermits(
+  permits: Map<string, { expiresAt: number }>,
+  time: number
+): void {
+  for (const [key, permit] of permits) {
+    if (permit.expiresAt <= time) permits.delete(key);
+  }
+}
+
 /**
-Single-use diagnostic permits survive UI/backend remounts within the
-gateway generation. A restart discards outstanding unclaimed permits,
-so an old rendered component cannot obtain a new claim after recovery.
-No retries or goals are scheduled by this diagnostic.
+A gateway generation owns the claim permit. The receipt authorizes only
+the claimed widget's report and cannot authorize a new claim.
 */
-export function createGoalProbePermits(now: () => number = Date.now) {
+export function createGoalProbePermits(
+  receipts: GoalProbeReceiptStore,
+  now: () => number = Date.now
+) {
   const permits = new Map<
     string,
     {
       token: string;
-      role: string;
+      receiptId: string;
       scope: string;
       revision: number | null;
-      issuedAt: number;
       expiresAt: number;
-      claimedAt: number | null;
     }
   >();
-  const prune = (time: number) => {
-    for (const [key, permit] of permits) {
-      if (permit.expiresAt + PROBE_RECEIPT_RETENTION_MS <= time)
-        permits.delete(key);
-    }
-  };
   return {
     issue(scope: GoalProbeScope, revision: number | null): string {
       const time = now();
-      prune(time);
-      const previous = permits.get(scope.conversationKey);
-      if (previous && previous.expiresAt > time)
-        throw new Error(
-          "A recent probe already exists; do not retry automatically."
-        );
-      // Keep bounded diagnostic receipts after expiry, but never let an
-      // expired receipt consume capacity needed for a fresh explicit probe.
-      if (!previous && permits.size >= MAX_PROBE_PERMITS) {
-        const expired = [...permits].find(
-          ([, entry]) => entry.expiresAt <= time
-        );
-        if (!expired)
-          throw new Error("The goal probe permit limit is reached.");
-        permits.delete(expired[0]);
-      }
+      pruneExpiredPermits(permits, time);
       const token = randomUUID();
+      const receiptId = randomUUID();
+      receipts.issue(scope.conversationKey, scope.role, receiptId, time);
       permits.set(scope.conversationKey, {
         token,
-        role: scope.role,
+        receiptId,
         scope: scopeKey(scope),
         revision,
-        issuedAt: time,
-        expiresAt: time + PROBE_TTL_MS,
-        claimedAt: null
+        expiresAt: time + GOAL_PROBE_PERMIT_TTL_MS
       });
       return token;
     },
-    claim(
-      scope: GoalProbeScope,
-      token: string,
-      revision: number | null
-    ): boolean {
+    claim(scope: GoalProbeScope, token: string, revision: number | null) {
       const time = now();
-      prune(time);
+      pruneExpiredPermits(permits, time);
       const permit = permits.get(scope.conversationKey);
-      if (
-        !permit ||
-        permit.expiresAt <= time ||
-        permit.claimedAt !== null ||
-        permit.token !== token ||
-        permit.scope !== scopeKey(scope) ||
-        permit.revision !== revision
-      )
-        return false;
-      permit.claimedAt = time;
-      return true;
+      if (!permit || permit.token !== token ||
+        permit.scope !== scopeKey(scope) || permit.revision !== revision) return null;
+      const settlementToken = receipts.claim(scope, permit.receiptId, revision, GOAL_UI_URI, time);
+      permits.delete(scope.conversationKey);
+      return settlementToken ? { probeId: permit.receiptId, settlementToken } : null;
     },
-    // Only server-observed issuance/consumption is reported. The host's
-    // ui/message request and actual subsequent turn are not visible here.
+    report(scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome): boolean {
+      return receipts.report(scope, token, revision, outcome, now());
+    },
     status(conversationKey: string, role: string) {
       const time = now();
-      prune(time);
-      const permit = permits.get(conversationKey);
-      const hostDelivery = "not_observed" as const;
-      if (!permit || permit.role !== role)
-        return { status: "not_observed" as const, hostDelivery };
-      return {
-        status:
-          permit.claimedAt === null
-            ? permit.expiresAt <= time
-              ? ("expired" as const)
-              : ("issued" as const)
-            : ("claimed" as const),
-        issuedAt: new Date(permit.issuedAt).toISOString(),
-        expiresAt: new Date(permit.expiresAt).toISOString(),
-        claimedAt:
-          permit.claimedAt === null
-            ? null
-            : new Date(permit.claimedAt).toISOString(),
-        hostDelivery
+      pruneExpiredPermits(permits, time);
+      const receipt = receipts.get(conversationKey, role, time);
+      if (!receipt) return {
+        status: "not_observed" as const,
+        hostDelivery: "not_observed" as const,
+        widgetBridgeOutcome: "not_observed" as const
       };
+
+      const expiresAt = receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS;
+      let status: "claimed" | "issued" | "expired" | "invalidated";
+      if (receipt.claimedAt !== null) status = "claimed";
+      else if (expiresAt <= time) status = "expired";
+      else if (permits.get(conversationKey)?.receiptId === receipt.receiptId) status = "issued";
+      else status = "invalidated";
+
+      return { status, ...goalProbeReceiptEvidence(receipt) };
     }
   };
 }
@@ -149,7 +126,7 @@ export function createGoalProbePermits(now: () => number = Date.now) {
 /**
 Generation-local, single-use continuation permits bound to an active goal's
 dispatchId, conversation, role, workspace, session, and exact revision.
-Gateway restarts discard unclaimed permits cleanly.
+The durable store fences replacement of a reservation when its permit is unavailable.
 */
 export function createGoalContinuationPermits(now: () => number = Date.now) {
   const permits = new Map<
@@ -161,29 +138,35 @@ export function createGoalContinuationPermits(now: () => number = Date.now) {
       revision: number;
       prompt: string;
       expiresAt: number;
-      claimedAt: number | null;
     }
   >();
-  const prune = (time: number) => {
-    for (const [key, permit] of permits) {
-      if (permit.expiresAt <= time) permits.delete(key);
-    }
+  const hasCapacity = (scope: GoalContinuationPermitScope): boolean => {
+    pruneExpiredPermits(permits, now());
+    return permits.has(scope.conversationKey) || permits.size < MAX_CONTINUATION_PERMITS;
+  };
+  const getUnclaimedPermit = (scope: GoalContinuationPermitScope, dispatchId: string, revision: number) => {
+    const permit = permits.get(scope.conversationKey);
+    if (
+      !permit || permit.expiresAt <= now() ||
+      permit.dispatchId !== dispatchId || permit.revision !== revision || permit.scope !== scopeKey(scope)
+    ) return null;
+    return permit;
   };
   return {
+    hasCapacity,
+    hasUnclaimed(scope: GoalContinuationPermitScope, dispatchId: string, revision: number): boolean {
+      return getUnclaimedPermit(scope, dispatchId, revision) !== null;
+    },
     issue(
       scope: GoalContinuationPermitScope,
       dispatchId: string,
       revision: number,
       prompt: string
     ): string {
-      const time = now();
-      prune(time);
-      if (
-        !permits.has(scope.conversationKey) &&
-        permits.size >= MAX_CONTINUATION_PERMITS
-      ) {
-        throw new Error("The goal continuation permit limit is reached.");
+      if (!hasCapacity(scope)) {
+        throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
       }
+      const time = now();
       const token = randomUUID();
       permits.set(scope.conversationKey, {
         dispatchId,
@@ -191,8 +174,7 @@ export function createGoalContinuationPermits(now: () => number = Date.now) {
         scope: scopeKey(scope),
         revision,
         prompt,
-        expiresAt: time + CONTINUATION_PERMIT_TTL_MS,
-        claimedAt: null
+        expiresAt: time + CONTINUATION_PERMIT_TTL_MS
       });
       return token;
     },
@@ -201,23 +183,11 @@ export function createGoalContinuationPermits(now: () => number = Date.now) {
       dispatchId: string,
       token: string,
       revision: number
-    ): { readonly authorized: true; readonly prompt: string } | null {
-      const time = now();
-      prune(time);
-      const permit = permits.get(scope.conversationKey);
-      if (
-        !permit ||
-        permit.expiresAt <= time ||
-        permit.claimedAt !== null ||
-        permit.dispatchId !== dispatchId ||
-        permit.token !== token ||
-        permit.scope !== scopeKey(scope) ||
-        permit.revision !== revision
-      ) {
-        return null;
-      }
-      permit.claimedAt = time;
-      return { authorized: true, prompt: permit.prompt };
+    ): { readonly prompt: string } | null {
+      const permit = getUnclaimedPermit(scope, dispatchId, revision);
+      if (!permit || permit.token !== token) return null;
+      permits.delete(scope.conversationKey);
+      return { prompt: permit.prompt };
     },
     invalidate(
       scope: GoalContinuationPermitScope,
@@ -267,6 +237,9 @@ export const GOAL_UI_HTML = `<!doctype html>
   let claimPending = false;
   let messagePending = false;
   let continuationState = null;
+  let settlementReport;
+  let interrupted = false;
+  let probeSettlementToken;
   let deadline = 0;
   let deadlineTimer;
   const acknowledgmentTimeout = 15_000;
@@ -287,37 +260,66 @@ export const GOAL_UI_HTML = `<!doctype html>
     clearTimeout(deadlineTimer);
     deadlineTimer = undefined;
   };
-  const reportContinuationSettlement = (outcome, reason) => {
-    if (mode !== "continuation" || !continuationState || continuationState.settled || !serverTools) return;
-    continuationState.settled = true;
+  const finishSettlementReport = (recorded) => {
+    clearTimeout(settlementReport.timer);
+    settlementReport.ids.length = 0;
+    if (!recorded && !interrupted) {
+      status.textContent += " Gateway settlement could not be confirmed.";
+    }
+  };
+  const sendSettlementReport = () => {
+    const id = ++nextRpcId;
+    settlementReport.ids.push(id);
     post({
-      id: ++nextRpcId,
+      id,
       method: "tools/call",
-      params: {
-        name: "workspace__${GOAL_CONTINUE_BRIDGE_TOOL}",
-        arguments: {
-          action: "settle",
-          dispatchId: continuationState.dispatchId,
-          outcome,
-          ...(reason ? { reason } : {})
-        }
-      }
+      params: settlementReport.params
     });
+    if (interrupted) return;
+    settlementReport.timer = setTimeout(() => {
+      if (settlementReport.ids.length === 1) sendSettlementReport();
+      else finishSettlementReport(false);
+    }, acknowledgmentTimeout);
+  };
+  const reportSettlement = (name, args) => {
+    if (settlementReport || !serverTools) return;
+    settlementReport = { ids: [], params: { name, arguments: args } };
+    sendSettlementReport();
+  };
+  const reportContinuationSettlement = (outcome, reason) => {
+    if (mode !== "continuation" || !continuationState?.settlementToken) return;
+    reportSettlement("workspace__${GOAL_CONTINUE_BRIDGE_TOOL}", {
+      action: "settle",
+      dispatchId: continuationState.dispatchId,
+      settlementToken: continuationState.settlementToken,
+      outcome,
+      ...(reason ? { reason } : {})
+    });
+  };
+  const reportProbeBridgeOutcome = (outcome) => {
+    if (mode !== "probe" || !probeSettlementToken) return;
+    const settlementToken = probeSettlementToken;
+    probeSettlementToken = undefined;
+    reportSettlement("workspace__${GOAL_UI_CLAIM_TOOL}", { settlementToken, outcome });
   };
   const fail = (message, settleOutcome) => {
     stopWaiting();
     closed = true;
     button.disabled = true;
     status.textContent = message;
-    if (settleOutcome) reportContinuationSettlement(settleOutcome, message);
+    if (settleOutcome) {
+      reportContinuationSettlement(settleOutcome, message);
+      reportProbeBridgeOutcome(settleOutcome);
+    }
   };
   const interrupt = () => {
+    interrupted = true;
+    clearTimeout(settlementReport?.timer);
     if (closed) return;
-    const continuation = mode === "continuation";
     if (messagePending) {
-      fail("Interrupted after submission; delivery is unknown. No retry.", continuation ? "ambiguous" : undefined);
+      fail("Interrupted after submission; delivery is unknown. No retry.", "ambiguous");
     } else if (!sent) {
-      fail("Interrupted. No message sent. No retry.", continuation ? "cancelled" : undefined);
+      fail("Interrupted. No message sent. No retry.");
     } else {
       closed = true;
     }
@@ -345,12 +347,9 @@ export const GOAL_UI_HTML = `<!doctype html>
     button.disabled = true;
     status.textContent = "Request sent; awaiting host acknowledgment. Do not retry automatically.";
     messagePending = true;
-    waitForAcknowledgment(messageTimeout, mode === "continuation" ? "ambiguous" : undefined);
-    const text = typeof customText === "string"
-      ? customText
-      : automatic
-        ? "AutoDev MCP Apps no-click transport probe. Reply exactly AUTODEV_GOAL_AUTO_PROBE_OK. Do not call tools or change any files."
-        : "AutoDev MCP Apps transport probe. Reply exactly AUTODEV_GOAL_PROBE_OK. Do not call tools or change any files.";
+    waitForAcknowledgment(messageTimeout, "ambiguous");
+    const text = customText ??
+      "AutoDev MCP Apps transport probe. Reply exactly AUTODEV_GOAL_PROBE_OK. Do not call tools or change any files.";
     post({
       id: 2,
       method: "ui/message",
@@ -365,11 +364,11 @@ export const GOAL_UI_HTML = `<!doctype html>
     claimStarted = true;
     button.disabled = true;
     if (!serverTools) {
-      fail("Host capability unavailable. No continuation sent.", "denied");
+      fail("Host capability unavailable. No continuation sent.");
       return;
     }
     claimPending = true;
-    waitForAcknowledgment(claimTimeout, "denied");
+    waitForAcknowledgment(claimTimeout);
     status.textContent = "Authorizing single-use continuation dispatch…";
     post({
       id: 4,
@@ -385,14 +384,85 @@ export const GOAL_UI_HTML = `<!doctype html>
       }
     });
   };
+  const probeClaimFailure = (response) => {
+    if (Object.hasOwn(response, "error")) {
+      const code = Number.isInteger(response.error?.code) ? " (" + response.error.code + ")" : "";
+      return "Host RPC error" + code;
+    }
+    if (response.result?.isError === true) {
+      const known = [
+        ["A platform conversation identity is required.", "Gateway did not receive conversation identity"],
+        ["Diagnostic permit is unavailable, expired, or already consumed.", "Gateway rejected the permit or its binding"],
+        ["A workspace change is in progress; retry after it settles.", "Workspace change in progress"],
+        ["Clear the current goal before running an isolated transport probe.", "An active goal prevents the probe"]
+      ];
+      const items = Array.isArray(response.result.content) ? response.result.content : [];
+      const match = known.find(([message]) =>
+        items.some(item => item?.type === "text" && item.text === message)
+      );
+      return match ? match[1] : "Claim tool returned an unclassified error";
+    }
+    return "Claim response missing the required authorization result";
+  };
+  const handleClaimReply = (response) => {
+    claimPending = false;
+    stopWaiting();
+    const sc = response.result?.structuredContent;
+    const isContinuation = mode === "continuation";
+    const authorized = hasSuccessfulResult(response) && typeof sc?.settlementToken === "string" &&
+      (isContinuation ? sc.continuationAuthorized === true && typeof sc.prompt === "string" : sc.probeAuthorized === true);
+    const isLate = Date.now() >= deadline;
+    if (closed || isLate || !toolReady) {
+      if (!closed) {
+        fail(isLate ? claimTimeout : "Original tool result no longer ready. No message sent. No retry.");
+      }
+      if (authorized && isContinuation) {
+        continuationState.settlementToken = sc.settlementToken;
+        reportContinuationSettlement("cancelled", "The widget stopped before submitting a continuation message.");
+      } else if (authorized) {
+        probeSettlementToken = sc.settlementToken;
+        reportProbeBridgeOutcome("not_sent");
+      }
+      return;
+    }
+    if (!authorized) {
+      const failure = isContinuation ? "Continuation permit rejected or unavailable" : probeClaimFailure(response);
+      fail(failure + ". No message sent. No retry.");
+      return;
+    }
+    if (isContinuation) {
+      continuationState.settlementToken = sc.settlementToken;
+      send(sc.prompt);
+      return;
+    }
+    probeSettlementToken = sc.settlementToken;
+    const probeId = sc.probeId;
+    if (typeof probeId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(probeId)) {
+      fail("Invalid diagnostic identifier. No message sent. No retry.", "not_sent");
+      return;
+    }
+    send("AutoDev MCP Apps no-click transport probe. Reply exactly AUTODEV_GOAL_AUTO_PROBE_OK:" +
+      probeId + ". Do not call tools or change any files.");
+  };
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
     const data = event.data;
     if (data.method === "ui/resource-teardown") {
       interrupt();
       post({ id: data.id, result: {} });
+    } else if (data.method === "ui/notifications/tool-cancelled") {
+      interrupt();
     } else if (data.method === "ping" && data.id !== undefined) {
       post({ id: data.id, result: {} });
+    } else if (claimPending && !sent && data.method === undefined &&
+      ((mode === "probe" && data.id === 3) || (mode === "continuation" && data.id === 4))) {
+      handleClaimReply(data);
+    } else if (!interrupted && data.method === undefined && settlementReport?.ids.includes(data.id)) {
+      const receipt = data.result?.structuredContent;
+      const recorded = hasSuccessfulResult(data) && (mode === "probe"
+        ? receipt?.probeOutcomeRecorded === true
+        : receipt?.settled === true && receipt.outcome === settlementReport.params.arguments.outcome);
+      if (recorded || data.id === settlementReport.ids.at(-1)) finishSettlementReport(recorded);
     } else if (closed) {
       return;
     } else if (data.id === 1 && data.method === undefined && !ready) {
@@ -420,8 +490,7 @@ export const GOAL_UI_HTML = `<!doctype html>
           continuationState = {
             dispatchId: result.dispatchId,
             permit: result.continuationPermit,
-            expectedRevision: result.expectedRevision,
-            settled: false
+            expectedRevision: result.expectedRevision
           };
           heading.textContent = "AutoDev goal continuation";
           const title = typeof result.goalTitle === "string" ? result.goalTitle : "Active goal";
@@ -453,84 +522,35 @@ export const GOAL_UI_HTML = `<!doctype html>
           method: "tools/call",
           params: {
             name: "workspace__${GOAL_UI_CLAIM_TOOL}",
-            arguments: { permit: result.probePermit }
+            arguments: { permit: result.probePermit, widgetResourceUri: "${GOAL_UI_URI}" }
           }
         });
       } else {
         refresh();
       }
-    } else if (data.id === 3 && data.method === undefined && claimPending && !sent) {
-      claimPending = false;
-      stopWaiting();
-      // Report bounded, non-sensitive failure categories, never raw host
-      // payloads, permit tokens, or request metadata. Do not weaken admission.
-      let failure;
-      if (!toolReady) {
-        failure = "Original probe result no longer ready";
-      } else if (Date.now() >= deadline) {
-        fail(claimTimeout);
-        return;
-      } else if (Object.hasOwn(data, "error")) {
-        const code = Number.isInteger(data.error?.code) ? " (" + data.error.code + ")" : "";
-        failure = "Host RPC error" + code;
-      } else if (data.result?.isError === true) {
-        const known = [
-          ["A platform conversation identity is required.", "Gateway did not receive conversation identity"],
-          ["Diagnostic permit is unavailable, expired, or already consumed.", "Gateway rejected the permit or its binding"],
-          ["A workspace change is in progress; retry after it settles.", "Workspace change in progress"],
-          ["Clear the current goal before running an isolated transport probe.", "An active goal prevents the probe"]
-        ];
-        const items = Array.isArray(data.result.content) ? data.result.content : [];
-        const match = known.find(([message]) =>
-          items.some(item => item?.type === "text" && item.text === message)
-        );
-        failure = match ? match[1] : "Claim tool returned an unclassified error";
-      } else if (!hasSuccessfulResult(data) || data.result.structuredContent?.probeAuthorized !== true) {
-        failure = "Claim response missing the required authorization result";
-      }
-      if (failure) {
-        fail(failure + ". No message sent. No retry.");
-        return;
-      }
-      send();
-    } else if (data.id === 4 && data.method === undefined && claimPending && !sent) {
-      claimPending = false;
-      stopWaiting();
-      if (Date.now() >= deadline) {
-        fail(claimTimeout, "denied");
-        return;
-      }
-      const sc = data.result?.structuredContent;
-      if (!hasSuccessfulResult(data) || sc?.continuationAuthorized !== true || typeof sc?.prompt !== "string") {
-        fail("Continuation permit rejected or unavailable. No message sent. No retry.", "denied");
-        return;
-      }
-      send(sc.prompt);
-    } else if (data.method === "ui/notifications/tool-cancelled") {
-      interrupt();
     } else if (data.id === 2 && data.method === undefined && messagePending) {
       messagePending = false;
       stopWaiting();
       if (Date.now() >= deadline) {
-        fail(messageTimeout, mode === "continuation" ? "ambiguous" : undefined);
+        fail(messageTimeout, "ambiguous");
         return;
       }
-      const failed = !hasSuccessfulResult(data);
+      if (!hasSuccessfulResult(data)) {
+        // The host's generic error response can cover failure after submission.
+        // Only explicit refusal or validation errors establish rejection.
+        const rejected = !Object.hasOwn(data, "result") && Number.isInteger(data.error?.code) &&
+          (data.error.message === "Message sending denied" || data.error.message === "Invalid message format");
+        fail(rejected
+          ? "Host rejected the message. No retry."
+          : "Message delivery is unknown. No retry.", rejected ? "denied" : "ambiguous");
+        return;
+      }
       if (mode === "continuation") {
-        const rejected = Object.hasOwn(data, "error")
-          ? !Object.hasOwn(data, "result") && Number.isInteger(data.error?.code) && typeof data.error?.message === "string"
-          : data.result?.isError === true;
-        reportContinuationSettlement(
-          failed ? (rejected ? "denied" : "ambiguous") : "acknowledged",
-          failed ? "Host rejection or uncertain delivery" : undefined
-        );
-        status.textContent = failed
-          ? "Host rejected the continuation or delivery is unknown. No retry."
-          : "Host acknowledged the continuation request.";
+        reportContinuationSettlement("acknowledged");
+        status.textContent = "Host acknowledged the continuation request.";
       } else {
-        status.textContent = failed
-          ? "Host rejected the message or delivery is unknown. No retry."
-          : "Host acknowledged the request. Check the conversation for the test reply.";
+        reportProbeBridgeOutcome("acknowledged");
+        status.textContent = "Host acknowledged the request. Check the conversation for the test reply.";
       }
     }
   });
@@ -551,7 +571,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     id: 1,
     method: "ui/initialize",
     params: {
-      appInfo: { name: "AutoDev goal transport probe", version: "4.1.0" },
+      appInfo: { name: "AutoDev goal transport probe", version: "${GOAL_UI_VERSION}" },
       appCapabilities: {},
       protocolVersion: "2026-01-26"
     }

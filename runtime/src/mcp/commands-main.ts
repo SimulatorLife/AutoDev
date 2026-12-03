@@ -45,7 +45,7 @@ import {
   SUPERVISED_NOT_STARTED_KEY,
   SUPERVISED_SETTLED_KEY
 } from "./command-recovery-record.ts";
-import type { CommandScheduler } from "./command-scheduler.ts";
+import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
   type CommandCatalogue,
   isPackageRegistryRequired,
@@ -911,6 +911,73 @@ export function createWorkspaceLease(
   };
 }
 
+type CommandLeaseActivity = "idle" | "busy" | "unavailable";
+
+function inspectCommandLeaseActivity(
+  lockPath: string,
+  requiresSettlement: boolean
+): CommandLeaseActivity {
+  if (leaseRecoveryGuardPresent(lockPath)) return "unavailable";
+  const snapshot = readLeaseSnapshot(lockPath);
+  if (!snapshot) {
+    try {
+      lstatSync(lockPath);
+      return "unavailable";
+    } catch (error) {
+      return !requiresSettlement && (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? "idle"
+        : "unavailable";
+    }
+  }
+  const assessment = assessLease(snapshot.record);
+  if (assessment.isCommandAlive) return "busy";
+  if (assessment.settlement === "settled") return "idle";
+  if (assessment.settlement === "not_started") {
+    if (assessment.isHolderAlive) return "busy";
+    return requiresSettlement ? "unavailable" : "idle";
+  }
+  return "unavailable";
+}
+
+/**
+Check the exact durable recovery guards without taking a lease or changing
+the run directory. A detached command can outlive its request and gateway.
+*/
+export function inspectCommandWorkspaceActivity(
+  runDirectory: string,
+  workspaces: readonly string[],
+  quarantined: ReadonlySet<string> = new Set()
+): CommandLeaseActivity {
+  if (!path.isAbsolute(runDirectory) || workspaces.some((workspace) => !path.isAbsolute(workspace))) {
+    return "unavailable";
+  }
+  try {
+    const runIdentity = commandDirectoryIdentity(runDirectory, false);
+    const physicalRun = realpathSync(runDirectory);
+    for (const workspace of workspaces) {
+      const key = commandWorkspaceKey(workspace, { allowMissing: true });
+      const activity = inspectCommandLeaseActivity(
+        commandWorkspaceLeasePath(physicalRun, key), quarantined.has(workspace)
+      );
+      if (activity !== "idle") return activity;
+    }
+    return sameDirectory(physicalRun, runIdentity) && realpathSync(runDirectory) === physicalRun
+      ? "idle"
+      : "unavailable";
+  } catch (error) {
+    // Only a missing run directory establishes that there was no guard to
+    // inspect. An unobservable workspace or a replaced root is different.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      try {
+        lstatSync(runDirectory);
+      } catch (runError) {
+        if (quarantined.size === 0 && (runError as NodeJS.ErrnoException).code === "ENOENT") return "idle";
+      }
+    }
+    return "unavailable";
+  }
+}
+
 /**
 The leases the run directory holds, and what can be said about each.
 */
@@ -1254,8 +1321,17 @@ never opens a network path at all.
 export async function startCommandsServer(
   resolved: ResolvedCommandsScope,
   transport: Transport,
-  scheduler?: CommandScheduler,
-  environment: NodeJS.ProcessEnv = process.env
+  {
+    scheduler,
+    environment = process.env,
+    beginWorkspaceCommand,
+    allowGoalObservation
+  }: {
+    readonly scheduler?: CommandScheduler;
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
+    readonly allowGoalObservation?: (commandId: string) => boolean;
+  } = {}
 ): Promise<{
   readonly server: Awaited<ReturnType<typeof createCommandsMcpServer>>;
   close(): Promise<void>;
@@ -1300,7 +1376,9 @@ export async function startCommandsServer(
       tryAcquireWorkspace: lease.tryAcquire,
       describeWorkspaceBlock: lease.describeBlock,
       reconcileWorkspaceLease: lease.reconcileSettled,
-      ...(scheduler && { scheduler })
+      ...(scheduler && { scheduler }),
+      ...(beginWorkspaceCommand && { beginWorkspaceCommand }),
+      ...(allowGoalObservation && { allowGoalObservation })
     });
     await created.server.connect(transport);
   } catch (error) {

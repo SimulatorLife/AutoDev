@@ -270,7 +270,12 @@ test("the router publishes the quota-axi CLI output with the audit tier removed 
     assert.ok(Number.isFinite(persisted.readAt?.claude));
   } finally {
     await stopRouter(child);
-    rmSync(temporaryHome, { recursive: true, force: true });
+    rmSync(temporaryHome, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100
+    });
   }
 });
 
@@ -428,7 +433,12 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
     );
   } finally {
     await stopRouter(child);
-    rmSync(temporaryHome, { recursive: true, force: true });
+    rmSync(temporaryHome, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100
+    });
   }
 });
 
@@ -529,6 +539,11 @@ test("a quota read that fails publishes no report and leaves the router serving"
     assert.equal(child.exitCode, null);
   } finally {
     await stopRouter(child);
-    rmSync(temporaryHome, { recursive: true, force: true });
+    rmSync(temporaryHome, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100
+    });
   }
 });

@@ -34,6 +34,7 @@ import {
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { AllocationUnavailableError } from "../router/routing.ts";
 import {
   hasRoleContract,
   roleContract
@@ -68,6 +69,7 @@ import {
   type XacpxSessionManager
 } from "./manager.ts";
 import {
+  TERMINAL_XACPX_TASK_STATES as TERMINAL_STATUSES,
   type XacpxGroupRecord,
   xacpxRpcRequestSchema,
   type XacpxRpcResponse,
@@ -144,11 +146,6 @@ export interface XacpxOrchestrationIpcHandle {
   close(): Promise<void>;
 }
 
-const TERMINAL_STATUSES = new Set<XacpxTaskStatus>([
-  "completed",
-  "failed",
-  "cancelled"
-]);
 const ACTIVE_STATUSES = new Set<XacpxTaskStatus>([
   "queued",
   "running",
@@ -381,6 +378,7 @@ export async function startXacpxOrchestrationIpcServer(
           (task) =>
             task.coordinatorSession === session && !isTerminal(task.status)
         ) ||
+      peerController.hasActiveExecutions(session) ||
       peerController.snapshot(session).some((peer) => peer.status === "running")
     );
   }
@@ -390,6 +388,30 @@ export async function startXacpxOrchestrationIpcServer(
       listCoordinatorWorkers(session).length > 0 ||
       coordinatorHasActiveWork(session)
     );
+  }
+
+  function workspaceScopeActivity(session: string, workspace: unknown) {
+    if (
+      typeof workspace !== "string" ||
+      coordinators.get(session)?.workspaceRoot !== validateDelegatedWorkspace(workspace)
+    ) {
+      throw new OrchestrationRpcError(
+        "ORCHESTRATION_INVALID_REQUEST",
+        "Scope activity requires the matching coordinator and workspace."
+      );
+    }
+    if (closingCoordinators.has(session) || hasUnresolvedRecoveryState(session)) {
+      return "unavailable";
+    }
+    if (peerController.snapshot(session).some((peer) => peer.status === "needs_confirmation")) {
+      return "approval_required";
+    }
+    return coordinatorHasActiveWork(session) ||
+      listCoordinatorWorkers(session).some(
+        (worker) => manager.describeSessionActivity(worker.sessionId).state !== "idle"
+      )
+      ? "busy"
+      : "idle";
   }
 
   function cancelRecoveryRecheck(session: string): void {
@@ -865,6 +887,12 @@ export async function startXacpxOrchestrationIpcServer(
     notifyWaiters(task.taskId);
   };
 
+  function recordAllocationFailure(task: XacpxTaskRecord, error: unknown): void {
+    if (!(error instanceof AllocationUnavailableError)) return;
+    task.allocationUnavailable = true;
+    if (error.providerLimitReached) task.allocationLimited = true;
+  }
+
   const applyDelegatedTurnOutcome = (
     task: XacpxTaskRecord,
     execution: DelegatedExecution,
@@ -915,6 +943,7 @@ export async function startXacpxOrchestrationIpcServer(
       return undefined;
     }
     task.status = "failed";
+    recordAllocationFailure(task, outcome.error);
     const message = errorMessage(outcome.error);
     // Partial provider output stays in the owner-scoped task result.
     task.resultText =
@@ -1436,6 +1465,7 @@ export async function startXacpxOrchestrationIpcServer(
                   task.coordinatorSession === coordinatorSession &&
                   !isTerminal(task.status)
               ) ||
+            peerController.hasActiveExecutions(coordinatorSession) ||
             peerController
               .snapshot(coordinatorSession)
               .some(
@@ -1788,6 +1818,11 @@ export async function startXacpxOrchestrationIpcServer(
             "ORCHESTRATION_INVALID_REQUEST",
             "coordinatorSession filter is required"
           );
+        }
+        // The gateway requests this projection through the same affinity-routed
+        // task.list RPC. The public MCP tool does not accept activityOnly.
+        if (filter.activityOnly === true) {
+          return workspaceScopeActivity(coordinatorSession, filter.workspace);
         }
         const statusFilter = nonEmptyString(filter.status);
         const sort = filter.sort === "createdAt" ? "createdAt" : "updatedAt";

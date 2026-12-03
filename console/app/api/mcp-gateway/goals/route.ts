@@ -14,6 +14,7 @@ import {
 } from "../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../src/lib/server/mutation-rejection.ts";
 
+const SIMPLE_GOAL_ACTIONS = new Set(["pause", "resume", "cancel", "clear"]);
 const RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -47,14 +48,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return redirectGoal("failed");
   }
 
-const SIMPLE_GOAL_ACTIONS = new Set(["pause", "resume", "cancel", "clear"]);
   let mutation: ChatgptGoalOperatorMutation;
   if (action && SIMPLE_GOAL_ACTIONS.has(action)) {
-    if (form.size !== 3) return redirectGoal("failed");
+    const reason = form.get("reason")?.trim();
+    if (action === "clear") {
+      if (!reason || reason.length > 300 || form.size !== 4 || form.getAll("reason").length !== 1)
+        return redirectGoal("failed");
+    } else if (form.size !== 3) {
+      return redirectGoal("failed");
+    }
     mutation = {
       action: action as "pause" | "resume" | "cancel" | "clear",
       recordKey,
-      expectedRevision
+      expectedRevision,
+      ...(reason && { reason })
     };
   } else if (action === "reconcile_ambiguous") {
     const dispatchId = (form.get("dispatchId") ?? "").trim();

@@ -59,6 +59,7 @@ export interface TextFieldProperties {
   accepted more than that would collect a value the server refuses.
   */
   readonly maxLength?: number | undefined;
+  readonly required?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly className?: string | undefined;
   /**
@@ -80,6 +81,7 @@ export function TextField({
   placeholder,
   rows,
   maxLength,
+  required,
   disabled,
   className,
   testId,
@@ -102,6 +104,7 @@ export function TextField({
       ...(placeholder !== undefined && { placeholder }),
       ...(rows !== undefined && { rows }),
       ...(maxLength !== undefined && { maxLength }),
+      ...(required !== undefined && { required }),
       ...(disabled !== undefined && { disabled }),
       className: `${controlClass} w-full`,
       ...(testId !== undefined && { "data-text-field": testId }),

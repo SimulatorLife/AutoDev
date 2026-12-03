@@ -279,6 +279,7 @@ export interface ChatgptGoalVerifiedCheckView {
   readonly name: string;
   readonly outcome: "passed" | "failed";
   readonly observedAt: string;
+  readonly startedAt?: string | undefined;
   readonly stale: boolean;
   readonly invalidatedAt: string | null;
   readonly detail?: string | undefined;
@@ -307,6 +308,7 @@ export interface ChatgptGoalDispatchAttemptView {
     | "denied"
     | "expired"
     | "cancelled";
+  readonly progressFingerprint?: string | undefined;
   readonly requestedAt: string;
   readonly claimedAt: string | null;
   readonly settledAt: string | null;
@@ -330,6 +332,7 @@ export interface ChatgptGoalOperatorView {
   readonly revision: number;
   readonly id: string;
   readonly title: string;
+  readonly objective: string | null;
   readonly description: string;
   readonly status: ChatgptGoalStatusView;
   readonly acceptanceCriteria: readonly string[];
@@ -345,8 +348,21 @@ export interface ChatgptGoalOperatorView {
     readonly failedChecks: readonly string[];
     readonly staleChecks: readonly string[];
     readonly missingChecks: readonly string[];
+    readonly remediatedValidatorFailures: readonly string[];
   };
   readonly checkpoints: readonly ChatgptGoalCheckpointView[];
+  readonly commandsRecovery: "idle" | "busy" | "unavailable" | null;
+  readonly clearBlockedReason: string | null;
+  readonly delegatedWork: {
+    readonly totalTasks: number;
+    readonly tasks: readonly {
+      readonly taskId: string;
+      readonly agent: string;
+      readonly role: string;
+      readonly status: string;
+      readonly updatedAt: string;
+    }[];
+  } | null;
   readonly budget: {
     readonly maxContinuations: number;
     readonly maxWallTimeMinutes: number;
@@ -373,6 +389,21 @@ export interface ChatgptGoalOperatorView {
   readonly updatedAt: string;
 }
 
+export const CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES = ["acknowledged", "denied", "ambiguous", "not_sent"] as const;
+
+export interface ChatgptGoalProbeEvidence {
+  readonly probeId: string;
+  readonly role: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly claimedAt: string | null;
+  readonly reportExpiresAt?: string;
+  readonly widgetResourceUri?: string;
+  readonly widgetBridgeOutcome: "not_observed" | typeof CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES[number];
+  readonly widgetReportedAt?: string;
+  readonly hostDelivery: "not_observed";
+}
+
 export interface ChatgptGoalsStatus {
   readonly schema: "autodev-chatgpt-goals-v1";
   readonly observedAt: string;
@@ -380,7 +411,9 @@ export interface ChatgptGoalsStatus {
     | "unqualified"
     | "qualified"
     | "unavailable";
-  readonly userConfirmedContinuationTransport: "qualified" | "unavailable";
+  readonly userConfirmedContinuationTransport: "configured" | "unavailable" | "unknown";
+  readonly userConfirmedContinuationRoles: readonly string[];
+  readonly diagnosticProbes: readonly ChatgptGoalProbeEvidence[] | null;
   readonly goals: readonly ChatgptGoalOperatorView[];
 }
 

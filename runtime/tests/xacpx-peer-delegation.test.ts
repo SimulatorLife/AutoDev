@@ -439,6 +439,10 @@ test(
         }
       });
       assert.notEqual(withdrawnCreate.isError, true);
+      const scopeActivity = () => rpcOk(socketPath, "task.list", {
+        coordinatorSession, workspace, activityOnly: true
+      });
+      assert.equal(await scopeActivity(), "approval_required");
       const withdrawn = await client.callTool({
         name: "peer_cancel",
         arguments: { requestId: "peer-req-withdraw" }
@@ -496,6 +500,7 @@ test(
         arguments: { requestId: "peer-req-cancel", timeoutMs: 2000 }
       });
       assert.notEqual(watchCancelled.isError, true);
+      assert.equal(await scopeActivity(), "busy");
       assert.equal(
         (watchCancelled.structuredContent as XacpxPeerWatchResult).request
           .status,
@@ -513,6 +518,7 @@ test(
         afterLateFinish.structuredContent as XacpxPeerRequestRecord;
       assert.equal(finalCancelled.status, "cancelled");
       assert.equal(finalCancelled.result, undefined);
+      assert.equal(await scopeActivity(), "idle");
     } finally {
       slowGate.resolve();
       await Promise.allSettled([client.close(), transport.close()]);
@@ -1010,6 +1016,15 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
       port: gen2Http.port
     });
 
+    const activityProbe = {
+      coordinatorSession: "coord-gen1", workspace: root, activityOnly: true
+    };
+    assert.equal(await rpcOk(publicSocket, "task.list", activityProbe), "approval_required");
+    const wrongWorkspace = await sendIpc(publicSocket, "task.list", {
+      ...activityProbe, workspace: REPO_ROOT
+    });
+    assert.equal(wrongWorkspace.error?.code, "ORCHESTRATION_INVALID_REQUEST");
+
     // All peer RPCs for coord-gen1 — including peer.watch, peer.confirm, peer.cancel
     // which carry only requestId (no coordinatorSession) — still hit Generation 1!
     const approved = await rpcOk<XacpxPeerRequestRecord>(
@@ -1093,7 +1108,8 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
       [
         "peer.list",
         { callerAlias: "coord-gen1", coordinatorSession: "coord-gen1" }
-      ]
+      ],
+      ["task.list", activityProbe]
     ] as const) {
       const lost = await sendIpc(publicSocket, method, { ...parameters });
       assert.equal(lost.ok, false);

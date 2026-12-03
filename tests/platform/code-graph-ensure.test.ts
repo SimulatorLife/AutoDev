@@ -704,7 +704,9 @@ repo.mkdir()
     encoding="utf-8",
 )
 db_path = str(base / "test.db")
-sock_path = str(base / "test.sock")
+sock_path_1 = str(base / "1.sock")
+sock_path_2 = str(base / "2.sock")
+sock_path_3 = str(base / "3.sock")
 
 def reset_singleton():
     FalkorDBManager._instance = None
@@ -714,7 +716,7 @@ def reset_singleton():
 FalkorDBManager._STARTUP_TIMEOUT_SEC = max(FalkorDBManager._STARTUP_TIMEOUT_SEC, 30)
 
 # 1. Start with a persisted RDB that has the upstream occurrence_index range index.
-mgr = FalkorDBManager(db_path=db_path, socket_path=sock_path)
+mgr = FalkorDBManager(db_path=db_path, socket_path=sock_path_1)
 try:
     with mgr.get_driver().session() as s:
         for label, var in schema_mod.POSITIONAL_IDENTITY_LABELS.items():
@@ -733,7 +735,7 @@ patched.__package__ = "codegraphcontext.tools.indexing"
 spec.loader.exec_module(patched)
 gb_mod.create_graph_schema = patched.create_graph_schema
 
-mgr2 = FalkorDBManager(db_path=db_path, socket_path=sock_path)
+mgr2 = FalkorDBManager(db_path=db_path, socket_path=sock_path_2)
 try:
     gb2 = GraphBuilder(mgr2, JobManager(), asyncio.new_event_loop())
     gb2.delete_repository_from_graph(str(repo))
@@ -743,7 +745,7 @@ finally:
     mgr2.shutdown()
     reset_singleton()
 
-mgr3 = FalkorDBManager(db_path=db_path, socket_path=sock_path)
+mgr3 = FalkorDBManager(db_path=db_path, socket_path=sock_path_3)
 try:
     gb3 = GraphBuilder(mgr3, JobManager(), asyncio.new_event_loop())
     gb3.delete_repository_from_graph(str(repo))

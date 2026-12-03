@@ -9,6 +9,8 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 
 import {
   chatgptPoolServerKey,
@@ -37,7 +39,9 @@ import {
   GOAL_UI_NAME,
   GOAL_UI_STATUS_TOOL,
   GOAL_UI_TOOL,
-  GOAL_UI_URI
+  GOAL_UI_URI,
+  hasGoalContinuationWidget,
+  hasGoalUiResource
 } from "./chatgpt-goal-ui.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
@@ -45,7 +49,19 @@ import {
   closeToolDiscoverySession,
   listPaginatedMcpTools
 } from "./tool-discovery.ts";
-import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
+import {
+  continuationBridgeInputSchema,
+  continuationBridgeOutputSchema,
+  goalProbeStatusInputSchema,
+  goalProbeStatusOutputSchema,
+  probeBridgeInputSchema,
+  probeBridgeOutputSchema,
+  renderGoalProbeInputSchema,
+  renderGoalProbeOutputSchema,
+  requestContinuationInputSchema,
+  requestContinuationOutputSchema,
+  WORKSPACE_CONTROL_SERVER
+} from "./workspace-control.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
   const server = createServer();
@@ -82,8 +98,96 @@ workspace-control route. Local and all other surfaces remain tools-only
 export async function verifyApprovedMcpInventory(
   client: InventoryClient,
   expectedTools: readonly string[],
-  approvedUiTool?: string
+  approvedWorkspacePrefix?: string
 ): Promise<void> {
+  const tools: Tool[] = [];
+  await listPaginatedMcpTools(client, (tool) => { tools.push(tool); });
+  await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
+}
+
+const goalUiInputSchemas = new Map<string, unknown>([
+  [GOAL_UI_TOOL, z.toJSONSchema(renderGoalProbeInputSchema, { target: "draft-7", io: "input" })],
+  [GOAL_UI_STATUS_TOOL, z.toJSONSchema(goalProbeStatusInputSchema, { target: "draft-7", io: "input" })],
+  [GOAL_UI_CLAIM_TOOL, z.toJSONSchema(probeBridgeInputSchema, { target: "draft-7", io: "input" })],
+  [GOAL_CONTINUE_TOOL, z.toJSONSchema(requestContinuationInputSchema, { target: "draft-7", io: "input" })],
+  [GOAL_CONTINUE_BRIDGE_TOOL, z.toJSONSchema(continuationBridgeInputSchema, { target: "draft-7", io: "input" })]
+]);
+
+const goalUiOutputSchemas = new Map<string, unknown>([
+  [GOAL_UI_TOOL, z.toJSONSchema(renderGoalProbeOutputSchema, { target: "draft-7", io: "output" })],
+  [GOAL_UI_CLAIM_TOOL, z.toJSONSchema(probeBridgeOutputSchema, { target: "draft-7", io: "output" })],
+  [GOAL_UI_STATUS_TOOL, z.toJSONSchema(goalProbeStatusOutputSchema, { target: "draft-7", io: "output" })],
+  [GOAL_CONTINUE_TOOL, z.toJSONSchema(requestContinuationOutputSchema, { target: "draft-7", io: "output" })],
+  [GOAL_CONTINUE_BRIDGE_TOOL, z.toJSONSchema(continuationBridgeOutputSchema, { target: "draft-7", io: "output" })]
+]);
+
+function verifyGoalUiSchemas(tool: Tool, shortName: string): void {
+  const input = goalUiInputSchemas.get(shortName);
+  if (input && !isDeepStrictEqual(tool.inputSchema, input)) {
+    throw new ApprovedMcpInventoryError(`Approved goal UI input schema is missing or invalid for ${tool.name}`);
+  }
+  const output = goalUiOutputSchemas.get(shortName);
+  if (output && !isDeepStrictEqual(tool.outputSchema, output)) {
+    throw new ApprovedMcpInventoryError(`Approved goal UI output schema is missing or invalid for ${tool.name}`);
+  }
+}
+
+function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidget: boolean): void {
+  if (!tool.name.startsWith(prefix)) return;
+  const shortName = tool.name.slice(prefix.length);
+  if (
+    (shortName === "set_goal" || shortName === "clear_goal") &&
+    !tool.inputSchema.required?.includes("rawCommand")
+  ) {
+    throw new ApprovedMcpInventoryError("Approved goal command tool is missing required command text");
+  }
+  if (
+    shortName === "update_goal" &&
+    !Object.hasOwn(tool.inputSchema.properties ?? {}, "rawCommand")
+  ) {
+    throw new ApprovedMcpInventoryError("Approved goal update is missing its command input");
+  }
+  const isDiagnostic = shortName === GOAL_UI_TOOL;
+  const isContinuation = shortName === GOAL_CONTINUE_TOOL;
+  const expectedUi = hasContinuationWidget || isDiagnostic ? { resourceUri: GOAL_UI_URI } : undefined;
+  if ((isDiagnostic || isContinuation) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
+    throw new ApprovedMcpInventoryError(
+      "Approved goal UI tool metadata is missing or invalid"
+    );
+  }
+  if (
+    (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL) &&
+    !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
+  ) {
+    throw new ApprovedMcpInventoryError("Approved goal probe claim metadata is missing or invalid");
+  }
+  if (
+    shortName === GOAL_UI_STATUS_TOOL &&
+    (!isDeepStrictEqual(tool._meta?.ui, { visibility: ["model"] }) ||
+      tool.annotations?.readOnlyHint !== true)
+  ) {
+    throw new ApprovedMcpInventoryError(
+      "Approved goal probe status contract is missing or invalid"
+    );
+  }
+  verifyGoalUiSchemas(tool, shortName);
+}
+
+async function verifyListedMcpInventory(
+  client: Omit<InventoryClient, "listTools">,
+  tools: readonly Tool[],
+  expectedTools: readonly string[],
+  approvedWorkspacePrefix?: string
+): Promise<void> {
+  const isApprovedWorkspace = approvedWorkspacePrefix !== undefined;
+  const prefix = approvedWorkspacePrefix ?? "";
+  const workspaceTools = new Set(
+    isApprovedWorkspace
+      ? expectedTools.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length))
+      : []
+  );
+  const approvedResource = hasGoalUiResource(workspaceTools);
+  const continuationWidget = hasGoalContinuationWidget(workspaceTools);
   const capabilities = client.getServerCapabilities();
   if (
     capabilities?.prompts ||
@@ -95,7 +199,7 @@ export async function verifyApprovedMcpInventory(
     );
   }
   const resources = capabilities?.resources;
-  if (approvedUiTool === undefined) {
+  if (!approvedResource) {
     if (resources !== undefined)
       throw new ApprovedMcpInventoryError(
         "Unreviewed MCP resource capability is exposed"
@@ -106,64 +210,18 @@ export async function verifyApprovedMcpInventory(
     );
   }
 
-  const approvedUiPrefix = approvedUiTool?.endsWith(GOAL_UI_TOOL)
-    ? approvedUiTool.slice(0, -GOAL_UI_TOOL.length)
-    : undefined;
-  const approvedClaimTool = approvedUiPrefix === undefined
-    ? undefined
-    : approvedUiPrefix + GOAL_UI_CLAIM_TOOL;
-  const approvedStatusTool = approvedUiPrefix === undefined
-    ? undefined
-    : approvedUiPrefix + GOAL_UI_STATUS_TOOL;
-  const tools: string[] = [];
-  await listPaginatedMcpTools(client, (tool) => {
-    tools.push(tool.name);
-    if (
-      approvedUiTool !== undefined &&
-      (tool.name === approvedUiTool ||
-        (approvedUiPrefix !== undefined &&
-          tool.name === approvedUiPrefix + GOAL_CONTINUE_TOOL)) &&
-      !isDeepStrictEqual(tool._meta?.ui, { resourceUri: GOAL_UI_URI })
-    ) {
-      throw new ApprovedMcpInventoryError(
-        "Approved goal UI tool metadata is missing or invalid"
-      );
-    }
-    if (
-      approvedUiPrefix !== undefined &&
-      (tool.name === approvedClaimTool ||
-        tool.name === approvedUiPrefix + GOAL_CONTINUE_BRIDGE_TOOL) &&
-      !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
-    ) {
-      throw new ApprovedMcpInventoryError(
-        "Approved goal probe claim metadata is missing or invalid"
-      );
-    }
-    if (
-      approvedStatusTool !== undefined &&
-      tool.name === approvedStatusTool &&
-      (!isDeepStrictEqual(tool._meta?.ui, { visibility: ["model"] }) ||
-        tool.annotations?.readOnlyHint !== true ||
-        tool.outputSchema?.type !== "object")
-    ) {
-      throw new ApprovedMcpInventoryError(
-        "Approved goal probe status contract is missing or invalid"
-      );
-    }
-  });
-  if (
-    !isDeepStrictEqual(
-      tools.sort(compareStrings),
-      [...expectedTools].sort(compareStrings)
-    )
-  ) {
-    const missing = expectedTools.filter((tool) => !tools.includes(tool));
+  if (isApprovedWorkspace) {
+    for (const tool of tools) verifyGoalToolMetadata(tool, prefix, continuationWidget);
+  }
+  const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
+  if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {
+    const missing = expectedTools.filter((tool) => !toolNames.includes(tool));
     throw new ApprovedMcpInventoryError(
       `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`
     );
   }
 
-  if (approvedUiTool === undefined) return;
+  if (!approvedResource) return;
   const [listing, templates, resource] = await Promise.all([
     client.listResources({}, { timeout: 20_000 }),
     client.listResourceTemplates({}, { timeout: 20_000 }),
@@ -201,31 +259,67 @@ export async function verifyApprovedMcpInventory(
   }
 }
 
-export async function verifyLiveMcpInventory(
+type LiveMcpInventory = {
+  readonly tools: readonly string[];
+} & (
+  | { readonly status: "ok" }
+  | {
+      readonly status: "initialize-failed" | "listing-failed" | "contract-mismatch";
+      readonly reason: string;
+    }
+);
+
+export async function inspectLiveMcpInventory(
   endpoint: URL,
   key: string,
   expectedTools: readonly string[],
-  approvedUiTool?: string
-): Promise<void> {
-  const client = new Client({ name: "autodev-install-check", version: "1.0.0" });
+  approvedWorkspacePrefix?: string
+): Promise<LiveMcpInventory> {
+  const client = new Client({ name: "autodev-inventory-check", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(endpoint, {
     requestInit: { headers: { Authorization: `Bearer ${key}` } }
   });
+  const tools: Tool[] = [];
   try {
     try {
       await client.connect(transport, { timeout: 20_000 });
     } catch {
-      throw new ApprovedMcpInventoryError("Live MCP initialization failed");
+      return { status: "initialize-failed", tools: [], reason: "Live MCP initialization failed" };
     }
     try {
-      await verifyApprovedMcpInventory(client, expectedTools, approvedUiTool);
+      await listPaginatedMcpTools(client, (tool) => { tools.push(tool); });
+    } catch {
+      return {
+        status: "listing-failed", tools: tools.map((tool) => tool.name),
+        reason: "Live MCP inventory discovery failed"
+      };
+    }
+    const names = tools.map((tool) => tool.name);
+    try {
+      await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
+      return { status: "ok", tools: names };
     } catch (error) {
-      if (error instanceof ApprovedMcpInventoryError) throw error;
-      throw new ApprovedMcpInventoryError("Live MCP inventory discovery failed");
+      return {
+        status: "contract-mismatch",
+        tools: names,
+        reason: error instanceof ApprovedMcpInventoryError
+          ? error.message
+          : "Live MCP capability verification failed"
+      };
     }
   } finally {
     await closeToolDiscoverySession(client, transport);
   }
+}
+
+export async function verifyLiveMcpInventory(
+  endpoint: URL,
+  key: string,
+  expectedTools: readonly string[],
+  approvedWorkspacePrefix?: string
+): Promise<void> {
+  const report = await inspectLiveMcpInventory(endpoint, key, expectedTools, approvedWorkspacePrefix);
+  if (report.status !== "ok") throw new ApprovedMcpInventoryError(report.reason);
 }
 
 function requiredEnvironment(
@@ -443,12 +537,9 @@ async function probeConfiguredSupergateway(
         poolConfig.servers[
           chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)
         ];
-      const approvedUiTool =
-        control?.tools.includes(GOAL_UI_TOOL) &&
-        controlBackend?.kind === "workspace-control" &&
-        controlBackend.role === role &&
-        controlBackend.tools.includes(GOAL_UI_TOOL)
-          ? control.toolPrefix + GOAL_UI_TOOL
+      const approvedWorkspacePrefix =
+        control && controlBackend?.kind === "workspace-control" && controlBackend.role === role
+          ? control.toolPrefix
           : undefined;
       const unauthenticated = await fetch(endpoint, {
         method: "POST",
@@ -501,8 +592,8 @@ async function probeConfiguredSupergateway(
           `external role ${label}: tools/list and capability validation`
         );
         await Promise.all([
-          verifyApprovedMcpInventory(primary, expected, approvedUiTool),
-          verifyApprovedMcpInventory(secondary, expected, approvedUiTool)
+          verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
+          verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
         ]);
       } finally {
         await Promise.allSettled([primary.close(), secondary.close()]);

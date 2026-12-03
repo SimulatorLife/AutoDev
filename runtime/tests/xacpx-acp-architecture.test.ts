@@ -25,6 +25,8 @@ import {
   PROTOCOL_VERSION,
   RequestError
 } from "@agentclientprotocol/sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { renderBridgeMcpCatalogue } from "../src/config/render-bridge-mcp-catalogue.ts";
@@ -75,6 +77,7 @@ import {
   type XacpxTurnEvent
 } from "../src/xacpx/manager.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
+import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -712,6 +715,27 @@ test("XacpxSessionManager resolves binaries, dispatches every transport, and pin
     promptOrTask: "Implement feature"
   });
   assert.equal(workerPlan.kind, "acp");
+
+  const parentSessionId = "chatgpt:orchestrator:AutoDev:conversation";
+  for (const authorizedWorkspaceRoot of [undefined, REPO_ROOT]) {
+    const sessionId = authorizedWorkspaceRoot ? "scoped-delegate" : "caller-supplied-parent";
+    const plan = manager.planDispatch({
+      sessionId,
+      role: "worker",
+      cwd: REPO_ROOT,
+      systemPrompt: "Worker prompt",
+      promptOrTask: "Implement feature",
+      parentSessionId,
+      ...(authorizedWorkspaceRoot && { authorizedWorkspaceRoot })
+    });
+    assert.equal(plan.kind, "acp");
+    const server = plan.launch.acpMcpServers[0];
+    assert.ok(server && "command" in server);
+    const grant = server.env.find((entry) => entry.name === MCP_GRANT_ENV)?.value;
+    const claims = verifySessionGrant(readLocalAdmission(process.env.CODEX_HOME!)!.secret, grant);
+    assert.equal(claims?.session, sessionId);
+    assert.equal(claims?.parentCoordinator, authorizedWorkspaceRoot ? parentSessionId : undefined);
+  }
 
   // Re-dispatching on the same session stays pinned.
   const resumedPlan = manager.planDispatch({
@@ -1409,7 +1433,7 @@ test(
         timeoutMs: 4000
       })) as {
         status: string;
-        task: { status: string; resultText: string };
+        task: XacpxTaskRecord;
       };
     };
     try {
@@ -1436,6 +1460,7 @@ test(
       const quota = await delegate("RETURN_QUOTA_BANNER");
       assert.equal(quota.status, "terminal");
       assert.equal(quota.task.status, "failed");
+      assert.equal(quota.task.allocationUnavailable, undefined);
       assert.equal(quota.task.resultText, banner);
       const cooldown = COOLDOWNS.get(provider);
       assert.equal(cooldown?.kind, "hard");
@@ -1446,7 +1471,40 @@ test(
       assert.ok(reset <= Date.now() + 2_771_000);
       const next = await delegate("MUST_NOT_DISPATCH_COOLING_PROVIDER");
       assert.equal(next.task.status, "failed");
+      assert.equal(next.task.allocationUnavailable, true);
+      assert.equal(next.task.allocationLimited, true);
       assert.match(next.task.resultText, /cooling down/u);
+      await withXacpxLaunchEnvironment(
+        REPO_ROOT,
+        { AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession },
+        ["explorer"],
+        async (environment) => {
+          const launch = resolveMcpCommand("xacpx", environment);
+          const frontend = new Client({ name: "autodev-allocation-evidence", version: "1" });
+          try {
+            await frontend.connect(new StdioClientTransport({
+              command: launch.binary,
+              args: launch.args,
+              env: {
+                XACPX_ORCHESTRATION_SOCKET: socketPath,
+                XACPX_CONFIG: environment.XACPX_CONFIG!,
+                XACPX_STATE: environment.XACPX_STATE!
+              },
+              stderr: "inherit",
+              cwd: REPO_ROOT
+            }));
+            const list = await frontend.callTool({ name: "task_list", arguments: {} });
+            assert.notEqual(list.isError, true);
+            const { tasks } = list.structuredContent as { tasks: XacpxTaskRecord[] };
+            assert.partialDeepStrictEqual(
+              tasks.find((task) => task.taskId === next.task.taskId),
+              { status: "failed", allocationUnavailable: true, allocationLimited: true }
+            );
+          } finally {
+            await frontend.close();
+          }
+        }
+      );
       assert.equal(prompts, 3);
       assert.deepEqual(
         events.map((event) => event.type),

@@ -23,15 +23,17 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
-import { commandInputEquivalence } from "./command-input-revision.ts";
+import { commandInputObservation } from "./command-input-revision.ts";
 import {
   CommandScheduler,
-  type CommandSchedulingEvent
+  type CommandSchedulingEvent,
+  type SettleWorkspaceCommand
 } from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
   type CommandCatalogue,
   type CommandDefinition,
+  commandMayHaveChangedWorkspace,
   commandInputSchema,
   type CommandResult,
   commandResultSchema,
@@ -103,6 +105,8 @@ export interface CommandsServerGrant {
   readonly describeWorkspaceBlock?: () => string;
   readonly reconcileWorkspaceLease?: () => boolean;
   readonly scheduler?: CommandScheduler;
+  readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
+  readonly allowGoalObservation?: (commandId: string) => boolean;
 }
 
 /**
@@ -359,16 +363,20 @@ export function createCommandsMcpServer(
             revocationCheck.unref();
             execution.done = (async () => {
               try {
-                const equivalence = commandInputEquivalence(
+                const inputObservation = commandInputObservation(
                   catalogueRevision,
                   commandId,
                   definition,
                   argv,
-                  grant.scope
+                  grant.scope,
+                  grant.allowGoalObservation?.(commandId)
                 );
                 const outcome = await scheduler.submit({
                   workspace: grant.scope.workspace,
-                  ...(equivalence && { equivalence }),
+                  ...(inputObservation && { inputObservation }),
+                  ...(grant.beginWorkspaceCommand && {
+                    beginWorkspaceCommand: grant.beginWorkspaceCommand
+                  }),
                   commandId,
                   timeoutMs: definition.timeoutMs,
                   readOnly: definition.concurrency === "read_only",
@@ -463,7 +471,14 @@ export function createCommandsMcpServer(
                   await extra.taskStore.storeTaskResult(
                     task.taskId,
                     result.status === "succeeded" ? "completed" : "failed",
-                    resultPayload(result)
+                    resultPayload({
+                      ...result,
+                      cleanupVerified: isCleanupVerified,
+                      workspaceMayHaveChanged: commandMayHaveChangedWorkspace(
+                        result, definition.concurrency === "read_only"
+                      ),
+                      ...(isCleanupVerified && { settledAt: new Date().toISOString() })
+                    })
                   );
                 } else {
                   // The grant ended while the command ran. Its outcome is

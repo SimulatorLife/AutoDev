@@ -33,7 +33,8 @@ export interface ManagedTurnReservation extends LiveProviderAgent {
 }
 
 export type ManagedTurnDenial =
-  AgentLimitReason | "session_turn_in_progress" | "candidate_unavailable";
+  AgentLimitReason | "session_turn_in_progress" | "candidate_unavailable" |
+  "quota_exhausted" | "rate_limited";
 
 /**
 In-memory reservation authority. The Router ingress owns this registry in

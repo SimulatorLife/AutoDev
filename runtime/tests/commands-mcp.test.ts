@@ -13,6 +13,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync
 } from "node:fs";
 import { createServer } from "node:http";
@@ -28,6 +29,8 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { z } from "zod";
 
+import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
@@ -752,13 +755,33 @@ test(
 test(
   "a command that fails is a failed task, and never a completed one",
   {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+    timeout: 20_000
   },
   async () => {
     const root = mkdtempSync(
       path.join(tmpdir(), "autodev-command-failed-task-")
     );
     const scope = scopeFixture(root);
+    const binding = {
+      conversationKey: "1234567890abcdef12345678",
+      role: "orchestrator",
+      session: "commands-goal-verification",
+      workspace: scope.workspace
+    };
+    const goalStoreRoot = path.join(root, "goals");
+    const goals = createChatgptGoalStore(goalStoreRoot, { listBindings: () => [binding] });
+    goals.set(binding, chatgptGoalSetInputSchema.parse({
+      title: "Verify workspace after build",
+      expectedRevision: 0,
+      idempotencyKey: "native-command-assigned-goal",
+      requiredChecks: ["test"]
+    }));
+    assert.equal(goals.recordObservedCheck(binding, {
+      source: "gateway_command", name: "test", outcome: "passed"
+    }), true);
+    const released = Promise.withResolvers<void>();
+    let observedBeforeRelease = false;
     const created = createCommandsMcpServer({
       role: "worker",
       workspaceId: null,
@@ -768,7 +791,7 @@ test(
           typecheck: {
             ...fixture,
             executable: "sh",
-            args: ["-c", "exit 3"],
+            args: ["-c", "printf modified > marker.txt; exit 3"],
             timeoutMs: 15_000
           }
         }
@@ -776,7 +799,12 @@ test(
       scope,
       taskDirectory: taskDirectoryFixture(),
       isAuthorized: () => true,
-      tryAcquireWorkspace: () => inertLease()
+      beginWorkspaceCommand: goals.beginWorkspaceCommand,
+      tryAcquireWorkspace: () => inertLease(() => {
+        observedBeforeRelease =
+          createChatgptGoalStore(goalStoreRoot).get(binding).goal?.verifiedChecks[0]?.stale === true;
+        released.resolve();
+      })
     });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -792,27 +820,22 @@ test(
         createdTask
       );
       const taskId = augmented.task.taskId;
-      let status = "";
-      for (let attempt = 0; attempt < 200; attempt += 1) {
-        const observed = await client.experimental.tasks.getTask(taskId);
-        status = observed.status;
-        if (["completed", "failed", "cancelled"].includes(status))
-          break;
-        await delay(25);
-      }
-      assert.equal(status, "failed");
+      await released.promise;
+      assert.equal(observedBeforeRelease, true);
       const result = await client.experimental.tasks.getTaskResult(
         taskId,
         CallToolResultSchema
       );
-      const payload = result.structuredContent as {
-        commandId: string;
-        status: string;
-        exitCode: number | null;
-      };
+      const payload = result.structuredContent as CommandResult;
+      const terminal = await client.experimental.tasks.getTask(taskId);
+      assert.equal(terminal.status, "failed");
       assert.equal(payload.commandId, "typecheck");
       assert.equal(payload.status, "failed");
       assert.equal(payload.exitCode, 3);
+      assert.equal(readFileSync(path.join(scope.workspace, "marker.txt"), "utf8"), "modified");
+      assert.equal(payload.workspaceMayHaveChanged, true);
+      assert.equal(payload.cleanupVerified, true);
+      assert.ok(Number.isFinite(Date.parse(payload.settledAt ?? "")));
       // The result agrees with the failed task: a tool-level error carrying
       // the observed exit status, not a protocol error.
       assert.equal(result.isError, true);
@@ -823,6 +846,77 @@ test(
     }
   }
 );
+
+test("goal-scoped builds observe freshness without sharing execution", {
+  skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+  timeout: 20_000
+}, async () => {
+  const directory = path.join(tmpdir(), "autodev-command-goal-build-");
+  const root = realpathSync(mkdtempSync(directory));
+  const base = scopeFixture(root);
+  const node = realpathSync(process.execPath);
+  const scope = { ...base, toolchainRoots: [...base.toolchainRoots, path.dirname(node)] };
+  const scheduler = new CommandScheduler();
+  let hasGoal = false;
+  const created = createCommandsMcpServer({
+    role: "worker",
+    workspaceId: null,
+    catalogue: parseCommandCatalogue({
+      version: 1,
+      commands: {
+        build: {
+          ...fixture,
+          executable: "sh",
+          args: ["-c", "sleep 0.5; if [ -f mutate ]; then printf compiled > artifact; fi"],
+          executionClass: "workspace_mutation",
+          timeoutMs: 10_000
+        }
+      }
+    }),
+    scope,
+    taskDirectory: taskDirectoryFixture(),
+    scheduler,
+    allowGoalObservation: (commandId) => hasGoal && commandId === "build",
+    isAuthorized: () => true,
+    tryAcquireWorkspace: () => inertLease()
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "goal-build-observation-test", version: "1.0.0" });
+  try {
+    await created.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const build = async () => {
+      const response = await client.callTool({ name: "build", arguments: {} });
+      assert.notEqual(response.isError, true, JSON.stringify(response));
+      return response.structuredContent as CommandResult;
+    };
+    const outsideGoal = await build();
+    assert.equal(outsideGoal.inputFreshness, undefined);
+
+    hasGoal = true;
+    const observations = await Promise.all([build(), build()]);
+    const { revision } = await observeCommandWorkspaceRevision(scope.workspace);
+    assert.ok(revision);
+    for (const result of observations) {
+      assert.partialDeepStrictEqual(result, {
+        status: "succeeded", inputFreshness: "unchanged", workspaceRevision: revision,
+        cleanupVerified: true, workspaceMayHaveChanged: false
+      });
+    }
+    assert.equal(scheduler.snapshot().executionStarts, 3);
+    assert.equal(scheduler.snapshot().joinedRequests, 0);
+
+    writeFileSync(path.join(scope.workspace, "mutate"), "");
+    const changed = await build();
+    assert.partialDeepStrictEqual(changed, {
+      status: "succeeded", inputFreshness: "changed", workspaceMayHaveChanged: true
+    });
+    assert.equal(changed.workspaceRevision, undefined);
+  } finally {
+    await Promise.allSettled([created.close(), client.close()]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test(
   "two independently admitted MCP clients join one real confined execution",
@@ -835,6 +929,9 @@ test(
       mkdtempSync(path.join(tmpdir(), "autodev-command-shared-"))
     );
     const base = scopeFixture(root);
+    const payload = path.join(base.workspace, "large-input");
+    writeFileSync(payload, "");
+    truncateSync(payload, 1024 ** 3 + 1);
     const scope = {
       ...base,
       toolchainRoots: [
@@ -870,6 +967,7 @@ test(
         scope,
         taskDirectory,
         scheduler,
+        allowGoalObservation: (commandId) => commandId === "typecheck",
         isAuthorized: () => true,
         tryAcquireWorkspace: () => {
           acquisitions++;
@@ -918,11 +1016,16 @@ test(
           CallToolResultSchema
         )
       ]);
+      const observedRevision = (await observeCommandWorkspaceRevision(scope.workspace, undefined, true)).revision;
+      assert.ok(observedRevision);
       for (const response of results) {
         const result = response.structuredContent as CommandResult;
         assert.equal(result.status, "succeeded");
         assert.equal(result.stdout, "shared");
         assert.equal(result.inputFreshness, "unchanged");
+        assert.equal(result.workspaceRevision, observedRevision);
+        assert.equal(result.cleanupVerified, true);
+        assert.equal(result.workspaceMayHaveChanged, false);
       }
       assert.equal(launches, 1);
       assert.equal(acquisitions, 1);

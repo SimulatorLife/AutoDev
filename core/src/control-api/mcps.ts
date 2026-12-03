@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AgentRole } from "../agents/types.ts";
+import { CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES } from "../mcps/types.ts";
 import {
   controlApiRevisionSchema,
   reconciliationViewSchema,
@@ -524,6 +525,7 @@ const chatgptGoalVerifiedCheckViewSchema = z
     name: z.string().min(1),
     outcome: z.enum(["passed", "failed"]),
     observedAt: z.string().min(1),
+    startedAt: z.iso.datetime().optional(),
     stale: z.boolean(),
     invalidatedAt: z.string().min(1).nullable(),
     detail: z.string().exactOptional()
@@ -555,6 +557,7 @@ const chatgptGoalDispatchAttemptViewSchema = z
       "expired",
       "cancelled"
     ]),
+    progressFingerprint: z.string().regex(/^[0-9a-f]{16}$/u).optional(),
     requestedAt: z.string().min(1),
     claimedAt: z.string().min(1).nullable(),
     settledAt: z.string().min(1).nullable(),
@@ -575,7 +578,8 @@ const chatgptGoalVerificationViewSchema = z
     passedChecks: z.array(z.string()).readonly(),
     failedChecks: z.array(z.string()).readonly(),
     staleChecks: z.array(z.string()).readonly(),
-    missingChecks: z.array(z.string()).readonly()
+    missingChecks: z.array(z.string()).readonly(),
+    remediatedValidatorFailures: z.array(z.string()).readonly()
   })
   .readonly();
 const chatgptGoalBudgetViewSchema = z
@@ -616,6 +620,7 @@ export const chatgptGoalOperatorViewSchema = z
     revision: z.number().int().nonnegative(),
     id: z.string().min(1),
     title: z.string().min(1),
+    objective: z.string().min(1).nullable(),
     description: z.string(),
     status: chatgptGoalStatusViewSchema,
     acceptanceCriteria: z.array(z.string()).readonly(),
@@ -627,6 +632,18 @@ export const chatgptGoalOperatorViewSchema = z
     verifiedChecks: z.array(chatgptGoalVerifiedCheckViewSchema).readonly(),
     verification: chatgptGoalVerificationViewSchema,
     checkpoints: z.array(chatgptGoalCheckpointViewSchema).readonly(),
+    commandsRecovery: z.enum(["idle", "busy", "unavailable"]).nullable(),
+    clearBlockedReason: z.string().min(1).nullable(),
+    delegatedWork: z.object({
+      totalTasks: z.number().int().nonnegative(),
+      tasks: z.array(z.object({
+        taskId: z.string().min(1),
+        agent: z.string().min(1),
+        role: z.string().min(1),
+        status: z.string().min(1),
+        updatedAt: z.iso.datetime()
+      }).readonly()).readonly()
+    }).readonly().nullable(),
     budget: chatgptGoalBudgetViewSchema,
     observedUsage: chatgptGoalObservedUsageViewSchema,
     remainingBudget: chatgptGoalRemainingBudgetViewSchema,
@@ -638,6 +655,19 @@ export const chatgptGoalOperatorViewSchema = z
   })
   .readonly();
 
+const chatgptGoalProbeEvidenceSchema = z.strictObject({
+  probeId: z.string().uuid(),
+  role: z.string().min(1).max(64),
+  issuedAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  claimedAt: z.iso.datetime().nullable(),
+  reportExpiresAt: z.iso.datetime().exactOptional(),
+  widgetResourceUri: z.string().max(160).exactOptional(),
+  widgetBridgeOutcome: z.enum(["not_observed", ...CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES]),
+  widgetReportedAt: z.iso.datetime().exactOptional(),
+  hostDelivery: z.literal("not_observed")
+}).readonly();
+
 export const chatgptGoalsStatusSchema = z
   .object({
     schema: z.literal(CHATGPT_GOALS_SCHEMA_ID),
@@ -647,7 +677,9 @@ export const chatgptGoalsStatusSchema = z
       "qualified",
       "unavailable"
     ]),
-    userConfirmedContinuationTransport: z.enum(["qualified", "unavailable"]),
+    userConfirmedContinuationTransport: z.enum(["configured", "unavailable", "unknown"]),
+    userConfirmedContinuationRoles: z.array(externalRoleSchema).readonly(),
+    diagnosticProbes: z.array(chatgptGoalProbeEvidenceSchema).readonly().nullable(),
     goals: z.array(chatgptGoalOperatorViewSchema).readonly()
   })
   .readonly();

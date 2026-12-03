@@ -360,6 +360,58 @@ test("help documents the gateway's external family", async () => {
     assert.ok(help.includes(flag), `help omits ${flag}`);
 });
 
+test("goal recovery CLI requires a settlement note and reads the exact archived clear", async (t) => {
+  const key = "a".repeat(64);
+  assert.throws(
+    () => runMain(["gateway", "goals", "clear", "--record", key, "--revision", "4"], STUBS),
+    /requires a settlement note/u
+  );
+  const output: string[] = [];
+  t.mock.method(process.stdout, "write", (chunk: string | Uint8Array) => {
+    output.push(String(chunk));
+    return true;
+  });
+  const result = await runMain(["gateway", "goals", "last-clear", "--record", key], {
+    gateway: {
+      ...STUBS.gateway,
+      goalLastClear(recordKey) {
+        assert.equal(recordKey, key);
+        return null;
+      }
+    }
+  });
+  assert.equal(result, 0);
+  assert.deepEqual(JSON.parse(output.join("")), { ok: true, receipt: null });
+});
+
+test("goal probe CLI reads only the operator's receipt projection", async (t) => {
+  const help = await capture(["--", "--help"]);
+  assert.match(help, /goals probes/u);
+  assert.throws(
+    () => runMain(["gateway", "goals", "probes", "unexpected"], STUBS),
+    /goals probes does not accept arguments/u
+  );
+  const probes = [{
+    role: "orchestrator",
+    probeId: "5fa375e6-06a6-4d2a-9d24-13d7de70ed1f",
+    issuedAt: "2026-12-03T12:00:00.000Z",
+    expiresAt: "2026-12-03T12:01:00.000Z",
+    claimedAt: "2026-12-03T12:00:01.000Z",
+    widgetBridgeOutcome: "acknowledged" as const,
+    widgetReportedAt: "2026-12-03T12:00:02.000Z",
+    hostDelivery: "not_observed" as const
+  }];
+  const output: string[] = [];
+  t.mock.method(process.stdout, "write", (chunk: string | Uint8Array) => {
+    output.push(String(chunk));
+    return true;
+  });
+  assert.equal(await runMain(["gateway", "goals", "probes"], {
+    gateway: { ...STUBS.gateway, goalProbes: () => probes }
+  }), 0);
+  assert.deepEqual(JSON.parse(output.join("")), { ok: true, probes });
+});
+
 test("gateway task check fails for absent or unqualified surfaces", async () => {
   for (const [roles, expected] of [
     [[], 1],
@@ -430,7 +482,7 @@ test("gateway task check fails for absent or unqualified surfaces", async () => 
 });
 
 test("gateway tool check reports incomplete and complete live inventories", async () => {
-  for (const status of ["delegation-unavailable", "ok"] as const) {
+  for (const status of ["delegation-unavailable", "contract-mismatch", "ok"] as const) {
     const roles = [
       {
         role: "orchestrator",
@@ -439,8 +491,9 @@ test("gateway tool check reports incomplete and complete live inventories", asyn
         actualTools: ["filesystem__read_text_file"],
         missingTools: [],
         unexpectedTools: [],
-        unpublishedContractServers: status === "ok" ? [] : ["xacpx"],
-        missingDelegationTools: status === "ok" ? [] : ["delegate_request"]
+        unpublishedContractServers: status === "delegation-unavailable" ? ["xacpx"] : [],
+        missingDelegationTools: status === "delegation-unavailable" ? ["delegate_request"] : [],
+        ...(status === "contract-mismatch" && { reason: "MCP resource content does not match the approved static UI" })
       }
     ];
     const output: string[] = [];

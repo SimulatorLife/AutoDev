@@ -6,17 +6,19 @@ verified settlement. Never use caller-supplied equivalence keys.
 import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
 import { pathsOverlap } from "@simulatorlife/autodev-data/files";
 
-import type {
-  CommandInputObservationFailure,
-  CommandResult
+import { workspaceDigestFromCommandInputs } from "./command-input-revision.ts";
+import {
+  type CommandInputObservationFailure,
+  commandMayHaveChangedWorkspace,
+  type CommandResult
 } from "./commands-catalogue.ts";
 import type { CommandWorkspaceLease } from "./commands-server.ts";
 
-export interface CommandEquivalence {
+export interface CommandInputObservation {
   /**
-  Trusted effective execution semantics, excluding the input revision.
+  Configured only for commands allowed to share equivalent executions.
   */
-  readonly key: string;
+  readonly coalescingKey?: string;
   /**
   Null means the complete relevant inputs could not be observed.
   */
@@ -30,17 +32,22 @@ export interface CommandEquivalence {
 export type CommandSchedulingEvent =
   "queued" | "execute" | "join" | "reject" | "detach" | "settle";
 
+export type SettleWorkspaceCommand = (
+  result: { readonly mayHaveChanged: boolean; readonly cleanupVerified: boolean }
+) => void;
+
 export interface ScheduledCommand {
   readonly workspace: string;
   readonly commandId: string;
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
   readonly readOnly?: boolean;
-  readonly equivalence?: CommandEquivalence;
+  readonly inputObservation?: CommandInputObservation;
   readonly authorize: () => void;
   readonly acquire: () => CommandWorkspaceLease | null;
   readonly describeBlock?: () => string;
   readonly reconcileSettled?: () => boolean;
+  readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
   readonly run: (
     signal: AbortSignal,
     lease: CommandWorkspaceLease,
@@ -176,7 +183,7 @@ async function readRevision(
   try {
     return signal.aborted
       ? null
-      : ((await request.equivalence?.revision(signal)) ?? null);
+      : ((await request.inputObservation?.revision(signal)) ?? null);
   } catch {
     return null;
   }
@@ -205,6 +212,19 @@ export class CommandScheduler {
   private joinChecks = 0;
   private executionStarts = 0;
   private joinedRequests = 0;
+
+  workspaceActivity(workspace: string): {
+    readonly busy: boolean;
+    readonly quarantinedWorkspaces: readonly string[];
+  } {
+    return {
+      busy: this.queued.some((pending) => pathsOverlap(workspace, pending.request.workspace)) ||
+        this.running.values().some((execution) => pathsOverlap(workspace, execution.first.request.workspace)),
+      quarantinedWorkspaces: this.uncertain.values()
+        .filter((candidate) => pathsOverlap(workspace, candidate))
+        .toArray()
+    };
+  }
 
   snapshot(): CommandSchedulerEvidence {
     return {
@@ -359,8 +379,8 @@ export class CommandScheduler {
   }
 
   private joinCandidate(pending: PendingCommand): RunningCommand | undefined {
-    const equivalence = pending.request.equivalence;
-    if (!equivalence) return undefined;
+    const coalescingKey = pending.request.inputObservation?.coalescingKey;
+    if (coalescingKey === undefined) return undefined;
     return [...this.running].find(
       (execution) =>
         execution.accepting &&
@@ -368,7 +388,7 @@ export class CommandScheduler {
         execution.members.size < MAX_SUBSCRIBERS &&
         execution.first.request.workspace === pending.request.workspace &&
         execution.first.request.commandId === pending.request.commandId &&
-        execution.first.request.equivalence?.key === equivalence.key &&
+        execution.first.request.inputObservation?.coalescingKey === coalescingKey &&
         execution.first.request.readOnly === pending.request.readOnly &&
         pending.attemptedJoin !== execution
     );
@@ -515,6 +535,7 @@ export class CommandScheduler {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let isDeadlineExpired = false;
     let isCommandStarted = false;
+    let settleWorkspaceCommand: SettleWorkspaceCommand | undefined;
     try {
       request.authorize();
       const remaining = request.timeoutMs - (performance.now() - started);
@@ -539,7 +560,7 @@ export class CommandScheduler {
           setExecutionRevision(execution, initialRevision);
           const initialFailure =
             initialRevision === null
-              ? request.equivalence?.failure?.()
+              ? request.inputObservation?.failure?.()
               : undefined;
           // Recheck the actual launching subscriber after asynchronous observation.
           request.authorize();
@@ -551,6 +572,7 @@ export class CommandScheduler {
               started
             );
           } else {
+            if (!request.readOnly) settleWorkspaceCommand = request.beginWorkspaceCommand?.(request.workspace);
             isCommandStarted = true;
             this.executionStarts++;
             observe(request, "execute", started);
@@ -561,7 +583,7 @@ export class CommandScheduler {
               stopAcceptingMembers(execution);
             });
             stopAcceptingMembers(execution);
-            if (request.equivalence) {
+            if (request.inputObservation) {
               // A failed initial observation cannot be repaired by an end
               // observation. Avoid a second expensive scan in that case.
               // The original subscriber may have detached or been revoked
@@ -601,12 +623,17 @@ export class CommandScheduler {
                   ? (initialFailure ??
                     (!observer || observationSignal.aborted
                       ? "observation_cancelled"
-                      : (observer.request.equivalence?.failure?.() ??
+                      : (observer.request.inputObservation?.failure?.() ??
                         "observation_failed")))
+                  : undefined;
+              const workspaceRevision =
+                inputFreshness === "unchanged" && after !== null
+                  ? workspaceDigestFromCommandInputs(after)
                   : undefined;
               result = {
                 ...result,
                 inputFreshness,
+                ...(workspaceRevision && { workspaceRevision }),
                 ...(inputObservationFailure && { inputObservationFailure })
               };
             }
@@ -645,6 +672,22 @@ export class CommandScheduler {
     } finally {
       stopAcceptingMembers(execution);
       clearTimeout(timer);
+      try {
+        // Preserve the launch receipt until physical execution settles,
+        // independently of who reads the command result.
+        settleWorkspaceCommand?.({
+          mayHaveChanged: !isCleanupVerified || commandMayHaveChangedWorkspace(outcome.result, false),
+          cleanupVerified: isCleanupVerified
+        });
+      } catch {
+        isCleanupVerified = false;
+        outcome = failure(
+          request,
+          "infrastructure_error",
+          "Command workspace effects could not be recorded.",
+          started
+        );
+      }
       try {
         lease?.release(isCleanupVerified);
       } catch {

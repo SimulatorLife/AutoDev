@@ -4,7 +4,6 @@ inventory and native Tasks are independent capabilities: an advertised Tasks
 object does not prove that the aggregator can route even tasks/list.
 */
 import { homedir } from "node:os";
-import path from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -15,17 +14,15 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 
-import {
-  qualifiedToolNames,
-  supergatewayConfigSchema
-} from "../config/render-chatgpt-supergateway.ts";
+import { qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
+import { inspectLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { resolveGatewayClient } from "../mcp/gateway-client.ts";
 import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import {
   closeToolDiscoverySession,
-  listPaginatedMcpTools,
-  probeLiveToolListing
+  listPaginatedMcpTools
 } from "../mcp/tool-discovery.ts";
+import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
@@ -36,8 +33,8 @@ import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path
 import { probeEmptyXacpxPeerList } from "../xacpx/discovery-probe.ts";
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
 import {
-  generationPath,
   mcpGatewayAuthPaths,
+  readInstalledMcpGatewayConfig,
   readMcpGatewayState
 } from "./mcp-gateway-service.ts";
 
@@ -135,23 +132,7 @@ function readInstalledGateway(codexHome: string) {
   const key = privateRead(keyFile);
   if (!key)
     throw new Error("The gateway's private ingress key is unavailable.");
-  const generation = generationPath(path.dirname(keyFile), state.generation);
-  // Do not propagate parse errors containing installed configuration text.
-  const config = (() => {
-    try {
-      return supergatewayConfigSchema.parse(
-        JSON.parse(privateRead(path.join(generation, "supergateway.json")))
-      );
-    } catch {
-      throw new Error(
-        "The installed gateway configuration is unavailable or invalid."
-      );
-    }
-  })();
-  if (config.port !== state.mcpPort)
-    throw new Error(
-      "The gateway configuration does not match its installed state."
-    );
+  const config = readInstalledMcpGatewayConfig(codexHome, state);
   return { state, key, config };
 }
 
@@ -225,6 +206,7 @@ export interface GatewayToolListingReport {
     | "initialize-failed"
     | "listing-failed"
     | "inventory-mismatch"
+    | "contract-mismatch"
     | "delegation-unavailable"
     | "contract-incomplete";
   readonly expectedTools: readonly string[];
@@ -233,6 +215,7 @@ export interface GatewayToolListingReport {
   readonly unexpectedTools: readonly string[];
   readonly unpublishedContractServers: readonly string[];
   readonly missingDelegationTools: readonly string[];
+  readonly reason?: string;
 }
 
 function qualifiedPrefix(server: string): string {
@@ -317,14 +300,20 @@ export async function checkGatewayTools(
       const endpoint = new URL(
         `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
       );
-      const listing = await probeLiveToolListing(endpoint, key);
-      return compareGatewayToolInventory(
-        role,
-        servers,
-        expected,
-        listing.tools,
-        listing.status === "ok" ? undefined : listing.status
+      const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
+      const inventory = await inspectLiveMcpInventory(endpoint, key, expected, control?.toolPrefix);
+      const comparison = compareGatewayToolInventory(
+        role, servers, expected, inventory.tools,
+        inventory.status === "initialize-failed" || inventory.status === "listing-failed"
+          ? inventory.status
+          : undefined
       );
+      if (inventory.status === "ok") return comparison;
+      return {
+        ...comparison,
+        status: comparison.status === "ok" ? "contract-mismatch" : comparison.status,
+        reason: inventory.reason
+      };
     })
   );
 }

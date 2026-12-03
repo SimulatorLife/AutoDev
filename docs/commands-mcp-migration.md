@@ -1338,11 +1338,11 @@ still needs the deployed services.
   confined no-write profiles. The proposed catalogue opts tests,
   typechecking, lint and static analysis into verified-input sharing; it does
   not change the operator-approved installed catalogue automatically.
-  Builds remain exclusive workspace mutations without coalescing until
-  generated-output execution semantics are explicitly qualified. The
-  catalogue rejects sharing arbitrary workspace mutations, Git commands
-  and dependency installations; do not reclassify a writable build solely
-  to satisfy the schema.
+  Builds remain exclusive workspace mutations. When a build runs for an
+  active ChatGPT goal, Commands measures inputs before and after execution
+  so a stable build can supply verification evidence. It runs a separate
+  process for every request. The catalogue rejects sharing workspace
+  mutations, Git commands and dependency installations.
   Input observation is conservative: it reads bounded workspace, scratch
   and cache content through the command's confinement, includes file identity
   and metadata, and checks the approved execution semantics. Uncovered links,

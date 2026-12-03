@@ -128,6 +128,36 @@ test("queued cancellation and revocation do not launch another subprocess", asyn
   assert.equal(launches, 0);
 });
 
+test("workspace verification history must settle before command lease release", async () => {
+  const scheduler = new CommandScheduler();
+  const observations: string[] = [];
+  const releases: (boolean | undefined)[] = [];
+  const acquire = () => ({
+    noteCommand() {},
+    release(isVerified?: boolean) { releases.push(isVerified); }
+  });
+  const beginWorkspaceCommand = (workspace: string) => ({ mayHaveChanged }: { mayHaveChanged: boolean }) => {
+    if (mayHaveChanged) {
+      observations.push(workspace);
+      throw new Error("verification record is unavailable");
+    }
+  };
+  const changed = await scheduler.submit(request("/workspace/a", "build", {
+    acquire, beginWorkspaceCommand
+  }));
+  assert.equal(changed.result.status, "infrastructure_error");
+  assert.equal(changed.cleanupVerified, false);
+  assert.deepEqual(scheduler.workspaceActivity("/workspace/a").quarantinedWorkspaces, ["/workspace/a"]);
+  const unchanged = await scheduler.submit(request("/workspace/b", "test", {
+    acquire, beginWorkspaceCommand,
+    run: async () => ({ ...result("test"), inputFreshness: "unchanged" })
+  }));
+  assert.equal(unchanged.result.status, "succeeded");
+  assert.equal(unchanged.cleanupVerified, true);
+  assert.deepEqual(observations, ["/workspace/a"]);
+  assert.deepEqual(releases, [false, true]);
+});
+
 test("uncertain execution cleanup prevents conflicting launches, not disjoint work", async () => {
   const scheduler = new CommandScheduler();
   const finish = Promise.withResolvers<CommandResult>();

@@ -4,6 +4,7 @@ import test from "node:test";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
   AllocationAttemptRejected,
+  AllocationUnavailableError,
   NO_EXCLUDED_CANDIDATES,
   RoutingPolicy,
   type RoutingRuntime,
@@ -27,6 +28,10 @@ setTelemetryExporter(new InMemorySpanExporter());
 const MINIMAX_TEST_MODEL = "MiniMax-test-model";
 const CLAUDE_DEFAULT_TEST_MODEL = "claude-default-test-model";
 const CLAUDE_SMART_TEST_MODEL = "claude-smart-test-model";
+const GENERIC_COOLDOWN = {
+  until: Number.MAX_SAFE_INTEGER, kind: "transient" as const, failureClass: "timeout",
+  resetsAt: null, since: 0
+};
 const MINIMAX_DEFAULT_TEST_MODEL = "MiniMax-default-test-model";
 
 function seeded(seed: number): () => number {
@@ -1191,7 +1196,7 @@ test("the effective allocation verdict names every candidate and why each was re
     ROUTING_POLICY.configFile,
     process.env,
     {
-      isCooling: (provider: string) => provider === "claude",
+      cooldown: (provider: string) => provider === "claude" ? GENERIC_COOLDOWN : null,
       quotaExclusion: (candidate: { provider: string }) =>
         candidate.provider === "copilot"
           ? {
@@ -1271,7 +1276,7 @@ test("the verdict and the selection agree on the candidate the policy would take
     ROUTING_POLICY.config,
     ROUTING_POLICY.configFile,
     process.env,
-    { isCooling: () => false, quotaExclusion: () => null }
+    { cooldown: () => null, quotaExclusion: () => null }
   );
   const verdict = policy.allocationVerdict("explorer");
   const selected = verdict.find((candidate) => candidate.status === "selected");
@@ -1306,12 +1311,40 @@ test("the verdict and the selection agree on the candidate the policy would take
   );
 });
 
+test("allocation exhaustion distinguishes provider limits from other refusals", () => {
+  const policyWithCooldowns = (allRateLimited: boolean) => new RoutingPolicy(
+    ROUTING_POLICY.config,
+    ROUTING_POLICY.configFile,
+    process.env,
+    {
+      cooldown: (provider) => allRateLimited || provider === "claude"
+        ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" }
+        : GENERIC_COOLDOWN,
+      quotaExclusion: () => null
+    }
+  );
+  const limited = policyWithCooldowns(true);
+  assert.equal(limited.allocationVerdict("explorer").find(({ provider }) => provider === "claude")?.reason, "rate_limited");
+  assert.throws(() => limited.selectSessionCandidate("explorer"), (error) =>
+    error instanceof AllocationUnavailableError && error.providerLimitReached
+  );
+  const pinned = limited.allocationVerdict("explorer").find(({ provider }) => provider === "claude");
+  assert.ok(pinned?.model);
+  assert.throws(() => limited.selectSessionCandidate("explorer", {
+    sessionId: "pinned-explorer", role: "explorer", provider: pinned.provider,
+    model: pinned.model!, reasoningEffort: null
+  }), (error) => error instanceof AllocationUnavailableError && error.providerLimitReached);
+  assert.throws(() => policyWithCooldowns(false).selectSessionCandidate("explorer"), (error) =>
+    error instanceof AllocationUnavailableError && !error.providerLimitReached
+  );
+});
+
 test("the allocation trail names every candidate and the one the request used", () => {
   const cooling = new RoutingPolicy(
     ROUTING_POLICY.config,
     ROUTING_POLICY.configFile,
     process.env,
-    { isCooling: () => true }
+    { cooldown: () => GENERIC_COOLDOWN }
   );
   // A role with nothing to serve still answers with the reason each of its
   // candidates was refused.

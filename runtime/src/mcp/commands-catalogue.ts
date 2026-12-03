@@ -339,6 +339,7 @@ export const commandInputObservationFailureSchema = z.enum([
   "observation_error",
   "observation_timeout",
   "observation_cancelled",
+  "observation_capacity",
   "observation_failed"
 ]);
 export type CommandInputObservationFailure = z.infer<
@@ -367,6 +368,17 @@ export const commandResultSchema = z.strictObject({
   Process status is independent of whether its input revision stayed stable.
   */
   inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
-  inputObservationFailure: commandInputObservationFailureSchema.optional()
+  workspaceRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  inputObservationFailure: commandInputObservationFailureSchema.optional(),
+  cleanupVerified: z.boolean().optional(),
+  workspaceMayHaveChanged: z.boolean().optional(),
+  settledAt: z.iso.datetime().optional()
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;
+
+export function commandMayHaveChangedWorkspace(
+  result: CommandResult,
+  isReadOnly: boolean
+): boolean {
+  return !isReadOnly && result.status !== "startup_failure" && result.inputFreshness !== "unchanged";
+}

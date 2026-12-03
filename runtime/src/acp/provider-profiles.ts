@@ -58,6 +58,7 @@ export interface AcpProfileOptions {
   readonly cwd: string;
   readonly systemPrompt: string;
   readonly sessionId: string;
+  readonly parentCoordinator?: string;
   readonly reasoningEffort?: string | null;
   readonly env?: NodeJS.ProcessEnv;
 }
@@ -203,7 +204,8 @@ function buildAcpMcpServers(
     env: options.env ?? process.env,
     launchDirectory: options.cwd,
     role: options.role,
-    session: options.sessionId
+    session: options.sessionId,
+    ...(options.parentCoordinator && { parentCoordinator: options.parentCoordinator })
   });
   const client = resolveGatewayClientPath();
   const environment = options.env ?? process.env;

@@ -72,7 +72,6 @@ import {
   externalMcpBackend,
   hasExternalMcpProfile
 } from "../mcp/chatgpt-filesystem-sandbox.ts";
-import { GOAL_UI_TOOL } from "../mcp/chatgpt-goal-ui.ts";
 import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
 import { verifyLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../mcp/command-scheduler.ts";
@@ -1044,6 +1043,24 @@ export function readMcpGatewayState(
   return result.success ? result.data : undefined;
 }
 
+export function readInstalledMcpGatewayConfig(
+  codexHome: string,
+  state: McpGatewayState
+): ChatgptSupergatewayConfig {
+  const generation = generationPath(mcpGatewayDirectory(codexHome), state.generation);
+  let config: ChatgptSupergatewayConfig;
+  try {
+    const raw = privateRead(path.join(generation, "supergateway.json"));
+    config = supergatewayConfigSchema.parse(JSON.parse(raw));
+  } catch {
+    throw new Error("The installed gateway configuration is unavailable or invalid.");
+  }
+  if (config.port !== state.mcpPort) {
+    throw new Error("The gateway configuration does not match its installed state.");
+  }
+  return config;
+}
+
 /**
 Read completed and pending evidence from the same gateway publication.
 */
@@ -1407,10 +1424,7 @@ export async function verifyPublishedInventory(
         mcpServers: { [role]: surface }
       });
       const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-      const approvedUiTool = control?.tools.includes(GOAL_UI_TOOL)
-        ? control.toolPrefix + GOAL_UI_TOOL
-        : undefined;
-      await verifyLiveMcpInventory(endpoint, key, expected, approvedUiTool);
+      await verifyLiveMcpInventory(endpoint, key, expected, control?.toolPrefix);
     })
   );
 }

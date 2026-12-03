@@ -51,7 +51,8 @@ import {
 import {
   hasXacpxCoordinatorJournal,
   XACPX_COORDINATOR_JOURNAL_ENV,
-  xacpxCheckpointRequiredVersion
+  xacpxCheckpointRequiredVersion,
+  xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
 import {
   createSerialQueue,
@@ -173,11 +174,7 @@ export class RouterIngressSupervisor {
     );
     this.controlTokenFile = controlTokenFileForSocket(this.controlSocket);
     this.releasesDirectory = options.releasesDirectory;
-    this.xacpxJournalDirectory = path.join(
-      this.releasesDirectory,
-      "run",
-      "xacpx-coordinators"
-    );
+    this.xacpxJournalDirectory = xacpxCoordinatorJournalDirectory(this.releasesDirectory);
     // The loaded module identifies the ingress release independently of
     // the worker generations it supervises.
     const releaseDirectory = path.dirname(import.meta.dirname);

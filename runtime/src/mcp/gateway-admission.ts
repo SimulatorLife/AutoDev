@@ -14,6 +14,8 @@ import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { isPathWithin } from "@simulatorlife/autodev-data/files";
+
 import { autodevHome } from "../shared/autodev-home.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import {
@@ -25,11 +27,13 @@ import {
   MCP_FILESYSTEM_READ_ONLY_ENV,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import { createChatgptGoalStore } from "./chatgpt-goals.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
+  readExternalWorkspaceState,
   recordPendingExternalAdmission,
   resolveSelectedExternalWorkspace,
   selectExternalWorkspace
@@ -37,10 +41,31 @@ import {
 import {
   admitWorkspace,
   issueSessionGrant,
-  newGrantSession
+  newGrantSession,
+  type SessionGrantClaims
 } from "./session-grant.ts";
 
 export const MCP_GATEWAY_DIRECTORY = "mcp-gateway";
+
+export function gatewayXacpxCoordinatorSession(
+  surface: "local" | "external",
+  role: string,
+  workspace: string,
+  session: string | undefined
+): string {
+  const namespace = surface === "external" ? "chatgpt" : "local";
+  return `${namespace}:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`;
+}
+
+export function readGatewayGoalCoordinatorCheckpoint(
+  journalRoot: string,
+  binding: { readonly role: string; readonly workspace: string; readonly session: string }
+) {
+  const { role, workspace, session } = binding;
+  return readXacpxCoordinatorCheckpoint(
+    journalRoot, gatewayXacpxCoordinatorSession("external", role, workspace, session), workspace
+  );
+}
 
 export function mcpGatewayDirectory(codexHome: string): string {
   return path.join(codexHome, MCP_GATEWAY_DIRECTORY);
@@ -162,6 +187,7 @@ export function issueLaunchGrant(options: {
   readonly role: string;
   readonly session?: string;
   readonly runtimeSession?: boolean;
+  readonly parentCoordinator?: string;
 }): { grant: string; renew(): string } {
   const home = options.env.HOME?.trim() || homedir();
   const codexHome = options.env.CODEX_HOME?.trim() || path.join(home, ".codex");
@@ -182,6 +208,7 @@ export function issueLaunchGrant(options: {
     ...(options.session
       ? {
           session: options.session,
+          ...(options.parentCoordinator && { parentCoordinator: options.parentCoordinator }),
           ...((options.runtimeSession ?? true) && {
             runtimeSession: true as const
           })
@@ -236,8 +263,45 @@ export function createGatewayAdmission(
       role
     });
   const goals = createChatgptGoalStore(
-    path.join(mcpGatewayDirectory(context.codexHome), "goals")
+    path.join(mcpGatewayDirectory(context.codexHome), "goals"),
+    { listBindings: () => readExternalWorkspaceState(context.codexHome).bindings }
   );
+  const journalRoot = xacpxCoordinatorJournalDirectory(context.codexHome);
+  const resolveDelegatedGoal: NonNullable<GatewayAdmission["resolveDelegatedGoal"]> = (
+    claims: SessionGrantClaims
+  ) => {
+    const coordinator = claims.parentCoordinator;
+    if (!coordinator?.startsWith("chatgpt:") || claims.runtimeSession !== true) return null;
+    try {
+      const binding = readExternalWorkspaceState(context.codexHome).bindings.find((candidate) =>
+        gatewayXacpxCoordinatorSession(
+          "external", candidate.role, candidate.workspace, candidate.session
+        ) === coordinator
+      );
+      if (!binding || !isPathWithin(binding.workspace, claims.workspace)) return null;
+      const current = resolveExternal(binding.conversationKey, binding.role);
+      if (current?.session !== binding.session || current.workspace !== binding.workspace) return null;
+
+      const { conversationKey, role, workspace, session } = binding;
+      const scope = { conversationKey, role, workspace, session };
+      const goal = goals.get(scope).goal;
+      if (!goal || goal.status === "completed" || goal.status === "cancelled") return null;
+      const checkpoint = readXacpxCoordinatorCheckpoint(journalRoot, coordinator, workspace);
+      if (!checkpoint || checkpoint === "unavailable") return null;
+      const ownsRunningTask = checkpoint.tasks.some((task) =>
+        task.status === "running" &&
+        task.workerSession === claims.session &&
+        task.role === claims.role &&
+        task.cwd === claims.workspace &&
+        Date.parse(task.createdAt) >= Date.parse(goal.createdAt)
+      );
+      return ownsRunningTask ? { scope, goalId: goal.id } : null;
+    } catch {
+      // Missing evidence must not change a worker's normal tool admission.
+      return null;
+    }
+  };
+
   // The separate catalogue controller cannot execute client tool calls.
   // Reuse the reviewed policy-discovery workspace: the gateway's own
   // private directory is explicitly inaccessible to confined backends.
@@ -245,6 +309,11 @@ export function createGatewayAdmission(
     secret: admission.secret,
     catalogueWorkspace: context.catalogueWorkspace,
     resolveExternal,
+    resolveDelegatedGoal,
+    delegatedCommandWorkspaces(scope) {
+      const checkpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, scope);
+      return checkpoint === "unavailable" ? null : checkpoint?.tasks.map((task) => task.cwd) ?? [];
+    },
     workspaceControl: {
       list: () => selection.policy.list(),
       resolve: (nomination) => selection.policy.resolve(nomination),
@@ -293,7 +362,6 @@ export function createGatewayAdmission(
         context.codexHome,
         { role, readOnly: isReadOnly, runtimeSource }
       );
-      const coordinatorNamespace = surface === "external" ? "chatgpt" : "local";
       return {
         server,
         command: backend.command,
@@ -305,7 +373,7 @@ export function createGatewayAdmission(
           AUTODEV_XACPX_WORKSPACE: workspace,
           ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
           ...(server === MCP_SERVER_XACPX && {
-            AUTODEV_XACPX_COORDINATOR_SESSION: `${coordinatorNamespace}:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`
+            AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)
           })
         }
       };

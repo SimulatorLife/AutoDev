@@ -1,8 +1,13 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
+import {
+  CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES,
+  type ChatgptGoalProbeEvidence,
+  isChatgptConversationDigest
+} from "@simulatorlife/autodev-core";
+import { pathsOverlap } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import {
@@ -12,6 +17,11 @@ import {
   privateWrite
 } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
+import {
+  type CommandInputObservationFailure,
+  commandInputObservationFailureSchema
+} from "./commands-catalogue.ts";
 
 const MAX_SCOPES = 1024;
 const MAX_RECENT_IDEMPOTENCY_KEYS = 128;
@@ -19,9 +29,17 @@ const IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 const MAX_RECORD_BYTES = 256 * 1024;
 const MAX_CHECKPOINTS = 32;
 const MAX_VERIFIED_CHECKS = 32;
+const MAX_WORKSPACE_PROGRESS_OPERATIONS = 512;
+const MAX_CONSECUTIVE_FAILURES = 3;
+const ACTIVE_COMMAND_MESSAGE = "A Commands execution is still active or awaiting workspace recovery.";
+const REPEATED_FAILURES_MESSAGE = `Blocked after ${MAX_CONSECUTIVE_FAILURES} consecutive fresh check failures.`;
 const MAX_RECENT_DISPATCHES = 16;
+export const GOAL_PROBE_PERMIT_TTL_MS = 60_000;
+const GOAL_PROBE_BRIDGE_WINDOW_MS = 60_000;
+const PROBE_RECEIPT_RETENTION_MS = 10 * 60_000;
+const MAX_PROBE_RECEIPTS = 256;
 export const CONTINUATION_PERMIT_TTL_MS = 15 * 60_000;
-const CONTINUATION_SETTLEMENT_WINDOW_MS = 60_000;
+export const CONTINUATION_SETTLEMENT_WINDOW_MS = 60_000;
 const GOAL_RECORD_NAME = /^[0-9a-f]{64}\.json$/u;
 const ROLE_PATTERN = /^[a-z0-9-]+$/u;
 const SESSION_PATTERN = /^[A-Za-z0-9_.:-]{8,128}$/u;
@@ -48,7 +66,7 @@ export type ParsedChatgptGoalCommand =
 /**
 Strictly parse an explicitly submitted user `/goal` command.
 Rejects leading indentation, quoted/blockquoted/code-fenced examples,
-assistant/tool prefixes, generated continuation prompts, and control bytes.
+assistant/tool prefixes, generated continuation prompts, and NUL bytes.
 */
 export function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
   if (
@@ -70,6 +88,70 @@ export function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
   if (trimmed === "clear") return { kind: "clear" };
   if (trimmed.length > 1000) return { kind: "none" };
   return { kind: "start", objective: trimmed };
+}
+
+export const goalProbeBridgeOutcomeSchema = z.enum(CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES);
+export type GoalProbeBridgeOutcome = z.infer<typeof goalProbeBridgeOutcomeSchema>;
+
+const goalProbeReceiptSchema = z.strictObject({
+  conversationDigest: z.string().regex(RECORD_KEY_PATTERN),
+  role: z.string().max(64).regex(ROLE_PATTERN),
+  receiptId: z.string().uuid(),
+  issuedAt: z.number().int().nonnegative().safe(),
+  claimedAt: z.number().int().nonnegative().safe().nullable(),
+  widgetResourceUri: z.string().max(160).optional(),
+  reportAuthorizationDigest: z.string().regex(RECORD_KEY_PATTERN).optional(),
+  bridgeReport: z.strictObject({
+    outcome: goalProbeBridgeOutcomeSchema,
+    reportedAt: z.number().int().nonnegative().safe()
+  }).optional()
+}).refine((receipt) =>
+  (!receipt.reportAuthorizationDigest && !receipt.bridgeReport && !receipt.widgetResourceUri) || receipt.claimedAt !== null
+);
+const goalProbeHistorySchema = z.strictObject({
+  version: z.literal(1),
+  receipts: z.array(goalProbeReceiptSchema).max(MAX_PROBE_RECEIPTS)
+});
+
+type GoalProbeReceipt = z.infer<typeof goalProbeReceiptSchema>;
+
+function probeReceiptProtectedUntil(receipt: GoalProbeReceipt): number {
+  const permitExpiry = receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS;
+  return receipt.claimedAt === null || receipt.bridgeReport
+    ? permitExpiry
+    : Math.max(permitExpiry, receipt.claimedAt + GOAL_PROBE_BRIDGE_WINDOW_MS);
+}
+
+export function goalProbeReceiptEvidence(receipt: GoalProbeReceipt): Omit<ChatgptGoalProbeEvidence, "role"> {
+  return {
+    probeId: receipt.receiptId,
+    issuedAt: new Date(receipt.issuedAt).toISOString(),
+    expiresAt: new Date(receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS).toISOString(),
+    claimedAt: receipt.claimedAt === null ? null : new Date(receipt.claimedAt).toISOString(),
+    ...(receipt.claimedAt !== null && {
+      reportExpiresAt: new Date(receipt.claimedAt + GOAL_PROBE_BRIDGE_WINDOW_MS).toISOString()
+    }),
+    ...(receipt.widgetResourceUri && { widgetResourceUri: receipt.widgetResourceUri }),
+    widgetBridgeOutcome: receipt.bridgeReport?.outcome ?? "not_observed",
+    ...(receipt.bridgeReport && { widgetReportedAt: new Date(receipt.bridgeReport.reportedAt).toISOString() }),
+    hostDelivery: "not_observed" as const
+  };
+}
+
+// A diagnostic can run without an authorized workspace.
+export interface GoalProbeScope {
+  readonly conversationKey: string;
+  readonly role: string;
+  readonly workspace: string | null;
+  readonly session: string | null;
+}
+
+export interface GoalProbeReceiptStore {
+  issue(conversationKey: string, role: string, receiptId: string, now: number): void;
+  claim(scope: GoalProbeScope, receiptId: string, revision: number | null, widgetResourceUri: string, now: number): string | null;
+  report(scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome, now: number): boolean;
+  get(conversationKey: string, role: string, now: number): GoalProbeReceipt | null;
+  listRecent(now?: number): readonly ChatgptGoalProbeEvidence[];
 }
 
 const revisionSchema = z.number().int().nonnegative().safe();
@@ -102,6 +184,17 @@ const evidenceItemSchema = z
   .refine((value) => !value.includes("\0"));
 const checkNameSchema = z.string().trim().regex(CHECK_NAME_PATTERN);
 const requiredChecksSchema = z.array(checkNameSchema).max(8);
+export const CHATGPT_GOAL_VERIFICATION_COMMANDS = [
+  "typecheck",
+  "test",
+  "lint",
+  "build",
+  "knip",
+  "knip_production",
+  "duplicates",
+  "duplicates_similar"
+] as const;
+const declaredChecksSchema = z.array(z.enum(CHATGPT_GOAL_VERIFICATION_COMMANDS)).max(8);
 
 // Callers cannot self-attest `completed`; only gateway verification can set it.
 const goalInputStatusSchema = z.enum([
@@ -160,6 +253,8 @@ const verifiedCheckSchema = z.strictObject({
   name: checkNameSchema,
   outcome: z.enum(["passed", "failed"]),
   observedAt: z.iso.datetime(),
+  startedAt: z.iso.datetime().optional(),
+  workspaceRevision: z.string().regex(RECORD_KEY_PATTERN).optional(),
   stale: z.boolean().default(false),
   invalidatedAt: z.iso.datetime().nullable().default(null),
   detail: z
@@ -201,6 +296,8 @@ const dispatchAttemptSchema = z.strictObject({
   revision: revisionSchema,
   mode: z.enum(["user_confirmed", "automatic"]),
   status: continuationDispatchOutcomeSchema,
+  progressFingerprint: z.string().regex(/^[0-9a-f]{16}$/u).optional(),
+  observedProgress: z.number().nonnegative().int().safe().optional(),
   requestedAt: z.iso.datetime(),
   claimedAt: z.iso.datetime().nullable().default(null),
   settledAt: z.iso.datetime().nullable().default(null),
@@ -218,13 +315,15 @@ const observedUsageSchema = z.strictObject({
   continuationsDispatched: z.number().int().nonnegative().default(0),
   consecutiveNoProgress: z.number().int().nonnegative().default(0),
   consecutiveFailures: z.number().int().nonnegative().default(0),
+  lastDispatchProgress: z.number().nonnegative().int().safe().default(0),
   activeElapsedMs: z.number().int().nonnegative().default(0),
   lastResumedAt: z.iso.datetime().nullable().default(null),
+  // Older records retain the last accepted report fingerprint.
   lastProgressFingerprint: z
     .string()
     .regex(/^[0-9a-f]{16}$/u)
     .nullable()
-    .default(null),
+    .optional(),
   lastDispatchAt: z.iso.datetime().nullable().default(null)
 });
 export type ChatgptGoalObservedUsage = z.infer<typeof observedUsageSchema>;
@@ -241,6 +340,12 @@ const continuationBudgetSchema = z.strictObject({
 });
 const defaultContinuationBudget = () => continuationBudgetSchema.parse({});
 
+const rawGoalCommandSchema = z.string().max(1024);
+const goalStartCommandSchema = rawGoalCommandSchema.refine(
+  (command) => parseChatgptGoalCommand(command).kind === "start",
+  "Expected an exact /goal <objective> command starting at the beginning of the message."
+);
+
 export const chatgptGoalSetInputSchema = z.strictObject({
   expectedRevision: revisionSchema,
   idempotencyKey: idempotencyKeySchema,
@@ -250,9 +355,9 @@ export const chatgptGoalSetInputSchema = z.strictObject({
   // pre-upgrade set receipts can still be replayed with their original input.
   acceptanceCriteria: checklistSchema.optional(),
   remainingWork: checklistSchema.optional(),
-  requiredChecks: requiredChecksSchema.optional(),
+  requiredChecks: declaredChecksSchema.optional(),
   budget: continuationBudgetSchema.optional(),
-  rawCommand: boundedTextSchema.optional(),
+  rawCommand: goalStartCommandSchema.optional(),
   workspace: z.string().trim().min(1).max(4096).optional(),
   status: z.literal("open").default("open"),
   progressPercent: z.number().int().min(0).max(100).default(0),
@@ -261,6 +366,10 @@ export const chatgptGoalSetInputSchema = z.strictObject({
   continuationRequest: continuationRequestSchema.default("not_requested")
 });
 export type ChatgptGoalSetInput = z.infer<typeof chatgptGoalSetInputSchema>;
+
+export const chatgptGoalStartToolInputSchema = chatgptGoalSetInputSchema.extend({
+  rawCommand: goalStartCommandSchema
+});
 
 const callerStopCodeSchema = z.enum([
   "user_paused",
@@ -279,7 +388,7 @@ export const chatgptGoalUpdateInputSchema = z
     description: boundedTextSchema.optional(),
     acceptanceCriteria: checklistSchema.optional(),
     remainingWork: checklistSchema.optional(),
-    requiredChecks: requiredChecksSchema.optional(),
+    requiredChecks: declaredChecksSchema.optional(),
     status: goalInputStatusSchema.optional(),
     stopCode: callerStopCodeSchema.optional(),
     stopMessage: z
@@ -314,6 +423,15 @@ export type ChatgptGoalUpdateInput = z.infer<
   typeof chatgptGoalUpdateInputSchema
 >;
 
+export const chatgptGoalUpdateToolInputSchema = chatgptGoalUpdateInputSchema
+  .safeExtend({ rawCommand: rawGoalCommandSchema.optional() })
+  .refine(({ rawCommand, status, humanSteering }) => {
+    if (rawCommand === undefined) return status !== "paused" || humanSteering === true;
+    const command = parseChatgptGoalCommand(rawCommand).kind;
+    return (command === "pause" && status === "paused") ||
+      (command === "resume" && status === "open");
+  }, "Use the exact /goal pause or /goal resume command for the corresponding status.");
+
 export const chatgptGoalMutationInputSchema = z.strictObject({
   expectedRevision: revisionSchema,
   idempotencyKey: idempotencyKeySchema
@@ -322,10 +440,18 @@ export type ChatgptGoalMutationInput = z.infer<
   typeof chatgptGoalMutationInputSchema
 >;
 
+export const chatgptGoalClearToolInputSchema = chatgptGoalMutationInputSchema.extend({
+  rawCommand: rawGoalCommandSchema.refine(
+    (command) => parseChatgptGoalCommand(command).kind === "clear",
+    "Expected the exact /goal clear command."
+  )
+});
+
 const goalSchema = z
   .strictObject({
     id: z.string().uuid(),
     title: titleSchema,
+    objective: boundedTextSchema.optional(),
     description: boundedTextSchema,
     // Default only for records written before these fields were introduced.
     acceptanceCriteria: checklistSchema.default([]),
@@ -341,6 +467,12 @@ const goalSchema = z
       .max(MAX_VERIFIED_CHECKS)
       .default([]),
     lastWorkspaceMutationAt: z.iso.datetime().nullable().default(null),
+    workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
+    verificationPlanChangedAt: z.iso.datetime().nullable().default(null),
+    workspaceProgressOperations: z.array(z.string().regex(/^[0-9a-f]{64}$/u))
+      .max(MAX_WORKSPACE_PROGRESS_OPERATIONS).default([]),
+    validationProgressChecks: z.array(checkNameSchema).max(MAX_VERIFIED_CHECKS).default([]),
+    lastProviderBlockerAt: z.iso.datetime().optional(),
     checkpoints: z.array(checkpointSchema).max(MAX_CHECKPOINTS).default([]),
     observedUsage: observedUsageSchema.default(defaultObservedUsage),
     stopReason: stopReasonSchema.nullable().default(null),
@@ -375,6 +507,7 @@ export interface ChatgptGoalVerificationSummary {
   readonly failedChecks: readonly string[];
   readonly staleChecks: readonly string[];
   readonly missingChecks: readonly string[];
+  readonly remediatedValidatorFailures: readonly string[];
 }
 
 export interface ChatgptGoalRemainingBudget {
@@ -389,12 +522,14 @@ const mutationResponseSchema = z.strictObject({
   revision: revisionSchema,
   goalId: z.string().uuid().nullable(),
   goalStatus: goalPersistedStatusSchema.optional(),
+  workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
   verificationStatus: z
     .enum(["verified", "failed", "stale", "unverified"])
     .optional(),
   missingChecks: z.array(checkNameSchema).optional(),
   failedChecks: z.array(checkNameSchema).optional(),
   staleChecks: z.array(checkNameSchema).optional(),
+  remediatedValidatorFailures: z.array(checkNameSchema).optional(),
   stopReason: stopReasonSchema.nullable().optional()
 });
 
@@ -413,12 +548,27 @@ const receiptV2Schema = z.strictObject({
   expiresAt: z.number().safe()
 });
 
+const operatorClearReceiptSchema = z.strictObject({
+  source: z.literal("operator_attestation"),
+  revision: revisionSchema,
+  clearedAt: z.iso.datetime(),
+  reason: z.string().trim().min(1).max(300).refine((value) => !value.includes("\0")),
+  goal: goalSchema
+});
+export type ChatgptGoalOperatorClearReceipt = z.infer<typeof operatorClearReceiptSchema>;
+
 const storedGoalV1Schema = z.strictObject({
   version: z.literal(1),
   scopeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
   revision: revisionSchema,
   goal: goalSchema.nullable(),
-  receipts: z.array(receiptV1Schema).max(MAX_RECENT_IDEMPOTENCY_KEYS)
+  receipts: z.array(receiptV1Schema).max(MAX_RECENT_IDEMPOTENCY_KEYS),
+  lastOperatorClear: operatorClearReceiptSchema.optional()
+});
+
+const settlementReceiptSchema = z.strictObject({
+  digest: z.string().regex(RECORD_KEY_PATTERN),
+  expiresAt: z.number().int().nonnegative().safe()
 });
 
 const storedGoalV2Schema = z
@@ -431,11 +581,18 @@ const storedGoalV2Schema = z
       .nullable(),
     revision: revisionSchema,
     goal: goalSchema.nullable(),
-    receipts: z.array(receiptV2Schema).max(MAX_RECENT_IDEMPOTENCY_KEYS)
+    receipts: z.array(receiptV2Schema).max(MAX_RECENT_IDEMPOTENCY_KEYS),
+    settlementDigest: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
+    settlementReceipts: z.array(settlementReceiptSchema).max(MAX_RECENT_DISPATCHES).optional(),
+    lastOperatorClear: operatorClearReceiptSchema.optional()
   })
   .refine(
     (record) => (record.goal === null) === (record.ownerScopeDigest === null),
     "Active goals must record an owning binding digest; cleared records must not."
+  )
+  .refine(
+    (record) => !record.settlementDigest || record.goal?.inFlightDispatch?.status === "claimed",
+    "Settlement authorization requires an active continuation claim."
   );
 
 const storedGoalSchema = z.union([storedGoalV1Schema, storedGoalV2Schema]);
@@ -465,8 +622,18 @@ export interface ChatgptGoalScope {
 }
 
 export interface ChatgptGoalUpdateOptions {
+  readonly requiresResumeCommand?: boolean;
+  readonly resumeBlockedReason?: string;
   readonly hasActiveWork?: boolean;
+  readonly workspaceRevision?: string | null;
+  readonly workspaceRevisionFailure?: CommandInputObservationFailure;
   readonly now?: number;
+}
+
+export interface ChatgptGoalProviderBlocker {
+  readonly startedAt: string;
+  readonly observedAt: string;
+  readonly limitReached?: true;
 }
 
 export interface ChatgptGoalContinuationContext {
@@ -477,9 +644,13 @@ export interface ChatgptGoalContinuationContext {
     | "user_confirmed_only"
     | "qualified"
     | "unavailable";
+  readonly transportUnavailableReason?: string;
+  readonly unclaimableDispatchId?: string;
   readonly hasActiveWork?: boolean;
   readonly activeWorkSummary?: string;
+  readonly requiresHumanInput?: boolean;
   readonly providerBlockedReason?: string;
+  readonly observedProviderBlocker?: ChatgptGoalProviderBlocker;
   readonly now?: number;
 }
 
@@ -524,23 +695,33 @@ export interface ChatgptGoalOperatorRecord {
   readonly remainingBudget: ChatgptGoalRemainingBudget;
 }
 
-export type ChatgptGoalOperatorAction =
-  | {
-      readonly action: "pause" | "resume" | "cancel" | "clear";
-      readonly recordKey: string;
-      readonly expectedRevision: number;
-      readonly reason?: string;
-    }
+type GoalOperatorActionTarget = {
+  readonly recordKey: string;
+  readonly expectedRevision: number;
+  readonly reason?: string;
+};
+
+export type ChatgptGoalOperatorAction = GoalOperatorActionTarget & (
+  | { readonly action: "pause" | "resume" | "cancel" }
+  | { readonly action: "clear" }
   | {
       readonly action: "reconcile_ambiguous";
-      readonly recordKey: string;
-      readonly expectedRevision: number;
       readonly dispatchId: string;
       readonly outcome: "acknowledged" | "cancelled";
-      readonly reason?: string;
-    };
+    }
+);
+
+const workspaceInvalidationsSchema = z.record(z.string().uuid(), z.iso.datetime());
+const commandMutationSchema = z.strictObject({
+  id: z.string().uuid(),
+  workspace: z.string().refine(path.isAbsolute)
+});
+const commandMutationsSchema = z.array(commandMutationSchema).max(MAX_SCOPES);
+type PendingCommandMutation = z.infer<typeof commandMutationSchema>;
 
 export interface ChatgptGoalStore {
+  readonly probeReceipts: GoalProbeReceiptStore;
+  assertUnboundRegistration(conversationKey: string, expectedRevision: number): void;
   get(binding: ChatgptGoalScope): {
     readonly status: "set" | "empty";
     readonly revision: number;
@@ -564,12 +745,25 @@ export interface ChatgptGoalStore {
       readonly outcome: "passed" | "failed";
       readonly detail?: string;
       readonly observedAt?: string;
+      readonly startedAt?: string;
+      readonly expectedGoalId?: string;
+      readonly workspaceRevision?: string;
+      readonly stale?: boolean;
     }
   ): boolean;
   recordWorkspaceMutation(
     binding: ChatgptGoalScope,
-    observedAt?: string
+    observation?: {
+      readonly observedAt?: string;
+      readonly expectedGoalId?: string;
+      readonly observedProgress?: string;
+    }
   ): boolean;
+  recordSharedWorkspaceMutation(workspace: string): void;
+  hasActiveGoalForWorkspace(workspace: string): boolean;
+  beginWorkspaceCommand(workspace: string): SettleWorkspaceCommand;
+  pendingWorkspaceCommands(workspace: string): readonly PendingCommandMutation[];
+  recoverWorkspaceCommands(commands: readonly PendingCommandMutation[]): void;
   beginContinuationDispatch(
     binding: ChatgptGoalScope,
     context: ChatgptGoalContinuationContext
@@ -580,13 +774,20 @@ export interface ChatgptGoalStore {
       readonly dispatchId: string;
       readonly outcome: Exclude<ChatgptGoalDispatchStatus, "pending">;
       readonly reason?: string;
+      readonly settlementToken?: string;
+      readonly observedProviderBlocker?: ChatgptGoalProviderBlocker;
       readonly now?: number;
     }
-  ): { readonly settled: boolean; readonly status: ChatgptGoalDispatchStatus | null };
+  ): {
+    readonly settled: boolean;
+    readonly status: ChatgptGoalDispatchStatus | null;
+    readonly settlementToken?: string;
+  };
   listOperatorGoals(
     bindings?: readonly ChatgptGoalBindingReference[],
     now?: number
   ): readonly ChatgptGoalOperatorRecord[];
+  getLastOperatorClear(recordKey: string): ChatgptGoalOperatorClearReceipt | null;
   applyOperatorAction(
     action: ChatgptGoalOperatorAction,
     now?: number
@@ -601,6 +802,14 @@ function digest(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+function canSettleDispatch(
+  status: ChatgptGoalDispatchStatus, settlementDigest: string | undefined, token: string | undefined
+): boolean {
+  if (status !== "claimed") return token === undefined;
+  if (!token || !settlementDigest) return false;
+  return timingSafeEqual(Buffer.from(digest(token), "hex"), Buffer.from(settlementDigest, "hex"));
+}
+
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value !== null && typeof value === "object") {
@@ -611,6 +820,20 @@ function canonical(value: unknown): string {
       .join(",")}}`;
   }
   return JSON.stringify(value) ?? "null";
+}
+
+function probeConversationDigest(conversationKey: string): string {
+  return digest(canonical(["goal-probe", conversationKey]));
+}
+
+function probeReportDigest(scope: GoalProbeScope, receiptId: string, revision: number | null, token: string): string {
+  return digest(canonical([
+    "goal-probe-report", scope.conversationKey, scope.role, scope.workspace, scope.session, receiptId, revision, token
+  ]));
+}
+
+function goalConversationDigest(conversationKey: string): string {
+  return digest(canonical(["conversation", conversationKey]));
 }
 
 export function goalBindingDigests(binding: ChatgptGoalScope): {
@@ -629,20 +852,25 @@ export function goalBindingDigests(binding: ChatgptGoalScope): {
     );
   }
   return {
-    conversation: digest(canonical(["conversation", conversationKey])),
+    conversation: goalConversationDigest(conversationKey),
     scope: digest(
       canonical([conversationKey, role, path.resolve(workspace), session])
     )
   };
 }
 
+function isGoalExecutionActive(status: ChatgptGoalStatus): boolean {
+  return status === "open" || status === "completion_requested";
+}
+
 export function computeGoalActiveElapsedMs(
-  goal: Pick<ChatgptGoal, "status" | "observedUsage" | "createdAt">,
+  goal: Pick<ChatgptGoal, "status" | "observedUsage" | "createdAt" | "updatedAt">,
   now: number = Date.now()
 ): number {
   let elapsed = goal.observedUsage.activeElapsedMs;
-  if (goal.status === "open") {
-    const startSource = goal.observedUsage.lastResumedAt ?? goal.createdAt;
+  if (isGoalExecutionActive(goal.status)) {
+    const startSource = goal.observedUsage.lastResumedAt ??
+      (goal.status === "completion_requested" ? goal.updatedAt : goal.createdAt);
     const started = Date.parse(startSource);
     if (Number.isFinite(started) && now > started) {
       elapsed += now - started;
@@ -652,15 +880,19 @@ export function computeGoalActiveElapsedMs(
 }
 
 export function computeGoalRemainingBudget(
-  goal: Pick<ChatgptGoal, "status" | "budget" | "observedUsage" | "createdAt">,
+  goal: Pick<ChatgptGoal, "status" | "budget" | "observedUsage" | "createdAt" | "updatedAt" | "inFlightDispatch">,
   now: number = Date.now()
 ): ChatgptGoalRemainingBudget {
   const activeElapsedMs = computeGoalActiveElapsedMs(goal, now);
   const maxWallMs = goal.budget.maxWallTimeMinutes * 60_000;
+  // Attempts written before acceptance accounting already spent their slot.
+  const reserved = goal.inFlightDispatch?.progressFingerprint === undefined ? 0 : 1;
   return {
     continuationsRemaining: Math.max(
       0,
-      goal.budget.maxContinuations - goal.observedUsage.continuationsDispatched
+      goal.budget.maxContinuations -
+        goal.observedUsage.continuationsDispatched -
+        reserved
     ),
     activeElapsedMs,
     wallTimeMinutesRemaining: Math.max(
@@ -675,6 +907,81 @@ export function computeGoalRemainingBudget(
   };
 }
 
+function compareGoalChecks(left: ChatgptGoalVerifiedCheck, right: ChatgptGoalVerifiedCheck): number {
+  const orderTime = (check: ChatgptGoalVerifiedCheck) => Date.parse(
+    check.source === "gateway_command" ? (check.startedAt ?? check.observedAt) : check.observedAt
+  );
+  return orderTime(left) - orderTime(right) ||
+    Date.parse(left.observedAt) - Date.parse(right.observedAt);
+}
+
+function latestGoalChecks(checks: readonly ChatgptGoalVerifiedCheck[]) {
+  const latestByName = new Map<string, ChatgptGoalVerifiedCheck>();
+  for (const check of checks) {
+    const prior = latestByName.get(check.name);
+    if (
+      !prior ||
+      compareGoalChecks(check, prior) >= 0
+    ) {
+      latestByName.set(check.name, check);
+    }
+  }
+  return latestByName;
+}
+
+function isValidatorFailure(check: ChatgptGoalVerifiedCheck): boolean {
+  return check.source === "gateway_xacpx_validator" && check.outcome === "failed";
+}
+
+function latestValidatorFailure(
+  checks: readonly ChatgptGoalVerifiedCheck[]
+): ChatgptGoalVerifiedCheck | null {
+  let latest: ChatgptGoalVerifiedCheck | null = null;
+  for (const check of checks) {
+    if (isValidatorFailure(check) && (!latest || Date.parse(check.observedAt) > Date.parse(latest.observedAt))) {
+      latest = check;
+    }
+  }
+  return latest;
+}
+
+function isGoalCheckStale(check: ChatgptGoalVerifiedCheck): boolean {
+  return (
+    check.stale ||
+    check.startedAt === undefined ||
+    (check.source === "gateway_xacpx_validator" && check.outcome === "passed")
+  );
+}
+
+function hasNewVerificationRequirements(
+  goal: Pick<ChatgptGoal, "acceptanceCriteria" | "requiredChecks">,
+  patch: Pick<ChatgptGoalUpdateInput, "acceptanceCriteria" | "requiredChecks">
+): boolean {
+  const acceptanceCriteria = patch.acceptanceCriteria ?? goal.acceptanceCriteria;
+  const requiredChecks: readonly string[] = patch.requiredChecks ?? goal.requiredChecks;
+  if (
+    goal.acceptanceCriteria.some((criterion) => !acceptanceCriteria.includes(criterion)) ||
+    goal.requiredChecks.some((check) => !requiredChecks.includes(check))
+  ) {
+    throw new Error("Completion requirements already recorded for this goal must be retained.");
+  }
+
+  return acceptanceCriteria.some((criterion) => !goal.acceptanceCriteria.includes(criterion)) ||
+    requiredChecks.some((check) => !goal.requiredChecks.includes(check));
+}
+
+function invalidateGoalChecks(
+  checks: readonly ChatgptGoalVerifiedCheck[],
+  invalidatedAt: string,
+  startedBy = Infinity
+): ChatgptGoalVerifiedCheck[] {
+  return checks.map((check) =>
+    check.stale || Date.parse(check.startedAt ?? check.observedAt) > startedBy
+      ? check
+      : { ...check, stale: true, invalidatedAt }
+  );
+}
+
 /**
 Evaluate independent, gateway-observed verification checks on a goal.
 Caller-reported `evidence` strings never count as verified checks.
@@ -682,26 +989,30 @@ Caller-reported `evidence` strings never count as verified checks.
 export function evaluateGoalVerification(
   goal: Pick<
     ChatgptGoal,
-    "acceptanceCriteria" | "remainingWork" | "requiredChecks" | "verifiedChecks"
+    "acceptanceCriteria" | "remainingWork" | "requiredChecks" | "verifiedChecks" | "workspaceRevisionFailure"
   >
 ): ChatgptGoalVerificationSummary {
-  // Latest check per check name governs its current state.
-  const latestByName = new Map<string, ChatgptGoalVerifiedCheck>();
-  for (const check of goal.verifiedChecks) {
-    const prior = latestByName.get(check.name);
-    if (
-      !prior ||
-      Date.parse(check.observedAt) >= Date.parse(prior.observedAt)
-    ) {
-      latestByName.set(check.name, check);
-    }
-  }
-
+  const latestByName = latestGoalChecks(goal.verifiedChecks);
+  const validatorFailure = latestValidatorFailure(goal.verifiedChecks);
+  const validatorFailureAt = validatorFailure ? Date.parse(validatorFailure.observedAt) : Infinity;
+  const hasValidatorRemediation =
+    validatorFailure !== null &&
+    goal.requiredChecks.length > 0 &&
+    goal.requiredChecks.every((name) => {
+      const check = latestByName.get(name);
+      return check?.source === "gateway_command" &&
+        check.outcome === "passed" &&
+        !isGoalCheckStale(check) &&
+        Date.parse(check.startedAt ?? "") > validatorFailureAt;
+    });
+  const remediatedValidatorFailures: string[] = [];
   const passedChecks: string[] = [];
   const failedChecks: string[] = [];
   const staleChecks: string[] = [];
   for (const [name, check] of latestByName) {
-    if (check.stale) {
+    if (hasValidatorRemediation && isValidatorFailure(check)) {
+      remediatedValidatorFailures.push(name);
+    } else if (isGoalCheckStale(check)) {
       staleChecks.push(name);
     } else if (check.outcome === "passed") {
       passedChecks.push(name);
@@ -720,18 +1031,17 @@ export function evaluateGoalVerification(
   let status: ChatgptGoalVerificationStatus;
   if (failedChecks.length > 0) {
     status = "failed";
-  } else if (
-    goal.requiredChecks.length > 0 &&
-    goal.requiredChecks.some((name) => staleChecks.includes(name))
-  ) {
+  } else if (goal.requiredChecks.some((name) => staleChecks.includes(name))) {
     status = "stale";
   } else if (missingChecks.length > 0) {
     status = "unverified";
   } else if (
     goal.acceptanceCriteria.length > 0 &&
     goal.remainingWork.length === 0 &&
-    passedChecks.length > 0 &&
-    staleChecks.length === 0
+    goal.requiredChecks.length > 0 &&
+    goal.requiredChecks.every((name) => passedChecks.includes(name)) &&
+    staleChecks.length === 0 &&
+    goal.workspaceRevisionFailure !== "observation_capacity"
   ) {
     status = "verified";
   } else if (passedChecks.length === 0 && staleChecks.length > 0) {
@@ -745,11 +1055,12 @@ export function evaluateGoalVerification(
     passedChecks,
     failedChecks,
     staleChecks,
-    missingChecks
+    missingChecks,
+    remediatedValidatorFailures: remediatedValidatorFailures.sort(SORT_KEY)
   };
 }
 
-function progressFingerprint(
+function checkpointFingerprint(
   goal: Pick<
     ChatgptGoal,
     | "acceptanceCriteria"
@@ -760,6 +1071,11 @@ function progressFingerprint(
     | "verifiedChecks"
   >
 ): string {
+  const checks = Array.from(latestGoalChecks(goal.verifiedChecks), ([name, check]) => [
+    name,
+    { outcome: check.outcome, stale: isGoalCheckStale(check) }
+  ] as const);
+  const verifiedChecks = Object.fromEntries(checks);
   return digest(
     canonical({
       acceptanceCriteria: goal.acceptanceCriteria,
@@ -767,14 +1083,34 @@ function progressFingerprint(
       progressPercent: goal.progressPercent,
       progressSummary: goal.progressSummary,
       evidence: goal.evidence,
-      verifiedChecks: goal.verifiedChecks.map((check) => ({
-        name: check.name,
-        outcome: check.outcome,
-        stale: check.stale,
-        observedAt: check.observedAt
-      }))
+      verifiedChecks
     })
   ).slice(0, 16);
+}
+
+function countObservedProgress(goal: ChatgptGoal): number {
+  return goal.workspaceProgressOperations.length + goal.validationProgressChecks.length;
+}
+
+function countNoProgressDispatch(usage: ChatgptGoalObservedUsage, observedProgress: number): number {
+  if (usage.continuationsDispatched === 0 || observedProgress > usage.lastDispatchProgress) return 0;
+  return usage.consecutiveNoProgress + 1;
+}
+
+function accountSettledDispatch(
+  usage: ChatgptGoalObservedUsage,
+  attempt: ChatgptGoalDispatchAttempt
+): ChatgptGoalObservedUsage {
+  if (attempt.status !== "acknowledged" || attempt.progressFingerprint === undefined)
+    return usage;
+  const observedProgress = attempt.observedProgress ?? usage.lastDispatchProgress;
+  return {
+    ...usage,
+    continuationsDispatched: usage.continuationsDispatched + 1,
+    consecutiveNoProgress: countNoProgressDispatch(usage, observedProgress),
+    lastDispatchProgress: observedProgress,
+    lastDispatchAt: attempt.settledAt ?? attempt.requestedAt
+  };
 }
 
 function appendCheckpoint(
@@ -782,9 +1118,7 @@ function appendCheckpoint(
   revision: number,
   recordedAt: string
 ): ChatgptGoalCheckpoint[] {
-  const verifiedCheckCount = goal.verifiedChecks.filter(
-    (check) => !check.stale && check.outcome === "passed"
-  ).length;
+  const verifiedCheckCount = evaluateGoalVerification(goal).passedChecks.length;
   const entry: ChatgptGoalCheckpoint = {
     revision,
     recordedAt,
@@ -793,7 +1127,7 @@ function appendCheckpoint(
     progressSummary: goal.progressSummary,
     remainingWorkCount: goal.remainingWork.length,
     verifiedCheckCount,
-    fingerprint: progressFingerprint(goal)
+    fingerprint: checkpointFingerprint(goal)
   };
   const combined = [...goal.checkpoints, entry];
   return combined.length > MAX_CHECKPOINTS
@@ -811,28 +1145,14 @@ function pushRecentDispatch(
     : next;
 }
 
-function cancelInFlightDispatch(
+function cancelUnclaimedDispatch(
   goal: ChatgptGoal,
   nowIso: string,
   reason: string
 ): Pick<ChatgptGoal, "inFlightDispatch" | "recentDispatches"> {
-  if (
-    !goal.inFlightDispatch ||
-    goal.inFlightDispatch.status === "ambiguous"
-  ) {
+  if (goal.inFlightDispatch?.status !== "pending") {
     return {
       inFlightDispatch: goal.inFlightDispatch,
-      recentDispatches: goal.recentDispatches
-    };
-  }
-  if (goal.inFlightDispatch.status === "claimed") {
-    return {
-      inFlightDispatch: {
-        ...goal.inFlightDispatch,
-        status: "ambiguous",
-        settledAt: nowIso,
-        reason
-      },
       recentDispatches: goal.recentDispatches
     };
   }
@@ -848,6 +1168,34 @@ function cancelInFlightDispatch(
   };
 }
 
+function reconcileAmbiguousDispatch(
+  goal: ChatgptGoal,
+  reconciliation: {
+    readonly dispatchId: string;
+    readonly outcome: "acknowledged" | "cancelled";
+    readonly settledAt: string;
+    readonly reason: string;
+  }
+): ChatgptGoal {
+  const attempt = goal.inFlightDispatch;
+  if (attempt?.status !== "ambiguous" || attempt.dispatchId !== reconciliation.dispatchId) {
+    throw new Error("No matching ambiguous continuation dispatch is awaiting reconciliation.");
+  }
+  const reconciled: ChatgptGoalDispatchAttempt = {
+    ...attempt,
+    status: reconciliation.outcome,
+    settledAt: reconciliation.settledAt,
+    reason: reconciliation.reason
+  };
+  return {
+    ...goal,
+    inFlightDispatch: null,
+    stopReason: goal.stopReason?.code === "transport_ambiguous" ? null : goal.stopReason,
+    recentDispatches: pushRecentDispatch(goal.recentDispatches, reconciled),
+    observedUsage: accountSettledDispatch(goal.observedUsage, reconciled)
+  };
+}
+
 function markDispatchAmbiguous(
   goal: ChatgptGoal,
   attempt: ChatgptGoalDispatchAttempt,
@@ -857,7 +1205,7 @@ function markDispatchAmbiguous(
   return {
     ...goal,
     inFlightDispatch: { ...attempt, status: "ambiguous", settledAt, reason },
-    stopReason: {
+    stopReason: goal.stopReason ?? {
       code: "transport_ambiguous",
       message: reason,
       recordedAt: settledAt
@@ -865,18 +1213,21 @@ function markDispatchAmbiguous(
   };
 }
 
-function recoverExpiredDispatch(goal: ChatgptGoal, now: number): ChatgptGoal {
+function recoverInactiveDispatch(goal: ChatgptGoal, revision: number, now: number): ChatgptGoal {
   const attempt = goal.inFlightDispatch;
   if (!attempt || attempt.status === "ambiguous") return goal;
   if (attempt.status === "pending") {
-    const expiry = Date.parse(attempt.requestedAt) + CONTINUATION_PERMIT_TTL_MS;
-    if (now < expiry) return goal;
+    const expiredAt = Date.parse(attempt.requestedAt) + CONTINUATION_PERMIT_TTL_MS;
+    const isSuperseded = attempt.revision !== revision;
+    if (!isSuperseded && now < expiredAt) return goal;
     return {
       ...goal,
-      ...cancelInFlightDispatch(
+      ...cancelUnclaimedDispatch(
         goal,
-        new Date(expiry).toISOString(),
-        "The continuation permit expired before the gateway recorded a claim."
+        isSuperseded ? goal.updatedAt : new Date(expiredAt).toISOString(),
+        isSuperseded
+          ? "The goal revision changed before the gateway recorded a claim."
+          : "The continuation permit expired before the gateway recorded a claim."
       )
     };
   }
@@ -904,6 +1255,146 @@ function assertClearableDispatch(goal: ChatgptGoal): void {
   }
 }
 
+function assertGoalCanReopen(goal: ChatgptGoal, now: number, options: ChatgptGoalUpdateOptions): void {
+  if (goal.status === "paused" || goal.status === "blocked") {
+    if (options.requiresResumeCommand) {
+      throw new Error("Resuming a paused or blocked goal requires the exact /goal resume command.");
+    }
+    if (options.resumeBlockedReason) throw new Error(options.resumeBlockedReason);
+  }
+  const remaining = computeGoalRemainingBudget(goal, now);
+  if (remaining.continuationsRemaining <= 0) {
+    throw new Error("Continuation turn budget is exhausted; clear the goal before starting new work.");
+  }
+  if (remaining.wallTimeMinutesRemaining <= 0) {
+    throw new Error("Active wall-time budget is exhausted; clear the goal before starting new work.");
+  }
+  assertSettledDispatchBeforeResume(goal);
+}
+
+function assertSettledDispatchBeforeResume(goal: ChatgptGoal): void {
+  if (goal.inFlightDispatch?.status === "claimed") {
+    throw new Error("Wait for the claimed continuation to settle before resuming.");
+  }
+  if (goal.inFlightDispatch?.status === "ambiguous") {
+    throw new Error("Reconcile the ambiguous continuation dispatch before resuming.");
+  }
+}
+
+function goalUpdateStopReason(
+  goal: ChatgptGoal,
+  status: ChatgptGoalStatus,
+  input: ChatgptGoalUpdateInput,
+  recordedAt: string
+): ChatgptGoalStopReason | null {
+  if (status === "open") return goal.status === "open" ? goal.stopReason : null;
+  const { stopCode, stopMessage, progressSummary, reconcileOutcome } = input;
+  const isUserPauseAfterBudgetStop = input.status === "paused" && isBudgetPaused(goal);
+  if (!isUserPauseAfterBudgetStop && !stopCode && (!stopMessage || reconcileOutcome) && status === goal.status) {
+    return goal.stopReason;
+  }
+  if (stopCode) return { code: stopCode, message: stopMessage ?? `Goal stopped (${stopCode}).`, recordedAt };
+  switch (status) {
+    case "paused": {
+      return { code: "user_paused", message: stopMessage ?? "Goal paused.", recordedAt };
+    }
+    case "cancelled": {
+      return { code: "user_cancelled", message: stopMessage ?? "Goal cancelled.", recordedAt };
+    }
+    case "blocked": {
+      return {
+        code: "external_blocker",
+        message: stopMessage ?? (progressSummary || goal.progressSummary || "Goal blocked."),
+        recordedAt
+      };
+    }
+    default: {
+      return goal.stopReason;
+    }
+  }
+}
+
+function isBudgetPaused(goal: ChatgptGoal): boolean {
+  return goal.status === "paused" && (
+    goal.stopReason?.code === "budget_continuations_exhausted" ||
+    goal.stopReason?.code === "budget_wall_time_exhausted"
+  );
+}
+
+export function canRequestGoalCompletion(goal: ChatgptGoal): boolean {
+  return isGoalExecutionActive(goal.status) || isBudgetPaused(goal) ||
+    (goal.status === "blocked" && goal.stopReason?.code === "transport_unavailable");
+}
+
+function verifyGoalCompletion(
+  candidate: ChatgptGoal,
+  previous: ChatgptGoal,
+  options: ChatgptGoalUpdateOptions,
+  nowIso: string,
+  hasPendingCommand: () => boolean
+): { readonly goal: ChatgptGoal; readonly verification?: ChatgptGoalVerificationSummary } {
+  if (candidate.status !== "completion_requested") return { goal: candidate };
+  if (!canRequestGoalCompletion(previous)) {
+    throw new Error("Resume the paused or blocked goal before requesting completion.");
+  }
+  if (candidate.acceptanceCriteria.length === 0 || candidate.evidence.length === 0) {
+    throw new Error("Completion requests require acceptance criteria and evidence; verification is not yet available.");
+  }
+  if (candidate.remainingWork.length > 0) {
+    throw new Error("Completion cannot be requested while remaining work is recorded.");
+  }
+  let goal = candidate;
+  if (options.workspaceRevisionFailure === "observation_capacity") {
+    goal = { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure };
+  } else if (options.workspaceRevision !== undefined) {
+    goal = {
+      ...goal,
+      workspaceRevisionFailure: options.workspaceRevisionFailure ??
+        (options.workspaceRevision === null ? goal.workspaceRevisionFailure : undefined),
+      verifiedChecks: goal.verifiedChecks.map((check) =>
+        check.source === "gateway_command" && check.outcome === "passed" && !check.stale &&
+        check.workspaceRevision !== options.workspaceRevision
+          ? { ...check, stale: true, invalidatedAt: nowIso }
+          : check
+      )
+    };
+  }
+  const verification = evaluateGoalVerification(goal);
+  if (
+    verification.status === "verified" && goal.inFlightDispatch === null &&
+    options.hasActiveWork === false && !hasPendingCommand()
+  ) {
+    return {
+      goal: {
+        ...goal,
+        status: "completed",
+        observedUsage: { ...goal.observedUsage, lastResumedAt: null },
+        continuationRequest: "not_requested",
+        stopReason: {
+          code: "completed_verified",
+          message: `Verified by gateway checks: ${verification.passedChecks.join(", ")}.`,
+          recordedAt: nowIso
+        }
+      },
+      verification
+    };
+  }
+  if (!isGoalExecutionActive(previous.status)) {
+    goal = {
+      ...goal,
+      status: previous.status,
+      observedUsage: { ...goal.observedUsage, lastResumedAt: null },
+      stopReason: previous.stopReason,
+      continuationRequest: "not_requested"
+    };
+  }
+  return { goal, verification };
+}
+
+const continuationPreemptingStatuses = new Set<ChatgptGoalStatus>([
+  "paused", "cancelled", "blocked", "completion_requested"
+]);
+
 function bankActiveElapsed(
   goal: ChatgptGoal,
   now: number,
@@ -911,7 +1402,7 @@ function bankActiveElapsed(
   nowIso: string
 ): ChatgptGoalObservedUsage {
   const currentElapsed = computeGoalActiveElapsedMs(goal, now);
-  if (nextStatus === "open") {
+  if (isGoalExecutionActive(nextStatus)) {
     return {
       ...goal.observedUsage,
       activeElapsedMs: currentElapsed,
@@ -925,16 +1416,69 @@ function bankActiveElapsed(
   };
 }
 
+function prepareGoalForContinuation(
+  goal: ChatgptGoal,
+  revision: number,
+  now: number,
+  nowIso: string
+): { readonly goal: ChatgptGoal; readonly revision: number } {
+  const updated: ChatgptGoal = {
+    ...goal,
+    observedUsage: bankActiveElapsed(goal, now, "open", nowIso),
+    updatedAt: nowIso
+  };
+  if (goal.status === "open") return { goal: updated, revision };
+  if (revision === Number.MAX_SAFE_INTEGER) throw new Error(REVISION_LIMIT_ERROR);
+
+  const reopened: ChatgptGoal = { ...updated, status: "open", stopReason: null };
+  const nextRevision = revision + 1;
+  return {
+    goal: { ...reopened, checkpoints: appendCheckpoint(reopened, nextRevision, nowIso) },
+    revision: nextRevision
+  };
+}
+
+function providerAllocationStop(
+  blocker: ChatgptGoalProviderBlocker
+): Pick<ChatgptGoalStopReason, "code" | "message"> {
+  return blocker.limitReached
+    ? {
+        code: "provider_quota_or_rate_limit",
+        message: "The AutoDev Router could not allocate delegated work because all eligible providers reached a quota or rate limit."
+      }
+    : {
+        code: "external_blocker",
+        message: "The AutoDev Router could not allocate an eligible provider for delegated work."
+      };
+}
+
+function newProviderBlocker(
+  goal: ChatgptGoal,
+  blocker: ChatgptGoalProviderBlocker | undefined,
+  now: number
+): ChatgptGoalProviderBlocker | null {
+  if (!blocker) return null;
+  const started = Date.parse(blocker.startedAt);
+  const observed = Date.parse(blocker.observedAt);
+  const previous = goal.lastProviderBlockerAt ? Date.parse(goal.lastProviderBlockerAt) : -Infinity;
+  return started >= Date.parse(goal.createdAt) &&
+    observed >= started &&
+    observed <= now &&
+    observed > previous
+    ? blocker
+    : null;
+}
+
 function stopGoalBeforeDispatch(
   goal: ChatgptGoal,
-  status: "paused" | "blocked",
+  status: "paused" | "blocked" | "cancelled",
   stopReason: ChatgptGoalStopReason,
   now: number,
   revision: number
 ): ChatgptGoal {
   const stoppedGoal: ChatgptGoal = {
     ...goal,
-    ...cancelInFlightDispatch(goal, stopReason.recordedAt, stopReason.message),
+    ...cancelUnclaimedDispatch(goal, stopReason.recordedAt, stopReason.message),
     status,
     continuationRequest: "not_requested",
     observedUsage: bankActiveElapsed(goal, now, status, stopReason.recordedAt),
@@ -947,6 +1491,199 @@ function stopGoalBeforeDispatch(
   };
 }
 
+function goalWallTimeStopReason(goal: ChatgptGoal, now: number): ChatgptGoalStopReason | null {
+  if (!isGoalExecutionActive(goal.status) || computeGoalRemainingBudget(goal, now).wallTimeMinutesRemaining > 0) return null;
+  return {
+    code: "budget_wall_time_exhausted",
+    message: `Maximum active execution time (${String(goal.budget.maxWallTimeMinutes)} minutes) reached.`,
+    recordedAt: new Date(now).toISOString()
+  };
+}
+
+function goalBudgetStopBeforeReservation(
+  goal: ChatgptGoal,
+  remaining: ChatgptGoalRemainingBudget,
+  now: number
+): Pick<ChatgptGoalStopReason, "code" | "message"> | null {
+  if (!goal.inFlightDispatch && remaining.continuationsRemaining <= 0) {
+    return {
+      code: "budget_continuations_exhausted",
+      message: `Maximum continuation turns (${String(goal.budget.maxContinuations)}) reached.`
+    };
+  }
+  // An already authorized claim can still deliver and must be accounted for.
+  return goal.inFlightDispatch?.status === "claimed" ? null : goalWallTimeStopReason(goal, now);
+}
+
+function stopGoalAtClaim(
+  goal: ChatgptGoal,
+  blocker: ChatgptGoalProviderBlocker | undefined,
+  now: number,
+  revision: number
+): ChatgptGoal | null {
+  const recordedAt = new Date(now).toISOString();
+  const providerBlocker = newProviderBlocker(goal, blocker, now);
+  if (providerBlocker) {
+    return stopGoalBeforeDispatch(
+      { ...goal, lastProviderBlockerAt: providerBlocker.observedAt },
+      "blocked",
+      { ...providerAllocationStop(providerBlocker), recordedAt },
+      now,
+      revision
+    );
+  }
+  if (goal.observedUsage.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+    return stopGoalBeforeDispatch(
+      goal,
+      "blocked",
+      { code: "repeated_failures", message: REPEATED_FAILURES_MESSAGE, recordedAt },
+      now,
+      revision
+    );
+  }
+  const stopReason = goalWallTimeStopReason(goal, now);
+  return stopReason ? stopGoalBeforeDispatch(goal, "paused", stopReason, now, revision) : null;
+}
+
+function continuationSettlementStop(
+  goal: ChatgptGoal,
+  now: number,
+  didHostDeny: boolean
+): { readonly status: "paused" | "blocked"; readonly reason: ChatgptGoalStopReason } | null {
+  const budgetStop = goalWallTimeStopReason(goal, now);
+  if (budgetStop) return { status: "paused", reason: budgetStop };
+  if (!didHostDeny || !isGoalExecutionActive(goal.status)) return null;
+  return {
+    status: "blocked",
+    reason: {
+      code: "transport_unavailable",
+      message: "The widget reported that ChatGPT rejected the continuation. Resolve the host rejection before resuming.",
+      recordedAt: new Date(now).toISOString()
+    }
+  };
+}
+
+type ContinuationWaitState = {
+  readonly revision: number;
+  readonly remainingBudget: ChatgptGoalRemainingBudget;
+  readonly nowIso: string;
+};
+
+function waitForExistingDispatch(
+  attempt: ChatgptGoalDispatchAttempt,
+  { revision, remainingBudget, nowIso }: ContinuationWaitState
+): ChatgptGoalContinuationDispatchResult {
+  if (attempt.status === "ambiguous") {
+    const message = "Previous continuation dispatch outcome is ambiguous; reconcile before dispatching another turn.";
+    return {
+      dispatched: false,
+      stopped: false,
+      requiresReconciliation: true,
+      stopReason: { code: "transport_ambiguous", message, recordedAt: nowIso },
+      revision,
+      message,
+      remainingBudget
+    };
+  }
+  return {
+    dispatched: false,
+    stopped: false,
+    waitReason: "dispatch_in_flight",
+    revision,
+    message: "A continuation dispatch is already in flight for this goal.",
+    remainingBudget
+  };
+}
+
+function continuationAvailability(
+  context: ChatgptGoalContinuationContext,
+  { revision, remainingBudget, nowIso }: ContinuationWaitState,
+  hasPendingCommand: () => boolean
+): ChatgptGoalContinuationDispatchResult | null {
+  const isAutomaticUnavailable =
+    context.mode === "automatic" && context.transportState === "user_confirmed_only";
+  if (isAutomaticUnavailable || context.transportState === "unavailable" || context.transportState === "unqualified") {
+    const message = isAutomaticUnavailable
+      ? "Automatic unattended continuation requires a live-qualified native turn-readiness signal; use user-confirmed continuation instead."
+      : context.transportUnavailableReason ?? "Continuation transport is currently unavailable.";
+    return {
+      dispatched: false,
+      stopped: false,
+      stopReason: { code: "transport_unavailable", message, recordedAt: nowIso },
+      revision,
+      message,
+      remainingBudget
+    };
+  }
+  if (!context.hasActiveWork && !hasPendingCommand()) return null;
+  return {
+    dispatched: false,
+    stopped: false,
+    waitReason: context.requiresHumanInput
+      ? "human_input_or_approval_required"
+      : "active_work_in_progress",
+    revision,
+    message: context.activeWorkSummary ??
+      "Active commands, delegated tasks, or approvals are still in progress; wait before continuing.",
+    remainingBudget
+  };
+}
+
+function operatorGoalTransition(
+  goal: ChatgptGoal,
+  action: Exclude<ChatgptGoalOperatorAction, { action: "clear" }>,
+  now: number,
+  revision: number
+): ChatgptGoal {
+  const nowIso = new Date(now).toISOString();
+  if (action.action === "pause" || action.action === "cancel") {
+    const isPause = action.action === "pause";
+    if (isPause && (goal.status === "cancelled" || goal.status === "completed")) {
+      throw new Error(`Cannot pause a ${goal.status} goal.`);
+    }
+    if (goal.status === "completed") throw new Error("Cannot cancel an already completed goal.");
+    return stopGoalBeforeDispatch(goal, isPause ? "paused" : "cancelled", {
+      code: isPause ? "operator_paused" : "operator_cancelled",
+      message: action.reason?.slice(0, 300) ?? (isPause ? "Paused by operator." : "Cancelled by operator."),
+      recordedAt: nowIso
+    }, now, revision);
+  }
+  if (action.action === "reconcile_ambiguous") {
+    const reconciled = reconcileAmbiguousDispatch(goal, {
+      dispatchId: action.dispatchId,
+      outcome: action.outcome,
+      settledAt: nowIso,
+      reason: action.reason?.slice(0, 240) ?? `Operator reconciled as ${action.outcome}`
+    });
+    const updated = {
+      ...reconciled,
+      updatedAt: nowIso
+    };
+    return { ...updated, checkpoints: appendCheckpoint(updated, revision, nowIso) };
+  }
+
+  if (goal.status !== "paused" && goal.status !== "blocked") {
+    throw new Error(`Cannot resume a ${goal.status} goal.`);
+  }
+  const remaining = computeGoalRemainingBudget(goal, now);
+  if (remaining.continuationsRemaining <= 0 || remaining.wallTimeMinutesRemaining <= 0) {
+    throw new Error("Goal budget is exhausted; clear the goal instead of resuming.");
+  }
+  assertSettledDispatchBeforeResume(goal);
+  const updated: ChatgptGoal = {
+    ...goal,
+    status: "open",
+    stopReason: null,
+    observedUsage: {
+      ...bankActiveElapsed(goal, now, "open", nowIso),
+      consecutiveNoProgress: 0,
+      consecutiveFailures: 0
+    },
+    updatedAt: nowIso
+  };
+  return { ...updated, checkpoints: appendCheckpoint(updated, revision, nowIso) };
+}
+
 export function buildGoalContinuationPrompt(
   goal: ChatgptGoal,
   revision: number
@@ -955,7 +1692,7 @@ export function buildGoalContinuationPrompt(
     goal.remainingWork.length > 0
       ? ` Remaining work: ${goal.remainingWork.slice(0, 4).join("; ")}.`
       : "";
-  return `${CONTINUATION_PROMPT_PREFIX} Goal "${goal.title}" (revision ${String(revision)}). Call workspace__get_goal to review the persisted checkpoint, verification status, and remaining work, then continue execution and verify all acceptance criteria before finishing.${remaining}`;
+  return `${CONTINUATION_PROMPT_PREFIX} Goal "${goal.title}" (revision ${String(revision)}). Call workspace__get_goal to review the original objective, persisted checkpoint, verification status, and remaining work, then continue execution and verify all acceptance criteria before finishing.${remaining}`;
 }
 
 function replayReceipt(
@@ -1063,15 +1800,59 @@ interface InspectedStoreState {
   readonly hasOtherActiveV1: boolean;
 }
 
-export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
+export function createChatgptGoalStore(
+  directory: string,
+  storeOptions: {
+    readonly verifyOperatorWorkSettlement?: (
+      scopeDigest: string | null, action: "clear" | "resume"
+    ) => readonly PendingCommandMutation[];
+    readonly listBindings?: () => readonly ChatgptGoalScope[];
+  } = {}
+): ChatgptGoalStore {
   const root = path.resolve(directory);
+  const workspaceInvalidationsFile = path.join(root, "workspace-invalidations.json");
+  const commandMutationsFile = path.join(root, "pending-workspace-commands.json");
+
+  function readCommandMutations(): PendingCommandMutation[] {
+    const raw = privateRead(commandMutationsFile);
+    if (raw === "" && !lstatSync(commandMutationsFile, { throwIfNoEntry: false })) return [];
+    if (Buffer.byteLength(raw, "utf8") > MAX_RECORD_BYTES) {
+      throw new Error("The pending workspace command history exceeds its size limit.");
+    }
+    return commandMutationsSchema.parse(JSON.parse(raw));
+  }
+
+  function hasPendingWorkspaceCommand(workspace: string): boolean {
+    return readCommandMutations().some((entry) => pathsOverlap(entry.workspace, workspace));
+  }
+
+  function writeCommandMutations(commands: readonly PendingCommandMutation[]): void {
+    const encoded = JSON.stringify(commands);
+    if (commands.length > MAX_SCOPES || Buffer.byteLength(encoded, "utf8") > MAX_RECORD_BYTES) {
+      throw new Error("The pending workspace command history is full.");
+    }
+    privateWrite(commandMutationsFile, encoded);
+  }
+
+  function readWorkspaceInvalidations(): Record<string, string> {
+    const raw = privateRead(workspaceInvalidationsFile);
+    if (raw === "" && !lstatSync(workspaceInvalidationsFile, { throwIfNoEntry: false })) {
+      return {};
+    }
+    if (Buffer.byteLength(raw, "utf8") > MAX_RECORD_BYTES) {
+      throw new Error("The workspace verification history exceeds its size limit.");
+    }
+    return workspaceInvalidationsSchema.parse(JSON.parse(raw));
+  }
 
   function recordPath(key: string): string {
     return path.join(root, `${key}.json`);
   }
 
   function readRecordFile(
-    expectedKey: string
+    expectedKey: string,
+    invalidations = readWorkspaceInvalidations(),
+    isLegacyOnly = false
   ): StoredGoalV1 | StoredGoalV2 | null {
     const file = recordPath(expectedKey);
     try {
@@ -1087,6 +1868,11 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         "The scoped goal record is unreadable or exceeds its size limit."
       );
     }
+    // The canonical writer puts the version and conversation digest first. A version-one
+    // record cannot contain a conversationDigest under its strict schema.
+    // Unknown layouts still go through the full parser and ownership check.
+    if (isLegacyOnly && raw.startsWith(`{"version":2,"conversationDigest":"${expectedKey}",`)) return null;
+
     let parsed: StoredGoalV1 | StoredGoalV2;
     try {
       parsed = storedGoalSchema.parse(JSON.parse(raw));
@@ -1102,10 +1888,24 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         "The scoped goal record does not match this conversation and workspace."
       );
     }
+    const goal = parsed.goal;
+    const invalidatedAt = goal ? invalidations[goal.id] : undefined;
+    if (goal && invalidatedAt && goal.status !== "completed" && goal.status !== "cancelled" &&
+        (!goal.lastWorkspaceMutationAt || goal.lastWorkspaceMutationAt < invalidatedAt)) {
+      parsed.goal = {
+        ...goal,
+        lastWorkspaceMutationAt: invalidatedAt,
+        verifiedChecks: invalidateGoalChecks(goal.verifiedChecks, invalidatedAt, Date.parse(invalidatedAt))
+      };
+    }
     return parsed;
   }
 
-  function listAllRecords(): Array<{
+  function listRecords(options: {
+    readonly invalidations?: Record<string, string>;
+    readonly keys?: ReadonlySet<string>;
+    readonly includeLegacy?: boolean;
+  } = {}): Array<{
     readonly key: string;
     readonly record: StoredGoalV1 | StoredGoalV2;
   }> {
@@ -1121,10 +1921,15 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       readonly key: string;
       readonly record: StoredGoalV1 | StoredGoalV2;
     }> = [];
-    for (const entry of readdirSync(root).sort(SORT_KEY)) {
+    const currentInvalidations = options.invalidations ?? readWorkspaceInvalidations();
+    const { keys, includeLegacy } = options;
+    const filenames = keys && !includeLegacy
+      ? Array.from(keys, (key) => `${key}.json`)
+      : readdirSync(root).sort(SORT_KEY);
+    for (const entry of filenames) {
       if (!GOAL_RECORD_NAME.test(entry)) continue;
       const key = entry.slice(0, -5);
-      const record = readRecordFile(key);
+      const record = readRecordFile(key, currentInvalidations, keys?.has(key) === false);
       if (record) entries.push({ key, record });
     }
     return entries;
@@ -1132,13 +1937,16 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
 
   function inspectStore(
     conversation: string,
-    scope: string
+    scope?: string
   ): InspectedStoreState {
     let v2: StoredGoalV2 | null = null;
     let ownV1: StoredGoalV1 | null = null;
     let hasOtherActiveV1 = false;
 
-    for (const { key, record } of listAllRecords()) {
+    const keys = new Set([conversation]);
+    if (scope) keys.add(scope);
+    const records = listRecords({ keys, includeLegacy: true });
+    for (const { key, record } of records) {
       if (record.version === 2) {
         if (key === conversation) v2 = record;
       } else if (key === scope) {
@@ -1173,7 +1981,16 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         );
       }
     }
-    privateWrite(file, JSON.stringify(record));
+    const serialized = JSON.stringify(record.version === 2
+      ? {
+          ...record,
+          ...(record.goal?.inFlightDispatch?.status !== "claimed" && { settlementDigest: undefined }),
+          ...(record.goal === null && { settlementReceipts: undefined })
+        }
+      : record);
+    if (Buffer.byteLength(serialized, "utf8") > MAX_RECORD_BYTES)
+      throw new Error("The goal record exceeds its size limit.");
+    privateWrite(file, serialized);
   }
 
   function withWriteLock<T>(operation: () => T): T {
@@ -1202,6 +2019,151 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
     } finally {
       closeSync(lease);
     }
+  }
+
+  const probeHistoryFile = path.join(root, "probe-receipts.json");
+
+  function readProbeHistory(now: number): GoalProbeReceipt[] {
+    try {
+      try {
+        assertPrivateDirectory(root);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+      const raw = privateRead(probeHistoryFile);
+      if (raw === "" && !lstatSync(probeHistoryFile, { throwIfNoEntry: false })) {
+        return [];
+      }
+      if (Buffer.byteLength(raw, "utf8") > MAX_RECORD_BYTES) {
+        throw new Error("Diagnostic history exceeds its size limit.");
+      }
+      return goalProbeHistorySchema.parse(JSON.parse(raw)).receipts.filter(
+        (receipt) => receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS + PROBE_RECEIPT_RETENTION_MS > now
+      );
+    } catch (error) {
+      throw new Error("The diagnostic receipt history is unavailable.", { cause: error });
+    }
+  }
+
+  const probeReceipts: GoalProbeReceiptStore = {
+    issue(conversationKey, role, receiptId, now) {
+      withWriteLock(() => {
+        const conversationDigest = probeConversationDigest(conversationKey);
+        const receipts = readProbeHistory(now);
+        const previous = receipts.find((entry) => entry.conversationDigest === conversationDigest);
+        if (previous && probeReceiptProtectedUntil(previous) > now) {
+          throw new Error("A recent probe already exists. Wait for its claim or bridge report window to close.");
+        }
+        const retained = receipts.filter((entry) => entry !== previous);
+        if (retained.length >= MAX_PROBE_RECEIPTS) {
+          const expired = retained.findIndex((entry) => probeReceiptProtectedUntil(entry) <= now);
+          if (expired === -1) throw new Error("The goal probe permit limit is reached.");
+          retained.splice(expired, 1);
+        }
+        retained.push(goalProbeReceiptSchema.parse({
+          conversationDigest, role, receiptId, issuedAt: now, claimedAt: null
+        }));
+        privateWrite(probeHistoryFile, JSON.stringify({ version: 1, receipts: retained }));
+      });
+    },
+
+    claim(scope, receiptId, revision, widgetResourceUri, now) {
+      return withWriteLock(() => {
+        const conversationDigest = probeConversationDigest(scope.conversationKey);
+        const receipts = readProbeHistory(now);
+        const receipt = receipts.find((entry) => entry.conversationDigest === conversationDigest);
+        if (!receipt || receipt.receiptId !== receiptId || receipt.role !== scope.role ||
+          receipt.claimedAt !== null || receipt.issuedAt > now ||
+          receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS <= now) return null;
+        const reportToken = randomUUID();
+        receipt.claimedAt = now;
+        receipt.widgetResourceUri = widgetResourceUri;
+        receipt.reportAuthorizationDigest = probeReportDigest(scope, receiptId, revision, reportToken);
+        privateWrite(probeHistoryFile, JSON.stringify({ version: 1, receipts }));
+        return reportToken;
+      });
+    },
+
+    report(scope, token, revision, outcome, now) {
+      return withWriteLock(() => {
+        const conversationDigest = probeConversationDigest(scope.conversationKey);
+        const receipts = readProbeHistory(now);
+        const receipt = receipts.find((entry) => entry.conversationDigest === conversationDigest);
+        if (!receipt?.reportAuthorizationDigest || receipt.role !== scope.role ||
+          receipt.claimedAt === null || now < receipt.claimedAt ||
+          now >= receipt.claimedAt + GOAL_PROBE_BRIDGE_WINDOW_MS) return false;
+        const presented = probeReportDigest(scope, receipt.receiptId, revision, token);
+        if (!timingSafeEqual(Buffer.from(presented, "hex"), Buffer.from(receipt.reportAuthorizationDigest, "hex"))) {
+          return false;
+        }
+        if (receipt.bridgeReport) return receipt.bridgeReport.outcome === outcome;
+        receipt.bridgeReport = { outcome, reportedAt: now };
+        privateWrite(probeHistoryFile, JSON.stringify({ version: 1, receipts }));
+        return true;
+      });
+    },
+
+    get(conversationKey, role, now) {
+      const conversationDigest = probeConversationDigest(conversationKey);
+      return readProbeHistory(now).find((entry) =>
+        entry.conversationDigest === conversationDigest && entry.role === role
+      ) ?? null;
+    },
+
+    listRecent(now = Date.now()) {
+      return readProbeHistory(now).sort((left, right) => right.issuedAt - left.issuedAt)
+        .map((receipt) => ({ role: receipt.role, ...goalProbeReceiptEvidence(receipt) }));
+    }
+  };
+
+  function pruneWorkspaceInvalidations(invalidations: Record<string, string>): void {
+    const active = new Set<string>();
+    const records = listRecords({ invalidations: {} });
+    for (const { record } of records) {
+      const goal = record.goal;
+      if (goal && goal.status !== "completed" && goal.status !== "cancelled") active.add(goal.id);
+    }
+    for (const goalId of Object.keys(invalidations)) {
+      if (!active.has(goalId)) delete invalidations[goalId];
+    }
+  }
+
+  // Callers hold the goal-store lock. Save invalidation before dropping any
+  // command intent so a restart can replay an interrupted settlement.
+  function invalidateWorkspaces(workspaces: readonly string[]): void {
+    const bindings = (storeOptions.listBindings?.() ?? [])
+      .filter((binding) => workspaces.some((workspace) => pathsOverlap(binding.workspace, workspace)))
+      .map(goalBindingDigests);
+    if (bindings.length === 0) return;
+    const affectedScopes = new Set(bindings.map((binding) => binding.scope));
+    const keys = new Set(bindings.flatMap(({ conversation, scope }) => [conversation, scope]));
+    const invalidations = readWorkspaceInvalidations();
+    const next = { ...invalidations };
+    const now = new Date().toISOString();
+    const records = listRecords({ invalidations, keys });
+    for (const { record } of records) {
+      const goal = record.goal;
+      if (!goal || goal.status === "completed" || goal.status === "cancelled") continue;
+      const scope = record.version === 2 ? record.ownerScopeDigest : record.scopeDigest;
+      if (!scope || !affectedScopes.has(scope)) continue;
+      const previous = invalidations[goal.id];
+      next[goal.id] = previous && previous > now ? previous : now;
+    }
+
+    // At most one goal per record can need an invalidation. Compact only
+    // when history exceeds the maximum number of records the store can hold.
+    if (Object.keys(next).length > MAX_SCOPES) pruneWorkspaceInvalidations(next);
+    privateWrite(workspaceInvalidationsFile, JSON.stringify(next));
+  }
+
+  function recoverSettledWorkspaceCommands(commands: readonly PendingCommandMutation[]): void {
+    const pending = readCommandMutations();
+    const settled = new Set(commands.map((command) => command.id));
+    const recovered = pending.filter((entry) => settled.has(entry.id));
+    if (recovered.length === 0) return;
+    invalidateWorkspaces(recovered.map((entry) => entry.workspace));
+    writeCommandMutations(pending.filter((entry) => !settled.has(entry.id)));
   }
 
   function mutate(
@@ -1283,8 +2245,11 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         conversationDigest: conversation,
         ownerScopeDigest: v2?.ownerScopeDigest ?? null,
         revision: effectiveRevision,
-        goal: v2?.goal ? recoverExpiredDispatch(v2.goal, now) : null,
-        receipts: retained
+        goal: v2?.goal ? recoverInactiveDispatch(v2.goal, v2.revision, now) : null,
+        receipts: retained,
+        ...(v2?.settlementDigest && { settlementDigest: v2.settlementDigest }),
+        ...(v2?.settlementReceipts && { settlementReceipts: v2.settlementReceipts }),
+        ...(v2?.lastOperatorClear && { lastOperatorClear: v2.lastOperatorClear })
       };
       const applied = apply(current, now, scope);
       const record: StoredGoalV2 = {
@@ -1306,6 +2271,21 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
   }
 
   return {
+    probeReceipts,
+
+    assertUnboundRegistration(conversationKey, expectedRevision) {
+      if (!isChatgptConversationDigest(conversationKey)) {
+        throw new Error("An authenticated conversation is required to register a goal.");
+      }
+      const { v2, hasOtherActiveV1 } = inspectStore(goalConversationDigest(conversationKey));
+      if (hasOtherActiveV1) throw new Error(UNATTRIBUTED_V1_GOAL_ERROR);
+      if (v2?.goal) throw new Error(CROSS_BINDING_GOAL_ERROR);
+      const revision = v2?.revision ?? 0;
+      if (expectedRevision !== revision) {
+        throw new Error(`Goal revision changed; expected ${revision}.`);
+      }
+    },
+
     get(binding) {
       const { conversation, scope } = goalBindingDigests(binding);
       const { v2, ownV1, hasOtherActiveV1 } = inspectStore(conversation, scope);
@@ -1326,7 +2306,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         return {
           status: "set",
           revision: v2.revision,
-          goal: recoverExpiredDispatch(v2.goal, Date.now())
+          goal: recoverInactiveDispatch(v2.goal, v2.revision, Date.now())
         };
       }
       return {
@@ -1337,13 +2317,9 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
     },
 
     set(binding, input) {
-      if (input.rawCommand !== undefined) {
-        const parsedCommand = parseChatgptGoalCommand(input.rawCommand);
-        if (parsedCommand.kind !== "start") {
-          throw new Error(
-            "Goal registration requires an explicit user-submitted `/goal <objective>` command."
-          );
-        }
+      const command = input.rawCommand === undefined ? null : parseChatgptGoalCommand(input.rawCommand);
+      if (command && command.kind !== "start") {
+        throw new Error("Goal registration requires a /goal <objective> command.");
       }
       return mutate(binding, "set", input, (current, now, scope) => {
         if (current.goal)
@@ -1357,6 +2333,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         const baseGoal = goalSchema.parse({
           id: randomUUID(),
           title: input.title,
+          ...(command?.kind === "start" && { objective: command.objective }),
           description: input.description,
           acceptanceCriteria: input.acceptanceCriteria,
           remainingWork: input.remainingWork,
@@ -1372,7 +2349,6 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
             consecutiveFailures: 0,
             activeElapsedMs: 0,
             lastResumedAt: timestamp,
-            lastProgressFingerprint: null,
             lastDispatchAt: null
           },
           continuationRequest: input.continuationRequest,
@@ -1410,200 +2386,83 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           const {
             expectedRevision: _expectedRevision,
             idempotencyKey: _idempotencyKey,
-            stopCode,
+            stopCode: _stopCode,
             stopMessage,
             humanSteering,
             reconcileDispatchId,
             reconcileOutcome,
             ...patch
           } = input;
-          if (current.goal.status === "cancelled") {
-            throw new Error(
-              "A cancelled goal must be cleared before starting new work."
-            );
-          }
-          if (current.goal.status === "completed") {
-            throw new Error(
-              "A completed goal must be cleared before starting new work."
-            );
+          if (current.goal.status === "cancelled" || current.goal.status === "completed") {
+            throw new Error(`A ${current.goal.status} goal must be cleared before starting new work.`);
           }
 
+          const hasNewRequirements = hasNewVerificationRequirements(current.goal, patch);
           const nowIso = new Date(now).toISOString();
-          let inFlightDispatch = current.goal.inFlightDispatch;
-          let recentDispatches = current.goal.recentDispatches;
-
-          if (reconcileDispatchId && reconcileOutcome) {
-            if (
-              !inFlightDispatch ||
-              inFlightDispatch.dispatchId !== reconcileDispatchId ||
-              inFlightDispatch.status !== "ambiguous"
-            ) {
-              throw new Error(
-                "No matching ambiguous continuation dispatch is awaiting reconciliation."
-              );
-            }
-            recentDispatches = pushRecentDispatch(recentDispatches, {
-              ...inFlightDispatch,
-              status: reconcileOutcome,
-              settledAt: nowIso,
-              reason:
-                stopMessage ?? `Reconciled as ${reconcileOutcome} on update`
-            });
-            inFlightDispatch = null;
-          }
-
+          const reconciledGoal = reconcileDispatchId && reconcileOutcome
+            ? reconcileAmbiguousDispatch(current.goal, {
+                dispatchId: reconcileDispatchId,
+                outcome: reconcileOutcome,
+                settledAt: nowIso,
+                reason: stopMessage ?? `Reconciled as ${reconcileOutcome} on update`
+              })
+            : current.goal;
           const requestedStatus = patch.status ?? current.goal.status;
-          const isResuming =
-            current.goal.status !== "open" && requestedStatus === "open";
-          if (isResuming) {
-            const remaining = computeGoalRemainingBudget(current.goal, now);
-            if (remaining.continuationsRemaining <= 0) {
-              throw new Error(
-                "Continuation turn budget is exhausted; clear the goal before starting new work."
-              );
-            }
-            if (remaining.wallTimeMinutesRemaining <= 0) {
-              throw new Error(
-                "Active wall-time budget is exhausted; clear the goal before starting new work."
-              );
-            }
-            if (inFlightDispatch?.status === "ambiguous") {
-              throw new Error(
-                "An ambiguous continuation dispatch must be reconciled before resuming."
-              );
+          const isStopped = current.goal.status === "paused" || current.goal.status === "blocked";
+          const isReopening = current.goal.status !== "open" && requestedStatus === "open";
+          if (isReopening) {
+            assertGoalCanReopen(reconciledGoal, now, options);
+            if (isStopped && hasPendingWorkspaceCommand(binding.workspace)) {
+              throw new Error(ACTIVE_COMMAND_MESSAGE);
             }
           }
 
-          // Human steering or stopping preempts any pending/claimed dispatch.
-          if (
-            humanSteering === true ||
-            requestedStatus === "paused" ||
-            requestedStatus === "cancelled" ||
-            requestedStatus === "blocked" ||
-            requestedStatus === "completion_requested"
-          ) {
-            const cancelled = cancelInFlightDispatch(
-              { ...current.goal, inFlightDispatch, recentDispatches },
-              nowIso,
-              humanSteering === true
+          const shouldPreempt = humanSteering === true || continuationPreemptingStatuses.has(requestedStatus);
+          const dispatchState = shouldPreempt
+            ? cancelUnclaimedDispatch(reconciledGoal, nowIso, humanSteering === true
                 ? "Preempted by explicit user steering"
-                : `Preempted by status transition to ${requestedStatus}`
-            );
-            inFlightDispatch = cancelled.inFlightDispatch;
-            recentDispatches = cancelled.recentDispatches;
-          }
-
-          let nextObservedUsage = bankActiveElapsed(
-            current.goal,
-            now,
-            requestedStatus,
-            nowIso
-          );
-          if (isResuming || humanSteering === true) {
-            nextObservedUsage = {
-              ...nextObservedUsage,
-              consecutiveNoProgress: 0,
-              consecutiveFailures: 0
-            };
-          }
-
-          let nextStopReason: ChatgptGoalStopReason | null =
-            current.goal.stopReason;
-          if (requestedStatus === "open") {
-            nextStopReason = null;
-          } else if (stopCode) {
-            nextStopReason = {
-              code: stopCode,
-              message: stopMessage ?? `Goal stopped (${stopCode}).`,
-              recordedAt: nowIso
-            };
-          } else if (requestedStatus === "paused") {
-            nextStopReason = {
-              code: "user_paused",
-              message: stopMessage ?? "Goal paused.",
-              recordedAt: nowIso
-            };
-          } else if (requestedStatus === "cancelled") {
-            nextStopReason = {
-              code: "user_cancelled",
-              message: stopMessage ?? "Goal cancelled.",
-              recordedAt: nowIso
-            };
-          } else if (requestedStatus === "blocked") {
-            nextStopReason = {
-              code: "external_blocker",
-              message:
-                stopMessage ??
-                (patch.progressSummary ||
-                  current.goal.progressSummary ||
-                  "Goal blocked."),
-              recordedAt: nowIso
-            };
-          }
-
-          let candidate = goalSchema.parse({
+                : `Preempted by status transition to ${requestedStatus}`)
+            : reconciledGoal;
+          const nextObservedUsage = bankActiveElapsed(reconciledGoal, now, requestedStatus, nowIso);
+          const candidate = goalSchema.parse({
             ...current.goal,
             ...patch,
+            ...(hasNewRequirements && {
+              verificationPlanChangedAt: nowIso,
+              verifiedChecks: invalidateGoalChecks(current.goal.verifiedChecks, nowIso)
+            }),
             status: requestedStatus,
-            observedUsage: nextObservedUsage,
-            stopReason: nextStopReason,
-            inFlightDispatch,
-            recentDispatches,
+            observedUsage: isReopening && isStopped
+              ? { ...nextObservedUsage, consecutiveNoProgress: 0, consecutiveFailures: 0 }
+              : nextObservedUsage,
+            stopReason: goalUpdateStopReason(reconciledGoal, requestedStatus, input, nowIso),
+            inFlightDispatch: dispatchState.inFlightDispatch,
+            recentDispatches: dispatchState.recentDispatches,
             updatedAt: nowIso
           });
 
-          let verification: ChatgptGoalVerificationSummary | undefined;
-          if (candidate.status === "completion_requested") {
-            if (
-              candidate.acceptanceCriteria.length === 0 ||
-              candidate.evidence.length === 0
-            ) {
-              throw new Error(
-                "Completion requests require acceptance criteria and evidence; verification is not yet available."
-              );
-            }
-            if (candidate.remainingWork.length > 0) {
-              throw new Error(
-                "Completion cannot be requested while remaining work is recorded."
-              );
-            }
-            verification = evaluateGoalVerification(candidate);
-            // Promote to verified `completed` ONLY when gateway-observed checks
-            // pass without failures/staleness and no active work remains.
-            if (
-              verification.status === "verified" &&
-              inFlightDispatch === null &&
-              options.hasActiveWork !== true
-            ) {
-              candidate = {
-                ...candidate,
-                status: "completed",
-                continuationRequest: "not_requested",
-                stopReason: {
-                  code: "completed_verified",
-                  message: `Verified by gateway checks: ${verification.passedChecks.join(", ")}.`,
-                  recordedAt: nowIso
-                }
-              };
-            }
-          }
-
+          const { goal: verifiedGoal, verification } = verifyGoalCompletion(
+            candidate, current.goal, options, nowIso, () => hasPendingWorkspaceCommand(binding.workspace)
+          );
           const revision = current.revision + 1;
+          const updatedGoal = recoverInactiveDispatch(verifiedGoal, revision, now);
           const goal: ChatgptGoal = {
-            ...candidate,
-            checkpoints: appendCheckpoint(candidate, revision, nowIso)
+            ...updatedGoal,
+            checkpoints: appendCheckpoint(updatedGoal, revision, nowIso)
           };
 
           const response: MutationResponse = {
             status: "updated",
             revision,
             goalId: goal.id,
-            ...(verification !== undefined && {
+            ...(verification && {
               goalStatus: goal.status,
               verificationStatus: verification.status,
+              ...(goal.workspaceRevisionFailure && { workspaceRevisionFailure: goal.workspaceRevisionFailure }),
               missingChecks: [...verification.missingChecks],
               failedChecks: [...verification.failedChecks],
-              staleChecks: [...verification.staleChecks]
+              staleChecks: [...verification.staleChecks],
+              remediatedValidatorFailures: [...verification.remediatedValidatorFailures]
             })
           };
           return {
@@ -1622,7 +2481,6 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
 
     clear(binding, input) {
       return mutate(binding, "clear", input, (current) => {
-        if (current.goal) assertClearableDispatch(current.goal);
         if (!current.goal) {
           return {
             record: current,
@@ -1633,6 +2491,8 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
             }
           };
         }
+        assertClearableDispatch(current.goal);
+        if (hasPendingWorkspaceCommand(binding.workspace)) throw new Error(ACTIVE_COMMAND_MESSAGE);
         if (current.revision === Number.MAX_SAFE_INTEGER)
           throw new Error(REVISION_LIMIT_ERROR);
         const revision = current.revision + 1;
@@ -1654,68 +2514,189 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       if (!parsedName.success) return false;
       return withWriteLock(() => {
         const { v2 } = inspectStore(conversation, scope);
-        if (!v2?.goal || v2.ownerScopeDigest !== scope) return false;
-        if (v2.goal.status === "cancelled" || v2.goal.status === "completed") {
+        if (
+          !v2?.goal ||
+          v2.ownerScopeDigest !== scope ||
+          v2.goal.status === "cancelled" ||
+          v2.goal.status === "completed" ||
+          (check.expectedGoalId !== undefined && check.expectedGoalId !== v2.goal.id)
+        ) {
           return false;
         }
         const observedAt = check.observedAt ?? new Date().toISOString();
+        const startedAt = check.startedAt ?? observedAt;
+        const started = Date.parse(startedAt);
+        if (
+          !Number.isFinite(started) ||
+          started < Date.parse(v2.goal.createdAt) ||
+          started > Date.parse(observedAt)
+        ) {
+          return false;
+        }
+        const isStale =
+          check.stale === true ||
+          (v2.goal.verificationPlanChangedAt !== null &&
+            Date.parse(v2.goal.verificationPlanChangedAt) >= started) ||
+          (v2.goal.lastWorkspaceMutationAt !== null &&
+            Date.parse(v2.goal.lastWorkspaceMutationAt) >= started);
+        if (v2.goal.verifiedChecks.some((prior) =>
+          prior.name === check.name &&
+          prior.source === check.source &&
+          prior.startedAt === startedAt &&
+          prior.observedAt === observedAt &&
+          prior.workspaceRevision === check.workspaceRevision &&
+          prior.outcome === check.outcome &&
+          prior.stale === isStale
+        )) return false;
         const entry = verifiedCheckSchema.parse({
           id: randomUUID(),
           source: check.source,
           name: parsedName.data,
           outcome: check.outcome,
           observedAt,
-          stale: false,
-          invalidatedAt: null,
-          ...(check.detail ? { detail: check.detail.slice(0, 240) } : {})
+          startedAt,
+          ...(check.workspaceRevision && { workspaceRevision: check.workspaceRevision }),
+          stale: isStale,
+          invalidatedAt: isStale ? observedAt : null,
+          ...(check.detail && { detail: check.detail.slice(0, 240) })
         });
-        const nextChecks = [...v2.goal.verifiedChecks, entry];
-        const boundedChecks =
-          nextChecks.length > MAX_VERIFIED_CHECKS
-            ? nextChecks.slice(nextChecks.length - MAX_VERIFIED_CHECKS)
-            : nextChecks;
-        write({
-          ...v2,
-          goal: {
-            ...v2.goal,
-            verifiedChecks: boundedChecks,
-            observedUsage: {
-              ...v2.goal.observedUsage,
-              consecutiveFailures:
-                check.outcome === "failed"
-                  ? v2.goal.observedUsage.consecutiveFailures + 1
-                  : 0
-            }
-          }
-        });
+        const nextChecks = [...v2.goal.verifiedChecks, entry].sort(compareGoalChecks);
+        const boundedChecks = nextChecks.slice(-MAX_VERIFIED_CHECKS);
+        const validatorFailure = latestValidatorFailure(nextChecks);
+        // Preserve the most recent failure's completion barrier even if many
+        // later observations do not independently verify the declared checks.
+        if (validatorFailure && !boundedChecks.includes(validatorFailure)) {
+          boundedChecks[0] = validatorFailure;
+        }
+        const isOlderObservation = v2.goal.verifiedChecks.some(
+          (prior) => !prior.stale && compareGoalChecks(prior, entry) > 0
+        );
+        const usage = v2.goal.observedUsage;
+        let consecutiveFailures = usage.consecutiveFailures;
+        if (!isStale && !isOlderObservation) {
+          consecutiveFailures = check.outcome === "failed" ? consecutiveFailures + 1 : 0;
+        }
+        const validationProgress = v2.goal.validationProgressChecks;
+        const isNewPass =
+          entry.source === "gateway_command" &&
+          entry.outcome === "passed" &&
+          !isStale &&
+          validationProgress.length < MAX_VERIFIED_CHECKS &&
+          !validationProgress.includes(entry.name);
+        const goal: ChatgptGoal = {
+          ...v2.goal,
+          verifiedChecks: boundedChecks,
+          validationProgressChecks: isNewPass ? [...validationProgress, entry.name] : validationProgress,
+          observedUsage: { ...usage, consecutiveFailures }
+        };
+        if (
+          consecutiveFailures >= MAX_CONSECUTIVE_FAILURES &&
+          isGoalExecutionActive(goal.status)
+        ) {
+          const now = Date.now();
+          const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
+          const stopReason = {
+            code: "repeated_failures",
+            message: REPEATED_FAILURES_MESSAGE,
+            recordedAt: new Date(now).toISOString()
+          } as const;
+          write({
+            ...v2,
+            revision,
+            goal: stopGoalBeforeDispatch(goal, "blocked", stopReason, now, revision)
+          });
+        } else {
+          write({ ...v2, goal });
+        }
         return true;
       });
     },
 
-    recordWorkspaceMutation(binding, observedAt) {
+    recordWorkspaceMutation(binding, { observedAt, expectedGoalId, observedProgress } = {}) {
       const { conversation, scope } = goalBindingDigests(binding);
       return withWriteLock(() => {
         const { v2 } = inspectStore(conversation, scope);
         if (!v2?.goal || v2.ownerScopeDigest !== scope) return false;
-        if (v2.goal.status === "cancelled" || v2.goal.status === "completed") {
+        if (
+          v2.goal.status === "cancelled" ||
+          v2.goal.status === "completed" ||
+          (expectedGoalId !== undefined && expectedGoalId !== v2.goal.id)
+        ) {
           return false;
         }
         const timestamp = observedAt ?? new Date().toISOString();
-        const invalidatedChecks = v2.goal.verifiedChecks.map((check) =>
-          check.stale
-            ? check
-            : { ...check, stale: true, invalidatedAt: timestamp }
+        if (Date.parse(timestamp) < Date.parse(v2.goal.createdAt)) return false;
+        const previousMutation = v2.goal.lastWorkspaceMutationAt;
+        const latestMutation = previousMutation && Date.parse(previousMutation) > Date.parse(timestamp)
+          ? previousMutation
+          : timestamp;
+        const operations = v2.goal.workspaceProgressOperations;
+        const signature = expectedGoalId === undefined ? null : observedProgress ?? null;
+        const isNewOperation = signature !== null &&
+          operations.length < MAX_WORKSPACE_PROGRESS_OPERATIONS &&
+          !operations.includes(signature);
+        const invalidatedChecks = invalidateGoalChecks(
+          v2.goal.verifiedChecks, timestamp, Date.parse(timestamp)
         );
         write({
           ...v2,
           goal: {
             ...v2.goal,
             verifiedChecks: invalidatedChecks,
-            lastWorkspaceMutationAt: timestamp
+            lastWorkspaceMutationAt: latestMutation,
+            workspaceProgressOperations: signature && isNewOperation
+              ? [...operations, signature]
+              : operations
           }
         });
         return true;
       });
+    },
+
+    hasActiveGoalForWorkspace(workspace) {
+      const bindings = (storeOptions.listBindings?.() ?? [])
+        .filter((binding) => binding.workspace === workspace)
+        .map((binding) => goalBindingDigests(binding));
+      if (bindings.length === 0) return false;
+      const scopes = new Set(bindings.map((binding) => binding.scope));
+      const keys = new Set(bindings.flatMap(({ conversation, scope }) => [conversation, scope]));
+      return listRecords({ keys }).some(({ record }) => {
+        const scope = record.version === 2 ? record.ownerScopeDigest : record.scopeDigest;
+        return scope !== null && scopes.has(scope) && record.goal !== null &&
+          record.goal.status !== "completed" && record.goal.status !== "cancelled";
+      });
+    },
+
+    recordSharedWorkspaceMutation(workspace) {
+      if (!storeOptions.listBindings) return;
+      withWriteLock(() => invalidateWorkspaces([workspace]));
+    },
+
+    beginWorkspaceCommand(workspace) {
+      if (!storeOptions.listBindings) return () => {};
+      const command = commandMutationSchema.parse({ workspace, id: randomUUID() });
+      withWriteLock(() => {
+        const pending = readCommandMutations();
+        // The scheduler already holds this workspace's command lease. An
+        // earlier receipt for the same root belongs to a settled execution.
+        if (pending.some((entry) => entry.workspace === workspace)) invalidateWorkspaces([workspace]);
+        writeCommandMutations([...pending.filter((entry) => entry.workspace !== workspace), command]);
+      });
+      return ({ mayHaveChanged, cleanupVerified }) => withWriteLock(() => {
+        const pending = readCommandMutations();
+        if (pending.every((entry) => entry.id !== command.id)) return;
+        if (mayHaveChanged) invalidateWorkspaces([workspace]);
+        if (cleanupVerified) writeCommandMutations(pending.filter((entry) => entry.id !== command.id));
+      });
+    },
+
+    pendingWorkspaceCommands(workspace) {
+      return readCommandMutations().filter((entry) => pathsOverlap(entry.workspace, workspace));
+    },
+
+    recoverWorkspaceCommands(commands) {
+      if (commands.length === 0) return;
+      withWriteLock(() => recoverSettledWorkspaceCommands(commands));
     },
 
     beginContinuationDispatch(binding, context) {
@@ -1745,46 +2726,27 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           throw new Error(`Goal revision changed; expected ${v2.revision}.`);
         }
 
-        const goal = recoverExpiredDispatch(v2.goal, now);
+        const recovered = recoverInactiveDispatch(v2.goal, v2.revision, now);
+        const attempt = recovered.inFlightDispatch;
+        const goal = attempt?.status === "pending" && attempt.dispatchId === context.unclaimableDispatchId
+          ? {
+              ...recovered,
+              ...cancelUnclaimedDispatch(recovered, nowIso, "The current gateway does not hold the unclaimed continuation permit.")
+            }
+          : recovered;
         if (goal !== v2.goal) write({ ...v2, goal });
         const remainingBudget = computeGoalRemainingBudget(goal, now);
 
-        if (goal.status !== "open") {
+        const isRemediation = goal.status === "completion_requested" &&
+          evaluateGoalVerification(goal).status !== "verified";
+        if (!isRemediation && goal.status !== "open") {
           return {
             dispatched: false,
             stopped: true,
             ...(goal.stopReason && { stopReason: goal.stopReason }),
+            ...(goal.inFlightDispatch?.status === "ambiguous" && { requiresReconciliation: true }),
             revision: v2.revision,
             message: `Goal is ${goal.status}; continuation is not eligible.`,
-            remainingBudget
-          };
-        }
-
-        if (goal.inFlightDispatch) {
-          if (goal.inFlightDispatch.status === "ambiguous") {
-            return {
-              dispatched: false,
-              stopped: false,
-              requiresReconciliation: true,
-              stopReason: {
-                code: "transport_ambiguous",
-                message:
-                  "Previous continuation dispatch outcome is ambiguous; reconcile before dispatching another turn.",
-                recordedAt: nowIso
-              },
-              revision: v2.revision,
-              message:
-                "Previous continuation dispatch outcome is ambiguous; reconcile before dispatching another turn.",
-              remainingBudget
-            };
-          }
-          return {
-            dispatched: false,
-            stopped: false,
-            waitReason: "dispatch_in_flight",
-            revision: v2.revision,
-            message:
-              "A continuation dispatch is already in flight for this goal.",
             remainingBudget
           };
         }
@@ -1792,7 +2754,8 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         const persistStop = (
           nextStatus: "paused" | "blocked",
           code: ChatgptGoalStopCode,
-          message: string
+          message: string,
+          sourceGoal = goal
         ): ChatgptGoalContinuationDispatchResult => {
           const stopReason: ChatgptGoalStopReason = {
             code,
@@ -1804,7 +2767,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
               ? v2.revision + 1
               : v2.revision;
           const stoppedGoal = stopGoalBeforeDispatch(
-            goal,
+            sourceGoal,
             nextStatus,
             stopReason,
             now,
@@ -1815,175 +2778,78 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
             dispatched: false,
             stopped: true,
             stopReason,
+            ...(stoppedGoal.inFlightDispatch?.status === "ambiguous" && { requiresReconciliation: true }),
             revision,
             message,
             remainingBudget: computeGoalRemainingBudget(stoppedGoal, now)
           };
         };
 
+        const providerBlocker = newProviderBlocker(goal, context.observedProviderBlocker, now);
+        if (providerBlocker) {
+          const { code, message } = providerAllocationStop(providerBlocker);
+          return persistStop("blocked", code, message, { ...goal, lastProviderBlockerAt: providerBlocker.observedAt });
+        }
+
+        if (goal.observedUsage.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          return persistStop("blocked", "repeated_failures", REPEATED_FAILURES_MESSAGE);
+        }
+
         if (context.providerBlockedReason) {
           return persistStop(
             "blocked",
             "provider_quota_or_rate_limit",
-            context.providerBlockedReason
+            `Reported provider blocker: ${context.providerBlockedReason}`
           );
         }
 
-        if (remainingBudget.continuationsRemaining <= 0) {
-          return persistStop(
-            "paused",
-            "budget_continuations_exhausted",
-            `Maximum continuation turns (${String(goal.budget.maxContinuations)}) reached.`
-          );
+        const budgetStop = goalBudgetStopBeforeReservation(goal, remainingBudget, now);
+        if (budgetStop) return persistStop("paused", budgetStop.code, budgetStop.message);
+
+        const waitState = { revision: v2.revision, remainingBudget, nowIso };
+        if (goal.inFlightDispatch) {
+          return waitForExistingDispatch(goal.inFlightDispatch, waitState);
         }
 
-        if (remainingBudget.wallTimeMinutesRemaining <= 0) {
-          return persistStop(
-            "paused",
-            "budget_wall_time_exhausted",
-            `Maximum active execution time (${String(goal.budget.maxWallTimeMinutes)} minutes) reached.`
-          );
-        }
+        const unavailable = continuationAvailability(
+          context, waitState, () => hasPendingWorkspaceCommand(binding.workspace)
+        );
+        if (unavailable) return unavailable;
 
-        const currentFingerprint = progressFingerprint(goal);
-        const isFirstDispatch = goal.observedUsage.continuationsDispatched === 0;
-        const madeProgress =
-          isFirstDispatch ||
-          goal.observedUsage.lastProgressFingerprint === null ||
-          goal.observedUsage.lastProgressFingerprint !== currentFingerprint;
-        const nextNoProgress = madeProgress
-          ? 0
-          : goal.observedUsage.consecutiveNoProgress + 1;
+        const observedProgress = countObservedProgress(goal);
+        const nextNoProgress = countNoProgressDispatch(goal.observedUsage, observedProgress);
 
         if (nextNoProgress >= goal.budget.maxNoProgressContinuations) {
-          const stoppedGoal: ChatgptGoal = {
-            ...goal,
-            observedUsage: {
-              ...goal.observedUsage,
-              consecutiveNoProgress: nextNoProgress
-            }
-          };
-          const stopReason: ChatgptGoalStopReason = {
-            code: "budget_no_progress_exhausted",
-            message: `Maximum consecutive no-progress continuations (${String(goal.budget.maxNoProgressContinuations)}) reached.`,
-            recordedAt: nowIso
-          };
-          const revision =
-            v2.revision < Number.MAX_SAFE_INTEGER
-              ? v2.revision + 1
-              : v2.revision;
-          const updated: ChatgptGoal = {
-            ...stoppedGoal,
-            status: "paused",
-            continuationRequest: "not_requested",
-            observedUsage: bankActiveElapsed(
-              stoppedGoal,
-              now,
-              "paused",
-              nowIso
-            ),
-            stopReason,
-            updatedAt: nowIso
-          };
-          write({
-            ...v2,
-            revision,
-            goal: {
-              ...updated,
-              checkpoints: appendCheckpoint(updated, revision, nowIso)
-            }
-          });
-          return {
-            dispatched: false,
-            stopped: true,
-            stopReason,
-            revision,
-            message: stopReason.message,
-            remainingBudget: computeGoalRemainingBudget(updated, now)
-          };
+          return persistStop(
+            "paused",
+            "budget_no_progress_exhausted",
+            `Maximum consecutive no-progress continuations (${String(goal.budget.maxNoProgressContinuations)}) reached.`,
+            { ...goal, observedUsage: { ...goal.observedUsage, consecutiveNoProgress: nextNoProgress } }
+          );
         }
 
-        if (context.hasActiveWork) {
-          return {
-            dispatched: false,
-            stopped: false,
-            waitReason: "active_work_in_progress",
-            revision: v2.revision,
-            message:
-              context.activeWorkSummary ??
-              "Active commands, delegated tasks, or approvals are still in progress; wait before continuing.",
-            remainingBudget
-          };
-        }
-
-        if (
-          context.mode === "automatic" &&
-          context.transportState !== "qualified"
-        ) {
-          return {
-            dispatched: false,
-            stopped: false,
-            stopReason: {
-              code: "transport_unavailable",
-              message:
-                "Automatic unattended continuation requires a live-qualified native turn-readiness signal; use user-confirmed continuation instead.",
-              recordedAt: nowIso
-            },
-            revision: v2.revision,
-            message:
-              "Automatic unattended continuation requires a live-qualified native turn-readiness signal; use user-confirmed continuation instead.",
-            remainingBudget
-          };
-        }
-
-        if (context.transportState === "unavailable") {
-          return {
-            dispatched: false,
-            stopped: false,
-            stopReason: {
-              code: "transport_unavailable",
-              message: "Continuation transport is currently unavailable.",
-              recordedAt: nowIso
-            },
-            revision: v2.revision,
-            message: "Continuation transport is currently unavailable.",
-            remainingBudget
-          };
-        }
-
+        const prepared = prepareGoalForContinuation(goal, v2.revision, now, nowIso);
+        const { revision } = prepared;
         const dispatchId = randomUUID();
-        const attempt: ChatgptGoalDispatchAttempt = {
+        const reservation: ChatgptGoalDispatchAttempt = {
           dispatchId,
-          revision: v2.revision,
+          revision,
           mode: context.mode,
           status: "pending",
+          progressFingerprint: checkpointFingerprint(goal),
+          observedProgress,
           requestedAt: nowIso,
           claimedAt: null,
           settledAt: null,
           reason: null
         };
-        const updatedGoal: ChatgptGoal = {
-          ...goal,
-          observedUsage: {
-            ...bankActiveElapsed(goal, now, "open", nowIso),
-            continuationsDispatched:
-              goal.observedUsage.continuationsDispatched + 1,
-            consecutiveNoProgress: nextNoProgress,
-            lastProgressFingerprint: currentFingerprint,
-            lastDispatchAt: nowIso
-          },
-          inFlightDispatch: attempt,
-          updatedAt: nowIso
-        };
-        write({
-          ...v2,
-          goal: updatedGoal
-        });
+        const updatedGoal: ChatgptGoal = { ...prepared.goal, inFlightDispatch: reservation };
+        write({ ...v2, revision, goal: updatedGoal });
         return {
           dispatched: true,
           dispatchId,
-          revision: v2.revision,
-          prompt: buildGoalContinuationPrompt(updatedGoal, v2.revision),
+          revision,
+          prompt: buildGoalContinuationPrompt(updatedGoal, revision),
           remainingBudget: computeGoalRemainingBudget(updatedGoal, now)
         };
       });
@@ -1993,18 +2859,40 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       const { conversation, scope } = goalBindingDigests(binding);
       const now = settlement.now ?? Date.now();
       const nowIso = new Date(now).toISOString();
+      const { dispatchId, outcome, settlementToken, reason } = settlement;
+      const receiptDigest = settlementToken && outcome !== "claimed"
+        ? digest(canonical([dispatchId, outcome, reason?.slice(0, 240) ?? null, settlementToken]))
+        : undefined;
       return withWriteLock(() => {
         const { v2 } = inspectStore(conversation, scope);
         if (!v2?.goal || v2.ownerScopeDigest !== scope) {
           return { settled: false, status: null };
         }
+        const receipts = v2.settlementReceipts?.filter((receipt) => receipt.expiresAt > now) ?? [];
+        if (receipts.some((receipt) => receipt.digest === receiptDigest)) {
+          return { settled: true, status: outcome };
+        }
         const current = v2.goal.inFlightDispatch;
-        if (!current || current.dispatchId !== settlement.dispatchId) {
+        if (!current || current.dispatchId !== dispatchId) {
           return { settled: false, status: null };
         }
-        const recovered = recoverExpiredDispatch(v2.goal, now);
+        const persistSettlement = (goal: ChatgptGoal, acceptedDigest?: string, didHostDeny = false) => {
+          const stop = continuationSettlementStop(goal, now, didHostDeny);
+          const revision = stop ? Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER) : v2.revision;
+          const updated = stop ? stopGoalBeforeDispatch(goal, stop.status, stop.reason, now, revision) : goal;
+          write({
+            ...v2,
+            revision,
+            goal: updated,
+            ...(acceptedDigest && {
+              settlementReceipts: [...receipts, { digest: acceptedDigest, expiresAt: now + IDEMPOTENCY_RETENTION_MS }]
+                .slice(-MAX_RECENT_DISPATCHES)
+            })
+          });
+        };
+        const recovered = recoverInactiveDispatch(v2.goal, v2.revision, now);
         if (recovered !== v2.goal) {
-          write({ ...v2, goal: recovered });
+          persistSettlement(recovered);
           return {
             settled: false,
             status: recovered.inFlightDispatch?.status ?? "cancelled"
@@ -2012,9 +2900,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         }
         if (
           current.status === "ambiguous" ||
-          ((settlement.outcome === "acknowledged" ||
-            settlement.outcome === "ambiguous") &&
-            current.status !== "claimed")
+          (outcome !== "cancelled" && outcome !== "claimed" && current.status !== "claimed")
         ) {
           return { settled: false, status: current.status };
         }
@@ -2022,52 +2908,44 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           if (current.status !== "pending") {
             return { settled: false, status: current.status };
           }
-          if (
-            computeGoalRemainingBudget(v2.goal, now).wallTimeMinutesRemaining ===
-            0
-          ) {
-            const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
-            const stopReason = {
-              code: "budget_wall_time_exhausted",
-              message: `Maximum active execution time (${String(v2.goal.budget.maxWallTimeMinutes)} minutes) reached.`,
-              recordedAt: nowIso
-            } as const;
-            write({
-              ...v2,
-              revision,
-              goal: stopGoalBeforeDispatch(
-                v2.goal,
-                "paused",
-                stopReason,
-                now,
-                revision
-              )
+          const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
+          const stoppedGoal = stopGoalAtClaim(v2.goal, settlement.observedProviderBlocker, now, revision);
+          if (stoppedGoal) {
+            write({ ...v2, revision, goal: stoppedGoal });
+            return { settled: false, status: "cancelled" };
+          }
+          if (hasPendingWorkspaceCommand(binding.workspace)) {
+            persistSettlement({
+              ...v2.goal, ...cancelUnclaimedDispatch(v2.goal, nowIso, ACTIVE_COMMAND_MESSAGE)
             });
             return { settled: false, status: "cancelled" };
           }
           const claimed: ChatgptGoalDispatchAttempt = {
             ...current,
             status: "claimed",
+            observedProgress: countObservedProgress(v2.goal),
             claimedAt: nowIso
           };
+          const claimToken = randomUUID();
           write({
             ...v2,
-            goal: { ...v2.goal, inFlightDispatch: claimed }
+            goal: { ...v2.goal, inFlightDispatch: claimed },
+            settlementDigest: digest(claimToken)
           });
-          return { settled: true, status: "claimed" };
+          return { settled: true, status: "claimed", settlementToken: claimToken };
+        }
+
+        if (!canSettleDispatch(current.status, v2.settlementDigest, settlementToken)) {
+          return { settled: false, status: current.status };
         }
 
         if (settlement.outcome === "ambiguous") {
-          write({
-            ...v2,
-            goal: markDispatchAmbiguous(
-              v2.goal,
-              current,
-              nowIso,
-              settlement.reason?.slice(0, 240) ??
-                "Host acknowledgment timed out; delivery is unknown."
-            )
-          });
+          persistSettlement(markDispatchAmbiguous(
+            v2.goal,
+            current,
+            nowIso,
+            reason?.slice(0, 240) ?? "Host acknowledgment timed out; delivery is unknown."
+          ), receiptDigest);
           return { settled: true, status: "ambiguous" };
         }
 
@@ -2075,19 +2953,14 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           ...current,
           status: settlement.outcome,
           settledAt: nowIso,
-          reason: settlement.reason?.slice(0, 240) ?? null
+          reason: reason?.slice(0, 240) ?? null
         };
-        write({
-          ...v2,
-          goal: {
-            ...v2.goal,
-            inFlightDispatch: null,
-            recentDispatches: pushRecentDispatch(
-              v2.goal.recentDispatches,
-              settledAttempt
-            )
-          }
-        });
+        persistSettlement({
+          ...v2.goal,
+          observedUsage: accountSettledDispatch(v2.goal.observedUsage, settledAttempt),
+          inFlightDispatch: null,
+          recentDispatches: pushRecentDispatch(v2.goal.recentDispatches, settledAttempt)
+        }, receiptDigest, outcome === "denied");
         return { settled: true, status: settlement.outcome };
       });
     },
@@ -2108,9 +2981,9 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       }
 
       const views: ChatgptGoalOperatorRecord[] = [];
-      for (const { key, record } of listAllRecords()) {
+      for (const { key, record } of listRecords()) {
         if (!record.goal) continue;
-        const goal = recoverExpiredDispatch(record.goal, now);
+        const goal = recoverInactiveDispatch(record.goal, record.revision, now);
         const exactBinding =
           record.version === 2
             ? record.ownerScopeDigest
@@ -2141,6 +3014,13 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       return views;
     },
 
+    getLastOperatorClear(recordKey) {
+      if (!RECORD_KEY_PATTERN.test(recordKey)) {
+        throw new Error("Invalid goal record key.");
+      }
+      return readRecordFile(recordKey)?.lastOperatorClear ?? null;
+    },
+
     applyOperatorAction(action, now = Date.now()) {
       if (!RECORD_KEY_PATTERN.test(action.recordKey)) {
         throw new Error("Invalid goal record key.");
@@ -2158,22 +3038,43 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           throw new Error(REVISION_LIMIT_ERROR);
         }
         const revision = record.revision + 1;
-        const goal = recoverExpiredDispatch(record.goal, now);
+        const goal = recoverInactiveDispatch(record.goal, record.revision, now);
 
         if (action.action === "clear") {
           assertClearableDispatch(goal);
+          if (!action.reason?.trim()) {
+            throw new Error("Clearing a goal as an operator requires a settlement note.");
+          }
+          const scopeDigest = record.version === 1 ? record.scopeDigest : record.ownerScopeDigest;
+          const settledCommands = storeOptions.verifyOperatorWorkSettlement?.(scopeDigest, "clear");
+          let archivedGoal = goal;
+          if (settledCommands?.length) {
+            recoverSettledWorkspaceCommands(settledCommands);
+            const reconciled = readRecordFile(action.recordKey)?.goal;
+            if (!reconciled) throw new Error("Active goal record not found.");
+            archivedGoal = recoverInactiveDispatch(reconciled, record.revision, now);
+          }
+          const lastOperatorClear = operatorClearReceiptSchema.parse({
+            source: "operator_attestation",
+            revision,
+            clearedAt: nowIso,
+            reason: action.reason,
+            goal: archivedGoal
+          });
           if (record.version === 1) {
             write({
               ...record,
               revision,
-              goal: null
+              goal: null,
+              lastOperatorClear
             });
           } else {
             write({
               ...record,
               ownerScopeDigest: null,
               revision,
-              goal: null
+              goal: null,
+              lastOperatorClear
             });
           }
           return {
@@ -2189,172 +3090,12 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           );
         }
 
-        if (action.action === "reconcile_ambiguous") {
-          if (
-            !goal.inFlightDispatch ||
-            goal.inFlightDispatch.dispatchId !== action.dispatchId ||
-            goal.inFlightDispatch.status !== "ambiguous"
-          ) {
-            throw new Error(
-              "No matching ambiguous continuation dispatch is awaiting reconciliation."
-            );
-          }
-          const reconciled: ChatgptGoalDispatchAttempt = {
-            ...goal.inFlightDispatch,
-            status: action.outcome,
-            settledAt: nowIso,
-            reason:
-              action.reason?.slice(0, 240) ??
-              `Operator reconciled as ${action.outcome}`
-          };
-          const updated: ChatgptGoal = {
-            ...goal,
-            inFlightDispatch: null,
-            recentDispatches: pushRecentDispatch(
-              goal.recentDispatches,
-              reconciled
-            ),
-            stopReason:
-              goal.stopReason?.code === "transport_ambiguous"
-                ? null
-                : goal.stopReason,
-            updatedAt: nowIso
-          };
-          write({
-            ...record,
-            revision,
-            goal: {
-              ...updated,
-              checkpoints: appendCheckpoint(updated, revision, nowIso)
-            }
-          });
-          return {
-            recordKey: action.recordKey,
-            revision,
-            status: updated.status
-          };
+        const updated = operatorGoalTransition(goal, action, now, revision);
+        if (action.action === "resume") {
+          storeOptions.verifyOperatorWorkSettlement?.(record.ownerScopeDigest, "resume");
         }
-
-        if (action.action === "pause") {
-          if (goal.status === "cancelled" || goal.status === "completed") {
-            throw new Error(`Cannot pause a ${goal.status} goal.`);
-          }
-          const stopReason: ChatgptGoalStopReason = {
-            code: "operator_paused",
-            message: action.reason?.slice(0, 300) ?? "Paused by operator.",
-            recordedAt: nowIso
-          };
-          const cancelled = cancelInFlightDispatch(
-            goal,
-            nowIso,
-            stopReason.message
-          );
-          const updated: ChatgptGoal = {
-            ...goal,
-            status: "paused",
-            continuationRequest: "not_requested",
-            observedUsage: bankActiveElapsed(goal, now, "paused", nowIso),
-            stopReason,
-            inFlightDispatch: cancelled.inFlightDispatch,
-            recentDispatches: cancelled.recentDispatches,
-            updatedAt: nowIso
-          };
-          write({
-            ...record,
-            revision,
-            goal: {
-              ...updated,
-              checkpoints: appendCheckpoint(updated, revision, nowIso)
-            }
-          });
-          return {
-            recordKey: action.recordKey,
-            revision,
-            status: "paused" as const
-          };
-        }
-
-        if (action.action === "cancel") {
-          if (goal.status === "completed") {
-            throw new Error("Cannot cancel an already completed goal.");
-          }
-          const stopReason: ChatgptGoalStopReason = {
-            code: "operator_cancelled",
-            message: action.reason?.slice(0, 300) ?? "Cancelled by operator.",
-            recordedAt: nowIso
-          };
-          const cancelled = cancelInFlightDispatch(
-            goal,
-            nowIso,
-            stopReason.message
-          );
-          const updated: ChatgptGoal = {
-            ...goal,
-            status: "cancelled",
-            continuationRequest: "not_requested",
-            observedUsage: bankActiveElapsed(goal, now, "cancelled", nowIso),
-            stopReason,
-            inFlightDispatch: cancelled.inFlightDispatch,
-            recentDispatches: cancelled.recentDispatches,
-            updatedAt: nowIso
-          };
-          write({
-            ...record,
-            revision,
-            goal: {
-              ...updated,
-              checkpoints: appendCheckpoint(updated, revision, nowIso)
-            }
-          });
-          return {
-            recordKey: action.recordKey,
-            revision,
-            status: "cancelled" as const
-          };
-        }
-
-        // action === "resume"
-        if (goal.status !== "paused" && goal.status !== "blocked") {
-          throw new Error(`Cannot resume a ${goal.status} goal.`);
-        }
-        const remaining = computeGoalRemainingBudget(goal, now);
-        if (
-          remaining.continuationsRemaining <= 0 ||
-          remaining.wallTimeMinutesRemaining <= 0
-        ) {
-          throw new Error(
-            "Goal budget is exhausted; clear the goal instead of resuming."
-          );
-        }
-        if (goal.inFlightDispatch?.status === "ambiguous") {
-          throw new Error(
-            "Reconcile the ambiguous continuation dispatch before resuming."
-          );
-        }
-        const updated: ChatgptGoal = {
-          ...goal,
-          status: "open",
-          stopReason: null,
-          observedUsage: {
-            ...bankActiveElapsed(goal, now, "open", nowIso),
-            consecutiveNoProgress: 0,
-            consecutiveFailures: 0
-          },
-          updatedAt: nowIso
-        };
-        write({
-          ...record,
-          revision,
-          goal: {
-            ...updated,
-            checkpoints: appendCheckpoint(updated, revision, nowIso)
-          }
-        });
-        return {
-          recordKey: action.recordKey,
-          revision,
-          status: "open" as const
-        };
+        write({ ...record, revision, goal: updated });
+        return { recordKey: action.recordKey, revision, status: updated.status };
       });
     }
   };

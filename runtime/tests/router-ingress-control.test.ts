@@ -57,7 +57,7 @@ setTelemetryExporter(new InMemorySpanExporter());
 /**
 A worker fixture: answers readiness, echoes its generation, streams on
 /stream, exits with code 3 on /crash, reports one running delegated
-execution on /hold/<ms> until <ms> elapse, and records SIGTERM beside itself.
+execution on /hold until /settle is called, and records SIGTERM beside itself.
 */
 function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
   return [
@@ -81,11 +81,10 @@ function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
     '    res.setHeader("x-autodev-session-ended", "1");',
     "  }",
     '  if (req.url === "/pid") { res.end(String(process.pid)); return; }',
-    '  if (req.url.startsWith("/hold/")) {',
-    '    const send = (activeExecutions) => process.send?.({ type:"autodev-router-worker-executions", generationId:id, activeExecutions });',
-    '    send(1);',
-    '    setTimeout(() => send(0), Number(req.url.slice(6))).unref();',
-    '    res.end("held");',
+    '  if (req.url === "/hold" || req.url === "/settle") {',
+    '    const activeExecutions = req.url === "/hold" ? 1 : 0;',
+    '    res.on("finish", () => process.send?.({ type:"autodev-router-worker-executions", generationId:id, activeExecutions }));',
+    '    res.end(String(server.address().port));',
     "    return;",
     "  }",
     '  if (req.url === "/crash") { process.exit(3); }',
@@ -477,25 +476,31 @@ test(
         await rm(directory, { recursive: true, force: true });
       }
     });
-    for (const id of ["generation-a", "generation-b"]) {
-      if (id === "generation-b") {
-        // A watched child turn is running on A when B is published.
-        const stream = await fetch(base + "/stream");
-        await stream.body!.getReader().read();
-        assert.equal(await (await fetch(base + "/hold/1500")).text(), "held");
-      }
-      assert.equal(
-        (
-          await controlRequest(socket, "POST", "/v1/generations", TOKEN, {
-            id,
-            entry
-          })
-        ).status,
-        200
+    const activate = async (id: string) => {
+      const response = await controlRequest(
+        socket, "POST", "/v1/generations", TOKEN, { id, entry }
       );
-    }
-    const cutoverAt = performance.now();
-    await delay(800);
+      assert.equal(response.status, 200);
+    };
+    await activate("generation-a");
+    const stream = await fetch(base + "/stream");
+    await stream.body!.getReader().read();
+    const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
+    assert.ok(Number.isInteger(heldWorkerPort) && heldWorkerPort > 0);
+
+    await activate("generation-b");
+    assert.ok(
+      await waitForProbe({
+        sleep: delay,
+        probe: async () => ingressEvents().some(
+          (event) =>
+            event["autodev.router.ingress.phase"] === "generation_drain_held" &&
+            event["autodev.router.generation.id"] === "generation-a" &&
+            event["autodev.router.generation.active_executions"] === 1
+        )
+      }, 5_000),
+      "generation A must outlive its scheduled drain while the delegate is active"
+    );
     const held = await waitForStatus(socket, () => true);
     assert.deepEqual(
       (held.generations as Array<Record<string, unknown>>).find(
@@ -512,16 +517,9 @@ test(
       readFile(path.join(releases, "generation-a.sigterm"), "utf8")
     );
     assert.equal(await (await fetch(base)).text(), "generation-b");
+    const settled = await fetch(`http://127.0.0.1:${heldWorkerPort}/settle`);
+    assert.equal(await settled.text(), String(heldWorkerPort));
     await waitForWorkerRetirement(socket, "generation-a");
-    assert.ok(performance.now() - cutoverAt >= 1200);
-    assert.ok(
-      ingressEvents().some(
-        (event) =>
-          event["autodev.router.ingress.phase"] === "generation_drain_held" &&
-          event["autodev.router.generation.id"] === "generation-a" &&
-          event["autodev.router.generation.active_executions"] === 1
-      )
-    );
   }
 );
 

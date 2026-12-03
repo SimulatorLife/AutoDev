@@ -40,6 +40,7 @@ const claimsSchema = z
     // The session is the Runtime's AutoDev session, which router telemetry
     // also carries; a root client's random session joins no other trace.
     runtimeSession: z.literal(true).optional(),
+    parentCoordinator: z.string().min(1).max(1024).optional(),
     expiresAt: z.number().int().positive()
   })
   .strict();

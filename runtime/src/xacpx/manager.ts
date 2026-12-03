@@ -60,10 +60,13 @@ import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
 import {
   AllocationAttemptRejected,
+  AllocationUnavailableError,
   type Candidate,
   type ExcludedCandidates,
+  isProviderAllocationLimitReason,
   ManagedTurnAdmissionDenied,
   NO_EXCLUDED_CANDIDATES,
+  providerAllocationLimitReason,
   type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
@@ -140,6 +143,24 @@ export interface PinnedSessionRecord {
   readonly cwd: string;
   readonly parentSessionId: string | null;
   readonly createdAt: string;
+}
+
+function managedTurnAllocationFailure(
+  session: PinnedSessionRecord,
+  error: unknown,
+  isProvisional: boolean
+): unknown {
+  if (isProvisional && error instanceof ManagedTurnAdmissionDenied &&
+    error.reason !== "session_turn_in_progress") {
+    const reason = isProviderAllocationLimitReason(error.reason) ? error.reason : "candidate_unavailable";
+    return new AllocationAttemptRejected(session, error, reason);
+  }
+  if (isProvisional) return error;
+  if ((error instanceof ManagedTurnAdmissionDenied || error instanceof AllocationAttemptRejected) &&
+    isProviderAllocationLimitReason(error.reason)) {
+    return new AllocationUnavailableError(error.message, { cause: error, providerLimitReached: true });
+  }
+  return error instanceof AllocationAttemptRejected ? error.cause : error;
 }
 
 export type SessionDispatchPlan =
@@ -1896,6 +1917,9 @@ export class XacpxSessionManager {
         cwd,
         systemPrompt,
         sessionId: request.sessionId,
+        ...(request.authorizedWorkspaceRoot && session.parentSessionId && {
+          parentCoordinator: session.parentSessionId
+        }),
         reasoningEffort: chosen.reasoningEffort ?? null,
         env: environment
       })
@@ -2136,19 +2160,7 @@ export class XacpxSessionManager {
     } catch (error) {
       if (provisional) this.clearPinnedSession(request.sessionId);
       recordLaunch("rejected", plan.session);
-      if (
-        provisional &&
-        error instanceof ManagedTurnAdmissionDenied &&
-        error.reason !== "session_turn_in_progress"
-      )
-        throw new AllocationAttemptRejected(
-          plan.session,
-          error,
-          "candidate_unavailable"
-        );
-      if (!provisional && error instanceof AllocationAttemptRejected)
-        throw error.cause;
-      throw error;
+      throw managedTurnAllocationFailure(plan.session, error, provisional);
     }
     try {
       if (
@@ -2592,7 +2604,7 @@ export class XacpxSessionManager {
         throw new AllocationAttemptRejected(
           plan.session,
           error,
-          "safe_rejection"
+          providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection"
         );
       }
       if (

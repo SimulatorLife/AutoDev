@@ -1220,7 +1220,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
       }
     });
     assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), {
-      reason: "candidate_unavailable"
+      reason: "quota_exhausted"
     });
     assert.deepEqual(
       await reserve(loser, "unrelated", "fresh-child", "parent", "codex"),

@@ -297,6 +297,12 @@ export class PeerDelegationController {
     }
   }
 
+  hasActiveExecutions(coordinatorSession: string): boolean {
+    return this.executions.values().some((execution) =>
+      sameXacpxCoordinatorSession(execution.coordinator, coordinatorSession)
+    );
+  }
+
   async settleExecutions(coordinatorSession: string): Promise<void> {
     await Promise.allSettled(
       this.executions

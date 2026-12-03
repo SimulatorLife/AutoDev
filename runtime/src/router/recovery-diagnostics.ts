@@ -11,7 +11,8 @@ import {
 } from "../mcp/commands-main.ts";
 import {
   type CoordinatorJournalSummary,
-  listCoordinatorJournals
+  listCoordinatorJournals,
+  xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
 
 export interface RecoveryDiagnosticsReport {
@@ -31,7 +32,7 @@ export function collectRecoveryDiagnostics(
 ): RecoveryDiagnosticsReport {
   const runDirectory = path.join(codexHome, "run");
   const allCoordinators = listCoordinatorJournals(
-    path.join(runDirectory, "xacpx-coordinators")
+    xacpxCoordinatorJournalDirectory(codexHome)
   );
   const xacpxCoordinators = isDirtyOnly
     ? allCoordinators.filter(

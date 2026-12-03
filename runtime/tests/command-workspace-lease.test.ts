@@ -11,6 +11,7 @@ workspace forever.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -27,10 +28,11 @@ import path from "node:path";
 import test from "node:test";
 
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
-import { runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import { commandWorkspaceKey, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 import {
   createWorkspaceLease,
   inspectCommandLeases,
+  inspectCommandWorkspaceActivity,
   releaseCommandLease
 } from "../src/mcp/commands-main.ts";
 
@@ -64,6 +66,36 @@ test("a workspace lease is exclusive across sessions and released on completion"
     const second = lease.tryAcquire();
     assert.ok(second);
     second.release();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("workspace activity observes recovery guards without reclaiming them", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-activity-"));
+  try {
+    const workspace = path.join(root, "workspace");
+    const other = path.join(root, "other");
+    const run = path.join(root, "run");
+    mkdirSync(workspace);
+    mkdirSync(other);
+    assert.equal(inspectCommandWorkspaceActivity(run, [workspace]), "idle");
+    assert.equal(existsSync(run), false);
+    assert.equal(inspectCommandWorkspaceActivity(run, [workspace], new Set([workspace])), "unavailable");
+    const key = commandWorkspaceKey(workspace);
+    const lease = createWorkspaceLease(run, key).tryAcquire();
+    assert.ok(lease);
+    assert.equal(inspectCommandWorkspaceActivity(run, [workspace]), "busy");
+    assert.equal(inspectCommandWorkspaceActivity(run, [other]), "idle");
+    lease.noteCommand(exitedProcessId());
+    lease.release(false);
+    const lock = path.join(run, `command-${key}.lock`);
+    assert.equal(inspectCommandWorkspaceActivity(run, [workspace]), "unavailable");
+    appendFileSync(lock, "supervised-settled=1\n");
+    assert.equal(inspectCommandWorkspaceActivity(run, [workspace]), "idle");
+    assert.equal(existsSync(lock), true);
+    mkdirSync(`${lock}.recovery`, { mode: 0o700 });
+    assert.equal(inspectCommandWorkspaceActivity(run, [workspace]), "unavailable");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -544,6 +576,12 @@ test("scheduler quarantines conflicting work when the actual guard cannot settle
     assert.equal(outcome.cleanupVerified, false);
     assert.match(outcome.result.stderr, /guard could not be settled/u);
     assert.equal(scheduler.snapshot().quarantinedWorkspaces, 1);
+    assert.deepEqual(scheduler.workspaceActivity(path.join(workspace, "nested")), {
+      busy: false, quarantinedWorkspaces: [workspace]
+    });
+    assert.deepEqual(scheduler.workspaceActivity(path.join(root, "other")), {
+      busy: false, quarantinedWorkspaces: []
+    });
     assert.equal(
       (await scheduler.submit(request)).result.status,
       "infrastructure_error"

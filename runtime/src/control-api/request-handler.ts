@@ -144,6 +144,7 @@ import {
   type McpGatewayState,
   mcpGatewaySurfaceStatus,
   publishedCommandCatalogueApproval,
+  readInstalledMcpGatewayConfig,
   readMcpGatewayRuntimeEvidence,
   readMcpGatewayState,
   tunnelMutationSchema
@@ -171,7 +172,13 @@ import {
   WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
+import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
+import {
+  applyGatewayOperatorGoalAction,
+  GoalWorkSettlementError,
+  listGatewayOperatorGoalProbes,
+  listGatewayOperatorGoals
+} from "../mcp/chatgpt-goal-operator.ts";
 import {
   admitExternalWorkspace,
   ExternalWorkspaceAdmissionError,
@@ -179,7 +186,7 @@ import {
   revokeExternalWorkspace,
   toBindingView
 } from "../mcp/external-workspace-admission.ts";
-import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
+import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
@@ -7252,22 +7259,43 @@ async function externalWorkspaceAdmissionsRoute(
   return true;
 }
 
-function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
-  const store = createChatgptGoalStore(
-    path.join(mcpGatewayDirectory(codexHome), "goals")
-  );
-  let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"] = [];
+function installedGoalWidgetRoles(codexHome: string): string[] | null {
   try {
-    bindings = readExternalWorkspaceState(codexHome).bindings;
+    const state = readMcpGatewayState(codexHome);
+    if (!state) return [];
+    const config = readInstalledMcpGatewayConfig(codexHome, state);
+    return state.roles.filter((role) => {
+      const surface = config.mcpServers[role];
+      const tools = surface && "mcpServers" in surface
+        ? surface.mcpServers[WORKSPACE_CONTROL_SERVER]?.tools
+        : undefined;
+      return tools !== undefined && hasGoalContinuationWidget(new Set(tools));
+    });
   } catch {
-    bindings = [];
+    return null;
   }
-  const records = store.listOperatorGoals(bindings);
+}
+
+function observedDiagnosticProbes(codexHome: string): ChatgptGoalsStatus["diagnosticProbes"] {
+  try {
+    return listGatewayOperatorGoalProbes(codexHome);
+  } catch {
+    return null;
+  }
+}
+
+function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
+  const records = listGatewayOperatorGoals(codexHome);
+  const widgetRoles = installedGoalWidgetRoles(codexHome);
   return {
     schema: CHATGPT_GOALS_SCHEMA_ID,
     observedAt: new Date().toISOString(),
     automaticContinuationTransport: "unqualified",
-    userConfirmedContinuationTransport: "qualified",
+    userConfirmedContinuationTransport: widgetRoles === null
+      ? "unknown"
+      : widgetRoles.length > 0 ? "configured" : "unavailable",
+    userConfirmedContinuationRoles: widgetRoles ?? [],
+    diagnosticProbes: observedDiagnosticProbes(codexHome),
     goals: records.map((entry) => ({
       recordKey: entry.recordKey,
       recordVersion: entry.recordVersion,
@@ -7279,6 +7307,7 @@ function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
       revision: entry.revision,
       id: entry.goal.id,
       title: entry.goal.title,
+      objective: entry.goal.objective ?? null,
       description: entry.goal.description,
       status: entry.goal.status,
       acceptanceCriteria: entry.goal.acceptanceCriteria,
@@ -7290,6 +7319,9 @@ function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
       verifiedChecks: entry.goal.verifiedChecks,
       verification: entry.verification,
       checkpoints: entry.goal.checkpoints,
+      delegatedWork: entry.delegatedWork,
+      commandsRecovery: entry.commandsRecovery,
+      clearBlockedReason: entry.clearBlockedReason,
       budget: entry.goal.budget,
       observedUsage: {
         continuationsDispatched:
@@ -7385,11 +7417,8 @@ async function chatgptGoalsRoute(
     return true;
   }
   try {
-    const store = createChatgptGoalStore(
-      path.join(mcpGatewayDirectory(codexHome), "goals")
-    );
     const { reason, ...action } = mutation.data;
-    store.applyOperatorAction({
+    applyGatewayOperatorGoalAction(codexHome, {
       ...action,
       ...(reason !== undefined && { reason })
     });
@@ -7401,11 +7430,9 @@ async function chatgptGoalsRoute(
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "ChatGPT goal update failed.";
-    const status = /revision changed|busy/u.test(message)
-      ? 409
-      : /not found/u.test(message)
-        ? 404
-        : 400;
+    const isConflict = error instanceof GoalWorkSettlementError ||
+      message.includes("revision changed") || message.includes("busy");
+    const status = isConflict ? 409 : message.includes("not found") ? 404 : 400;
     audit("error", "goal_action_failed");
     sendControlError(response, status, "autodev_chatgpt_goal_action_failed", message);
   }

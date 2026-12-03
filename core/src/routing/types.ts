@@ -53,6 +53,7 @@ export const ROUTER_ALLOCATION_REASONS = [
   "role_mcp_unavailable",
   "already_attempted",
   "quota_exhausted",
+  "rate_limited",
   "cooling_down",
   "provider_ineligible",
   "pinned_session_conflict",

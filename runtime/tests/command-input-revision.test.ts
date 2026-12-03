@@ -1,22 +1,26 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync
 } from "node:fs";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { COMMAND_INPUT_PROBE } from "../src/mcp/command-input-revision.ts";
+import { COMMAND_INPUT_PROBE, observeCommandWorkspaceRevision, workspaceDigestFromCommandInputs } from "../src/mcp/command-input-revision.ts";
+import { commandSandboxProfile } from "../src/mcp/commands-execution.ts";
 
-function fixture(): { root: string; workspace: string; dispose(): void } {
+function fixture(parent = os.tmpdir()): { root: string; workspace: string; dispose(): void } {
   const root = realpathSync(
-    mkdtempSync(path.join(os.tmpdir(), "autodev-input-revision-"))
+    mkdtempSync(path.join(parent, "autodev-input-revision-"))
   );
   const workspace = path.join(root, "workspace");
   mkdirSync(workspace);
@@ -40,6 +44,7 @@ function revision(
       COMMAND_INPUT_PROBE,
       String(maxEntries),
       String(maxBytes),
+      "[]",
       ...roots
     ],
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
@@ -52,7 +57,7 @@ test("input observation hashes content and includes dirty and untracked files", 
     const file = path.join(workspace, "source.ts");
     writeFileSync(file, "const value = 1;");
     const before = revision([workspace]);
-    assert.match(before, /^[a-f0-9]{64}$/u);
+    assert.match(before, /^[a-f0-9]{64} [a-f0-9]{64}$/u);
     assert.equal(revision([workspace]), before);
     writeFileSync(file, "const value = 2;");
     const edited = revision([workspace]);
@@ -78,8 +83,9 @@ test("uncovered symlink targets and exceeded observation bounds cannot yield a p
     assert.throws(() => revision([workspace], 1000, 2), reports("byte_limit"));
     const external = path.join(root, "outside.txt");
     writeFileSync(external, "not covered");
-    symlinkSync(external, path.join(workspace, "link"));
+    symlinkSync(external, path.join(workspace, "z-outside-link"));
     assert.throws(() => revision([workspace]), reports("uncovered_link"));
+    assert.throws(() => revision([workspace], 1000, 2), reports("uncovered_link"));
   } finally {
     dispose();
   }
@@ -94,9 +100,144 @@ test("private inputs and in-tree symbolic links participate in revision checks",
     writeFileSync(file, "v1");
     symlinkSync(file, path.join(workspace, "linked-dependency"));
     const before = revision([workspace, cache]);
-    assert.match(before, /^[a-f0-9]{64}$/u);
+    assert.match(before, /^[a-f0-9]{64} [a-f0-9]{64}$/u);
     writeFileSync(file, "v2");
     assert.notEqual(revision([workspace, cache]), before);
+  } finally {
+    dispose();
+  }
+});
+
+test("confined workspace observation matches the workspace part of the command probe", {
+  skip: process.platform !== "darwin"
+}, async () => {
+  const { root, workspace, dispose } = fixture();
+  try {
+    const scratch = path.join(root, "scratch");
+    mkdirSync(scratch);
+    const main = path.join(workspace, "source.ts");
+    writeFileSync(main, "const count = 1;");
+    const observed = (await observeCommandWorkspaceRevision(workspace)).revision;
+    assert.equal(observed, workspaceDigestFromCommandInputs(revision([workspace, scratch])));
+    assert.match(observed ?? "", /^[a-f0-9]{64}$/u);
+    writeFileSync(path.join(scratch, "temporary.txt"), "cache contents");
+    assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, observed);
+    writeFileSync(main, "const count = 2;");
+    assert.notEqual((await observeCommandWorkspaceRevision(workspace)).revision, observed);
+  } finally {
+    dispose();
+  }
+});
+
+test("a confined revision includes the socket entry while Commands cannot talk to its server", {
+  skip: process.platform !== "darwin"
+}, async () => {
+  const { workspace, dispose } = fixture("/tmp");
+  const endpoint = path.join(workspace, "fsmonitor.ipc");
+  const server = createServer();
+  try {
+    server.listen(endpoint);
+    await once(server, "listening");
+    const observed = (await observeCommandWorkspaceRevision(workspace)).revision;
+    assert.match(observed ?? "", /^[a-f0-9]{64}$/u);
+    assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, observed);
+
+    const node = realpathSync(process.execPath);
+    const connect = `
+      const client = require("node:net").createConnection(process.argv[1]);
+      client.once("error", (error) => process.stdout.write(error.code));
+      client.once("connect", () => client.end("unexpected connection"));
+    `;
+    for (const options of [{ readOnly: true }, { registryPort: 32_001 }]) {
+      const profile = commandSandboxProfile(
+        workspace, "/dev/null", "/dev/null", [path.dirname(node)], options
+      );
+      const response = execFileSync("/usr/bin/sandbox-exec", [
+        "-p", profile, node, "--eval", connect, endpoint
+      ], { timeout: 3000, encoding: "utf8", env: {} });
+      assert.match(response, /^(?:EACCES|EPERM)$/u);
+    }
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+    writeFileSync(endpoint, "now a regular input");
+    assert.notEqual((await observeCommandWorkspaceRevision(workspace)).revision, observed);
+  } finally {
+    if (server.listening) server.close();
+    dispose();
+  }
+});
+
+test("a pipe remains an unsupported command input", { skip: process.platform === "win32" }, () => {
+  const { workspace, dispose } = fixture();
+  try {
+    execFileSync("mkfifo", [path.join(workspace, "input")]);
+    assert.throws(() => revision([workspace]), { stderr: "unsupported_input" });
+  } finally {
+    dispose();
+  }
+});
+
+test("a denied external file symlink contributes metadata without granting data access", {
+  skip: process.platform !== "darwin"
+}, async () => {
+  const { root, workspace, dispose } = fixture();
+  const target = path.join(root, "outside.txt");
+  const link = path.join(workspace, "link");
+  try {
+    writeFileSync(target, "outside the sandbox");
+    symlinkSync(target, link);
+    const observed = await observeCommandWorkspaceRevision(workspace);
+    assert.match(observed.revision ?? "", /^[a-f0-9]{64}$/u);
+    assert.deepEqual(await observeCommandWorkspaceRevision(workspace), observed);
+    // Outside metadata remains significant even when these bytes cannot be read.
+    writeFileSync(target, "external contents changed");
+    assert.notEqual((await observeCommandWorkspaceRevision(workspace)).revision, observed.revision);
+
+    for (const uncovered of [root, realpathSync("/usr/bin/true")]) {
+      rmSync(link);
+      symlinkSync(uncovered, link);
+      assert.deepEqual(await observeCommandWorkspaceRevision(workspace), {
+        revision: null, failure: "uncovered_link"
+      });
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("goal observations can verify a larger workspace with bounded host concurrency", {
+  skip: process.platform !== "darwin",
+  timeout: 25_000
+}, async () => {
+  const { workspace, dispose } = fixture();
+  const payload = path.join(workspace, "large-input");
+  try {
+    writeFileSync(payload, "");
+    truncateSync(payload, 1024 ** 3 + 1);
+    assert.deepEqual(await observeCommandWorkspaceRevision(workspace), {
+      revision: null, failure: "byte_limit"
+    });
+    const results = await Promise.all([
+      observeCommandWorkspaceRevision(workspace, undefined, true),
+      observeCommandWorkspaceRevision(workspace, undefined, true),
+      observeCommandWorkspaceRevision(workspace, undefined, true)
+    ]);
+    assert.match(results[0].revision ?? "", /^[a-f0-9]{64}$/u);
+    assert.deepEqual(results[1], results[0]);
+    assert.deepEqual(results[2], { revision: null, failure: "observation_capacity" });
+
+    const cancellation = new AbortController();
+    const cancelled = observeCommandWorkspaceRevision(workspace, cancellation.signal, true);
+    const continuing = observeCommandWorkspaceRevision(workspace, undefined, true);
+    cancellation.abort();
+    assert.deepEqual(await cancelled, { revision: null, failure: "observation_cancelled" });
+    assert.deepEqual(await continuing, results[0]);
+    const replacements = await Promise.all([
+      observeCommandWorkspaceRevision(workspace, undefined, true),
+      observeCommandWorkspaceRevision(workspace, undefined, true)
+    ]);
+    assert.deepEqual(replacements, [results[0], results[0]]);
   } finally {
     dispose();
   }

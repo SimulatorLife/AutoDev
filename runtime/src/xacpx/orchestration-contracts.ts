@@ -27,6 +27,10 @@ export const xacpxTaskStatusSchema = z.enum([
 ]);
 export type XacpxTaskStatus = z.infer<typeof xacpxTaskStatusSchema>;
 
+export const TERMINAL_XACPX_TASK_STATES: ReadonlySet<XacpxTaskStatus> = new Set([
+  "completed", "failed", "cancelled"
+]);
+
 export const xacpxTaskEventTypeSchema = z.enum([
   "created",
   "progress",
@@ -62,6 +66,8 @@ export const xacpxTaskRecordSchema = z
     role: z.string(),
     task: z.string(),
     status: xacpxTaskStatusSchema,
+    allocationUnavailable: z.literal(true).optional(),
+    allocationLimited: z.literal(true).optional(),
     summary: z.string(),
     resultText: z.string(),
     createdAt: z.string(),
@@ -88,6 +94,8 @@ export const xacpxGroupRecordSchema = z
   })
   .strict();
 export type XacpxGroupRecord = Readonly<z.infer<typeof xacpxGroupRecordSchema>>;
+
+export const xacpxScopeActivitySchema = z.enum(["idle", "busy", "approval_required", "unavailable"]);
 
 export const xacpxPeerRequestStatusSchema = z.enum([
   "needs_confirmation",

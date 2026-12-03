@@ -35,7 +35,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
 import {
   chatgptSupergatewayEnvironment,
@@ -53,7 +53,8 @@ import {
 } from "../src/mcp/chatgpt-backend-pool.ts";
 import {
   externalMcpBackend,
-  filesystemSandboxProfile
+  filesystemSandboxProfile,
+  observeGoalFilesystemPaths
 } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import {
   GOAL_UI_CLAIM_TOOL,
@@ -368,6 +369,11 @@ test(
       writeFileSync(secretEnvironment, "OPENAI_ADMIN_KEY=super-secret-value\n");
       writeFileSync(exampleEnvironment, "OPENAI_ADMIN_KEY=\n");
       symlinkSync(outside, path.join(workspace, "escape.txt"));
+      assert.match(await observeGoalFilesystemPaths(workspace, [inside]) ?? "", /^[a-f0-9]{64}$/u);
+      assert.match(await observeGoalFilesystemPaths(workspace, [exampleEnvironment]) ?? "", /^[a-f0-9]{64}$/u);
+      for (const protectedPath of [outside, "escape.txt", secretEnvironment]) {
+        assert.equal(await observeGoalFilesystemPaths(workspace, [protectedPath]), null);
+      }
       // Neither external conversation receives an operator-issued binding.
       ensureLocalAdmission(codexHome);
       const executable = resolveSupergateway(
@@ -534,15 +540,23 @@ test(
       assert.ok(typeof standalonePermit === "string");
       const standaloneClaim = {
         name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-        arguments: { permit: standalonePermit }
+        arguments: { permit: standalonePermit, widgetResourceUri: GOAL_UI_URI }
       };
       assert.equal((await callFirst(standaloneClaim)).isError, true);
-      assert.deepEqual(
-        (await standaloneCall(standaloneClaim)).structuredContent,
-        {
-          probeAuthorized: true
-        }
-      );
+      const claimed = (await standaloneCall(standaloneClaim)).structuredContent;
+      assert.ok(isRecord(claimed) && claimed.probeAuthorized === true && typeof claimed.settlementToken === "string");
+      const report = {
+        name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+        arguments: { settlementToken: claimed.settlementToken, outcome: "not_sent" }
+      };
+      assert.equal((await callFirst(report)).isError, true);
+      assert.deepEqual((await standaloneCall(report)).structuredContent, { probeOutcomeRecorded: true });
+      assert.partialDeepStrictEqual((await standaloneCall({
+        name: "workspace__" + GOAL_UI_STATUS_TOOL,
+        arguments: {}
+      })).structuredContent, {
+        widgetResourceUri: GOAL_UI_URI, hostDelivery: "not_observed", widgetBridgeOutcome: "not_sent"
+      });
       assert.equal((await standaloneCall(standaloneClaim)).isError, true);
       assert.match(
         JSON.stringify(
@@ -553,15 +567,17 @@ test(
         ),
         /unbound/u
       );
-      assert.equal(
-        (
-          await standaloneCall({
-            name: "workspace__get_goal",
-            arguments: {}
-          })
-        ).isError,
-        true
-      );
+      const unboundGoal = await standaloneCall({ name: "workspace__get_goal", arguments: {} });
+      assert.notEqual(unboundGoal.isError, true);
+      assert.ok(Array.isArray(unboundGoal.content));
+      const goalText = unboundGoal.content[0];
+      assert.ok(isRecord(goalText) && typeof goalText.text === "string");
+      assert.deepEqual(JSON.parse(goalText.text), {
+        status: "unbound",
+        goal: null,
+        continuationTransport: "unqualified",
+        userConfirmedContinuation: "configured"
+      });
       const unbound = await callFirst({
         name: "workspace__get_workspace",
         arguments: {}
@@ -619,7 +635,7 @@ test(
       );
       const claim = {
         name: "workspace__" + GOAL_UI_CLAIM_TOOL,
-        arguments: { permit }
+        arguments: { permit, widgetResourceUri: GOAL_UI_URI }
       };
       const independentCall = inConversation(
         secondClient,
@@ -631,9 +647,9 @@ test(
       });
       assert.match(JSON.stringify(independent), /independent-workspace-value/u);
       assert.equal((await independentCall(claim)).isError, true);
-      assert.deepEqual((await callSecond(claim)).structuredContent, {
-        probeAuthorized: true
-      });
+      const claimedInSecond = (await callSecond(claim)).structuredContent;
+      assert.ok(isRecord(claimedInSecond) && claimedInSecond.probeAuthorized === true);
+      assert.equal(typeof claimedInSecond.settlementToken, "string");
       assert.equal((await callFirst(claim)).isError, true);
       assert.equal(
         (

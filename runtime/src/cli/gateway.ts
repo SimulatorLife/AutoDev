@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
+import type { ChatgptGoalProbeEvidence } from "@simulatorlife/autodev-core";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import {
   checkGatewayTaskListing,
@@ -13,8 +14,14 @@ import {
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import {
+  applyGatewayOperatorGoalAction,
+  type GatewayOperatorGoal,
+  listGatewayOperatorGoalProbes,
+  listGatewayOperatorGoals
+} from "../mcp/chatgpt-goal-operator.ts";
+import {
   type ChatgptGoalOperatorAction,
-  type ChatgptGoalOperatorRecord,
+  type ChatgptGoalOperatorClearReceipt,
   createChatgptGoalStore
 } from "../mcp/chatgpt-goals.ts";
 import {
@@ -38,10 +45,12 @@ export const GATEWAY_COMMANDS = [
 
 export const GOALS_SUBCOMMANDS = [
   "list",
+  "probes",
   "pause",
   "resume",
   "cancel",
   "clear",
+  "last-clear",
   "reconcile"
 ] as const;
 
@@ -49,10 +58,12 @@ export const GOALS_SUBCOMMAND_USAGE: Readonly<
   Record<(typeof GOALS_SUBCOMMANDS)[number], string>
 > = {
   list: "goals list",
+  probes: "goals probes",
   pause: "goals pause --record <64-hex> --revision <n> [--reason <text>]",
   resume: "goals resume --record <64-hex> --revision <n>",
   cancel: "goals cancel --record <64-hex> --revision <n> [--reason <text>]",
-  clear: "goals clear --record <64-hex> --revision <n>",
+  clear: "goals clear --record <64-hex> --revision <n> --reason <settlement-note>",
+  "last-clear": "goals last-clear --record <64-hex>",
   reconcile:
     "goals reconcile --record <64-hex> --revision <n> --dispatch <uuid> --outcome <acknowledged|cancelled> [--reason <text>]"
 };
@@ -108,7 +119,9 @@ export interface GatewayCommandBackend {
     readonly revision: string;
     readonly revoked: boolean;
   };
-  goalsList?(): readonly ChatgptGoalOperatorRecord[];
+  goalsList?(): readonly GatewayOperatorGoal[];
+  goalProbes?(): readonly ChatgptGoalProbeEvidence[];
+  goalLastClear?(recordKey: string): ChatgptGoalOperatorClearReceipt | null;
   goalsAction?(action: ChatgptGoalOperatorAction): {
     readonly recordKey: string;
     readonly revision: number;
@@ -119,6 +132,11 @@ export interface GatewayCommandBackend {
 function runtimeHome(): string {
   const home = process.env.HOME?.trim() || homedir();
   return process.env.CODEX_HOME?.trim() || path.join(home, ".codex");
+}
+
+function openGoalStore() {
+  const codexHome = runtimeHome();
+  return createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
 }
 
 const defaultGatewayBackend: GatewayCommandBackend = {
@@ -149,26 +167,10 @@ const defaultGatewayBackend: GatewayCommandBackend = {
       conversationKey: options.conversationKey,
       role: options.role
     }),
-  goalsList: () => {
-    const codexHome = runtimeHome();
-    const store = createChatgptGoalStore(
-      path.join(mcpGatewayDirectory(codexHome), "goals")
-    );
-    let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"];
-    try {
-      bindings = readExternalWorkspaceState(codexHome).bindings;
-    } catch {
-      bindings = [];
-    }
-    return store.listOperatorGoals(bindings);
-  },
-  goalsAction: (action) => {
-    const codexHome = runtimeHome();
-    const store = createChatgptGoalStore(
-      path.join(mcpGatewayDirectory(codexHome), "goals")
-    );
-    return store.applyOperatorAction(action);
-  }
+  goalsList: () => listGatewayOperatorGoals(runtimeHome()),
+  goalProbes: () => listGatewayOperatorGoalProbes(runtimeHome()),
+  goalLastClear: (recordKey) => openGoalStore().getLastOperatorClear(recordKey),
+  goalsAction: (action) => applyGatewayOperatorGoalAction(runtimeHome(), action)
 };
 
 function parseExternalFlags(arguments_: readonly string[]): {
@@ -345,7 +347,23 @@ function dispatchGoalsCommand(
     writeLine(JSON.stringify({ ok: true, goals }, null, 2));
     return 0;
   }
+  if (subcommand === "probes") {
+    if (rest.length > 0) {
+      throw new ConfigError("gateway goals probes does not accept arguments");
+    }
+    const probes = (backend.goalProbes ?? defaultGatewayBackend.goalProbes!)();
+    writeLine(JSON.stringify({ ok: true, probes }, null, 2));
+    return 0;
+  }
   const flags = parseGoalFlags(rest);
+  if (subcommand === "last-clear") {
+    if (!flags.record || rest.length !== 2) {
+      throw new ConfigError("gateway goals last-clear requires only --record <64-hex>");
+    }
+    const receipt = (backend.goalLastClear ?? defaultGatewayBackend.goalLastClear!)(flags.record);
+    writeLine(JSON.stringify({ ok: true, receipt }, null, 2));
+    return 0;
+  }
   if (!flags.record || flags.revision === undefined) {
     throw new ConfigError(
       `gateway goals ${subcommand} requires --record <64-hex> and --revision <n>`
@@ -376,6 +394,9 @@ function dispatchGoalsCommand(
     throw new ConfigError(
       `gateway goals ${subcommand} does not accept --dispatch or --outcome`
     );
+  }
+  if (subcommand === "clear" && !flags.reason?.trim()) {
+    throw new ConfigError("gateway goals clear requires a settlement note via --reason");
   }
   const result = apply({
     action: subcommand,

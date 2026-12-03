@@ -246,8 +246,7 @@ export class SharedRouterStateServer {
     const policy = new RoutingPolicy(config.config, config.file, process.env, {
       quotaExclusion: (candidate, now) =>
         this.quotaPoll.exclusion(candidate, now),
-      isCooling: (provider, now, model) =>
-        cooldowns.isCooling(provider, now, model)
+      cooldown: (provider, now, model) => cooldowns.get(provider, now, model)
     });
     // The persisted discovery cache contains provider-confirmed model IDs.
     const discovery = this.persistedSections.providerModelDiscovery;
@@ -681,7 +680,8 @@ export class SharedRouterStateServer {
         const admissionBlocker = policy.admissionBlocker(candidate);
         if (admissionBlocker) return { reason: "candidate_unavailable" };
         const blocker = policy.allocationBlocker(candidate);
-        if (blocker) return { reason: "candidate_unavailable" };
+        if (blocker)
+          return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
         const reason = this.managedTurns.acquire(
           {
             id: id as string,

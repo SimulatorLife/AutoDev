@@ -12,7 +12,9 @@ const STATUS: ChatgptGoalsStatus = {
   schema: "autodev-chatgpt-goals-v1",
   observedAt: "2026-12-02T21:00:00.000Z",
   automaticContinuationTransport: "unqualified",
-  userConfirmedContinuationTransport: "qualified",
+  userConfirmedContinuationTransport: "configured",
+  userConfirmedContinuationRoles: ["orchestrator"],
+  diagnosticProbes: [],
   goals: [
     {
       recordKey: "a".repeat(64),
@@ -25,6 +27,7 @@ const STATUS: ChatgptGoalsStatus = {
       revision: 3,
       id: "00000000-0000-4000-8000-000000000010",
       title: "Harden ChatGPT goal lifecycle",
+      objective: "Preserve workspace ownership while verifying goal completion",
       description: "Implement verification and budgets",
       status: "open",
       acceptanceCriteria: ["Typecheck passes", "Unit tests pass"],
@@ -49,7 +52,8 @@ const STATUS: ChatgptGoalsStatus = {
         passedChecks: ["typecheck"],
         failedChecks: [],
         staleChecks: [],
-        missingChecks: ["test"]
+        missingChecks: ["test"],
+        remediatedValidatorFailures: ["validator:task-4"]
       },
       checkpoints: [
         {
@@ -63,6 +67,12 @@ const STATUS: ChatgptGoalsStatus = {
           fingerprint: "0123456789abcdef"
         }
       ],
+      commandsRecovery: "unavailable",
+      clearBlockedReason: "Commands workspace cleanup could not be verified.",
+      delegatedWork: {
+        totalTasks: 1,
+        tasks: [{ taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: "2026-12-02T20:55:00.000Z" }]
+      },
       budget: {
         maxContinuations: 20,
         maxWallTimeMinutes: 120,
@@ -77,7 +87,7 @@ const STATUS: ChatgptGoalsStatus = {
         lastDispatchAt: "2026-12-02T20:55:00.000Z"
       },
       remainingBudget: {
-        continuationsRemaining: 18,
+        continuationsRemaining: 17,
         activeElapsedMs: 600_000,
         wallTimeMinutesRemaining: 110,
         noProgressContinuationsRemaining: 3
@@ -88,6 +98,7 @@ const STATUS: ChatgptGoalsStatus = {
         revision: 3,
         mode: "user_confirmed",
         status: "ambiguous",
+        progressFingerprint: "0123456789abcdef",
         requestedAt: "2026-12-02T20:55:00.000Z",
         claimedAt: "2026-12-02T20:55:02.000Z",
         settledAt: "2026-12-02T20:55:17.000Z",
@@ -106,16 +117,86 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
   );
   assert.match(html, /data-chatgpt-goals-status="1 active"/u);
   assert.match(html, /Harden ChatGPT goal lifecycle/u);
+  assert.match(html, /Original objective/u);
+  assert.match(html, /Preserve workspace ownership while verifying goal completion/u);
   assert.match(html, /Verification: unverified/u);
   assert.match(html, /passed: typecheck/u);
   assert.match(html, /missing: test/u);
-  assert.match(html, /2\/20 turns/u);
+  assert.match(html, /validator failures resolved: validator:task-4/u);
+  assert.match(html, /2\/20 turns used · 1 reserved/u);
+  assert.match(html, /Workspace session delegation/u);
+  assert.match(html, /Commands recovery/u);
+  assert.match(html, /Command cleanup could not be verified/u);
+  assert.match(html, /Configured for orchestrator\. Ordinary Chat delivery unverified/u);
+  assert.match(html, /explorer · waiting for human · task-9/u);
   assert.match(html, /action="\/api\/mcp-gateway\/goals"/u);
   assert.match(html, /Reconcile as delivered/u);
   assert.match(html, /Reconcile as not delivered/u);
   assert.match(html, /Pause/u);
   assert.match(html, /Cancel/u);
-  assert.match(html, /Clear/u);
+  assert.doesNotMatch(html, /name="action" value="clear"/u);
+});
+
+test("ChatgptGoalsPanel requires a settlement note for operator clear", () => {
+  const goal = STATUS.goals[0]!;
+  const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, {
+    goals: { ...STATUS, goals: [{ ...goal, inFlightDispatch: null, orphaned: true, commandsRecovery: null, clearBlockedReason: null }] }
+  }));
+  assert.match(html, /name="action" value="clear"/u);
+  assert.match(html, /How did you verify the goal’s work settled\?/u);
+  assert.match(html, /<input(?=[^>]*name="reason")(?=[^>]*required="")[^>]*>/u);
+});
+
+test("ChatgptGoalsPanel explains why an operator cannot resume or clear a bound goal", () => {
+  const goal = { ...STATUS.goals[0]!, status: "paused" as const, inFlightDispatch: null };
+  const html = renderToStaticMarkup(
+    React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [goal] } })
+  );
+  assert.match(html, /Commands workspace cleanup could not be verified\./u);
+  assert.doesNotMatch(html, /name="action" value="clear"/u);
+  assert.doesNotMatch(html, /name="action" value="resume"/u);
+  const settled = { ...goal, clearBlockedReason: null };
+  const settledHtml = renderToStaticMarkup(
+    React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [settled] } })
+  );
+  assert.match(settledHtml, /name="action" value="resume"/u);
+
+  const claiming = {
+    ...settled,
+    inFlightDispatch: { ...STATUS.goals[0]!.inFlightDispatch!, status: "claimed" as const }
+  };
+  const claimingHtml = renderToStaticMarkup(
+    React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [claiming] } })
+  );
+  assert.doesNotMatch(claimingHtml, /name="action" value="(?:resume|clear)"/u);
+});
+
+test("ChatgptGoalsPanel shows probe acknowledgment separately from delivery evidence", () => {
+  const probeId = "00000000-0000-4000-8000-000000000020";
+  const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, {
+    goals: {
+      ...STATUS,
+      goals: [],
+      diagnosticProbes: [{
+        probeId, role: "orchestrator",
+        issuedAt: "2026-12-02T20:59:00.000Z", expiresAt: "2026-12-02T21:00:00.000Z",
+        claimedAt: "2026-12-02T20:59:10.000Z", reportExpiresAt: "2026-12-02T21:00:10.000Z",
+        widgetResourceUri: "ui://autodev/goal-probe-v4-3-7.html",
+        widgetBridgeOutcome: "acknowledged", widgetReportedAt: "2026-12-02T20:59:12.000Z",
+        hostDelivery: "not_observed"
+      }]
+    }
+  }));
+  assert.match(html, /Automatic probe receipts/u);
+  assert.match(html, new RegExp(probeId, "u"));
+  assert.match(html, /Host acknowledgment reported/u);
+  assert.match(html, /Ordinary Chat delivery.*Not observed/u);
+
+  const unavailable = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, {
+    goals: { ...STATUS, diagnosticProbes: null }
+  }));
+  assert.match(unavailable, /Automatic probe receipt history is unavailable/u);
+  assert.match(unavailable, /Harden ChatGPT goal lifecycle/u);
 });
 
 test("ChatgptGoalsPanel renders unavailable state truthfully", () => {

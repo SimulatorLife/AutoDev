@@ -19,6 +19,7 @@ import {
   CONTINUATION_PROMPT_PREFIX,
   createChatgptGoalStore,
   evaluateGoalVerification,
+  goalBindingDigests,
   parseChatgptGoalCommand
 } from "../src/mcp/chatgpt-goals.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
@@ -49,6 +50,59 @@ const setInput = chatgptGoalSetInputSchema.parse({
   evidence: ["Unit test plan recorded"]
 });
 
+test("definite continuation rejection survives restart and preserves earlier stops", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-rejected-"));
+  for (const [status, stopCode] of [
+    ["open", "transport_unavailable"],
+    ["paused", "user_paused"],
+    ["cancelled", "user_cancelled"]
+  ] as const) {
+    const directory = path.join(root.path, status);
+    const store = createChatgptGoalStore(directory);
+    const { revision } = store.set(BINDING_A, setInput);
+    const context = {
+      expectedRevision: revision,
+      mode: "user_confirmed",
+      transportState: "user_confirmed_only"
+    } as const;
+    const reservation = store.beginContinuationDispatch(BINDING_A, context);
+    assert.ok(reservation.dispatched);
+    const { dispatchId } = reservation;
+    const reason = "Host refused the continuation.";
+    const denial = { dispatchId, outcome: "denied", reason } as const;
+    assert.partialDeepStrictEqual(store.settleContinuationDispatch(BINDING_A, denial), {
+      settled: false, status: "pending"
+    });
+    const claim = store.settleContinuationDispatch(BINDING_A, { dispatchId, outcome: "claimed" });
+    assert.ok(claim.settlementToken);
+    if (status !== "open") {
+      store.update(BINDING_A, {
+        expectedRevision: revision, idempotencyKey: "stop-before-host-rejection", status
+      });
+    }
+    const report = { ...denial, settlementToken: claim.settlementToken };
+    const rejected = store.settleContinuationDispatch(BINDING_A, report);
+    assert.deepEqual(rejected, { settled: true, status: "denied" });
+
+    const restarted = createChatgptGoalStore(directory);
+    assert.deepEqual(restarted.settleContinuationDispatch(BINDING_A, report), rejected);
+    const saved = restarted.get(BINDING_A);
+    assert.partialDeepStrictEqual(saved, {
+      revision: revision + 1,
+      goal: {
+        status: status === "open" ? "blocked" : status,
+        stopReason: { code: stopCode },
+        inFlightDispatch: null,
+        recentDispatches: [{ dispatchId, status: "denied", reason }],
+        observedUsage: { continuationsDispatched: 0 }
+      }
+    });
+    assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, {
+      ...context, expectedRevision: saved.revision
+    }), { dispatched: false, stopped: true, stopReason: { code: stopCode } });
+  }
+});
+
 test("ambiguous continuation requires operator reconciliation after restart", () => {
   using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-settlement-"));
   const directory = path.join(root.path, "goals");
@@ -62,30 +116,43 @@ test("ambiguous continuation requires operator reconciliation after restart", ()
   const attempt = store.beginContinuationDispatch(BINDING_A, context);
   assert.equal(attempt.dispatched, true);
   if (!attempt.dispatched) return;
-  const settle = (outcome: "claimed" | "ambiguous" | "acknowledged") =>
-    store.settleContinuationDispatch(BINDING_A, { dispatchId: attempt.dispatchId, outcome });
+  const settle = (outcome: "ambiguous" | "acknowledged", settlementToken?: string) =>
+    store.settleContinuationDispatch(BINDING_A, {
+      dispatchId: attempt.dispatchId, outcome, ...(settlementToken && { settlementToken })
+    });
 
   assert.deepEqual(settle("acknowledged"), { settled: false, status: "pending" });
-  assert.equal(settle("claimed").settled, true);
-  assert.equal(settle("ambiguous").settled, true);
-  assert.deepEqual(settle("acknowledged"), { settled: false, status: "ambiguous" });
+  const claim = store.settleContinuationDispatch(BINDING_A, { dispatchId: attempt.dispatchId, outcome: "claimed" });
+  assert.ok(claim.settlementToken);
+  assert.equal(settle("ambiguous", claim.settlementToken).settled, true);
+  assert.deepEqual(settle("acknowledged", claim.settlementToken), { settled: false, status: "ambiguous" });
 
   const restarted = createChatgptGoalStore(directory);
   assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, context), {
     dispatched: false,
     requiresReconciliation: true
   });
+  const beforeProgress = restarted.get(BINDING_A).goal;
+  assert.equal(beforeProgress?.stopReason?.code, "transport_ambiguous");
+  const progress = restarted.update(BINDING_A, chatgptGoalUpdateInputSchema.parse({
+    expectedRevision: goal.revision,
+    idempotencyKey: "ambiguous-progress-01",
+    progressSummary: "Investigated the interrupted follow-up"
+  }));
   const [entry] = restarted.listOperatorGoals();
   assert.ok(entry);
+  assert.deepEqual(entry.goal.stopReason, beforeProgress?.stopReason);
+  assert.deepEqual(entry.goal.inFlightDispatch, beforeProgress?.inFlightDispatch);
   const reconciled = restarted.applyOperatorAction({
     action: "reconcile_ambiguous",
     recordKey: entry.recordKey,
-    expectedRevision: goal.revision,
+    expectedRevision: progress.revision,
     dispatchId: attempt.dispatchId,
     outcome: "cancelled"
   });
-  assert.equal(reconciled.revision, goal.revision + 1);
+  assert.equal(reconciled.revision, progress.revision + 1);
   assert.equal(restarted.get(BINDING_A).goal?.inFlightDispatch, null);
+  assert.equal(restarted.get(BINDING_A).goal?.stopReason, null);
   assert.equal(restarted.get(BINDING_A).goal?.recentDispatches.at(-1)?.status, "cancelled");
 
   const next = restarted.beginContinuationDispatch(BINDING_A, {
@@ -94,19 +161,23 @@ test("ambiguous continuation requires operator reconciliation after restart", ()
   });
   assert.equal(next.dispatched, true);
   if (!next.dispatched) return;
-  assert.equal(
-    restarted.settleContinuationDispatch(BINDING_A, {
-      dispatchId: next.dispatchId,
-      outcome: "claimed"
-    }).settled,
-    true
-  );
+  const nextClaim = restarted.settleContinuationDispatch(BINDING_A, {
+    dispatchId: next.dispatchId,
+    outcome: "claimed"
+  });
+  assert.ok(nextClaim.settlementToken);
   const paused = restarted.applyOperatorAction({
     action: "pause",
     recordKey: entry.recordKey,
     expectedRevision: reconciled.revision
   });
-  assert.equal(restarted.get(BINDING_A).goal?.inFlightDispatch?.status, "ambiguous");
+  assert.equal(restarted.get(BINDING_A).goal?.inFlightDispatch?.status, "claimed");
+  assert.throws(() => restarted.applyOperatorAction({
+    action: "resume", recordKey: entry.recordKey, expectedRevision: paused.revision
+  }), /claimed continuation to settle/u);
+  assert.throws(() => restarted.update(BINDING_A, {
+    expectedRevision: paused.revision, idempotencyKey: "resume-while-claimed", status: "open"
+  }), /claimed continuation to settle/u);
   assert.throws(
     () => restarted.applyOperatorAction({
       action: "clear",
@@ -122,6 +193,181 @@ test("ambiguous continuation requires operator reconciliation after restart", ()
     }),
     /Reconcile the continuation dispatch/u
   );
+  const afterPause = createChatgptGoalStore(directory);
+  assert.deepEqual(afterPause.settleContinuationDispatch(BINDING_A, {
+    dispatchId: next.dispatchId, outcome: "acknowledged", settlementToken: nextClaim.settlementToken
+  }), { settled: true, status: "acknowledged" });
+  assert.partialDeepStrictEqual(afterPause.get(BINDING_A).goal, {
+    status: "paused", stopReason: { code: "operator_paused" }, inFlightDispatch: null,
+    observedUsage: { continuationsDispatched: 1 }
+  });
+});
+
+test("continuation budget holds uncertain attempts and charges accepted turns once", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-turn-accounting-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    budget: { maxContinuations: 1 }
+  }));
+  const context = {
+    expectedRevision: revision,
+    mode: "user_confirmed",
+    transportState: "user_confirmed_only"
+  } as const;
+  const first = store.beginContinuationDispatch(BINDING_A, context);
+  assert.ok(first.dispatched);
+  assert.equal(first.remainingBudget.continuationsRemaining, 0);
+  assert.equal(store.get(BINDING_A).goal?.observedUsage.continuationsDispatched, 0);
+  assert.equal(store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: first.dispatchId, outcome: "cancelled"
+  }).settled, true);
+
+  const second = store.beginContinuationDispatch(BINDING_A, context);
+  assert.ok(second.dispatched);
+  assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, {
+    ...context, unclaimableDispatchId: first.dispatchId
+  }), { dispatched: false, waitReason: "dispatch_in_flight" });
+  const claim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: second.dispatchId, outcome: "claimed"
+  });
+  assert.ok(claim.settlementToken);
+  assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, {
+    ...context, unclaimableDispatchId: second.dispatchId
+  }), { dispatched: false, waitReason: "dispatch_in_flight" });
+  assert.equal(store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: second.dispatchId, outcome: "ambiguous", settlementToken: claim.settlementToken
+  }).settled, true);
+  assert.equal(store.get(BINDING_A).goal?.observedUsage.continuationsDispatched, 0);
+  assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, context), {
+    dispatched: false,
+    requiresReconciliation: true,
+    remainingBudget: { continuationsRemaining: 0 }
+  });
+
+  const [record] = store.listOperatorGoals();
+  assert.ok(record);
+  const reconciled = store.applyOperatorAction({
+    action: "reconcile_ambiguous",
+    recordKey: record.recordKey,
+    expectedRevision: revision,
+    dispatchId: second.dispatchId,
+    outcome: "acknowledged"
+  });
+  assert.equal(store.get(BINDING_A).goal?.observedUsage.continuationsDispatched, 1);
+  assert.equal(store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: second.dispatchId, outcome: "acknowledged"
+  }).settled, false);
+  assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, {
+    ...context, expectedRevision: reconciled.revision
+  }), { dispatched: false, stopped: true, stopReason: { code: "budget_continuations_exhausted" } });
+});
+
+test("an authenticated settlement reply can be replayed after restart and progress updates", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-settlement-replay-"));
+  const store = createChatgptGoalStore(root.path);
+  const { revision } = store.set(BINDING_A, setInput);
+  const now = Date.now();
+  const attempt = store.beginContinuationDispatch(BINDING_A, {
+    expectedRevision: revision, mode: "user_confirmed", transportState: "user_confirmed_only", now
+  });
+  assert.ok(attempt.dispatched);
+  const { dispatchId } = attempt;
+  const claim = store.settleContinuationDispatch(BINDING_A, { dispatchId, outcome: "claimed", now });
+  assert.ok(claim.settlementToken);
+  const report = {
+    dispatchId, outcome: "acknowledged", settlementToken: claim.settlementToken,
+    reason: "Host accepted the follow-up", now: now + 1
+  } as const;
+  const first = store.settleContinuationDispatch(BINDING_A, report);
+  assert.deepEqual(first, { settled: true, status: "acknowledged" });
+  const update = store.update(BINDING_A, {
+    expectedRevision: revision, idempotencyKey: "progress-after-settlement", progressSummary: "Further validation"
+  }, { now: now + 2 });
+
+  const restarted = createChatgptGoalStore(root.path);
+  const changedBinding = { ...BINDING_A, session: "another-workspace-session" };
+  const retryAt = now + 5 * 60_000;
+  assert.deepEqual(restarted.settleContinuationDispatch(BINDING_A, { ...report, now: retryAt }), first);
+  assert.equal(restarted.settleContinuationDispatch(changedBinding, { ...report, now: retryAt }).settled, false);
+  assert.equal(restarted.settleContinuationDispatch(BINDING_A, {
+    ...report, settlementToken: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now: retryAt
+  }).settled, false);
+  assert.equal(restarted.settleContinuationDispatch(BINDING_A, {
+    ...report, reason: "Altered report", now: retryAt
+  }).settled, false);
+  assert.partialDeepStrictEqual(restarted.get(BINDING_A), {
+    revision: update.revision,
+    goal: { observedUsage: { continuationsDispatched: 1 }, recentDispatches: [{ dispatchId, status: "acknowledged" }] }
+  });
+  assert.equal(restarted.settleContinuationDispatch(BINDING_A, {
+    ...report, now: now + 24 * 60 * 60_000 + 1
+  }).settled, false);
+
+  restarted.clear(BINDING_A, { expectedRevision: update.revision, idempotencyKey: "clear-after-bridge-replay" });
+  restarted.set(BINDING_A, { ...setInput, expectedRevision: update.revision + 1, idempotencyKey: "different-goal-after-replay" });
+  assert.equal(restarted.settleContinuationDispatch(BINDING_A, { ...report, now: retryAt }).settled, false);
+});
+
+test("settling a previously charged reservation does not consume a second turn", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-prepaid-attempt-"));
+  const store = createChatgptGoalStore(root.path);
+  const { revision } = store.set(BINDING_A, setInput);
+  const attempt = store.beginContinuationDispatch(BINDING_A, {
+    expectedRevision: revision,
+    mode: "user_confirmed",
+    transportState: "user_confirmed_only"
+  });
+  assert.ok(attempt.dispatched);
+
+  const file = path.join(root.path, readdirSync(root.path).find((name) => name.endsWith(".json"))!);
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  delete legacy.goal.inFlightDispatch.progressFingerprint;
+  legacy.goal.observedUsage.continuationsDispatched = 1;
+  writeFileSync(file, JSON.stringify(legacy));
+
+  const restarted = createChatgptGoalStore(root.path);
+  const claim = restarted.settleContinuationDispatch(BINDING_A, {
+    dispatchId: attempt.dispatchId, outcome: "claimed"
+  });
+  assert.ok(claim.settlementToken);
+  assert.equal(restarted.settleContinuationDispatch(BINDING_A, {
+    dispatchId: attempt.dispatchId, outcome: "acknowledged", settlementToken: claim.settlementToken
+  }).settled, true);
+  assert.equal(restarted.get(BINDING_A).goal?.observedUsage.continuationsDispatched, 1);
+});
+
+test("restart releases a persisted unclaimed dispatch from an earlier revision", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-superseded-permit-"));
+  const store = createChatgptGoalStore(root.path);
+  const { revision } = store.set(BINDING_A, setInput);
+  const now = Date.now();
+  const context = { mode: "user_confirmed", transportState: "user_confirmed_only", now } as const;
+  const attempt = store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: revision });
+  assert.ok(attempt.dispatched);
+
+  const [entry] = store.listOperatorGoals();
+  assert.ok(entry);
+  const file = path.join(root.path, entry.recordKey + ".json");
+  const previous = JSON.parse(readFileSync(file, "utf8"));
+  // The previous runtime could persist a progress change with the old reservation.
+  previous.revision = revision + 1;
+  writeFileSync(file, JSON.stringify(previous));
+
+  const restarted = createChatgptGoalStore(root.path);
+  assert.deepEqual(restarted.settleContinuationDispatch(BINDING_A, {
+    dispatchId: attempt.dispatchId, outcome: "claimed", now
+  }), { settled: false, status: "cancelled" });
+  assert.partialDeepStrictEqual(restarted.get(BINDING_A).goal, {
+    inFlightDispatch: null,
+    recentDispatches: [{ dispatchId: attempt.dispatchId, status: "cancelled" }],
+    observedUsage: { continuationsDispatched: 0 }
+  });
+  const next = restarted.beginContinuationDispatch(BINDING_A, {
+    ...context, expectedRevision: revision + 1
+  });
+  assert.ok(next.dispatched);
+  assert.notEqual(next.dispatchId, attempt.dispatchId);
 });
 
 test("restart recovery fences an expired unclaimed dispatch and records its cancellation", () => {
@@ -178,11 +424,10 @@ test("restart recovery exposes a lost claimed dispatch for operator reconciliati
   const attempt = store.beginContinuationDispatch(BINDING_A, context);
   assert.ok(attempt.dispatched);
   const dispatchId = attempt.dispatchId;
-  assert.equal(store.settleContinuationDispatch(BINDING_A, {
-    dispatchId,
-    outcome: "claimed",
-    now: now + 1
-  }).settled, true);
+  const claim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId, outcome: "claimed", now: now + 1
+  });
+  assert.ok(claim.settlementToken);
 
   const restarted = createChatgptGoalStore(directory);
   const beforeExpiry = now + 60_000;
@@ -191,10 +436,14 @@ test("restart recovery exposes a lost claimed dispatch for operator reconciliati
     now: beforeExpiry
   }), { dispatched: false, waitReason: "dispatch_in_flight" });
   const expiry = beforeExpiry + 1;
+  assert.deepEqual(restarted.settleContinuationDispatch(BINDING_A, {
+    dispatchId, outcome: "acknowledged", settlementToken: claim.settlementToken, now: expiry
+  }), { settled: false, status: "ambiguous" });
   const [entry] = restarted.listOperatorGoals([], expiry);
   assert.ok(entry);
   assert.partialDeepStrictEqual(entry.goal.inFlightDispatch, { dispatchId, status: "ambiguous" });
   assert.equal(entry.goal.stopReason?.code, "transport_ambiguous");
+  assert.equal(entry.goal.observedUsage.continuationsDispatched, 0);
   assert.throws(() => restarted.applyOperatorAction({
     action: "clear",
     expectedRevision: revision,
@@ -210,6 +459,117 @@ test("restart recovery exposes a lost claimed dispatch for operator reconciliati
   }, expiry);
   assert.equal(reconciled.revision, revision + 1);
   assert.equal(restarted.get(BINDING_A).goal?.inFlightDispatch, null);
+});
+
+test("a reported provider blocker cancels an unclaimed continuation", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-provider-blocked-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse(setInput));
+  const context = {
+    expectedRevision: revision,
+    mode: "user_confirmed",
+    transportState: "user_confirmed_only"
+  } as const;
+  const attempt = store.beginContinuationDispatch(BINDING_A, context);
+  assert.ok(attempt.dispatched);
+  assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, {
+    ...context,
+    providerBlockedReason: "Rate limited"
+  }), {
+    dispatched: false,
+    stopped: true,
+    stopReason: {
+      code: "provider_quota_or_rate_limit",
+      message: "Reported provider blocker: Rate limited"
+    }
+  });
+  assert.equal(store.get(BINDING_A).goal?.status, "blocked");
+  assert.equal(store.get(BINDING_A).goal?.inFlightDispatch, null);
+  assert.equal(store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: attempt.dispatchId,
+    outcome: "claimed"
+  }).settled, false);
+});
+
+test("fresh repeated failures persist a blocker and fence reserved dispatches", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-repeated-failures-"));
+  for (const priorDispatchStatus of ["pending", "claimed"] as const) {
+    const directory = path.join(root.path, priorDispatchStatus);
+    const store = createChatgptGoalStore(directory);
+    const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse(setInput));
+    const goal = store.get(BINDING_A).goal;
+    assert.ok(goal);
+    const createdAt = Date.parse(goal.createdAt);
+    const context = {
+      expectedRevision: revision,
+      mode: "user_confirmed",
+      transportState: "user_confirmed_only"
+    } as const;
+    const attempt = store.beginContinuationDispatch(BINDING_A, context);
+    assert.ok(attempt.dispatched);
+    if (priorDispatchStatus === "claimed") {
+      assert.equal(store.settleContinuationDispatch(BINDING_A, {
+        dispatchId: attempt.dispatchId,
+        outcome: "claimed"
+      }).settled, true);
+    }
+    const failure = (offset: number) => ({
+      source: "gateway_command",
+      name: "test",
+      outcome: "failed",
+      observedAt: new Date(createdAt + offset).toISOString()
+    } as const);
+    assert.equal(store.recordObservedCheck(BINDING_A, failure(1)), true);
+    assert.equal(store.recordObservedCheck(BINDING_A, failure(1)), false);
+    assert.equal(store.recordObservedCheck(BINDING_A, { ...failure(2), stale: true }), true);
+    assert.equal(store.recordObservedCheck(BINDING_A, failure(3)), true);
+    assert.equal(store.recordObservedCheck(BINDING_A, {
+      ...failure(2), outcome: "passed"
+    }), true);
+    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 2);
+    assert.equal(store.get(BINDING_A).goal?.status, "open");
+    assert.equal(store.recordObservedCheck(BINDING_A, failure(4)), true);
+
+    const restarted = createChatgptGoalStore(directory);
+    const blocked = restarted.get(BINDING_A);
+    assert.equal(blocked.revision, revision + 1);
+    assert.equal(blocked.goal?.status, "blocked");
+    assert.equal(blocked.goal?.stopReason?.code, "repeated_failures");
+    assert.equal(blocked.goal?.observedUsage.consecutiveFailures, 3);
+    assert.deepEqual(blocked.goal?.remainingWork, goal.remainingWork);
+    assert.equal(blocked.goal?.checkpoints.at(-1)?.revision, blocked.revision);
+    assert.equal(
+      blocked.goal?.inFlightDispatch?.status ?? null,
+      priorDispatchStatus === "claimed" ? "claimed" : null
+    );
+    assert.equal(restarted.settleContinuationDispatch(BINDING_A, {
+      dispatchId: attempt.dispatchId,
+      outcome: "claimed"
+    }).settled, false);
+    assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, {
+      ...context,
+      expectedRevision: blocked.revision
+    }), { dispatched: false, stopped: true });
+
+    restarted.update(BINDING_A, chatgptGoalUpdateInputSchema.parse({
+      expectedRevision: blocked.revision,
+      idempotencyKey: "blocked-progress-001",
+      progressSummary: "Documented the failed validation"
+    }));
+    const afterProgress = createChatgptGoalStore(directory).get(BINDING_A).goal;
+    assert.deepEqual(afterProgress?.stopReason, blocked.goal?.stopReason);
+    assert.deepEqual(afterProgress?.observedUsage, blocked.goal?.observedUsage);
+    assert.equal(afterProgress?.progressSummary, "Documented the failed validation");
+    if (priorDispatchStatus !== "claimed") continue;
+    const claimedAt = afterProgress?.inFlightDispatch?.claimedAt;
+    assert.ok(claimedAt);
+    const afterTimeout = Date.parse(claimedAt) + 60_001;
+    const [timedOut] = restarted.listOperatorGoals([], afterTimeout);
+    assert.partialDeepStrictEqual(timedOut?.goal, {
+      status: "blocked", stopReason: { code: "repeated_failures" },
+      inFlightDispatch: { status: "ambiguous" }
+    });
+  }
 });
 
 test("a widget claim cannot submit after the goal's active wall-time budget", () => {
@@ -238,10 +598,214 @@ test("a widget claim cannot submit after the goal's active wall-time budget", ()
   assert.equal(store.get(BINDING_A).goal?.stopReason?.code, "budget_wall_time_exhausted");
 });
 
+test("the wall-time deadline cancels a reservation on a repeated continuation request", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-expired-reservation-"));
+  const store = createChatgptGoalStore(root.path);
+  const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput, budget: { maxWallTimeMinutes: 1 }
+  }));
+  const goal = store.get(BINDING_A).goal;
+  assert.ok(goal);
+  const expiry = Date.parse(goal.createdAt) + 60_000;
+  const context = { expectedRevision: revision, mode: "user_confirmed", transportState: "user_confirmed_only" } as const;
+  const attempt = store.beginContinuationDispatch(BINDING_A, { ...context, now: expiry - 1 });
+  assert.ok(attempt.dispatched);
+
+  const stopped = store.beginContinuationDispatch(BINDING_A, { ...context, now: expiry });
+  assert.partialDeepStrictEqual(stopped, {
+    dispatched: false,
+    stopped: true,
+    stopReason: { code: "budget_wall_time_exhausted" }
+  });
+  const restarted = createChatgptGoalStore(root.path);
+  const current = restarted.get(BINDING_A);
+  assert.equal(current.revision, revision + 1);
+  assert.equal(current.goal?.status, "paused");
+  assert.equal(current.goal?.inFlightDispatch, null);
+  assert.equal(current.goal?.observedUsage.continuationsDispatched, 0);
+  assert.partialDeepStrictEqual(current.goal?.recentDispatches.at(-1), {
+    status: "cancelled", dispatchId: attempt.dispatchId
+  });
+
+  const completion = (expectedRevision: number) => restarted.update(BINDING_A, {
+    expectedRevision,
+    idempotencyKey: `wall-time-completion-${expectedRevision}`,
+    status: "completion_requested",
+    acceptanceCriteria: ["Tests pass"],
+    requiredChecks: ["test"]
+  }, { hasActiveWork: false, now: expiry + 1 });
+  assert.partialDeepStrictEqual(completion(current.revision), {
+    goalStatus: "paused", missingChecks: ["test"]
+  });
+  const manualPause = restarted.update(BINDING_A, {
+    expectedRevision: current.revision + 1,
+    idempotencyKey: "explicit-pause-after-budget",
+    status: "paused", humanSteering: true
+  }, { now: expiry + 2 });
+  assert.equal(restarted.get(BINDING_A).goal?.stopReason?.code, "user_paused");
+  assert.throws(() => completion(manualPause.revision), /Resume the paused or blocked goal/u);
+});
+
+test("the wall-time deadline preserves a claim until it settles or times out", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-deadline-settlement-"));
+  for (const outcome of ["acknowledged", "ambiguous", "timed_out"] as const) {
+    const directory = path.join(root.path, outcome);
+    const store = createChatgptGoalStore(directory);
+    const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+      ...setInput, budget: { maxWallTimeMinutes: 1 }
+    }));
+    const goal = store.get(BINDING_A).goal;
+    assert.ok(goal);
+    const expiry = Date.parse(goal.createdAt) + 60_000;
+    const context = { expectedRevision: revision, mode: "user_confirmed", transportState: "user_confirmed_only" } as const;
+    const attempt = store.beginContinuationDispatch(BINDING_A, { ...context, now: expiry - 2 });
+    assert.ok(attempt.dispatched);
+    const { dispatchId } = attempt;
+    const claim = store.settleContinuationDispatch(BINDING_A, { outcome: "claimed", dispatchId, now: expiry - 1 });
+    assert.ok(claim.settlementToken);
+
+    const restarted = createChatgptGoalStore(directory);
+    assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, { ...context, now: expiry }), {
+      dispatched: false, waitReason: "dispatch_in_flight"
+    });
+    const settlement = outcome === "timed_out"
+      ? { outcome: "acknowledged" as const, now: expiry + 60_000 }
+      : { outcome, now: expiry + 1 };
+    const result = restarted.settleContinuationDispatch(BINDING_A, {
+      dispatchId, settlementToken: claim.settlementToken, ...settlement
+    });
+    const isTimedOut = outcome === "timed_out";
+    const wasAcknowledged = outcome === "acknowledged";
+    assert.deepEqual(result, {
+      settled: !isTimedOut, status: wasAcknowledged ? "acknowledged" : "ambiguous"
+    });
+    const stopped = createChatgptGoalStore(directory).get(BINDING_A);
+    assert.equal(stopped.revision, revision + 1);
+    assert.equal(stopped.goal?.status, "paused");
+    assert.equal(stopped.goal?.stopReason?.code, "budget_wall_time_exhausted");
+    assert.equal(stopped.goal?.observedUsage.continuationsDispatched, Number(wasAcknowledged));
+    assert.equal(stopped.goal?.inFlightDispatch?.status ?? null, wasAcknowledged ? null : "ambiguous");
+    assert.deepEqual(restarted.settleContinuationDispatch(BINDING_A, {
+      dispatchId, settlementToken: claim.settlementToken, ...settlement
+    }), result);
+  }
+});
+
+test("incomplete verification can reserve a remediation turn within the original wall-time budget", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-verification-remediation-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  for (const [binding, elapsed, canContinue] of [
+    [BINDING_A, 10_000, true],
+    [BINDING_B, 60_000, false]
+  ] as const) {
+    const { revision } = store.set(binding, chatgptGoalSetInputSchema.parse({
+      ...setInput,
+      acceptanceCriteria: ["Tests pass"],
+      requiredChecks: ["test"],
+      budget: { maxWallTimeMinutes: 1 }
+    }));
+    const started = Date.parse(store.get(binding).goal!.createdAt);
+    const completion = store.update(binding, {
+      expectedRevision: revision,
+      idempotencyKey: "check-missing-before-remediation",
+      status: "completion_requested"
+    }, { now: started + 1000, hasActiveWork: false });
+    assert.partialDeepStrictEqual(completion, {
+      goalStatus: "completion_requested", missingChecks: ["test"]
+    });
+    const context = {
+      expectedRevision: completion.revision,
+      mode: "user_confirmed",
+      transportState: "user_confirmed_only",
+      now: started + elapsed
+    } as const;
+    if (!canContinue) {
+      assert.partialDeepStrictEqual(store.beginContinuationDispatch(binding, context), {
+        dispatched: false,
+        stopped: true,
+        stopReason: { code: "budget_wall_time_exhausted" },
+        remainingBudget: { activeElapsedMs: elapsed, wallTimeMinutesRemaining: 0 }
+      });
+      assert.equal(store.get(binding).goal?.status, "paused");
+      continue;
+    }
+    assert.partialDeepStrictEqual(store.beginContinuationDispatch(binding, {
+      ...context, hasActiveWork: true
+    }), { dispatched: false, waitReason: "active_work_in_progress" });
+    assert.partialDeepStrictEqual(store.beginContinuationDispatch(binding, {
+      ...context, mode: "automatic"
+    }), { dispatched: false, stopReason: { code: "transport_unavailable" } });
+    assert.equal(store.get(binding).goal?.status, "completion_requested");
+    const reservation = store.beginContinuationDispatch(binding, context);
+    assert.ok(reservation.dispatched);
+    assert.equal(reservation.revision, completion.revision + 1);
+    assert.equal(reservation.remainingBudget.activeElapsedMs, elapsed);
+    assert.partialDeepStrictEqual(store.get(binding), {
+      revision: reservation.revision,
+      goal: { status: "open", inFlightDispatch: { dispatchId: reservation.dispatchId } }
+    });
+    assert.throws(() => store.beginContinuationDispatch(binding, context), /Goal revision changed/u);
+    assert.partialDeepStrictEqual(store.beginContinuationDispatch(binding, {
+      ...context, expectedRevision: reservation.revision
+    }), { dispatched: false, waitReason: "dispatch_in_flight" });
+  }
+});
+
+test("verified completion revokes an unclaimed dispatch and waits for an authorized claim", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-complete-dispatch-"));
+  for (const dispatchState of ["pending", "acknowledged", "denied"] as const) {
+    const store = createChatgptGoalStore(path.join(root.path, dispatchState));
+    const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+      ...setInput, acceptanceCriteria: ["Tests pass"], requiredChecks: ["test"]
+    }));
+    assert.equal(store.recordObservedCheck(BINDING_A, {
+      source: "gateway_command", name: "test", outcome: "passed"
+    }), true);
+    const result = store.beginContinuationDispatch(BINDING_A, {
+      expectedRevision: revision, mode: "user_confirmed", transportState: "user_confirmed_only"
+    });
+    assert.ok(result.dispatched);
+    const { dispatchId } = result;
+    const complete = (expectedRevision: number) => store.update(BINDING_A, {
+      expectedRevision, idempotencyKey: `verified-completion-${expectedRevision}`,
+      status: "completion_requested"
+    }, { hasActiveWork: false });
+    if (dispatchState === "pending") {
+      assert.partialDeepStrictEqual(complete(revision), { goalStatus: "completed" });
+      assert.partialDeepStrictEqual(store.get(BINDING_A).goal, {
+        inFlightDispatch: null, recentDispatches: [{ dispatchId, status: "cancelled" }],
+        observedUsage: { continuationsDispatched: 0 }
+      });
+      continue;
+    }
+
+    const claim = store.settleContinuationDispatch(BINDING_A, { dispatchId, outcome: "claimed" });
+    assert.ok(claim.settlementToken);
+    const verifying = complete(revision);
+    assert.partialDeepStrictEqual(verifying, { goalStatus: "completion_requested", verificationStatus: "verified" });
+    assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, {
+      expectedRevision: verifying.revision, mode: "user_confirmed", transportState: "user_confirmed_only"
+    }), { dispatched: false });
+    assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.inFlightDispatch, { dispatchId, status: "claimed" });
+    assert.deepEqual(store.settleContinuationDispatch(BINDING_A, {
+      dispatchId, outcome: dispatchState, settlementToken: claim.settlementToken
+    }), { settled: true, status: dispatchState });
+
+    const settled = store.get(BINDING_A);
+    const wasDenied = dispatchState === "denied";
+    assert.equal(settled.goal?.status, wasDenied ? "blocked" : "completion_requested");
+    assert.partialDeepStrictEqual(complete(settled.revision), { goalStatus: "completed" });
+    assert.partialDeepStrictEqual(store.get(BINDING_A).goal, {
+      inFlightDispatch: null, recentDispatches: [{ dispatchId, status: dispatchState }],
+      observedUsage: { continuationsDispatched: wasDenied ? 0 : 1 }
+    });
+  }
+});
+
 test("no-progress budget compares checkpoints against the last dispatch", () => {
   using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-progress-baseline-"));
   const store = createChatgptGoalStore(path.join(root.path, "goals"));
-  const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+  const { revision, goalId } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
     ...setInput,
     remainingWork: ["Implement", "Verify"],
     budget: { maxNoProgressContinuations: 1 }
@@ -252,14 +816,18 @@ test("no-progress budget compares checkpoints against the last dispatch", () => 
   } as const;
   const first = store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: revision });
   assert.ok(first.dispatched);
+  const firstClaim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: first.dispatchId, outcome: "claimed"
+  });
+  assert.ok(firstClaim.settlementToken);
   assert.equal(store.settleContinuationDispatch(BINDING_A, {
-    dispatchId: first.dispatchId,
-    outcome: "claimed"
+    dispatchId: first.dispatchId, outcome: "acknowledged", settlementToken: firstClaim.settlementToken
   }).settled, true);
-  assert.equal(store.settleContinuationDispatch(BINDING_A, {
-    dispatchId: first.dispatchId,
-    outcome: "acknowledged"
-  }).settled, true);
+  assert.ok(goalId);
+  assert.equal(store.recordWorkspaceMutation(BINDING_A, {
+    observedProgress: "1".repeat(64),
+    expectedGoalId: goalId
+  }), true);
   const updated = store.update(BINDING_A, {
     expectedRevision: revision,
     idempotencyKey: "first-progress-update",
@@ -270,16 +838,121 @@ test("no-progress budget compares checkpoints against the last dispatch", () => 
     expectedRevision: updated.revision
   });
   assert.ok(second.dispatched);
+  const secondClaim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: second.dispatchId, outcome: "claimed"
+  });
+  assert.ok(secondClaim.settlementToken);
   assert.equal(store.settleContinuationDispatch(BINDING_A, {
-    dispatchId: second.dispatchId,
-    outcome: "claimed"
-  }).settled, true);
-  assert.equal(store.settleContinuationDispatch(BINDING_A, {
-    dispatchId: second.dispatchId,
-    outcome: "acknowledged"
+    dispatchId: second.dispatchId, outcome: "acknowledged", settlementToken: secondClaim.settlementToken
   }).settled, true);
   assert.partialDeepStrictEqual(
     store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: updated.revision }),
+    { dispatched: false, stopped: true, stopReason: { code: "budget_no_progress_exhausted" } }
+  );
+});
+
+test("copied reports, repeat writes, and repeated validation cannot replenish no-progress runway", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-observed-progress-"));
+  const directory = path.join(root.path, "goals");
+  const store = createChatgptGoalStore(directory);
+  const { revision, goalId } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    budget: { maxNoProgressContinuations: 1 }
+  }));
+  assert.ok(goalId);
+  const created = Date.parse(store.get(BINDING_A).goal!.createdAt);
+  const at = (offset: number) => new Date(created + offset).toISOString();
+  const write = { observedProgress: "1".repeat(64), expectedGoalId: goalId };
+  store.recordWorkspaceMutation(BINDING_A, { observedAt: at(1), ...write });
+  const check = {
+    source: "gateway_command", name: "test", outcome: "passed",
+    startedAt: at(3), observedAt: at(4)
+  } as const;
+  const context = { mode: "user_confirmed", transportState: "user_confirmed_only" } as const;
+  const first = store.beginContinuationDispatch(BINDING_A, {
+    ...context, expectedRevision: revision, now: created + 2
+  });
+  assert.ok(first.dispatched);
+  assert.equal(store.recordObservedCheck(BINDING_A, check), true);
+  const firstClaim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: first.dispatchId, outcome: "claimed", now: created + 5
+  });
+  assert.ok(firstClaim.settlementToken);
+  assert.equal(store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: first.dispatchId, outcome: "acknowledged", settlementToken: firstClaim.settlementToken, now: created + 6
+  }).settled, true);
+
+  const restarted = createChatgptGoalStore(directory);
+  const updated = restarted.update(BINDING_A, {
+    expectedRevision: revision,
+    idempotencyKey: "reported-progress-only",
+    progressPercent: 99,
+    progressSummary: "Changed the report",
+    evidence: ["A new self-reported claim"],
+    remainingWork: ["A reworded next step"]
+  }, { now: created + 7 });
+  assert.equal(restarted.recordWorkspaceMutation(BINDING_A, { observedAt: at(8), ...write }), true);
+  assert.equal(restarted.recordObservedCheck(BINDING_A, {
+    ...check, startedAt: at(9), observedAt: at(10)
+  }), true);
+  const current = restarted.get(BINDING_A).goal;
+  assert.equal(current?.observedUsage.lastDispatchProgress, 2);
+  assert.equal(current?.workspaceProgressOperations.length, 1);
+  assert.deepEqual(current?.validationProgressChecks, ["test"]);
+  assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, {
+    ...context, expectedRevision: updated.revision, now: created + 11, hasActiveWork: true
+  }), { dispatched: false, stopped: false, waitReason: "active_work_in_progress" });
+  assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, {
+    ...context, expectedRevision: updated.revision, now: created + 12
+  }), {
+    dispatched: false, stopped: true, stopReason: { code: "budget_no_progress_exhausted" }
+  });
+});
+
+test("pending-completion remediation preserves no-progress and failure counts", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-remediation-budget-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    acceptanceCriteria: ["The test passes"],
+    evidence: ["The test was run"],
+    requiredChecks: ["test"],
+    budget: { maxNoProgressContinuations: 2 }
+  }));
+  store.recordObservedCheck(BINDING_A, {
+    source: "gateway_command",
+    name: "test",
+    outcome: "failed"
+  });
+  const context = { mode: "user_confirmed", transportState: "user_confirmed_only" } as const;
+  for (let count = 0; count < 2; count++) {
+    const dispatch = store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: revision });
+    assert.ok(dispatch.dispatched);
+    const claim = store.settleContinuationDispatch(BINDING_A, {
+      dispatchId: dispatch.dispatchId, outcome: "claimed"
+    });
+    assert.ok(claim.settlementToken);
+    assert.equal(store.settleContinuationDispatch(BINDING_A, {
+      dispatchId: dispatch.dispatchId, outcome: "acknowledged", settlementToken: claim.settlementToken
+    }).settled, true);
+  }
+  const counts = { consecutiveNoProgress: 1, consecutiveFailures: 1 };
+  assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.observedUsage, counts);
+  const requested = store.update(BINDING_A, {
+    expectedRevision: revision,
+    idempotencyKey: "remediation-budget-request",
+    status: "completion_requested"
+  }, { hasActiveWork: false });
+  assert.equal(requested.goalStatus, "completion_requested");
+  const reopened = store.update(BINDING_A, {
+    expectedRevision: requested.revision,
+    idempotencyKey: "remediation-budget-reopen",
+    status: "open",
+    humanSteering: true
+  });
+  assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.observedUsage, counts);
+  assert.partialDeepStrictEqual(
+    store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: reopened.revision }),
     { dispatched: false, stopped: true, stopReason: { code: "budget_no_progress_exhausted" } }
   );
 });
@@ -757,6 +1430,139 @@ function writePrivateV1Record(
   return file;
 }
 
+test("goal state transitions recheck overlapping Commands admitted by another gateway", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-command-fence-"));
+  const independent = { ...BINDING_B, workspace: WORKSPACE_B };
+  const options = { listBindings: () => [BINDING_A, independent] };
+  const store = createChatgptGoalStore(root.path, options);
+  const concurrent = createChatgptGoalStore(root.path, options);
+  const { revision } = store.set(BINDING_A, {
+    ...setInput, acceptanceCriteria: ["Tests pass"], requiredChecks: ["test"]
+  });
+  store.set(independent, setInput);
+  assert.equal(store.recordObservedCheck(BINDING_A, {
+    name: "test", source: "gateway_command", outcome: "passed"
+  }), true);
+  const context = {
+    expectedRevision: revision, mode: "user_confirmed", transportState: "user_confirmed_only"
+  } as const;
+  const reserve = () => store.beginContinuationDispatch(BINDING_A, context);
+  const claim = (dispatchId: string) => store.settleContinuationDispatch(BINDING_A, {
+    dispatchId, outcome: "claimed"
+  });
+  const settle = concurrent.beginWorkspaceCommand(path.join(BINDING_A.workspace, "subproject"));
+  assert.partialDeepStrictEqual(reserve(), {
+    dispatched: false, waitReason: "active_work_in_progress"
+  });
+  assert.throws(() => store.clear(BINDING_A, {
+    expectedRevision: revision, idempotencyKey: "clear-during-pending-command"
+  }), /Commands.*still active/u);
+  const unrelated = concurrent.beginWorkspaceCommand(WORKSPACE_B);
+  const check = { mayHaveChanged: false, cleanupVerified: true };
+  settle(check);
+  const reserved = reserve();
+  assert.ok(reserved.dispatched);
+  const lateCommand = concurrent.beginWorkspaceCommand(BINDING_A.workspace);
+  assert.deepEqual(claim(reserved.dispatchId), { settled: false, status: "cancelled" });
+  assert.partialDeepStrictEqual(store.get(BINDING_A).goal, {
+    inFlightDispatch: null, observedUsage: { continuationsDispatched: 0 }
+  });
+  const complete = (expectedRevision: number) => store.update(BINDING_A, {
+    expectedRevision, idempotencyKey: `complete-after-command-${expectedRevision}`, status: "completion_requested"
+  }, { hasActiveWork: false });
+  const pending = complete(revision);
+  assert.partialDeepStrictEqual(pending, {
+    goalStatus: "completion_requested", verificationStatus: "verified"
+  });
+  lateCommand(check);
+  assert.partialDeepStrictEqual(complete(pending.revision), { goalStatus: "completed" });
+
+  const paused = store.update(independent, {
+    expectedRevision: 1, idempotencyKey: "pause-during-pending-command", status: "paused"
+  });
+  const resume = () => store.update(independent, {
+    expectedRevision: paused.revision, idempotencyKey: "resume-after-pending-command", status: "open"
+  });
+  assert.throws(resume, /Commands.*still active/u);
+  unrelated(check);
+  assert.equal(resume().revision, paused.revision + 1);
+});
+
+test("a damaged current goal record cannot block an independent conversation", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-record-isolation-"));
+  const independent = { ...BINDING_B, workspace: WORKSPACE_B };
+  const store = createChatgptGoalStore(root.path, { listBindings: () => [BINDING_A, independent] });
+  store.set(BINDING_A, setInput);
+  store.set(independent, setInput);
+  assert.equal(store.recordObservedCheck(BINDING_A, {
+    name: "test", source: "gateway_command", outcome: "passed"
+  }), true);
+  const { conversation } = goalBindingDigests(independent);
+  const damaged = path.join(root.path, `${conversation}.json`);
+  writeFileSync(damaged, `{"version":2,"conversationDigest":"${conversation}",`);
+
+  assert.equal(store.get(BINDING_A).goal?.title, setInput.title);
+  assert.equal(store.hasActiveGoalForWorkspace(BINDING_A.workspace), true);
+  assert.equal(store.update(BINDING_A, {
+    expectedRevision: 1, idempotencyKey: "independent-update", progressSummary: "Updated independently."
+  }).revision, 2);
+  assert.throws(() => store.get(independent), /scoped goal record is invalid/u);
+  assert.throws(() => store.hasActiveGoalForWorkspace(independent.workspace), /scoped goal record is invalid/u);
+  assert.throws(() => store.listOperatorGoals(), /scoped goal record is invalid/u);
+
+  const settle = store.beginWorkspaceCommand(BINDING_A.workspace);
+  settle({ mayHaveChanged: true, cleanupVerified: true });
+  const restarted = createChatgptGoalStore(root.path);
+  assert.deepEqual(restarted.pendingWorkspaceCommands(BINDING_A.workspace), []);
+  assert.partialDeepStrictEqual(restarted.get(BINDING_A).goal?.verifiedChecks, [{ name: "test", stale: true }]);
+
+  writeFileSync(damaged, '{"version":1,');
+  assert.throws(() => store.get(BINDING_A), /scoped goal record is invalid/u);
+});
+
+test("workspace invalidation compaction preserves the evidence fence for an orphaned active goal", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-invalidation-compaction-"));
+  const independent = { ...BINDING_B, workspace: WORKSPACE_B };
+  let bindings = [BINDING_A, independent];
+  const store = createChatgptGoalStore(root.path, { listBindings: () => bindings });
+  const { goalId } = store.set(BINDING_A, setInput);
+  const { goalId: orphanId } = store.set(independent, setInput);
+  assert.ok(goalId && orphanId);
+  store.recordSharedWorkspaceMutation(independent.workspace);
+  bindings = [BINDING_A];
+
+  const file = path.join(root.path, "workspace-invalidations.json");
+  const previous: Record<string, string> = JSON.parse(readFileSync(file, "utf8"));
+  assert.ok(previous[orphanId]);
+  for (let index = 0; index < 1024; index++) {
+    const syntheticGoalId = "00000000-0000-4000-8000-" + index.toString(16).padStart(12, "0");
+    previous[syntheticGoalId] = previous[orphanId];
+  }
+  writeFileSync(file, JSON.stringify(previous));
+
+  store.recordSharedWorkspaceMutation(BINDING_A.workspace);
+  const persisted = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(Object.keys(persisted).sort(SORT_KEY), [goalId, orphanId].sort(SORT_KEY));
+  assert.equal(persisted[orphanId], previous[orphanId]);
+});
+
+test("unbound registration checks the conversation revision without exposing an active goal", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-unbound-registration-"));
+  const store = createChatgptGoalStore(root.path);
+  store.assertUnboundRegistration(CONVERSATION_A, 0);
+  const { revision } = store.set(BINDING_A, setInput);
+  assert.throws(() => store.assertUnboundRegistration(CONVERSATION_A, revision), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /different role, workspace, or session binding/u);
+    assert.equal(error.message.includes(setInput.title), false);
+    return true;
+  });
+  store.assertUnboundRegistration(CONVERSATION_B, 0);
+  const cleared = store.clear(BINDING_A, { expectedRevision: revision, idempotencyKey: "unbound-registration-clear" });
+  assert.throws(() => store.assertUnboundRegistration(CONVERSATION_A, 0), /revision changed/u);
+  store.assertUnboundRegistration(CONVERSATION_A, cleared.revision);
+});
+
 test("active v1 records fail closed for non-owners until cleared by original owner", () => {
   using root = mkdtempDisposableSync(
     path.join(tmpdir(), "autodev-goal-v1-active-")
@@ -791,6 +1597,10 @@ test("active v1 records fail closed for non-owners until cleared by original own
 
   const store = createChatgptGoalStore(directory);
 
+  assert.throws(
+    () => store.assertUnboundRegistration(CONVERSATION_B, 0),
+    /legacy v1 goal record cannot be attributed/u
+  );
   // Neither another binding in the same conversation nor another conversation
   // can read, mutate, or create a goal while an unattributable v1 goal is active.
   for (const other of [
@@ -1172,6 +1982,129 @@ test("parseChatgptGoalCommand recognizes exact user commands and rejects quoted 
   }
 });
 
+test("goal evidence cannot cross a replacement goal or a workspace mutation", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-evidence-fence-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  const first = store.set(BINDING_A, setInput);
+  const cleared = store.clear(BINDING_A, {
+    expectedRevision: first.revision,
+    idempotencyKey: "goal-evidence-clear-0001"
+  });
+  const second = store.set(BINDING_A, {
+    ...setInput,
+    expectedRevision: cleared.revision,
+    idempotencyKey: "goal-evidence-new-000001"
+  });
+  const goal = store.get(BINDING_A).goal;
+  assert.ok(goal);
+  assert.ok(first.goalId);
+  assert.ok(second.goalId);
+
+  const createdAt = Date.parse(goal.createdAt);
+  const at = (offset: number) => new Date(createdAt + offset).toISOString();
+  const observation = {
+    source: "gateway_command",
+    name: "test",
+    outcome: "passed",
+    startedAt: at(1),
+    observedAt: at(3)
+  } as const;
+  assert.equal(store.recordObservedCheck(BINDING_A, {
+    ...observation,
+    expectedGoalId: first.goalId
+  }), false);
+  assert.equal(store.recordObservedCheck(BINDING_A, {
+    ...observation,
+    expectedGoalId: second.goalId,
+    startedAt: at(-1)
+  }), false);
+  assert.equal(store.recordWorkspaceMutation(BINDING_A, { observedAt: at(2) }), true);
+  assert.equal(store.recordObservedCheck(BINDING_A, {
+    ...observation,
+    expectedGoalId: second.goalId
+  }), true);
+  assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.verifiedChecks.at(-1), {
+    name: "test", stale: true
+  });
+  assert.equal(store.recordObservedCheck(BINDING_A, {
+    ...observation,
+    expectedGoalId: second.goalId,
+    startedAt: at(4),
+    observedAt: at(5)
+  }), true);
+  const verifiedGoal = store.get(BINDING_A).goal;
+  assert.ok(verifiedGoal);
+  const fresh = verifiedGoal.verifiedChecks.at(-1);
+  assert.partialDeepStrictEqual(fresh, { name: "test", stale: false });
+  assert.ok(fresh);
+  const verification = evaluateGoalVerification({
+    ...verifiedGoal,
+    verifiedChecks: [
+      { ...fresh, name: "typecheck", startedAt: undefined },
+      { ...fresh, name: "validator:completed-task", source: "gateway_xacpx_validator" }
+    ]
+  });
+  assert.deepEqual(verification.passedChecks, []);
+  assert.deepEqual(verification.staleChecks, ["typecheck", "validator:completed-task"]);
+});
+
+test("fresh declared checks reconcile a retained validator failure", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-validator-rerun-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    expectedRevision: 0,
+    idempotencyKey: "validator-rerun-setup",
+    title: "Repair validation",
+    acceptanceCriteria: ["Typecheck and tests pass"],
+    requiredChecks: ["typecheck", "test"]
+  }));
+  const initial = store.get(BINDING_A).goal!;
+  const at = (offset: number) => new Date(Date.parse(initial.createdAt) + offset).toISOString();
+  store.recordObservedCheck(BINDING_A, {
+    source: "gateway_xacpx_validator",
+    name: "validator:failed-task",
+    startedAt: at(1),
+    observedAt: at(5),
+    outcome: "failed"
+  });
+  const pass = (name: string, started: number, completed: number) =>
+    store.recordObservedCheck(BINDING_A, {
+      source: "gateway_command",
+      name,
+      startedAt: at(started),
+      observedAt: at(completed),
+      outcome: "passed"
+    });
+  pass("test", 3, 8);
+  pass("typecheck", 6, 9);
+  assert.equal(evaluateGoalVerification(store.get(BINDING_A).goal!).status, "failed");
+  for (let offset = 10; offset < 45; offset++) pass("lint", offset, offset);
+  assert.deepEqual(evaluateGoalVerification(store.get(BINDING_A).goal!).failedChecks, [
+    "validator:failed-task"
+  ]);
+
+  pass("test", 5, 46);
+  pass("typecheck", 46, 47);
+  assert.equal(evaluateGoalVerification(store.get(BINDING_A).goal!).status, "failed");
+  pass("test", 47, 48);
+  const goal = store.get(BINDING_A).goal!;
+  const verification = evaluateGoalVerification(goal);
+  assert.equal(verification.status, "verified");
+  assert.deepEqual(verification.remediatedValidatorFailures, ["validator:failed-task"]);
+  assert.deepEqual(verification.passedChecks, ["lint", "test", "typecheck"]);
+  assert.equal(evaluateGoalVerification({ ...goal, requiredChecks: [] }).status, "failed");
+  assert.equal(goal.verifiedChecks.find((check) => check.name === "validator:failed-task")?.outcome, "failed");
+
+  const completed = store.update(BINDING_A, chatgptGoalUpdateInputSchema.parse({
+    expectedRevision: 1,
+    idempotencyKey: "validator-rerun-complete",
+    status: "completion_requested",
+    evidence: ["Re-ran the declared checks"]
+  }), { hasActiveWork: false });
+  assert.equal(completed.goalStatus, "completed");
+  assert.deepEqual(completed.remediatedValidatorFailures, ["validator:failed-task"]);
+});
+
 test("gateway-observed verification promotes completion only when fresh checks pass without active work", () => {
   using root = mkdtempDisposableSync(
     path.join(tmpdir(), "autodev-goal-verification-")
@@ -1244,15 +2177,18 @@ test("gateway-observed verification promotes completion only when fresh checks p
   );
 
   // Fresh passes for both required checks while work is still active must not finalize.
+  const workspaceRevision = "a".repeat(64);
   store.recordObservedCheck(BINDING_A, {
     source: "gateway_command",
     name: "typecheck",
-    outcome: "passed"
+    outcome: "passed",
+    workspaceRevision
   });
   store.recordObservedCheck(BINDING_A, {
     source: "gateway_command",
     name: "test",
-    outcome: "passed"
+    outcome: "passed",
+    workspaceRevision
   });
   const whileBusy = store.update(
     BINDING_A,
@@ -1268,17 +2204,30 @@ test("gateway-observed verification promotes completion only when fresh checks p
   assert.equal(whileBusy.goalStatus, "completion_requested");
   assert.equal(whileBusy.verificationStatus, "verified");
 
+  const withoutCapacity = store.update(
+    BINDING_A,
+    chatgptGoalUpdateInputSchema.parse({
+      expectedRevision: 4, idempotencyKey: "verify-after-capacity-check",
+      status: "completion_requested"
+    }),
+    { hasActiveWork: false, workspaceRevisionFailure: "observation_capacity" }
+  );
+  assert.equal(withoutCapacity.goalStatus, "completion_requested");
+  assert.equal(withoutCapacity.verificationStatus, "unverified");
+  assert.equal(withoutCapacity.workspaceRevisionFailure, "observation_capacity");
+  assert.deepEqual(evaluateGoalVerification(store.get(BINDING_A).goal!).passedChecks, ["test", "typecheck"]);
+
   // Once idle, fresh passed checks promote to completed with verified stopReason.
   const finalized = store.update(
     BINDING_A,
     chatgptGoalUpdateInputSchema.parse({
-      expectedRevision: 4,
+      expectedRevision: 5,
       idempotencyKey: "verify-final-0000001",
       status: "completion_requested",
       remainingWork: [],
       evidence: ["All checks passed and settled"]
     }),
-    { hasActiveWork: false }
+    { hasActiveWork: false, workspaceRevision }
   );
   assert.equal(finalized.goalStatus, "completed");
   assert.equal(finalized.verificationStatus, "verified");
@@ -1290,13 +2239,122 @@ test("gateway-observed verification promotes completion only when fresh checks p
       store.update(
         BINDING_A,
         chatgptGoalUpdateInputSchema.parse({
-          expectedRevision: 5,
+          expectedRevision: 6,
           idempotencyKey: "after-complete-00001",
           progressPercent: 100
         })
       ),
     /completed goal must be cleared/u
   );
+});
+
+test("a late mutation receipt only invalidates checks that had already started", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-order-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  const { goalId } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse(setInput));
+  assert.ok(goalId);
+  const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+  const at = (offset: number) => new Date(opened + offset).toISOString();
+  const record = (name: string, started: number, settled: number) =>
+    store.recordObservedCheck(BINDING_A, {
+      source: "gateway_command", name, outcome: "passed",
+      startedAt: at(started), observedAt: at(settled)
+    });
+  assert.equal(record("typecheck", 1, 2), true);
+  assert.equal(record("test", 5, 6), true);
+  assert.equal(store.recordWorkspaceMutation(BINDING_A, { observedAt: at(4), expectedGoalId: goalId }), true);
+  assert.equal(store.recordWorkspaceMutation(BINDING_A, { observedAt: at(3), expectedGoalId: goalId }), true);
+  const goal = store.get(BINDING_A).goal!;
+  assert.equal(goal.lastWorkspaceMutationAt, at(4));
+  assert.partialDeepStrictEqual(goal.verifiedChecks, [
+    { name: "typecheck", stale: true, invalidatedAt: at(4) },
+    { name: "test", stale: false }
+  ]);
+  assert.equal(record("lint", 4, 7), true);
+  assert.equal(store.get(BINDING_A).goal?.verifiedChecks.find((check) => check.name === "lint")?.stale, true);
+});
+
+test("retrieving an older Commands result leaves a newer failure in effect", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-result-order-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    acceptanceCriteria: ["Tests pass"],
+    requiredChecks: ["test"]
+  }));
+  const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+  const at = (offset: number) => new Date(opened + offset).toISOString();
+  const record = (outcome: "passed" | "failed", started: number, retrieved: number) =>
+    store.recordObservedCheck(BINDING_A, {
+      source: "gateway_command", name: "test", outcome,
+      startedAt: at(started), observedAt: at(retrieved)
+    });
+  assert.equal(record("failed", 2, 3), true);
+  assert.equal(record("passed", 1, 4), true);
+  const goal = store.get(BINDING_A).goal!;
+  assert.deepEqual(goal.verifiedChecks.map((check) => check.outcome), ["passed", "failed"]);
+  assert.deepEqual(evaluateGoalVerification(goal).failedChecks, ["test"]);
+  assert.equal(goal.observedUsage.consecutiveFailures, 1);
+});
+
+test("goal completion retains recorded requirements and fences evidence when they expand", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-requirements-"));
+  const directory = path.join(root.path, "goals");
+  const store = createChatgptGoalStore(directory);
+  store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    acceptanceCriteria: ["Tests pass"],
+    evidence: ["Validation results"]
+  }));
+  const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+  const at = (offset: number) => new Date(opened + offset).toISOString();
+  const recordPass = (name: string, start: number, end: number) => store.recordObservedCheck(BINDING_A, {
+    source: "gateway_command",
+    name,
+    outcome: "passed",
+    startedAt: at(start),
+    observedAt: at(end)
+  });
+  const patch = (expectedRevision: number, idempotencyKey: string, values: Record<string, unknown>) =>
+    chatgptGoalUpdateInputSchema.parse({ expectedRevision, idempotencyKey, ...values });
+
+  assert.equal(recordPass("test", 1, 2), true);
+  const incidental = store.update(BINDING_A, patch(1, "incidental-pass-1", {
+    status: "completion_requested"
+  }), { now: opened + 3, hasActiveWork: false });
+  assert.equal(incidental.goalStatus, "completion_requested");
+  assert.equal(incidental.verificationStatus, "unverified");
+  assert.equal(chatgptGoalUpdateInputSchema.safeParse({
+    expectedRevision: 2, idempotencyKey: "unsupported-verify", requiredChecks: ["pretend_pass"]
+  }).success, false);
+
+  const expanded = store.update(BINDING_A, patch(2, "expand-requirements", {
+    acceptanceCriteria: ["Tests pass", "Typechecks pass"],
+    requiredChecks: ["test", "typecheck"]
+  }), { now: opened + 5, hasActiveWork: false });
+  assert.equal(expanded.goalStatus, "completion_requested");
+  assert.deepEqual(expanded.staleChecks, ["test"]);
+  assert.equal(recordPass("test", 4, 6), true);
+  assert.equal(recordPass("typecheck", 6, 7), true);
+
+  const reopened = createChatgptGoalStore(directory);
+  for (const [key, values] of [
+    ["omit-stale-test-01", { requiredChecks: ["typecheck"] }],
+    ["rewrite-criteria-01", { acceptanceCriteria: ["Typechecks pass"] }]
+  ] as const) {
+    assert.throws(() => reopened.update(BINDING_A, patch(3, key, values), {
+      now: opened + 8, hasActiveWork: false
+    }), /requirements already recorded/u);
+  }
+  assert.equal(reopened.get(BINDING_A).revision, 3);
+  assert.equal(evaluateGoalVerification(reopened.get(BINDING_A).goal!).status, "stale");
+  assert.equal(recordPass("test", 8, 9), true);
+
+  const complete = reopened.update(BINDING_A, patch(3, "all-declared-checks-pass", {
+    status: "completion_requested"
+  }), { now: opened + 10, hasActiveWork: false });
+  assert.equal(complete.goalStatus, "completed");
+  assert.deepEqual(evaluateGoalVerification(reopened.get(BINDING_A).goal!).passedChecks, ["test", "typecheck"]);
 });
 
 test("continuation dispatch enforces budgets, single-flight, human precedence, active work, and ambiguous reconciliation", () => {
@@ -1365,19 +2423,16 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
   assert.equal(duplicate.waitReason, "dispatch_in_flight");
 
   // Claim + ambiguous timeout blocks blind retry until reconciled!
-  assert.equal(
-    store.settleContinuationDispatch(BINDING_A, {
-      dispatchId: first.dispatchId,
-      outcome: "claimed",
-      now: baseNow + 3000
-    }).settled,
-    true
-  );
+  const firstClaim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: first.dispatchId, outcome: "claimed", now: baseNow + 3000
+  });
+  assert.ok(firstClaim.settlementToken);
   assert.equal(
     store.settleContinuationDispatch(BINDING_A, {
       dispatchId: first.dispatchId,
       outcome: "ambiguous",
       reason: "Acknowledgment timed out",
+      settlementToken: firstClaim.settlementToken,
       now: baseNow + 18_000
     }).settled,
     true
@@ -1404,6 +2459,7 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
     }),
     { now: baseNow + 25_000 }
   );
+  assert.equal(store.get(BINDING_A).goal?.stopReason, null);
   const second = store.beginContinuationDispatch(BINDING_A, {
     mode: "user_confirmed",
     expectedRevision: 2,
@@ -1426,7 +2482,26 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
   );
   assert.equal(store.get(BINDING_A).goal?.inFlightDispatch, null);
 
-  // Third dispatch exhausts maxContinuations (2) and pauses the goal durably.
+  // Steering cancelled an unclaimed reservation, leaving one turn available.
+  const replacement = store.beginContinuationDispatch(BINDING_A, {
+    mode: "user_confirmed",
+    expectedRevision: 3,
+    transportState: "user_confirmed_only",
+    now: baseNow + 36_000
+  });
+  assert.ok(replacement.dispatched);
+  const replacementClaim = store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: replacement.dispatchId, outcome: "claimed", now: baseNow + 37_000
+  });
+  assert.ok(replacementClaim.settlementToken);
+  assert.equal(store.settleContinuationDispatch(BINDING_A, {
+    dispatchId: replacement.dispatchId,
+    outcome: "acknowledged",
+    settlementToken: replacementClaim.settlementToken,
+    now: baseNow + 38_000
+  }).settled, true);
+
+  // Both accepted turns consume the budget and further requests pause the goal.
   const exhausted = store.beginContinuationDispatch(BINDING_A, {
     mode: "user_confirmed",
     expectedRevision: 3,
@@ -1524,11 +2599,18 @@ test("operator inspection and recovery handles active v2, orphaned v2, and orpha
     store.applyOperatorAction({
       action: "clear",
       recordKey,
-      expectedRevision: 4
+      expectedRevision: 4,
+      reason: "Confirmed all work in the old binding settled."
     }).status,
     "cleared"
   );
   assert.equal(store.listOperatorGoals([]).length, 0);
+  assert.partialDeepStrictEqual(store.getLastOperatorClear(recordKey), {
+    source: "operator_attestation",
+    revision: 5,
+    reason: "Confirmed all work in the old binding settled.",
+    goal: { status: "cancelled" }
+  });
 
   // Orphaned legacy v1 record can be discovered and cleared by operator.
   const v1Key = createHash("sha256").update("legacy-v1-scope").digest("hex");
@@ -1572,9 +2654,15 @@ test("operator inspection and recovery handles active v2, orphaned v2, and orpha
     store.applyOperatorAction({
       action: "clear",
       recordKey: v1Key,
-      expectedRevision: 1
+      expectedRevision: 1,
+      reason: "Confirmed the legacy coordinator has no work in flight."
     }).status,
     "cleared"
   );
   assert.equal(store.listOperatorGoals([]).length, 0);
+  assert.partialDeepStrictEqual(store.getLastOperatorClear(v1Key), {
+    source: "operator_attestation",
+    revision: 2,
+    goal: { title: "Orphaned v1 goal" }
+  });
 });

@@ -17,7 +17,11 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isPathWithin, pathsOverlap } from "@simulatorlife/autodev-data/files";
+import {
+  isPathWithin,
+  pathsOverlap,
+  resolvePathWithExistingAncestor
+} from "@simulatorlife/autodev-data/files";
 import {
   findExecutable,
   findPnpmGlobalBinary
@@ -46,9 +50,15 @@ serves that workspace -- the launcher, the gateway backend, the session's
 server -- agrees on the same scratch root, cache root and lease without
 exchanging any identity.
 */
-export function commandWorkspaceKey(workspace: string): string {
+export function commandWorkspaceKey(
+  workspace: string,
+  options: { readonly allowMissing?: boolean } = {}
+): string {
+  const physical = options.allowMissing
+    ? resolvePathWithExistingAncestor(workspace)
+    : directory(workspace);
   return createHash("sha256")
-    .update(directory(workspace))
+    .update(physical)
     .digest("hex")
     .slice(0, 16);
 }
@@ -248,6 +258,26 @@ function literal(value: string): string {
   return "(literal " + JSON.stringify(value) + ")";
 }
 
+export function commandSandboxReadRoots(
+  workspace: string,
+  scratch: string,
+  cache: string,
+  toolchainRoots: readonly string[]
+): readonly string[] {
+  return [
+    workspace,
+    scratch,
+    cache,
+    ...toolchainRoots,
+    "/System",
+    "/usr/lib",
+    "/usr/share",
+    "/usr/bin",
+    "/bin",
+    "/Library/Apple/System"
+  ];
+}
+
 /**
 The Seatbelt profile one command runs under.
 
@@ -264,21 +294,7 @@ export function commandSandboxProfile(
   toolchainRoots: readonly string[],
   options: { readonly registryPort?: number; readonly readOnly?: boolean } = {}
 ): string {
-  const systemRoots = [
-    "/System",
-    "/usr/lib",
-    "/usr/share",
-    "/usr/bin",
-    "/bin",
-    "/Library/Apple/System"
-  ];
-  const readRoots = [
-    workspace,
-    scratch,
-    cache,
-    ...toolchainRoots,
-    ...systemRoots
-  ];
+  const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
   const rules = [
     "(version 1)",
     "(deny default)",

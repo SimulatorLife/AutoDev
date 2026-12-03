@@ -8,6 +8,7 @@ import {
   type AllocationRoleVerdict,
   ANTIGRAVITY_PROVIDERS,
   type ControlApiDiscoveredProviderModel,
+  isHardLimitClass,
   isRecord,
   type LiveProviderAgent,
   type ManagedTurnDenial,
@@ -145,6 +146,12 @@ export interface SessionSelectionPin {
 
 export class AllocationUnavailableError extends Error {
   override readonly name = "AllocationUnavailableError";
+  readonly providerLimitReached: boolean;
+
+  constructor(message: string, options: ErrorOptions & { readonly providerLimitReached?: boolean } = {}) {
+    super(message, options);
+    this.providerLimitReached = options.providerLimitReached === true;
+  }
 }
 
 /**
@@ -192,26 +199,32 @@ No candidate has been tried yet.
 export const NO_EXCLUDED_CANDIDATES: ExcludedCandidates = new Map();
 
 /**
-The reason a candidate is refused for the blocker the policy found.
-
-The same blocker is read in two places -- the selection that refuses a
-candidate and the admission that refuses a turn -- and both must name it the
-same way.
+The provider-limit reason only applies to a known quota or rate limit.
 */
-function allocationBlockerReason(
-  blocker: string
-): Exclude<RouterAllocationReason, "selected"> {
-  return blocker.startsWith("quota exhausted")
-    ? "quota_exhausted"
-    : blocker === "cooling down"
-      ? "cooling_down"
-      : "candidate_unavailable";
+export function providerAllocationLimitReason(
+  failureClass: string | null | undefined
+): "quota_exhausted" | "rate_limited" | null {
+  if (isHardLimitClass(failureClass)) return "quota_exhausted";
+  return failureClass === "rate_limit" || failureClass === "throttled" ? "rate_limited" : null;
+}
+
+export function isProviderAllocationLimitReason(
+  reason: string
+): reason is "quota_exhausted" | "rate_limited" {
+  return reason === "quota_exhausted" || reason === "rate_limited";
+}
+
+interface CandidateAllocationBlocker {
+  readonly detail: string;
+  readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down";
 }
 
 /**
 Why an excluded candidate was left, in the prose a refusal carries.
 */
 function excludedCandidateDetail(reason: RouterAllocationReason): string {
+  if (reason === "quota_exhausted") return "quota exhausted";
+  if (reason === "rate_limited") return "rate limited";
   return reason === "safe_rejection"
     ? "the provider refused the request without doing the work"
     : "already attempted";
@@ -225,7 +238,7 @@ export interface RoutingRuntime {
   providerFailureStreak?: (provider: string) => number;
   liveProviderCount?: (provider: string) => number;
   quotaExclusion?: typeof QUOTA_POLL.exclusion;
-  isCooling?: typeof COOLDOWNS.isCooling;
+  cooldown?: typeof COOLDOWNS.get;
 }
 
 /**
@@ -792,8 +805,8 @@ export class RoutingPolicy {
     if (blocker)
       throw new AllocationAttemptRejected(
         candidate,
-        new Error(blocker),
-        allocationBlockerReason(blocker)
+        new Error(blocker.detail),
+        blocker.reason
       );
     const reservation: ManagedTurnReservation = {
       id: randomUUID(),
@@ -2006,17 +2019,23 @@ export class RoutingPolicy {
   allocationBlocker(
     candidate: Pick<Candidate, "provider" | "model">,
     now = Date.now()
-  ): string | null {
+  ): CandidateAllocationBlocker | null {
     const quota = this.runtime.quotaExclusion
       ? this.runtime.quotaExclusion(candidate, now)
       : QUOTA_POLL.exclusion(candidate, now);
     if (quota) {
-      return `quota exhausted (${quota.scope}, ${quota.limitingWindowId}${quota.resetsAt ? `, resets ${quota.resetsAt}` : ""})`;
+      return {
+        detail: `quota exhausted (${quota.scope}, ${quota.limitingWindowId}${quota.resetsAt ? `, resets ${quota.resetsAt}` : ""})`,
+        reason: "quota_exhausted"
+      };
     }
-    const cooling = this.runtime.isCooling
-      ? this.runtime.isCooling(candidate.provider, now, candidate.model)
-      : COOLDOWNS.isCooling(candidate.provider, now, candidate.model);
-    return cooling ? "cooling down" : null;
+    const cooldown = this.runtime.cooldown
+      ? this.runtime.cooldown(candidate.provider, now, candidate.model)
+      : COOLDOWNS.get(candidate.provider, now, candidate.model);
+    return cooldown ? {
+      detail: "cooling down",
+      reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down"
+    } : null;
   }
 
   private isCandidateIntentMatched(
@@ -2081,8 +2100,8 @@ export class RoutingPolicy {
     if (!blocker) return { eligible: true, blocker: null, reason: "selected" };
     return {
       eligible: true,
-      blocker,
-      reason: allocationBlockerReason(blocker)
+      blocker: blocker.detail,
+      reason: blocker.reason
     };
   }
 
@@ -2173,15 +2192,10 @@ export class RoutingPolicy {
     }
     const blocked = this.allocationBlocker({ provider, model });
     if (blocked) {
-      recordExcluded(
-        blocked.startsWith("quota exhausted")
-          ? "quota_exhausted"
-          : blocked === "cooling down"
-            ? "cooling_down"
-            : "candidate_unavailable"
-      );
-      throw new Error(
-        `Pinned provider '${provider}' is ${blocked}; start a new session instead of hopping mid-session.`
+      recordExcluded(blocked.reason);
+      throw new AllocationUnavailableError(
+        `Pinned provider '${provider}' is ${blocked.detail}; start a new session instead of hopping mid-session.`,
+        { providerLimitReached: isProviderAllocationLimitReason(blocked.reason) }
       );
     }
     recordRouterAllocationDecision({
@@ -2474,9 +2488,8 @@ export class RoutingPolicy {
         ? this.orchestratorCandidates()
         : this.roleCandidates(role);
     this.recordConfiguredProviderExclusions(tier, scope, role);
-    const rejected: string[] = [];
+    const rejected: Array<{ detail: string; reason: RouterAllocationReason }> = [];
     const now = Date.now();
-    let eligibleCount = 0;
     for (const candidate of rawCandidates) {
       const decision = this.evaluateAllocationCandidate(
         candidate,
@@ -2485,17 +2498,19 @@ export class RoutingPolicy {
         excluded,
         now
       );
-      if (decision.eligible) eligibleCount++;
       this.recordCandidateDecision(candidate, role, decision, excluded);
       if (!decision.blocker) return candidate;
-      if (decision.eligible)
-        rejected.push(
-          `${candidate.provider}/${candidate.model}: ${decision.blocker}`
-        );
+      if (decision.eligible) {
+        rejected.push({
+          detail: `${candidate.provider}/${candidate.model}: ${decision.blocker}`,
+          reason: decision.reason
+        });
+      }
     }
-    if (eligibleCount > 0) {
+    if (rejected.length > 0) {
       throw new AllocationUnavailableError(
-        `All eligible provider candidates for role '${role}' are unavailable: ${rejected.join("; ")}.`
+        `All eligible provider candidates for role '${role}' are unavailable: ${rejected.map(({ detail }) => detail).join("; ")}.`,
+        { providerLimitReached: rejected.every(({ reason }) => isProviderAllocationLimitReason(reason)) }
       );
     }
 
@@ -2544,8 +2559,10 @@ export class RoutingPolicy {
         return await attempt(excluded);
       } catch (error) {
         if (lastRejection && error instanceof AllocationUnavailableError) {
-          throw new Error(`${lastRejection.message}; ${error.message}`, {
-            cause: lastRejection.cause
+          throw new AllocationUnavailableError(`${lastRejection.message}; ${error.message}`, {
+            cause: lastRejection.cause,
+            providerLimitReached: error.providerLimitReached &&
+              excluded.values().every(isProviderAllocationLimitReason)
           });
         }
         if (!(error instanceof AllocationAttemptRejected)) throw error;
@@ -2569,8 +2586,13 @@ export class RoutingPolicy {
       }
     }
     throw (
-      lastRejection?.cause ??
-      new Error(`No provider allocation for role '${role}'.`)
+      new AllocationUnavailableError(
+        lastRejection?.message ?? `No provider allocation for role '${role}'.`,
+        {
+          cause: lastRejection?.cause,
+          providerLimitReached: excluded.size > 0 && excluded.values().every(isProviderAllocationLimitReason)
+        }
+      )
     );
   }
 

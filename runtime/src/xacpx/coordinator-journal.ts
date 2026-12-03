@@ -89,6 +89,10 @@ export interface XacpxCoordinatorCheckpoint {
 export const XACPX_COORDINATOR_JOURNAL_ENV =
   "AUTODEV_XACPX_COORDINATOR_JOURNAL_DIR";
 
+export function xacpxCoordinatorJournalDirectory(codexHome: string): string {
+  return path.join(codexHome, "run", "xacpx-coordinators");
+}
+
 const diagnosticLabel = z.string().min(1).max(1024);
 const diagnosticPid = z.number().int().positive();
 const diagnosticAt = z.string().datetime();
@@ -584,6 +588,30 @@ export function xacpxCheckpointRequiredVersion(
     return null;
   } finally {
     closeSync(lease);
+  }
+}
+
+/**
+Read the last atomic checkpoint for an exact owner without taking its lease.
+An absent checkpoint is distinct from an unreadable or invalid checkpoint.
+*/
+export function readXacpxCoordinatorCheckpoint(
+  root: string,
+  session: string,
+  workspace: string
+): XacpxCoordinatorCheckpoint | "unavailable" | null {
+  const journalDirectory = directory(root, session);
+  const file = path.join(journalDirectory, "checkpoint.json");
+  try {
+    if (!lstatSync(root, { throwIfNoEntry: false })) return null;
+    assertPrivateDirectory(root);
+    if (!lstatSync(journalDirectory, { throwIfNoEntry: false })) return null;
+    assertPrivateDirectory(journalDirectory);
+    const raw = privateRead(file);
+    if (raw) return decode(raw, session, workspace);
+    return lstatSync(file, { throwIfNoEntry: false }) ? "unavailable" : null;
+  } catch {
+    return "unavailable";
   }
 }
 

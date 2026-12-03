@@ -1,12 +1,13 @@
 /**
 Role-aware OS confinement for local AutoDev MCP backends served via Supergateway.
 */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
-import { pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { findRuntimePackageDirectory } from "../shared/executables.ts";
@@ -25,6 +26,8 @@ import {
 
 const packageName = "@modelcontextprotocol/server-filesystem";
 const sandboxExecutable = "/usr/bin/sandbox-exec";
+const executeSandboxProbe = promisify(execFile);
+const goalPathDigestPattern = /^[a-f0-9]{64}$/u;
 const manifestSchema = z.object({
   bin: z.union([z.string(), z.record(z.string(), z.string())])
 });
@@ -491,4 +494,88 @@ export function filesystemSandboxProfile(
     );
   }
   return rules.join("\n");
+}
+
+// Compare content and existence. File timestamps fence races during a read,
+// but never enter the digest, since a no-op write can replace the inode.
+const GOAL_PATH_PROBE = `
+import { createHash } from "node:crypto";
+import {
+  closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync
+} from "node:fs";
+import path from "node:path";
+
+const [workspace, ...targets] = process.argv.slice(1);
+const maxBytes = 4 * 1024 * 1024;
+const buffer = Buffer.alloc(64 * 1024);
+const digest = createHash("sha256");
+const identity = stat => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+function observe(target) {
+  let initial;
+  try {
+    initial = lstatSync(target, { bigint: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return "missing";
+    throw error;
+  }
+  if (realpathSync(target) !== target) throw new Error("redirect");
+  if (initial.isDirectory()) return "directory";
+  if (!initial.isFile() || initial.size > maxBytes) throw new Error("unobservable");
+  const signature = identity(initial);
+  const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    if (!before.isFile() || identity(before) !== signature) throw new Error("changed");
+    const hash = createHash("sha256");
+    let size = 0;
+    for (;;) {
+      const read = readSync(fd, buffer);
+      if (read === 0) break;
+      size += read;
+      if (size > maxBytes) throw new Error("byte limit");
+      hash.update(buffer.subarray(0, read));
+    }
+    if (BigInt(size) !== before.size ||
+        identity(fstatSync(fd, { bigint: true })) !== signature ||
+        identity(lstatSync(target, { bigint: true })) !== signature) throw new Error("changed");
+    return hash.digest("hex");
+  } finally {
+    closeSync(fd);
+  }
+}
+try {
+  for (const target of targets) {
+    digest.update(JSON.stringify([path.relative(workspace, target), observe(target)]));
+  }
+  process.stdout.write(digest.digest("hex"));
+} catch {
+  process.exitCode = 1;
+}
+`;
+
+export async function observeGoalFilesystemPaths(
+  workspace: string,
+  paths: readonly string[],
+  signal?: AbortSignal
+): Promise<string | null> {
+  const targets = paths.map((target) => path.resolve(workspace, target));
+  if (targets.length === 0 || targets.some((target) => !isPathWithin(workspace, target))) {
+    return null;
+  }
+  try {
+    const node = realpathSync(process.execPath);
+    const { stdout } = await executeSandboxProbe(sandboxExecutable, [
+      "-p", filesystemSandboxProfile(workspace, workspace, node, { readOnly: true }),
+      node, "--input-type=module", "--eval", GOAL_PATH_PROBE, "--", workspace, ...targets
+    ], {
+      cwd: workspace,
+      env: {},
+      timeout: 2000,
+      maxBuffer: 1024,
+      ...(signal && { signal })
+    });
+    return goalPathDigestPattern.test(stdout) ? stdout : null;
+  } catch {
+    return null;
+  }
 }
