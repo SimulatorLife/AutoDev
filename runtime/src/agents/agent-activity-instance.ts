@@ -13,13 +13,10 @@ long as any part of the Runtime is still serving it, and a per-caller tracker
 would report a session that one observer knows about as absent from the
 other.
 */
-import {
-  createAgentActivityTracker,
-  resolveAgentActivityTtlMs
-} from "./agent-activity.ts";
+import { createAgentActivityTracker, resolveAgentActivityTtlMs } from "./agent-activity.ts";
 
 export const AGENT_ACTIVITY_TTL_MS = resolveAgentActivityTtlMs();
 
 export const agentActivity = createAgentActivityTracker({
-  ttlMs: AGENT_ACTIVITY_TTL_MS
+    ttlMs: AGENT_ACTIVITY_TTL_MS
 });

@@ -1,14 +1,11 @@
 import {
-  CHATGPT_OBSERVED_PROVIDER,
-  type ClientSurface,
-  CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
-  safeAutoDevSessionId
+    CHATGPT_OBSERVED_PROVIDER,
+    type ClientSurface,
+    CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+    safeAutoDevSessionId
 } from "@simulatorlife/autodev-core";
 
-import {
-  nativeSessionIdentity,
-  type NativeSessionObservation
-} from "../shared/native-session-observation.ts";
+import { nativeSessionIdentity, type NativeSessionObservation } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
@@ -68,50 +65,24 @@ see its own `subagent_slot` records.
 export const AGENT_ACTIVITY_TTL_ENV = "CODEX_ROUTER_AGENT_ACTIVITY_TTL_MS";
 export const DEFAULT_AGENT_ACTIVITY_TTL_MS = 300_000;
 
-export const AGENT_ACTIVITY_STATES = Object.freeze([
-  "active",
-  "tool_wait",
-  "user_wait",
-  "subagent_wait",
-  "resumed",
-  "finished",
-  "failed",
-  "stale"
-]);
+export const AGENT_ACTIVITY_STATES = Object.freeze(["active", "tool_wait", "user_wait", "subagent_wait", "resumed", "finished", "failed", "stale"]);
 
 const TERMINAL_STATES = new Set(["finished", "failed"]);
 const WAIT_STATES = new Set(["tool_wait", "user_wait", "subagent_wait"]);
 // "Live" is every state that represents activity still in progress -- the
 // complement of terminal (finished/failed) and stale (abandoned).
-const LIVE_STATES = new Set([
-  "active",
-  "tool_wait",
-  "user_wait",
-  "subagent_wait",
-  "resumed"
-]);
+const LIVE_STATES = new Set(["active", "tool_wait", "user_wait", "subagent_wait", "resumed"]);
 
-export type AgentActivityLiveState =
-  "active" | "tool_wait" | "user_wait" | "subagent_wait" | "resumed";
+export type AgentActivityLiveState = "active" | "tool_wait" | "user_wait" | "subagent_wait" | "resumed";
 
 // The kinds that represent an agent actually doing work, as opposed to
 // bookkeeping records (e.g. `subagent_slot`, a held concurrency admission)
 // that ride the same tracker for TTL/staleness reuse but must not inflate
 // agent-facing live/usage/provider/top-level counts. See the module doc for
 // how this interacts with `matches()` and `snapshot()`.
-export const AGENT_ACTIVITY_KINDS = Object.freeze([
-  "session",
-  "bridge_subagent"
-]);
+export const AGENT_ACTIVITY_KINDS = Object.freeze(["session", "bridge_subagent"]);
 
-const LIFECYCLE_EVENT_STATES = new Set([
-  "user_wait",
-  "subagent_wait",
-  "tool_wait",
-  "resumed",
-  "finished",
-  "failed"
-]);
+const LIFECYCLE_EVENT_STATES = new Set(["user_wait", "subagent_wait", "tool_wait", "resumed", "finished", "failed"]);
 
 /**
 Bound on retained per-record idempotency markers, so a long-lived subject cannot grow without bound.
@@ -123,223 +94,195 @@ type NullableText = string | null | undefined;
 The tracker's internal, mutable per-subject record.
 */
 interface ActivityRecord {
-  subject: string;
-  kind: string;
-  tag: string | null;
-  sessionId: string | null;
-  parentRequestId: string | null;
-  clientSurface?: ClientSurface;
-  state: string;
-  provider: string | null;
-  model: string | null;
-  role: string | null;
-  origin: string | null;
-  workspace: string | null;
-  requestId: string | null;
-  startedAt: number;
-  updatedAt: number;
-  ttlMs: number;
-  openRequestId: string | null;
-  settledRequestIds: Set<string>;
-  lifecycleEventIds: Set<string>;
+    subject: string;
+    kind: string;
+    tag: string | null;
+    sessionId: string | null;
+    parentRequestId: string | null;
+    clientSurface?: ClientSurface;
+    state: string;
+    provider: string | null;
+    model: string | null;
+    role: string | null;
+    origin: string | null;
+    workspace: string | null;
+    requestId: string | null;
+    startedAt: number;
+    updatedAt: number;
+    ttlMs: number;
+    openRequestId: string | null;
+    settledRequestIds: Set<string>;
+    lifecycleEventIds: Set<string>;
 }
 /**
 The read-only view of a record handed to callers.
 */
 interface AgentActivitySnapshot {
-  subject: string;
-  kind: string;
-  tag: string | null;
-  /**
+    subject: string;
+    kind: string;
+    tag: string | null;
+    /**
   Present only when a source explicitly supplied a validated session ID.
   */
-  sessionId?: string;
-  clientSurface?: ClientSurface;
-  state: string;
-  provider: string | null;
-  model: string | null;
-  role: string | null;
-  origin: string | null;
-  workspace: string | null;
-  requestId: string | null;
-  startedAt: number;
-  updatedAt: number;
+    sessionId?: string;
+    clientSurface?: ClientSurface;
+    state: string;
+    provider: string | null;
+    model: string | null;
+    role: string | null;
+    origin: string | null;
+    workspace: string | null;
+    requestId: string | null;
+    startedAt: number;
+    updatedAt: number;
 }
 
 export interface AgentActivityLiveSessionIdentity {
-  readonly sessionId: string;
-  /**
+    readonly sessionId: string;
+    /**
   State and timestamp of the newest live activity record for this ID.
   */
-  readonly state: AgentActivityLiveState;
-  readonly lastActivityAt: number;
-  readonly provider: string | null;
-  readonly model: string | null;
-  readonly role: string | null;
-  readonly clientSurface: ClientSurface | null;
+    readonly state: AgentActivityLiveState;
+    readonly lastActivityAt: number;
+    readonly provider: string | null;
+    readonly model: string | null;
+    readonly role: string | null;
+    readonly clientSurface: ClientSurface | null;
 }
 
 export interface AgentActivityLiveSessionsProjection {
-  /**
+    /**
   Only source-confirmed IDs; this is not a completeness claim.
   */
-  readonly identitiesObserved: readonly AgentActivityLiveSessionIdentity[];
-  /**
+    readonly identitiesObserved: readonly AgentActivityLiveSessionIdentity[];
+    /**
   Exact number of unique validated live IDs before the list cap.
   */
-  readonly identifiedSessionCount: number;
-  /**
+    readonly identifiedSessionCount: number;
+    /**
   True only when more than the tracker's fixed 100-ID limit was observed.
   */
-  readonly partial: boolean;
-  /**
+    readonly partial: boolean;
+    /**
   Count of live activity records without a validated ID, not a session
   count. A nonzero value means the overall live-session total is unknown.
   */
-  readonly unattributedLiveActivityCount: number;
+    readonly unattributedLiveActivityCount: number;
 }
 
 /**
 Options accepted by the tracker's mutators and filters.
 */
 interface AgentActivityOptions {
-  sessionId?: NullableText;
-  requestId?: NullableText;
-  provider?: NullableText;
-  model?: NullableText;
-  role?: NullableText;
-  origin?: NullableText;
-  workspace?: NullableText;
-  kind?: string | undefined;
-  tag?: NullableText;
-  parentRequestId?: NullableText;
-  timestamp?: number | undefined;
-  outcome?: string | undefined;
-  hasToolCalls?: boolean | undefined;
-  inputRequired?: boolean | undefined;
-  hasActiveSubagents?: boolean | undefined;
-  /**
+    sessionId?: NullableText;
+    requestId?: NullableText;
+    provider?: NullableText;
+    model?: NullableText;
+    role?: NullableText;
+    origin?: NullableText;
+    workspace?: NullableText;
+    kind?: string | undefined;
+    tag?: NullableText;
+    parentRequestId?: NullableText;
+    timestamp?: number | undefined;
+    outcome?: string | undefined;
+    hasToolCalls?: boolean | undefined;
+    inputRequired?: boolean | undefined;
+    hasActiveSubagents?: boolean | undefined;
+    /**
   The client surface the session was started from, when the source that
   observed it named one. First observed wins: a later turn never overwrites
   the surface the session was started with.
   */
-  clientSurface?: ClientSurface | null;
+    clientSurface?: ClientSurface | null;
 }
 
 /**
 Session IDs are attribution metadata, never activity filters or metric dimensions.
 */
-type AgentActivityFilter = Omit<
-  AgentActivityOptions,
-  "sessionId" | "clientSurface"
->;
+type AgentActivityFilter = Omit<AgentActivityOptions, "sessionId" | "clientSurface">;
 
 /**
 A normalized untrusted lifecycle event; session identity is router-owned.
 */
 type AgentLifecycleEvent = Omit<AgentActivityOptions, "sessionId"> & {
-  state?: string | undefined;
-  eventId?: unknown;
+    state?: string | undefined;
+    eventId?: unknown;
 };
 
-const FILTER_FIELDS = [
-  "tag",
-  "provider",
-  "model",
-  "role",
-  "origin",
-  "workspace"
-] as const;
+const FILTER_FIELDS = ["tag", "provider", "model", "role", "origin", "workspace"] as const;
 
 function trackEventId(set: Set<string>, eventId: unknown): boolean {
-  if (!eventId) return false;
-  const id = String(eventId);
-  if (set.has(id)) return true;
-  set.add(id);
-  if (set.size > MAX_TRACKED_EVENT_IDS) {
-    const oldest = set.values().next().value;
-    if (oldest !== undefined) set.delete(oldest);
-  }
-  return false;
+    if (!eventId) return false;
+    const id = String(eventId);
+    if (set.has(id)) return true;
+    set.add(id);
+    if (set.size > MAX_TRACKED_EVENT_IDS) {
+        const oldest = set.values().next().value;
+        if (oldest !== undefined) set.delete(oldest);
+    }
+    return false;
 }
 
 /**
 Reads the TTL from the environment, falling back to the documented default for anything unset or invalid.
 */
-export function resolveAgentActivityTtlMs(
-  environment: Record<string, string | undefined> = process.env
-): number {
-  const parsed = Number.parseInt(environment?.[AGENT_ACTIVITY_TTL_ENV] ?? "");
-  return Number.isSafeInteger(parsed) && parsed > 0
-    ? parsed
-    : DEFAULT_AGENT_ACTIVITY_TTL_MS;
+export function resolveAgentActivityTtlMs(environment: Record<string, string | undefined> = process.env): number {
+    const parsed = Number.parseInt(environment?.[AGENT_ACTIVITY_TTL_ENV] ?? "");
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_AGENT_ACTIVITY_TTL_MS;
 }
 
-function snapshotRecord(
-  rec: ActivityRecord,
-  at: number
-): AgentActivitySnapshot {
-  return {
-    subject: rec.subject,
-    kind: rec.kind,
-    tag: rec.tag,
-    ...(rec.sessionId && { sessionId: rec.sessionId }),
-    ...(rec.clientSurface && { clientSurface: rec.clientSurface }),
-    state: isStale(rec, at) ? "stale" : rec.state,
-    provider: rec.provider,
-    model: rec.model,
-    role: rec.role,
-    origin: rec.origin,
-    workspace: rec.workspace,
-    requestId: rec.requestId,
-    startedAt: rec.startedAt,
-    updatedAt: rec.updatedAt
-  };
+function snapshotRecord(rec: ActivityRecord, at: number): AgentActivitySnapshot {
+    return {
+        subject: rec.subject,
+        kind: rec.kind,
+        tag: rec.tag,
+        ...(rec.sessionId && { sessionId: rec.sessionId }),
+        ...(rec.clientSurface && { clientSurface: rec.clientSurface }),
+        state: isStale(rec, at) ? "stale" : rec.state,
+        provider: rec.provider,
+        model: rec.model,
+        role: rec.role,
+        origin: rec.origin,
+        workspace: rec.workspace,
+        requestId: rec.requestId,
+        startedAt: rec.startedAt,
+        updatedAt: rec.updatedAt
+    };
 }
 
 function isStale(rec: ActivityRecord, at: number): boolean {
-  if (TERMINAL_STATES.has(rec.state)) return false;
-  // An agent-kind record with an open request has a stronger liveness signal
-  // than its last timestamp: the request/stream itself is still in flight.
-  // It will settle through endRequest/finish, while admission-slot records
-  // intentionally remain TTL-bound so an abandoned slot cannot leak forever.
-  if (AGENT_ACTIVITY_KINDS.includes(rec.kind) && rec.openRequestId)
-    return false;
-  return at - rec.updatedAt > rec.ttlMs;
+    if (TERMINAL_STATES.has(rec.state)) return false;
+    // An agent-kind record with an open request has a stronger liveness signal
+    // than its last timestamp: the request/stream itself is still in flight.
+    // It will settle through endRequest/finish, while admission-slot records
+    // intentionally remain TTL-bound so an abandoned slot cannot leak forever.
+    if (AGENT_ACTIVITY_KINDS.includes(rec.kind) && rec.openRequestId) return false;
+    return at - rec.updatedAt > rec.ttlMs;
 }
 
 function isFiniteInstant(value: number | undefined): value is number {
-  return Number.isFinite(value);
+    return Number.isFinite(value);
 }
 
 function emptyStateCounts(): Record<string, number> {
-  return Object.fromEntries(AGENT_ACTIVITY_STATES.map((state) => [state, 0]));
+    return Object.fromEntries(AGENT_ACTIVITY_STATES.map((state) => [state, 0]));
 }
 
 type StateCountsByKey = Record<string, Record<string, number>>;
 
 function addStateCount(
-  collection: StateCountsByKey,
-  key: string | null,
-  state: string,
-  { skipMissing = false }: { skipMissing?: boolean } = {}
+    collection: StateCountsByKey,
+    key: string | null,
+    state: string,
+    { skipMissing = false }: { skipMissing?: boolean } = {}
 ): void {
-  if (skipMissing && (key === null || key === "")) return;
-  const counts = (collection[key ?? "unattributed"] ??= emptyStateCounts());
-  counts[state] = (counts[state] ?? 0) + 1;
+    if (skipMissing && (key === null || key === "")) return;
+    const counts = (collection[key ?? "unattributed"] ??= emptyStateCounts());
+    counts[state] = (counts[state] ?? 0) + 1;
 }
 
-type RecordAttribution = Pick<
-  ActivityRecord,
-  | "provider"
-  | "model"
-  | "role"
-  | "origin"
-  | "workspace"
-  | "tag"
-  | "parentRequestId"
-  | "sessionId"
->;
+type RecordAttribution = Pick<ActivityRecord, "provider" | "model" | "role" | "origin" | "workspace" | "tag" | "parentRequestId" | "sessionId">;
 
 /**
 An exact duplicate of the currently open attempt: not a new transition,
@@ -348,42 +291,34 @@ staleness clock exactly as an explicit touch() would -- the open leg stays
 live until it actually settles rather than going stale out from under a
 request the router knows perfectly well is still going.
 */
-function refreshOpenAttempt(
-  rec: ActivityRecord,
-  at: number
-): AgentActivitySnapshot {
-  if (isStale(rec, at)) {
-    rec.state = "stale";
+function refreshOpenAttempt(rec: ActivityRecord, at: number): AgentActivitySnapshot {
+    if (isStale(rec, at)) {
+        rec.state = "stale";
+        return snapshotRecord(rec, at);
+    }
+    rec.updatedAt = at;
     return snapshotRecord(rec, at);
-  }
-  rec.updatedAt = at;
-  return snapshotRecord(rec, at);
 }
 
 /**
 Starts a new activity span on a terminal record for a later, different request.
 */
-function reopenRecord(
-  rec: ActivityRecord,
-  requestId: string,
-  attribution: RecordAttribution,
-  at: number
-): void {
-  rec.state = "active";
-  rec.startedAt = at;
-  rec.updatedAt = at;
-  rec.provider = attribution.provider ?? rec.provider;
-  rec.model = attribution.model ?? rec.model;
-  rec.role = attribution.role ?? rec.role;
-  rec.origin = attribution.origin ?? rec.origin;
-  rec.workspace = attribution.workspace ?? rec.workspace;
-  rec.tag = attribution.tag ?? rec.tag;
-  rec.parentRequestId = attribution.parentRequestId ?? rec.parentRequestId;
-  rec.sessionId = attribution.sessionId;
-  rec.requestId = requestId;
-  rec.openRequestId = requestId;
-  rec.settledRequestIds.clear();
-  rec.lifecycleEventIds.clear();
+function reopenRecord(rec: ActivityRecord, requestId: string, attribution: RecordAttribution, at: number): void {
+    rec.state = "active";
+    rec.startedAt = at;
+    rec.updatedAt = at;
+    rec.provider = attribution.provider ?? rec.provider;
+    rec.model = attribution.model ?? rec.model;
+    rec.role = attribution.role ?? rec.role;
+    rec.origin = attribution.origin ?? rec.origin;
+    rec.workspace = attribution.workspace ?? rec.workspace;
+    rec.tag = attribution.tag ?? rec.tag;
+    rec.parentRequestId = attribution.parentRequestId ?? rec.parentRequestId;
+    rec.sessionId = attribution.sessionId;
+    rec.requestId = requestId;
+    rec.openRequestId = requestId;
+    rec.settledRequestIds.clear();
+    rec.lifecycleEventIds.clear();
 }
 
 /**
@@ -392,78 +327,71 @@ gets its own instance rather than reaching into shared module state, which
 is what makes the TTL/stale behaviour testable with a fake clock.
 */
 export function createAgentActivityTracker({
-  ttlMs = resolveAgentActivityTtlMs(),
-  now = () => Date.now()
+    ttlMs = resolveAgentActivityTtlMs(),
+    now = () => Date.now()
 }: { ttlMs?: number; now?: () => number } = {}) {
-  const effectiveTtlMs =
-    Number.isSafeInteger(ttlMs) && ttlMs > 0
-      ? ttlMs
-      : DEFAULT_AGENT_ACTIVITY_TTL_MS;
-  const subjects = new Map<string, ActivityRecord>();
+    const effectiveTtlMs = Number.isSafeInteger(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_AGENT_ACTIVITY_TTL_MS;
+    const subjects = new Map<string, ActivityRecord>();
 
-  /**
+    /**
   A caller-supplied timestamp when it is a finite number, otherwise the tracker clock.
   */
-  function instantOf(timestamp: number | undefined): number {
-    return isFiniteInstant(timestamp) ? timestamp : now();
-  }
-
-  function ensure(
-    subject: string,
-    {
-      kind = "session",
-      tag = null,
-      parentRequestId = null,
-      sessionId
-    }: {
-      kind?: string;
-      tag?: string | null;
-      parentRequestId?: string | null;
-      sessionId?: NullableText;
-    } = {}
-  ): ActivityRecord {
-    let rec = subjects.get(subject);
-    if (!rec) {
-      rec = {
-        subject,
-        kind,
-        tag,
-        sessionId: safeAutoDevSessionId(sessionId),
-        parentRequestId,
-        state: "active",
-        provider: null,
-        model: null,
-        role: null,
-        origin: null,
-        workspace: null,
-        requestId: null,
-        startedAt: now(),
-        updatedAt: now(),
-        ttlMs: effectiveTtlMs,
-        // requestId this record's "active" leg was last opened for, so a
-        // redelivered begin for the same attempt is a no-op rather than a
-        // spurious active -> resumed -> active bounce.
-        openRequestId: null,
-        settledRequestIds: new Set(),
-        lifecycleEventIds: new Set()
-      };
-      subjects.set(subject, rec);
-    } else if (sessionId !== undefined) {
-      rec.sessionId = safeAutoDevSessionId(sessionId);
+    function instantOf(timestamp: number | undefined): number {
+        return isFiniteInstant(timestamp) ? timestamp : now();
     }
-    return rec;
-  }
 
-  function transition(
-    rec: ActivityRecord,
-    state: string,
-    at: number | undefined
-  ): void {
-    rec.state = state;
-    rec.updatedAt = instantOf(at);
-  }
+    function ensure(
+        subject: string,
+        {
+            kind = "session",
+            tag = null,
+            parentRequestId = null,
+            sessionId
+        }: {
+            kind?: string;
+            tag?: string | null;
+            parentRequestId?: string | null;
+            sessionId?: NullableText;
+        } = {}
+    ): ActivityRecord {
+        let rec = subjects.get(subject);
+        if (!rec) {
+            rec = {
+                subject,
+                kind,
+                tag,
+                sessionId: safeAutoDevSessionId(sessionId),
+                parentRequestId,
+                state: "active",
+                provider: null,
+                model: null,
+                role: null,
+                origin: null,
+                workspace: null,
+                requestId: null,
+                startedAt: now(),
+                updatedAt: now(),
+                ttlMs: effectiveTtlMs,
+                // requestId this record's "active" leg was last opened for, so a
+                // redelivered begin for the same attempt is a no-op rather than a
+                // spurious active -> resumed -> active bounce.
+                openRequestId: null,
+                settledRequestIds: new Set(),
+                lifecycleEventIds: new Set()
+            };
+            subjects.set(subject, rec);
+        } else if (sessionId !== undefined) {
+            rec.sessionId = safeAutoDevSessionId(sessionId);
+        }
+        return rec;
+    }
 
-  /**
+    function transition(rec: ActivityRecord, state: string, at: number | undefined): void {
+        rec.state = state;
+        rec.updatedAt = instantOf(at);
+    }
+
+    /**
   A request just started being served for `subject`. Idempotent against a
   redelivered begin for the same (subject, requestId) attempt while it is
   still open. If the subject was waiting on something, the transition is
@@ -472,114 +400,102 @@ export function createAgentActivityTracker({
   for: a continuation is observable as a resume, not indistinguishable
   from any other turn.
   */
-  function beginRequest(
-    subject: string,
-    options: AgentActivityOptions = {}
-  ): AgentActivitySnapshot | null {
-    if (!subject) return null;
-    const {
-      requestId = null,
-      provider = null,
-      model = null,
-      role = null,
-      origin = null,
-      workspace = null,
-      kind = "session",
-      tag = null,
-      parentRequestId = null,
-      sessionId,
-      clientSurface = null,
-      timestamp
-    } = options;
-    const safeSessionId = safeAutoDevSessionId(sessionId);
-    const rec = ensure(subject, {
-      kind,
-      tag,
-      parentRequestId,
-      ...(Object.hasOwn(options, "sessionId") && { sessionId: safeSessionId })
-    });
-    if (tag !== null && tag !== undefined) rec.tag = tag;
-    if (parentRequestId !== null && parentRequestId !== undefined)
-      rec.parentRequestId = parentRequestId;
-    // First observed wins: the surface a session was started from is not
-    // rewritten by a later turn that arrives without one.
-    if (clientSurface !== null && rec.clientSurface === undefined) {
-      rec.clientSurface = clientSurface;
-    }
-    if (
-      requestId &&
-      rec.openRequestId === requestId &&
-      !TERMINAL_STATES.has(rec.state)
-    ) {
-      return refreshOpenAttempt(rec, instantOf(timestamp));
-    }
-    if (TERMINAL_STATES.has(rec.state)) {
-      // A terminal record is closed for the request that settled it, but an
-      // identified session can receive a later turn under the same subject.
-      // A different requestId starts that new activity span; the same id
-      // remains an idempotent duplicate and never reopens.
-      if (requestId && requestId !== rec.requestId) {
-        const at = instantOf(timestamp);
-        reopenRecord(
-          rec,
-          requestId,
-          {
-            provider,
-            model,
-            role,
-            origin,
-            workspace,
+    function beginRequest(subject: string, options: AgentActivityOptions = {}): AgentActivitySnapshot | null {
+        if (!subject) return null;
+        const {
+            requestId = null,
+            provider = null,
+            model = null,
+            role = null,
+            origin = null,
+            workspace = null,
+            kind = "session",
+            tag = null,
+            parentRequestId = null,
+            sessionId,
+            clientSurface = null,
+            timestamp
+        } = options;
+        const safeSessionId = safeAutoDevSessionId(sessionId);
+        const rec = ensure(subject, {
+            kind,
             tag,
             parentRequestId,
-            sessionId: safeSessionId
-          },
-          at
-        );
-        return snapshotRecord(rec, at);
-      }
-      return snapshotRecord(rec, timestamp ?? now());
+            ...(Object.hasOwn(options, "sessionId") && { sessionId: safeSessionId })
+        });
+        if (tag !== null && tag !== undefined) rec.tag = tag;
+        if (parentRequestId !== null && parentRequestId !== undefined) rec.parentRequestId = parentRequestId;
+        // First observed wins: the surface a session was started from is not
+        // rewritten by a later turn that arrives without one.
+        if (clientSurface !== null && rec.clientSurface === undefined) {
+            rec.clientSurface = clientSurface;
+        }
+        if (requestId && rec.openRequestId === requestId && !TERMINAL_STATES.has(rec.state)) {
+            return refreshOpenAttempt(rec, instantOf(timestamp));
+        }
+        if (TERMINAL_STATES.has(rec.state)) {
+            // A terminal record is closed for the request that settled it, but an
+            // identified session can receive a later turn under the same subject.
+            // A different requestId starts that new activity span; the same id
+            // remains an idempotent duplicate and never reopens.
+            if (requestId && requestId !== rec.requestId) {
+                const at = instantOf(timestamp);
+                reopenRecord(
+                    rec,
+                    requestId,
+                    {
+                        provider,
+                        model,
+                        role,
+                        origin,
+                        workspace,
+                        tag,
+                        parentRequestId,
+                        sessionId: safeSessionId
+                    },
+                    at
+                );
+                return snapshotRecord(rec, at);
+            }
+            return snapshotRecord(rec, timestamp ?? now());
+        }
+        const wasWaiting = WAIT_STATES.has(rec.state);
+        if (provider !== null) rec.provider = provider;
+        if (model !== null) rec.model = model;
+        if (role !== null) rec.role = role;
+        if (origin !== null) rec.origin = origin;
+        if (workspace !== null) rec.workspace = workspace;
+        // A new request must carry its own source-confirmed identity. Do not let
+        // a prior turn's session ID bleed onto this activity when a caller omits it.
+        rec.sessionId = safeSessionId;
+        rec.requestId = requestId ?? rec.requestId;
+        rec.openRequestId = requestId ?? rec.openRequestId;
+        transition(rec, wasWaiting ? "resumed" : "active", timestamp);
+        return snapshotRecord(rec, timestamp ?? now());
     }
-    const wasWaiting = WAIT_STATES.has(rec.state);
-    if (provider !== null) rec.provider = provider;
-    if (model !== null) rec.model = model;
-    if (role !== null) rec.role = role;
-    if (origin !== null) rec.origin = origin;
-    if (workspace !== null) rec.workspace = workspace;
-    // A new request must carry its own source-confirmed identity. Do not let
-    // a prior turn's session ID bleed onto this activity when a caller omits it.
-    rec.sessionId = safeSessionId;
-    rec.requestId = requestId ?? rec.requestId;
-    rec.openRequestId = requestId ?? rec.openRequestId;
-    transition(rec, wasWaiting ? "resumed" : "active", timestamp);
-    return snapshotRecord(rec, timestamp ?? now());
-  }
 
-  /**
+    /**
   A request can settle once per subject and request ID. A duplicate or a
   terminal record returns its current snapshot without changing the state.
   */
-  function settleRequest(
-    subject: string,
-    { requestId = null, outcome = "success", timestamp }: AgentActivityOptions,
-    successState?: (record: ActivityRecord) => string
-  ): AgentActivitySnapshot | null {
-    const rec = subjects.get(subject);
-    if (!rec) return null;
-    if (
-      TERMINAL_STATES.has(rec.state) ||
-      trackEventId(rec.settledRequestIds, requestId)
-    ) {
-      return snapshotRecord(rec, timestamp ?? now());
+    function settleRequest(
+        subject: string,
+        { requestId = null, outcome = "success", timestamp }: AgentActivityOptions,
+        successState?: (record: ActivityRecord) => string
+    ): AgentActivitySnapshot | null {
+        const rec = subjects.get(subject);
+        if (!rec) return null;
+        if (TERMINAL_STATES.has(rec.state) || trackEventId(rec.settledRequestIds, requestId)) {
+            return snapshotRecord(rec, timestamp ?? now());
+        }
+
+        rec.openRequestId = null;
+        const state = outcome === "success" ? (successState?.(rec) ?? "finished") : "failed";
+        transition(rec, state, timestamp);
+        return snapshotRecord(rec, timestamp ?? now());
     }
 
-    rec.openRequestId = null;
-    const state =
-      outcome === "success" ? (successState?.(rec) ?? "finished") : "failed";
-    transition(rec, state, timestamp);
-    return snapshotRecord(rec, timestamp ?? now());
-  }
-
-  /**
+    /**
   The request just settled. `hasToolCalls` -- derived by the caller from
   the router-visible response body -- decides the gap state: a response
   that ended with a tool call is followed by tool_wait. A response that
@@ -592,24 +508,18 @@ export function createAgentActivityTracker({
   for a request already settled is a no-op, and a terminal record is
   never reopened by a later result.
   */
-  function endRequest(
-    subject: string,
-    options: AgentActivityOptions = {}
-  ): AgentActivitySnapshot | null {
-    return settleRequest(subject, options, (rec) => {
-      if (
-        options.hasActiveSubagents ||
-        (rec.role === "orchestrator" && hasLiveChildren(subject))
-      ) {
-        return "subagent_wait";
-      }
-      if (options.hasToolCalls) return "tool_wait";
-      if (options.inputRequired) return "user_wait";
-      return "finished";
-    });
-  }
+    function endRequest(subject: string, options: AgentActivityOptions = {}): AgentActivitySnapshot | null {
+        return settleRequest(subject, options, (rec) => {
+            if (options.hasActiveSubagents || (rec.role === "orchestrator" && hasLiveChildren(subject))) {
+                return "subagent_wait";
+            }
+            if (options.hasToolCalls) return "tool_wait";
+            if (options.inputRequired) return "user_wait";
+            return "finished";
+        });
+    }
 
-  /**
+    /**
   Ends the activity outright -- finished on success, failed otherwise --
   regardless of whether the last response carried a tool call. This is
   distinct from endRequest: endRequest describes "the request settled, and
@@ -618,14 +528,11 @@ export function createAgentActivityTracker({
   concurrency slot being released, or an explicit close). Idempotent per
   (subject, requestId) and never reopens a terminal record.
   */
-  function finish(
-    subject: string,
-    options: AgentActivityOptions = {}
-  ): AgentActivitySnapshot | null {
-    return settleRequest(subject, options);
-  }
+    function finish(subject: string, options: AgentActivityOptions = {}): AgentActivitySnapshot | null {
+        return settleRequest(subject, options);
+    }
 
-  /**
+    /**
   A heartbeat: `subject` is confirmed still genuinely in progress, so its
   staleness clock is postponed without otherwise changing anything. This is
   distinct from every other mutator here, which all describe *something
@@ -640,94 +547,85 @@ export function createAgentActivityTracker({
   reopens or otherwise touches a terminal record -- a terminal record's
   staleness is moot, and touching it would misreport when it actually ended.
   */
-  function touch(
-    subject: string,
-    { timestamp }: AgentActivityOptions = {}
-  ): AgentActivitySnapshot | null {
-    const rec = subjects.get(subject);
-    if (!rec) return null;
-    const at = timestamp ?? now();
-    if (TERMINAL_STATES.has(rec.state)) return snapshotRecord(rec, at);
-    if (isStale(rec, at)) {
-      rec.state = "stale";
-      return snapshotRecord(rec, at);
+    function touch(subject: string, { timestamp }: AgentActivityOptions = {}): AgentActivitySnapshot | null {
+        const rec = subjects.get(subject);
+        if (!rec) return null;
+        const at = timestamp ?? now();
+        if (TERMINAL_STATES.has(rec.state)) return snapshotRecord(rec, at);
+        if (isStale(rec, at)) {
+            rec.state = "stale";
+            return snapshotRecord(rec, at);
+        }
+        rec.updatedAt = isFiniteInstant(timestamp) ? timestamp : at;
+        return snapshotRecord(rec, at);
     }
-    rec.updatedAt = isFiniteInstant(timestamp) ? timestamp : at;
-    return snapshotRecord(rec, at);
-  }
 
-  function hasLiveChildren(tag: string): boolean {
-    if (!tag) return false;
-    for (const rec of subjects.values()) {
-      if (
-        (rec.tag === tag || rec.parentRequestId === tag) &&
-        LIVE_STATES.has(rec.state) &&
-        (rec.origin === "subagent" ||
-          rec.kind === "subagent_slot" ||
-          rec.kind === "bridge_subagent" ||
-          String(rec.subject).startsWith("bridge-parent:"))
-      ) {
-        return true;
-      }
+    function hasLiveChildren(tag: string): boolean {
+        if (!tag) return false;
+        for (const rec of subjects.values()) {
+            if (
+                (rec.tag === tag || rec.parentRequestId === tag) &&
+                LIVE_STATES.has(rec.state) &&
+                (rec.origin === "subagent" ||
+                    rec.kind === "subagent_slot" ||
+                    rec.kind === "bridge_subagent" ||
+                    String(rec.subject).startsWith("bridge-parent:"))
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
-    return false;
-  }
 
-  /**
+    /**
   The subject just spawned a subagent it is now waiting on. Idempotent (re-applying while already waiting is a no-op).
   */
-  function noteSubagentWait(
-    subject: string,
-    {
-      timestamp,
-      kind = "session",
-      tag = null,
-      provider = null,
-      model = null,
-      role = null,
-      workspace = null,
-      sessionId
-    }: AgentActivityOptions = {}
-  ): AgentActivitySnapshot | null {
-    if (!subject) return null;
-    const rec = ensure(subject, { kind, tag, sessionId });
-    if (provider !== null && provider !== undefined) rec.provider = provider;
-    if (model !== null && model !== undefined) rec.model = model;
-    if (role !== null && role !== undefined) rec.role = role;
-    if (workspace !== null && workspace !== undefined)
-      rec.workspace = workspace;
-    if (sessionId !== undefined)
-      rec.sessionId = safeAutoDevSessionId(sessionId);
-    const at = instantOf(timestamp);
-    if (rec.state === "subagent_wait") {
-      rec.updatedAt = at;
-      return snapshotRecord(rec, at);
+    function noteSubagentWait(
+        subject: string,
+        {
+            timestamp,
+            kind = "session",
+            tag = null,
+            provider = null,
+            model = null,
+            role = null,
+            workspace = null,
+            sessionId
+        }: AgentActivityOptions = {}
+    ): AgentActivitySnapshot | null {
+        if (!subject) return null;
+        const rec = ensure(subject, { kind, tag, sessionId });
+        if (provider !== null && provider !== undefined) rec.provider = provider;
+        if (model !== null && model !== undefined) rec.model = model;
+        if (role !== null && role !== undefined) rec.role = role;
+        if (workspace !== null && workspace !== undefined) rec.workspace = workspace;
+        if (sessionId !== undefined) rec.sessionId = safeAutoDevSessionId(sessionId);
+        const at = instantOf(timestamp);
+        if (rec.state === "subagent_wait") {
+            rec.updatedAt = at;
+            return snapshotRecord(rec, at);
+        }
+        transition(rec, "subagent_wait", at);
+        return snapshotRecord(rec, at);
     }
-    transition(rec, "subagent_wait", at);
-    return snapshotRecord(rec, at);
-  }
 
-  /**
+    /**
   The subagent the subject was waiting on reported back. A no-op unless the subject was actually in subagent_wait.
   */
-  function noteSubagentResolved(
-    subject: string,
-    { timestamp }: AgentActivityOptions = {}
-  ): AgentActivitySnapshot | null {
-    const rec = subjects.get(subject);
-    if (!rec) return null;
-    if (TERMINAL_STATES.has(rec.state) || rec.state !== "subagent_wait")
-      return rec ? snapshotRecord(rec, timestamp ?? now()) : null;
-    const at = instantOf(timestamp);
-    if (hasLiveChildren(subject)) {
-      rec.updatedAt = at;
-      return snapshotRecord(rec, at);
+    function noteSubagentResolved(subject: string, { timestamp }: AgentActivityOptions = {}): AgentActivitySnapshot | null {
+        const rec = subjects.get(subject);
+        if (!rec) return null;
+        if (TERMINAL_STATES.has(rec.state) || rec.state !== "subagent_wait") return rec ? snapshotRecord(rec, timestamp ?? now()) : null;
+        const at = instantOf(timestamp);
+        if (hasLiveChildren(subject)) {
+            rec.updatedAt = at;
+            return snapshotRecord(rec, at);
+        }
+        transition(rec, "resumed", at);
+        return snapshotRecord(rec, at);
     }
-    transition(rec, "resumed", at);
-    return snapshotRecord(rec, at);
-  }
 
-  /**
+    /**
   Applies a normalized lifecycle event: `{ state, eventId?, timestamp? }`
   where `state`
   is one of user_wait/subagent_wait/tool_wait/resumed/finished/failed.
@@ -736,176 +634,148 @@ export function createAgentActivityTracker({
   Idempotent by eventId when the caller supplies one; a terminal record
   never reopens, including via a duplicated terminal event.
   */
-  function applyLifecycleEvent(
-    subject: string,
-    event: AgentLifecycleEvent
-  ): AgentActivitySnapshot | null {
-    if (!subject || !event || typeof event !== "object") return null;
-    const state = event.state;
-    if (state === undefined || !LIFECYCLE_EVENT_STATES.has(state)) return null;
-    const rec = ensure(subject, {
-      kind: event.kind ?? "session",
-      tag: event.tag ?? null
-    });
-    if (event.provider !== undefined) rec.provider = event.provider;
-    if (event.model !== undefined) rec.model = event.model;
-    if (event.role !== undefined) rec.role = event.role;
-    if (event.origin !== undefined) rec.origin = event.origin;
-    if (event.workspace !== undefined) rec.workspace = event.workspace;
-    if (event.clientSurface && rec.clientSurface === undefined) {
-      rec.clientSurface = event.clientSurface;
+    function applyLifecycleEvent(subject: string, event: AgentLifecycleEvent): AgentActivitySnapshot | null {
+        if (!subject || !event || typeof event !== "object") return null;
+        const state = event.state;
+        if (state === undefined || !LIFECYCLE_EVENT_STATES.has(state)) return null;
+        const rec = ensure(subject, {
+            kind: event.kind ?? "session",
+            tag: event.tag ?? null
+        });
+        if (event.provider !== undefined) rec.provider = event.provider;
+        if (event.model !== undefined) rec.model = event.model;
+        if (event.role !== undefined) rec.role = event.role;
+        if (event.origin !== undefined) rec.origin = event.origin;
+        if (event.workspace !== undefined) rec.workspace = event.workspace;
+        if (event.clientSurface && rec.clientSurface === undefined) {
+            rec.clientSurface = event.clientSurface;
+        }
+        if (TERMINAL_STATES.has(rec.state)) return snapshotRecord(rec, event.timestamp ?? now());
+        const eventId = typeof event.eventId === "string" && event.eventId.trim() ? event.eventId.trim() : null;
+        if (eventId && trackEventId(rec.lifecycleEventIds, eventId)) return snapshotRecord(rec, event.timestamp ?? now());
+        transition(rec, state, event.timestamp);
+        return snapshotRecord(rec, event.timestamp ?? now());
     }
-    if (TERMINAL_STATES.has(rec.state))
-      return snapshotRecord(rec, event.timestamp ?? now());
-    const eventId =
-      typeof event.eventId === "string" && event.eventId.trim()
-        ? event.eventId.trim()
-        : null;
-    if (eventId && trackEventId(rec.lifecycleEventIds, eventId))
-      return snapshotRecord(rec, event.timestamp ?? now());
-    transition(rec, state, event.timestamp);
-    return snapshotRecord(rec, event.timestamp ?? now());
-  }
 
-  /**
+    /**
   Native lifecycle signals describe a host session, not a router request.
   Keep them TTL-bound (never fabricate an open request) and independent of
   managed execution subjects, even if native IDs happen to match.
   */
-  function observeNativeSession(
-    observation: NativeSessionObservation
-  ): AgentActivitySnapshot | null {
-    const sessionId = nativeSessionIdentity(observation);
-    if (!sessionId) return null;
-    const at = now();
-    let rec = subjects.get(sessionId);
-    if (rec && rec.origin !== "native_session") return null;
-    if (!rec) {
-      const native = [...subjects.values()].filter(
-        (record) => record.origin === "native_session"
-      );
-      // Bound this independently supplied activity source; do not evict a
-      // known-live session or any managed agent activity to admit one.
-      if (native.length >= 1024) {
-        const reclaimable = native
-          .filter(
-            (record) => TERMINAL_STATES.has(record.state) || isStale(record, at)
-          )
-          .sort((a, b) => a.updatedAt - b.updatedAt)[0];
-        if (!reclaimable) return null;
-        subjects.delete(reclaimable.subject);
-      }
-      rec = ensure(sessionId, { sessionId });
-    }
-    if (TERMINAL_STATES.has(rec.state)) {
-      if (observation.event !== "start" && observation.event !== "prompt") {
+    function observeNativeSession(observation: NativeSessionObservation): AgentActivitySnapshot | null {
+        const sessionId = nativeSessionIdentity(observation);
+        if (!sessionId) return null;
+        const at = now();
+        let rec = subjects.get(sessionId);
+        if (rec && rec.origin !== "native_session") return null;
+        if (!rec) {
+            const native = [...subjects.values()].filter((record) => record.origin === "native_session");
+            // Bound this independently supplied activity source; do not evict a
+            // known-live session or any managed agent activity to admit one.
+            if (native.length >= 1024) {
+                const reclaimable = native
+                    .filter((record) => TERMINAL_STATES.has(record.state) || isStale(record, at))
+                    .sort((a, b) => a.updatedAt - b.updatedAt)[0];
+                if (!reclaimable) return null;
+                subjects.delete(reclaimable.subject);
+            }
+            rec = ensure(sessionId, { sessionId });
+        }
+        if (TERMINAL_STATES.has(rec.state)) {
+            if (observation.event !== "start" && observation.event !== "prompt") {
+                return snapshotRecord(rec, at);
+            }
+            rec.startedAt = at;
+        }
+        rec.origin = "native_session";
+        rec.clientSurface = observation.client;
+        if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
+        rec.model = observation.model ?? rec.model;
+        rec.workspace = observation.workspace ?? rec.workspace;
+        transition(
+            rec,
+            observation.event === "end" ? "finished" : observation.event === "prompt" || observation.event === "tool_start" ? "active" : "user_wait",
+            at
+        );
         return snapshotRecord(rec, at);
-      }
-      rec.startedAt = at;
     }
-    rec.origin = "native_session";
-    rec.clientSurface = observation.client;
-    if (observation.client === "chatgpt")
-      rec.provider = CHATGPT_OBSERVED_PROVIDER;
-    rec.model = observation.model ?? rec.model;
-    rec.workspace = observation.workspace ?? rec.workspace;
-    transition(
-      rec,
-      observation.event === "end"
-        ? "finished"
-        : observation.event === "prompt" || observation.event === "tool_start"
-          ? "active"
-          : "user_wait",
-      at
-    );
-    return snapshotRecord(rec, at);
-  }
 
-  function getState(subject: string, at = now()): string | null {
-    const rec = subjects.get(subject);
-    if (!rec) return null;
-    return isStale(rec, at) ? "stale" : rec.state;
-  }
+    function getState(subject: string, at = now()): string | null {
+        const rec = subjects.get(subject);
+        if (!rec) return null;
+        return isStale(rec, at) ? "stale" : rec.state;
+    }
 
-  function getRecord(
-    subject: string,
-    at = now()
-  ): AgentActivitySnapshot | null {
-    const rec = subjects.get(subject);
-    return rec ? snapshotRecord(rec, at) : null;
-  }
+    function getRecord(subject: string, at = now()): AgentActivitySnapshot | null {
+        const rec = subjects.get(subject);
+        return rec ? snapshotRecord(rec, at) : null;
+    }
 
-  /**
+    /**
   Marks every matured non-terminal record stale as of `at`. Idempotent; returns the count actually swept.
   */
-  function sweep(at = now()): number {
-    let swept = 0;
-    for (const rec of subjects.values()) {
-      if (!isStale(rec, at)) {
-        continue;
-      }
+    function sweep(at = now()): number {
+        let swept = 0;
+        for (const rec of subjects.values()) {
+            if (!isStale(rec, at)) {
+                continue;
+            }
 
-      if (rec.role === "orchestrator" && hasLiveChildren(rec.subject)) {
-        rec.updatedAt = at;
-        rec.state = "subagent_wait";
-        continue;
-      }
-      rec.state = "stale";
-      swept += 1;
+            if (rec.role === "orchestrator" && hasLiveChildren(rec.subject)) {
+                rec.updatedAt = at;
+                rec.state = "subagent_wait";
+                continue;
+            }
+            rec.state = "stale";
+            swept += 1;
+        }
+        return swept;
     }
-    return swept;
-  }
 
-  function matches(
-    rec: ActivityRecord,
-    filter: AgentActivityFilter = {}
-  ): boolean {
-    if (Object.hasOwn(filter, "kind")) {
-      if (rec.kind !== filter.kind) return false;
-    } else if (!AGENT_ACTIVITY_KINDS.includes(rec.kind)) {
-      // No explicit kind requested: default every count to agent kinds only,
-      // so a held `subagent_slot` never inflates a provider/usage/top-level
-      // count. A caller that actually wants slot accounting passes `kind`
-      // explicitly (see activeSubagentThreads() and friends in the router).
-      return false;
+    function matches(rec: ActivityRecord, filter: AgentActivityFilter = {}): boolean {
+        if (Object.hasOwn(filter, "kind")) {
+            if (rec.kind !== filter.kind) return false;
+        } else if (!AGENT_ACTIVITY_KINDS.includes(rec.kind)) {
+            // No explicit kind requested: default every count to agent kinds only,
+            // so a held `subagent_slot` never inflates a provider/usage/top-level
+            // count. A caller that actually wants slot accounting passes `kind`
+            // explicitly (see activeSubagentThreads() and friends in the router).
+            return false;
+        }
+        for (const field of FILTER_FIELDS) {
+            if (!Object.hasOwn(filter, field)) continue;
+            if (rec[field] !== filter[field]) return false;
+        }
+        return true;
     }
-    for (const field of FILTER_FIELDS) {
-      if (!Object.hasOwn(filter, field)) continue;
-      if (rec[field] !== filter[field]) return false;
-    }
-    return true;
-  }
 
-  /**
+    /**
   Count of subjects currently in a live (non-terminal, non-stale) state, optionally filtered. Never negative by construction: it is a fresh count over records, not a running counter.
   */
-  function countLive(filter: AgentActivityFilter = {}, at = now()): number {
-    sweep(at);
-    let count = 0;
-    for (const rec of subjects.values()) {
-      if (!LIVE_STATES.has(rec.state) || !matches(rec, filter)) continue;
-      count += 1;
+    function countLive(filter: AgentActivityFilter = {}, at = now()): number {
+        sweep(at);
+        let count = 0;
+        for (const rec of subjects.values()) {
+            if (!LIVE_STATES.has(rec.state) || !matches(rec, filter)) continue;
+            count += 1;
+        }
+        return Math.max(0, count);
     }
-    return Math.max(0, count);
-  }
 
-  /**
+    /**
   List of subjects currently in a live (non-terminal, non-stale) state, optionally filtered. Excludes bookkeeping kinds (e.g. subagent_slot) unless kind is explicitly filtered.
   */
-  function listLive(
-    filter: AgentActivityFilter = {},
-    at = now()
-  ): AgentActivitySnapshot[] {
-    sweep(at);
-    const live = [];
-    for (const rec of subjects.values()) {
-      if (!LIVE_STATES.has(rec.state) || !matches(rec, filter)) continue;
-      live.push(snapshotRecord(rec, at));
+    function listLive(filter: AgentActivityFilter = {}, at = now()): AgentActivitySnapshot[] {
+        sweep(at);
+        const live = [];
+        for (const rec of subjects.values()) {
+            if (!LIVE_STATES.has(rec.state) || !matches(rec, filter)) continue;
+            live.push(snapshotRecord(rec, at));
+        }
+        return live;
     }
-    return live;
-  }
 
-  /**
+    /**
   Distinct session identities explicitly attached to live agent activity.
   It uses listLive's default agent kinds and excludes subagent-slot
   admission bookkeeping, whose tag is not a session identity.
@@ -914,196 +784,172 @@ export function createAgentActivityTracker({
   live activity records without one, not guessed or deduplicated sessions.
   `partial` is reserved for truncation of the identified list.
   */
-  function listLiveSessions(at = now()): AgentActivityLiveSessionsProjection {
-    type MutableIdentity = {
-      sessionId: string;
-      state: AgentActivityLiveState;
-      lastActivityAt: number;
-      provider: string | null;
-      model: string | null;
-      role: string | null;
-      clientSurface: ClientSurface | null;
-    };
-    const grouped = new Map<string, MutableIdentity>();
-    const attributionTimes = new Map<
-      string,
-      { provider: number; model: number; role: number }
-    >();
-    let unattributedLiveActivityCount = 0;
-    for (const activity of listLive({}, at)) {
-      const sessionId = safeAutoDevSessionId(activity.sessionId);
-      if (!sessionId) {
-        unattributedLiveActivityCount += 1;
-        continue;
-      }
-      const current = grouped.get(sessionId);
-      // Use the newest activity for the state summary. If records share a
-      // timestamp, lexical state order makes the result independent of map
-      // insertion order.
-      if (
-        !current ||
-        activity.updatedAt > current.lastActivityAt ||
-        (activity.updatedAt === current.lastActivityAt &&
-          activity.state < current.state)
-      ) {
-        grouped.set(sessionId, {
-          sessionId,
-          // listLive only returns LIVE_STATES. This summary deliberately does
-          // not widen to terminal/stale states which the source excludes.
-          state: activity.state as AgentActivityLiveState,
-          lastActivityAt: activity.updatedAt,
-          provider: current?.provider ?? null,
-          model: current?.model ?? null,
-          role: current?.role ?? null,
-          clientSurface:
-            current?.clientSurface ?? activity.clientSurface ?? null
-        });
-      }
-      const identity = grouped.get(sessionId)!;
-      identity.clientSurface ??= activity.clientSurface ?? null;
-      const times = attributionTimes.get(sessionId) ?? {
-        provider: -1,
-        model: -1,
-        role: -1
-      };
-      const update = (field: "provider" | "model" | "role") => {
-        const value = activity[field];
-        if (value === null) return;
-        if (
-          !(activity.updatedAt > times[field]) &&
-          (activity.updatedAt !== times[field] ||
-            (identity[field] !== null && !(value < identity[field]!)))
-        ) {
-          return;
+    function listLiveSessions(at = now()): AgentActivityLiveSessionsProjection {
+        type MutableIdentity = {
+            sessionId: string;
+            state: AgentActivityLiveState;
+            lastActivityAt: number;
+            provider: string | null;
+            model: string | null;
+            role: string | null;
+            clientSurface: ClientSurface | null;
+        };
+        const grouped = new Map<string, MutableIdentity>();
+        const attributionTimes = new Map<string, { provider: number; model: number; role: number }>();
+        let unattributedLiveActivityCount = 0;
+        for (const activity of listLive({}, at)) {
+            const sessionId = safeAutoDevSessionId(activity.sessionId);
+            if (!sessionId) {
+                unattributedLiveActivityCount += 1;
+                continue;
+            }
+            const current = grouped.get(sessionId);
+            // Use the newest activity for the state summary. If records share a
+            // timestamp, lexical state order makes the result independent of map
+            // insertion order.
+            if (
+                !current ||
+                activity.updatedAt > current.lastActivityAt ||
+                (activity.updatedAt === current.lastActivityAt && activity.state < current.state)
+            ) {
+                grouped.set(sessionId, {
+                    sessionId,
+                    // listLive only returns LIVE_STATES. This summary deliberately does
+                    // not widen to terminal/stale states which the source excludes.
+                    state: activity.state as AgentActivityLiveState,
+                    lastActivityAt: activity.updatedAt,
+                    provider: current?.provider ?? null,
+                    model: current?.model ?? null,
+                    role: current?.role ?? null,
+                    clientSurface: current?.clientSurface ?? activity.clientSurface ?? null
+                });
+            }
+            const identity = grouped.get(sessionId)!;
+            identity.clientSurface ??= activity.clientSurface ?? null;
+            const times = attributionTimes.get(sessionId) ?? {
+                provider: -1,
+                model: -1,
+                role: -1
+            };
+            const update = (field: "provider" | "model" | "role") => {
+                const value = activity[field];
+                if (value === null) return;
+                if (
+                    !(activity.updatedAt > times[field]) &&
+                    (activity.updatedAt !== times[field] || (identity[field] !== null && !(value < identity[field]!)))
+                ) {
+                    return;
+                }
+
+                identity[field] = value;
+                times[field] = activity.updatedAt;
+            };
+            update("provider");
+            update("model");
+            update("role");
+            attributionTimes.set(sessionId, times);
         }
-
-        identity[field] = value;
-        times[field] = activity.updatedAt;
-      };
-      update("provider");
-      update("model");
-      update("role");
-      attributionTimes.set(sessionId, times);
+        const sorted: AgentActivityLiveSessionIdentity[] = Array.from(grouped.values()).sort((a, b) => compareStrings(a.sessionId, b.sessionId));
+        return {
+            identitiesObserved: sorted.slice(0, CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT),
+            identifiedSessionCount: sorted.length,
+            partial: sorted.length > CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+            unattributedLiveActivityCount
+        };
     }
-    const sorted: AgentActivityLiveSessionIdentity[] = Array.from(
-      grouped.values()
-    ).sort((a, b) => compareStrings(a.sessionId, b.sessionId));
-    return {
-      identitiesObserved: sorted.slice(
-        0,
-        CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT
-      ),
-      identifiedSessionCount: sorted.length,
-      partial: sorted.length > CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
-      unattributedLiveActivityCount
-    };
-  }
 
-  /**
+    /**
   Count of subjects grouped by state, optionally filtered.
   */
-  function countByState(
-    filter: AgentActivityFilter = {},
-    at = now()
-  ): Record<string, number> {
-    sweep(at);
-    const counts = emptyStateCounts();
-    for (const rec of subjects.values()) {
-      if (!matches(rec, filter)) continue;
-      counts[rec.state] = (counts[rec.state] ?? 0) + 1;
+    function countByState(filter: AgentActivityFilter = {}, at = now()): Record<string, number> {
+        sweep(at);
+        const counts = emptyStateCounts();
+        for (const rec of subjects.values()) {
+            if (!matches(rec, filter)) continue;
+            counts[rec.state] = (counts[rec.state] ?? 0) + 1;
+        }
+        return counts;
     }
-    return counts;
-  }
 
-  /**
+    /**
   Distinct `tag` values with at least one live record of `kind`.
   */
-  function distinctTags(
-    { kind }: { kind?: string } = {},
-    at = now()
-  ): string[] {
-    sweep(at);
-    const tags = new Set<string>();
-    for (const rec of subjects.values()) {
-      if (kind !== undefined && rec.kind !== kind) continue;
-      if (!LIVE_STATES.has(rec.state)) continue;
-      if (rec.tag !== null) tags.add(rec.tag);
+    function distinctTags({ kind }: { kind?: string } = {}, at = now()): string[] {
+        sweep(at);
+        const tags = new Set<string>();
+        for (const rec of subjects.values()) {
+            if (kind !== undefined && rec.kind !== kind) continue;
+            if (!LIVE_STATES.has(rec.state)) continue;
+            if (rec.tag !== null) tags.add(rec.tag);
+        }
+        return [...tags];
     }
-    return [...tags];
-  }
 
-  /**
+    /**
   A status-shaped snapshot: totals, live count, and per-provider/per-model state breakdowns, for surfacing on /status.
   */
-  function snapshot(at = now()) {
-    sweep(at);
-    const byProvider: StateCountsByKey = {};
-    const byModel: StateCountsByKey = {};
-    const byRole: StateCountsByKey = {};
-    const byOrigin: StateCountsByKey = {};
-    const byWorkspace: StateCountsByKey = {};
-    for (const rec of subjects.values()) {
-      // A held `subagent_slot` has no provider/model/role of its own -- it
-      // would otherwise fall into the "unattributed" bucket of byRole/
-      // byOrigin/byWorkspace and inflate them with bookkeeping, not agents.
-      if (!AGENT_ACTIVITY_KINDS.includes(rec.kind)) continue;
-      addStateCount(byProvider, rec.provider, rec.state, {
-        skipMissing: true
-      });
-      addStateCount(
-        byModel,
-        rec.provider && rec.model ? `${rec.provider}/${rec.model}` : null,
-        rec.state,
-        { skipMissing: true }
-      );
-      addStateCount(byRole, rec.role, rec.state);
-      addStateCount(byOrigin, rec.origin, rec.state);
-      addStateCount(byWorkspace, rec.workspace, rec.state);
+    function snapshot(at = now()) {
+        sweep(at);
+        const byProvider: StateCountsByKey = {};
+        const byModel: StateCountsByKey = {};
+        const byRole: StateCountsByKey = {};
+        const byOrigin: StateCountsByKey = {};
+        const byWorkspace: StateCountsByKey = {};
+        for (const rec of subjects.values()) {
+            // A held `subagent_slot` has no provider/model/role of its own -- it
+            // would otherwise fall into the "unattributed" bucket of byRole/
+            // byOrigin/byWorkspace and inflate them with bookkeeping, not agents.
+            if (!AGENT_ACTIVITY_KINDS.includes(rec.kind)) continue;
+            addStateCount(byProvider, rec.provider, rec.state, {
+                skipMissing: true
+            });
+            addStateCount(byModel, rec.provider && rec.model ? `${rec.provider}/${rec.model}` : null, rec.state, { skipMissing: true });
+            addStateCount(byRole, rec.role, rec.state);
+            addStateCount(byOrigin, rec.origin, rec.state);
+            addStateCount(byWorkspace, rec.workspace, rec.state);
+        }
+        const byState = countByState({}, at);
+        return {
+            ttlMs: effectiveTtlMs,
+            // Agent-kind subjects only (see AGENT_ACTIVITY_KINDS); a held
+            // subagent_slot is admission bookkeeping, not an agent, and must not
+            // inflate this top-level total.
+            total: Object.values(byState).reduce((sum, count) => sum + count, 0),
+            live: countLive({}, at),
+            byState,
+            byProvider,
+            byModel,
+            byRole,
+            byOrigin,
+            byWorkspace
+        };
     }
-    const byState = countByState({}, at);
+
+    function reset() {
+        subjects.clear();
+    }
+
     return {
-      ttlMs: effectiveTtlMs,
-      // Agent-kind subjects only (see AGENT_ACTIVITY_KINDS); a held
-      // subagent_slot is admission bookkeeping, not an agent, and must not
-      // inflate this top-level total.
-      total: Object.values(byState).reduce((sum, count) => sum + count, 0),
-      live: countLive({}, at),
-      byState,
-      byProvider,
-      byModel,
-      byRole,
-      byOrigin,
-      byWorkspace
+        beginRequest,
+        endRequest,
+        finish,
+        touch,
+        noteSubagentWait,
+        noteSubagentResolved,
+        applyLifecycleEvent,
+        observeNativeSession,
+        getState,
+        getRecord,
+        sweep,
+        hasLiveChildren,
+        countLive,
+        listLive,
+        listLiveSessions,
+        countByState,
+        distinctTags,
+        snapshot,
+        reset
     };
-  }
-
-  function reset() {
-    subjects.clear();
-  }
-
-  return {
-    beginRequest,
-    endRequest,
-    finish,
-    touch,
-    noteSubagentWait,
-    noteSubagentResolved,
-    applyLifecycleEvent,
-    observeNativeSession,
-    getState,
-    getRecord,
-    sweep,
-    hasLiveChildren,
-    countLive,
-    listLive,
-    listLiveSessions,
-    countByState,
-    distinctTags,
-    snapshot,
-    reset
-  };
 }
 
-export type AgentActivityTracker = ReturnType<
-  typeof createAgentActivityTracker
->;
+export type AgentActivityTracker = ReturnType<typeof createAgentActivityTracker>;

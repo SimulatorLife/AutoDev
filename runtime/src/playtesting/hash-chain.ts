@@ -18,17 +18,15 @@ resolvable in a browser, so a Node built-in cannot enter it.
 import { createHash } from "node:crypto";
 
 import {
-  canonicalPlaytestJson,
-  type PlaytestBenchmark,
-  playtestBenchmarkHashInput,
-  type PlaytestJsonSchema,
-  type PlaytestObservationContract
+    canonicalPlaytestJson,
+    type PlaytestBenchmark,
+    playtestBenchmarkHashInput,
+    type PlaytestJsonSchema,
+    type PlaytestObservationContract
 } from "@simulatorlife/autodev-core";
 
 export function playtestManifestHash(value: unknown): string {
-  return createHash("sha256")
-    .update(canonicalPlaytestJson(value))
-    .digest("hex");
+    return createHash("sha256").update(canonicalPlaytestJson(value)).digest("hex");
 }
 
 /**
@@ -40,42 +38,38 @@ and verification must agree with it exactly, so a differently-encoded but
 equivalent registry is a real difference here.
 */
 export function playtestFileHash(bytes: string | Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
+    return createHash("sha256").update(bytes).digest("hex");
 }
 
 /**
 Every digest field a benchmark carries that AutoDev derives, not the game.
 */
 export function derivedBenchmarkDigests(input: {
-  readonly rubricHash: string;
-  readonly observationSchemaHash: string;
-  readonly actionSchemaHash: string;
-  readonly eventSchemaHash: string;
+    readonly rubricHash: string;
+    readonly observationSchemaHash: string;
+    readonly actionSchemaHash: string;
+    readonly eventSchemaHash: string;
 }): Readonly<{
-  readonly rubricHash: string;
-  readonly metricRegistryHash: string;
-  readonly observationSchemaHash: string;
-  readonly actionSchemaHash: string;
-  readonly eventSchemaHash: string;
+    readonly rubricHash: string;
+    readonly metricRegistryHash: string;
+    readonly observationSchemaHash: string;
+    readonly actionSchemaHash: string;
+    readonly eventSchemaHash: string;
 }> {
-  return {
-    rubricHash: input.rubricHash,
-    metricRegistryHash: input.rubricHash,
-    observationSchemaHash: input.observationSchemaHash,
-    actionSchemaHash: input.actionSchemaHash,
-    eventSchemaHash: input.eventSchemaHash
-  };
+    return {
+        rubricHash: input.rubricHash,
+        metricRegistryHash: input.rubricHash,
+        observationSchemaHash: input.observationSchemaHash,
+        actionSchemaHash: input.actionSchemaHash,
+        eventSchemaHash: input.eventSchemaHash
+    };
 }
 
 /**
 SHA-256 over Core's canonical benchmark projection, excluding contentHash.
 */
-export function playtestBenchmarkContentHash(
-  benchmark: Omit<PlaytestBenchmark, "contentHash">
-): string {
-  return createHash("sha256")
-    .update(playtestBenchmarkHashInput(benchmark))
-    .digest("hex");
+export function playtestBenchmarkContentHash(benchmark: Omit<PlaytestBenchmark, "contentHash">): string {
+    return createHash("sha256").update(playtestBenchmarkHashInput(benchmark)).digest("hex");
 }
 
 /**
@@ -85,28 +79,22 @@ not a hash of the contract metadata, which is independently pinned by the
 approved clean checkout SHA.
 */
 export function observationSchemaHash(schema: PlaytestJsonSchema): string {
-  return playtestManifestHash(schema);
+    return playtestManifestHash(schema);
 }
 
 /**
 True when the contract points at the adapter's declared observation schema.
 */
-export function observationSchemaHashMatches(
-  contract: PlaytestObservationContract,
-  schema: PlaytestJsonSchema
-): boolean {
-  return (
-    contract.schemaHash.toLowerCase() ===
-    observationSchemaHash(schema).toLowerCase()
-  );
+export function observationSchemaHashMatches(contract: PlaytestObservationContract, schema: PlaytestJsonSchema): boolean {
+    return contract.schemaHash.toLowerCase() === observationSchemaHash(schema).toLowerCase();
 }
 
 /**
 The contract linked to the adapter schema, ready to serialize.
 */
 export function withObservationSchemaHash(
-  contract: Omit<PlaytestObservationContract, "schemaHash">,
-  schema: PlaytestJsonSchema
+    contract: Omit<PlaytestObservationContract, "schemaHash">,
+    schema: PlaytestJsonSchema
 ): PlaytestObservationContract {
-  return { ...contract, schemaHash: observationSchemaHash(schema) };
+    return { ...contract, schemaHash: observationSchemaHash(schema) };
 }

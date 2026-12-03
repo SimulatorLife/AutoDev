@@ -43,47 +43,43 @@ process.stdout.write(JSON.stringify({
 `;
 
 test("test exporters keep a producer with an inherited OTLP endpoint from exporting", async () => {
-  const received: string[] = [];
-  const receiver = createServer((request, response) => {
-    received.push(request.url ?? "");
-    request.resume();
-    request.on("end", () => response.writeHead(200).end("{}"));
-  });
-  receiver.listen(0, "127.0.0.1");
-  await once(receiver, "listening");
-  const { port } = receiver.address() as AddressInfo;
-  try {
-    const child = spawn(
-      process.execPath,
-      ["--input-type=module", "-e", PRODUCER],
-      {
-        cwd: RUNTIME_ROOT,
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`
-        },
-        stdio: ["ignore", "pipe", "pipe"]
-      }
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
+    const received: string[] = [];
+    const receiver = createServer((request, response) => {
+        received.push(request.url ?? "");
+        request.resume();
+        request.on("end", () => response.writeHead(200).end("{}"));
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    const [exitCode] = (await once(child, "close")) as [number | null];
-    assert.equal(exitCode, 0, stderr);
-    assert.deepEqual(JSON.parse(stdout), {
-      recorded: true,
-      otlp: false,
-      spans: 1,
-      metricBatches: 1
-    });
-    assert.deepEqual(received, [], "nothing reached the OTLP receiver");
-  } finally {
-    receiver.close();
-  }
+    receiver.listen(0, "127.0.0.1");
+    await once(receiver, "listening");
+    const { port } = receiver.address() as AddressInfo;
+    try {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", PRODUCER], {
+            cwd: RUNTIME_ROOT,
+            env: {
+                PATH: process.env.PATH,
+                HOME: process.env.HOME,
+                OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`
+            },
+            stdio: ["ignore", "pipe", "pipe"]
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+            stdout += chunk.toString();
+        });
+        child.stderr.on("data", (chunk: Buffer) => {
+            stderr += chunk.toString();
+        });
+        const [exitCode] = (await once(child, "close")) as [number | null];
+        assert.equal(exitCode, 0, stderr);
+        assert.deepEqual(JSON.parse(stdout), {
+            recorded: true,
+            otlp: false,
+            spans: 1,
+            metricBatches: 1
+        });
+        assert.deepEqual(received, [], "nothing reached the OTLP receiver");
+    } finally {
+        receiver.close();
+    }
 });

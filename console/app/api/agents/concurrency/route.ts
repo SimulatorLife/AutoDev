@@ -12,25 +12,11 @@ a refusal/failure query parameter.
 
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import {
-  AGENTS_PATH,
-  isAgentsReturnPath
-} from "../../../../src/features/agents/paths.ts";
+import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/features/agents/paths.ts";
 import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
-import {
-  patchConcurrencyLimit,
-  readControlApiConfig
-} from "../../../../src/lib/server/control-api.ts";
-import {
-  isSameOriginMutation,
-  readStrictUrlEncodedFormBody
-} from "../../../../src/lib/server/form-mutation.ts";
-import {
-  logMutationRejection,
-  mutationFailure,
-  redirectTo,
-  runtimeRejection
-} from "../../../../src/lib/server/mutation-rejection.ts";
+import { patchConcurrencyLimit, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
+import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
+import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";
 
 const CONCURRENCY_LIMIT_PATTERN = /^\d{1,3}$/u;
 const REVISION_PATTERN = /^[1-9]\d{0,15}$/u;
@@ -42,99 +28,88 @@ const ROUTE = "/api/agents/concurrency";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function parseRevision(
-  raw: string | null
-):
-  | { readonly valid: true; readonly revision?: number }
-  | { readonly valid: false } {
-  if (raw === null || raw === "") {
-    return { valid: true };
-  }
-  if (!REVISION_PATTERN.test(raw)) {
-    return { valid: false };
-  }
-  return { valid: true, revision: Number(raw) };
+function parseRevision(raw: string | null): { readonly valid: true; readonly revision?: number } | { readonly valid: false } {
+    if (raw === null || raw === "") {
+        return { valid: true };
+    }
+    if (!REVISION_PATTERN.test(raw)) {
+        return { valid: false };
+    }
+    return { valid: true, revision: Number(raw) };
 }
 
 interface ConcurrencyMutationPayload {
-  readonly maxConcurrentThreadsPerSession?: number | null;
-  readonly resetToConfigFile?: boolean;
-  readonly revision?: number;
+    readonly maxConcurrentThreadsPerSession?: number | null;
+    readonly resetToConfigFile?: boolean;
+    readonly revision?: number;
 }
 
-function resolvePayload(
-  form: URLSearchParams,
-  revision: number | undefined
-): ConcurrencyMutationPayload | null {
-  const revisionEntry = revision === undefined ? {} : { revision };
-  if (form.get("resetToConfigFile") === "true") {
-    return { resetToConfigFile: true, ...revisionEntry };
-  }
-  const setLimit = form.get("setLimit") ?? form.get("limit");
-  if (setLimit === "unlimited" || form.get("setUnlimited") === "true") {
-    return { maxConcurrentThreadsPerSession: null, ...revisionEntry };
-  }
-  if (setLimit !== null && CONCURRENCY_LIMIT_PATTERN.test(setLimit)) {
-    const limitNumber = Number(setLimit);
-    if (limitNumber >= 0 && limitNumber <= MAX_CONCURRENCY_LIMIT) {
-      return { maxConcurrentThreadsPerSession: limitNumber, ...revisionEntry };
+function resolvePayload(form: URLSearchParams, revision: number | undefined): ConcurrencyMutationPayload | null {
+    const revisionEntry = revision === undefined ? {} : { revision };
+    if (form.get("resetToConfigFile") === "true") {
+        return { resetToConfigFile: true, ...revisionEntry };
     }
-  }
-  return null;
+    const setLimit = form.get("setLimit") ?? form.get("limit");
+    if (setLimit === "unlimited" || form.get("setUnlimited") === "true") {
+        return { maxConcurrentThreadsPerSession: null, ...revisionEntry };
+    }
+    if (setLimit !== null && CONCURRENCY_LIMIT_PATTERN.test(setLimit)) {
+        const limitNumber = Number(setLimit);
+        if (limitNumber >= 0 && limitNumber <= MAX_CONCURRENCY_LIMIT) {
+            return { maxConcurrentThreadsPerSession: limitNumber, ...revisionEntry };
+        }
+    }
+    return null;
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const failed = mutationFailure(ROUTE, AGENTS_PATH);
+    const failed = mutationFailure(ROUTE, AGENTS_PATH);
 
-  if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
+    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
 
-  const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-  if (!form) return failed({ cause: "invalid_body" });
+    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
+    if (!form) return failed({ cause: "invalid_body" });
 
-  const returnTo = form.get("returnTo");
-  if (!isAgentsReturnPath(returnTo))
-    return failed({ cause: "invalid_return_path" });
+    const returnTo = form.get("returnTo");
+    if (!isAgentsReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
 
-  const resource = "agents/concurrency";
-  const parsedRevision = parseRevision(form.get("revision"));
-  if (!parsedRevision.valid)
-    return failed({ cause: "invalid_fields", resource }, returnTo);
-  const revision = parsedRevision.revision;
+    const resource = "agents/concurrency";
+    const parsedRevision = parseRevision(form.get("revision"));
+    if (!parsedRevision.valid) return failed({ cause: "invalid_fields", resource }, returnTo);
+    const revision = parsedRevision.revision;
 
-  const requestPayload = resolvePayload(form, revision);
-  if (!requestPayload)
-    return failed({ cause: "invalid_fields", resource }, returnTo);
+    const requestPayload = resolvePayload(form, revision);
+    if (!requestPayload) return failed({ cause: "invalid_fields", resource }, returnTo);
 
-  const config = readControlApiConfig();
-  if (!config)
-    return failed({ cause: "control_api_unconfigured", resource }, returnTo);
+    const config = readControlApiConfig();
+    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-  const result = await patchConcurrencyLimit(requestPayload, config);
-  if (result.kind === "ok") {
-    // The Runtime published its reconciliation view with the write, so the
-    // route can say whether the limit it is enforcing is the one that was
-    // asked for. A write that was accepted but not observed is neither a
-    // refusal nor a failure, and saying so is what keeps the redirect from
-    // claiming a limit the Runtime has not confirmed.
-    if (result.data.reconciliation.status.convergence !== "converged") {
-      return redirectTo(withControlRefusal(returnTo, "not_observed"));
+    const result = await patchConcurrencyLimit(requestPayload, config);
+    if (result.kind === "ok") {
+        // The Runtime published its reconciliation view with the write, so the
+        // route can say whether the limit it is enforcing is the one that was
+        // asked for. A write that was accepted but not observed is neither a
+        // refusal nor a failure, and saying so is what keeps the redirect from
+        // claiming a limit the Runtime has not confirmed.
+        if (result.data.reconciliation.status.convergence !== "converged") {
+            return redirectTo(withControlRefusal(returnTo, "not_observed"));
+        }
+        return redirectTo(returnTo);
     }
-    return redirectTo(returnTo);
-  }
 
-  if (result.kind === "http-error") {
-    logMutationRejection({
-      route: ROUTE,
-      ...runtimeRejection(result),
-      resource
-    });
-    if (result.status === 409) {
-      return redirectTo(withControlRefusal(returnTo, "conflicted"));
+    if (result.kind === "http-error") {
+        logMutationRejection({
+            route: ROUTE,
+            ...runtimeRejection(result),
+            resource
+        });
+        if (result.status === 409) {
+            return redirectTo(withControlRefusal(returnTo, "conflicted"));
+        }
+        if (result.status === 403) {
+            return redirectTo(withControlRefusal(returnTo, "forbidden"));
+        }
     }
-    if (result.status === 403) {
-      return redirectTo(withControlRefusal(returnTo, "forbidden"));
-    }
-  }
 
-  return failed({ ...runtimeRejection(result), resource }, returnTo);
+    return failed({ ...runtimeRejection(result), resource }, returnTo);
 }

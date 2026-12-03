@@ -47,55 +47,55 @@ tab, or dropping a list out of the workspace scope the user selected. Sites
 pass that state here instead of hand-rolling hidden inputs per view.
 */
 export interface FilterBarField {
-  readonly name: string;
-  readonly value: string;
+    readonly name: string;
+    readonly value: string;
 }
 
 export interface FilterBarProperties {
-  /**
+    /**
   Accessible name for the form, e.g. "Usage filters".
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   Route the form submits to. Omit to submit back to the current URL.
   */
-  readonly action?: string | undefined;
-  /**
+    readonly action?: string | undefined;
+    /**
   Query state preserved across the submission.
   */
-  readonly preserved?: readonly FilterBarField[] | undefined;
-  /**
+    readonly preserved?: readonly FilterBarField[] | undefined;
+    /**
   Controls: `SelectField`, `FilterSearchField`, custom range inputs.
   
   Optional in the type only so callers can pass controls as
   `createElement`'s child argument; a bar always renders controls in
   practice.
   */
-  readonly children?: React.ReactNode | undefined;
-  /**
+    readonly children?: React.ReactNode | undefined;
+    /**
   Trailing result count or state hint. Sits on the trailing edge of the bar
   and wraps onto its own line on narrow screens rather than crowding a
   control off the row.
   */
-  readonly summary?: React.ReactNode | undefined;
-  /**
+    readonly summary?: React.ReactNode | undefined;
+    /**
   Explicit submit is the default for grouped filters. Use on-change only
   when a single-choice child submits the complete GET form immediately.
   */
-  readonly submitMode?: "explicit" | "on-change" | undefined;
-  /**
+    readonly submitMode?: "explicit" | "on-change" | undefined;
+    /**
   Label for the explicit submit button. The vocabulary is shared deliberately:
   one primary action per bar, named the same way on every surface.
   */
-  readonly submitLabel?: string | undefined;
-  /**
+    readonly submitLabel?: string | undefined;
+    /**
   Marks the submit control for tests and stable browser assertions.
   */
-  readonly submitTestId?: string | undefined;
-  /**
+    readonly submitTestId?: string | undefined;
+    /**
   Extra attributes, for state flags the Console asserts on.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
 }
 
 const FILTER_BAR_CLASS = `${FILTER_PANEL_CLASS} flex flex-wrap items-center gap-3`;
@@ -108,67 +108,55 @@ new line when there is no room for it.
 export const FILTER_SUMMARY_CLASS = "ml-auto text-xs text-fg-muted";
 
 export function FilterBar({
-  label,
-  action,
-  preserved,
-  children,
-  summary,
-  submitMode = "explicit",
-  submitLabel = "Apply filters",
-  submitTestId,
-  dataAttributes
-}: FilterBarProperties): React.JSX.Element {
-  return React.createElement(
-    "form",
-    {
-      method: "GET",
-      ...(action !== undefined && { action }),
-      "aria-label": label,
-      className: FILTER_BAR_CLASS,
-      ...(submitMode === "on-change" && { "data-submit-mode": "on-change" }),
-      ...dataAttributes
-    },
-    ...(preserved ?? []).map((field) =>
-      React.createElement("input", {
-        key: field.name,
-        type: "hidden",
-        name: field.name,
-        value: field.value
-      })
-    ),
+    label,
+    action,
+    preserved,
     children,
-    submitMode === "explicit"
-      ? React.createElement(
-          Button,
-          { type: "submit", variant: "primary", testId: submitTestId },
-          submitLabel
-        )
-      : null,
-    summary === undefined
-      ? null
-      : React.createElement(
-          "span",
-          { className: FILTER_SUMMARY_CLASS },
-          summary
-        )
-  );
+    summary,
+    submitMode = "explicit",
+    submitLabel = "Apply filters",
+    submitTestId,
+    dataAttributes
+}: FilterBarProperties): React.JSX.Element {
+    return React.createElement(
+        "form",
+        {
+            method: "GET",
+            ...(action !== undefined && { action }),
+            "aria-label": label,
+            className: FILTER_BAR_CLASS,
+            ...(submitMode === "on-change" && { "data-submit-mode": "on-change" }),
+            ...dataAttributes
+        },
+        ...(preserved ?? []).map((field) =>
+            React.createElement("input", {
+                key: field.name,
+                type: "hidden",
+                name: field.name,
+                value: field.value
+            })
+        ),
+        children,
+        submitMode === "explicit" ? React.createElement(Button, { type: "submit", variant: "primary", testId: submitTestId }, submitLabel) : null,
+        summary === undefined ? null : React.createElement("span", { className: FILTER_SUMMARY_CLASS }, summary)
+    );
 }
 
 export interface FilterSearchFieldProperties {
-  readonly name: string;
-  readonly defaultValue: string;
-  /**
+    readonly name: string;
+    readonly defaultValue: string;
+    /**
   Accessible name. Required rather than optional because the placeholder is
   not a substitute: it disappears the moment the field has a value, leaving
   the control with no name at all. One of the two filter bars relied on a
   placeholder alone and shipped exactly that.
   */
-  readonly label: string;
-  readonly placeholder?: string | undefined;
-  /**
+    readonly label: string;
+    readonly placeholder?: string | undefined;
+    /**
   Marks the control for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
+    readonly testId?: string | undefined;
 }
 
 /**
@@ -179,26 +167,20 @@ matches it. The pair previously disagreed on padding, border colour, text
 size, and focus treatment, which read as two different products rather than
 one filter.
 */
-export function FilterSearchField({
-  name,
-  defaultValue,
-  label,
-  placeholder,
-  testId
-}: FilterSearchFieldProperties): React.JSX.Element {
-  const id = `filter-${name}`;
-  return React.createElement(
-    "div",
-    { className: "flex min-w-0 flex-1 basis-48 items-center" },
-    React.createElement("label", { htmlFor: id, className: "sr-only" }, label),
-    React.createElement("input", {
-      id,
-      type: "search",
-      name,
-      defaultValue,
-      ...(placeholder !== undefined && { placeholder }),
-      className: `${TEXT_CONTROL_CLASS} w-full min-w-0 placeholder-fg-muted`,
-      ...(testId !== undefined && { "data-filter-search": testId })
-    })
-  );
+export function FilterSearchField({ name, defaultValue, label, placeholder, testId }: FilterSearchFieldProperties): React.JSX.Element {
+    const id = `filter-${name}`;
+    return React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-1 basis-48 items-center" },
+        React.createElement("label", { htmlFor: id, className: "sr-only" }, label),
+        React.createElement("input", {
+            id,
+            type: "search",
+            name,
+            defaultValue,
+            ...(placeholder !== undefined && { placeholder }),
+            className: `${TEXT_CONTROL_CLASS} w-full min-w-0 placeholder-fg-muted`,
+            ...(testId !== undefined && { "data-filter-search": testId })
+        })
+    );
 }

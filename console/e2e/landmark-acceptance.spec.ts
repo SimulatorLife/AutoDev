@@ -26,65 +26,47 @@ landmarks that are left are the ones an operator would want to jump to.
 The names are also unique within a kind, because a name that two landmarks
 share is a name that finds the wrong one.
 */
-const NAMED_LANDMARK_ROLES = new Set([
-  "banner",
-  "complementary",
-  "contentinfo",
-  "form",
-  "navigation",
-  "region",
-  "search"
-]);
+const NAMED_LANDMARK_ROLES = new Set(["banner", "complementary", "contentinfo", "form", "navigation", "region", "search"]);
 
 const ROUTES = SWEEP_ROUTES;
 
 for (const path of ROUTES) {
-  test(`${path} names every landmark it renders`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} names every landmark it renders`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    // The tree the browser builds for assistive technology.
-    const client = await page.context().newCDPSession(page);
-    await client.send("Accessibility.enable");
-    const { nodes } = await client.send("Accessibility.getFullAXTree");
+        // The tree the browser builds for assistive technology.
+        const client = await page.context().newCDPSession(page);
+        await client.send("Accessibility.enable");
+        const { nodes } = await client.send("Accessibility.getFullAXTree");
 
-    const landmarks = nodes.filter((node) => {
-      const role = node.role?.value;
-      if (role === undefined) return false;
-      if (role !== "main" && !NAMED_LANDMARK_ROLES.has(role)) {
-        return false;
-      }
-      return node.ignored !== true;
+        const landmarks = nodes.filter((node) => {
+            const role = node.role?.value;
+            if (role === undefined) return false;
+            if (role !== "main" && !NAMED_LANDMARK_ROLES.has(role)) {
+                return false;
+            }
+            return node.ignored !== true;
+        });
+
+        const unnamed = landmarks
+            .filter((node) => node.role?.value !== "main" && (node.name?.value ?? "").trim().length === 0)
+            .map((node) => node.role?.value ?? "landmark");
+
+        expect(unnamed, `${path} renders ${String(unnamed.length)} landmark(s) with no name`).toEqual([]);
+
+        // Two landmarks of one kind may not share a name.
+        const byRole = new Map<string, string[]>();
+        for (const landmark of landmarks) {
+            const role = landmark.role?.value ?? "landmark";
+            const names = byRole.get(role) ?? [];
+            names.push((landmark.name?.value ?? "").trim());
+            byRole.set(role, names);
+        }
+        const ambiguous = [...byRole]
+            .filter(([, names]) => new Set(names).size < names.length)
+            .map(([role, names]) => `${role}: ${names.join(" | ")}`);
+
+        expect(ambiguous, `${path} renders landmarks that share a name: ${ambiguous.join("; ")}`).toEqual([]);
     });
-
-    const unnamed = landmarks
-      .filter(
-        (node) =>
-          node.role?.value !== "main" &&
-          (node.name?.value ?? "").trim().length === 0
-      )
-      .map((node) => node.role?.value ?? "landmark");
-
-    expect(
-      unnamed,
-      `${path} renders ${String(unnamed.length)} landmark(s) with no name`
-    ).toEqual([]);
-
-    // Two landmarks of one kind may not share a name.
-    const byRole = new Map<string, string[]>();
-    for (const landmark of landmarks) {
-      const role = landmark.role?.value ?? "landmark";
-      const names = byRole.get(role) ?? [];
-      names.push((landmark.name?.value ?? "").trim());
-      byRole.set(role, names);
-    }
-    const ambiguous = [...byRole]
-      .filter(([, names]) => new Set(names).size < names.length)
-      .map(([role, names]) => `${role}: ${names.join(" | ")}`);
-
-    expect(
-      ambiguous,
-      `${path} renders landmarks that share a name: ${ambiguous.join("; ")}`
-    ).toEqual([]);
-  });
 }

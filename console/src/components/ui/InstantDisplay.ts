@@ -4,12 +4,7 @@ import React from "react";
 
 import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
 import { InlineDisplayToggle } from "./InlineDisplayToggle.ts";
-import {
-  instantLabel,
-  isReadableInstant,
-  localInstantText,
-  relativeInstantText
-} from "./instant.ts";
+import { instantLabel, isReadableInstant, localInstantText, relativeInstantText } from "./instant.ts";
 
 /**
 How often relative times move on. Every rendered timestamp reads the same
@@ -18,37 +13,37 @@ clock, so a page with two hundred of them sets one timer, not two hundred.
 const CLOCK_TICK_MS = 30_000;
 
 const clockState: {
-  now: number;
-  listeners: Set<() => void>;
-  timer: ReturnType<typeof setInterval> | null;
+    now: number;
+    listeners: Set<() => void>;
+    timer: ReturnType<typeof setInterval> | null;
 } = {
-  now: Date.now(),
-  listeners: new Set(),
-  timer: null
+    now: Date.now(),
+    listeners: new Set(),
+    timer: null
 };
 
 function subscribeClock(listener: () => void): () => void {
-  clockState.listeners.add(listener);
-  if (clockState.timer === null) {
-    clockState.now = Date.now();
-    clockState.timer = setInterval(() => {
-      clockState.now = Date.now();
-      for (const notify of clockState.listeners) notify();
-    }, CLOCK_TICK_MS);
-  }
-  return () => {
-    clockState.listeners.delete(listener);
-    if (clockState.timer === null || clockState.listeners.size > 0) {
-      return;
+    clockState.listeners.add(listener);
+    if (clockState.timer === null) {
+        clockState.now = Date.now();
+        clockState.timer = setInterval(() => {
+            clockState.now = Date.now();
+            for (const notify of clockState.listeners) notify();
+        }, CLOCK_TICK_MS);
     }
+    return () => {
+        clockState.listeners.delete(listener);
+        if (clockState.timer === null || clockState.listeners.size > 0) {
+            return;
+        }
 
-    clearInterval(clockState.timer);
-    clockState.timer = null;
-  };
+        clearInterval(clockState.timer);
+        clockState.timer = null;
+    };
 }
 
 function readClock(): number {
-  return clockState.now;
+    return clockState.now;
 }
 
 /**
@@ -58,7 +53,7 @@ contradict it on hydration, so the server snapshot is "no clock" and the
 server render shows the instant's storage form until the client takes over.
 */
 function readServerClock(): number | null {
-  return null;
+    return null;
 }
 
 /**
@@ -67,14 +62,14 @@ function readServerClock(): number | null {
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
 export interface InstantDisplayProperties {
-  /**
+    /**
   The instant as the source wrote it (ISO-8601); absent when not observed.
   */
-  readonly value: string | null | undefined;
-  /**
+    readonly value: string | null | undefined;
+    /**
   What moment this is, e.g. "Started"; names the control for assistive technology.
   */
-  readonly label?: string | undefined;
+    readonly label?: string | undefined;
 }
 
 /**
@@ -88,40 +83,29 @@ from `instantLabel`, which names its zone, so the page never shows a local
 time computed in the server's zone. A moment the source did not record reads
 "Not observed", so no caller decides that for itself.
 */
-export function InstantDisplay({
-  value,
-  label = "Time"
-}: InstantDisplayProperties): React.JSX.Element {
-  const now = React.useSyncExternalStore(
-    subscribeClock,
-    readClock,
-    readServerClock
-  );
-  if (value === null || value === undefined || value.trim() === "") {
-    return React.createElement("span", null, NOT_OBSERVED_LABEL);
-  }
-  const readable = isReadableInstant(value);
-  // A calendar date names a day, not a moment: "3 hours ago" or a local clock
-  // reading would invent a time (and, west of UTC, the previous day).
-  if (!readable || now === null || CALENDAR_DATE.test(value)) {
+export function InstantDisplay({ value, label = "Time" }: InstantDisplayProperties): React.JSX.Element {
+    const now = React.useSyncExternalStore(subscribeClock, readClock, readServerClock);
+    if (value === null || value === undefined || value.trim() === "") {
+        return React.createElement("span", null, NOT_OBSERVED_LABEL);
+    }
+    const readable = isReadableInstant(value);
+    // A calendar date names a day, not a moment: "3 hours ago" or a local clock
+    // reading would invent a time (and, west of UTC, the previous day).
+    if (!readable || now === null || CALENDAR_DATE.test(value)) {
+        return React.createElement("time", readable ? { dateTime: value } : null, instantLabel(value));
+    }
+    const relative = relativeInstantText(value, now);
+    const local = localInstantText(value);
     return React.createElement(
-      "time",
-      readable ? { dateTime: value } : null,
-      instantLabel(value)
+        "time",
+        { dateTime: value },
+        React.createElement(InlineDisplayToggle, {
+            label,
+            dataAttribute: "instant",
+            representations: [
+                { id: "relative", text: relative, name: "relative time" },
+                { id: "local", text: local, name: "local date and time" }
+            ]
+        })
     );
-  }
-  const relative = relativeInstantText(value, now);
-  const local = localInstantText(value);
-  return React.createElement(
-    "time",
-    { dateTime: value },
-    React.createElement(InlineDisplayToggle, {
-      label,
-      dataAttribute: "instant",
-      representations: [
-        { id: "relative", text: relative, name: "relative time" },
-        { id: "local", text: local, name: "local date and time" }
-      ]
-    })
-  );
 }

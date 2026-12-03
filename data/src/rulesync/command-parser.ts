@@ -2,15 +2,9 @@ import { createHash } from "node:crypto";
 
 import type { PromptAsset } from "@simulatorlife/autodev-core";
 
-import {
-  isRuleSyncTargetList,
-  parseRuleSyncFrontmatter
-} from "./frontmatter.ts";
+import { isRuleSyncTargetList, parseRuleSyncFrontmatter } from "./frontmatter.ts";
 
-export {
-  isRuleSyncTargetList,
-  parseRuleSyncFrontmatter
-} from "./frontmatter.ts";
+export { isRuleSyncTargetList, parseRuleSyncFrontmatter } from "./frontmatter.ts";
 
 /**
 The canonical RuleSync command parser.
@@ -31,20 +25,20 @@ carry one.
 export const COMMANDS_SOURCE = ".rulesync/commands" as const;
 
 export interface RuleSyncCommand extends PromptAsset {
-  readonly name: string;
-  readonly path: string;
-  readonly kind: "command";
-  readonly content: string;
-  readonly prompt: string;
-  readonly targets: readonly string[];
-  readonly revision: string;
+    readonly name: string;
+    readonly path: string;
+    readonly kind: "command";
+    readonly content: string;
+    readonly prompt: string;
+    readonly targets: readonly string[];
+    readonly revision: string;
 }
 
 export class RuleSyncCommandValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "RuleSyncCommandValidationError";
-  }
+    constructor(message: string) {
+        super(message);
+        this.name = "RuleSyncCommandValidationError";
+    }
 }
 
 /**
@@ -53,46 +47,35 @@ Parses a canonical RuleSync command from its source.
 The front matter is read here and nowhere else, so a reader of the
 command's body and a writer of the command agree on what the command says.
 */
-export function parseRuleSyncCommand(
-  name: string,
-  content: string
-): RuleSyncCommand {
-  const frontmatter = parseRuleSyncFrontmatter(content);
-  if (frontmatter.kind === "missing") {
-    throw new RuleSyncCommandValidationError(
-      `Command "${name}" must have valid YAML frontmatter.`
-    );
-  }
-  if (frontmatter.kind === "invalid_yaml") {
-    throw new RuleSyncCommandValidationError(
-      `Command "${name}" frontmatter is invalid YAML.`
-    );
-  }
-  if (frontmatter.kind !== "valid") {
-    throw new RuleSyncCommandValidationError(
-      `Command "${name}" frontmatter must be a mapping.`
-    );
-  }
-  const { metadata, body } = frontmatter;
-  const description = metadata.description;
-  const targets = Object.hasOwn(metadata, "targets") ? metadata.targets : ["*"];
-  if (
-    (description !== undefined && typeof description !== "string") ||
-    !isRuleSyncTargetList(targets) ||
-    (metadata.name !== undefined && metadata.name !== name)
-  ) {
-    throw new RuleSyncCommandValidationError(
-      `Command "${name}" frontmatter metadata is invalid.`
-    );
-  }
-  return {
-    name,
-    path: `${COMMANDS_SOURCE}/${name}.md`,
-    kind: "command",
-    content,
-    prompt: body.trim(),
-    targets,
-    revision: createHash("sha256").update(content, "utf8").digest("hex"),
-    ...(description !== undefined && { description })
-  };
+export function parseRuleSyncCommand(name: string, content: string): RuleSyncCommand {
+    const frontmatter = parseRuleSyncFrontmatter(content);
+    if (frontmatter.kind === "missing") {
+        throw new RuleSyncCommandValidationError(`Command "${name}" must have valid YAML frontmatter.`);
+    }
+    if (frontmatter.kind === "invalid_yaml") {
+        throw new RuleSyncCommandValidationError(`Command "${name}" frontmatter is invalid YAML.`);
+    }
+    if (frontmatter.kind !== "valid") {
+        throw new RuleSyncCommandValidationError(`Command "${name}" frontmatter must be a mapping.`);
+    }
+    const { metadata, body } = frontmatter;
+    const description = metadata.description;
+    const targets = Object.hasOwn(metadata, "targets") ? metadata.targets : ["*"];
+    if (
+        (description !== undefined && typeof description !== "string") ||
+        !isRuleSyncTargetList(targets) ||
+        (metadata.name !== undefined && metadata.name !== name)
+    ) {
+        throw new RuleSyncCommandValidationError(`Command "${name}" frontmatter metadata is invalid.`);
+    }
+    return {
+        name,
+        path: `${COMMANDS_SOURCE}/${name}.md`,
+        kind: "command",
+        content,
+        prompt: body.trim(),
+        targets,
+        revision: createHash("sha256").update(content, "utf8").digest("hex"),
+        ...(description !== undefined && { description })
+    };
 }

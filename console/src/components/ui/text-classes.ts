@@ -27,8 +27,7 @@ export const MUTED_META_CLASS = "text-xs text-fg-muted";
 
 export const MUTED_BODY_CLASS = "text-sm text-fg-muted";
 
-export const SECTION_LABEL_CLASS =
-  "text-xs uppercase tracking-wider text-fg-muted";
+export const SECTION_LABEL_CLASS = "text-xs uppercase tracking-wider text-fg-muted";
 
 /**
 The monospace family.
@@ -121,18 +120,17 @@ Callers compose this with whatever typeface and size the surrounding column
 uses — a mono identifier in a dense table, the body face where the name is
 also prose. What they do not do is choose their own hover.
 */
-export const ENTITY_LINK_CLASS =
-  "underline-offset-4 hover:text-accent hover:underline";
+export const ENTITY_LINK_CLASS = "underline-offset-4 hover:text-accent hover:underline";
 
 export const MONO_ID_LINK_CLASS =
-  // `min-h-6` for the same reason `Chip` carries it on its anchor: this class is
-  // only ever a link, so the target-size floor belongs to it rather than to
-  // `MONO_ID_CLASS`, which the non-link `/permissions` and `/workspaces` rows
-  // share. As composed the link was 20px tall -- 18px of line box and a 1px
-  // border each side -- against a 24px minimum, with adjacent rows close enough
-  // that the spacing exception did not cover it. The row is already far taller
-  // than 24px, so nothing on the page moves.
-  `${MONO_ID_CLASS} block min-h-6 truncate ${ENTITY_LINK_CLASS}`;
+    // `min-h-6` for the same reason `Chip` carries it on its anchor: this class is
+    // only ever a link, so the target-size floor belongs to it rather than to
+    // `MONO_ID_CLASS`, which the non-link `/permissions` and `/workspaces` rows
+    // share. As composed the link was 20px tall -- 18px of line box and a 1px
+    // border each side -- against a 24px minimum, with adjacent rows close enough
+    // that the spacing exception did not cover it. The row is already far taller
+    // than 24px, so nothing on the page moves.
+    `${MONO_ID_CLASS} block min-h-6 truncate ${ENTITY_LINK_CLASS}`;
 
 /**
 The Console's link treatment for an action — a way out of the current view or
@@ -160,5 +158,4 @@ did not. Underline alone is the signal the majority already used, and a
 brightness bump on top of it is not information an operator can act on, so
 that one was dropped rather than spread.
 */
-export const ACTION_LINK_CLASS =
-  "text-accent underline-offset-4 hover:underline";
+export const ACTION_LINK_CLASS = "text-accent underline-offset-4 hover:underline";

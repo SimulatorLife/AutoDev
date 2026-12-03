@@ -63,8 +63,7 @@ import { isRecord } from "../shared/object-guards.ts";
 import type { PlaytestBenchmark } from "./artifacts.ts";
 import { assertPlaytestCohortWeights } from "./benchmark.ts";
 
-export const PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA =
-  "autodev-playtest-cohort-standardization-v1" as const;
+export const PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA = "autodev-playtest-cohort-standardization-v1" as const;
 
 /**
 Shared non-inferential state literals reused by both the
@@ -73,10 +72,8 @@ their classification logic in `standardizeBuild`. Declaring them
 once avoids duplicating the same literal string across both state
 arrays and every branch that assigns or compares them.
 */
-const STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE =
-  "unknown-incomplete-source-coverage" as const;
-const STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM =
-  "unknown-zero-denominator-stratum" as const;
+const STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE = "unknown-incomplete-source-coverage" as const;
+const STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM = "unknown-zero-denominator-stratum" as const;
 
 /**
 Closed vocabulary for the non-inferential verdict on a build's
@@ -85,13 +82,12 @@ standardization. The state is reported verbatim in
 consumer never has to guess why the fixed-weight rate is null.
 */
 export const PLAYTESTS_COHORT_STANDARDIZATION_STATES = [
-  "standardized",
-  STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE,
-  STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM,
-  "unknown-no-observation"
+    "standardized",
+    STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE,
+    STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM,
+    "unknown-no-observation"
 ] as const;
-export type PlaytestCohortStandardizationState =
-  (typeof PLAYTESTS_COHORT_STANDARDIZATION_STATES)[number];
+export type PlaytestCohortStandardizationState = (typeof PLAYTESTS_COHORT_STANDARDIZATION_STATES)[number];
 
 /**
 A single closed-vocabulary verdict for one build's sample-mix
@@ -100,13 +96,12 @@ the two rates share the same data dependency: every condition that
 nulls the standardized rate also nulls the raw observed rate.
 */
 export const PLAYTESTS_COHORT_OBSERVED_STATES = [
-  "observed",
-  STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE,
-  STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM,
-  "unknown-no-observation"
+    "observed",
+    STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE,
+    STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM,
+    "unknown-no-observation"
 ] as const;
-export type PlaytestCohortObservedState =
-  (typeof PLAYTESTS_COHORT_OBSERVED_STATES)[number];
+export type PlaytestCohortObservedState = (typeof PLAYTESTS_COHORT_OBSERVED_STATES)[number];
 
 /**
 Raw per-cohort counts for one build. `numerator` is the count of
@@ -116,19 +111,17 @@ successful / favourable observations under the metric's polarity;
 could not observe for any of the §3 `PlaytestMissingReason`s.
 */
 export interface PlaytestCohortObservation {
-  readonly numerator: number;
-  readonly denominator: number;
-  readonly missing: number;
+    readonly numerator: number;
+    readonly denominator: number;
+    readonly missing: number;
 }
 
 /**
 Per-build cohort observations keyed by benchmark cohort.
 */
 export interface PlaytestBuildCohortObservations {
-  readonly buildId: string;
-  readonly cohortObservations: Readonly<
-    Record<string, PlaytestCohortObservation>
-  >;
+    readonly buildId: string;
+    readonly cohortObservations: Readonly<Record<string, PlaytestCohortObservation>>;
 }
 
 /**
@@ -136,8 +129,8 @@ Full input envelope: the frozen benchmark that owns the cohort
 weights, plus one or more builds.
 */
 export interface PlaytestCohortStandardizationInput {
-  readonly benchmark: PlaytestBenchmark;
-  readonly builds: readonly PlaytestBuildCohortObservations[];
+    readonly benchmark: PlaytestBenchmark;
+    readonly builds: readonly PlaytestBuildCohortObservations[];
 }
 
 /**
@@ -146,24 +139,24 @@ the inputs alongside the derived numbers preserves an auditable link
 back to the raw observation counts.
 */
 export interface PlaytestCohortStandardizationRow {
-  readonly cohortKey: string;
-  readonly benchmarkWeight: number;
-  readonly numerator: number;
-  readonly denominator: number;
-  readonly missing: number;
-  readonly eligible: number;
-  /**
+    readonly cohortKey: string;
+    readonly benchmarkWeight: number;
+    readonly numerator: number;
+    readonly denominator: number;
+    readonly missing: number;
+    readonly eligible: number;
+    /**
   `numerator / denominator`; null when `denominator === 0`.
   */
-  readonly observedRate: number | null;
-  /**
+    readonly observedRate: number | null;
+    /**
   `denominator / totalObserved`; null when this cohort or the build was unobserved.
   */
-  readonly sampleProportion: number | null;
-  /**
+    readonly sampleProportion: number | null;
+    /**
   `denominator / (denominator + missing)`; null when no eligibility reported.
   */
-  readonly cohortCoverage: number | null;
+    readonly cohortCoverage: number | null;
 }
 
 /**
@@ -173,39 +166,39 @@ fields; combining them into a single composite would be a band-aid
 that violates §10's "no composite score" rule.
 */
 export interface PlaytestBuildCohortStandardization {
-  readonly schema: typeof PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA;
-  readonly benchmarkId: string;
-  readonly benchmarkVersion: number;
-  readonly buildId: string;
-  /**
+    readonly schema: typeof PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA;
+    readonly benchmarkId: string;
+    readonly benchmarkVersion: number;
+    readonly buildId: string;
+    /**
   Weighted by the actual sample mix (denominator_c / totalObserved).
   */
-  readonly rawObservedRate: number | null;
-  readonly rawObservedState: PlaytestCohortObservedState;
-  /**
+    readonly rawObservedRate: number | null;
+    readonly rawObservedState: PlaytestCohortObservedState;
+    /**
   Weighted by the frozen benchmark weights; null on incomplete source coverage or zero-denominator stratum.
   */
-  readonly standardizedRate: number | null;
-  readonly standardizationState: PlaytestCohortStandardizationState;
-  /**
+    readonly standardizedRate: number | null;
+    readonly standardizationState: PlaytestCohortStandardizationState;
+    /**
   `totalObserved / (totalObserved + totalMissing)`; null when no eligibility reported.
   */
-  readonly sourceCoverage: number | null;
-  readonly totalObserved: number;
-  readonly totalMissing: number;
-  readonly totalEligible: number;
-  readonly cohorts: readonly PlaytestCohortStandardizationRow[];
+    readonly sourceCoverage: number | null;
+    readonly totalObserved: number;
+    readonly totalMissing: number;
+    readonly totalEligible: number;
+    readonly cohorts: readonly PlaytestCohortStandardizationRow[];
 }
 
 /**
 Full envelope returned by `standardizePlaytestCohortRates`.
 */
 export interface PlaytestCohortStandardizationResult {
-  readonly schema: typeof PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA;
-  readonly benchmarkId: string;
-  readonly benchmarkVersion: number;
-  readonly benchmarkContentHash: string;
-  readonly builds: readonly PlaytestBuildCohortStandardization[];
+    readonly schema: typeof PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA;
+    readonly benchmarkId: string;
+    readonly benchmarkVersion: number;
+    readonly benchmarkContentHash: string;
+    readonly builds: readonly PlaytestBuildCohortStandardization[];
 }
 
 /**
@@ -213,159 +206,114 @@ export interface PlaytestCohortStandardizationResult {
 */
 
 function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
+    return typeof value === "string" && value.trim().length > 0;
 }
 
-function assertNonNegativeSafeInteger(
-  value: unknown,
-  label: string
-): asserts value is number {
-  if (!Number.isSafeInteger(value) || (value as number) < 0) {
-    throw new TypeError(`${label} must be a non-negative safe integer.`);
-  }
+function assertNonNegativeSafeInteger(value: unknown, label: string): asserts value is number {
+    if (!Number.isSafeInteger(value) || (value as number) < 0) {
+        throw new TypeError(`${label} must be a non-negative safe integer.`);
+    }
 }
 
-function assertPlaytestCohortObservation(
-  value: unknown,
-  label: string
-): asserts value is PlaytestCohortObservation {
-  if (!isRecord(value)) {
-    throw new TypeError(`${label} must be an object.`);
-  }
-  assertNonNegativeSafeInteger(value.numerator, `${label}.numerator`);
-  assertNonNegativeSafeInteger(value.denominator, `${label}.denominator`);
-  assertNonNegativeSafeInteger(value.missing, `${label}.missing`);
-  if (value.denominator > 0 && value.numerator > value.denominator) {
-    throw new TypeError(
-      `${label}.numerator (${String(
-        value.numerator
-      )}) cannot exceed .denominator (${String(value.denominator)}).`
-    );
-  }
-  if (value.denominator === 0 && value.numerator !== 0) {
-    throw new TypeError(
-      `${label}.numerator must be zero when .denominator is zero.`
-    );
-  }
+function assertPlaytestCohortObservation(value: unknown, label: string): asserts value is PlaytestCohortObservation {
+    if (!isRecord(value)) {
+        throw new TypeError(`${label} must be an object.`);
+    }
+    assertNonNegativeSafeInteger(value.numerator, `${label}.numerator`);
+    assertNonNegativeSafeInteger(value.denominator, `${label}.denominator`);
+    assertNonNegativeSafeInteger(value.missing, `${label}.missing`);
+    if (value.denominator > 0 && value.numerator > value.denominator) {
+        throw new TypeError(`${label}.numerator (${String(value.numerator)}) cannot exceed .denominator (${String(value.denominator)}).`);
+    }
+    if (value.denominator === 0 && value.numerator !== 0) {
+        throw new TypeError(`${label}.numerator must be zero when .denominator is zero.`);
+    }
 }
 
 function assertPlaytestBuildCohortObservations(
-  value: unknown,
-  label: string,
-  benchmarkKeys: ReadonlySet<string>
+    value: unknown,
+    label: string,
+    benchmarkKeys: ReadonlySet<string>
 ): asserts value is PlaytestBuildCohortObservations {
-  if (!isRecord(value)) {
-    throw new TypeError(`${label} must be an object.`);
-  }
-  if (!isNonEmptyString(value.buildId)) {
-    throw new TypeError(`${label}.buildId must be a non-empty string.`);
-  }
-  if (!isRecord(value.cohortObservations)) {
-    throw new TypeError(`${label}.cohortObservations must be an object.`);
-  }
-  const cohortKeys = Object.keys(value.cohortObservations);
-  if (cohortKeys.length === 0) {
-    throw new TypeError(
-      `${label}.cohortObservations must declare at least one cohort.`
-    );
-  }
-  const seen = new Set<string>();
-  for (const key of cohortKeys) {
-    if (!isNonEmptyString(key) || seen.has(key)) {
-      throw new TypeError(
-        `${label}.cohortObservations contains an empty or duplicate cohort key "${key}".`
-      );
+    if (!isRecord(value)) {
+        throw new TypeError(`${label} must be an object.`);
     }
-    seen.add(key);
-    if (!benchmarkKeys.has(key)) {
-      throw new TypeError(
-        `${label}.cohortObservations[${key}] is not declared in the benchmark weights.`
-      );
+    if (!isNonEmptyString(value.buildId)) {
+        throw new TypeError(`${label}.buildId must be a non-empty string.`);
     }
-    assertPlaytestCohortObservation(
-      value.cohortObservations[key],
-      `${label}.cohortObservations[${key}]`
-    );
-  }
-  for (const benchmarkKey of benchmarkKeys) {
-    if (!seen.has(benchmarkKey)) {
-      throw new TypeError(
-        `${label}.cohortObservations is missing the benchmark cohort "${benchmarkKey}".`
-      );
+    if (!isRecord(value.cohortObservations)) {
+        throw new TypeError(`${label}.cohortObservations must be an object.`);
     }
-  }
+    const cohortKeys = Object.keys(value.cohortObservations);
+    if (cohortKeys.length === 0) {
+        throw new TypeError(`${label}.cohortObservations must declare at least one cohort.`);
+    }
+    const seen = new Set<string>();
+    for (const key of cohortKeys) {
+        if (!isNonEmptyString(key) || seen.has(key)) {
+            throw new TypeError(`${label}.cohortObservations contains an empty or duplicate cohort key "${key}".`);
+        }
+        seen.add(key);
+        if (!benchmarkKeys.has(key)) {
+            throw new TypeError(`${label}.cohortObservations[${key}] is not declared in the benchmark weights.`);
+        }
+        assertPlaytestCohortObservation(value.cohortObservations[key], `${label}.cohortObservations[${key}]`);
+    }
+    for (const benchmarkKey of benchmarkKeys) {
+        if (!seen.has(benchmarkKey)) {
+            throw new TypeError(`${label}.cohortObservations is missing the benchmark cohort "${benchmarkKey}".`);
+        }
+    }
 }
 
-function assertPlaytestCohortStandardizationInput(
-  value: unknown,
-  label: string
-): asserts value is PlaytestCohortStandardizationInput {
-  if (!isRecord(value)) {
-    throw new TypeError(`${label} must be an object.`);
-  }
-  if (!isRecord(value.benchmark)) {
-    throw new TypeError(`${label}.benchmark must be an object.`);
-  }
-  // Re-validate cohortWeights defensively. The canonical validator lives
-  // in benchmark.ts and is what Runtime/Data flow into; this gate
-  // exists so the standardizer cannot be tricked by an unverified
-  // benchmark that bypassed the canonical ownership boundary.
-  assertPlaytestCohortWeights(
-    value.benchmark.cohortWeights,
-    `${label}.benchmark.cohortWeights`
-  );
-  // After the assertion above, the cohortWeights projection is a
-  // Readonly<Record<string, number>>; capture it as such for downstream
-  // narrowing of the benchmark record.
-  const cohortWeights: Readonly<Record<string, number>> = value.benchmark
-    .cohortWeights as Readonly<Record<string, number>>;
-  if (!isNonEmptyString(value.benchmark.benchmarkId)) {
-    throw new TypeError(
-      `${label}.benchmark.benchmarkId must be a non-empty string.`
-    );
-  }
-  if (
-    !Number.isSafeInteger(value.benchmark.version) ||
-    (value.benchmark.version as number) < 1
-  ) {
-    throw new TypeError(
-      `${label}.benchmark.version must be a positive safe integer.`
-    );
-  }
-  if (!isNonEmptyString(value.benchmark.contentHash)) {
-    throw new TypeError(
-      `${label}.benchmark.contentHash must be a non-empty string.`
-    );
-  }
-  const benchmarkKeys = new Set(Object.keys(cohortWeights));
-  if (!Array.isArray(value.builds)) {
-    throw new TypeError(`${label}.builds must be an array.`);
-  }
-  if (value.builds.length < 2) {
-    throw new TypeError(
-      `${label}.builds must contain at least two builds for a changing cohort-mix gate.`
-    );
-  }
-  const seenBuilds = new Set<string>();
-  for (let index = 0; index < value.builds.length; index += 1) {
-    const build = value.builds[index];
-    const labelForBuild = `${label}.builds[${String(index)}]`;
-    if (!isRecord(build)) {
-      throw new TypeError(`${labelForBuild} must be an object.`);
+function assertPlaytestCohortStandardizationInput(value: unknown, label: string): asserts value is PlaytestCohortStandardizationInput {
+    if (!isRecord(value)) {
+        throw new TypeError(`${label} must be an object.`);
     }
-    if (!isNonEmptyString(build.buildId)) {
-      throw new TypeError(
-        `${labelForBuild}.buildId must be a non-empty string.`
-      );
+    if (!isRecord(value.benchmark)) {
+        throw new TypeError(`${label}.benchmark must be an object.`);
     }
-    if (seenBuilds.has(build.buildId)) {
-      throw new TypeError(
-        `${labelForBuild}.buildId duplicates an earlier build id "${build.buildId}".`
-      );
+    // Re-validate cohortWeights defensively. The canonical validator lives
+    // in benchmark.ts and is what Runtime/Data flow into; this gate
+    // exists so the standardizer cannot be tricked by an unverified
+    // benchmark that bypassed the canonical ownership boundary.
+    assertPlaytestCohortWeights(value.benchmark.cohortWeights, `${label}.benchmark.cohortWeights`);
+    // After the assertion above, the cohortWeights projection is a
+    // Readonly<Record<string, number>>; capture it as such for downstream
+    // narrowing of the benchmark record.
+    const cohortWeights: Readonly<Record<string, number>> = value.benchmark.cohortWeights as Readonly<Record<string, number>>;
+    if (!isNonEmptyString(value.benchmark.benchmarkId)) {
+        throw new TypeError(`${label}.benchmark.benchmarkId must be a non-empty string.`);
     }
-    seenBuilds.add(build.buildId);
-    assertPlaytestBuildCohortObservations(build, labelForBuild, benchmarkKeys);
-  }
+    if (!Number.isSafeInteger(value.benchmark.version) || (value.benchmark.version as number) < 1) {
+        throw new TypeError(`${label}.benchmark.version must be a positive safe integer.`);
+    }
+    if (!isNonEmptyString(value.benchmark.contentHash)) {
+        throw new TypeError(`${label}.benchmark.contentHash must be a non-empty string.`);
+    }
+    const benchmarkKeys = new Set(Object.keys(cohortWeights));
+    if (!Array.isArray(value.builds)) {
+        throw new TypeError(`${label}.builds must be an array.`);
+    }
+    if (value.builds.length < 2) {
+        throw new TypeError(`${label}.builds must contain at least two builds for a changing cohort-mix gate.`);
+    }
+    const seenBuilds = new Set<string>();
+    for (let index = 0; index < value.builds.length; index += 1) {
+        const build = value.builds[index];
+        const labelForBuild = `${label}.builds[${String(index)}]`;
+        if (!isRecord(build)) {
+            throw new TypeError(`${labelForBuild} must be an object.`);
+        }
+        if (!isNonEmptyString(build.buildId)) {
+            throw new TypeError(`${labelForBuild}.buildId must be a non-empty string.`);
+        }
+        if (seenBuilds.has(build.buildId)) {
+            throw new TypeError(`${labelForBuild}.buildId duplicates an earlier build id "${build.buildId}".`);
+        }
+        seenBuilds.add(build.buildId);
+        assertPlaytestBuildCohortObservations(build, labelForBuild, benchmarkKeys);
+    }
 }
 
 /**
@@ -373,16 +321,14 @@ function assertPlaytestCohortStandardizationInput(
 */
 
 function observedRateOf(observation: PlaytestCohortObservation): number | null {
-  if (observation.denominator === 0) return null;
-  return observation.numerator / observation.denominator;
+    if (observation.denominator === 0) return null;
+    return observation.numerator / observation.denominator;
 }
 
-function cohortCoverageOf(
-  observation: PlaytestCohortObservation
-): number | null {
-  const eligible = observation.denominator + observation.missing;
-  if (eligible === 0) return null;
-  return observation.denominator / eligible;
+function cohortCoverageOf(observation: PlaytestCohortObservation): number | null {
+    const eligible = observation.denominator + observation.missing;
+    if (eligible === 0) return null;
+    return observation.denominator / eligible;
 }
 
 /**
@@ -399,89 +345,60 @@ with an external statistics library is the responsibility of an
 upstream consumer that wraps the returned rates in
 `PlaytestNumericInterval`.
 */
-export function standardizePlaytestCohortRates(
-  input: PlaytestCohortStandardizationInput
-): PlaytestCohortStandardizationResult {
-  assertPlaytestCohortStandardizationInput(input, "cohortStandardization");
-  const benchmark = input.benchmark;
-  const cohortWeights = benchmark.cohortWeights;
-  const benchmarkKeys = Object.keys(cohortWeights);
+export function standardizePlaytestCohortRates(input: PlaytestCohortStandardizationInput): PlaytestCohortStandardizationResult {
+    assertPlaytestCohortStandardizationInput(input, "cohortStandardization");
+    const benchmark = input.benchmark;
+    const cohortWeights = benchmark.cohortWeights;
+    const benchmarkKeys = Object.keys(cohortWeights);
 
-  const builds = input.builds.map((build) =>
-    standardizeBuild(build, benchmark, cohortWeights, benchmarkKeys)
-  );
+    const builds = input.builds.map((build) => standardizeBuild(build, benchmark, cohortWeights, benchmarkKeys));
 
-  return {
-    schema: PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
-    benchmarkId: benchmark.benchmarkId,
-    benchmarkVersion: benchmark.version,
-    benchmarkContentHash: benchmark.contentHash,
-    builds
-  };
+    return {
+        schema: PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
+        benchmarkId: benchmark.benchmarkId,
+        benchmarkVersion: benchmark.version,
+        benchmarkContentHash: benchmark.contentHash,
+        builds
+    };
 }
 
 function standardizeBuild(
-  build: PlaytestBuildCohortObservations,
-  benchmark: PlaytestBenchmark,
-  cohortWeights: Readonly<Record<string, number>>,
-  benchmarkKeys: readonly string[]
+    build: PlaytestBuildCohortObservations,
+    benchmark: PlaytestBenchmark,
+    cohortWeights: Readonly<Record<string, number>>,
+    benchmarkKeys: readonly string[]
 ): PlaytestBuildCohortStandardization {
-  // Step 1: aggregate totals and detect coverage / zero-denominator issues.
-  const { totalObserved, totalMissing } = aggregateObservationTotals(
-    build,
-    benchmarkKeys
-  );
-  const totalEligible = totalObserved + totalMissing;
-  const sourceCoverage =
-    totalEligible === 0 ? null : totalObserved / totalEligible;
+    // Step 1: aggregate totals and detect coverage / zero-denominator issues.
+    const { totalObserved, totalMissing } = aggregateObservationTotals(build, benchmarkKeys);
+    const totalEligible = totalObserved + totalMissing;
+    const sourceCoverage = totalEligible === 0 ? null : totalObserved / totalEligible;
 
-  // Step 2: classify the build's standardization verdict.
-  const standardizationState = classifyStandardizationState(
-    build,
-    benchmarkKeys
-  );
-  const standardizedRate = computeStandardizedRate(
-    standardizationState,
-    build,
-    benchmarkKeys,
-    cohortWeights
-  );
+    // Step 2: classify the build's standardization verdict.
+    const standardizationState = classifyStandardizationState(build, benchmarkKeys);
+    const standardizedRate = computeStandardizedRate(standardizationState, build, benchmarkKeys, cohortWeights);
 
-  // Step 3: classify the raw sample-mix weighted verdict.
-  const rawObservedState = classifyRawObservedState(
-    standardizationState,
-    totalObserved
-  );
-  const rawObservedRate = computeRawObservedRate(
-    rawObservedState,
-    build,
-    benchmarkKeys,
-    totalObserved
-  );
+    // Step 3: classify the raw sample-mix weighted verdict.
+    const rawObservedState = classifyRawObservedState(standardizationState, totalObserved);
+    const rawObservedRate = computeRawObservedRate(rawObservedState, build, benchmarkKeys, totalObserved);
 
-  // Step 4: per-cohort rows for downstream auditability.
-  const cohorts = buildCohortRows(
-    build,
-    benchmarkKeys,
-    cohortWeights,
-    totalObserved
-  );
+    // Step 4: per-cohort rows for downstream auditability.
+    const cohorts = buildCohortRows(build, benchmarkKeys, cohortWeights, totalObserved);
 
-  return {
-    schema: PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
-    benchmarkId: benchmark.benchmarkId,
-    benchmarkVersion: benchmark.version,
-    buildId: build.buildId,
-    rawObservedRate,
-    rawObservedState,
-    standardizedRate,
-    standardizationState,
-    sourceCoverage,
-    totalObserved,
-    totalMissing,
-    totalEligible,
-    cohorts
-  };
+    return {
+        schema: PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
+        benchmarkId: benchmark.benchmarkId,
+        benchmarkVersion: benchmark.version,
+        buildId: build.buildId,
+        rawObservedRate,
+        rawObservedState,
+        standardizedRate,
+        standardizationState,
+        sourceCoverage,
+        totalObserved,
+        totalMissing,
+        totalEligible,
+        cohorts
+    };
 }
 
 /**
@@ -489,24 +406,22 @@ Step 1 helper: sums each benchmark cohort's observed denominator and
 explicit missing count across the build's `cohortObservations` map.
 */
 function aggregateObservationTotals(
-  build: PlaytestBuildCohortObservations,
-  benchmarkKeys: readonly string[]
+    build: PlaytestBuildCohortObservations,
+    benchmarkKeys: readonly string[]
 ): { totalObserved: number; totalMissing: number } {
-  let totalObserved = 0;
-  let totalMissing = 0;
-  for (const key of benchmarkKeys) {
-    const obs = build.cohortObservations[key];
-    if (obs === undefined) {
-      // Validation already guarantees the key is present; this is a defence
-      // against silent loosening of the validator in the future.
-      throw new TypeError(
-        `Build "${build.buildId}" is missing benchmark cohort "${key}" after validation.`
-      );
+    let totalObserved = 0;
+    let totalMissing = 0;
+    for (const key of benchmarkKeys) {
+        const obs = build.cohortObservations[key];
+        if (obs === undefined) {
+            // Validation already guarantees the key is present; this is a defence
+            // against silent loosening of the validator in the future.
+            throw new TypeError(`Build "${build.buildId}" is missing benchmark cohort "${key}" after validation.`);
+        }
+        totalObserved += obs.denominator;
+        totalMissing += obs.missing;
     }
-    totalObserved += obs.denominator;
-    totalMissing += obs.missing;
-  }
-  return { totalObserved, totalMissing };
+    return { totalObserved, totalMissing };
 }
 
 /**
@@ -515,20 +430,17 @@ verdict. A benchmark cohort absent from the build's observations, or
 present with a zero denominator, makes the fixed-weight rate honestly
 unknown rather than silently dropped or zero-filled.
 */
-function classifyStandardizationState(
-  build: PlaytestBuildCohortObservations,
-  benchmarkKeys: readonly string[]
-): PlaytestCohortStandardizationState {
-  for (const key of benchmarkKeys) {
-    const obs = build.cohortObservations[key];
-    if (obs === undefined) {
-      return STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE;
+function classifyStandardizationState(build: PlaytestBuildCohortObservations, benchmarkKeys: readonly string[]): PlaytestCohortStandardizationState {
+    for (const key of benchmarkKeys) {
+        const obs = build.cohortObservations[key];
+        if (obs === undefined) {
+            return STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE;
+        }
+        if (obs.denominator === 0) {
+            return STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM;
+        }
     }
-    if (obs.denominator === 0) {
-      return STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM;
-    }
-  }
-  return "standardized";
+    return "standardized";
 }
 
 /**
@@ -537,27 +449,25 @@ when every benchmark cohort was observed with a non-zero denominator;
 `null` otherwise.
 */
 function computeStandardizedRate(
-  standardizationState: PlaytestCohortStandardizationState,
-  build: PlaytestBuildCohortObservations,
-  benchmarkKeys: readonly string[],
-  cohortWeights: Readonly<Record<string, number>>
+    standardizationState: PlaytestCohortStandardizationState,
+    build: PlaytestBuildCohortObservations,
+    benchmarkKeys: readonly string[],
+    cohortWeights: Readonly<Record<string, number>>
 ): number | null {
-  if (standardizationState !== "standardized") {
-    return null;
-  }
-  let weighted = 0;
-  for (const key of benchmarkKeys) {
-    const obs = build.cohortObservations[key];
-    const weight = cohortWeights[key];
-    if (obs === undefined || weight === undefined) {
-      // unreachable after validation + state classification above
-      throw new TypeError(
-        `Internal error: cohort "${key}" referenced without observation or benchmark weight.`
-      );
+    if (standardizationState !== "standardized") {
+        return null;
     }
-    weighted += weight * (obs.numerator / obs.denominator);
-  }
-  return weighted;
+    let weighted = 0;
+    for (const key of benchmarkKeys) {
+        const obs = build.cohortObservations[key];
+        const weight = cohortWeights[key];
+        if (obs === undefined || weight === undefined) {
+            // unreachable after validation + state classification above
+            throw new TypeError(`Internal error: cohort "${key}" referenced without observation or benchmark weight.`);
+        }
+        weighted += weight * (obs.numerator / obs.denominator);
+    }
+    return weighted;
 }
 
 /**
@@ -567,20 +477,17 @@ underlying coverage gaps: no observations at all takes priority,
 followed by a zero-denominator stratum, followed by incomplete source
 coverage.
 */
-function classifyRawObservedState(
-  standardizationState: PlaytestCohortStandardizationState,
-  totalObserved: number
-): PlaytestCohortObservedState {
-  if (totalObserved === 0) {
-    return "unknown-no-observation";
-  }
-  if (standardizationState === STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM) {
-    return STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM;
-  }
-  if (standardizationState === STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE) {
-    return STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE;
-  }
-  return "observed";
+function classifyRawObservedState(standardizationState: PlaytestCohortStandardizationState, totalObserved: number): PlaytestCohortObservedState {
+    if (totalObserved === 0) {
+        return "unknown-no-observation";
+    }
+    if (standardizationState === STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM) {
+        return STATE_UNKNOWN_ZERO_DENOMINATOR_STRATUM;
+    }
+    if (standardizationState === STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE) {
+        return STATE_UNKNOWN_INCOMPLETE_SOURCE_COVERAGE;
+    }
+    return "observed";
 }
 
 /**
@@ -588,27 +495,25 @@ Step 3 helper: computes the sample-mix weighted observed rate when the
 raw observed state is `"observed"`; `null` otherwise.
 */
 function computeRawObservedRate(
-  rawObservedState: PlaytestCohortObservedState,
-  build: PlaytestBuildCohortObservations,
-  benchmarkKeys: readonly string[],
-  totalObserved: number
+    rawObservedState: PlaytestCohortObservedState,
+    build: PlaytestBuildCohortObservations,
+    benchmarkKeys: readonly string[],
+    totalObserved: number
 ): number | null {
-  if (rawObservedState !== "observed") {
-    return null;
-  }
-  let weighted = 0;
-  for (const key of benchmarkKeys) {
-    const obs = build.cohortObservations[key];
-    if (obs === undefined) {
-      // unreachable after validation
-      throw new TypeError(
-        `Internal error: cohort "${key}" referenced without observation.`
-      );
+    if (rawObservedState !== "observed") {
+        return null;
     }
-    const sampleProportion = obs.denominator / totalObserved;
-    weighted += sampleProportion * (obs.numerator / obs.denominator);
-  }
-  return weighted;
+    let weighted = 0;
+    for (const key of benchmarkKeys) {
+        const obs = build.cohortObservations[key];
+        if (obs === undefined) {
+            // unreachable after validation
+            throw new TypeError(`Internal error: cohort "${key}" referenced without observation.`);
+        }
+        const sampleProportion = obs.denominator / totalObserved;
+        weighted += sampleProportion * (obs.numerator / obs.denominator);
+    }
+    return weighted;
 }
 
 /**
@@ -617,34 +522,29 @@ raw inputs that fed each derived number so an independent audit can
 replay the math from the artifact.
 */
 function buildCohortRows(
-  build: PlaytestBuildCohortObservations,
-  benchmarkKeys: readonly string[],
-  cohortWeights: Readonly<Record<string, number>>,
-  totalObserved: number
+    build: PlaytestBuildCohortObservations,
+    benchmarkKeys: readonly string[],
+    cohortWeights: Readonly<Record<string, number>>,
+    totalObserved: number
 ): PlaytestCohortStandardizationRow[] {
-  return benchmarkKeys.map((key): PlaytestCohortStandardizationRow => {
-    const obs = build.cohortObservations[key];
-    const weight = cohortWeights[key];
-    if (obs === undefined || weight === undefined) {
-      // unreachable after validation
-      throw new TypeError(
-        `Internal error: cohort "${key}" referenced without observation or benchmark weight.`
-      );
-    }
-    const eligible = obs.denominator + obs.missing;
-    return {
-      cohortKey: key,
-      benchmarkWeight: weight,
-      numerator: obs.numerator,
-      denominator: obs.denominator,
-      missing: obs.missing,
-      eligible,
-      observedRate: observedRateOf(obs),
-      sampleProportion:
-        totalObserved === 0 || obs.denominator === 0
-          ? null
-          : obs.denominator / totalObserved,
-      cohortCoverage: cohortCoverageOf(obs)
-    };
-  });
+    return benchmarkKeys.map((key): PlaytestCohortStandardizationRow => {
+        const obs = build.cohortObservations[key];
+        const weight = cohortWeights[key];
+        if (obs === undefined || weight === undefined) {
+            // unreachable after validation
+            throw new TypeError(`Internal error: cohort "${key}" referenced without observation or benchmark weight.`);
+        }
+        const eligible = obs.denominator + obs.missing;
+        return {
+            cohortKey: key,
+            benchmarkWeight: weight,
+            numerator: obs.numerator,
+            denominator: obs.denominator,
+            missing: obs.missing,
+            eligible,
+            observedRate: observedRateOf(obs),
+            sampleProportion: totalObserved === 0 || obs.denominator === 0 ? null : obs.denominator / totalObserved,
+            cohortCoverage: cohortCoverageOf(obs)
+        };
+    });
 }

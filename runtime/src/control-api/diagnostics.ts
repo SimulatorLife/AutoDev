@@ -16,32 +16,29 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
-  renderFleetScanReport,
-  renderHookDenialsReport,
-  renderRecentSessions,
-  renderSessionDiagnosticsReport,
-  safeAutoDevSessionId,
-  SESSION_EVENTS_PAGE_DEFAULT,
-  SESSION_EVENTS_PAGE_LIMIT,
-  SESSION_FLEET_SCAN_LIMIT,
-  SESSION_HOOK_DENIAL_WINDOW_DAYS,
-  SESSION_ITEMS_PAGE_DEFAULT,
-  SESSION_ITEMS_PAGE_LIMIT,
-  SESSION_RECENT_LIMIT
+    renderFleetScanReport,
+    renderHookDenialsReport,
+    renderRecentSessions,
+    renderSessionDiagnosticsReport,
+    safeAutoDevSessionId,
+    SESSION_EVENTS_PAGE_DEFAULT,
+    SESSION_EVENTS_PAGE_LIMIT,
+    SESSION_FLEET_SCAN_LIMIT,
+    SESSION_HOOK_DENIAL_WINDOW_DAYS,
+    SESSION_ITEMS_PAGE_DEFAULT,
+    SESSION_ITEMS_PAGE_LIMIT,
+    SESSION_RECENT_LIMIT
 } from "@simulatorlife/autodev-core";
 import {
-  buildSessionDiagnosticsReport,
-  hookDenialsResponse,
-  listRecentSessionsResponse,
-  rolloutRoots,
-  scanRecentSessions
+    buildSessionDiagnosticsReport,
+    hookDenialsResponse,
+    listRecentSessionsResponse,
+    rolloutRoots,
+    scanRecentSessions
 } from "@simulatorlife/autodev-data/diagnostics";
 
 import { errorBody, sendJson } from "../router/proxy.ts";
-import {
-  collectRecoveryDiagnostics,
-  renderRecoveryDiagnosticsText
-} from "../router/recovery-diagnostics.ts";
+import { collectRecoveryDiagnostics, renderRecoveryDiagnosticsText } from "../router/recovery-diagnostics.ts";
 
 /**
 The base path the diagnostics routes are mounted under.
@@ -73,176 +70,139 @@ let routerStatusSource: ControlApiDiagnosticsRouterStatusSource | null = null;
 /**
 Register the in-process router status the diagnostics read.
 */
-export function setControlApiDiagnosticsRouterStatusSource(
-  source: ControlApiDiagnosticsRouterStatusSource | null
-): void {
-  routerStatusSource = source;
+export function setControlApiDiagnosticsRouterStatusSource(source: ControlApiDiagnosticsRouterStatusSource | null): void {
+    routerStatusSource = source;
 }
 
 /**
 The registered in-process router status, if any.
 */
 export function controlApiDiagnosticsRouterStatusSource(): ControlApiDiagnosticsRouterStatusSource | null {
-  return routerStatusSource;
+    return routerStatusSource;
 }
 
 /**
 How the diagnostics routes find the machine they are reading.
 */
 export interface ControlApiDiagnosticsOptions {
-  readonly codexHome?: string | undefined;
-  readonly repositoryRoot?: string | undefined;
+    readonly codexHome?: string | undefined;
+    readonly repositoryRoot?: string | undefined;
 }
 
 /**
 The router log the diagnostics read, under the given `$CODEX_HOME`.
 */
 export function diagnosticsRouterLog(codexHome: string): string {
-  return path.join(codexHome, "run", DEFAULT_ROUTER_LOG);
+    return path.join(codexHome, "run", DEFAULT_ROUTER_LOG);
 }
 
 function resolvedCodexHome(options: ControlApiDiagnosticsOptions): string {
-  const explicit = options.codexHome?.trim();
-  if (explicit) return explicit;
-  const fromEnvironment = process.env.CODEX_HOME?.trim();
-  if (fromEnvironment) return fromEnvironment;
-  const home = process.env.HOME?.trim() || homedir();
-  return path.join(home, ".codex");
+    const explicit = options.codexHome?.trim();
+    if (explicit) return explicit;
+    const fromEnvironment = process.env.CODEX_HOME?.trim();
+    if (fromEnvironment) return fromEnvironment;
+    const home = process.env.HOME?.trim() || homedir();
+    return path.join(home, ".codex");
 }
 
-function sendError(
-  response: ServerResponse,
-  status: number,
-  code: string,
-  message: string
-): void {
-  sendJson(
-    response,
-    status,
-    errorBody(message, "autodev_control_api_error", { code }),
-    { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
-  );
+function sendError(response: ServerResponse, status: number, code: string, message: string): void {
+    sendJson(response, status, errorBody(message, "autodev_control_api_error", { code }), { "cache-control": "no-store", vary: CONTROL_VARY_HEADER });
 }
 
 function sendText(response: ServerResponse, text: string): void {
-  const encoded = Buffer.from(text, "utf8");
-  response.writeHead(200, {
-    "content-type": "text/plain; charset=utf-8",
-    "content-length": encoded.length,
-    connection: "close",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    vary: CONTROL_VARY_HEADER
-  });
-  response.end(encoded);
+    const encoded = Buffer.from(text, "utf8");
+    response.writeHead(200, {
+        "content-type": "text/plain; charset=utf-8",
+        "content-length": encoded.length,
+        connection: "close",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        vary: CONTROL_VARY_HEADER
+    });
+    response.end(encoded);
 }
 
 function sendJsonBody(response: ServerResponse, body: unknown): void {
-  sendJson(response, 200, body, {
-    "cache-control": "no-store",
-    vary: CONTROL_VARY_HEADER
-  });
+    sendJson(response, 200, body, {
+        "cache-control": "no-store",
+        vary: CONTROL_VARY_HEADER
+    });
 }
 
 class DiagnosticsRequestError extends Error {
-  readonly code: string;
+    readonly code: string;
 
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-  }
+    constructor(code: string, message: string) {
+        super(message);
+        this.code = code;
+    }
 }
 
 /**
 A boolean query flag; anything else is a rejected request.
 */
-function booleanParameter(
-  parameters: URLSearchParams,
-  name: string,
-  fallback: boolean
-): boolean {
-  const raw = parameters.get(name);
-  if (raw === null) return fallback;
-  if (raw === "0") return false;
-  if (raw === "1") return true;
-  throw new DiagnosticsRequestError(
-    "autodev_control_api_invalid_diagnostics_query",
-    `The ${name} parameter must be 0 or 1.`
-  );
+function booleanParameter(parameters: URLSearchParams, name: string, fallback: boolean): boolean {
+    const raw = parameters.get(name);
+    if (raw === null) return fallback;
+    if (raw === "0") return false;
+    if (raw === "1") return true;
+    throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter must be 0 or 1.`);
 }
 
-function boundedInteger(
-  parameters: URLSearchParams,
-  name: string,
-  fallback: number,
-  minimum: number,
-  maximum: number
-): number {
-  const raw = parameters.get(name);
-  if (raw === null) return fallback;
-  if (!WHOLE_NUMBER_PATTERN.test(raw)) {
-    throw new DiagnosticsRequestError(
-      "autodev_control_api_invalid_diagnostics_query",
-      `The ${name} parameter must be a whole number.`
-    );
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
-    throw new DiagnosticsRequestError(
-      "autodev_control_api_invalid_diagnostics_query",
-      `The ${name} parameter is out of range.`
-    );
-  }
-  return value;
+function boundedInteger(parameters: URLSearchParams, name: string, fallback: number, minimum: number, maximum: number): number {
+    const raw = parameters.get(name);
+    if (raw === null) return fallback;
+    if (!WHOLE_NUMBER_PATTERN.test(raw)) {
+        throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter must be a whole number.`);
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+        throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter is out of range.`);
+    }
+    return value;
 }
 
 function formatParameter(parameters: URLSearchParams): "json" | "text" {
-  const raw = parameters.get("format");
-  if (raw === null || raw === "json") return "json";
-  if (raw === "text") return "text";
-  throw new DiagnosticsRequestError(
-    "autodev_control_api_invalid_diagnostics_query",
-    "The format parameter must be json or text."
-  );
+    const raw = parameters.get("format");
+    if (raw === null || raw === "json") return "json";
+    if (raw === "text") return "text";
+    throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", "The format parameter must be json or text.");
 }
 
 /**
 Reject any parameter the route does not define.
 */
-function rejectUnknownParameters(
-  parameters: URLSearchParams,
-  allowed: readonly string[]
-): void {
-  for (const key of parameters.keys()) {
-    if (!allowed.includes(key)) {
-      throw new DiagnosticsRequestError(
-        "autodev_control_api_invalid_diagnostics_query",
-        "The request carries a parameter this route does not accept."
-      );
+function rejectUnknownParameters(parameters: URLSearchParams, allowed: readonly string[]): void {
+    for (const key of parameters.keys()) {
+        if (!allowed.includes(key)) {
+            throw new DiagnosticsRequestError(
+                "autodev_control_api_invalid_diagnostics_query",
+                "The request carries a parameter this route does not accept."
+            );
+        }
     }
-  }
 }
 
 /**
 The `?limit=N` of a fleet route, bounded by that route's own ceiling.
 */
 function limitParameter(parameters: URLSearchParams, maximum: number): number {
-  return boundedInteger(parameters, "limit", maximum, 1, maximum);
+    return boundedInteger(parameters, "limit", maximum, 1, maximum);
 }
 
 const SESSION_PARAMS = [
-  "format",
-  "offline",
-  "includeEfficiency",
-  "includeFailures",
-  "allFailures",
-  "includeEvents",
-  "eventsLimit",
-  "eventsOffset",
-  "includeItems",
-  "itemsLimit",
-  "itemsOffset",
-  "threadId"
+    "format",
+    "offline",
+    "includeEfficiency",
+    "includeFailures",
+    "allFailures",
+    "includeEvents",
+    "eventsLimit",
+    "eventsOffset",
+    "includeItems",
+    "itemsLimit",
+    "itemsOffset",
+    "threadId"
 ] as const;
 
 const RECENT_PARAMS = ["format", "limit"] as const;
@@ -250,17 +210,13 @@ const SCAN_PARAMS = ["format", "limit"] as const;
 const HOOKS_PARAMS = ["format", "sinceDays"] as const;
 const RECOVERY_PARAMS = ["format", "dirtyOnly"] as const;
 
-function handleRecoveryRoute(
-  response: ServerResponse,
-  parameters: URLSearchParams,
-  codexHome: string
-): void {
-  rejectUnknownParameters(parameters, RECOVERY_PARAMS);
-  const format = formatParameter(parameters);
-  const isDirtyOnly = booleanParameter(parameters, "dirtyOnly", false);
-  const body = collectRecoveryDiagnostics(codexHome, isDirtyOnly);
-  if (format === "text") sendText(response, renderRecoveryDiagnosticsText(body));
-  else sendJsonBody(response, body);
+function handleRecoveryRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
+    rejectUnknownParameters(parameters, RECOVERY_PARAMS);
+    const format = formatParameter(parameters);
+    const isDirtyOnly = booleanParameter(parameters, "dirtyOnly", false);
+    const body = collectRecoveryDiagnostics(codexHome, isDirtyOnly);
+    if (format === "text") sendText(response, renderRecoveryDiagnosticsText(body));
+    else sendJsonBody(response, body);
 }
 
 /**
@@ -270,188 +226,133 @@ Returns false when the path is not a diagnostics path, so the caller can
 fall through to its own routing.
 */
 export async function handleControlApiDiagnosticsRequest(
-  request: IncomingMessage,
-  response: ServerResponse,
-  pathname: string,
-  options: ControlApiDiagnosticsOptions = {}
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string,
+    options: ControlApiDiagnosticsOptions = {}
 ): Promise<boolean> {
-  if (!pathname.startsWith(`${CONTROL_API_DIAGNOSTICS_PATH}/`)) return false;
-  const method = request.method ?? "GET";
-  if (method !== "GET") {
-    response.setHeader("allow", "GET");
-    sendError(
-      response,
-      405,
-      "autodev_control_api_method_not_allowed",
-      "The diagnostics routes are read-only via GET."
-    );
+    if (!pathname.startsWith(`${CONTROL_API_DIAGNOSTICS_PATH}/`)) return false;
+    const method = request.method ?? "GET";
+    if (method !== "GET") {
+        response.setHeader("allow", "GET");
+        sendError(response, 405, "autodev_control_api_method_not_allowed", "The diagnostics routes are read-only via GET.");
+        return true;
+    }
+
+    let parameters: URLSearchParams;
+    try {
+        parameters = new URL(request.url ?? "/", "http://127.0.0.1").searchParams;
+    } catch {
+        sendError(response, 400, "autodev_control_api_invalid_diagnostics_query", "The request's query string could not be read.");
+        return true;
+    }
+
+    const codexHome = resolvedCodexHome(options);
+    try {
+        if (pathname === RECENT_PATH) {
+            rejectUnknownParameters(parameters, RECENT_PARAMS);
+            const format = formatParameter(parameters);
+            const limit = limitParameter(parameters, SESSION_RECENT_LIMIT);
+            const body = listRecentSessionsResponse(rolloutRoots(codexHome), limit, diagnosticsRouterLog(codexHome));
+            if (format === "text") sendText(response, renderRecentSessions(body));
+            else sendJsonBody(response, body);
+            return true;
+        }
+        if (pathname === SCAN_PATH) {
+            rejectUnknownParameters(parameters, SCAN_PARAMS);
+            const format = formatParameter(parameters);
+            const limit = limitParameter(parameters, SESSION_FLEET_SCAN_LIMIT);
+            const body = await scanRecentSessions({
+                codexHome,
+                routerLog: diagnosticsRouterLog(codexHome),
+                limit
+            });
+            if (format === "text") sendText(response, renderFleetScanReport(body));
+            else sendJsonBody(response, body);
+            return true;
+        }
+        if (pathname === HOOKS_PATH) {
+            rejectUnknownParameters(parameters, HOOKS_PARAMS);
+            const format = formatParameter(parameters);
+            const sinceDays = boundedInteger(parameters, "sinceDays", 7, 1, SESSION_HOOK_DENIAL_WINDOW_DAYS);
+            const body = hookDenialsResponse(codexHome, sinceDays);
+            if (format === "text") sendText(response, renderHookDenialsReport(body.summary));
+            else sendJsonBody(response, body);
+            return true;
+        }
+        if (pathname === RECOVERY_PATH) {
+            handleRecoveryRoute(response, parameters, codexHome);
+            return true;
+        }
+        if (pathname.startsWith(`${SESSIONS_PATH}/`)) {
+            await handleSessionRoute(response, pathname.slice(`${SESSIONS_PATH}/`.length), parameters, codexHome, options);
+            return true;
+        }
+    } catch (error) {
+        if (error instanceof DiagnosticsRequestError) {
+            sendError(response, 400, error.code, error.message);
+            return true;
+        }
+        throw error;
+    }
+
+    sendError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");
     return true;
-  }
-
-  let parameters: URLSearchParams;
-  try {
-    parameters = new URL(request.url ?? "/", "http://127.0.0.1").searchParams;
-  } catch {
-    sendError(
-      response,
-      400,
-      "autodev_control_api_invalid_diagnostics_query",
-      "The request's query string could not be read."
-    );
-    return true;
-  }
-
-  const codexHome = resolvedCodexHome(options);
-  try {
-    if (pathname === RECENT_PATH) {
-      rejectUnknownParameters(parameters, RECENT_PARAMS);
-      const format = formatParameter(parameters);
-      const limit = limitParameter(parameters, SESSION_RECENT_LIMIT);
-      const body = listRecentSessionsResponse(
-        rolloutRoots(codexHome),
-        limit,
-        diagnosticsRouterLog(codexHome)
-      );
-      if (format === "text") sendText(response, renderRecentSessions(body));
-      else sendJsonBody(response, body);
-      return true;
-    }
-    if (pathname === SCAN_PATH) {
-      rejectUnknownParameters(parameters, SCAN_PARAMS);
-      const format = formatParameter(parameters);
-      const limit = limitParameter(parameters, SESSION_FLEET_SCAN_LIMIT);
-      const body = await scanRecentSessions({
-        codexHome,
-        routerLog: diagnosticsRouterLog(codexHome),
-        limit
-      });
-      if (format === "text") sendText(response, renderFleetScanReport(body));
-      else sendJsonBody(response, body);
-      return true;
-    }
-    if (pathname === HOOKS_PATH) {
-      rejectUnknownParameters(parameters, HOOKS_PARAMS);
-      const format = formatParameter(parameters);
-      const sinceDays = boundedInteger(
-        parameters,
-        "sinceDays",
-        7,
-        1,
-        SESSION_HOOK_DENIAL_WINDOW_DAYS
-      );
-      const body = hookDenialsResponse(codexHome, sinceDays);
-      if (format === "text")
-        sendText(response, renderHookDenialsReport(body.summary));
-      else sendJsonBody(response, body);
-      return true;
-    }
-    if (pathname === RECOVERY_PATH) {
-      handleRecoveryRoute(response, parameters, codexHome);
-      return true;
-    }
-    if (pathname.startsWith(`${SESSIONS_PATH}/`)) {
-      await handleSessionRoute(
-        response,
-        pathname.slice(`${SESSIONS_PATH}/`.length),
-        parameters,
-        codexHome,
-        options
-      );
-      return true;
-    }
-  } catch (error) {
-    if (error instanceof DiagnosticsRequestError) {
-      sendError(response, 400, error.code, error.message);
-      return true;
-    }
-    throw error;
-  }
-
-  sendError(
-    response,
-    404,
-    "autodev_control_api_unknown_path",
-    "Unknown Control API path."
-  );
-  return true;
 }
 
 async function handleSessionRoute(
-  response: ServerResponse,
-  rawId: string,
-  parameters: URLSearchParams,
-  codexHome: string,
-  options: ControlApiDiagnosticsOptions
+    response: ServerResponse,
+    rawId: string,
+    parameters: URLSearchParams,
+    codexHome: string,
+    options: ControlApiDiagnosticsOptions
 ): Promise<void> {
-  rejectUnknownParameters(parameters, SESSION_PARAMS);
-  const format = formatParameter(parameters);
-  const sessionId = safeAutoDevSessionId(decodeURIComponent(rawId));
-  if (!sessionId) {
-    sendError(
-      response,
-      400,
-      "autodev_control_api_invalid_session_id",
-      "The session id is not a valid AutoDev session identity."
-    );
-    return;
-  }
-  const rawThreadId = parameters.get("threadId");
-  const validatedThreadId =
-    rawThreadId === null ? null : safeAutoDevSessionId(rawThreadId);
-  const threadId = validatedThreadId ?? undefined;
-  if (rawThreadId !== null && !validatedThreadId) {
-    sendError(
-      response,
-      400,
-      "autodev_control_api_invalid_thread_id",
-      "The thread id is not a valid AutoDev session identity."
-    );
-    return;
-  }
-  const isIncludeEvents = booleanParameter(parameters, "includeEvents", false);
-  const isIncludeItems = booleanParameter(parameters, "includeItems", false);
-  const report = await buildSessionDiagnosticsReport({
-    id: sessionId,
-    codexHome,
-    routerLog: diagnosticsRouterLog(codexHome),
-    offline: booleanParameter(parameters, "offline", false),
-    includeEfficiency: booleanParameter(parameters, "includeEfficiency", true),
-    includeEvents: isIncludeEvents,
-    eventsLimit: boundedInteger(
-      parameters,
-      "eventsLimit",
-      SESSION_EVENTS_PAGE_DEFAULT,
-      1,
-      SESSION_EVENTS_PAGE_LIMIT
-    ),
-    eventsOffset: boundedInteger(parameters, "eventsOffset", 0, 0, 100_000),
-    includeItems: isIncludeItems,
-    itemsLimit: boundedInteger(
-      parameters,
-      "itemsLimit",
-      SESSION_ITEMS_PAGE_DEFAULT,
-      1,
-      SESSION_ITEMS_PAGE_LIMIT
-    ),
-    itemsOffset: boundedInteger(parameters, "itemsOffset", 0, 0, 100_000),
-    ...(threadId !== undefined && { threadId }),
-    ...(options.repositoryRoot !== undefined && {
-      repoRoot: options.repositoryRoot
-    }),
-    ...(routerStatusSource !== null && { routerStatus: routerStatusSource })
-  });
-  if (format === "text") {
-    sendText(
-      response,
-      renderSessionDiagnosticsReport(report, {
-        failures: booleanParameter(parameters, "includeFailures", false),
-        allFailures: booleanParameter(parameters, "allFailures", false),
-        efficiency: booleanParameter(parameters, "includeEfficiency", true),
-        items: isIncludeItems,
-        events: isIncludeEvents
-      })
-    );
-    return;
-  }
-  sendJsonBody(response, report);
+    rejectUnknownParameters(parameters, SESSION_PARAMS);
+    const format = formatParameter(parameters);
+    const sessionId = safeAutoDevSessionId(decodeURIComponent(rawId));
+    if (!sessionId) {
+        sendError(response, 400, "autodev_control_api_invalid_session_id", "The session id is not a valid AutoDev session identity.");
+        return;
+    }
+    const rawThreadId = parameters.get("threadId");
+    const validatedThreadId = rawThreadId === null ? null : safeAutoDevSessionId(rawThreadId);
+    const threadId = validatedThreadId ?? undefined;
+    if (rawThreadId !== null && !validatedThreadId) {
+        sendError(response, 400, "autodev_control_api_invalid_thread_id", "The thread id is not a valid AutoDev session identity.");
+        return;
+    }
+    const isIncludeEvents = booleanParameter(parameters, "includeEvents", false);
+    const isIncludeItems = booleanParameter(parameters, "includeItems", false);
+    const report = await buildSessionDiagnosticsReport({
+        id: sessionId,
+        codexHome,
+        routerLog: diagnosticsRouterLog(codexHome),
+        offline: booleanParameter(parameters, "offline", false),
+        includeEfficiency: booleanParameter(parameters, "includeEfficiency", true),
+        includeEvents: isIncludeEvents,
+        eventsLimit: boundedInteger(parameters, "eventsLimit", SESSION_EVENTS_PAGE_DEFAULT, 1, SESSION_EVENTS_PAGE_LIMIT),
+        eventsOffset: boundedInteger(parameters, "eventsOffset", 0, 0, 100_000),
+        includeItems: isIncludeItems,
+        itemsLimit: boundedInteger(parameters, "itemsLimit", SESSION_ITEMS_PAGE_DEFAULT, 1, SESSION_ITEMS_PAGE_LIMIT),
+        itemsOffset: boundedInteger(parameters, "itemsOffset", 0, 0, 100_000),
+        ...(threadId !== undefined && { threadId }),
+        ...(options.repositoryRoot !== undefined && {
+            repoRoot: options.repositoryRoot
+        }),
+        ...(routerStatusSource !== null && { routerStatus: routerStatusSource })
+    });
+    if (format === "text") {
+        sendText(
+            response,
+            renderSessionDiagnosticsReport(report, {
+                failures: booleanParameter(parameters, "includeFailures", false),
+                allFailures: booleanParameter(parameters, "allFailures", false),
+                efficiency: booleanParameter(parameters, "includeEfficiency", true),
+                items: isIncludeItems,
+                events: isIncludeEvents
+            })
+        );
+        return;
+    }
+    sendJsonBody(response, report);
 }

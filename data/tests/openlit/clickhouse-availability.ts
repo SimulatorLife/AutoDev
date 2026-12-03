@@ -15,39 +15,31 @@ answering. `AbortSignal.timeout` reports it as a `TimeoutError`, so the
 guard reads that name as well as the socket codes.
 */
 export function isClickHouseUnavailable(error: unknown): boolean {
-  for (const candidate of causedErrors(error)) {
-    if (
-      codeOf(candidate) === "ECONNREFUSED" ||
-      nameOf(candidate) === "TimeoutError" ||
-      nameOf(candidate) === "AbortError"
-    )
-      return true;
-  }
-  return false;
+    for (const candidate of causedErrors(error)) {
+        if (codeOf(candidate) === "ECONNREFUSED" || nameOf(candidate) === "TimeoutError" || nameOf(candidate) === "AbortError") return true;
+    }
+    return false;
 }
 
-function* causedErrors(
-  error: unknown,
-  depth = 0
-): Generator<{ code?: unknown; name?: unknown }> {
-  if (typeof error !== "object" || error === null || depth > 5) return;
-  yield error;
-  const wrapped = error as {
-    code?: unknown;
-    name?: unknown;
-    cause?: unknown;
-    errors?: unknown;
-  };
-  if (Array.isArray(wrapped.errors)) {
-    for (const nested of wrapped.errors) yield* causedErrors(nested, depth + 1);
-  }
-  yield* causedErrors(wrapped.cause, depth + 1);
+function* causedErrors(error: unknown, depth = 0): Generator<{ code?: unknown; name?: unknown }> {
+    if (typeof error !== "object" || error === null || depth > 5) return;
+    yield error;
+    const wrapped = error as {
+        code?: unknown;
+        name?: unknown;
+        cause?: unknown;
+        errors?: unknown;
+    };
+    if (Array.isArray(wrapped.errors)) {
+        for (const nested of wrapped.errors) yield* causedErrors(nested, depth + 1);
+    }
+    yield* causedErrors(wrapped.cause, depth + 1);
 }
 
 function codeOf(error: { code?: unknown }): unknown {
-  return error.code;
+    return error.code;
 }
 
 function nameOf(error: { name?: unknown }): unknown {
-  return error.name;
+    return error.name;
 }

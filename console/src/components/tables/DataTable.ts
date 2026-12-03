@@ -1,16 +1,16 @@
 import {
-  type Cell,
-  type CellData,
-  type Column,
-  type ColumnDef,
-  type ColumnMeta,
-  constructTable,
-  type CoreFeatures,
-  flexRender,
-  type RowData,
-  type Table,
-  type TableFeatures,
-  tableFeatures
+    type Cell,
+    type CellData,
+    type Column,
+    type ColumnDef,
+    type ColumnMeta,
+    constructTable,
+    type CoreFeatures,
+    flexRender,
+    type RowData,
+    type Table,
+    type TableFeatures,
+    tableFeatures
 } from "@tanstack/react-table";
 import React from "react";
 
@@ -40,20 +40,16 @@ How a cell lays out its content inside the column.
 export type ColumnAlign = "truncate" | "tokens" | "prose" | "path";
 
 declare module "@tanstack/react-table" {
-  /**
+    /**
   Console presentation metadata for a TanStack column. TanStack owns the
   column and row model (id, header, cell); the Console owns how a column is
   laid out, so those concerns ride on the public `meta` slot rather than on a
   parallel column type.
   */
-  /* eslint-disable unused-imports/no-unused-vars -- TanStack fixes the type-parameter list of ColumnMeta */
-  interface ColumnMeta<
-    in out TFeatures extends TableFeatures,
-    in out TData extends RowData,
-    TValue extends CellData
-  > {
-    /* eslint-enable unused-imports/no-unused-vars */
-    /**
+    /* eslint-disable unused-imports/no-unused-vars -- TanStack fixes the type-parameter list of ColumnMeta */
+    interface ColumnMeta<in out TFeatures extends TableFeatures, in out TData extends RowData, TValue extends CellData> {
+        /* eslint-enable unused-imports/no-unused-vars */
+        /**
     Optional explanation of what this column is for, rendered as a `?`
     affordance beside the header label and carried on the `title` and
     `aria-describedby`.
@@ -64,12 +60,12 @@ declare module "@tanstack/react-table" {
     in the markup rather than in a hover-only CSS trick so it is reachable by
     keyboard and by a screen reader, not only by a pointer.
     */
-    readonly headerHelp?: string | undefined;
-    /**
+        readonly headerHelp?: string | undefined;
+        /**
     Render this column's cells as semantic row headers.
     */
-    readonly rowHeader?: boolean | undefined;
-    /**
+        readonly rowHeader?: boolean | undefined;
+        /**
     Relative share of the table's width. Weights are resolved to
     percentages of the table's own width. Their sum is also the table's
     minimum width: below the content budget the table region scrolls rather
@@ -79,19 +75,19 @@ declare module "@tanstack/react-table" {
     treats a declared `width` as a hard minimum and grows the table past its
     container rather than scaling it down.
     */
-    readonly weight?: number | undefined;
-    readonly align?: ColumnAlign | undefined;
-    /**
+        readonly weight?: number | undefined;
+        readonly align?: ColumnAlign | undefined;
+        /**
     Clamp `prose` cells to this many lines. Requires `align: "prose"`.
     */
-    readonly clampLines?: number | undefined;
-    /**
+        readonly clampLines?: number | undefined;
+        /**
     The cell's hover text, when what the cell shows is a summary of something
     the hover should spell out -- a count whose parts are the useful answer.
     `undefined` falls back to the cell's own text, as for every other cell.
     */
-    readonly cellTitle?: ((row: TData) => string | undefined) | undefined;
-  }
+        readonly cellTitle?: ((row: TData) => string | undefined) | undefined;
+    }
 }
 
 /**
@@ -100,37 +96,32 @@ Hook-free reactivity bindings for a single-render server table.
 `DataTable` builds a fresh table per render and never mutates or subscribes
 to state across renders, so atoms hold plain values with no-op subscriptions.
 */
-const singleRenderReactivity: NonNullable<
-  CoreFeatures["coreReactivityFeature"]
-> = {
-  createOptionsStore: false,
-  wrapExternalAtoms: false,
-  addSubscription: () => undefined,
-  unmount: () => undefined,
-  schedule: (function_) => {
-    function_();
-  },
-  batch: (function_) => {
-    function_();
-  },
-  untrack: (function_) => function_(),
-  createWritableAtom: <V>(initialValue: V) => {
-    let value = initialValue;
-    return {
-      get: () => value,
-      set: (updater: V | ((previous: V) => V)) => {
-        value =
-          typeof updater === "function"
-            ? (updater as (previous: V) => V)(value)
-            : updater;
-      },
-      subscribe: () => ({ unsubscribe: () => undefined })
-    };
-  },
-  createReadonlyAtom: <V>(function_: () => V) => ({
-    get: function_,
-    subscribe: () => ({ unsubscribe: () => undefined })
-  })
+const singleRenderReactivity: NonNullable<CoreFeatures["coreReactivityFeature"]> = {
+    createOptionsStore: false,
+    wrapExternalAtoms: false,
+    addSubscription: () => undefined,
+    unmount: () => undefined,
+    schedule: (function_) => {
+        function_();
+    },
+    batch: (function_) => {
+        function_();
+    },
+    untrack: (function_) => function_(),
+    createWritableAtom: <V>(initialValue: V) => {
+        let value = initialValue;
+        return {
+            get: () => value,
+            set: (updater: V | ((previous: V) => V)) => {
+                value = typeof updater === "function" ? (updater as (previous: V) => V)(value) : updater;
+            },
+            subscribe: () => ({ unsubscribe: () => undefined })
+        };
+    },
+    createReadonlyAtom: <V>(function_: () => V) => ({
+        get: function_,
+        subscribe: () => ({ unsubscribe: () => undefined })
+    })
 };
 
 /**
@@ -140,16 +131,16 @@ Only core table/row/column/header/cell behavior is enabled; sorting,
 filtering and pagination belong to the server and the URL.
 */
 export const dataTableFeatures = tableFeatures({
-  coreReactivityFeature: singleRenderReactivity
+    coreReactivityFeature: singleRenderReactivity
 });
 
 export type DataTableFeatures = typeof dataTableFeatures;
 
 export interface DataTableProperties<T extends RowData> {
-  readonly data: readonly T[];
-  readonly columns: readonly ColumnDef<DataTableFeatures, T, unknown>[];
-  readonly keyExtractor: (row: T) => string;
-  /**
+    readonly data: readonly T[];
+    readonly columns: readonly ColumnDef<DataTableFeatures, T, unknown>[];
+    readonly keyExtractor: (row: T) => string;
+    /**
   Required, and required for the same reason `EmptyState` never supplies a
   message of its own: an empty table has to say *which* resource was looked
   for and is absent, and only the caller knows. This prop used to default to
@@ -159,8 +150,8 @@ export interface DataTableProperties<T extends RowData> {
   inherited it silently. Making it required puts the choice back where the
   knowledge is, and the typecheck refuses a list view that skips it.
   */
-  readonly emptyMessage: string;
-  /**
+    readonly emptyMessage: string;
+    /**
   The name of the region the table scrolls in.
   
   Optional, because the table's own column headers already name it, and a
@@ -169,18 +160,14 @@ export interface DataTableProperties<T extends RowData> {
   landmark, and a landmark an operator cannot name is a landmark they cannot
   jump to.
   */
-  readonly label?: string | undefined;
+    readonly label?: string | undefined;
 }
 
 /**
 The presentation metadata of a column, as the layout helpers read it.
 */
 type LayoutMeta =
-  | Pick<
-      ColumnMeta<DataTableFeatures, Record<string, unknown>, unknown>,
-      "headerHelp" | "rowHeader" | "weight" | "align" | "clampLines"
-    >
-  | undefined;
+    Pick<ColumnMeta<DataTableFeatures, Record<string, unknown>, unknown>, "headerHelp" | "rowHeader" | "weight" | "align" | "clampLines"> | undefined;
 
 /**
 Width share granted to a `tokens` column when the view does not declare one.
@@ -208,41 +195,36 @@ a preference: when the viewport is narrower than that budget, the table
 keeps its column proportions and its wrapper scrolls. Capping the sum made
 controls and values spill across their own cells before scrolling began.
 */
-function tableMinWidthPx<T extends RowData>(
-  columns: readonly Column<DataTableFeatures, T, unknown>[]
-): number {
-  return columns.reduce(
-    (sum, column) => sum + columnWeight(column.columnDef.meta),
-    0
-  );
+function tableMinWidthPx<T extends RowData>(columns: readonly Column<DataTableFeatures, T, unknown>[]): number {
+    return columns.reduce((sum, column) => sum + columnWeight(column.columnDef.meta), 0);
 }
 
 function cellClassName(meta: LayoutMeta): string {
-  const align = meta?.align ?? "truncate";
-  // `tokens` and `prose` both wrap; they differ in what they are for, not in
-  // how they wrap.
-  //
-  // `tokens` was `break-normal` -- "wrap between items, never split a token" --
-  // which is right until a token has nowhere to break. These columns hold
-  // identifiers and repository paths, which have no spaces at all, so
-  // `break-normal` did not truncate them either: it let them paint straight
-  // out of the cell and across whatever column sat next to it. Measured at
-  // 390px, the GitHub workflow path overran its own column by 511px and ran
-  // underneath the trigger chips.
-  //
-  // `break-words` is the semantic that was actually wanted: a list of chips
-  // still wraps between chips, and only a token too wide for the cell on its
-  // own -- a path, a hash, a long identifier -- breaks mid-token onto a second
-  // line, which is legible and stays inside the column. A header does not get
-  // this: a header is a label, and splitting a label reads as a fault.
-  if (align === "tokens" || align === "prose") {
-    return "whitespace-normal break-words";
-  }
-  // No `break-words`: a path's only legal breaks are the ones `PathText` marks
-  // with `<wbr>`, and letting the browser invent a break anywhere would undo the
-  // only thing this align is for.
-  if (align === "path") return "whitespace-normal break-normal";
-  return "truncate";
+    const align = meta?.align ?? "truncate";
+    // `tokens` and `prose` both wrap; they differ in what they are for, not in
+    // how they wrap.
+    //
+    // `tokens` was `break-normal` -- "wrap between items, never split a token" --
+    // which is right until a token has nowhere to break. These columns hold
+    // identifiers and repository paths, which have no spaces at all, so
+    // `break-normal` did not truncate them either: it let them paint straight
+    // out of the cell and across whatever column sat next to it. Measured at
+    // 390px, the GitHub workflow path overran its own column by 511px and ran
+    // underneath the trigger chips.
+    //
+    // `break-words` is the semantic that was actually wanted: a list of chips
+    // still wraps between chips, and only a token too wide for the cell on its
+    // own -- a path, a hash, a long identifier -- breaks mid-token onto a second
+    // line, which is legible and stays inside the column. A header does not get
+    // this: a header is a label, and splitting a label reads as a fault.
+    if (align === "tokens" || align === "prose") {
+        return "whitespace-normal break-words";
+    }
+    // No `break-words`: a path's only legal breaks are the ones `PathText` marks
+    // with `<wbr>`, and letting the browser invent a break anywhere would undo the
+    // only thing this align is for.
+    if (align === "path") return "whitespace-normal break-normal";
+    return "truncate";
 }
 
 /**
@@ -251,12 +233,12 @@ name: Tailwind only emits rules for class strings it can see in the source,
 so a dynamically built `line-clamp-${n}` would ship without any CSS.
 */
 const LINE_CLAMP_CLASSES: Readonly<Record<number, string>> = {
-  1: "line-clamp-1",
-  2: "line-clamp-2",
-  3: "line-clamp-3",
-  4: "line-clamp-4",
-  5: "line-clamp-5",
-  6: "line-clamp-6"
+    1: "line-clamp-1",
+    2: "line-clamp-2",
+    3: "line-clamp-3",
+    4: "line-clamp-4",
+    5: "line-clamp-5",
+    6: "line-clamp-6"
 };
 
 /**
@@ -276,19 +258,16 @@ cell's own layout where it was, because the padding would otherwise push
 the clamped text in and the row taller.
 */
 function proseClampClass(meta: LayoutMeta): string | null {
-  if ((meta?.align ?? "truncate") !== "prose" || meta?.clampLines === undefined)
-    return null;
-  return LINE_CLAMP_CLASSES[Math.trunc(meta.clampLines)] ?? null;
+    if ((meta?.align ?? "truncate") !== "prose" || meta?.clampLines === undefined) return null;
+    return LINE_CLAMP_CLASSES[Math.trunc(meta.clampLines)] ?? null;
 }
 
 /**
 Effective width share for a column.
 */
 function columnWeight(meta: LayoutMeta): number {
-  if (meta?.weight !== undefined && meta.weight > 0) return meta.weight;
-  return (meta?.align ?? "truncate") === "tokens"
-    ? TOKENS_COLUMN_WEIGHT
-    : DEFAULT_COLUMN_WEIGHT;
+    if (meta?.weight !== undefined && meta.weight > 0) return meta.weight;
+    return (meta?.align ?? "truncate") === "tokens" ? TOKENS_COLUMN_WEIGHT : DEFAULT_COLUMN_WEIGHT;
 }
 
 /**
@@ -313,19 +292,14 @@ So the text is read out of the node tree instead of requiring the caller to
 hand over a string. Flattening is what makes the rule true for every cell
 rather than for the cells that happened to be simple.
 */
-function truncatingCellTitle(
-  meta: LayoutMeta,
-  content: React.ReactNode
-): string | undefined {
-  // A wrapping cell is not truncated, so a title would be claiming something
-  // false about a value that is fully visible. An empty cell needs no title
-  // either: `title=""` is a tooltip with nothing in it. Both collapse to the
-  // same "no title" answer.
-  const isTruncates = (meta?.align ?? "truncate") === "truncate";
-  const text = isTruncates
-    ? nodeText(content).replaceAll(/\s+/g, " ").trim()
-    : "";
-  return text === "" ? undefined : text;
+function truncatingCellTitle(meta: LayoutMeta, content: React.ReactNode): string | undefined {
+    // A wrapping cell is not truncated, so a title would be claiming something
+    // false about a value that is fully visible. An empty cell needs no title
+    // either: `title=""` is a tooltip with nothing in it. Both collapse to the
+    // same "no title" answer.
+    const isTruncates = (meta?.align ?? "truncate") === "truncate";
+    const text = isTruncates ? nodeText(content).replaceAll(/\s+/g, " ").trim() : "";
+    return text === "" ? undefined : text;
 }
 
 /**
@@ -346,19 +320,19 @@ and `Chip` use for it, and a general prop scan would eventually pick up a
 `title` or a `href` and describe a cell with something other than its value.
 */
 function nodeText(node: React.ReactNode): string {
-  if (typeof node === "string") return node;
-  if (typeof node === "number") return String(node);
-  if (Array.isArray(node)) return node.map(nodeText).join(" ");
-  if (React.isValidElement(node)) {
-    const properties = node.props as {
-      children?: React.ReactNode;
-      label?: unknown;
-    };
-    const children = nodeText(properties.children);
-    if (children !== "") return children;
-    return typeof properties.label === "string" ? properties.label : "";
-  }
-  return "";
+    if (typeof node === "string") return node;
+    if (typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(nodeText).join(" ");
+    if (React.isValidElement(node)) {
+        const properties = node.props as {
+            children?: React.ReactNode;
+            label?: unknown;
+        };
+        const children = nodeText(properties.children);
+        if (children !== "") return children;
+        return typeof properties.label === "string" ? properties.label : "";
+    }
+    return "";
 }
 
 /**
@@ -367,23 +341,15 @@ their declared ratios as the table fills wider containers; below the sum of
 those weights, the wrapper scrolls instead of shrinking columns under their
 authored content budget.
 */
-function columnWidths<T extends RowData>(
-  columns: readonly Column<DataTableFeatures, T, unknown>[]
-): string[] {
-  const weights = columns.map((column) => columnWeight(column.columnDef.meta));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  // Rounded so the emitted markup stays readable and stable; the last column
-  // absorbs the rounding remainder so the shares still total 100%.
-  const rounded = weights.map(
-    (weight) => Math.round((weight / total) * 10_000) / 100
-  );
-  const last = rounded.length - 1;
-  rounded[last] =
-    Math.round(
-      (100 - rounded.slice(0, last).reduce((sum, value) => sum + value, 0)) *
-        100
-    ) / 100;
-  return rounded.map((value) => `${value}%`);
+function columnWidths<T extends RowData>(columns: readonly Column<DataTableFeatures, T, unknown>[]): string[] {
+    const weights = columns.map((column) => columnWeight(column.columnDef.meta));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    // Rounded so the emitted markup stays readable and stable; the last column
+    // absorbs the rounding remainder so the shares still total 100%.
+    const rounded = weights.map((weight) => Math.round((weight / total) * 10_000) / 100);
+    const last = rounded.length - 1;
+    rounded[last] = Math.round((100 - rounded.slice(0, last).reduce((sum, value) => sum + value, 0)) * 100) / 100;
+    return rounded.map((value) => `${value}%`);
 }
 
 /**
@@ -396,17 +362,17 @@ table. Sorting, filtering and pagination are not enabled here -- they belong
 to the server and the URL -- so only the core feature set is registered.
 */
 function buildTable<T extends RowData>(
-  data: readonly T[],
-  columns: readonly ColumnDef<DataTableFeatures, T, unknown>[],
-  keyExtractor: (row: T) => string
+    data: readonly T[],
+    columns: readonly ColumnDef<DataTableFeatures, T, unknown>[],
+    keyExtractor: (row: T) => string
 ): Table<DataTableFeatures, T> {
-  return constructTable<DataTableFeatures, T>({
-    features: dataTableFeatures,
-    data,
-    columns,
-    getRowId: keyExtractor,
-    renderFallbackValue: null
-  });
+    return constructTable<DataTableFeatures, T>({
+        features: dataTableFeatures,
+        data,
+        columns,
+        getRowId: keyExtractor,
+        renderFallbackValue: null
+    });
 }
 
 /**
@@ -420,243 +386,213 @@ the shared table always evaluated a cell. Cells are plain functions of their
 row, never components with state, so nothing is lost by resolving them
 eagerly. Every other template (a string) goes through `flexRender`.
 */
-function cellContent<T extends RowData>(
-  cell: Cell<DataTableFeatures, T, unknown>
-): React.ReactNode {
-  const template = cell.column.columnDef.cell;
-  return typeof template === "function"
-    ? (template(cell.getContext()) as React.ReactNode)
-    : flexRender(template, cell.getContext());
+function cellContent<T extends RowData>(cell: Cell<DataTableFeatures, T, unknown>): React.ReactNode {
+    const template = cell.column.columnDef.cell;
+    return typeof template === "function" ? (template(cell.getContext()) as React.ReactNode) : flexRender(template, cell.getContext());
 }
 
 /**
 A header is read as text, so its template has to be a string.
 */
-function headerLabel<T extends RowData>(
-  column: Column<DataTableFeatures, T, unknown>
-): string {
-  const { header } = column.columnDef;
-  if (typeof header !== "string") {
-    throw new TypeError(
-      `DataTable column "${column.id}" needs a string header: it names the column's region, help affordance and data attribute.`
-    );
-  }
-  return header;
+function headerLabel<T extends RowData>(column: Column<DataTableFeatures, T, unknown>): string {
+    const { header } = column.columnDef;
+    if (typeof header !== "string") {
+        throw new TypeError(
+            `DataTable column "${column.id}" needs a string header: it names the column's region, help affordance and data attribute.`
+        );
+    }
+    return header;
 }
 
-export function DataTable<T extends RowData>({
-  data,
-  columns,
-  keyExtractor,
-  emptyMessage,
-  label
-}: DataTableProperties<T>): React.JSX.Element {
-  if (data.length === 0) {
-    return React.createElement(EmptyState, {
-      message: emptyMessage,
-      testId: "table"
-    });
-  }
+export function DataTable<T extends RowData>({ data, columns, keyExtractor, emptyMessage, label }: DataTableProperties<T>): React.JSX.Element {
+    if (data.length === 0) {
+        return React.createElement(EmptyState, {
+            message: emptyMessage,
+            testId: "table"
+        });
+    }
 
-  const table = buildTable(data, columns, keyExtractor);
-  const leafColumns = table.getAllLeafColumns();
-  const widths = new Map(
-    columnWidths(leafColumns).map((width, index) => [
-      leafColumns[index]!.id,
-      width
-    ])
-  );
+    const table = buildTable(data, columns, keyExtractor);
+    const leafColumns = table.getAllLeafColumns();
+    const widths = new Map(columnWidths(leafColumns).map((width, index) => [leafColumns[index]!.id, width]));
 
-  const tableRegionProperties = {
-    className:
-      "overflow-x-auto rounded-lg border border-border bg-surface/60 shadow",
-    // The region scrolls sideways when the viewport cannot hold the table's
-    // content budget, and a region that scrolls has to be reachable by
-    // keyboard. The permission matrix was the case that needed it: its cells
-    // hold no links and no controls, so nothing inside could be focused,
-    // the region was not focusable either, and its right-hand columns were
-    // reachable by a pointer and by nothing else. The region is focusable
-    // and named, so the arrow keys scroll it and a screen reader says which
-    // table it is.
-    role: "region",
-    "aria-label": label ?? leafColumns.map(headerLabel).join(", "),
-    tabIndex: 0
-  };
-  const tableElement = React.createElement(
-    "table",
-    {
-      // Fixed layout plus percentage widths keeps columns in their declared
-      // ratio. The minimum width is the sum of those weights, so the wrapper
-      // scrolls when the viewport cannot provide the full content budget.
-      className: "w-full table-fixed divide-y divide-border text-left text-sm",
-      style: {
-        minWidth: `${tableMinWidthPx(leafColumns)}px`
-      }
-    },
-    React.createElement(
-      "thead",
-      { className: "bg-background/60 text-fg-muted font-medium" },
-      ...table.getHeaderGroups().map((headerGroup) =>
+    const tableRegionProperties = {
+        className: "overflow-x-auto rounded-lg border border-border bg-surface/60 shadow",
+        // The region scrolls sideways when the viewport cannot hold the table's
+        // content budget, and a region that scrolls has to be reachable by
+        // keyboard. The permission matrix was the case that needed it: its cells
+        // hold no links and no controls, so nothing inside could be focused,
+        // the region was not focusable either, and its right-hand columns were
+        // reachable by a pointer and by nothing else. The region is focusable
+        // and named, so the arrow keys scroll it and a screen reader says which
+        // table it is.
+        role: "region",
+        "aria-label": label ?? leafColumns.map(headerLabel).join(", "),
+        tabIndex: 0
+    };
+    const tableElement = React.createElement(
+        "table",
+        {
+            // Fixed layout plus percentage widths keeps columns in their declared
+            // ratio. The minimum width is the sum of those weights, so the wrapper
+            // scrolls when the viewport cannot provide the full content budget.
+            className: "w-full table-fixed divide-y divide-border text-left text-sm",
+            style: {
+                minWidth: `${tableMinWidthPx(leafColumns)}px`
+            }
+        },
         React.createElement(
-          "tr",
-          { key: headerGroup.id },
-          headerGroup.headers.map((header) => {
-            const col = header.column;
-            const meta = col.columnDef.meta;
-            const text = headerLabel(col);
-            const headerContent = flexRender(
-              col.columnDef.header,
-              header.getContext()
-            );
-            return React.createElement(
-              "th",
-              {
-                key: header.id,
-                scope: "col",
-                // A header is a label, not a value: it wraps rather than
-                // truncating. Column widths are relative, so at a narrower
-                // viewport a single header can lose the few pixels it needs to
-                // fit on one line, and "CONVERGEN…" tells an operator less than
-                // two short lines do.
-                //
-                // `break-words` is `overflow-wrap: break-word`, which is exactly
-                // the two rules the target state asks for (see
-                // `docs/autodev-console-target-state.md`, "Tables"): a header
-                // wraps at word boundaries, and a single word that cannot fit
-                // its column anyway breaks rather than hiding which column it
-                // labels. It is deliberately not `break-all`, which would also
-                // split a multi-word header mid-word.
-                //
-                // This replaced `break-normal`, on the reasoning that a split
-                // label ("CONVERGENC E") reads as a rendering fault. That
-                // reasoning contradicts the spec, which names the split as the
-                // preferred outcome to the alternative -- an ellipsis or a spill
-                // that leaves the operator unable to tell which column is which.
-                // The width is still the real fix, and the spec says so first:
-                // "A column's weight must be large enough for its own header."
-                // This class is the floor under that rule, not a substitute.
-                //
-                // Measured across every table route at 1440/1024/768/390, no
-                // header currently needs to break, so this changes no rendered
-                // output today; it decides what happens when a column is
-                // rebalanced into a header too wide for its share.
-                className:
-                  "px-4 py-2.5 text-xs uppercase leading-tight tracking-wider break-words",
-                style: { width: widths.get(col.id) }
-              },
-              // The label and its help marker are one group.
-              //
-              // They were two inline spans, so the only break between them was
-              // the line break: when the column was a few pixels too narrow the
-              // marker dropped onto a line of its own, under the label it
-              // explains. A reader met a bare "?" with nothing to attach it to,
-              // and the header row grew a line to carry it -- so the same table
-              // header measured 35.5px on twelve pages and 50.5px on the two
-              // that carry a marker.
-              //
-              // A flex row keeps them together: the label is a flex item that
-              // still wraps at word boundaries inside itself, and the marker is
-              // pinned beside it. The width is still the real fix -- "A column's
-              // weight must be large enough for its own header" -- and the two
-              // views whose headers did not fit now declare one.
-              React.createElement(
-                "span",
-                {
-                  className: "flex items-start gap-1.5",
-                  "data-column-header": col.id
-                },
+            "thead",
+            { className: "bg-background/60 text-fg-muted font-medium" },
+            ...table.getHeaderGroups().map((headerGroup) =>
                 React.createElement(
-                  "span",
-                  {
-                    // The label has to be allowed to shrink below its own
-                    // min-content width, or the flex row cannot narrow with
-                    // its column.
-                    //
-                    // A flex item's automatic minimum size is its min-content
-                    // size, and `overflow-wrap: break-word` -- which is what
-                    // the header's `break-words` sets -- does not reduce that
-                    // size: only `overflow-wrap: anywhere` does. So a header
-                    // that is one long word ("AVAILABILITY") cannot shrink at
-                    // all, and a column too narrow for it clips the word
-                    // instead of breaking it. That is the one case the
-                    // acceptance measures: the provider detail's model table
-                    // clipped its availability header by 23px at 390px.
-                    //
-                    // `min-w-0` makes the label shrinkable, so the inherited
-                    // `break-words` can break the word and the header wraps --
-                    // the same thing it did when the label was the header's
-                    // own text. The marker beside it already carries
-                    // `shrink-0`, so it keeps its size while the label takes
-                    // what is left.
-                    className: "min-w-0",
-                    "data-column-label": col.id
-                  },
-                  headerContent
-                ),
-                meta?.headerHelp === undefined
-                  ? null
-                  : React.createElement(
-                      "span",
-                      {
-                        className:
-                          "inline-flex shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted",
-                        title: meta.headerHelp,
-                        "aria-label": `${text}: ${meta.headerHelp}`,
-                        "data-column-help": col.id
-                      },
-                      "?"
-                    )
-              )
-            );
-          })
-        )
-      )
-    ),
-    React.createElement(
-      "tbody",
-      { className: "divide-y divide-border text-fg" },
-      table.getRowModel().rows.map((row) =>
+                    "tr",
+                    { key: headerGroup.id },
+                    headerGroup.headers.map((header) => {
+                        const col = header.column;
+                        const meta = col.columnDef.meta;
+                        const text = headerLabel(col);
+                        const headerContent = flexRender(col.columnDef.header, header.getContext());
+                        return React.createElement(
+                            "th",
+                            {
+                                key: header.id,
+                                scope: "col",
+                                // A header is a label, not a value: it wraps rather than
+                                // truncating. Column widths are relative, so at a narrower
+                                // viewport a single header can lose the few pixels it needs to
+                                // fit on one line, and "CONVERGEN…" tells an operator less than
+                                // two short lines do.
+                                //
+                                // `break-words` is `overflow-wrap: break-word`, which is exactly
+                                // the two rules the target state asks for (see
+                                // `docs/autodev-console-target-state.md`, "Tables"): a header
+                                // wraps at word boundaries, and a single word that cannot fit
+                                // its column anyway breaks rather than hiding which column it
+                                // labels. It is deliberately not `break-all`, which would also
+                                // split a multi-word header mid-word.
+                                //
+                                // This replaced `break-normal`, on the reasoning that a split
+                                // label ("CONVERGENC E") reads as a rendering fault. That
+                                // reasoning contradicts the spec, which names the split as the
+                                // preferred outcome to the alternative -- an ellipsis or a spill
+                                // that leaves the operator unable to tell which column is which.
+                                // The width is still the real fix, and the spec says so first:
+                                // "A column's weight must be large enough for its own header."
+                                // This class is the floor under that rule, not a substitute.
+                                //
+                                // Measured across every table route at 1440/1024/768/390, no
+                                // header currently needs to break, so this changes no rendered
+                                // output today; it decides what happens when a column is
+                                // rebalanced into a header too wide for its share.
+                                className: "px-4 py-2.5 text-xs uppercase leading-tight tracking-wider break-words",
+                                style: { width: widths.get(col.id) }
+                            },
+                            // The label and its help marker are one group.
+                            //
+                            // They were two inline spans, so the only break between them was
+                            // the line break: when the column was a few pixels too narrow the
+                            // marker dropped onto a line of its own, under the label it
+                            // explains. A reader met a bare "?" with nothing to attach it to,
+                            // and the header row grew a line to carry it -- so the same table
+                            // header measured 35.5px on twelve pages and 50.5px on the two
+                            // that carry a marker.
+                            //
+                            // A flex row keeps them together: the label is a flex item that
+                            // still wraps at word boundaries inside itself, and the marker is
+                            // pinned beside it. The width is still the real fix -- "A column's
+                            // weight must be large enough for its own header" -- and the two
+                            // views whose headers did not fit now declare one.
+                            React.createElement(
+                                "span",
+                                {
+                                    className: "flex items-start gap-1.5",
+                                    "data-column-header": col.id
+                                },
+                                React.createElement(
+                                    "span",
+                                    {
+                                        // The label has to be allowed to shrink below its own
+                                        // min-content width, or the flex row cannot narrow with
+                                        // its column.
+                                        //
+                                        // A flex item's automatic minimum size is its min-content
+                                        // size, and `overflow-wrap: break-word` -- which is what
+                                        // the header's `break-words` sets -- does not reduce that
+                                        // size: only `overflow-wrap: anywhere` does. So a header
+                                        // that is one long word ("AVAILABILITY") cannot shrink at
+                                        // all, and a column too narrow for it clips the word
+                                        // instead of breaking it. That is the one case the
+                                        // acceptance measures: the provider detail's model table
+                                        // clipped its availability header by 23px at 390px.
+                                        //
+                                        // `min-w-0` makes the label shrinkable, so the inherited
+                                        // `break-words` can break the word and the header wraps --
+                                        // the same thing it did when the label was the header's
+                                        // own text. The marker beside it already carries
+                                        // `shrink-0`, so it keeps its size while the label takes
+                                        // what is left.
+                                        className: "min-w-0",
+                                        "data-column-label": col.id
+                                    },
+                                    headerContent
+                                ),
+                                meta?.headerHelp === undefined
+                                    ? null
+                                    : React.createElement(
+                                          "span",
+                                          {
+                                              className:
+                                                  "inline-flex shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted",
+                                              title: meta.headerHelp,
+                                              "aria-label": `${text}: ${meta.headerHelp}`,
+                                              "data-column-help": col.id
+                                          },
+                                          "?"
+                                      )
+                            )
+                        );
+                    })
+                )
+            )
+        ),
         React.createElement(
-          "tr",
-          {
-            key: row.id,
-            className: "transition-colors"
-          },
-          row.getAllCells().map((cell) => {
-            const meta = cell.column.columnDef.meta;
-            const content = cellContent(cell);
-            const isRowHeader = meta?.rowHeader === true;
-            const clamp = proseClampClass(meta);
-            const hover =
-              meta?.cellTitle?.(row.original) ??
-              truncatingCellTitle(meta, content);
-            return React.createElement(
-              isRowHeader ? "th" : "td",
-              {
-                key: cell.id,
-                ...(isRowHeader && { scope: "row" as const }),
-                className: `px-4 py-3 align-top ${cellClassName(meta)}${isRowHeader ? " font-medium" : ""}`,
-                style: { width: widths.get(cell.column.id) },
-                // Truncation removes information, so a truncating cell keeps
-                // the whole value on its hover title. Without this the
-                // operator's only copy of a 60-character scope is the first
-                // 20 pixels of it. The text is derived from the cell's own
-                // nodes, so a cell built from spans, chips or links is covered
-                // by the same rule as one holding a bare string.
-                ...(hover !== undefined && { title: hover })
-              },
-              clamp === null
-                ? content
-                : React.createElement(
-                    "div",
-                    { className: `${clamp} p-1.5 -m-1.5` },
-                    content
-                  )
-            );
-          })
+            "tbody",
+            { className: "divide-y divide-border text-fg" },
+            table.getRowModel().rows.map((row) =>
+                React.createElement(
+                    "tr",
+                    {
+                        key: row.id,
+                        className: "transition-colors"
+                    },
+                    row.getAllCells().map((cell) => {
+                        const meta = cell.column.columnDef.meta;
+                        const content = cellContent(cell);
+                        const isRowHeader = meta?.rowHeader === true;
+                        const clamp = proseClampClass(meta);
+                        const hover = meta?.cellTitle?.(row.original) ?? truncatingCellTitle(meta, content);
+                        return React.createElement(
+                            isRowHeader ? "th" : "td",
+                            {
+                                key: cell.id,
+                                ...(isRowHeader && { scope: "row" as const }),
+                                className: `px-4 py-3 align-top ${cellClassName(meta)}${isRowHeader ? " font-medium" : ""}`,
+                                style: { width: widths.get(cell.column.id) },
+                                // Truncation removes information, so a truncating cell keeps
+                                // the whole value on its hover title. Without this the
+                                // operator's only copy of a 60-character scope is the first
+                                // 20 pixels of it. The text is derived from the cell's own
+                                // nodes, so a cell built from spans, chips or links is covered
+                                // by the same rule as one holding a bare string.
+                                ...(hover !== undefined && { title: hover })
+                            },
+                            clamp === null ? content : React.createElement("div", { className: `${clamp} p-1.5 -m-1.5` }, content)
+                        );
+                    })
+                )
+            )
         )
-      )
-    )
-  );
-  return React.createElement("div", tableRegionProperties, tableElement);
+    );
+    return React.createElement("div", tableRegionProperties, tableElement);
 }

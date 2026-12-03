@@ -28,104 +28,96 @@ wrong elsewhere in this codebase:
   the same field from different forms.
 */
 export interface TextFieldProperties {
-  readonly name: string;
-  /**
+    readonly name: string;
+    /**
   DOM id for the control, required when one control repeats on a page.
   */
-  readonly id?: string | undefined;
-  /**
+    readonly id?: string | undefined;
+    /**
   Accessible label rendered before the control.
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   Render the label for assistive technology only.
   */
-  readonly hideLabel?: boolean | undefined;
-  readonly defaultValue?: string | undefined;
-  readonly placeholder?: string | undefined;
-  /**
+    readonly hideLabel?: boolean | undefined;
+    readonly defaultValue?: string | undefined;
+    readonly placeholder?: string | undefined;
+    /**
   Rows, for a control that takes a sentence rather than a token.
   
   A claim is a sentence, and a single-line box for one either scrolls its own
   text sideways or hides the part the operator is checking before submitting a
   governed revision.
   */
-  readonly rows?: number | undefined;
-  /**
+    readonly rows?: number | undefined;
+    /**
   The longest value the control accepts.
   
   Set where the value has a bounded shape the server will enforce anyway --
   a session id is validated against a bounded pattern, so a control that
   accepted more than that would collect a value the server refuses.
   */
-  readonly maxLength?: number | undefined;
-  readonly required?: boolean | undefined;
-  readonly disabled?: boolean | undefined;
-  readonly className?: string | undefined;
-  /**
+    readonly maxLength?: number | undefined;
+    readonly required?: boolean | undefined;
+    readonly disabled?: boolean | undefined;
+    readonly className?: string | undefined;
+    /**
   Marks the control for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
-  /**
+    readonly testId?: string | undefined;
+    /**
   Extra attributes, for state flags the Console asserts on.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
 }
 
 export function TextField({
-  name,
-  id,
-  label,
-  hideLabel,
-  defaultValue,
-  placeholder,
-  rows,
-  maxLength,
-  required,
-  disabled,
-  className,
-  testId,
-  dataAttributes
+    name,
+    id,
+    label,
+    hideLabel,
+    defaultValue,
+    placeholder,
+    rows,
+    maxLength,
+    required,
+    disabled,
+    className,
+    testId,
+    dataAttributes
 }: TextFieldProperties): React.JSX.Element {
-  const controlId = id ?? `text-${name}`;
-  // A textarea keeps its own vertical padding, and the shared control chrome
-  // carries the select's `py-1.5`, which is sized for a single line beside a
-  // label.
-  const controlClass =
-    rows === undefined
-      ? TEXT_CONTROL_CLASS
-      : `${TEXT_CONTROL_CLASS} py-2 leading-relaxed`;
-  const control = React.createElement(
-    rows === undefined ? "input" : "textarea",
-    {
-      id: controlId,
-      name,
-      ...(defaultValue !== undefined && { defaultValue }),
-      ...(placeholder !== undefined && { placeholder }),
-      ...(rows !== undefined && { rows }),
-      ...(maxLength !== undefined && { maxLength }),
-      ...(required !== undefined && { required }),
-      ...(disabled !== undefined && { disabled }),
-      className: `${controlClass} w-full`,
-      ...(testId !== undefined && { "data-text-field": testId }),
-      ...dataAttributes
-    }
-  );
-  return React.createElement(
-    "div",
-    {
-      className: `flex flex-col gap-1 min-w-0${
-        className === undefined ? "" : ` ${className}`
-      }`
-    },
-    React.createElement(
-      "label",
-      {
-        htmlFor: controlId,
-        className: hideLabel === true ? "sr-only" : MUTED_META_CLASS
-      },
-      label
-    ),
-    control
-  );
+    const controlId = id ?? `text-${name}`;
+    // A textarea keeps its own vertical padding, and the shared control chrome
+    // carries the select's `py-1.5`, which is sized for a single line beside a
+    // label.
+    const controlClass = rows === undefined ? TEXT_CONTROL_CLASS : `${TEXT_CONTROL_CLASS} py-2 leading-relaxed`;
+    const control = React.createElement(rows === undefined ? "input" : "textarea", {
+        id: controlId,
+        name,
+        ...(defaultValue !== undefined && { defaultValue }),
+        ...(placeholder !== undefined && { placeholder }),
+        ...(rows !== undefined && { rows }),
+        ...(maxLength !== undefined && { maxLength }),
+        ...(required !== undefined && { required }),
+        ...(disabled !== undefined && { disabled }),
+        className: `${controlClass} w-full`,
+        ...(testId !== undefined && { "data-text-field": testId }),
+        ...dataAttributes
+    });
+    return React.createElement(
+        "div",
+        {
+            className: `flex flex-col gap-1 min-w-0${className === undefined ? "" : ` ${className}`}`
+        },
+        React.createElement(
+            "label",
+            {
+                htmlFor: controlId,
+                className: hideLabel === true ? "sr-only" : MUTED_META_CLASS
+            },
+            label
+        ),
+        control
+    );
 }

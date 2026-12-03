@@ -22,9 +22,9 @@ state. See the family note in `components/ui/tones.ts`.
 */
 
 export const STATE_PILL_TONE_CLASS = {
-  on: "bg-success/15 text-success border-success/60 hover:border-success/70",
-  off: "bg-warning/10 text-warning border-warning/60 hover:border-warning/70",
-  unknown: "bg-neutral/15 text-fg-muted border-neutral/60"
+    on: "bg-success/15 text-success border-success/60 hover:border-success/70",
+    off: "bg-warning/10 text-warning border-warning/60 hover:border-warning/70",
+    unknown: "bg-neutral/15 text-fg-muted border-neutral/60"
 } as const;
 
 /**
@@ -41,4 +41,4 @@ the floor is real rather than decorative. Without it the pill measured 22px --
 that enables and disables an agent role was the smallest target on the page.
 */
 export const STATE_PILL_BUTTON_CLASS =
-  "inline-flex min-h-6 items-center whitespace-nowrap rounded border px-2 py-0.5 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed";
+    "inline-flex min-h-6 items-center whitespace-nowrap rounded border px-2 py-0.5 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed";

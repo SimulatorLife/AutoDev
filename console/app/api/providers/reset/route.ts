@@ -7,24 +7,10 @@ validates the form and invokes one typed Control API operation server-side.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
-import {
-  isProvidersReturnPath,
-  providersPath
-} from "../../../../src/lib/provider-paths.ts";
-import {
-  readControlApiConfig,
-  resetProviderSettings
-} from "../../../../src/lib/server/control-api.ts";
-import {
-  isSameOriginMutation,
-  readStrictUrlEncodedFormBody
-} from "../../../../src/lib/server/form-mutation.ts";
-import {
-  logMutationRejection,
-  mutationFailure,
-  redirectTo,
-  runtimeRejection
-} from "../../../../src/lib/server/mutation-rejection.ts";
+import { isProvidersReturnPath, providersPath } from "../../../../src/lib/provider-paths.ts";
+import { readControlApiConfig, resetProviderSettings } from "../../../../src/lib/server/control-api.ts";
+import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
+import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";
 
 const MAX_FORM_BODY_BYTES = 4096;
 
@@ -34,28 +20,25 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const failed = mutationFailure(ROUTE, providersPath());
-  if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
+    const failed = mutationFailure(ROUTE, providersPath());
+    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
 
-  const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-  if (!form) return failed({ cause: "invalid_body" });
+    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
+    if (!form) return failed({ cause: "invalid_body" });
 
-  const returnTo = form.get("returnTo");
-  if (!isProvidersReturnPath(returnTo))
-    return failed({ cause: "invalid_return_path" });
-  const resource = "providers/reset";
-  if (form.get("confirm") !== "true") {
-    logMutationRejection({ route: ROUTE, cause: "invalid_fields", resource });
-    return redirectTo(withControlRefusal(returnTo, "confirmation_missing"));
-  }
-  if (form.size !== 2)
-    return failed({ cause: "invalid_fields", resource }, returnTo);
+    const returnTo = form.get("returnTo");
+    if (!isProvidersReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
+    const resource = "providers/reset";
+    if (form.get("confirm") !== "true") {
+        logMutationRejection({ route: ROUTE, cause: "invalid_fields", resource });
+        return redirectTo(withControlRefusal(returnTo, "confirmation_missing"));
+    }
+    if (form.size !== 2) return failed({ cause: "invalid_fields", resource }, returnTo);
 
-  const config = readControlApiConfig();
-  if (!config)
-    return failed({ cause: "control_api_unconfigured", resource }, returnTo);
+    const config = readControlApiConfig();
+    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-  const result = await resetProviderSettings(config);
-  if (result.kind === "ok") return redirectTo(returnTo);
-  return failed({ ...runtimeRejection(result), resource }, returnTo);
+    const result = await resetProviderSettings(config);
+    if (result.kind === "ok") return redirectTo(returnTo);
+    return failed({ ...runtimeRejection(result), resource }, returnTo);
 }

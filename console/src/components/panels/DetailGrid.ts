@@ -56,44 +56,41 @@ is what this does.
 export type GridColumns = 2 | 3 | 4 | 5;
 
 const GRID_LADDER: Readonly<Record<GridColumns, string>> = {
-  2: "sm:grid-cols-2",
-  3: "sm:grid-cols-2 lg:grid-cols-3",
-  4: "sm:grid-cols-2 lg:grid-cols-4",
-  5: "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+    2: "sm:grid-cols-2",
+    3: "sm:grid-cols-2 lg:grid-cols-3",
+    4: "sm:grid-cols-2 lg:grid-cols-4",
+    5: "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
 };
 
 /**
 The shared base: one column until `sm`, then the ladder's step for `columns`.
 */
 export function gridRowClass(
-  columns: GridColumns,
-  gap: "gap-3" | "gap-4" | "gap-6" = "gap-4",
-  alignment: "items-start" | "items-stretch" = "items-start"
+    columns: GridColumns,
+    gap: "gap-3" | "gap-4" | "gap-6" = "gap-4",
+    alignment: "items-start" | "items-stretch" = "items-start"
 ): string {
-  return `grid grid-cols-1 ${alignment} ${gap} ${GRID_LADDER[columns]}`;
+    return `grid grid-cols-1 ${alignment} ${gap} ${GRID_LADDER[columns]}`;
 }
 
 export interface GridRowProperties {
-  readonly columns: GridColumns;
-  readonly children?: React.ReactNode;
+    readonly columns: GridColumns;
+    readonly children?: React.ReactNode;
 }
 
-export function StatGrid({
-  columns,
-  children
-}: GridRowProperties): React.JSX.Element {
-  return React.createElement(
-    "div",
-    {
-      className: gridRowClass(columns, "gap-4", "items-stretch"),
-      "data-stat-grid": String(columns)
-    },
-    children
-  );
+export function StatGrid({ columns, children }: GridRowProperties): React.JSX.Element {
+    return React.createElement(
+        "div",
+        {
+            className: gridRowClass(columns, "gap-4", "items-stretch"),
+            "data-stat-grid": String(columns)
+        },
+        children
+    );
 }
 
 export interface DetailGridProperties extends GridRowProperties {
-  /**
+    /**
   Accessible name, for the rare grid that is not already inside a named
   section.
   
@@ -106,13 +103,13 @@ export interface DetailGridProperties extends GridRowProperties {
   enclosing `<section>` has an `<h2>`/`<h3>` naming the same facts, and supply
   it only when the grid stands alone.
   */
-  readonly label?: string | undefined;
-  /**
+    readonly label?: string | undefined;
+    /**
   Spacing relative to whatever precedes the grid. The column ladder is
   shared and not overridable -- that is the whole point -- but how far a
   grid sits from the control above it is a local decision.
   */
-  readonly className?: string | undefined;
+    readonly className?: string | undefined;
 }
 
 /**
@@ -122,28 +119,23 @@ A definition list is the right structure for a labelled fact and the row it
 sits in needs no further structure of its own, so this is a `<dl>` rather
 than the `<div>` the other card rows use.
 */
-export function DetailGrid({
-  columns,
-  label,
-  className,
-  children
-}: DetailGridProperties): React.JSX.Element {
-  return React.createElement(
-    "dl",
-    {
-      className: `${gridRowClass(columns)}${className === undefined ? "" : ` ${className}`}`,
-      ...(label !== undefined && { "aria-label": label }),
-      "data-detail-grid": String(columns)
-    },
-    children
-  );
+export function DetailGrid({ columns, label, className, children }: DetailGridProperties): React.JSX.Element {
+    return React.createElement(
+        "dl",
+        {
+            className: `${gridRowClass(columns)}${className === undefined ? "" : ` ${className}`}`,
+            ...(label !== undefined && { "aria-label": label }),
+            "data-detail-grid": String(columns)
+        },
+        children
+    );
 }
 
 export interface DetailValueProperties {
-  readonly label: string;
-  readonly children?: React.ReactNode;
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
-  /**
+    readonly label: string;
+    readonly children?: React.ReactNode;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    /**
   Replaces the value's treatment outright rather than adding to it. The
   default is monospace because almost every value here is an identifier.
   Append would be the friendlier API and the wrong one: two calls to the same
@@ -153,12 +145,12 @@ export interface DetailValueProperties {
   for a value that is not text at all -- a status badge or a link, which
   brings its own typography.
   */
-  readonly valueClassName?: string | null | undefined;
-  /**
+    readonly valueClassName?: string | null | undefined;
+    /**
   Replaces the row's layout, for the one case that needs it: a fact spanning
   two columns because it is too long to sit in one.
   */
-  readonly rowClassName?: string | undefined;
+    readonly rowClassName?: string | undefined;
 }
 
 /**
@@ -171,28 +163,18 @@ missed. The two that had drifted show what drift costs: the agent detail
 copy had dropped the wrapping rule, and the agents-list copy had grown a
 `valueClassName: null` escape hatch for values that are not text.
 */
-export function DetailValue({
-  label,
-  children,
-  dataAttributes,
-  valueClassName,
-  rowClassName
-}: DetailValueProperties): React.JSX.Element {
-  const base = "font-mono text-sm text-fg break-words";
-  const classes = valueClassName === undefined ? base : valueClassName;
-  return React.createElement(
-    "div",
-    {
-      className: `flex min-w-0 flex-col gap-1${rowClassName === undefined ? "" : ` ${rowClassName}`}`,
-      ...dataAttributes
-    },
-    React.createElement("dt", { className: SECTION_LABEL_CLASS }, label),
-    React.createElement(
-      "dd",
-      classes === null ? null : { className: classes },
-      children
-    )
-  );
+export function DetailValue({ label, children, dataAttributes, valueClassName, rowClassName }: DetailValueProperties): React.JSX.Element {
+    const base = "font-mono text-sm text-fg break-words";
+    const classes = valueClassName === undefined ? base : valueClassName;
+    return React.createElement(
+        "div",
+        {
+            className: `flex min-w-0 flex-col gap-1${rowClassName === undefined ? "" : ` ${rowClassName}`}`,
+            ...dataAttributes
+        },
+        React.createElement("dt", { className: SECTION_LABEL_CLASS }, label),
+        React.createElement("dd", classes === null ? null : { className: classes }, children)
+    );
 }
 
 /**
@@ -213,19 +195,18 @@ exactly as `DetailValue` takes it, and the value gets `DetailValue`'s
 monospace treatment. The box keeps the `rounded border bg-background/40 p-3`
 shape all three sites had already agreed on.
 */
-export const FIELD_BOX_CLASS =
-  "rounded border border-border bg-background/40 p-3";
+export const FIELD_BOX_CLASS = "rounded border border-border bg-background/40 p-3";
 
 export interface FieldBoxProperties {
-  readonly label: string;
-  readonly children?: React.ReactNode;
-  /**
+    readonly label: string;
+    readonly children?: React.ReactNode;
+    /**
   Replaces the value's treatment outright, on `DetailValue`'s terms: pass
   `null` for a value that brings its own typography, such as a status badge
   or a link, rather than appending a utility that may not resolve.
   */
-  readonly valueClassName?: string | null | undefined;
-  readonly className?: string | undefined;
+    readonly valueClassName?: string | null | undefined;
+    readonly className?: string | undefined;
 }
 
 /**
@@ -237,24 +218,15 @@ description. The tool and MCP detail views both used to emit
 `div > span > span` instead, which is neither a definition list nor
 announced as one.
 */
-export function FieldBox({
-  label,
-  children,
-  valueClassName,
-  className
-}: FieldBoxProperties): React.JSX.Element {
-  const base = "font-mono text-sm text-fg break-all";
-  const classes = valueClassName === undefined ? base : valueClassName;
-  return React.createElement(
-    "div",
-    {
-      className: `${FIELD_BOX_CLASS}${className === undefined ? "" : ` ${className}`}`
-    },
-    React.createElement("dt", { className: SECTION_LABEL_CLASS }, label),
-    React.createElement(
-      "dd",
-      classes === null ? null : { className: classes },
-      children
-    )
-  );
+export function FieldBox({ label, children, valueClassName, className }: FieldBoxProperties): React.JSX.Element {
+    const base = "font-mono text-sm text-fg break-all";
+    const classes = valueClassName === undefined ? base : valueClassName;
+    return React.createElement(
+        "div",
+        {
+            className: `${FIELD_BOX_CLASS}${className === undefined ? "" : ` ${className}`}`
+        },
+        React.createElement("dt", { className: SECTION_LABEL_CLASS }, label),
+        React.createElement("dd", classes === null ? null : { className: classes }, children)
+    );
 }

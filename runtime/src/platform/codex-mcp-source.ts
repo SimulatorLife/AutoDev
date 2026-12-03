@@ -18,41 +18,26 @@ already depend on each other, so a shared projection cannot live in either
 of them without a cycle.
 */
 export function createCodexMcpSource(repositoryRoot: string): {
-  root: string;
-  source: string;
+    root: string;
+    source: string;
 } {
-  const root = mkdtempSync(
-    path.join(process.env.TMPDIR ?? "/tmp", "autodev-codex-mcp-")
-  );
-  try {
-    const rulesync = path.join(
-      repositoryRoot,
-      "node_modules",
-      ".bin",
-      "rulesync"
-    );
-    if (!existsSync(rulesync))
-      throw new ConfigError(
-        `missing-rulesync ${rulesync}; run pnpm install --frozen-lockfile`
-      );
-    runRulesyncGenerate(repositoryRoot, {
-      inputRoots: [path.join(repositoryRoot, ".rulesync")],
-      targets: ["codexcli"],
-      features: ["mcp"],
-      outputRoots: [root],
-      silent: true
-    });
-    const source = path.join(root, ".codex", "config.toml");
-    if (!existsSync(source))
-      throw new ConfigError(
-        `Rulesync did not generate Codex MCP source: ${source}`
-      );
-    return { root, source };
-  } catch (error) {
-    rmSync(root, { recursive: true, force: true });
-    if (error instanceof ConfigError) throw error;
-    throw new ConfigError(
-      `could not generate Codex MCP projection: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
+    const root = mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "autodev-codex-mcp-"));
+    try {
+        const rulesync = path.join(repositoryRoot, "node_modules", ".bin", "rulesync");
+        if (!existsSync(rulesync)) throw new ConfigError(`missing-rulesync ${rulesync}; run pnpm install --frozen-lockfile`);
+        runRulesyncGenerate(repositoryRoot, {
+            inputRoots: [path.join(repositoryRoot, ".rulesync")],
+            targets: ["codexcli"],
+            features: ["mcp"],
+            outputRoots: [root],
+            silent: true
+        });
+        const source = path.join(root, ".codex", "config.toml");
+        if (!existsSync(source)) throw new ConfigError(`Rulesync did not generate Codex MCP source: ${source}`);
+        return { root, source };
+    } catch (error) {
+        rmSync(root, { recursive: true, force: true });
+        if (error instanceof ConfigError) throw error;
+        throw new ConfigError(`could not generate Codex MCP projection: ${error instanceof Error ? error.message : String(error)}`);
+    }
 }

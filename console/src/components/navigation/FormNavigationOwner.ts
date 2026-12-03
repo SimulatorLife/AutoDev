@@ -161,7 +161,11 @@ function isFormSubmitting(form: FormLike): boolean {
         return true;
     }
     const formElement = form as unknown as HTMLElement;
-    return formElement?.dataset?.submitting === "true" || form.getAttribute?.("data-submitting") === "true" || form.getAttribute?.("aria-busy") === "true";
+    return (
+        formElement?.dataset?.submitting === "true" ||
+        form.getAttribute?.("data-submitting") === "true" ||
+        form.getAttribute?.("aria-busy") === "true"
+    );
 }
 
 function setSubmittingAttributes(form: FormLike, isSubmitting: boolean): void {
@@ -266,7 +270,9 @@ function appendSubmitterEntry(parameters: URLSearchParams, submitter: HTMLElemen
     if (!submitter) return;
     const sub = submitter as SubmitterLike;
     const isDisabled =
-        sub.disabled === true || sub.hasAttribute?.("disabled") === true || (typeof sub.getAttribute === "function" && sub.getAttribute("disabled") !== null);
+        sub.disabled === true ||
+        sub.hasAttribute?.("disabled") === true ||
+        (typeof sub.getAttribute === "function" && sub.getAttribute("disabled") !== null);
     if (isDisabled) return;
 
     const name = typeof sub.name === "string" ? sub.name : typeof sub.getAttribute === "function" ? (sub.getAttribute("name") ?? "") : "";
@@ -342,12 +348,16 @@ function isUnsupportedTarget(form: FormLike, submitter: SubmitterLike | null): b
 }
 
 function resolveMethod(form: FormLike, submitter: SubmitterLike | null): string {
-    const rawMethod = (submitterOverride(submitter, "formmethod", "formMethod") ?? form.getAttribute?.("method") ?? form.method ?? "GET").trim().toUpperCase();
+    const rawMethod = (submitterOverride(submitter, "formmethod", "formMethod") ?? form.getAttribute?.("method") ?? form.method ?? "GET")
+        .trim()
+        .toUpperCase();
     return rawMethod || "GET";
 }
 
 function checkUnsupportedFormPayload(form: FormLike, submitter: SubmitterLike | null, method: string): string | null {
-    const enctype = (submitterOverride(submitter, "formenctype", "formEnctype") ?? form.getAttribute?.("enctype") ?? form.enctype ?? "").trim().toLowerCase();
+    const enctype = (submitterOverride(submitter, "formenctype", "formEnctype") ?? form.getAttribute?.("enctype") ?? form.enctype ?? "")
+        .trim()
+        .toLowerCase();
     if (method === "POST") {
         if (enctype === "multipart/form-data") {
             return "multipart_form";
@@ -799,7 +809,12 @@ export function handleFormSubmission(event: FormSubmissionEvent, options: Handle
     const currentBase = options.currentUrl ?? globalThis.window?.location.href ?? "http://localhost:3300/";
     const currentOrigin = new URL(currentBase).origin;
 
-    const rawAction = (submitterOverride(submitter, "formaction", "formAction") ?? form.getAttribute?.("action") ?? form.action ?? currentBase).trim();
+    const rawAction = (
+        submitterOverride(submitter, "formaction", "formAction") ??
+        form.getAttribute?.("action") ??
+        form.action ??
+        currentBase
+    ).trim();
 
     let actionUrl: URL;
     try {
@@ -942,7 +957,9 @@ export function FormNavigationOwner({ router: routerProperty, initialFeedback }:
         readonly revision: number;
     }>({ ...(initialFeedback ?? { status: "idle", message: "" }), revision: 0 });
     const feedbackReference = React.useRef(feedback);
-    const [countdownSeconds, setCountdownSeconds] = React.useState<number | null>(feedback.status === "completed" || feedback.status === "error" ? 5 : null);
+    const [countdownSeconds, setCountdownSeconds] = React.useState<number | null>(
+        feedback.status === "completed" || feedback.status === "error" ? 5 : null
+    );
     const [isNavigationPending, startTransition] = React.useTransition();
     const observedNavigationReference = React.useRef(false);
 

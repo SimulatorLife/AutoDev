@@ -15,91 +15,79 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 function canonicalPath(value: string): string {
-  try {
-    return realpathSync(value);
-  } catch {
-    return resolve(value);
-  }
+    try {
+        return realpathSync(value);
+    } catch {
+        return resolve(value);
+    }
 }
 
 function isWithinOrEqual(root: string, candidate: string): boolean {
-  const base = canonicalPath(root);
-  const target = canonicalPath(candidate);
-  return target === base || target.startsWith(`${base}/`);
+    const base = canonicalPath(root);
+    const target = canonicalPath(candidate);
+    return target === base || target.startsWith(`${base}/`);
 }
 
 const liveHome = homedir();
 const liveCodexHome = join(liveHome, ".codex");
 const liveAutodevHome = join(liveHome, ".autodev");
-const isPreserveLiveEnvironment =
-  process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
+const isPreserveLiveEnvironment = process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
 
-if (
-  !isPreserveLiveEnvironment &&
-  (!process.env.CODEX_HOME?.trim() ||
-    isWithinOrEqual(liveCodexHome, process.env.CODEX_HOME))
-) {
-  process.env.CODEX_HOME = realpathSync(
-    mkdtempSync(join(tmpdir(), "autodev-test-codex-home-"))
-  );
+if (!isPreserveLiveEnvironment && (!process.env.CODEX_HOME?.trim() || isWithinOrEqual(liveCodexHome, process.env.CODEX_HOME))) {
+    process.env.CODEX_HOME = realpathSync(mkdtempSync(join(tmpdir(), "autodev-test-codex-home-")));
 }
 
 if (
-  !isPreserveLiveEnvironment &&
-  process.env.AUTODEV_HOME?.trim() &&
-  (isWithinOrEqual(liveAutodevHome, process.env.AUTODEV_HOME) ||
-    isWithinOrEqual(liveCodexHome, process.env.AUTODEV_HOME))
+    !isPreserveLiveEnvironment &&
+    process.env.AUTODEV_HOME?.trim() &&
+    (isWithinOrEqual(liveAutodevHome, process.env.AUTODEV_HOME) || isWithinOrEqual(liveCodexHome, process.env.AUTODEV_HOME))
 ) {
-  delete process.env.AUTODEV_HOME;
+    delete process.env.AUTODEV_HOME;
 }
 
 if (
-  !isPreserveLiveEnvironment &&
-  (process.env.CODEX_ROUTER_STATE_FILE === undefined ||
-    isWithinOrEqual(liveCodexHome, process.env.CODEX_ROUTER_STATE_FILE))
+    !isPreserveLiveEnvironment &&
+    (process.env.CODEX_ROUTER_STATE_FILE === undefined || isWithinOrEqual(liveCodexHome, process.env.CODEX_ROUTER_STATE_FILE))
 ) {
-  process.env.CODEX_ROUTER_STATE_FILE = join(
-    mkdtempSync(join(tmpdir(), "autodev-test-router-state-")),
-    "codex-router-state.json"
-  );
+    process.env.CODEX_ROUTER_STATE_FILE = join(mkdtempSync(join(tmpdir(), "autodev-test-router-state-")), "codex-router-state.json");
 }
 
 // Strip inherited live Runtime listener, socket, control-plane, and telemetry
 // variables so running tests inside an operator or agent session never binds
 // live sockets, alters live journals, or exports fixture spans to OpenLIT.
 if (!isPreserveLiveEnvironment) {
-  const inheritedLiveVariables = [
-    "AUTODEV_XACPX_ORCHESTRATION_SOCKET",
-    "AUTODEV_WORKER_XACPX_SOCKET",
-    "AUTODEV_ROUTER_CONTROL_SOCKET",
-    "AUTODEV_ROUTER_SHARED_STATE_SOCKET",
-    "AUTODEV_ROUTER_WORKER_GENERATION",
-    "AUTODEV_CONTROL_API_TOKEN",
-    "AUTODEV_CONTROL_API_LISTEN_HOST",
-    "AUTODEV_CONTROL_API_LISTEN_PORT",
-    "AUTODEV_CONTROL_VIEWERS",
-    "AUTODEV_CONTROL_OPERATORS",
-    "AUTODEV_OPENLIT_USAGE_TOKEN",
-    "AUTODEV_OPENLIT_SECRET_FILE",
-    "AUTODEV_MCP_POOL_PORT",
-    "AUTODEV_MCP_POOL_TOKEN",
-    "AUTODEV_MCP_GATEWAY_URL",
-    "CODEX_ROUTER_CONFIG_FILE",
-    "CODEX_ROUTER_CODEX_CONFIG_FILE",
-    "CODEX_MODEL_ROUTER_HOST",
-    "CODEX_MODEL_ROUTER_PORT"
-  ];
-  for (const name of inheritedLiveVariables) {
-    delete process.env[name];
-  }
+    const inheritedLiveVariables = [
+        "AUTODEV_XACPX_ORCHESTRATION_SOCKET",
+        "AUTODEV_WORKER_XACPX_SOCKET",
+        "AUTODEV_ROUTER_CONTROL_SOCKET",
+        "AUTODEV_ROUTER_SHARED_STATE_SOCKET",
+        "AUTODEV_ROUTER_WORKER_GENERATION",
+        "AUTODEV_CONTROL_API_TOKEN",
+        "AUTODEV_CONTROL_API_LISTEN_HOST",
+        "AUTODEV_CONTROL_API_LISTEN_PORT",
+        "AUTODEV_CONTROL_VIEWERS",
+        "AUTODEV_CONTROL_OPERATORS",
+        "AUTODEV_OPENLIT_USAGE_TOKEN",
+        "AUTODEV_OPENLIT_SECRET_FILE",
+        "AUTODEV_MCP_POOL_PORT",
+        "AUTODEV_MCP_POOL_TOKEN",
+        "AUTODEV_MCP_GATEWAY_URL",
+        "CODEX_ROUTER_CONFIG_FILE",
+        "CODEX_ROUTER_CODEX_CONFIG_FILE",
+        "CODEX_MODEL_ROUTER_HOST",
+        "CODEX_MODEL_ROUTER_PORT"
+    ];
+    for (const name of inheritedLiveVariables) {
+        delete process.env[name];
+    }
 }
 
 for (const name of Object.keys(process.env)) {
-  if (name.startsWith("OTEL_EXPORTER_OTLP_")) delete process.env[name];
+    if (name.startsWith("OTEL_EXPORTER_OTLP_")) delete process.env[name];
 }
 
 // Keep unit tests isolated from the operator's live macOS Keychain items;
 // tests that exercise Keychain integration explicitly opt back in.
 if (process.env.AUTODEV_DISABLE_KEYCHAIN === undefined) {
-  process.env.AUTODEV_DISABLE_KEYCHAIN = "1";
+    process.env.AUTODEV_DISABLE_KEYCHAIN = "1";
 }

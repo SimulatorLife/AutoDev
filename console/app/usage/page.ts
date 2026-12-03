@@ -8,7 +8,11 @@ import {
 import type { Metadata } from "next";
 import React from "react";
 
-import { type SessionDiagnosticsFailure, SessionDiagnosticsView, type SessionDiagnosticsViewState } from "../../src/features/usage/SessionDiagnosticsView.ts";
+import {
+    type SessionDiagnosticsFailure,
+    SessionDiagnosticsView,
+    type SessionDiagnosticsViewState
+} from "../../src/features/usage/SessionDiagnosticsView.ts";
 import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView } from "../../src/features/usage/UsageView.ts";
@@ -236,7 +240,10 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const selection: UsageFilterSelection = state.selection;
     const queryString = selectionQueryString(selection);
     if (!isHistoricalUsageSelection(selection)) {
-        const [live, mcpRuntimeResult] = await Promise.all([loadUsageActiveSessions(config ?? null), config ? fetchMcpRuntime(config) : Promise.resolve(null)]);
+        const [live, mcpRuntimeResult] = await Promise.all([
+            loadUsageActiveSessions(config ?? null),
+            config ? fetchMcpRuntime(config) : Promise.resolve(null)
+        ]);
         const liveObservedAt = new Date().toISOString();
         if (live.kind === NOT_CONFIGURED) {
             return React.createElement(
@@ -404,7 +411,10 @@ Only the selected view is read: the fleet scan walks every recent session's
 rollout, and the hook summary reads the whole hook log, so neither is worth
 reading for a page that will not show it.
 */
-async function renderFleetView(state: ReturnType<typeof usageViewStateFromSearchParameters>, config: ControlApiConfig | null): Promise<React.JSX.Element> {
+async function renderFleetView(
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
     if (state.view === "overview") {
         return React.createElement(UsageFleetDiagnosticsView, {
             view: "overview",
@@ -521,7 +531,9 @@ async function renderSessionScopedPage(
                       },
                       config
                   );
-                  return result.kind === "ok" ? { kind: "ok" as const, report: result.data } : { kind: "failed" as const, failure: controlApiFailure(result) };
+                  return result.kind === "ok"
+                      ? { kind: "ok" as const, report: result.data }
+                      : { kind: "failed" as const, failure: controlApiFailure(result) };
               })(),
         loadOpenLITSessionUsage(sessionId, sessionQuerySelection(state.selection), {
             limit: viewState.spanLimit,

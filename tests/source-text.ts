@@ -7,8 +7,8 @@ and drop the padding inside parentheses and square brackets. Object braces
 keep theirs, as Prettier writes `{ key }`.
 */
 export function normalizedSource(text: string): string {
-  return text
-    .replaceAll(/\s+/g, " ")
-    .replaceAll(/([([]) /g, "$1")
-    .replaceAll(/ ([)\]])/g, "$1");
+    return text
+        .replaceAll(/\s+/g, " ")
+        .replaceAll(/([([]) /g, "$1")
+        .replaceAll(/ ([)\]])/g, "$1");
 }

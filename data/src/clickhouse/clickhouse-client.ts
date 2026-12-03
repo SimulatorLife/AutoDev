@@ -53,55 +53,55 @@ an explicit `undefined` as incompatible with `signal?: AbortSignal | null`,
 and `null` is what `fetch` reads as "no signal".
 */
 export function requestSignal(timeoutMs: number): AbortSignal | null {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return null;
-  return AbortSignal.timeout(timeoutMs);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return null;
+    return AbortSignal.timeout(timeoutMs);
 }
 
 export interface ParameterizedQuery {
-  readonly query: string;
-  readonly params: Record<string, string | number | boolean>;
+    readonly query: string;
+    readonly params: Record<string, string | number | boolean>;
 }
 
 export class ClickHouseTelemetryClient {
-  readonly endpoint: string;
+    readonly endpoint: string;
 
-  constructor(endpoint = DEFAULT_CLICKHOUSE_URL) {
-    this.endpoint = endpoint;
-  }
-
-  buildTraceQuery(options: {
-    serviceName: string;
-    startTime: string;
-    endTime: string;
-    limit?: number;
-    filters?: Record<string, string>;
-  }): ParameterizedQuery {
-    const parameters: Record<string, string | number | boolean> = {
-      service: options.serviceName,
-      start: options.startTime,
-      end: options.endTime,
-      limit: options.limit ?? 100
-    };
-
-    let query =
-      "SELECT TraceId, SpanId, SpanName, Duration, StatusCode, ServiceName " +
-      "FROM otel_traces WHERE ServiceName = {service:String} " +
-      "AND Timestamp >= {start:DateTime64} AND Timestamp <= {end:DateTime64}";
-
-    if (options.filters) {
-      let filterIndex = 0;
-      for (const [key, value] of Object.entries(options.filters)) {
-        const parameterKey = `f_${filterIndex}`;
-        parameters[parameterKey] = value;
-        query += ` AND SpanAttributes['${key}'] = {${parameterKey}:String}`;
-        filterIndex += 1;
-      }
+    constructor(endpoint = DEFAULT_CLICKHOUSE_URL) {
+        this.endpoint = endpoint;
     }
 
-    query += " ORDER BY Timestamp DESC LIMIT {limit:UInt32}";
+    buildTraceQuery(options: {
+        serviceName: string;
+        startTime: string;
+        endTime: string;
+        limit?: number;
+        filters?: Record<string, string>;
+    }): ParameterizedQuery {
+        const parameters: Record<string, string | number | boolean> = {
+            service: options.serviceName,
+            start: options.startTime,
+            end: options.endTime,
+            limit: options.limit ?? 100
+        };
 
-    return { query, params: parameters };
-  }
+        let query =
+            "SELECT TraceId, SpanId, SpanName, Duration, StatusCode, ServiceName " +
+            "FROM otel_traces WHERE ServiceName = {service:String} " +
+            "AND Timestamp >= {start:DateTime64} AND Timestamp <= {end:DateTime64}";
+
+        if (options.filters) {
+            let filterIndex = 0;
+            for (const [key, value] of Object.entries(options.filters)) {
+                const parameterKey = `f_${filterIndex}`;
+                parameters[parameterKey] = value;
+                query += ` AND SpanAttributes['${key}'] = {${parameterKey}:String}`;
+                filterIndex += 1;
+            }
+        }
+
+        query += " ORDER BY Timestamp DESC LIMIT {limit:UInt32}";
+
+        return { query, params: parameters };
+    }
 }
 
 /**
@@ -117,21 +117,21 @@ this helper exists to close.
 export type ClickHouseParameterValue = string | number | boolean;
 
 function clickHouseParameterLiteral(value: ClickHouseParameterValue): string {
-  if (typeof value === "boolean") return value ? "1" : "0";
-  return String(value);
+    if (typeof value === "boolean") return value ? "1" : "0";
+    return String(value);
 }
 
 /**
 Raised when a parameterized ClickHouse statement itself fails.
 */
 export class ClickHouseStatementError extends Error {
-  readonly status: number;
+    readonly status: number;
 
-  constructor(status: number, body: string) {
-    super(`ClickHouse statement failed (${status}): ${body}`);
-    this.name = "ClickHouseStatementError";
-    this.status = status;
-  }
+    constructor(status: number, body: string) {
+        super(`ClickHouse statement failed (${status}): ${body}`);
+        this.name = "ClickHouseStatementError";
+        this.status = status;
+    }
 }
 
 /**
@@ -156,47 +156,45 @@ request to be wrong.
 ceiling.
 */
 export function runParameterizedClickHouseStatement(
-  endpoint: string,
-  query: string,
-  parameters: Readonly<Record<string, ClickHouseParameterValue>> = {},
-  options: {
-    readonly fetchImpl?: typeof fetch;
-    readonly body?: string;
-    readonly contentType?: string;
-    readonly timeoutMs?: number;
-  } = {}
+    endpoint: string,
+    query: string,
+    parameters: Readonly<Record<string, ClickHouseParameterValue>> = {},
+    options: {
+        readonly fetchImpl?: typeof fetch;
+        readonly body?: string;
+        readonly contentType?: string;
+        readonly timeoutMs?: number;
+    } = {}
 ): Promise<string> {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const url = new URL(endpoint);
-  url.searchParams.set("query", query);
-  for (const [name, value] of Object.entries(parameters)) {
-    url.searchParams.set(`param_${name}`, clickHouseParameterLiteral(value));
-  }
-  const maxRetries = 2;
-  return withClickHouseConnectionRetry(
-    async () => {
-      const response = await fetchImpl(url.toString(), {
-        method: "POST",
-        ...(options.body !== undefined && {
-          headers: {
-            "Content-Type": options.contentType ?? "application/json"
-          },
-          body: options.body
-        }),
-        signal: requestSignal(
-          options.timeoutMs ?? DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS
-        )
-      });
-      if (!response.ok) {
-        const failureBody = await response.text();
-        throw new ClickHouseStatementError(response.status, failureBody);
-      }
-      // The body is read inside the attempt so a truncated response is
-      // retried with the request rather than surfaced as a partial result.
-      // The promise is returned rather than awaited: the retry helper awaits
-      // the attempt itself, so a truncated read still fails the attempt.
-      return response.text();
-    },
-    { maxRetries }
-  );
+    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    const url = new URL(endpoint);
+    url.searchParams.set("query", query);
+    for (const [name, value] of Object.entries(parameters)) {
+        url.searchParams.set(`param_${name}`, clickHouseParameterLiteral(value));
+    }
+    const maxRetries = 2;
+    return withClickHouseConnectionRetry(
+        async () => {
+            const response = await fetchImpl(url.toString(), {
+                method: "POST",
+                ...(options.body !== undefined && {
+                    headers: {
+                        "Content-Type": options.contentType ?? "application/json"
+                    },
+                    body: options.body
+                }),
+                signal: requestSignal(options.timeoutMs ?? DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS)
+            });
+            if (!response.ok) {
+                const failureBody = await response.text();
+                throw new ClickHouseStatementError(response.status, failureBody);
+            }
+            // The body is read inside the attempt so a truncated response is
+            // retried with the request rather than surfaced as a partial result.
+            // The promise is returned rather than awaited: the retry helper awaits
+            // the attempt itself, so a truncated read still fails the attempt.
+            return response.text();
+        },
+        { maxRetries }
+    );
 }

@@ -28,47 +28,35 @@ and the path came out as `.rulesync0/1commands1/2advance-autodev.md2`, which
 is a corrupt identifier on a column whose entire job is to be exact.
 */
 export function pathSegments(path: string): React.ReactNode[] {
-  return path
-    .split("/")
-    .flatMap((part, index) =>
-      index === 0
-        ? part === ""
-          ? []
-          : [part]
-        : [
-            "/",
-            React.createElement("wbr", { key: `wbr-${index}` }),
-            ...(part === "" ? [] : [part])
-          ]
-    );
+    return path
+        .split("/")
+        .flatMap((part, index) =>
+            index === 0 ? (part === "" ? [] : [part]) : ["/", React.createElement("wbr", { key: `wbr-${index}` }), ...(part === "" ? [] : [part])]
+        );
 }
 
 export interface PathTextProperties {
-  /**
+    /**
   The path exactly as it should be copied; never shortened.
   */
-  readonly path: string;
-  /**
+    readonly path: string;
+    /**
   Typography for the cell. Defaults to the shared monospace meta style.
   */
-  readonly className?: string | undefined;
-  /**
+    readonly className?: string | undefined;
+    /**
   Extra hover text; the path itself is always the fallback.
   */
-  readonly title?: string | undefined;
+    readonly title?: string | undefined;
 }
 
-export function PathText({
-  path,
-  className,
-  title
-}: PathTextProperties): React.JSX.Element {
-  return React.createElement(
-    "span",
-    {
-      className: className ?? "font-mono text-fg-secondary break-normal",
-      title: title ?? path
-    },
-    ...pathSegments(path)
-  );
+export function PathText({ path, className, title }: PathTextProperties): React.JSX.Element {
+    return React.createElement(
+        "span",
+        {
+            className: className ?? "font-mono text-fg-secondary break-normal",
+            title: title ?? path
+        },
+        ...pathSegments(path)
+    );
 }

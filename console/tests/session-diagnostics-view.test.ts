@@ -1,139 +1,171 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  isSessionDiagnosticsReport,
-  isSessionFleetScanResponse
-} from "@simulatorlife/autodev-core";
+import { isSessionDiagnosticsReport, isSessionFleetScanResponse } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import {
-  DIAGNOSTICS_SESSION_ID,
-  fleetScanResponse,
-  sessionDiagnosticsReport
-} from "../e2e/session-diagnostics-fixture.ts";
-import {
-  InlineDisplayToggle,
-  nextRepresentationIndex
-} from "../src/components/ui/InlineDisplayToggle.ts";
-import {
-  measureRepresentations,
-  measureText
-} from "../src/components/ui/measure.ts";
-import {
-  SessionDiagnosticsView,
-  type SessionDiagnosticsViewState
-} from "../src/features/usage/SessionDiagnosticsView.ts";
+import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
+import { InlineDisplayToggle, nextRepresentationIndex } from "../src/components/ui/InlineDisplayToggle.ts";
+import { measureRepresentations, measureText } from "../src/components/ui/measure.ts";
+import { SessionDiagnosticsView, type SessionDiagnosticsViewState } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { UsageFleetDiagnosticsView } from "../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { usageSessionHref } from "../src/lib/routes.ts";
 
 function render(
-  tab: string,
-  threadId?: string,
-  report = sessionDiagnosticsReport(),
-  customRange?: SessionDiagnosticsViewState["customRange"]
+    tab: string,
+    threadId?: string,
+    report = sessionDiagnosticsReport(),
+    customRange?: SessionDiagnosticsViewState["customRange"]
 ): string {
-  assert.ok(isSessionDiagnosticsReport(report));
-  const state: SessionDiagnosticsViewState = {
-    sessionId: DIAGNOSTICS_SESSION_ID,
-    range: customRange ? "CUSTOM" : "24H",
-    ...(customRange && { customRange }),
-    tab,
-    spanOffset: 0,
-    spanLimit: 50,
-    spanSort: "desc",
-    eventsOffset: 0,
-    eventsLimit: 50,
-    itemsOffset: 0,
-    itemsLimit: 50,
-    threadId,
-    failureCategory: undefined
-  };
-  return renderToStaticMarkup(
-    SessionDiagnosticsView({
-      state,
-      report,
-      diagnosticsFailure: null,
-      spans: null,
-      spansFailure: null,
-      spanHrefFor: () => "/usage"
-    })
-  );
+    assert.ok(isSessionDiagnosticsReport(report));
+    const state: SessionDiagnosticsViewState = {
+        sessionId: DIAGNOSTICS_SESSION_ID,
+        range: customRange ? "CUSTOM" : "24H",
+        ...(customRange && { customRange }),
+        tab,
+        spanOffset: 0,
+        spanLimit: 50,
+        spanSort: "desc",
+        eventsOffset: 0,
+        eventsLimit: 50,
+        itemsOffset: 0,
+        itemsLimit: 50,
+        threadId,
+        failureCategory: undefined
+    };
+    return renderToStaticMarkup(
+        SessionDiagnosticsView({
+            state,
+            report,
+            diagnosticsFailure: null,
+            spans: null,
+            spansFailure: null,
+            spanHrefFor: () => "/usage"
+        })
+    );
 }
 
 test("session navigation keeps the exact custom historical date bounds", () => {
-  const customRange = { startDate: "2026-09-03", endDate: "2026-09-08" };
-  for (const tab of ["overview", "threads", "failures", "requests", "spans"]) {
-    const markup = render(tab, undefined, sessionDiagnosticsReport(), customRange);
-    const links = [...markup.matchAll(/href="(\/usage\?[^"]+)"/gu)]
-      .map((match) => {
-        const href = match[1];
-        assert.ok(href);
-        return new URL(href.replaceAll("&amp;", "&"), "https://console.invalid").searchParams;
-      })
-      .filter((params) => params.get("sessionId") === DIAGNOSTICS_SESSION_ID);
-    assert.ok(links.length >= 5, tab);
-    for (const params of links) {
-      assert.equal(params.get("range"), "CUSTOM");
-      assert.equal(params.get("startDate"), customRange.startDate);
-      assert.equal(params.get("endDate"), customRange.endDate);
+    const customRange = { startDate: "2026-09-03", endDate: "2026-09-08" };
+    for (const tab of ["overview", "threads", "failures", "requests", "spans"]) {
+        const markup = render(tab, undefined, sessionDiagnosticsReport(), customRange);
+        const links = [...markup.matchAll(/href="(\/usage\?[^"]+)"/gu)]
+            .map((match) => {
+                const href = match[1];
+                assert.ok(href);
+                return new URL(href.replaceAll("&amp;", "&"), "https://console.invalid").searchParams;
+            })
+            .filter((params) => params.get("sessionId") === DIAGNOSTICS_SESSION_ID);
+        assert.ok(links.length >= 5, tab);
+        for (const params of links) {
+            assert.equal(params.get("range"), "CUSTOM");
+            assert.equal(params.get("startDate"), customRange.startDate);
+            assert.equal(params.get("endDate"), customRange.endDate);
+        }
     }
-  }
 });
 
 test("shared session URL builder preserves custom span paging and preset scope", () => {
-  const scope = {
-    sessionId: DIAGNOSTICS_SESSION_ID,
-    range: "CUSTOM",
-    customRange: { startDate: "2026-09-03", endDate: "2026-09-08" },
-    tab: "spans"
-  };
-  const changes = { spanOffset: 200, spanLimit: 50, spanSort: "asc", spanId: "abc" };
-  const params = new URL(usageSessionHref(scope, changes), "https://console.invalid").searchParams;
-  assert.equal(params.get("sessionId"), DIAGNOSTICS_SESSION_ID);
-  assert.equal(params.get("startDate"), scope.customRange.startDate);
-  assert.equal(params.get("endDate"), scope.customRange.endDate);
-  assert.equal(params.get("spanOffset"), "200");
-  assert.equal(params.get("spanId"), "abc");
-  const preset = new URL(usageSessionHref({ ...scope, range: "24H" }, changes), "https://console.invalid").searchParams;
-  assert.equal(preset.get("range"), "24H");
-  assert.equal(preset.has("startDate"), false);
-  assert.equal(preset.has("endDate"), false);
+    const scope = {
+        sessionId: DIAGNOSTICS_SESSION_ID,
+        range: "CUSTOM",
+        customRange: { startDate: "2026-09-03", endDate: "2026-09-08" },
+        tab: "spans"
+    };
+    const changes = { spanOffset: 200, spanLimit: 50, spanSort: "asc", spanId: "abc" };
+    const params = new URL(usageSessionHref(scope, changes), "https://console.invalid").searchParams;
+    assert.equal(params.get("sessionId"), DIAGNOSTICS_SESSION_ID);
+    assert.equal(params.get("startDate"), scope.customRange.startDate);
+    assert.equal(params.get("endDate"), scope.customRange.endDate);
+    assert.equal(params.get("spanOffset"), "200");
+    assert.equal(params.get("spanId"), "abc");
+    const preset = new URL(usageSessionHref({ ...scope, range: "24H" }, changes), "https://console.invalid").searchParams;
+    assert.equal(preset.get("range"), "24H");
+    assert.equal(preset.has("startDate"), false);
+    assert.equal(preset.has("endDate"), false);
 });
 
 test("the threads table shows authoritative per-thread routed providers", () => {
-  const report = sessionDiagnosticsReport();
-  assert.ok(isSessionDiagnosticsReport(report));
-  const summary = report.router[0];
-  assert.ok(summary);
-  const markup = render("overview");
-  for (const header of ["Role", "Routed provider(s)", "Model"]) {
-    assert.ok(markup.includes(`>${header}<`));
-  }
-  assert.match(markup, />orchestrator</);
-  // A thread the router saw shows the upstream models it was served by...
-  assert.match(markup, />gemini → sonnet</);
-  // ...and one it did not see falls back to the model Codex requested.
-  assert.match(markup, />autodev\/orchestrator</);
-  assert.match(markup, />antigravity → claude</);
-  assert.doesNotMatch(markup, />local_model_router</);
+    const report = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(report));
+    const summary = report.router[0];
+    assert.ok(summary);
+    const markup = render("overview");
+    for (const header of ["Role", "Routed provider(s)", "Model"]) {
+        assert.ok(markup.includes(`>${header}<`));
+    }
+    assert.match(markup, />orchestrator</);
+    // A thread the router saw shows the upstream models it was served by...
+    assert.match(markup, />gemini → sonnet</);
+    // ...and one it did not see falls back to the model Codex requested.
+    assert.match(markup, />autodev\/orchestrator</);
+    assert.match(markup, />antigravity → claude</);
+    assert.doesNotMatch(markup, />local_model_router</);
 });
 
 test("the session token card separates new input from cache re-reads", () => {
-  const markup = render("overview");
-  assert.match(markup, />Total tokens</);
-  assert.match(markup, /6,000 new \+ 4,000 cached in \/ 2,000 out/);
+    const markup = render("overview");
+    assert.match(markup, />Total tokens</);
+    assert.match(markup, /6,000 new \+ 4,000 cached in \/ 2,000 out/);
 });
 
 test("model-window router matches are explicitly identified instead of called partial evidence", () => {
-  const report = sessionDiagnosticsReport();
-  assert.ok(isSessionDiagnosticsReport(report));
-  const summary = report.router[0];
-  assert.ok(summary);
-  const markup = renderToStaticMarkup(
-    SessionDiagnosticsView({
-      state: {
+    const report = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(report));
+    const summary = report.router[0];
+    assert.ok(summary);
+    const markup = renderToStaticMarkup(
+        SessionDiagnosticsView({
+            state: {
+                sessionId: DIAGNOSTICS_SESSION_ID,
+                range: "24H",
+                tab: "overview",
+                spanOffset: 0,
+                spanLimit: 50,
+                spanSort: "desc",
+                eventsOffset: 0,
+                eventsLimit: 50,
+                itemsOffset: 0,
+                itemsLimit: 50,
+                threadId: undefined,
+                failureCategory: undefined
+            },
+            report: {
+                ...report,
+                router: [{ ...summary, matchedBy: "model-window" }]
+            },
+            diagnosticsFailure: null,
+            spans: null,
+            spansFailure: null,
+            spanHrefFor: () => "/usage"
+        })
+    );
+    assert.match(markup, /matched by model\/time window/);
+    assert.doesNotMatch(markup, /partial evidence/);
+});
+
+test("an unknown provider remains visible as a gap in the routed sequence", () => {
+    const report = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(report));
+    const summary = report.router[0];
+    assert.ok(summary);
+    const markup = render("overview", undefined, {
+        ...report,
+        router: [{ ...summary, providerSequence: ["claude", "?", "openai"] }]
+    });
+    assert.match(markup, />claude → Unknown provider → openai</);
+    const requestMarkup = render("requests", undefined, {
+        ...report,
+        router: [{ ...summary, providerSequence: ["claude", "?", "openai"] }]
+    });
+    assert.match(requestMarkup, />claude → Unknown provider → openai</);
+});
+
+test("a thread with no observed provider reads Not observed", () => {
+    const report = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(report));
+    const state = {
         sessionId: DIAGNOSTICS_SESSION_ID,
         range: "24H",
         tab: "overview",
@@ -146,195 +178,144 @@ test("model-window router matches are explicitly identified instead of called pa
         itemsLimit: 50,
         threadId: undefined,
         failureCategory: undefined
-      },
-      report: {
-        ...report,
-        router: [{ ...summary, matchedBy: "model-window" }]
-      },
-      diagnosticsFailure: null,
-      spans: null,
-      spansFailure: null,
-      spanHrefFor: () => "/usage"
-    })
-  );
-  assert.match(markup, /matched by model\/time window/);
-  assert.doesNotMatch(markup, /partial evidence/);
-});
-
-test("an unknown provider remains visible as a gap in the routed sequence", () => {
-  const report = sessionDiagnosticsReport();
-  assert.ok(isSessionDiagnosticsReport(report));
-  const summary = report.router[0];
-  assert.ok(summary);
-  const markup = render("overview", undefined, {
-    ...report,
-    router: [{ ...summary, providerSequence: ["claude", "?", "openai"] }]
-  });
-  assert.match(markup, />claude → Unknown provider → openai</);
-  const requestMarkup = render("requests", undefined, {
-    ...report,
-    router: [{ ...summary, providerSequence: ["claude", "?", "openai"] }]
-  });
-  assert.match(requestMarkup, />claude → Unknown provider → openai</);
-});
-
-test("a thread with no observed provider reads Not observed", () => {
-  const report = sessionDiagnosticsReport();
-  assert.ok(isSessionDiagnosticsReport(report));
-  const state = {
-    sessionId: DIAGNOSTICS_SESSION_ID,
-    range: "24H",
-    tab: "overview",
-    spanOffset: 0,
-    spanLimit: 50,
-    spanSort: "desc",
-    eventsOffset: 0,
-    eventsLimit: 50,
-    itemsOffset: 0,
-    itemsLimit: 50,
-    threadId: undefined,
-    failureCategory: undefined
-  } as const satisfies SessionDiagnosticsViewState;
-  const [first, ...rest] = report.threads;
-  assert.ok(first);
-  const markup = renderToStaticMarkup(
-    SessionDiagnosticsView({
-      state,
-      report: {
-        ...report,
-        threads: [{ ...first, modelProvider: null, model: null }, ...rest],
-        router: []
-      },
-      diagnosticsFailure: null,
-      spans: null,
-      spansFailure: null,
-      spanHrefFor: () => "/usage"
-    })
-  );
-  assert.ok((markup.match(/Not observed/g) ?? []).length >= 2);
+    } as const satisfies SessionDiagnosticsViewState;
+    const [first, ...rest] = report.threads;
+    assert.ok(first);
+    const markup = renderToStaticMarkup(
+        SessionDiagnosticsView({
+            state,
+            report: {
+                ...report,
+                threads: [{ ...first, modelProvider: null, model: null }, ...rest],
+                router: []
+            },
+            diagnosticsFailure: null,
+            spans: null,
+            spansFailure: null,
+            spanHrefFor: () => "/usage"
+        })
+    );
+    assert.ok((markup.match(/Not observed/g) ?? []).length >= 2);
 });
 
 test("the initial developer prompt is a keyboard-operable inline toggle starting in bytes", () => {
-  const markup = render("threads", "01a0ba16-d54c-78f2-9367-3f80e9a8f75f");
-  assert.match(
-    markup,
-    /<button[^>]*data-inline-display-toggle="initial-developer-prompt"/
-  );
-  assert.match(markup, /type="button"/);
-  assert.match(markup, /decoration-dotted/);
-  assert.match(markup, /cursor-pointer/);
-  assert.match(markup, /data-representation="bytes"[^>]*>1,200 bytes</);
-  assert.match(markup, /Activate to show characters\./);
+    const markup = render("threads", "01a0ba16-d54c-78f2-9367-3f80e9a8f75f");
+    assert.match(markup, /<button[^>]*data-inline-display-toggle="initial-developer-prompt"/);
+    assert.match(markup, /type="button"/);
+    assert.match(markup, /decoration-dotted/);
+    assert.match(markup, /cursor-pointer/);
+    assert.match(markup, /data-representation="bytes"[^>]*>1,200 bytes</);
+    assert.match(markup, /Activate to show characters\./);
 });
 
 test("the inline toggle cycles bytes, characters, tokens and never invents a missing count", () => {
-  assert.equal(nextRepresentationIndex(0, 3), 1);
-  assert.equal(nextRepresentationIndex(1, 3), 2);
-  assert.equal(nextRepresentationIndex(2, 3), 0);
-  const bytes = { id: "bytes", value: 1200 } as const;
-  const chars = { id: "characters", value: null } as const;
-  assert.equal(measureText(bytes), "1,200 bytes");
-  assert.equal(measureText({ ...bytes, value: 1 }), "1 byte");
-  assert.equal(measureText(chars), "Not observed (characters)");
-  const markup = renderToStaticMarkup(
-    React.createElement(InlineDisplayToggle, {
-      label: "Size",
-      representations: measureRepresentations([bytes, chars])
-    })
-  );
-  assert.doesNotMatch(markup, /characters<\//);
+    assert.equal(nextRepresentationIndex(0, 3), 1);
+    assert.equal(nextRepresentationIndex(1, 3), 2);
+    assert.equal(nextRepresentationIndex(2, 3), 0);
+    const bytes = { id: "bytes", value: 1200 } as const;
+    const chars = { id: "characters", value: null } as const;
+    assert.equal(measureText(bytes), "1,200 bytes");
+    assert.equal(measureText({ ...bytes, value: 1 }), "1 byte");
+    assert.equal(measureText(chars), "Not observed (characters)");
+    const markup = renderToStaticMarkup(
+        React.createElement(InlineDisplayToggle, {
+            label: "Size",
+            representations: measureRepresentations([bytes, chars])
+        })
+    );
+    assert.doesNotMatch(markup, /characters<\//);
 });
 
 test("each thread lists the skills it read and the session lists which threads used each skill", () => {
-  const overview = render("overview");
-  assert.match(overview, />Skill usage</);
-  assert.match(overview, /autodev-session-diagnostics/);
-  assert.match(overview, /1 read/);
-  assert.match(overview, /ImplementationCoder/);
-  const detail = render("threads", "01a0ba16-d54c-78f2-9367-3f80e9a8f75f");
-  assert.match(detail, /Skills loaded by root/);
-  assert.match(detail, /\/repo\/\.agents\/skills: 2/);
+    const overview = render("overview");
+    assert.match(overview, />Skill usage</);
+    assert.match(overview, /autodev-session-diagnostics/);
+    assert.match(overview, /1 read/);
+    assert.match(overview, /ImplementationCoder/);
+    const detail = render("threads", "01a0ba16-d54c-78f2-9367-3f80e9a8f75f");
+    assert.match(detail, /Skills loaded by root/);
+    assert.match(detail, /\/repo\/\.agents\/skills: 2/);
 });
 
 test("SessionDiagnosticsView renders the observed client surface and falls back to Not observed", () => {
-  const observed = render("overview");
-  assert.match(observed, />CLI version<\/dt><dd[^>]*>0\.169\.0</);
-  assert.match(observed, />Client<\/dt><dd[^>]*>Codex app</);
+    const observed = render("overview");
+    assert.match(observed, />CLI version<\/dt><dd[^>]*>0\.169\.0</);
+    assert.match(observed, />Client<\/dt><dd[^>]*>Codex app</);
 
-  const base = sessionDiagnosticsReport();
-  assert.ok(isSessionDiagnosticsReport(base));
-  const unobserved = render("overview", undefined, {
-    ...base,
-    clientSurface: null
-  });
-  assert.match(unobserved, />Client<\/dt><dd[^>]*>Not observed</);
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const unobserved = render("overview", undefined, {
+        ...base,
+        clientSurface: null
+    });
+    assert.match(unobserved, />Client<\/dt><dd[^>]*>Not observed</);
 });
 
 test("UsageFleetDiagnosticsView recent sessions table renders a Client column", () => {
-  const scan = fleetScanResponse();
-  assert.ok(isSessionFleetScanResponse(scan));
-  const unobservedRow = {
-    ...scan.sessions[0]!,
-    id: "01a0ba20-d54c-78f2-9367-3f80e9a8f75f",
-    clientSurface: null
-  };
-  const markup = renderToStaticMarkup(
-    UsageFleetDiagnosticsView({
-      view: "sessions",
-      range: "24H",
-      scan: { ...scan, sessions: [scan.sessions[0]!, unobservedRow] },
-      scanFailure: null,
-      hooks: null,
-      hooksFailure: null,
-      hooksSinceDays: 7
-    })
-  );
-  assert.match(markup, />Client</);
-  assert.match(markup, />Codex app</);
-  assert.match(markup, />Not observed</);
+    const scan = fleetScanResponse();
+    assert.ok(isSessionFleetScanResponse(scan));
+    const unobservedRow = {
+        ...scan.sessions[0]!,
+        id: "01a0ba20-d54c-78f2-9367-3f80e9a8f75f",
+        clientSurface: null
+    };
+    const markup = renderToStaticMarkup(
+        UsageFleetDiagnosticsView({
+            view: "sessions",
+            range: "24H",
+            scan: { ...scan, sessions: [scan.sessions[0]!, unobservedRow] },
+            scanFailure: null,
+            hooks: null,
+            hooksFailure: null,
+            hooksSinceDays: 7
+        })
+    );
+    assert.match(markup, />Client</);
+    assert.match(markup, />Codex app</);
+    assert.match(markup, />Not observed</);
 });
 
 test("SessionDiagnosticsView renders ACP pin provider/model attribution directly and lists ACP session pins", () => {
-  const base = sessionDiagnosticsReport();
-  assert.ok(isSessionDiagnosticsReport(base));
-  const summary = base.router[0]!;
-  const pinnedReport = {
-    ...base,
-    acpPins: [
-      {
-        sessionId: "child-worker-1",
-        parentSessionId: `local:orchestrator:repo:${DIAGNOSTICS_SESSION_ID}`,
-        acpSessionId: summary.thread,
-        role: "worker",
-        provider: "claude",
-        model: "claude-sonnet-4-5",
-        reasoningEffort: "high",
-        transport: "acp" as const,
-        cwd: "/repo",
-        createdAt: "2026-11-27T10:00:00.000Z",
-        updatedAt: "2026-11-27T10:00:05.000Z",
-        closedAt: null
-      }
-    ],
-    router: [
-      {
-        ...summary,
-        matchedBy: "acp-pin" as const,
-        pinSessionId: "child-worker-1",
-        pinRole: "worker",
-        pinTransport: "acp" as const,
-        providerSequence: ["claude"],
-        modelSequence: ["claude-sonnet-4-5"]
-      }
-    ]
-  };
-  assert.ok(isSessionDiagnosticsReport(pinnedReport));
-  const overview = render("overview", undefined, pinnedReport);
-  assert.match(overview, /ACP session pins/u);
-  assert.match(overview, /child-worker-1/u);
-  assert.match(overview, />claude</u);
-  assert.doesNotMatch(overview, /claude \(matched by/u);
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const summary = base.router[0]!;
+    const pinnedReport = {
+        ...base,
+        acpPins: [
+            {
+                sessionId: "child-worker-1",
+                parentSessionId: `local:orchestrator:repo:${DIAGNOSTICS_SESSION_ID}`,
+                acpSessionId: summary.thread,
+                role: "worker",
+                provider: "claude",
+                model: "claude-sonnet-4-5",
+                reasoningEffort: "high",
+                transport: "acp" as const,
+                cwd: "/repo",
+                createdAt: "2026-11-27T10:00:00.000Z",
+                updatedAt: "2026-11-27T10:00:05.000Z",
+                closedAt: null
+            }
+        ],
+        router: [
+            {
+                ...summary,
+                matchedBy: "acp-pin" as const,
+                pinSessionId: "child-worker-1",
+                pinRole: "worker",
+                pinTransport: "acp" as const,
+                providerSequence: ["claude"],
+                modelSequence: ["claude-sonnet-4-5"]
+            }
+        ]
+    };
+    assert.ok(isSessionDiagnosticsReport(pinnedReport));
+    const overview = render("overview", undefined, pinnedReport);
+    assert.match(overview, /ACP session pins/u);
+    assert.match(overview, /child-worker-1/u);
+    assert.match(overview, />claude</u);
+    assert.doesNotMatch(overview, /claude \(matched by/u);
 
-  const requests = render("requests", undefined, pinnedReport);
-  assert.match(requests, />acp-pin</u);
+    const requests = render("requests", undefined, pinnedReport);
+    assert.match(requests, />acp-pin</u);
 });

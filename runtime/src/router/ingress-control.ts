@@ -2,12 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, realpathSync, rmSync } from "node:fs";
 import { lstat } from "node:fs/promises";
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse
-} from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
@@ -17,49 +12,31 @@ import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 import { writeErrorLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import {
-  ROUTER_INGRESS_CONTRACT_VERSION,
-  routerSharedStateSocketPath,
-  SHARED_ROUTER_STATE_CONTRACT_VERSION,
-  SHARED_ROUTER_STATE_RPC_ACTIONS
+    ROUTER_INGRESS_CONTRACT_VERSION,
+    routerSharedStateSocketPath,
+    SHARED_ROUTER_STATE_CONTRACT_VERSION,
+    SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
-import {
-  controlTokenFileForSocket,
-  readControlTokenFile,
-  replaceControlTokenFile
-} from "../shared/router-ingress-secret.ts";
-import {
-  ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
-  ROUTER_WORKER_STARTUP_TIMEOUT_MS
-} from "../shared/router-shutdown-budget.ts";
+import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
+import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
-  isRuntimeSourceGenerationName,
-  resolveRuntimeWorkerRelease,
-  RUNTIME_WORKER_ENTRY,
-  type RuntimeWorkerRelease,
-  verifyRuntimeWorkerRelease
+    isRuntimeSourceGenerationName,
+    resolveRuntimeWorkerRelease,
+    RUNTIME_WORKER_ENTRY,
+    type RuntimeWorkerRelease,
+    verifyRuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { isUnixSocketListening, listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import {
-  isUnixSocketListening,
-  listenOnOwnedUnixSocket
-} from "../shared/unix-socket-ownership.ts";
-import {
-  operatorRecoveryRequestSchema,
-  type XacpxOperatorRecoveryRequest
-} from "../shared/xacpx-recovery-contract.ts";
-import {
-  hasXacpxCoordinatorJournal,
-  XACPX_COORDINATOR_JOURNAL_ENV,
-  xacpxCheckpointRequiredVersion,
-  xacpxCoordinatorJournalDirectory
+    hasXacpxCoordinatorJournal,
+    XACPX_COORDINATOR_JOURNAL_ENV,
+    xacpxCheckpointRequiredVersion,
+    xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
-import {
-  createSerialQueue,
-  type RouterGenerationEndpoint,
-  type RouterIngress,
-  WORKER_EXECUTIONS_MESSAGE
-} from "./ingress.ts";
+import { createSerialQueue, type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
 import { XacpxOrchestrationSocketRouter } from "./xacpx-ipc-proxy.ts";
 
@@ -76,43 +53,42 @@ const STATUS_PATH = "/v1/status";
 const GENERATIONS_PATH = "/v1/generations";
 const ROLLBACK_PATH = "/v1/rollback";
 const ROTATE_SECRET_PATH = "/v1/control-secret/rotate";
-const GENERATION_RETIREMENT_PATH_PATTERN =
-  /^\/v1\/generations\/([a-zA-Z0-9._-]+)\/retirement$/u;
+const GENERATION_RETIREMENT_PATH_PATTERN = /^\/v1\/generations\/([a-zA-Z0-9._-]+)\/retirement$/u;
 
 export interface RouterIngressSupervisorOptions {
-  ingress: RouterIngress;
-  controlSocket: string;
-  releasesDirectory: string;
-  workerStartupTimeoutMs?: number;
-  workerShutdownTimeoutMs?: number;
-  sharedStateSocket?: string | null;
-  xacpxSocketPath?: string | null;
+    ingress: RouterIngress;
+    controlSocket: string;
+    releasesDirectory: string;
+    workerStartupTimeoutMs?: number;
+    workerShutdownTimeoutMs?: number;
+    sharedStateSocket?: string | null;
+    xacpxSocketPath?: string | null;
 }
 
 interface ActivationResult {
-  activeGenerationId: string;
-  retiringGenerationId: string | null;
+    activeGenerationId: string;
+    retiringGenerationId: string | null;
 }
 
 class NoRollbackTargetError extends Error {}
 
 interface GenerationSelection {
-  readonly id: string;
-  readonly releaseName: string;
+    readonly id: string;
+    readonly releaseName: string;
 }
 
 function readSelection(value: unknown): GenerationSelection | null {
-  if (value === undefined || value === null) return null;
-  if (
-    !isRecord(value) ||
-    typeof value.id !== "string" ||
-    !GENERATION_ID_PATTERN.test(value.id) ||
-    typeof value.releaseName !== "string" ||
-    !isRuntimeSourceGenerationName(value.releaseName)
-  ) {
-    throw new Error("Invalid saved Router generation selection");
-  }
-  return { id: value.id, releaseName: value.releaseName };
+    if (value === undefined || value === null) return null;
+    if (
+        !isRecord(value) ||
+        typeof value.id !== "string" ||
+        !GENERATION_ID_PATTERN.test(value.id) ||
+        typeof value.releaseName !== "string" ||
+        !isRuntimeSourceGenerationName(value.releaseName)
+    ) {
+        throw new Error("Invalid saved Router generation selection");
+    }
+    return { id: value.id, releaseName: value.releaseName };
 }
 
 /**
@@ -125,1077 +101,864 @@ explicit unavailable state rather than spinning). The generation that was
 active before the current one stays retained as the rollback target.
 */
 export class RouterIngressSupervisor {
-  readonly controlServer: Server;
-  readonly sharedStateServer: SharedRouterStateServer | null;
-  readonly xacpxSocketRouter: XacpxOrchestrationSocketRouter | null;
-  private readonly ingress: RouterIngress;
-  private readonly controlSocket: string;
-  private readonly generationsStateFile: string;
-  private closeControlSocket: (() => Promise<void>) | null = null;
-  private acceptingControlRequests = false;
-  private readonly controlTokenFile: string;
-  private readonly releasesDirectory: string;
-  private readonly xacpxJournalDirectory: string;
-  private readonly ingressReleaseName: string | null;
-  private ingressLease: number | null = null;
-  private readonly startupTimeoutMs: number;
-  private readonly shutdownTimeoutMs: number;
-  private readonly workers = new Map<string, ChildProcess>();
-  private readonly workerXacpxSockets = new Map<string, string>();
-  private readonly stoppingWorkers = new WeakMap<ChildProcess, Promise<void>>();
-  // Verified releases for all live workers and the retained rollback
-  // target. A retiring process still resolves modules from its own release.
-  private readonly releases = new Map<
-    string,
-    RuntimeWorkerRelease & { readonly lease: number }
-  >();
-  private readonly recoveringReleases = new Set<string>();
-  private readonly lifetime = new AbortController();
-  private readonly serialized = createSerialQueue();
-  private selected: GenerationSelection | null = null;
-  private rollbackGenerationId: string | null = null;
-  private crashStreak = 0;
-  private restartCount = 0;
+    readonly controlServer: Server;
+    readonly sharedStateServer: SharedRouterStateServer | null;
+    readonly xacpxSocketRouter: XacpxOrchestrationSocketRouter | null;
+    private readonly ingress: RouterIngress;
+    private readonly controlSocket: string;
+    private readonly generationsStateFile: string;
+    private closeControlSocket: (() => Promise<void>) | null = null;
+    private acceptingControlRequests = false;
+    private readonly controlTokenFile: string;
+    private readonly releasesDirectory: string;
+    private readonly xacpxJournalDirectory: string;
+    private readonly ingressReleaseName: string | null;
+    private ingressLease: number | null = null;
+    private readonly startupTimeoutMs: number;
+    private readonly shutdownTimeoutMs: number;
+    private readonly workers = new Map<string, ChildProcess>();
+    private readonly workerXacpxSockets = new Map<string, string>();
+    private readonly stoppingWorkers = new WeakMap<ChildProcess, Promise<void>>();
+    // Verified releases for all live workers and the retained rollback
+    // target. A retiring process still resolves modules from its own release.
+    private readonly releases = new Map<string, RuntimeWorkerRelease & { readonly lease: number }>();
+    private readonly recoveringReleases = new Set<string>();
+    private readonly lifetime = new AbortController();
+    private readonly serialized = createSerialQueue();
+    private selected: GenerationSelection | null = null;
+    private rollbackGenerationId: string | null = null;
+    private crashStreak = 0;
+    private restartCount = 0;
 
-  constructor(options: RouterIngressSupervisorOptions) {
-    if (
-      !path.isAbsolute(options.controlSocket) ||
-      !path.isAbsolute(options.releasesDirectory)
-    ) {
-      throw new Error(
-        "Ingress control socket and releases directory must be absolute"
-      );
-    }
-    this.ingress = options.ingress;
-    this.controlSocket = options.controlSocket;
-    this.generationsStateFile = path.join(
-      path.dirname(options.controlSocket),
-      "generations-state.json"
-    );
-    this.controlTokenFile = controlTokenFileForSocket(this.controlSocket);
-    this.releasesDirectory = options.releasesDirectory;
-    this.xacpxJournalDirectory = xacpxCoordinatorJournalDirectory(this.releasesDirectory);
-    // The loaded module identifies the ingress release independently of
-    // the worker generations it supervises.
-    const releaseDirectory = path.dirname(import.meta.dirname);
-    const releaseName = path.basename(releaseDirectory);
-    this.ingressReleaseName = isRuntimeSourceGenerationName(releaseName)
-      ? releaseName
-      : null;
-    if (
-      this.ingressReleaseName &&
-      path.dirname(releaseDirectory) !== realpathSync(this.releasesDirectory)
-    ) {
-      throw new Error(
-        "Installed ingress must run from the configured releases directory"
-      );
-    }
-    // Cold-loading a fresh `.src-<hash>` TypeScript worker graph during an
-    // install that is concurrently reconciling OpenLIT/Docker and Next.js can
-    // exceed 10 seconds under CPU contention; 20 seconds avoids false startup
-    // timeouts while still failing fast on real hangs (crash/syntax errors exit
-    // immediately via the child `exit` listener).
-    this.startupTimeoutMs =
-      options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
-    this.shutdownTimeoutMs =
-      options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
-    if (
-      !Number.isSafeInteger(this.shutdownTimeoutMs) ||
-      this.shutdownTimeoutMs < 1 ||
-      this.shutdownTimeoutMs > 2_147_483_647
-    ) {
-      throw new Error("Invalid ingress worker shutdown timeout");
-    }
-    this.sharedStateServer =
-      options.sharedStateSocket === null
-        ? null
-        : new SharedRouterStateServer({
-            socketPath:
-              options.sharedStateSocket ??
-              routerSharedStateSocketPath(options.controlSocket)
-          });
-    this.xacpxSocketRouter = options.xacpxSocketPath
-      ? new XacpxOrchestrationSocketRouter(
-          options.xacpxSocketPath,
-          (coordinatorSession, isClosingSession, request) => {
-            let checkpointVersion: 1 | 2 | null = null;
-            let isJournalExists = false;
-            if (coordinatorSession) {
-              try {
-                isJournalExists = hasXacpxCoordinatorJournal(
-                  this.xacpxJournalDirectory,
-                  coordinatorSession
-                );
-              } catch {
-                isJournalExists = true; // an inaccessible journal is not absent
-              }
-            }
-            if (coordinatorSession && request.registrationWorkspace) {
-              try {
-                checkpointVersion = xacpxCheckpointRequiredVersion(
-                  this.xacpxJournalDirectory,
-                  coordinatorSession,
-                  request.registrationWorkspace
-                );
-              } catch {
-                // Corrupt, inaccessible or still-owned checkpoints never grant recovery.
-              }
-            }
-            return this.ingress.admitXacpxRequest(
-              coordinatorSession,
-              isClosingSession,
-              {
-                ...request,
-                checkpointAvailable: checkpointVersion !== null,
-                journalExists: isJournalExists,
-                ...(checkpointVersion !== null && { checkpointVersion })
-              }
-            );
-          },
-          (coordinatorSession, generationId) =>
-            this.ingress.releaseXacpxCoordinator(
-              coordinatorSession,
-              generationId
-            )
-        )
-      : null;
-    this.controlServer = createServer((request, response) => {
-      void this.handle(request, response).catch(() => {
-        if (response.headersSent) {
-          response.destroy();
-        } else {
-          this.json(response, 500, { error: "internal_error" });
+    constructor(options: RouterIngressSupervisorOptions) {
+        if (!path.isAbsolute(options.controlSocket) || !path.isAbsolute(options.releasesDirectory)) {
+            throw new Error("Ingress control socket and releases directory must be absolute");
         }
-      });
-    });
-  }
-
-  async listen(): Promise<void> {
-    // The private control socket owns the supervisor's lifecycle and is
-    // acquired before starting either shared-state listener.
-    await this.assertPrivateSocketDirectory();
-    this.closeControlSocket = await listenOnOwnedUnixSocket(
-      this.controlServer,
-      this.controlSocket
-    );
-    try {
-      if (!readControlTokenFile(this.controlTokenFile)) {
-        throw new Error(
-          "The installer-provisioned Router control secret is missing or invalid; run the AutoDev installer"
-        );
-      }
-      if (this.ingressReleaseName) {
-        this.ingressLease = tryAcquireRuntimeDirectoryLease(
-          path.join(this.releasesDirectory, this.ingressReleaseName),
-          "shared"
-        );
-        if (this.ingressLease === null) {
-          throw new Error("Unable to hold the installed ingress release");
+        this.ingress = options.ingress;
+        this.controlSocket = options.controlSocket;
+        this.generationsStateFile = path.join(path.dirname(options.controlSocket), "generations-state.json");
+        this.controlTokenFile = controlTokenFileForSocket(this.controlSocket);
+        this.releasesDirectory = options.releasesDirectory;
+        this.xacpxJournalDirectory = xacpxCoordinatorJournalDirectory(this.releasesDirectory);
+        // The loaded module identifies the ingress release independently of
+        // the worker generations it supervises.
+        const releaseDirectory = path.dirname(import.meta.dirname);
+        const releaseName = path.basename(releaseDirectory);
+        this.ingressReleaseName = isRuntimeSourceGenerationName(releaseName) ? releaseName : null;
+        if (this.ingressReleaseName && path.dirname(releaseDirectory) !== realpathSync(this.releasesDirectory)) {
+            throw new Error("Installed ingress must run from the configured releases directory");
         }
-      }
-      this.ingress.openSessionHistory(
-        path.join(this.releasesDirectory, "run", "router-session-affinity")
-      );
-      await this.sharedStateServer?.listen();
-      await this.xacpxSocketRouter?.listen();
-      await this.restoreSelection();
-      if (this.ingressReleaseName)
-        this.persistGenerationsState({ required: true });
-      this.acceptingControlRequests = true;
-    } catch (error) {
-      try {
-        await this.close();
-      } catch {
-        // Preserve the startup failure.
-      }
-      throw error;
-    }
-  }
-
-  private selectionEntry(selection: GenerationSelection): string {
-    return path.join(
-      this.releasesDirectory,
-      selection.releaseName,
-      RUNTIME_WORKER_ENTRY
-    );
-  }
-
-  private async restoreSelection(): Promise<void> {
-    const content = privateRead(this.generationsStateFile);
-    if (!content) return;
-    const state: unknown = JSON.parse(content);
-    if (!isRecord(state)) throw new Error("Invalid Router generation state");
-    this.selected = readSelection(state.selected);
-    const rollback = readSelection(state.rollback);
-    if (!rollback) return;
-    if (!this.selected || rollback.id === this.selected.id) {
-      throw new Error("Invalid saved Router rollback target");
-    }
-    try {
-      const release = await resolveRuntimeWorkerRelease(
-        this.releasesDirectory,
-        this.selectionEntry(rollback)
-      );
-      if (release.name !== rollback.releaseName) {
-        throw new Error(
-          "Saved rollback release resolves to a different publication"
-        );
-      }
-      const lease = tryAcquireRuntimeDirectoryLease(
-        release.directory,
-        "shared"
-      );
-      if (lease === null)
-        throw new Error("Saved rollback release is unavailable");
-      this.releases.set(rollback.id, { ...release, lease });
-      this.rollbackGenerationId = rollback.id;
-    } catch (error) {
-      writeErrorLine(
-        `Router could not retain rollback generation ${rollback.id}: ${String(error)}`
-      );
-    }
-  }
-
-  async startInitialWorker(
-    initial: { id: string; entry: string } | null
-  ): Promise<void> {
-    await this.serialized(async () => {
-      if (this.ingress.getStatus().activeGenerationId) return;
-      const selected = this.selected;
-      if (!selected) {
-        if (initial) await this.activateNow(initial.id, initial.entry);
-        return;
-      }
-      const id =
-        selected.releaseName.slice(1) +
-        ".resume-" +
-        randomBytes(6).toString("hex");
-      try {
-        await this.activateNow(id, this.selectionEntry(selected), {
-          expectedReleaseName: selected.releaseName
+        // Cold-loading a fresh `.src-<hash>` TypeScript worker graph during an
+        // install that is concurrently reconciling OpenLIT/Docker and Next.js can
+        // exceed 10 seconds under CPU contention; 20 seconds avoids false startup
+        // timeouts while still failing fast on real hangs (crash/syntax errors exit
+        // immediately via the child `exit` listener).
+        this.startupTimeoutMs = options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
+        this.shutdownTimeoutMs = options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
+        if (!Number.isSafeInteger(this.shutdownTimeoutMs) || this.shutdownTimeoutMs < 1 || this.shutdownTimeoutMs > 2_147_483_647) {
+            throw new Error("Invalid ingress worker shutdown timeout");
+        }
+        this.sharedStateServer =
+            options.sharedStateSocket === null
+                ? null
+                : new SharedRouterStateServer({
+                      socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket)
+                  });
+        this.xacpxSocketRouter = options.xacpxSocketPath
+            ? new XacpxOrchestrationSocketRouter(
+                  options.xacpxSocketPath,
+                  (coordinatorSession, isClosingSession, request) => {
+                      let checkpointVersion: 1 | 2 | null = null;
+                      let isJournalExists = false;
+                      if (coordinatorSession) {
+                          try {
+                              isJournalExists = hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, coordinatorSession);
+                          } catch {
+                              isJournalExists = true; // an inaccessible journal is not absent
+                          }
+                      }
+                      if (coordinatorSession && request.registrationWorkspace) {
+                          try {
+                              checkpointVersion = xacpxCheckpointRequiredVersion(
+                                  this.xacpxJournalDirectory,
+                                  coordinatorSession,
+                                  request.registrationWorkspace
+                              );
+                          } catch {
+                              // Corrupt, inaccessible or still-owned checkpoints never grant recovery.
+                          }
+                      }
+                      return this.ingress.admitXacpxRequest(coordinatorSession, isClosingSession, {
+                          ...request,
+                          checkpointAvailable: checkpointVersion !== null,
+                          journalExists: isJournalExists,
+                          ...(checkpointVersion !== null && { checkpointVersion })
+                      });
+                  },
+                  (coordinatorSession, generationId) => this.ingress.releaseXacpxCoordinator(coordinatorSession, generationId)
+              )
+            : null;
+        this.controlServer = createServer((request, response) => {
+            void this.handle(request, response).catch(() => {
+                if (response.headersSent) {
+                    response.destroy();
+                } else {
+                    this.json(response, 500, { error: "internal_error" });
+                }
+            });
         });
-      } catch (error) {
-        writeErrorLine(
-          `Router could not resume generation ${selected.id}: ${String(error)}`
-        );
-      }
-    });
-  }
-
-  private async assertPrivateSocketDirectory(): Promise<void> {
-    const directory = await lstat(path.dirname(this.controlSocket));
-    if (
-      !directory.isDirectory() ||
-      (directory.mode & 0o077) !== 0 ||
-      directory.uid !== process.getuid?.()
-    ) {
-      throw new Error(
-        "Ingress control socket directory must be a private (0700) directory owned by this user"
-      );
     }
-  }
 
-  /**
+    async listen(): Promise<void> {
+        // The private control socket owns the supervisor's lifecycle and is
+        // acquired before starting either shared-state listener.
+        await this.assertPrivateSocketDirectory();
+        this.closeControlSocket = await listenOnOwnedUnixSocket(this.controlServer, this.controlSocket);
+        try {
+            if (!readControlTokenFile(this.controlTokenFile)) {
+                throw new Error("The installer-provisioned Router control secret is missing or invalid; run the AutoDev installer");
+            }
+            if (this.ingressReleaseName) {
+                this.ingressLease = tryAcquireRuntimeDirectoryLease(path.join(this.releasesDirectory, this.ingressReleaseName), "shared");
+                if (this.ingressLease === null) {
+                    throw new Error("Unable to hold the installed ingress release");
+                }
+            }
+            this.ingress.openSessionHistory(path.join(this.releasesDirectory, "run", "router-session-affinity"));
+            await this.sharedStateServer?.listen();
+            await this.xacpxSocketRouter?.listen();
+            await this.restoreSelection();
+            if (this.ingressReleaseName) this.persistGenerationsState({ required: true });
+            this.acceptingControlRequests = true;
+        } catch (error) {
+            try {
+                await this.close();
+            } catch {
+                // Preserve the startup failure.
+            }
+            throw error;
+        }
+    }
+
+    private selectionEntry(selection: GenerationSelection): string {
+        return path.join(this.releasesDirectory, selection.releaseName, RUNTIME_WORKER_ENTRY);
+    }
+
+    private async restoreSelection(): Promise<void> {
+        const content = privateRead(this.generationsStateFile);
+        if (!content) return;
+        const state: unknown = JSON.parse(content);
+        if (!isRecord(state)) throw new Error("Invalid Router generation state");
+        this.selected = readSelection(state.selected);
+        const rollback = readSelection(state.rollback);
+        if (!rollback) return;
+        if (!this.selected || rollback.id === this.selected.id) {
+            throw new Error("Invalid saved Router rollback target");
+        }
+        try {
+            const release = await resolveRuntimeWorkerRelease(this.releasesDirectory, this.selectionEntry(rollback));
+            if (release.name !== rollback.releaseName) {
+                throw new Error("Saved rollback release resolves to a different publication");
+            }
+            const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
+            if (lease === null) throw new Error("Saved rollback release is unavailable");
+            this.releases.set(rollback.id, { ...release, lease });
+            this.rollbackGenerationId = rollback.id;
+        } catch (error) {
+            writeErrorLine(`Router could not retain rollback generation ${rollback.id}: ${String(error)}`);
+        }
+    }
+
+    async startInitialWorker(initial: { id: string; entry: string } | null): Promise<void> {
+        await this.serialized(async () => {
+            if (this.ingress.getStatus().activeGenerationId) return;
+            const selected = this.selected;
+            if (!selected) {
+                if (initial) await this.activateNow(initial.id, initial.entry);
+                return;
+            }
+            const id = selected.releaseName.slice(1) + ".resume-" + randomBytes(6).toString("hex");
+            try {
+                await this.activateNow(id, this.selectionEntry(selected), {
+                    expectedReleaseName: selected.releaseName
+                });
+            } catch (error) {
+                writeErrorLine(`Router could not resume generation ${selected.id}: ${String(error)}`);
+            }
+        });
+    }
+
+    private async assertPrivateSocketDirectory(): Promise<void> {
+        const directory = await lstat(path.dirname(this.controlSocket));
+        if (!directory.isDirectory() || (directory.mode & 0o077) !== 0 || directory.uid !== process.getuid?.()) {
+            throw new Error("Ingress control socket directory must be a private (0700) directory owned by this user");
+        }
+    }
+
+    /**
   Explicit process teardown for tests and ingress shutdown. This is not
   called during generation cutover: retiring workers retain their admitted
   HTTP/SSE and XACPX requests until completion or the ingress drain deadline.
   */
-  async close(): Promise<void> {
-    const closeControlSocket = this.closeControlSocket;
-    if (!closeControlSocket) return;
-    this.closeControlSocket = null;
-    this.acceptingControlRequests = false;
-    this.lifetime.abort();
-    const workersClosed = await Promise.allSettled([
-      this.serialized(async () => {
-        await Promise.all(
-          Array.from(this.workers.values(), (child) => this.stopWorker(child))
-        );
-        this.workers.clear();
-        for (const generation of this.workerXacpxSockets.keys()) {
-          this.cleanupGenerationResources(generation);
+    async close(): Promise<void> {
+        const closeControlSocket = this.closeControlSocket;
+        if (!closeControlSocket) return;
+        this.closeControlSocket = null;
+        this.acceptingControlRequests = false;
+        this.lifetime.abort();
+        const workersClosed = await Promise.allSettled([
+            this.serialized(async () => {
+                await Promise.all(Array.from(this.workers.values(), (child) => this.stopWorker(child)));
+                this.workers.clear();
+                for (const generation of this.workerXacpxSockets.keys()) {
+                    this.cleanupGenerationResources(generation);
+                }
+                for (const release of this.releases.values()) closeSync(release.lease);
+                this.releases.clear();
+            })
+        ]);
+        const workersSocketsClosed = await Promise.allSettled([
+            this.xacpxSocketRouter?.close(),
+            this.sharedStateServer?.close(),
+            Promise.resolve().then(() => this.ingress.closeSessionHistory())
+        ]);
+        // Release the primary lock only after all subordinate owners finish.
+        const controlClosed = await Promise.allSettled([closeControlSocket()]);
+        if (this.ingressLease !== null) {
+            closeSync(this.ingressLease);
+            this.ingressLease = null;
         }
-        for (const release of this.releases.values()) closeSync(release.lease);
-        this.releases.clear();
-      })
-    ]);
-    const workersSocketsClosed = await Promise.allSettled([
-      this.xacpxSocketRouter?.close(),
-      this.sharedStateServer?.close(),
-      Promise.resolve().then(() => this.ingress.closeSessionHistory())
-    ]);
-    // Release the primary lock only after all subordinate owners finish.
-    const controlClosed = await Promise.allSettled([closeControlSocket()]);
-    if (this.ingressLease !== null) {
-      closeSync(this.ingressLease);
-      this.ingressLease = null;
+        const failures = [...workersClosed, ...workersSocketsClosed, ...controlClosed].filter((result) => result.status === "rejected");
+        if (failures.length > 0) {
+            throw new AggregateError(
+                failures.map((failure) => failure.reason),
+                "Could not close Router ingress"
+            );
+        }
     }
-    const failures = [
-      ...workersClosed,
-      ...workersSocketsClosed,
-      ...controlClosed
-    ].filter((result) => result.status === "rejected");
-    if (failures.length > 0) {
-      throw new AggregateError(
-        failures.map((failure) => failure.reason),
-        "Could not close Router ingress"
-      );
+
+    private authorized(request: IncomingMessage): boolean {
+        const authorization = request.headers.authorization;
+        if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
+        const token = readControlTokenFile(this.controlTokenFile);
+        if (!token) return false;
+        const expected = Buffer.from(token);
+        const actual = Buffer.from(authorization.slice(7));
+        return actual.length === expected.length && timingSafeEqual(actual, expected);
     }
-  }
 
-  private authorized(request: IncomingMessage): boolean {
-    const authorization = request.headers.authorization;
-    if (
-      typeof authorization !== "string" ||
-      !authorization.startsWith("Bearer ")
-    )
-      return false;
-    const token = readControlTokenFile(this.controlTokenFile);
-    if (!token) return false;
-    const expected = Buffer.from(token);
-    const actual = Buffer.from(authorization.slice(7));
-    return (
-      actual.length === expected.length && timingSafeEqual(actual, expected)
-    );
-  }
-
-  private json(response: ServerResponse, status: number, body: unknown): void {
-    response.writeHead(status, {
-      "content-type": "application/json",
-      "cache-control": "no-store"
-    });
-    response.end(JSON.stringify(body));
-  }
-
-  private async readBody(request: IncomingMessage): Promise<unknown> {
-    const chunks: Buffer[] = [];
-    let length = 0;
-    for await (const chunk of request) {
-      length += (chunk as Buffer).length;
-      if (length > 4096) throw new Error("Request body too large");
-      chunks.push(chunk as Buffer);
+    private json(response: ServerResponse, status: number, body: unknown): void {
+        response.writeHead(status, {
+            "content-type": "application/json",
+            "cache-control": "no-store"
+        });
+        response.end(JSON.stringify(body));
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  }
 
-  private spawnWorker(
-    id: string,
-    entry: string,
-    lease: number
-  ): Promise<{
-    child: ChildProcess;
-    endpoint: RouterGenerationEndpoint;
-    xacpxSocket: string | null;
-  }> {
-    return new Promise((resolve, reject) => {
-      const workerXacpxSocket = this.xacpxSocketRouter
-        ? path.join(path.dirname(this.controlSocket), `xacpx-${id}.sock`)
-        : null;
-      const environment: NodeJS.ProcessEnv = {
-        ...process.env,
-        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-        CODEX_MODEL_ROUTER_PORT: "0",
-        AUTODEV_CONTROL_API_DISABLED: "1",
-        AUTODEV_ROUTER_WORKER_GENERATION: id,
-        [XACPX_COORDINATOR_JOURNAL_ENV]: this.xacpxJournalDirectory,
-        AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
-        ...(this.sharedStateServer && {
-          AUTODEV_ROUTER_SHARED_STATE_SOCKET: this.sharedStateServer.socketPath
-        }),
-        // Do not inherit another generation's private worker endpoint.
-        AUTODEV_WORKER_XACPX_SOCKET: workerXacpxSocket ?? ""
-      };
-      const child = spawn(process.execPath, [entry], {
-        env: environment,
-        // The inherited lease keeps the release alive even if ingress exits first.
-        stdio: ["ignore", "inherit", "inherit", "ipc", lease]
-      });
-      let isSettled = false;
-      const finish = async (
-        error?: Error,
-        port?: number,
-        reportedXacpxSocket?: string | null,
-        xacpxJournalVersion?: number
-      ) => {
-        if (isSettled) return;
-        isSettled = true;
-        clearTimeout(timer);
-        child.off("error", onError);
-        child.off("exit", onExit);
-        child.off("message", onMessage);
-        // HTTP readiness alone is insufficient when this ingress owns
-        // XACPX. Accept only the exact assigned socket and a live listener.
-        // A candidate must not cut over to a missing or unrelated endpoint.
-        if (!error && reportedXacpxSocket !== workerXacpxSocket) {
-          error = new Error(
-            "Worker did not announce its assigned XACPX socket"
-          );
+    private async readBody(request: IncomingMessage): Promise<unknown> {
+        const chunks: Buffer[] = [];
+        let length = 0;
+        for await (const chunk of request) {
+            length += (chunk as Buffer).length;
+            if (length > 4096) throw new Error("Request body too large");
+            chunks.push(chunk as Buffer);
         }
-        if (
-          !error &&
-          workerXacpxSocket &&
-          !(await isUnixSocketListening(workerXacpxSocket, 1000))
-        ) {
-          error = new Error("Worker XACPX socket is not listening");
-        }
-        if (!error && (child.exitCode !== null || child.signalCode !== null)) {
-          error = new Error("Worker exited before readiness");
-        }
-        if (error || port === undefined) {
-          await this.stopWorker(child);
-          reject(error ?? new Error("Worker did not announce its listener"));
-        } else {
-          resolve({
-            child,
-            endpoint: {
-              id,
-              host: "127.0.0.1",
-              port,
-              ...((xacpxJournalVersion === 1 || xacpxJournalVersion === 2) && {
-                xacpxJournalVersion
-              })
-            },
-            xacpxSocket: reportedXacpxSocket ?? null
-          });
-        }
-      };
-      const onError = (error: Error) => void finish(error);
-      const onExit = () =>
-        void finish(new Error("Worker exited before announcing its listener"));
-      const onMessage = (message: unknown) => {
-        if (!message || typeof message !== "object") return;
-        const payload = message as Record<string, unknown>;
-        if (
-          payload.type === "autodev-router-worker-listening" &&
-          payload.generationId === id &&
-          typeof payload.port === "number" &&
-          Number.isSafeInteger(payload.port) &&
-          payload.port > 0 &&
-          payload.port <= 65_535
-        ) {
-          const announcedXacpx =
-            typeof payload.xacpxSocket === "string" &&
-            payload.xacpxSocket.trim().length > 0
-              ? payload.xacpxSocket.trim()
-              : null;
-          void finish(
-            undefined,
-            payload.port,
-            announcedXacpx,
-            payload.xacpxJournalVersion === 1 ||
-              payload.xacpxJournalVersion === 2
-              ? payload.xacpxJournalVersion
-              : undefined
-          );
-        }
-      };
-      const timer = setTimeout(
-        () => void finish(new Error("Worker listener announcement timed out")),
-        this.startupTimeoutMs
-      );
-      child.once("error", onError);
-      child.once("exit", onExit);
-      child.on("message", onMessage);
-    });
-  }
+        return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    }
 
-  /**
+    private spawnWorker(
+        id: string,
+        entry: string,
+        lease: number
+    ): Promise<{
+        child: ChildProcess;
+        endpoint: RouterGenerationEndpoint;
+        xacpxSocket: string | null;
+    }> {
+        return new Promise((resolve, reject) => {
+            const workerXacpxSocket = this.xacpxSocketRouter ? path.join(path.dirname(this.controlSocket), `xacpx-${id}.sock`) : null;
+            const environment: NodeJS.ProcessEnv = {
+                ...process.env,
+                CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+                CODEX_MODEL_ROUTER_PORT: "0",
+                AUTODEV_CONTROL_API_DISABLED: "1",
+                AUTODEV_ROUTER_WORKER_GENERATION: id,
+                [XACPX_COORDINATOR_JOURNAL_ENV]: this.xacpxJournalDirectory,
+                AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+                ...(this.sharedStateServer && {
+                    AUTODEV_ROUTER_SHARED_STATE_SOCKET: this.sharedStateServer.socketPath
+                }),
+                // Do not inherit another generation's private worker endpoint.
+                AUTODEV_WORKER_XACPX_SOCKET: workerXacpxSocket ?? ""
+            };
+            const child = spawn(process.execPath, [entry], {
+                env: environment,
+                // The inherited lease keeps the release alive even if ingress exits first.
+                stdio: ["ignore", "inherit", "inherit", "ipc", lease]
+            });
+            let isSettled = false;
+            const finish = async (error?: Error, port?: number, reportedXacpxSocket?: string | null, xacpxJournalVersion?: number) => {
+                if (isSettled) return;
+                isSettled = true;
+                clearTimeout(timer);
+                child.off("error", onError);
+                child.off("exit", onExit);
+                child.off("message", onMessage);
+                // HTTP readiness alone is insufficient when this ingress owns
+                // XACPX. Accept only the exact assigned socket and a live listener.
+                // A candidate must not cut over to a missing or unrelated endpoint.
+                if (!error && reportedXacpxSocket !== workerXacpxSocket) {
+                    error = new Error("Worker did not announce its assigned XACPX socket");
+                }
+                if (!error && workerXacpxSocket && !(await isUnixSocketListening(workerXacpxSocket, 1000))) {
+                    error = new Error("Worker XACPX socket is not listening");
+                }
+                if (!error && (child.exitCode !== null || child.signalCode !== null)) {
+                    error = new Error("Worker exited before readiness");
+                }
+                if (error || port === undefined) {
+                    await this.stopWorker(child);
+                    reject(error ?? new Error("Worker did not announce its listener"));
+                } else {
+                    resolve({
+                        child,
+                        endpoint: {
+                            id,
+                            host: "127.0.0.1",
+                            port,
+                            ...((xacpxJournalVersion === 1 || xacpxJournalVersion === 2) && {
+                                xacpxJournalVersion
+                            })
+                        },
+                        xacpxSocket: reportedXacpxSocket ?? null
+                    });
+                }
+            };
+            const onError = (error: Error) => void finish(error);
+            const onExit = () => void finish(new Error("Worker exited before announcing its listener"));
+            const onMessage = (message: unknown) => {
+                if (!message || typeof message !== "object") return;
+                const payload = message as Record<string, unknown>;
+                if (
+                    payload.type === "autodev-router-worker-listening" &&
+                    payload.generationId === id &&
+                    typeof payload.port === "number" &&
+                    Number.isSafeInteger(payload.port) &&
+                    payload.port > 0 &&
+                    payload.port <= 65_535
+                ) {
+                    const announcedXacpx =
+                        typeof payload.xacpxSocket === "string" && payload.xacpxSocket.trim().length > 0 ? payload.xacpxSocket.trim() : null;
+                    void finish(
+                        undefined,
+                        payload.port,
+                        announcedXacpx,
+                        payload.xacpxJournalVersion === 1 || payload.xacpxJournalVersion === 2 ? payload.xacpxJournalVersion : undefined
+                    );
+                }
+            };
+            const timer = setTimeout(() => void finish(new Error("Worker listener announcement timed out")), this.startupTimeoutMs);
+            child.once("error", onError);
+            child.once("exit", onExit);
+            child.on("message", onMessage);
+        });
+    }
+
+    /**
   Spawn + readiness check + atomic cutover; old streams retain their worker.
   */
-  activate(id: string, entry: string): Promise<ActivationResult> {
-    return this.serialized(async () => {
-      const active = this.releases.get(id);
-      if (active && this.ingress.getStatus().activeGenerationId === id) {
-        const requested = await resolveRuntimeWorkerRelease(
-          this.releasesDirectory,
-          entry
-        );
-        if (requested.entry === active.entry) {
-          await verifyRuntimeWorkerRelease(requested);
-          if (this.ingress.getStatus().activeGenerationId === id) {
-            return { activeGenerationId: id, retiringGenerationId: null };
-          }
-        }
-      }
-      this.crashStreak = 0;
-      return this.activateNow(id, entry);
-    });
-  }
+    activate(id: string, entry: string): Promise<ActivationResult> {
+        return this.serialized(async () => {
+            const active = this.releases.get(id);
+            if (active && this.ingress.getStatus().activeGenerationId === id) {
+                const requested = await resolveRuntimeWorkerRelease(this.releasesDirectory, entry);
+                if (requested.entry === active.entry) {
+                    await verifyRuntimeWorkerRelease(requested);
+                    if (this.ingress.getStatus().activeGenerationId === id) {
+                        return { activeGenerationId: id, retiringGenerationId: null };
+                    }
+                }
+            }
+            this.crashStreak = 0;
+            return this.activateNow(id, entry);
+        });
+    }
 
-  /**
+    /**
   Reactivate the retained prior release under a new generation ID, through
   the same verification and readiness gate as a forward activation.
   */
-  rollback(id: string): Promise<ActivationResult> {
-    return this.serialized(async () => {
-      const source = this.rollbackGenerationId;
-      const release = source === null ? undefined : this.releases.get(source);
-      if (source === null || release === undefined)
-        throw new NoRollbackTargetError(
-          "No retained generation to roll back to"
-        );
-      this.crashStreak = 0;
-      const result = await this.activateNow(id, release.entry, {
-        expectedReleaseName: release.name,
-        isRollback: true
-      });
-      this.ingress.report({
-        phase: "generation_rolled_back",
-        generationId: id,
-        sourceGenerationId: source
-      });
-      return result;
-    });
-  }
-
-  getStatus(): ReturnType<RouterIngress["getStatus"]> & {
-    activeReleaseName: string | null;
-    rollbackGenerationId: string | null;
-    ingressContractVersion: number;
-    ingressReleaseName: string | null;
-    xacpxSocketPath: string | null;
-    sharedStateSocketPath: string | null;
-    sharedStateContractVersion: number | null;
-    sharedStateCapabilities: readonly string[] | null;
-  } {
-    const status = this.ingress.getStatus();
-    return {
-      ...status,
-      ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
-      ingressReleaseName: this.ingressReleaseName,
-      xacpxSocketPath: this.xacpxSocketRouter?.socketPath ?? null,
-      sharedStateSocketPath: this.sharedStateServer?.socketPath ?? null,
-      sharedStateContractVersion: this.sharedStateServer
-        ? SHARED_ROUTER_STATE_CONTRACT_VERSION
-        : null,
-      sharedStateCapabilities: this.sharedStateServer
-        ? [...SHARED_ROUTER_STATE_RPC_ACTIONS]
-        : null,
-      activeReleaseName: status.activeGenerationId
-        ? (this.releases.get(status.activeGenerationId)?.name ?? null)
-        : null,
-      rollbackGenerationId: this.rollbackGenerationId
-    };
-  }
-
-  private async activateNow(
-    id: string,
-    entry: string,
-    {
-      expectedReleaseName,
-      isRollback = false
-    }: {
-      expectedReleaseName?: string;
-      isRollback?: boolean;
-    } = {}
-  ): Promise<ActivationResult> {
-    this.lifetime.signal.throwIfAborted();
-    if (
-      !GENERATION_ID_PATTERN.test(id) ||
-      this.releases.has(id) ||
-      this.ingress
-        .getStatus()
-        .generations.some((generation) => generation.id === id)
-    ) {
-      throw new Error("Invalid or duplicate generation ID");
-    }
-    const release = await resolveRuntimeWorkerRelease(
-      this.releasesDirectory,
-      entry
-    );
-    if (expectedReleaseName && release.name !== expectedReleaseName) {
-      throw new Error(
-        "Saved Router selection resolves to a different publication"
-      );
-    }
-    const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
-    if (lease === null) {
-      throw new Error("Runtime release is unavailable for activation");
-    }
-
-    let isRetained = false;
-    try {
-      await verifyRuntimeWorkerRelease(release);
-      this.lifetime.signal.throwIfAborted();
-      const { child, endpoint, xacpxSocket } = await this.spawnWorker(
-        id,
-        release.entry,
-        lease
-      );
-      if (xacpxSocket && this.xacpxSocketRouter) {
-        this.workerXacpxSockets.set(id, xacpxSocket);
-        this.xacpxSocketRouter.registerGeneration(id, xacpxSocket);
-      }
-      const selected = { id, releaseName: release.name };
-      let previous: string | null;
-      let rollbackId = this.rollbackGenerationId;
-      try {
-        previous = await this.ingress.activateGeneration(
-          endpoint,
-          (previousId) => {
-            this.lifetime.signal.throwIfAborted();
-            rollbackId =
-              previousId ?? (isRollback ? null : this.rollbackGenerationId);
-            this.persistGenerationsState({
-              required: true,
-              cutover: { selected, previousId, rollbackId }
+    rollback(id: string): Promise<ActivationResult> {
+        return this.serialized(async () => {
+            const source = this.rollbackGenerationId;
+            const release = source === null ? undefined : this.releases.get(source);
+            if (source === null || release === undefined) throw new NoRollbackTargetError("No retained generation to roll back to");
+            this.crashStreak = 0;
+            const result = await this.activateNow(id, release.entry, {
+                expectedReleaseName: release.name,
+                isRollback: true
             });
-          }
-        );
-      } catch (error) {
-        await this.stopWorker(child);
-        this.cleanupGenerationResources(id);
-        throw error;
-      }
-      this.workers.set(id, child);
-      this.superviseWorker(id, child);
-      this.releases.set(id, { ...release, lease });
-      isRetained = true;
-      this.selected = selected;
-      this.rollbackGenerationId = rollbackId;
-      if (previous) void this.retire(previous);
-      this.pruneReleasedGenerations();
-      this.persistGenerationsState();
-      return { activeGenerationId: id, retiringGenerationId: previous };
-    } finally {
-      if (!isRetained) closeSync(lease);
-    }
-  }
-
-  private pruneReleasedGenerations(): void {
-    const activeId = this.ingress.getStatus().activeGenerationId;
-    for (const [generationId, release] of this.releases) {
-      if (
-        generationId === activeId ||
-        generationId === this.selected?.id ||
-        generationId === this.rollbackGenerationId ||
-        this.workers.has(generationId) ||
-        this.recoveringReleases.has(generationId)
-      ) {
-        continue;
-      }
-
-      this.releases.delete(generationId);
-      closeSync(release.lease);
-    }
-  }
-
-  private persistGenerationsState({
-    required = false,
-    cutover
-  }: {
-    required?: boolean;
-    cutover?: {
-      selected: GenerationSelection;
-      previousId: string | null;
-      rollbackId: string | null;
-    };
-  } = {}): void {
-    if (this.lifetime.signal.aborted) return;
-    const status = this.ingress.getStatus();
-    const selected = cutover?.selected ?? this.selected;
-    const rollbackId = cutover ? cutover.rollbackId : this.rollbackGenerationId;
-    const rollbackRelease = rollbackId
-      ? this.releases.get(rollbackId)
-      : undefined;
-    const retiringGenerationIds = status.generations
-      .filter((item) => item.state === "retiring")
-      .map((item) => item.id);
-    if (cutover?.previousId) retiringGenerationIds.push(cutover.previousId);
-    const protectedReleases = new Set<string>();
-    if (selected) protectedReleases.add(selected.releaseName);
-    if (this.ingressReleaseName) protectedReleases.add(this.ingressReleaseName);
-    for (const release of this.releases.values()) {
-      protectedReleases.add(release.name);
-    }
-    try {
-      atomicWriteSync(
-        this.generationsStateFile,
-        `${JSON.stringify(
-          {
-            activeGenerationId:
-              cutover?.selected.id ?? status.activeGenerationId,
-            selected,
-            rollback:
-              rollbackId && rollbackRelease
-                ? { id: rollbackId, releaseName: rollbackRelease.name }
-                : null,
-            retiringGenerationIds,
-            protectedReleases: [...protectedReleases].sort(compareStrings),
-            updatedAt: new Date().toISOString()
-          },
-          null,
-          2
-        )}\n`,
-        { mode: 0o600 }
-      );
-    } catch (error) {
-      if (required) throw error;
-      // A failed atomic write leaves the previously published protection in place.
-    }
-  }
-
-  private cleanupGenerationResources(id: string): void {
-    this.sharedStateServer?.purgeGeneration(id);
-    this.xacpxSocketRouter?.unregisterGeneration(id);
-    const workerXacpxSocket = this.workerXacpxSockets.get(id);
-    if (!workerXacpxSocket) {
-      return;
+            this.ingress.report({
+                phase: "generation_rolled_back",
+                generationId: id,
+                sourceGenerationId: source
+            });
+            return result;
+        });
     }
 
-    this.workerXacpxSockets.delete(id);
-    rmSync(workerXacpxSocket, { force: true });
-  }
+    getStatus(): ReturnType<RouterIngress["getStatus"]> & {
+        activeReleaseName: string | null;
+        rollbackGenerationId: string | null;
+        ingressContractVersion: number;
+        ingressReleaseName: string | null;
+        xacpxSocketPath: string | null;
+        sharedStateSocketPath: string | null;
+        sharedStateContractVersion: number | null;
+        sharedStateCapabilities: readonly string[] | null;
+    } {
+        const status = this.ingress.getStatus();
+        return {
+            ...status,
+            ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION,
+            ingressReleaseName: this.ingressReleaseName,
+            xacpxSocketPath: this.xacpxSocketRouter?.socketPath ?? null,
+            sharedStateSocketPath: this.sharedStateServer?.socketPath ?? null,
+            sharedStateContractVersion: this.sharedStateServer ? SHARED_ROUTER_STATE_CONTRACT_VERSION : null,
+            sharedStateCapabilities: this.sharedStateServer ? [...SHARED_ROUTER_STATE_RPC_ACTIONS] : null,
+            activeReleaseName: status.activeGenerationId ? (this.releases.get(status.activeGenerationId)?.name ?? null) : null,
+            rollbackGenerationId: this.rollbackGenerationId
+        };
+    }
 
-  /**
+    private async activateNow(
+        id: string,
+        entry: string,
+        {
+            expectedReleaseName,
+            isRollback = false
+        }: {
+            expectedReleaseName?: string;
+            isRollback?: boolean;
+        } = {}
+    ): Promise<ActivationResult> {
+        this.lifetime.signal.throwIfAborted();
+        if (
+            !GENERATION_ID_PATTERN.test(id) ||
+            this.releases.has(id) ||
+            this.ingress.getStatus().generations.some((generation) => generation.id === id)
+        ) {
+            throw new Error("Invalid or duplicate generation ID");
+        }
+        const release = await resolveRuntimeWorkerRelease(this.releasesDirectory, entry);
+        if (expectedReleaseName && release.name !== expectedReleaseName) {
+            throw new Error("Saved Router selection resolves to a different publication");
+        }
+        const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
+        if (lease === null) {
+            throw new Error("Runtime release is unavailable for activation");
+        }
+
+        let isRetained = false;
+        try {
+            await verifyRuntimeWorkerRelease(release);
+            this.lifetime.signal.throwIfAborted();
+            const { child, endpoint, xacpxSocket } = await this.spawnWorker(id, release.entry, lease);
+            if (xacpxSocket && this.xacpxSocketRouter) {
+                this.workerXacpxSockets.set(id, xacpxSocket);
+                this.xacpxSocketRouter.registerGeneration(id, xacpxSocket);
+            }
+            const selected = { id, releaseName: release.name };
+            let previous: string | null;
+            let rollbackId = this.rollbackGenerationId;
+            try {
+                previous = await this.ingress.activateGeneration(endpoint, (previousId) => {
+                    this.lifetime.signal.throwIfAborted();
+                    rollbackId = previousId ?? (isRollback ? null : this.rollbackGenerationId);
+                    this.persistGenerationsState({
+                        required: true,
+                        cutover: { selected, previousId, rollbackId }
+                    });
+                });
+            } catch (error) {
+                await this.stopWorker(child);
+                this.cleanupGenerationResources(id);
+                throw error;
+            }
+            this.workers.set(id, child);
+            this.superviseWorker(id, child);
+            this.releases.set(id, { ...release, lease });
+            isRetained = true;
+            this.selected = selected;
+            this.rollbackGenerationId = rollbackId;
+            if (previous) void this.retire(previous);
+            this.pruneReleasedGenerations();
+            this.persistGenerationsState();
+            return { activeGenerationId: id, retiringGenerationId: previous };
+        } finally {
+            if (!isRetained) closeSync(lease);
+        }
+    }
+
+    private pruneReleasedGenerations(): void {
+        const activeId = this.ingress.getStatus().activeGenerationId;
+        for (const [generationId, release] of this.releases) {
+            if (
+                generationId === activeId ||
+                generationId === this.selected?.id ||
+                generationId === this.rollbackGenerationId ||
+                this.workers.has(generationId) ||
+                this.recoveringReleases.has(generationId)
+            ) {
+                continue;
+            }
+
+            this.releases.delete(generationId);
+            closeSync(release.lease);
+        }
+    }
+
+    private persistGenerationsState({
+        required = false,
+        cutover
+    }: {
+        required?: boolean;
+        cutover?: {
+            selected: GenerationSelection;
+            previousId: string | null;
+            rollbackId: string | null;
+        };
+    } = {}): void {
+        if (this.lifetime.signal.aborted) return;
+        const status = this.ingress.getStatus();
+        const selected = cutover?.selected ?? this.selected;
+        const rollbackId = cutover ? cutover.rollbackId : this.rollbackGenerationId;
+        const rollbackRelease = rollbackId ? this.releases.get(rollbackId) : undefined;
+        const retiringGenerationIds = status.generations.filter((item) => item.state === "retiring").map((item) => item.id);
+        if (cutover?.previousId) retiringGenerationIds.push(cutover.previousId);
+        const protectedReleases = new Set<string>();
+        if (selected) protectedReleases.add(selected.releaseName);
+        if (this.ingressReleaseName) protectedReleases.add(this.ingressReleaseName);
+        for (const release of this.releases.values()) {
+            protectedReleases.add(release.name);
+        }
+        try {
+            atomicWriteSync(
+                this.generationsStateFile,
+                `${JSON.stringify(
+                    {
+                        activeGenerationId: cutover?.selected.id ?? status.activeGenerationId,
+                        selected,
+                        rollback: rollbackId && rollbackRelease ? { id: rollbackId, releaseName: rollbackRelease.name } : null,
+                        retiringGenerationIds,
+                        protectedReleases: [...protectedReleases].sort(compareStrings),
+                        updatedAt: new Date().toISOString()
+                    },
+                    null,
+                    2
+                )}\n`,
+                { mode: 0o600 }
+            );
+        } catch (error) {
+            if (required) throw error;
+            // A failed atomic write leaves the previously published protection in place.
+        }
+    }
+
+    private cleanupGenerationResources(id: string): void {
+        this.sharedStateServer?.purgeGeneration(id);
+        this.xacpxSocketRouter?.unregisterGeneration(id);
+        const workerXacpxSocket = this.workerXacpxSockets.get(id);
+        if (!workerXacpxSocket) {
+            return;
+        }
+
+        this.workerXacpxSockets.delete(id);
+        rmSync(workerXacpxSocket, { force: true });
+    }
+
+    /**
   An exit the supervisor did not ask for. The ingress stops routing to the
   generation at once; an active generation is then restarted from its own
   release. Exits caused by stopWorker are retirement, not failure.
   */
-  private superviseWorker(id: string, child: ChildProcess): void {
-    const startedAt = performance.now();
-    const onActivity = (message: unknown): void => {
-      if (
-        isRecord(message) &&
-        message.type === WORKER_EXECUTIONS_MESSAGE &&
-        message.generationId === id &&
-        typeof message.activeExecutions === "number"
-      ) {
-        this.ingress.setGenerationActiveExecutions(
-          id,
-          message.activeExecutions
-        );
-      }
-    };
-    child.on("message", onActivity);
-    child.once("exit", () => child.off("message", onActivity));
-    child.once("exit", (exitCode, signal) => {
-      if (this.stoppingWorkers.has(child)) return;
-      this.workers.delete(id);
-      this.cleanupGenerationResources(id);
-      const wasActive = this.ingress.getStatus().activeGenerationId === id;
-      this.ingress.report({
-        phase: "generation_worker_exited",
-        generationId: id,
-        exitCode,
-        signal
-      });
-      this.ingress.failGeneration(id);
-      if (wasActive) {
-        // Keep the crashed active release protected while its restart is
-        // pending. A successful activation prunes it when no longer needed.
-        void this.restart(id, performance.now() - startedAt);
-      } else {
+    private superviseWorker(id: string, child: ChildProcess): void {
+        const startedAt = performance.now();
+        const onActivity = (message: unknown): void => {
+            if (
+                isRecord(message) &&
+                message.type === WORKER_EXECUTIONS_MESSAGE &&
+                message.generationId === id &&
+                typeof message.activeExecutions === "number"
+            ) {
+                this.ingress.setGenerationActiveExecutions(id, message.activeExecutions);
+            }
+        };
+        child.on("message", onActivity);
+        child.once("exit", () => child.off("message", onActivity));
+        child.once("exit", (exitCode, signal) => {
+            if (this.stoppingWorkers.has(child)) return;
+            this.workers.delete(id);
+            this.cleanupGenerationResources(id);
+            const wasActive = this.ingress.getStatus().activeGenerationId === id;
+            this.ingress.report({
+                phase: "generation_worker_exited",
+                generationId: id,
+                exitCode,
+                signal
+            });
+            this.ingress.failGeneration(id);
+            if (wasActive) {
+                // Keep the crashed active release protected while its restart is
+                // pending. A successful activation prunes it when no longer needed.
+                void this.restart(id, performance.now() - startedAt);
+            } else {
+                this.pruneReleasedGenerations();
+                this.persistGenerationsState();
+            }
+        });
+    }
+
+    private async restart(failedId: string, uptimeMs: number): Promise<void> {
+        const release = this.releases.get(failedId);
+        if (release === undefined || this.lifetime.signal.aborted) return;
+        this.crashStreak = uptimeMs >= WORKER_STABLE_MS ? 1 : this.crashStreak + 1;
+        if (this.crashStreak > MAX_CONSECUTIVE_CRASH_RESTARTS) {
+            this.ingress.report({
+                phase: "generation_restart_exhausted",
+                generationId: failedId
+            });
+            return;
+        }
+        this.recoveringReleases.add(failedId);
+        const policy = retry(handleAll, {
+            maxAttempts: RESTART_ACTIVATION_RETRIES,
+            backoff: new ExponentialBackoff()
+        });
+        try {
+            await policy.execute(
+                () =>
+                    this.serialized(async () => {
+                        // An operator activation or rollback during the backoff wins.
+                        if (this.ingress.getStatus().activeGenerationId !== null) return;
+                        const id = this.restartGenerationId(failedId);
+                        await this.activateNow(id, release.entry, {
+                            expectedReleaseName: release.name
+                        });
+                        this.ingress.report({
+                            phase: "generation_restarted",
+                            generationId: id,
+                            sourceGenerationId: failedId
+                        });
+                    }),
+                this.lifetime.signal
+            );
+        } catch {
+            if (!this.lifetime.signal.aborted)
+                this.ingress.report({
+                    phase: "generation_restart_exhausted",
+                    generationId: failedId
+                });
+        } finally {
+            this.recoveringReleases.delete(failedId);
+            this.pruneReleasedGenerations();
+            this.persistGenerationsState();
+        }
+    }
+
+    private restartGenerationId(failedId: string): string {
+        const suffix = `.restart-${++this.restartCount}`;
+        return failedId.replace(RESTART_SUFFIX_PATTERN, "").slice(0, MAX_GENERATION_ID_LENGTH - suffix.length) + suffix;
+    }
+
+    private stopWorker(child: ChildProcess): Promise<void> {
+        const existing = this.stoppingWorkers.get(child);
+        if (existing) return existing;
+        if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+            return Promise.resolve();
+        }
+
+        const stopped = new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+                child.kill("SIGKILL");
+            }, this.shutdownTimeoutMs);
+            timer.unref();
+            child.once("exit", () => {
+                clearTimeout(timer);
+                resolve();
+            });
+            // Give the worker its normal graceful shutdown before escalation.
+            child.kill("SIGTERM");
+        });
+        this.stoppingWorkers.set(child, stopped);
+        return stopped;
+    }
+
+    private async retire(id: string): Promise<void> {
+        await this.ingress.waitForRetirement(id);
+        const worker = this.workers.get(id);
+        if (worker) await this.stopWorker(worker);
+        this.workers.delete(id);
+        this.cleanupGenerationResources(id);
         this.pruneReleasedGenerations();
         this.persistGenerationsState();
-      }
-    });
-  }
-
-  private async restart(failedId: string, uptimeMs: number): Promise<void> {
-    const release = this.releases.get(failedId);
-    if (release === undefined || this.lifetime.signal.aborted) return;
-    this.crashStreak = uptimeMs >= WORKER_STABLE_MS ? 1 : this.crashStreak + 1;
-    if (this.crashStreak > MAX_CONSECUTIVE_CRASH_RESTARTS) {
-      this.ingress.report({
-        phase: "generation_restart_exhausted",
-        generationId: failedId
-      });
-      return;
     }
-    this.recoveringReleases.add(failedId);
-    const policy = retry(handleAll, {
-      maxAttempts: RESTART_ACTIVATION_RETRIES,
-      backoff: new ExponentialBackoff()
-    });
-    try {
-      await policy.execute(
-        () =>
-          this.serialized(async () => {
-            // An operator activation or rollback during the backoff wins.
-            if (this.ingress.getStatus().activeGenerationId !== null) return;
-            const id = this.restartGenerationId(failedId);
-            await this.activateNow(id, release.entry, {
-              expectedReleaseName: release.name
+
+    private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+        if (!this.authorized(request)) {
+            this.json(response, 401, { error: "unauthorized" });
+            return;
+        }
+        if (!this.acceptingControlRequests) {
+            this.json(response, 503, { error: "ingress_unavailable" });
+            return;
+        }
+        const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+        if (pathname === "/v1/xacpx/recovery" && request.method === "POST") {
+            await this.handleXacpxOperatorRecovery(request, response);
+            return;
+        }
+        if (pathname === STATUS_PATH && request.method === "GET") {
+            this.json(response, 200, this.getStatus());
+            return;
+        }
+        const retirement = GENERATION_RETIREMENT_PATH_PATTERN.exec(pathname);
+        if (retirement && request.method === "GET") {
+            const generation = this.ingress.getStatus().generations.find((candidate) => candidate.id === retirement[1]);
+            if (generation) {
+                this.json(response, generation.state === "retired" && !this.workers.has(generation.id) ? 200 : 202, generation);
+            } else {
+                this.json(response, 404, { error: "unknown_generation" });
+            }
+            return;
+        }
+        if (request.method === "POST" && (pathname === GENERATIONS_PATH || pathname === ROLLBACK_PATH)) {
+            await this.handleActivation(pathname === ROLLBACK_PATH, request, response);
+            return;
+        }
+        if (pathname === ROTATE_SECRET_PATH && request.method === "POST") {
+            const length = request.headers["content-length"];
+            if ((length && length !== "0") || request.headers["transfer-encoding"]) {
+                this.json(response, 400, { error: "unexpected_request_body" });
+                return;
+            }
+            // Authorization and the atomic write run in the same event-loop turn.
+            replaceControlTokenFile(this.controlTokenFile);
+            this.json(response, 200, { rotated: true });
+            return;
+        }
+        this.json(response, 404, { error: "not_found" });
+    }
+
+    private async handleXacpxOperatorRecovery(request: IncomingMessage, response: ServerResponse): Promise<void> {
+        const input = operatorRecoveryRequestSchema.safeParse(await this.readBody(request).catch(() => null));
+        if (!input.success) {
+            this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
+            return;
+        }
+        const admission = this.ingress.admitXacpxOwnerControl(input.data.coordinatorSession);
+        if (!admission) {
+            this.json(response, 409, {
+                error: "no_live_owner",
+                message: "No live coordinator owner; use the offline recovery command."
             });
-            this.ingress.report({
-              phase: "generation_restarted",
-              generationId: id,
-              sourceGenerationId: failedId
+            return;
+        }
+        try {
+            const worker = this.workers.get(admission.generationId);
+            if (!worker?.connected) throw new Error("Coordinator worker is no longer connected.");
+            const reply = await this.requestXacpxOwnerRecovery(worker, input.data, admission.signal);
+            this.json(response, reply.ok ? 200 : 409, reply.ok ? reply.result : { error: "recovery_refused", message: reply.message });
+        } catch (error) {
+            this.json(response, 503, {
+                error: "recovery_outcome_unknown",
+                message: error instanceof Error ? error.message : "Owner recovery outcome unknown; inspect again before retrying."
             });
-          }),
-        this.lifetime.signal
-      );
-    } catch {
-      if (!this.lifetime.signal.aborted)
-        this.ingress.report({
-          phase: "generation_restart_exhausted",
-          generationId: failedId
+        } finally {
+            admission.finish();
+        }
+    }
+
+    private requestXacpxOwnerRecovery(
+        worker: ChildProcess,
+        request: XacpxOperatorRecoveryRequest,
+        signal: AbortSignal
+    ): Promise<{ ok: boolean; result?: unknown; message?: string }> {
+        const id = randomUUID();
+        return new Promise((resolve, reject) => {
+            const cleanup = () => {
+                clearTimeout(timer);
+                worker.off("message", onMessage);
+                worker.off("disconnect", onDisconnect);
+                worker.off("exit", onDisconnect);
+                signal.removeEventListener("abort", onDisconnect);
+            };
+            const onDisconnect = () => {
+                cleanup();
+                reject(new Error("Coordinator owner disconnected; inspect again before retrying."));
+            };
+            const onMessage = (message: unknown) => {
+                if (
+                    !isRecord(message) ||
+                    message.type !== "autodev-xacpx-operator-recovery-result" ||
+                    message.id !== id ||
+                    typeof message.ok !== "boolean"
+                )
+                    return;
+                cleanup();
+                resolve({
+                    ok: message.ok,
+                    result: message.result,
+                    ...(typeof message.message === "string" && {
+                        message: message.message
+                    })
+                });
+            };
+            const timer = setTimeout(onDisconnect, 5000);
+            worker.on("message", onMessage);
+            worker.once("disconnect", onDisconnect);
+            worker.once("exit", onDisconnect);
+            signal.addEventListener("abort", onDisconnect, { once: true });
+            if (signal.aborted || !worker.connected) {
+                onDisconnect();
+                return;
+            }
+            // Only the authenticated control ingress can send this message on
+            // the private parent-child channel; no gateway RPC exposes it.
+            try {
+                worker.send({ type: "autodev-xacpx-operator-recovery", id, request }, (error) => {
+                    if (error) onDisconnect();
+                });
+            } catch {
+                onDisconnect();
+            }
         });
-    } finally {
-      this.recoveringReleases.delete(failedId);
-      this.pruneReleasedGenerations();
-      this.persistGenerationsState();
-    }
-  }
-
-  private restartGenerationId(failedId: string): string {
-    const suffix = `.restart-${++this.restartCount}`;
-    return (
-      failedId
-        .replace(RESTART_SUFFIX_PATTERN, "")
-        .slice(0, MAX_GENERATION_ID_LENGTH - suffix.length) + suffix
-    );
-  }
-
-  private stopWorker(child: ChildProcess): Promise<void> {
-    const existing = this.stoppingWorkers.get(child);
-    if (existing) return existing;
-    if (
-      child.pid === undefined ||
-      child.exitCode !== null ||
-      child.signalCode !== null
-    ) {
-      return Promise.resolve();
     }
 
-    const stopped = new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-      }, this.shutdownTimeoutMs);
-      timer.unref();
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      // Give the worker its normal graceful shutdown before escalation.
-      child.kill("SIGTERM");
-    });
-    this.stoppingWorkers.set(child, stopped);
-    return stopped;
-  }
-
-  private async retire(id: string): Promise<void> {
-    await this.ingress.waitForRetirement(id);
-    const worker = this.workers.get(id);
-    if (worker) await this.stopWorker(worker);
-    this.workers.delete(id);
-    this.cleanupGenerationResources(id);
-    this.pruneReleasedGenerations();
-    this.persistGenerationsState();
-  }
-
-  private async handle(
-    request: IncomingMessage,
-    response: ServerResponse
-  ): Promise<void> {
-    if (!this.authorized(request)) {
-      this.json(response, 401, { error: "unauthorized" });
-      return;
+    private async handleActivation(isRollback: boolean, request: IncomingMessage, response: ServerResponse): Promise<void> {
+        let input: unknown;
+        try {
+            input = await this.readBody(request);
+        } catch {
+            input = null;
+        }
+        const { id, entry } = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+        if (typeof id !== "string" || (!isRollback && typeof entry !== "string")) {
+            this.json(response, 400, { error: "invalid_generation" });
+            return;
+        }
+        try {
+            const activated = isRollback ? await this.rollback(id) : await this.activate(id, entry as string);
+            this.json(response, 200, activated);
+        } catch (error) {
+            if (error instanceof NoRollbackTargetError) {
+                this.json(response, 409, { error: "no_rollback_target" });
+                return;
+            }
+            this.json(response, 422, {
+                error: "activation_failed",
+                message: error instanceof Error ? error.message : "Unknown activation error"
+            });
+        }
     }
-    if (!this.acceptingControlRequests) {
-      this.json(response, 503, { error: "ingress_unavailable" });
-      return;
-    }
-    const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-    if (pathname === "/v1/xacpx/recovery" && request.method === "POST") {
-      await this.handleXacpxOperatorRecovery(request, response);
-      return;
-    }
-    if (pathname === STATUS_PATH && request.method === "GET") {
-      this.json(response, 200, this.getStatus());
-      return;
-    }
-    const retirement = GENERATION_RETIREMENT_PATH_PATTERN.exec(pathname);
-    if (retirement && request.method === "GET") {
-      const generation = this.ingress
-        .getStatus()
-        .generations.find((candidate) => candidate.id === retirement[1]);
-      if (generation) {
-        this.json(
-          response,
-          generation.state === "retired" && !this.workers.has(generation.id)
-            ? 200
-            : 202,
-          generation
-        );
-      } else {
-        this.json(response, 404, { error: "unknown_generation" });
-      }
-      return;
-    }
-    if (
-      request.method === "POST" &&
-      (pathname === GENERATIONS_PATH || pathname === ROLLBACK_PATH)
-    ) {
-      await this.handleActivation(
-        pathname === ROLLBACK_PATH,
-        request,
-        response
-      );
-      return;
-    }
-    if (pathname === ROTATE_SECRET_PATH && request.method === "POST") {
-      const length = request.headers["content-length"];
-      if ((length && length !== "0") || request.headers["transfer-encoding"]) {
-        this.json(response, 400, { error: "unexpected_request_body" });
-        return;
-      }
-      // Authorization and the atomic write run in the same event-loop turn.
-      replaceControlTokenFile(this.controlTokenFile);
-      this.json(response, 200, { rotated: true });
-      return;
-    }
-    this.json(response, 404, { error: "not_found" });
-  }
-
-  private async handleXacpxOperatorRecovery(
-    request: IncomingMessage,
-    response: ServerResponse
-  ): Promise<void> {
-    const input = operatorRecoveryRequestSchema.safeParse(
-      await this.readBody(request).catch(() => null)
-    );
-    if (!input.success) {
-      this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
-      return;
-    }
-    const admission = this.ingress.admitXacpxOwnerControl(
-      input.data.coordinatorSession
-    );
-    if (!admission) {
-      this.json(response, 409, {
-        error: "no_live_owner",
-        message: "No live coordinator owner; use the offline recovery command."
-      });
-      return;
-    }
-    try {
-      const worker = this.workers.get(admission.generationId);
-      if (!worker?.connected)
-        throw new Error("Coordinator worker is no longer connected.");
-      const reply = await this.requestXacpxOwnerRecovery(
-        worker,
-        input.data,
-        admission.signal
-      );
-      this.json(
-        response,
-        reply.ok ? 200 : 409,
-        reply.ok
-          ? reply.result
-          : { error: "recovery_refused", message: reply.message }
-      );
-    } catch (error) {
-      this.json(response, 503, {
-        error: "recovery_outcome_unknown",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Owner recovery outcome unknown; inspect again before retrying."
-      });
-    } finally {
-      admission.finish();
-    }
-  }
-
-  private requestXacpxOwnerRecovery(
-    worker: ChildProcess,
-    request: XacpxOperatorRecoveryRequest,
-    signal: AbortSignal
-  ): Promise<{ ok: boolean; result?: unknown; message?: string }> {
-    const id = randomUUID();
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        worker.off("message", onMessage);
-        worker.off("disconnect", onDisconnect);
-        worker.off("exit", onDisconnect);
-        signal.removeEventListener("abort", onDisconnect);
-      };
-      const onDisconnect = () => {
-        cleanup();
-        reject(
-          new Error(
-            "Coordinator owner disconnected; inspect again before retrying."
-          )
-        );
-      };
-      const onMessage = (message: unknown) => {
-        if (
-          !isRecord(message) ||
-          message.type !== "autodev-xacpx-operator-recovery-result" ||
-          message.id !== id ||
-          typeof message.ok !== "boolean"
-        )
-          return;
-        cleanup();
-        resolve({
-          ok: message.ok,
-          result: message.result,
-          ...(typeof message.message === "string" && {
-            message: message.message
-          })
-        });
-      };
-      const timer = setTimeout(onDisconnect, 5000);
-      worker.on("message", onMessage);
-      worker.once("disconnect", onDisconnect);
-      worker.once("exit", onDisconnect);
-      signal.addEventListener("abort", onDisconnect, { once: true });
-      if (signal.aborted || !worker.connected) {
-        onDisconnect();
-        return;
-      }
-      // Only the authenticated control ingress can send this message on
-      // the private parent-child channel; no gateway RPC exposes it.
-      try {
-        worker.send(
-          { type: "autodev-xacpx-operator-recovery", id, request },
-          (error) => {
-            if (error) onDisconnect();
-          }
-        );
-      } catch {
-        onDisconnect();
-      }
-    });
-  }
-
-  private async handleActivation(
-    isRollback: boolean,
-    request: IncomingMessage,
-    response: ServerResponse
-  ): Promise<void> {
-    let input: unknown;
-    try {
-      input = await this.readBody(request);
-    } catch {
-      input = null;
-    }
-    const { id, entry } =
-      input && typeof input === "object" && !Array.isArray(input)
-        ? (input as Record<string, unknown>)
-        : {};
-    if (typeof id !== "string" || (!isRollback && typeof entry !== "string")) {
-      this.json(response, 400, { error: "invalid_generation" });
-      return;
-    }
-    try {
-      const activated = isRollback
-        ? await this.rollback(id)
-        : await this.activate(id, entry as string);
-      this.json(response, 200, activated);
-    } catch (error) {
-      if (error instanceof NoRollbackTargetError) {
-        this.json(response, 409, { error: "no_rollback_target" });
-        return;
-      }
-      this.json(response, 422, {
-        error: "activation_failed",
-        message:
-          error instanceof Error ? error.message : "Unknown activation error"
-      });
-    }
-  }
 }

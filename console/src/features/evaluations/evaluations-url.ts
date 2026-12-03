@@ -25,36 +25,29 @@ operator is actually asking.
 */
 type EvaluationOutcomeFilter = "all" | "passed" | "failed" | "not-observed";
 
-const EVALUATION_OUTCOME_FILTERS: readonly EvaluationOutcomeFilter[] = [
-  "all",
-  "passed",
-  "failed",
-  "not-observed"
-];
+const EVALUATION_OUTCOME_FILTERS: readonly EvaluationOutcomeFilter[] = ["all", "passed", "failed", "not-observed"];
 
-export const OUTCOME_FILTER_LABELS: Readonly<
-  Record<EvaluationOutcomeFilter, string>
-> = {
-  all: "All outcomes",
-  passed: "Passed",
-  failed: "Failed",
-  "not-observed": "Not observed"
+export const OUTCOME_FILTER_LABELS: Readonly<Record<EvaluationOutcomeFilter, string>> = {
+    all: "All outcomes",
+    passed: "Passed",
+    failed: "Failed",
+    "not-observed": "Not observed"
 };
 
 /**
 The filter axes `/evaluations` narrows on, all optional.
 */
 export interface EvaluationsFilters {
-  readonly outcome: EvaluationOutcomeFilter;
-  readonly role: string;
-  readonly model: string;
-  /**
+    readonly outcome: EvaluationOutcomeFilter;
+    readonly role: string;
+    readonly model: string;
+    /**
   The prompt an evaluation ran against. This parameter predates the others --
   the Prompts resource links here with it -- so its name and meaning are fixed
   by existing links rather than chosen here.
   */
-  readonly prompt: string;
-  /**
+    readonly prompt: string;
+    /**
   First UTC day of runs to include, as `YYYY-MM-DD`.
   
   The read is capped, so a table of five thousand is only ever fetched as its
@@ -64,20 +57,20 @@ export interface EvaluationsFilters {
   all: the only way to reach it was to page through twenty pages of runs and
   read their timestamps. This is the axis that makes a bounded history usable.
   */
-  readonly from: string;
-  /**
+    readonly from: string;
+    /**
   Last UTC day of runs to include, inclusive, as `YYYY-MM-DD`.
   */
-  readonly until: string;
+    readonly until: string;
 }
 
 const EMPTY_EVALUATIONS_FILTERS: EvaluationsFilters = {
-  outcome: "all",
-  role: "",
-  model: "",
-  prompt: "",
-  from: "",
-  until: ""
+    outcome: "all",
+    role: "",
+    model: "",
+    prompt: "",
+    from: "",
+    until: ""
 };
 
 /**
@@ -108,13 +101,10 @@ parameter is a bound only when it is a real UTC day that survives being
 parsed back into the same text.
 */
 function resolveUtcDayBound(value: RawQueryValue): number | undefined {
-  const raw = singleValue(value);
-  const text = raw === undefined ? "" : raw.trim();
-  const parsed = UTC_DATE.test(text) ? Date.parse(`${text}T00:00:00Z`) : NaN;
-  return Number.isNaN(parsed) ||
-    new Date(parsed).toISOString().slice(0, 10) !== text
-    ? undefined
-    : parsed;
+    const raw = singleValue(value);
+    const text = raw === undefined ? "" : raw.trim();
+    const parsed = UTC_DATE.test(text) ? Date.parse(`${text}T00:00:00Z`) : NaN;
+    return Number.isNaN(parsed) || new Date(parsed).toISOString().slice(0, 10) !== text ? undefined : parsed;
 }
 
 /**
@@ -127,8 +117,8 @@ day, which also makes an adjacent window (`from` the sixth, `until` the fifth)
 cover every instant exactly once rather than leaving or repeating a boundary.
 */
 function resolveUtcDayEnd(value: RawQueryValue): number | undefined {
-  const start = resolveUtcDayBound(value);
-  return start === undefined ? undefined : start + 86_400_000;
+    const start = resolveUtcDayBound(value);
+    return start === undefined ? undefined : start + 86_400_000;
 }
 
 /**
@@ -151,11 +141,11 @@ primary purpose, and the run history is what an operator came for.
 export type EvaluationsTabId = "results" | "comparisons";
 
 export const EVALUATIONS_TABS: readonly {
-  readonly id: EvaluationsTabId;
-  readonly label: string;
+    readonly id: EvaluationsTabId;
+    readonly label: string;
 }[] = [
-  { id: "results", label: "Results" },
-  { id: "comparisons", label: "Comparisons" }
+    { id: "results", label: "Results" },
+    { id: "comparisons", label: "Comparisons" }
 ];
 
 /**
@@ -170,10 +160,8 @@ rest of the module exists to leave implicit.
 export const DEFAULT_EVALUATIONS_TAB: EvaluationsTabId = "results";
 
 export function resolveEvaluationsTab(value: RawQueryValue): EvaluationsTabId {
-  const raw = singleValue(value);
-  return EVALUATIONS_TABS.some((tab) => tab.id === raw)
-    ? (raw as EvaluationsTabId)
-    : DEFAULT_EVALUATIONS_TAB;
+    const raw = singleValue(value);
+    return EVALUATIONS_TABS.some((tab) => tab.id === raw) ? (raw as EvaluationsTabId) : DEFAULT_EVALUATIONS_TAB;
 }
 
 /**
@@ -189,17 +177,17 @@ cannot be which run to open, and the page used to resolve one of them by
 taking the first anyway.
 */
 export function singleValue(value: RawQueryValue): string | undefined {
-  if (typeof value === "string") return value;
-  return value?.length === 1 ? value[0] : undefined;
+    if (typeof value === "string") return value;
+    return value?.length === 1 ? value[0] : undefined;
 }
 
 function bounded(value: string | undefined, max = 256): string {
-  return (value ?? "").trim().slice(0, max);
+    return (value ?? "").trim().slice(0, max);
 }
 
 function resolveOutcomeFilter(value: RawQueryValue): EvaluationOutcomeFilter {
-  const raw = singleValue(value);
-  return EVALUATION_OUTCOME_FILTERS.find((option) => option === raw) ?? "all";
+    const raw = singleValue(value);
+    return EVALUATION_OUTCOME_FILTERS.find((option) => option === raw) ?? "all";
 }
 
 /**
@@ -209,17 +197,15 @@ An unrecognised outcome resolves to `all` rather than to nothing: it is a
 filter the operator cannot have meant, and silently returning zero rows would
 report an empty history where the store has results.
 */
-export function parseEvaluationsFilters(
-  parameters: Readonly<Record<string, RawQueryValue>>
-): EvaluationsFilters {
-  return {
-    outcome: resolveOutcomeFilter(parameters.outcome),
-    role: bounded(singleValue(parameters.role)),
-    model: bounded(singleValue(parameters.model)),
-    prompt: bounded(singleValue(parameters.prompt)),
-    from: utcDayText(parameters.from),
-    until: utcDayText(parameters.until)
-  };
+export function parseEvaluationsFilters(parameters: Readonly<Record<string, RawQueryValue>>): EvaluationsFilters {
+    return {
+        outcome: resolveOutcomeFilter(parameters.outcome),
+        role: bounded(singleValue(parameters.role)),
+        model: bounded(singleValue(parameters.model)),
+        prompt: bounded(singleValue(parameters.prompt)),
+        from: utcDayText(parameters.from),
+        until: utcDayText(parameters.until)
+    };
 }
 
 /**
@@ -231,33 +217,33 @@ hand-edited `?from=2026-02-31` renders as an empty control instead of a date
 the window does not honour.
 */
 function utcDayText(value: RawQueryValue): string {
-  const bound = resolveUtcDayBound(value);
-  return bound === undefined ? "" : new Date(bound).toISOString().slice(0, 10);
+    const bound = resolveUtcDayBound(value);
+    return bound === undefined ? "" : new Date(bound).toISOString().slice(0, 10);
 }
 
 /**
 True when nothing is narrowed, which is what the "clear" affordance checks.
 */
 export function hasActiveFilters(filters: EvaluationsFilters): boolean {
-  return (
-    filters.outcome !== "all" ||
-    filters.role !== "" ||
-    filters.model !== "" ||
-    filters.prompt !== "" ||
-    filters.from !== "" ||
-    filters.until !== ""
-  );
+    return (
+        filters.outcome !== "all" ||
+        filters.role !== "" ||
+        filters.model !== "" ||
+        filters.prompt !== "" ||
+        filters.from !== "" ||
+        filters.until !== ""
+    );
 }
 
 function filtersParameters(filters: EvaluationsFilters): URLSearchParams {
-  const parameters = new URLSearchParams();
-  if (filters.outcome !== "all") parameters.set("outcome", filters.outcome);
-  if (filters.role !== "") parameters.set("role", filters.role);
-  if (filters.model !== "") parameters.set("model", filters.model);
-  if (filters.prompt !== "") parameters.set("prompt", filters.prompt);
-  if (filters.from !== "") parameters.set("from", filters.from);
-  if (filters.until !== "") parameters.set("until", filters.until);
-  return parameters;
+    const parameters = new URLSearchParams();
+    if (filters.outcome !== "all") parameters.set("outcome", filters.outcome);
+    if (filters.role !== "") parameters.set("role", filters.role);
+    if (filters.model !== "") parameters.set("model", filters.model);
+    if (filters.prompt !== "") parameters.set("prompt", filters.prompt);
+    if (filters.from !== "") parameters.set("from", filters.from);
+    if (filters.until !== "") parameters.set("until", filters.until);
+    return parameters;
 }
 
 /**
@@ -270,10 +256,10 @@ one while the other is open -- the row links and the trace links each name one,
 and the section links name neither.
 */
 interface EvaluationsSelection {
-  readonly tab: EvaluationsTabId;
-  readonly resultId?: string | undefined;
-  readonly spanId?: string | undefined;
-  /**
+    readonly tab: EvaluationsTabId;
+    readonly resultId?: string | undefined;
+    readonly spanId?: string | undefined;
+    /**
   Which page of the narrowed window the history table is showing.
   
   Page state lives with the selection rather than with the filters because it
@@ -282,11 +268,11 @@ interface EvaluationsSelection {
   a filter link deliberately does not, because a narrower result set can have
   fewer pages than the one being left.
   */
-  readonly page?: number | undefined;
+    readonly page?: number | undefined;
 }
 
 const NO_SELECTION: EvaluationsSelection = {
-  tab: DEFAULT_EVALUATIONS_TAB
+    tab: DEFAULT_EVALUATIONS_TAB
 };
 
 /**
@@ -336,49 +322,35 @@ that a narrower filter has since emptied lands on the last page that exists
 rather than on an empty table.
 */
 export function resolveEvaluationsPage(value: RawQueryValue): number {
-  const raw = singleValue(value);
-  if (raw === undefined || !PAGE_NUMBER.test(raw)) {
-    return FIRST_EVALUATIONS_PAGE;
-  }
-  return Number.parseInt(raw);
+    const raw = singleValue(value);
+    if (raw === undefined || !PAGE_NUMBER.test(raw)) {
+        return FIRST_EVALUATIONS_PAGE;
+    }
+    return Number.parseInt(raw);
 }
 
 /**
 How many pages a set of rows occupies, always at least one.
 */
-export function evaluationsPageCount(
-  rows: number,
-  pageSize: number = EVALUATIONS_PAGE_SIZE
-): number {
-  return Math.max(1, Math.ceil(rows / Math.max(1, pageSize)));
+export function evaluationsPageCount(rows: number, pageSize: number = EVALUATIONS_PAGE_SIZE): number {
+    return Math.max(1, Math.ceil(rows / Math.max(1, pageSize)));
 }
 
 /**
 The page to render: the requested one, or the last one that exists.
 */
-export function clampEvaluationsPage(
-  page: number,
-  rows: number,
-  pageSize: number = EVALUATIONS_PAGE_SIZE
-): number {
-  return Math.min(
-    Math.max(page, FIRST_EVALUATIONS_PAGE),
-    evaluationsPageCount(rows, pageSize)
-  );
+export function clampEvaluationsPage(page: number, rows: number, pageSize: number = EVALUATIONS_PAGE_SIZE): number {
+    return Math.min(Math.max(page, FIRST_EVALUATIONS_PAGE), evaluationsPageCount(rows, pageSize));
 }
 
 /**
 The rows one page of the narrowed window shows.
 */
-export function evaluationsPageRows<T>(
-  rows: readonly T[],
-  page: number,
-  pageSize: number = EVALUATIONS_PAGE_SIZE
-): readonly T[] {
-  const current = clampEvaluationsPage(page, rows.length, pageSize);
-  if (current === FIRST_EVALUATIONS_PAGE) return rows.slice(0, pageSize);
-  const start = (current - 1) * pageSize;
-  return rows.slice(start, start + pageSize);
+export function evaluationsPageRows<T>(rows: readonly T[], page: number, pageSize: number = EVALUATIONS_PAGE_SIZE): readonly T[] {
+    const current = clampEvaluationsPage(page, rows.length, pageSize);
+    if (current === FIRST_EVALUATIONS_PAGE) return rows.slice(0, pageSize);
+    const start = (current - 1) * pageSize;
+    return rows.slice(start, start + pageSize);
 }
 
 /**
@@ -391,28 +363,23 @@ drop the narrowing, so "go back to evaluations" returned an unfiltered page
 that no longer contained the row being read. Every builder now goes through
 this one, so a link states what it keeps.
 */
-export function evaluationsHref(
-  filters: EvaluationsFilters,
-  selection: EvaluationsSelection = NO_SELECTION
-): string {
-  const parameters = filtersParameters(filters);
-  if (selection.tab !== DEFAULT_EVALUATIONS_TAB) {
-    parameters.set("tab", selection.tab);
-  }
-  if (selection.resultId !== undefined && selection.resultId !== "") {
-    parameters.set(EVALUATION_RESULT_PARAM, selection.resultId);
-  }
-  if (selection.spanId !== undefined && selection.spanId !== "") {
-    parameters.set(EVALUATION_SPAN_PARAM, selection.spanId);
-  }
-  // The first page is what an unparameterised link already means, so it is left
-  // implicit and every page link after the first is one parameter longer.
-  if (selection.page !== undefined && selection.page > FIRST_EVALUATIONS_PAGE) {
-    parameters.set(EVALUATIONS_PAGE_PARAM, String(selection.page));
-  }
-  return parameters.size === 0
-    ? EVALUATIONS_ROUTE
-    : `${EVALUATIONS_ROUTE}?${parameters.toString()}`;
+export function evaluationsHref(filters: EvaluationsFilters, selection: EvaluationsSelection = NO_SELECTION): string {
+    const parameters = filtersParameters(filters);
+    if (selection.tab !== DEFAULT_EVALUATIONS_TAB) {
+        parameters.set("tab", selection.tab);
+    }
+    if (selection.resultId !== undefined && selection.resultId !== "") {
+        parameters.set(EVALUATION_RESULT_PARAM, selection.resultId);
+    }
+    if (selection.spanId !== undefined && selection.spanId !== "") {
+        parameters.set(EVALUATION_SPAN_PARAM, selection.spanId);
+    }
+    // The first page is what an unparameterised link already means, so it is left
+    // implicit and every page link after the first is one parameter longer.
+    if (selection.page !== undefined && selection.page > FIRST_EVALUATIONS_PAGE) {
+        parameters.set(EVALUATIONS_PAGE_PARAM, String(selection.page));
+    }
+    return parameters.size === 0 ? EVALUATIONS_ROUTE : `${EVALUATIONS_ROUTE}?${parameters.toString()}`;
 }
 
 /**
@@ -518,20 +485,15 @@ fragment is kept, `scrollTop` lands at 471 and 1169 with the history heading
 focused and in view.
 */
 function listArrivalAnchor(tab: EvaluationsTabId): string {
-  return tab === DEFAULT_EVALUATIONS_TAB
-    ? `#${EVALUATIONS_HISTORY_ANCHOR_ID}`
-    : "";
+    return tab === DEFAULT_EVALUATIONS_TAB ? `#${EVALUATIONS_HISTORY_ANCHOR_ID}` : "";
 }
 
 /**
 The list for a filter state, with whatever is currently open still open.
 */
-export function evaluationsListHref(
-  filters: EvaluationsFilters,
-  selection: Partial<EvaluationsSelection> = {}
-): string {
-  const resolved: EvaluationsSelection = { ...NO_SELECTION, ...selection };
-  return `${evaluationsHref(filters, resolved)}${listArrivalAnchor(resolved.tab)}`;
+export function evaluationsListHref(filters: EvaluationsFilters, selection: Partial<EvaluationsSelection> = {}): string {
+    const resolved: EvaluationsSelection = { ...NO_SELECTION, ...selection };
+    return `${evaluationsHref(filters, resolved)}${listArrivalAnchor(resolved.tab)}`;
 }
 
 /**
@@ -551,13 +513,11 @@ is not a position in the list that follows. `clampEvaluationsPage` would hide
 an out-of-range page, but landing on page 1 of a different list is the honest
 answer to "show me everything".
 */
-export function evaluationsClearedHref(
-  selection: Partial<EvaluationsSelection> = {}
-): string {
-  return evaluationsHref(parseEvaluationsFilters({}), {
-    ...NO_SELECTION,
-    ...selection
-  });
+export function evaluationsClearedHref(selection: Partial<EvaluationsSelection> = {}): string {
+    return evaluationsHref(parseEvaluationsFilters({}), {
+        ...NO_SELECTION,
+        ...selection
+    });
 }
 
 /**
@@ -594,12 +554,12 @@ the documented degradation and not a broken link: the operator still lands on
 the callout about the run they asked for, which is the whole answer.
 */
 export function evaluationResultHref(
-  filters: EvaluationsFilters,
-  resultId: string,
-  tab: EvaluationsTabId = DEFAULT_EVALUATIONS_TAB,
-  page?: number | undefined
+    filters: EvaluationsFilters,
+    resultId: string,
+    tab: EvaluationsTabId = DEFAULT_EVALUATIONS_TAB,
+    page?: number | undefined
 ): string {
-  return `${evaluationsHref(filters, { tab, resultId, page })}#${EVALUATIONS_DETAIL_ANCHOR_ID}`;
+    return `${evaluationsHref(filters, { tab, resultId, page })}#${EVALUATIONS_DETAIL_ANCHOR_ID}`;
 }
 
 /**
@@ -634,7 +594,7 @@ nothing to see and no error to notice.
 export const EVALUATIONS_TRACE_HEADING_ID = "evaluation-trace-heading";
 
 export function traceSpanAnchorId(spanId: string): string {
-  return `evaluation-trace-span-${spanId}`;
+    return `evaluation-trace-span-${spanId}`;
 }
 
 /**
@@ -656,12 +616,12 @@ The fragment is the span's anchor, so the link lands on the row it names
 rather than at the top of the panel.
 */
 export function evaluationTraceHref(
-  filters: EvaluationsFilters,
-  spanId: string,
-  tab: EvaluationsTabId = DEFAULT_EVALUATIONS_TAB,
-  page?: number | undefined
+    filters: EvaluationsFilters,
+    spanId: string,
+    tab: EvaluationsTabId = DEFAULT_EVALUATIONS_TAB,
+    page?: number | undefined
 ): string {
-  return `${evaluationsHref(filters, { tab, spanId, page })}#${traceSpanAnchorId(spanId)}`;
+    return `${evaluationsHref(filters, { tab, spanId, page })}#${traceSpanAnchorId(spanId)}`;
 }
 
 /**
@@ -679,12 +639,8 @@ rows that are no longer there. Changing section does not. The page is carried
 into the comparisons URL too, where it is inert -- the view clamps a page its
 own section has no pager for -- and that is the price of the way back.
 */
-export function evaluationsTabHref(
-  filters: EvaluationsFilters,
-  tab: EvaluationsTabId,
-  page?: number | undefined
-): string {
-  return evaluationsHref(filters, { tab, page });
+export function evaluationsTabHref(filters: EvaluationsFilters, tab: EvaluationsTabId, page?: number | undefined): string {
+    return evaluationsHref(filters, { tab, page });
 }
 
 /**
@@ -702,19 +658,15 @@ arriving at the top of the document, because reaching it means scrolling to the
 bottom of the whole history first. `listArrivalAnchor` decides it, so this and
 the list link cannot disagree about a tab that has no history table.
 */
-export function evaluationsPageHref(
-  filters: EvaluationsFilters,
-  page: number,
-  tab: EvaluationsTabId = DEFAULT_EVALUATIONS_TAB
-): string {
-  return `${evaluationsHref(filters, { tab, page })}${listArrivalAnchor(tab)}`;
+export function evaluationsPageHref(filters: EvaluationsFilters, page: number, tab: EvaluationsTabId = DEFAULT_EVALUATIONS_TAB): string {
+    return `${evaluationsHref(filters, { tab, page })}${listArrivalAnchor(tab)}`;
 }
 
 /**
 Whether one evaluation carries an explicit verdict, in either direction.
 */
 export function hasExplicitVerdict(evaluation: EvaluationResult): boolean {
-  return evaluation.passed !== null && evaluation.passed !== undefined;
+    return evaluation.passed !== null && evaluation.passed !== undefined;
 }
 
 /**
@@ -730,22 +682,15 @@ prompt made a run vanish from the filtered view while the unfiltered table
 above it showed nothing at all in that cell. An unreadable field now reads the
 same way everywhere: as no prompt.
 */
-export function reportedPrompt(
-  evaluation: EvaluationResult
-): string | undefined {
-  const name = evaluation.promptName;
-  return typeof name === "string" && name.trim() !== ""
-    ? name.trim()
-    : undefined;
+export function reportedPrompt(evaluation: EvaluationResult): string | undefined {
+    const name = evaluation.promptName;
+    return typeof name === "string" && name.trim() !== "" ? name.trim() : undefined;
 }
 
-function matchesOutcome(
-  evaluation: EvaluationResult,
-  outcome: EvaluationOutcomeFilter
-): boolean {
-  if (outcome === "all") return true;
-  if (outcome === "not-observed") return !hasExplicitVerdict(evaluation);
-  return evaluation.passed === (outcome === "passed");
+function matchesOutcome(evaluation: EvaluationResult, outcome: EvaluationOutcomeFilter): boolean {
+    if (outcome === "all") return true;
+    if (outcome === "not-observed") return !hasExplicitVerdict(evaluation);
+    return evaluation.passed === (outcome === "passed");
 }
 
 /**
@@ -759,13 +704,13 @@ counted for the page to state. It is zero unless a time bound is set, because
 without one no row has to be placed at all.
 */
 interface PlacedEvaluations {
-  readonly results: readonly EvaluationResult[];
-  readonly unplaceable: number;
-  /**
+    readonly results: readonly EvaluationResult[];
+    readonly unplaceable: number;
+    /**
   Runs that report no prompt and matched anyway because a prompt filter was
   set. Zero unless one was: with no prompt filter there is nothing to explain.
   */
-  readonly promptless: number;
+    readonly promptless: number;
 }
 
 /**
@@ -781,47 +726,44 @@ not the whole store.
 Returns the matches *and* the count of rows a time bound could not place,
 rather than only the matches: the caller has to be able to say so.
 */
-export function filterEvaluations(
-  evaluations: readonly EvaluationResult[],
-  filters: EvaluationsFilters
-): PlacedEvaluations {
-  const from = resolveUtcDayBound(filters.from);
-  const until = resolveUtcDayEnd(filters.until);
+export function filterEvaluations(evaluations: readonly EvaluationResult[], filters: EvaluationsFilters): PlacedEvaluations {
+    const from = resolveUtcDayBound(filters.from);
+    const until = resolveUtcDayEnd(filters.until);
 
-  const results: EvaluationResult[] = [];
-  let unplaceable = 0;
-  let promptless = 0;
-  for (const evaluation of evaluations) {
-    if (!matchesTarget(evaluation, filters)) continue;
-    const verdict = runTimeVerdict(evaluation, from, until);
-    if (verdict === RUN_UNPLACEABLE) {
-      unplaceable += 1;
-      continue;
+    const results: EvaluationResult[] = [];
+    let unplaceable = 0;
+    let promptless = 0;
+    for (const evaluation of evaluations) {
+        if (!matchesTarget(evaluation, filters)) continue;
+        const verdict = runTimeVerdict(evaluation, from, until);
+        if (verdict === RUN_UNPLACEABLE) {
+            unplaceable += 1;
+            continue;
+        }
+        if (verdict === RUN_OUTSIDE) continue;
+        results.push(evaluation);
+        // Counted here rather than derived from `results` afterwards because a row
+        // that a time bound excluded was not in the view to be explained, and a
+        // caveat must never describe a row the operator cannot see.
+        if (filters.prompt !== "" && reportedPrompt(evaluation) === undefined) {
+            promptless += 1;
+        }
     }
-    if (verdict === RUN_OUTSIDE) continue;
-    results.push(evaluation);
-    // Counted here rather than derived from `results` afterwards because a row
-    // that a time bound excluded was not in the view to be explained, and a
-    // caveat must never describe a row the operator cannot see.
-    if (filters.prompt !== "" && reportedPrompt(evaluation) === undefined) {
-      promptless += 1;
-    }
-  }
-  return { results, unplaceable, promptless };
+    return { results, unplaceable, promptless };
 }
 
 /**
 A window the bounded read never reached.
 */
 interface UnreadWindow {
-  /**
+    /**
   The oldest run the read did fetch, as epoch milliseconds.
   
   Stated rather than summarised because it is the one figure that settles the
   question: a window ending before this instant is outside the read, and a
   window ending after it is inside what the page actually holds.
   */
-  readonly oldestReadAt: number;
+    readonly oldestReadAt: number;
 }
 
 /**
@@ -846,9 +788,9 @@ instant -- a window with no end may still reach runs -- and an unreadable day
 is not a bound at all, which the caller already reports on its own terms.
 */
 export function contradictoryWindow(filters: EvaluationsFilters): boolean {
-  const from = resolveUtcDayBound(filters.from);
-  const until = resolveUtcDayBound(filters.until);
-  return from !== undefined && until !== undefined && from > until;
+    const from = resolveUtcDayBound(filters.from);
+    const until = resolveUtcDayBound(filters.until);
+    return from !== undefined && until !== undefined && from > until;
 }
 
 /**
@@ -877,30 +819,22 @@ Rows whose run time is not a readable instant are skipped rather than
 compared: they cannot date the read, and a row that cannot be placed cannot be
 evidence that the window was reached either.
 */
-export function unreadWindow(
-  evaluations: readonly EvaluationResult[],
-  filters: EvaluationsFilters,
-  truncated: boolean
-): UnreadWindow | undefined {
-  // One exit, for the reason `resolveUtcDayBound` has one: a function that
-  // answers "the read reached it" on some paths and a figure on others is the
-  // shape `consistent-return` is configured here to reject, and the single
-  // comparison at the end states the rule in full -- truncated, ended, and older
-  // than everything the read holds, or nothing to say.
-  const until = truncated ? resolveUtcDayEnd(filters.until) : undefined;
-  let oldestReadAt: number | undefined;
-  if (until !== undefined) {
-    for (const evaluation of evaluations) {
-      const at = Date.parse(evaluation.timestamp);
-      if (Number.isNaN(at)) continue;
-      if (oldestReadAt === undefined || at < oldestReadAt) oldestReadAt = at;
+export function unreadWindow(evaluations: readonly EvaluationResult[], filters: EvaluationsFilters, truncated: boolean): UnreadWindow | undefined {
+    // One exit, for the reason `resolveUtcDayBound` has one: a function that
+    // answers "the read reached it" on some paths and a figure on others is the
+    // shape `consistent-return` is configured here to reject, and the single
+    // comparison at the end states the rule in full -- truncated, ended, and older
+    // than everything the read holds, or nothing to say.
+    const until = truncated ? resolveUtcDayEnd(filters.until) : undefined;
+    let oldestReadAt: number | undefined;
+    if (until !== undefined) {
+        for (const evaluation of evaluations) {
+            const at = Date.parse(evaluation.timestamp);
+            if (Number.isNaN(at)) continue;
+            if (oldestReadAt === undefined || at < oldestReadAt) oldestReadAt = at;
+        }
     }
-  }
-  return until !== undefined &&
-    oldestReadAt !== undefined &&
-    oldestReadAt >= until
-    ? { oldestReadAt }
-    : undefined;
+    return until !== undefined && oldestReadAt !== undefined && oldestReadAt >= until ? { oldestReadAt } : undefined;
 }
 
 /**
@@ -912,19 +846,15 @@ some other prompt, so dropping it from a filtered view would report a smaller
 history than the source holds. The page states how many rows that was rather
 than leaving the inclusion silent.
 */
-function matchesTarget(
-  evaluation: EvaluationResult,
-  filters: EvaluationsFilters
-): boolean {
-  if (!matchesOutcome(evaluation, filters.outcome)) return false;
-  if (filters.role !== "" && evaluation.agentRole !== filters.role)
-    return false;
-  if (filters.model !== "" && evaluation.model !== filters.model) return false;
-  if (filters.prompt !== "") {
-    const prompt = reportedPrompt(evaluation);
-    if (prompt !== undefined && prompt !== filters.prompt) return false;
-  }
-  return true;
+function matchesTarget(evaluation: EvaluationResult, filters: EvaluationsFilters): boolean {
+    if (!matchesOutcome(evaluation, filters.outcome)) return false;
+    if (filters.role !== "" && evaluation.agentRole !== filters.role) return false;
+    if (filters.model !== "" && evaluation.model !== filters.model) return false;
+    if (filters.prompt !== "") {
+        const prompt = reportedPrompt(evaluation);
+        if (prompt !== undefined && prompt !== filters.prompt) return false;
+    }
+    return true;
 }
 
 /**
@@ -941,17 +871,13 @@ Three answers rather than two, because "no readable run time" and "outside
 the window" are different facts and collapsing them would drop a row from
 every count on the page without saying so.
 */
-function runTimeVerdict(
-  evaluation: EvaluationResult,
-  from: number | undefined,
-  until: number | undefined
-): RunVerdict {
-  if (from === undefined && until === undefined) return "inside";
-  const at = Date.parse(evaluation.timestamp);
-  if (Number.isNaN(at)) return RUN_UNPLACEABLE;
-  if (from !== undefined && at < from) return RUN_OUTSIDE;
-  if (until !== undefined && at >= until) return RUN_OUTSIDE;
-  return "inside";
+function runTimeVerdict(evaluation: EvaluationResult, from: number | undefined, until: number | undefined): RunVerdict {
+    if (from === undefined && until === undefined) return "inside";
+    const at = Date.parse(evaluation.timestamp);
+    if (Number.isNaN(at)) return RUN_UNPLACEABLE;
+    if (from !== undefined && at < from) return RUN_OUTSIDE;
+    if (until !== undefined && at >= until) return RUN_OUTSIDE;
+    return "inside";
 }
 
 /**
@@ -972,24 +898,21 @@ type OptionAxis = "role" | "model" | "prompt";
 The distinct values each filter axis can narrow on.
 */
 export interface EvaluationsFilterOptions {
-  readonly roles: readonly string[];
-  readonly models: readonly string[];
-  readonly prompts: readonly string[];
+    readonly roles: readonly string[];
+    readonly models: readonly string[];
+    readonly prompts: readonly string[];
 }
 
 /**
 The filter state with one axis released, so its own options can be read.
 */
-function withoutAxis(
-  filters: EvaluationsFilters,
-  skip: OptionAxis
-): EvaluationsFilters {
-  return {
-    ...filters,
-    ...(skip === "role" && { role: "" }),
-    ...(skip === "model" && { model: "" }),
-    ...(skip === "prompt" && { prompt: "" })
-  };
+function withoutAxis(filters: EvaluationsFilters, skip: OptionAxis): EvaluationsFilters {
+    return {
+        ...filters,
+        ...(skip === "role" && { role: "" }),
+        ...(skip === "model" && { model: "" }),
+        ...(skip === "prompt" && { prompt: "" })
+    };
 }
 
 /**
@@ -1020,37 +943,27 @@ other prompt. It contributes no prompt *option*, though, because there is no
 value to offer for a row that reported none.
 */
 export function filterOptionsFor(
-  evaluations: readonly EvaluationResult[],
-  filters: EvaluationsFilters = EMPTY_EVALUATIONS_FILTERS
+    evaluations: readonly EvaluationResult[],
+    filters: EvaluationsFilters = EMPTY_EVALUATIONS_FILTERS
 ): EvaluationsFilterOptions {
-  const from = resolveUtcDayBound(filters.from);
-  const until = resolveUtcDayEnd(filters.until);
+    const from = resolveUtcDayBound(filters.from);
+    const until = resolveUtcDayEnd(filters.until);
 
-  const offered = (
-    axis: OptionAxis,
-    selected: string,
-    value: (evaluation: EvaluationResult) => string | undefined
-  ): readonly string[] => {
-    const scope = withoutAxis(filters, axis);
-    const values = new Set<string>();
-    for (const evaluation of evaluations) {
-      if (
-        !matchesTarget(evaluation, scope) ||
-        runTimeVerdict(evaluation, from, until) !== "inside"
-      )
-        continue;
-      const candidate = value(evaluation);
-      if (candidate !== undefined && candidate !== "") values.add(candidate);
-    }
-    if (selected !== "") values.add(selected);
-    return [...values].sort((left, right) =>
-      OPTION_COLLATOR.compare(left, right)
-    );
-  };
+    const offered = (axis: OptionAxis, selected: string, value: (evaluation: EvaluationResult) => string | undefined): readonly string[] => {
+        const scope = withoutAxis(filters, axis);
+        const values = new Set<string>();
+        for (const evaluation of evaluations) {
+            if (!matchesTarget(evaluation, scope) || runTimeVerdict(evaluation, from, until) !== "inside") continue;
+            const candidate = value(evaluation);
+            if (candidate !== undefined && candidate !== "") values.add(candidate);
+        }
+        if (selected !== "") values.add(selected);
+        return [...values].sort((left, right) => OPTION_COLLATOR.compare(left, right));
+    };
 
-  return {
-    roles: offered("role", filters.role, (evaluation) => evaluation.agentRole),
-    models: offered("model", filters.model, (evaluation) => evaluation.model),
-    prompts: offered("prompt", filters.prompt, reportedPrompt)
-  };
+    return {
+        roles: offered("role", filters.role, (evaluation) => evaluation.agentRole),
+        models: offered("model", filters.model, (evaluation) => evaluation.model),
+        prompts: offered("prompt", filters.prompt, reportedPrompt)
+    };
 }

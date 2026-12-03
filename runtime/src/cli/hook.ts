@@ -9,21 +9,18 @@ export const HOOK_NAMES = ["session-start", "skill-read"] as const;
 type HookName = (typeof HOOK_NAMES)[number];
 
 export interface HookCommandBackend {
-  run(hook: HookName): number;
+    run(hook: HookName): number;
 }
 
 const unmigratedHook: HookCommandBackend = {
-  run: (hook) => {
-    throw new UnmigratedRuntimeError(`hook ${hook}`);
-  }
+    run: (hook) => {
+        throw new UnmigratedRuntimeError(`hook ${hook}`);
+    }
 };
 
-export function dispatchHookCommand(
-  name: string,
-  backend: HookCommandBackend = unmigratedHook
-): number {
-  if (!isChoice(name, HOOK_NAMES)) {
-    throw unsupportedChoice("hook", name, HOOK_NAMES);
-  }
-  return backend.run(name);
+export function dispatchHookCommand(name: string, backend: HookCommandBackend = unmigratedHook): number {
+    if (!isChoice(name, HOOK_NAMES)) {
+        throw unsupportedChoice("hook", name, HOOK_NAMES);
+    }
+    return backend.run(name);
 }

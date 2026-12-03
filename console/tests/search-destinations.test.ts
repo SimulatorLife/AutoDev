@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { chatgptLookupResult, isSearchDestinationMatch, searchDestinations, searchFailureMessage } from "../src/components/navigation/search-destinations.ts";
+import {
+    chatgptLookupResult,
+    isSearchDestinationMatch,
+    searchDestinations,
+    searchFailureMessage
+} from "../src/components/navigation/search-destinations.ts";
 
 test("search indexes canonical providers, models, roles, and workspace records with their real routes", () => {
     const results = searchDestinations({

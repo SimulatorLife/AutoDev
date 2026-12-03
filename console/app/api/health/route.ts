@@ -33,48 +33,46 @@ credentials.
 import { NextResponse } from "next/server.js";
 
 export interface ConsoleHealthPayload {
-  readonly schema: "autodev-console-health-v1";
-  readonly status: "alive";
-  readonly service: "autodev-console";
-  readonly pid: number;
-  readonly nodeVersion: string;
-  readonly port: number;
-  readonly timestamp: string;
+    readonly schema: "autodev-console-health-v1";
+    readonly status: "alive";
+    readonly service: "autodev-console";
+    readonly pid: number;
+    readonly nodeVersion: string;
+    readonly port: number;
+    readonly timestamp: string;
 }
 
 const DEFAULT_CONSOLE_PORT = 3300;
 const PORT_PATTERN = /^[0-9]+$/u;
 
-function resolveConsolePort(
-  environment: Readonly<Record<string, string | undefined>> = process.env
-): number {
-  const raw = environment.AUTODEV_CONSOLE_PORT?.trim();
-  if (!raw || !PORT_PATTERN.test(raw)) return DEFAULT_CONSOLE_PORT;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0 || value > 65_535) {
-    return DEFAULT_CONSOLE_PORT;
-  }
-  return value;
+function resolveConsolePort(environment: Readonly<Record<string, string | undefined>> = process.env): number {
+    const raw = environment.AUTODEV_CONSOLE_PORT?.trim();
+    if (!raw || !PORT_PATTERN.test(raw)) return DEFAULT_CONSOLE_PORT;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 65_535) {
+        return DEFAULT_CONSOLE_PORT;
+    }
+    return value;
 }
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export function GET(): NextResponse<ConsoleHealthPayload> {
-  const payload: ConsoleHealthPayload = {
-    schema: "autodev-console-health-v1",
-    status: "alive",
-    service: "autodev-console",
-    pid: process.pid,
-    nodeVersion: process.version,
-    port: resolveConsolePort(),
-    timestamp: new Date().toISOString()
-  };
-  return NextResponse.json(payload, {
-    status: 200,
-    headers: {
-      "Cache-Control": "no-store",
-      "Content-Type": "application/json; charset=utf-8"
-    }
-  });
+    const payload: ConsoleHealthPayload = {
+        schema: "autodev-console-health-v1",
+        status: "alive",
+        service: "autodev-console",
+        pid: process.pid,
+        nodeVersion: process.version,
+        port: resolveConsolePort(),
+        timestamp: new Date().toISOString()
+    };
+    return NextResponse.json(payload, {
+        status: 200,
+        headers: {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json; charset=utf-8"
+        }
+    });
 }

@@ -34,42 +34,42 @@ const SRC = CLIENT ? join(CLIENT, "src") : "";
 const available = CLIENT && statSafe(APP) && statSafe(SRC);
 
 function statSafe(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
+    try {
+        return statSync(p).isDirectory();
+    } catch {
+        return false;
+    }
 }
 
 function walk(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) walk(path, out);
-    else out.push(path);
-  }
-  return out;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path, out);
+        else out.push(path);
+    }
+    return out;
 }
 
 /**
 Route groups `(playground)` do not appear in a URL.
 */
 function toRoute(file: string): string {
-  return (
-    "/" +
-    relative(APP, file)
-      .replace(/\/(page|route)\.tsx?$/, "")
-      .split("/")
-      .filter((seg) => seg && (!seg.startsWith("(") || !seg.endsWith(")")))
-      .join("/")
-      .replace(/\/$/, "")
-  );
+    return (
+        "/" +
+        relative(APP, file)
+            .replace(/\/(page|route)\.tsx?$/, "")
+            .split("/")
+            .filter((seg) => seg && (!seg.startsWith("(") || !seg.endsWith(")")))
+            .join("/")
+            .replace(/\/$/, "")
+    );
 }
 
 const normalise = (r: string) => (r === "/" ? "/" : r.replace(/\/$/, ""));
 
 function before(value: string, marker: string): string {
-  const index = value.indexOf(marker);
-  return index === -1 ? value : value.slice(0, index);
+    const index = value.indexOf(marker);
+    return index === -1 ? value : value.slice(0, index);
 }
 
 /**
@@ -83,105 +83,86 @@ wildcard-matching the remainder is what keeps those from reading as broken
 a false positive on every one of them.
 */
 function matches(target: string, routes: Set<string>): boolean {
-  const candidate = before(before(before(target, "?"), "#"), "${");
-  const base = normalise(candidate.replace(/\/$/, ""));
-  if (routes.has(base)) return true;
-  const segs = base.split("/").filter(Boolean);
-  for (const route of routes) {
-    const routeSegs = normalise(route).split("/").filter(Boolean);
-    // `[...segments]` absorbs any number of trailing segments.
-    const catchAll = routeSegs.findIndex((s) => s.startsWith("[..."));
-    if (catchAll !== -1) {
-      if (segs.length >= catchAll) return true;
-      continue;
+    const candidate = before(before(before(target, "?"), "#"), "${");
+    const base = normalise(candidate.replace(/\/$/, ""));
+    if (routes.has(base)) return true;
+    const segs = base.split("/").filter(Boolean);
+    for (const route of routes) {
+        const routeSegs = normalise(route).split("/").filter(Boolean);
+        // `[...segments]` absorbs any number of trailing segments.
+        const catchAll = routeSegs.findIndex((s) => s.startsWith("[..."));
+        if (catchAll !== -1) {
+            if (segs.length >= catchAll) return true;
+            continue;
+        }
+        if (routeSegs.length !== segs.length) {
+            // `/evaluations/evaluators/${id}` and `/telemetry/traces/${spanId}` name a
+            // literal parent whose only children are parameters. That resolves.
+            const parentOfDynamicChildren =
+                segs.length < routeSegs.length &&
+                segs.every((seg, index) => routeSegs[index] === seg) &&
+                routeSegs.slice(segs.length).every((s) => s.startsWith("["));
+            if (parentOfDynamicChildren) return true;
+            continue;
+        }
+        if (routeSegs.every((seg, index) => seg.startsWith("[") || seg === segs[index])) return true;
     }
-    if (routeSegs.length !== segs.length) {
-      // `/evaluations/evaluators/${id}` and `/telemetry/traces/${spanId}` name a
-      // literal parent whose only children are parameters. That resolves.
-      const parentOfDynamicChildren =
-        segs.length < routeSegs.length &&
-        segs.every((seg, index) => routeSegs[index] === seg) &&
-        routeSegs.slice(segs.length).every((s) => s.startsWith("["));
-      if (parentOfDynamicChildren) return true;
-      continue;
-    }
-    if (
-      routeSegs.every(
-        (seg, index) => seg.startsWith("[") || seg === segs[index]
-      )
-    )
-      return true;
-  }
-  return false;
+    return false;
 }
 
 const TARGET_PATTERNS: readonly { name: string; re: RegExp }[] = [
-  { name: "href", re: /href=\{?["'`]([^"'`]+)["'`]\}?/g },
-  { name: "router.push", re: /router\.push\(\s*["'`]([^"'`]+)["'`]/g },
-  { name: "router.replace", re: /router\.replace\(\s*["'`]([^"'`]+)["'`]/g },
-  { name: "window.open", re: /window\.open\(\s*["'`]([^"'`]+)["'`]/g },
-  { name: "fetch url", re: /url:\s*["'`]([^"'`]+)["'`]/g },
-  // Navigation tables build items as `{ link: "/x" }`, so an href-only scan
-  // cannot see where primary navigation goes. That is where the /agents
-  // entry lived.
-  { name: "link entry", re: /\blink:\s*["'`](\/[^"'`]*)["'`]/g },
-  { name: "redirect()", re: /\bredirect\(\s*["'`](\/[^"'`]*)["`]/g },
-  {
-    name: "routerRef.replace",
-    re: /routerRef\.current\.replace\(\s*["'`](\/[^"'`]*)["`]/g
-  }
+    { name: "href", re: /href=\{?["'`]([^"'`]+)["'`]\}?/g },
+    { name: "router.push", re: /router\.push\(\s*["'`]([^"'`]+)["'`]/g },
+    { name: "router.replace", re: /router\.replace\(\s*["'`]([^"'`]+)["'`]/g },
+    { name: "window.open", re: /window\.open\(\s*["'`]([^"'`]+)["'`]/g },
+    { name: "fetch url", re: /url:\s*["'`]([^"'`]+)["'`]/g },
+    // Navigation tables build items as `{ link: "/x" }`, so an href-only scan
+    // cannot see where primary navigation goes. That is where the /agents
+    // entry lived.
+    { name: "link entry", re: /\blink:\s*["'`](\/[^"'`]*)["'`]/g },
+    { name: "redirect()", re: /\bredirect\(\s*["'`](\/[^"'`]*)["`]/g },
+    {
+        name: "routerRef.replace",
+        re: /routerRef\.current\.replace\(\s*["'`](\/[^"'`]*)["`]/g
+    }
 ];
 
-function deadTargetsInFile(
-  file: string,
-  pages: Set<string>,
-  api: Set<string>
-): string[] {
-  const body = readFileSync(file, "utf8");
-  const dead: string[] = [];
-  for (const { name, re } of TARGET_PATTERNS) {
-    re.lastIndex = 0;
-    for (const match of body.matchAll(re)) {
-      const target = match[1]!;
-      if (
-        !target.startsWith("/") ||
-        /^\/(_next|images|static)\b/.test(target)
-      ) {
-        continue;
-      }
-      const routes = target.startsWith("/api/") ? api : pages;
-      if (!matches(target, routes)) {
-        dead.push(`${relative(SRC, file)} (${name}) -> ${target}`);
-      }
+function deadTargetsInFile(file: string, pages: Set<string>, api: Set<string>): string[] {
+    const body = readFileSync(file, "utf8");
+    const dead: string[] = [];
+    for (const { name, re } of TARGET_PATTERNS) {
+        re.lastIndex = 0;
+        for (const match of body.matchAll(re)) {
+            const target = match[1]!;
+            if (!target.startsWith("/") || /^\/(_next|images|static)\b/.test(target)) {
+                continue;
+            }
+            const routes = target.startsWith("/api/") ? api : pages;
+            if (!matches(target, routes)) {
+                dead.push(`${relative(SRC, file)} (${name}) -> ${target}`);
+            }
+        }
     }
-  }
-  return dead;
+    return dead;
 }
 
 test(
-  "every internal navigation target in the OpenLIT client resolves to a served route",
-  {
-    skip: available ? false : "no OpenLIT client tree (set OPENLIT_CLIENT_DIR)"
-  },
-  () => {
-    const pages = new Set<string>();
-    const api = new Set<string>();
-    for (const file of walk(APP)) {
-      const rel = relative(APP, file);
-      if (/(^|\/)page\.tsx?$/.test(rel)) pages.add(normalise(toRoute(file)));
-      else if (/(^|\/)route\.tsx?$/.test(rel))
-        api.add(normalise(toRoute(file)));
+    "every internal navigation target in the OpenLIT client resolves to a served route",
+    {
+        skip: available ? false : "no OpenLIT client tree (set OPENLIT_CLIENT_DIR)"
+    },
+    () => {
+        const pages = new Set<string>();
+        const api = new Set<string>();
+        for (const file of walk(APP)) {
+            const rel = relative(APP, file);
+            if (/(^|\/)page\.tsx?$/.test(rel)) pages.add(normalise(toRoute(file)));
+            else if (/(^|\/)route\.tsx?$/.test(rel)) api.add(normalise(toRoute(file)));
+        }
+
+        const sources = walk(SRC).filter((file) => /\.tsx?$/.test(file) && !file.includes("/__tests__/"));
+        const dead = sources.flatMap((file) => deadTargetsInFile(file, pages, api));
+
+        assert.deepEqual(dead, [], `these internal targets have no matching route, so each one is a link to a 404:\n${dead.join("\n")}`);
     }
-
-    const sources = walk(SRC).filter(
-      (file) => /\.tsx?$/.test(file) && !file.includes("/__tests__/")
-    );
-    const dead = sources.flatMap((file) => deadTargetsInFile(file, pages, api));
-
-    assert.deepEqual(
-      dead,
-      [],
-      `these internal targets have no matching route, so each one is a link to a 404:\n${dead.join("\n")}`
-    );
-  }
 );

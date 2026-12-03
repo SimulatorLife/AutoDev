@@ -2,62 +2,62 @@ import type { AgentRole } from "../agents/types.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
 
 export interface McpServerConfig {
-  readonly name: string;
-  readonly command?: string;
-  readonly args?: readonly string[];
-  readonly env?: Record<string, string>;
-  readonly defaultToolsApprovalMode?: string;
+    readonly name: string;
+    readonly command?: string;
+    readonly args?: readonly string[];
+    readonly env?: Record<string, string>;
+    readonly defaultToolsApprovalMode?: string;
 }
 
 export interface McpTool {
-  readonly name: string;
-  readonly server: string;
-  readonly description?: string;
-  readonly inputSchema?: Record<string, unknown>;
+    readonly name: string;
+    readonly server: string;
+    readonly description?: string;
+    readonly inputSchema?: Record<string, unknown>;
 }
 
 export interface McpResource {
-  readonly uri: string;
-  readonly name: string;
-  readonly server: string;
-  readonly mimeType?: string;
+    readonly uri: string;
+    readonly name: string;
+    readonly server: string;
+    readonly mimeType?: string;
 }
 
 export interface McpPrompt {
-  readonly name: string;
-  readonly server: string;
-  readonly description?: string;
+    readonly name: string;
+    readonly server: string;
+    readonly description?: string;
 }
 
 export type McpServerTransport = "stdio" | "http" | "unknown";
 
 export interface McpTargetOverride {
-  readonly target: string;
-  readonly enabled: boolean;
-  readonly defaultToolsApprovalMode?: string;
-  readonly enabledTools?: readonly string[];
+    readonly target: string;
+    readonly enabled: boolean;
+    readonly defaultToolsApprovalMode?: string;
+    readonly enabledTools?: readonly string[];
 }
 
 /**
 Safe desired-state summary of one canonical RuleSync MCP declaration.
 */
 export interface McpServerDefinition {
-  readonly name: string;
-  /**
+    readonly name: string;
+    /**
   null means the server exists only in target projections, not in the base list.
   */
-  readonly enabled: boolean | null;
-  readonly transport: McpServerTransport;
-  /**
+    readonly enabled: boolean | null;
+    readonly transport: McpServerTransport;
+    /**
   Explicit overrides only; a missing target entry carries no inferred state.
   */
-  readonly targetOverrides: readonly McpTargetOverride[];
-  readonly command?: string;
-  readonly args?: readonly string[];
-  readonly url?: string;
-  readonly envKeys?: readonly string[];
-  readonly cwd?: string;
-  readonly defaultToolsApprovalMode?: string;
+    readonly targetOverrides: readonly McpTargetOverride[];
+    readonly command?: string;
+    readonly args?: readonly string[];
+    readonly url?: string;
+    readonly envKeys?: readonly string[];
+    readonly cwd?: string;
+    readonly defaultToolsApprovalMode?: string;
 }
 
 /**
@@ -73,38 +73,38 @@ with no proposal to compare it against is not pending approval; it is
 approved by nobody and known to be running.
 */
 export interface McpServerApprovedCatalogue {
-  /**
+    /**
   The Runtime home whose approved copy this is.
   */
-  readonly home: string;
-  /**
+    readonly home: string;
+    /**
   `approved`: the installed copy is the checkout's proposal.
   `pending`: it is a different revision than the checkout's proposal.
   `unavailable`: no approved copy is installed, so the backend serves none.
   `unknown`: the proposal could not be read, so the two cannot be compared.
   */
-  readonly state: "approved" | "pending" | "unavailable" | "unknown";
-  /**
+    readonly state: "approved" | "pending" | "unavailable" | "unknown";
+    /**
   The digest of the approved copy, or null when none is installed.
   */
-  readonly approvedDigest: string | null;
-  /**
+    readonly approvedDigest: string | null;
+    /**
   The digest the checkout proposes, or null when it could not be read.
   */
-  readonly proposedDigest: string | null;
-  /**
+    readonly proposedDigest: string | null;
+    /**
   Where the approved copy lives.
   */
-  readonly approvedPath: string;
+    readonly approvedPath: string;
 }
 
 /**
 Combined canonical declaration and generated role-exposure projection.
 */
 export interface McpServerResource extends McpServerDefinition {
-  readonly declared: boolean;
-  readonly roles: readonly AgentRole[];
-  /**
+    readonly declared: boolean;
+    readonly roles: readonly AgentRole[];
+    /**
   The operator-approved catalogues this backend serves, one per Runtime home.
   
   Absent for a backend with no catalogued commands: the declaration says
@@ -112,8 +112,7 @@ export interface McpServerResource extends McpServerDefinition {
   reader does not have to tell "no approval exists" from "no approval was
   read".
   */
-  readonly approvedCatalogues?:
-    readonly McpServerApprovedCatalogue[] | undefined;
+    readonly approvedCatalogues?: readonly McpServerApprovedCatalogue[] | undefined;
 }
 
 /**
@@ -129,13 +128,13 @@ projection is compared against this configuration key by key, and a
 comparison that cannot see a key cannot see it drift.
 */
 export interface McpServerLaunchConfiguration {
-  readonly name: string;
-  readonly command?: string;
-  readonly args?: readonly string[];
-  readonly cwd?: string;
-  readonly url?: string;
-  readonly bearerTokenEnvVar?: string;
-  readonly httpHeaders?: Readonly<Record<string, string>>;
+    readonly name: string;
+    readonly command?: string;
+    readonly args?: readonly string[];
+    readonly cwd?: string;
+    readonly url?: string;
+    readonly bearerTokenEnvVar?: string;
+    readonly httpHeaders?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -146,20 +145,20 @@ different fact from `valid: false`, which means it was read and could not be
 applied. Neither ever produces a server list.
 */
 export interface RuleSyncMcpLaunchState {
-  readonly source: ".rulesync/mcp.jsonc";
-  readonly valid: boolean | null;
-  readonly issues: readonly RuleSyncValidationIssue[];
-  /**
+    readonly source: ".rulesync/mcp.jsonc";
+    readonly valid: boolean | null;
+    readonly issues: readonly RuleSyncValidationIssue[];
+    /**
   The target whose configuration this is.
   */
-  readonly target: string;
-  readonly servers: readonly McpServerLaunchConfiguration[];
+    readonly target: string;
+    readonly servers: readonly McpServerLaunchConfiguration[];
 }
 
 export interface RuleSyncMcpState {
-  readonly source: ".rulesync/mcp.jsonc";
-  readonly valid: boolean | null;
-  /**
+    readonly source: ".rulesync/mcp.jsonc";
+    readonly valid: boolean | null;
+    /**
   Why the source is invalid; empty when it is valid or was not observed.
   
   Required rather than optional so `valid: false` cannot arrive alone. The
@@ -167,8 +166,8 @@ export interface RuleSyncMcpState {
   it could not apply; reporting only the flag sent an operator back into the
   file to re-find a position the system had already located.
   */
-  readonly issues: readonly RuleSyncValidationIssue[];
-  readonly servers: readonly McpServerDefinition[];
+    readonly issues: readonly RuleSyncValidationIssue[];
+    readonly servers: readonly McpServerDefinition[];
 }
 
 /**
@@ -184,74 +183,72 @@ published once, on the MCP catalog's `gateway`.
 */
 export const CHATGPT_TUNNEL_CONTROL_PATH = "/control/chatgpt-tunnel";
 export interface ChatgptTunnelStatus {
-  readonly schema: "autodev-chatgpt-tunnel-v2";
-  /**
+    readonly schema: "autodev-chatgpt-tunnel-v2";
+    /**
   The compare-and-swap handle every tunnel mutation carries.
   */
-  readonly revision: string;
-  readonly configured: boolean;
-  readonly enabled: boolean;
-  readonly ready: boolean;
-  /**
+    readonly revision: string;
+    readonly configured: boolean;
+    readonly enabled: boolean;
+    readonly ready: boolean;
+    /**
   The gateway roles the tunnel publishes as channels, primary role first.
   */
-  readonly roles: readonly string[];
-  readonly tunnelId: string | null;
+    readonly roles: readonly string[];
+    readonly tunnelId: string | null;
 }
 export type ChatgptTunnelMutation =
-  | { action: "disable" | "enable" | "forget"; expectedRevision: string }
-  | { action: "rotate"; expectedRevision: string; runtimeKey: string };
+    { action: "disable" | "enable" | "forget"; expectedRevision: string } | { action: "rotate"; expectedRevision: string; runtimeKey: string };
 
 /**
 Operator-controlled external conversation workspace admissions for the shared
 MCP gateway. Never carries signed session grants or raw platform session IDs.
 */
-export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH =
-  "/control/mcp-gateway/external-workspaces";
+export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH = "/control/mcp-gateway/external-workspaces";
 
 export interface ExternalWorkspaceBindingView {
-  readonly bindingId: string;
-  readonly conversationKey: string;
-  readonly role: string;
-  readonly workspace: string;
-  readonly workspaceLabel: string;
-  readonly session: string;
-  readonly admittedAt: string;
-  readonly expiresAt: string;
-  readonly admittedBy: string;
+    readonly bindingId: string;
+    readonly conversationKey: string;
+    readonly role: string;
+    readonly workspace: string;
+    readonly workspaceLabel: string;
+    readonly session: string;
+    readonly admittedAt: string;
+    readonly expiresAt: string;
+    readonly admittedBy: string;
 }
 
 export interface PendingExternalWorkspaceRequest {
-  readonly conversationKey: string;
-  readonly role: string;
-  readonly firstSeenAt: string;
-  readonly lastSeenAt: string;
-  readonly expiresAt: string;
-  readonly nominatedProject?: string | undefined;
+    readonly conversationKey: string;
+    readonly role: string;
+    readonly firstSeenAt: string;
+    readonly lastSeenAt: string;
+    readonly expiresAt: string;
+    readonly nominatedProject?: string | undefined;
 }
 
 export interface ExternalWorkspaceAdmissionsStatus {
-  readonly schema: "autodev-external-workspace-admissions-v1";
-  readonly revision: string;
-  readonly bindings: readonly ExternalWorkspaceBindingView[];
-  readonly pending: readonly PendingExternalWorkspaceRequest[];
+    readonly schema: "autodev-external-workspace-admissions-v1";
+    readonly revision: string;
+    readonly bindings: readonly ExternalWorkspaceBindingView[];
+    readonly pending: readonly PendingExternalWorkspaceRequest[];
 }
 
 export type ExternalWorkspaceAdmissionMutation =
-  | {
-      action: "admit";
-      expectedRevision: string;
-      conversationKey: string;
-      role: string;
-      workspace: string;
-      rebind?: boolean;
-    }
-  | {
-      action: "revoke";
-      expectedRevision: string;
-      conversationKey: string;
-      role: string;
-    };
+    | {
+          action: "admit";
+          expectedRevision: string;
+          conversationKey: string;
+          role: string;
+          workspace: string;
+          rebind?: boolean;
+      }
+    | {
+          action: "revoke";
+          expectedRevision: string;
+          conversationKey: string;
+          role: string;
+      };
 
 /**
 Operator-visible view and recovery controls for durable ChatGPT web goals.
@@ -259,68 +256,44 @@ Never carries raw platform session tokens, signed grants, or permit secrets.
 */
 export const CHATGPT_GOALS_CONTROL_PATH = "/control/mcp-gateway/goals";
 
-export type ChatgptGoalStatusView =
-  | "open"
-  | "paused"
-  | "blocked"
-  | "completion_requested"
-  | "completed"
-  | "cancelled";
+export type ChatgptGoalStatusView = "open" | "paused" | "blocked" | "completion_requested" | "completed" | "cancelled";
 
-export type ChatgptGoalVerificationStatusView =
-  | "verified"
-  | "failed"
-  | "stale"
-  | "unverified";
+export type ChatgptGoalVerificationStatusView = "verified" | "failed" | "stale" | "unverified";
 
 export interface ChatgptGoalVerifiedCheckView {
-  readonly id: string;
-  readonly source: "gateway_command" | "gateway_xacpx_validator";
-  readonly name: string;
-  readonly outcome:
-    | "passed"
-    | "failed"
-    | "pending"
-    | "interrupted"
-    | "unavailable"
-    | "unknown"
-    | "blocked";
-  readonly observedAt: string;
-  readonly startedAt?: string | undefined;
-  readonly stale: boolean;
-  readonly invalidatedAt: string | null;
-  readonly detail?: string | undefined;
+    readonly id: string;
+    readonly source: "gateway_command" | "gateway_xacpx_validator";
+    readonly name: string;
+    readonly outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
+    readonly observedAt: string;
+    readonly startedAt?: string | undefined;
+    readonly stale: boolean;
+    readonly invalidatedAt: string | null;
+    readonly detail?: string | undefined;
 }
 
 export interface ChatgptGoalCheckpointView {
-  readonly revision: number;
-  readonly recordedAt: string;
-  readonly status: ChatgptGoalStatusView;
-  readonly progressPercent: number;
-  readonly progressSummary: string;
-  readonly remainingWorkCount: number;
-  readonly verifiedCheckCount: number;
-  readonly fingerprint: string;
+    readonly revision: number;
+    readonly recordedAt: string;
+    readonly status: ChatgptGoalStatusView;
+    readonly progressPercent: number;
+    readonly progressSummary: string;
+    readonly remainingWorkCount: number;
+    readonly verifiedCheckCount: number;
+    readonly fingerprint: string;
 }
 
 export interface ChatgptGoalDispatchAttemptView {
-  readonly dispatchId: string;
-  readonly revision: number;
-  readonly mode: "user_confirmed" | "automatic";
-  readonly status:
-    | "pending"
-    | "claimed"
-    | "acknowledged"
-    | "ambiguous"
-    | "denied"
-    | "expired"
-    | "cancelled";
-  readonly progressFingerprint?: string | undefined;
-  readonly requestedAt: string;
-  readonly claimedAt: string | null;
-  readonly settledAt: string | null;
-  readonly reason: string | null;
-  readonly deliveryEvidence?: typeof CHATGPT_GOAL_DELIVERY_EVIDENCE[number] | undefined;
+    readonly dispatchId: string;
+    readonly revision: number;
+    readonly mode: "user_confirmed" | "automatic";
+    readonly status: "pending" | "claimed" | "acknowledged" | "ambiguous" | "denied" | "expired" | "cancelled";
+    readonly progressFingerprint?: string | undefined;
+    readonly requestedAt: string;
+    readonly claimedAt: string | null;
+    readonly settledAt: string | null;
+    readonly reason: string | null;
+    readonly deliveryEvidence?: (typeof CHATGPT_GOAL_DELIVERY_EVIDENCE)[number] | undefined;
 }
 
 /**
@@ -333,33 +306,27 @@ export const CHATGPT_GOAL_DELIVERY_EVIDENCE = ["acknowledgment", "observed_turn"
 /**
 Content-free lifecycle of an enrolled ChatGPT tab's latest turn.
 */
-export const CHATGPT_GOAL_BROWSER_LIFECYCLES = [
-  "generating",
-  "completed",
-  "cancelled",
-  "inactive",
-  "unknown"
-] as const;
+export const CHATGPT_GOAL_BROWSER_LIFECYCLES = ["generating", "completed", "cancelled", "inactive", "unknown"] as const;
 
 /**
 The browser goal coordinator's per-observation decisions.
 */
 export const CHATGPT_GOAL_BROWSER_DECISIONS = [
-  "no_goal",
-  "goal_not_eligible",
-  "binding_unavailable",
-  "lifecycle_wait",
-  "human_activity",
-  "turn_already_continued",
-  "work_active",
-  "dispatch_refused",
-  "dispatched",
-  "delivery_observed",
-  "delivery_ambiguous",
-  "not_sent",
-  "turn_cancelled",
-  "observation_failed",
-  "tab_closed"
+    "no_goal",
+    "goal_not_eligible",
+    "binding_unavailable",
+    "lifecycle_wait",
+    "human_activity",
+    "turn_already_continued",
+    "work_active",
+    "dispatch_refused",
+    "dispatched",
+    "delivery_observed",
+    "delivery_ambiguous",
+    "not_sent",
+    "turn_cancelled",
+    "observation_failed",
+    "tab_closed"
 ] as const;
 
 /**
@@ -367,153 +334,153 @@ An operator-enrolled ChatGPT browser tab and its verified conversation. Never
 carries the raw conversation identity, challenge or settlement token.
 */
 export interface ChatgptGoalBrowserTabView {
-  readonly enrollmentId: string;
-  readonly status: "challenging" | "verified" | "revoked";
-  readonly browserConversationId: string;
-  readonly conversationKey: string | null;
-  readonly role: string | null;
-  readonly createdAt: string;
-  readonly verifiedAt: string | null;
-  readonly revokedAt: string | null;
-  readonly revokedReason: string | null;
-  readonly inFlightDispatchId: string | null;
-  readonly lastDecision: {
-    readonly decision: typeof CHATGPT_GOAL_BROWSER_DECISIONS[number];
-    readonly lifecycle: typeof CHATGPT_GOAL_BROWSER_LIFECYCLES[number] | null;
-    readonly reason: string;
-    readonly observedAt: string;
-  } | null;
+    readonly enrollmentId: string;
+    readonly status: "challenging" | "verified" | "revoked";
+    readonly browserConversationId: string;
+    readonly conversationKey: string | null;
+    readonly role: string | null;
+    readonly createdAt: string;
+    readonly verifiedAt: string | null;
+    readonly revokedAt: string | null;
+    readonly revokedReason: string | null;
+    readonly inFlightDispatchId: string | null;
+    readonly lastDecision: {
+        readonly decision: (typeof CHATGPT_GOAL_BROWSER_DECISIONS)[number];
+        readonly lifecycle: (typeof CHATGPT_GOAL_BROWSER_LIFECYCLES)[number] | null;
+        readonly reason: string;
+        readonly observedAt: string;
+    } | null;
 }
 
 export interface ChatgptGoalStopReasonView {
-  readonly code: string;
-  readonly message: string;
-  readonly recordedAt: string;
+    readonly code: string;
+    readonly message: string;
+    readonly recordedAt: string;
 }
 
 export interface ChatgptGoalOperatorView {
-  readonly recordKey: string;
-  readonly recordVersion: 1 | 2;
-  readonly orphaned: boolean;
-  readonly conversationKey: string | null;
-  readonly role: string | null;
-  readonly workspace: string | null;
-  readonly workspaceLabel: string | null;
-  readonly revision: number;
-  readonly id: string;
-  readonly title: string;
-  readonly objective: string | null;
-  readonly description: string;
-  readonly status: ChatgptGoalStatusView;
-  readonly acceptanceCriteria: readonly string[];
-  readonly remainingWork: readonly string[];
-  readonly requiredChecks: readonly string[];
-  readonly progressPercent: number;
-  readonly progressSummary: string;
-  readonly reportedEvidence: readonly string[];
-  readonly verifiedChecks: readonly ChatgptGoalVerifiedCheckView[];
-  readonly verification: {
-    readonly status: ChatgptGoalVerificationStatusView;
-    readonly passedChecks: readonly string[];
-    readonly failedChecks: readonly string[];
-    readonly staleChecks: readonly string[];
-    readonly pendingChecks: readonly string[];
-    readonly interruptedChecks: readonly string[];
-    readonly unavailableChecks: readonly string[];
-    readonly unknownChecks: readonly string[];
-    readonly blockedChecks: readonly string[];
-    readonly missingChecks: readonly string[];
-    readonly remediatedValidatorFailures: readonly string[];
-  };
-  readonly checkpoints: readonly ChatgptGoalCheckpointView[];
-  readonly commandsRecovery: "idle" | "busy" | "unavailable" | null;
-  readonly clearBlockedReason: string | null;
-  readonly delegatedWork: {
-    readonly totalTasks: number;
-    readonly tasks: readonly {
-      readonly taskId: string;
-      readonly agent: string;
-      readonly role: string;
-      readonly status: string;
-      readonly updatedAt: string;
-    }[];
-  } | null;
-  readonly budget: {
-    readonly maxContinuations: number;
-    readonly maxWallTimeMinutes: number;
-    readonly maxNoProgressContinuations: number;
-  };
-  readonly observedUsage: {
-    readonly continuationsDispatched: number;
-    readonly consecutiveNoProgress: number;
-    readonly consecutiveFailures: number;
-    readonly activeElapsedMs: number;
-    readonly lastResumedAt: string | null;
-    readonly lastDispatchAt: string | null;
-  };
-  readonly remainingBudget: {
-    readonly continuationsRemaining: number;
-    readonly activeElapsedMs: number;
-    readonly wallTimeMinutesRemaining: number;
-    readonly noProgressContinuationsRemaining: number;
-  };
-  readonly stopReason: ChatgptGoalStopReasonView | null;
-  readonly inFlightDispatch: ChatgptGoalDispatchAttemptView | null;
-  readonly recentDispatches: readonly ChatgptGoalDispatchAttemptView[];
-  readonly createdAt: string;
-  readonly updatedAt: string;
+    readonly recordKey: string;
+    readonly recordVersion: 1 | 2;
+    readonly orphaned: boolean;
+    readonly conversationKey: string | null;
+    readonly role: string | null;
+    readonly workspace: string | null;
+    readonly workspaceLabel: string | null;
+    readonly revision: number;
+    readonly id: string;
+    readonly title: string;
+    readonly objective: string | null;
+    readonly description: string;
+    readonly status: ChatgptGoalStatusView;
+    readonly acceptanceCriteria: readonly string[];
+    readonly remainingWork: readonly string[];
+    readonly requiredChecks: readonly string[];
+    readonly progressPercent: number;
+    readonly progressSummary: string;
+    readonly reportedEvidence: readonly string[];
+    readonly verifiedChecks: readonly ChatgptGoalVerifiedCheckView[];
+    readonly verification: {
+        readonly status: ChatgptGoalVerificationStatusView;
+        readonly passedChecks: readonly string[];
+        readonly failedChecks: readonly string[];
+        readonly staleChecks: readonly string[];
+        readonly pendingChecks: readonly string[];
+        readonly interruptedChecks: readonly string[];
+        readonly unavailableChecks: readonly string[];
+        readonly unknownChecks: readonly string[];
+        readonly blockedChecks: readonly string[];
+        readonly missingChecks: readonly string[];
+        readonly remediatedValidatorFailures: readonly string[];
+    };
+    readonly checkpoints: readonly ChatgptGoalCheckpointView[];
+    readonly commandsRecovery: "idle" | "busy" | "unavailable" | null;
+    readonly clearBlockedReason: string | null;
+    readonly delegatedWork: {
+        readonly totalTasks: number;
+        readonly tasks: readonly {
+            readonly taskId: string;
+            readonly agent: string;
+            readonly role: string;
+            readonly status: string;
+            readonly updatedAt: string;
+        }[];
+    } | null;
+    readonly budget: {
+        readonly maxContinuations: number;
+        readonly maxWallTimeMinutes: number;
+        readonly maxNoProgressContinuations: number;
+    };
+    readonly observedUsage: {
+        readonly continuationsDispatched: number;
+        readonly consecutiveNoProgress: number;
+        readonly consecutiveFailures: number;
+        readonly activeElapsedMs: number;
+        readonly lastResumedAt: string | null;
+        readonly lastDispatchAt: string | null;
+    };
+    readonly remainingBudget: {
+        readonly continuationsRemaining: number;
+        readonly activeElapsedMs: number;
+        readonly wallTimeMinutesRemaining: number;
+        readonly noProgressContinuationsRemaining: number;
+    };
+    readonly stopReason: ChatgptGoalStopReasonView | null;
+    readonly inFlightDispatch: ChatgptGoalDispatchAttemptView | null;
+    readonly recentDispatches: readonly ChatgptGoalDispatchAttemptView[];
+    readonly createdAt: string;
+    readonly updatedAt: string;
 }
 
 export const CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES = ["acknowledged", "denied", "ambiguous", "not_sent"] as const;
 
 export const CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS = [
-  "acknowledgment_timeout", "host_reported_failure", "malformed_reply", "resource_teardown", "tool_cancelled"
+    "acknowledgment_timeout",
+    "host_reported_failure",
+    "malformed_reply",
+    "resource_teardown",
+    "tool_cancelled"
 ] as const;
 
 export type ChatgptGoalProbeAmbiguity =
-  | { readonly reason: typeof CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS[number] }
-  | { readonly reason: "rpc_error"; readonly rpcErrorCode: number };
+    { readonly reason: (typeof CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS)[number] } | { readonly reason: "rpc_error"; readonly rpcErrorCode: number };
 
 export interface ChatgptGoalProbeEvidence {
-  readonly probeId: string;
-  readonly role: string;
-  readonly issuedAt: string;
-  readonly expiresAt: string;
-  readonly claimedAt: string | null;
-  readonly reportExpiresAt?: string;
-  readonly widgetResourceUri?: string;
-  readonly widgetBridgeOutcome: "not_observed" | typeof CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES[number];
-  readonly widgetBridgeAmbiguity?: ChatgptGoalProbeAmbiguity;
-  readonly widgetReportedAt?: string;
-  readonly hostDelivery: "not_observed";
+    readonly probeId: string;
+    readonly role: string;
+    readonly issuedAt: string;
+    readonly expiresAt: string;
+    readonly claimedAt: string | null;
+    readonly reportExpiresAt?: string;
+    readonly widgetResourceUri?: string;
+    readonly widgetBridgeOutcome: "not_observed" | (typeof CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES)[number];
+    readonly widgetBridgeAmbiguity?: ChatgptGoalProbeAmbiguity;
+    readonly widgetReportedAt?: string;
+    readonly hostDelivery: "not_observed";
 }
 
 export interface ChatgptGoalsStatus {
-  readonly schema: "autodev-chatgpt-goals-v1";
-  readonly observedAt: string;
-  readonly automaticContinuationTransport:
-    | "unqualified"
-    | "qualified"
-    | "unavailable";
-  readonly userConfirmedContinuationTransport: "configured" | "unavailable" | "unknown";
-  readonly userConfirmedContinuationRoles: readonly string[];
-  readonly diagnosticProbes: readonly ChatgptGoalProbeEvidence[] | null;
-  readonly browserTabs: readonly ChatgptGoalBrowserTabView[] | null;
-  readonly goals: readonly ChatgptGoalOperatorView[];
+    readonly schema: "autodev-chatgpt-goals-v1";
+    readonly observedAt: string;
+    readonly automaticContinuationTransport: "unqualified" | "qualified" | "unavailable";
+    readonly userConfirmedContinuationTransport: "configured" | "unavailable" | "unknown";
+    readonly userConfirmedContinuationRoles: readonly string[];
+    readonly diagnosticProbes: readonly ChatgptGoalProbeEvidence[] | null;
+    readonly browserTabs: readonly ChatgptGoalBrowserTabView[] | null;
+    readonly goals: readonly ChatgptGoalOperatorView[];
 }
 
 export type ChatgptGoalOperatorMutation =
-  | {
-      action: "pause" | "resume" | "cancel" | "clear";
-      recordKey: string;
-      expectedRevision: number;
-      reason?: string;
-    }
-  | {
-      action: "reconcile_ambiguous";
-      recordKey: string;
-      expectedRevision: number;
-      dispatchId: string;
-      outcome: "acknowledged" | "cancelled";
-      reason?: string;
-    };
+    | {
+          action: "pause" | "resume" | "cancel" | "clear";
+          recordKey: string;
+          expectedRevision: number;
+          reason?: string;
+      }
+    | {
+          action: "reconcile_ambiguous";
+          recordKey: string;
+          expectedRevision: number;
+          dispatchId: string;
+          outcome: "acknowledged" | "cancelled";
+          reason?: string;
+      };

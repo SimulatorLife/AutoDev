@@ -13,10 +13,10 @@ that says how the answer was carried.
 */
 
 interface FakeObserver {
-  readonly callback: PerformanceObserverCallback;
-  observe(): void;
-  disconnect(): void;
-  takeRecords(): PerformanceEntry[];
+    readonly callback: PerformanceObserverCallback;
+    observe(): void;
+    disconnect(): void;
+    takeRecords(): PerformanceEntry[];
 }
 
 /**
@@ -25,22 +25,22 @@ The observers the owner has installed.
 const observers = new Set<FakeObserver>();
 
 class AnswerObserver implements FakeObserver {
-  readonly callback: PerformanceObserverCallback;
+    readonly callback: PerformanceObserverCallback;
 
-  constructor(callback: PerformanceObserverCallback) {
-    this.callback = callback;
-    observers.add(this);
-  }
+    constructor(callback: PerformanceObserverCallback) {
+        this.callback = callback;
+        observers.add(this);
+    }
 
-  observe(): void {}
+    observe(): void {}
 
-  disconnect(): void {
-    observers.delete(this);
-  }
+    disconnect(): void {
+        observers.delete(this);
+    }
 
-  takeRecords(): PerformanceEntry[] {
-    return [];
-  }
+    takeRecords(): PerformanceEntry[] {
+        return [];
+    }
 }
 
 /**
@@ -51,8 +51,7 @@ requests -- not the record of the request the owner is waiting for. Without
 this, the owner would wait for an answer that never arrives.
 */
 export function installWholePageAnswerObserver(): void {
-  globalThis.PerformanceObserver =
-    AnswerObserver as unknown as typeof PerformanceObserver;
+    globalThis.PerformanceObserver = AnswerObserver as unknown as typeof PerformanceObserver;
 }
 
 /**
@@ -63,27 +62,27 @@ how the owner recognises it: the marker is not part of the destination's
 identity.
 */
 export function deliverWholePageAnswer(href: string): void {
-  // The marker belongs in the query, before the hash: a destination's hash is
-  // not part of its identity, and a marker behind the hash would be part of
-  // the hash instead.
-  const hashIndex = href.indexOf("#");
-  const withoutHash = hashIndex === -1 ? href : href.slice(0, hashIndex);
-  const hash = hashIndex === -1 ? "" : href.slice(hashIndex);
-  const separator = withoutHash.includes("?") ? "&" : "?";
-  const name = `https://console.test${withoutHash}${separator}_rsc=test${hash}`;
-  const entry = {
-    name,
-    startTime: 0,
-    responseEnd: 1
-  } as PerformanceResourceTiming;
-  const entries = {
-    getEntries: () => [entry],
-    getEntriesByName: () => [],
-    getEntriesByType: () => []
-  } as unknown as PerformanceObserverEntryList;
-  for (const observer of observers) {
-    observer.callback(entries, observer as unknown as PerformanceObserver);
-  }
+    // The marker belongs in the query, before the hash: a destination's hash is
+    // not part of its identity, and a marker behind the hash would be part of
+    // the hash instead.
+    const hashIndex = href.indexOf("#");
+    const withoutHash = hashIndex === -1 ? href : href.slice(0, hashIndex);
+    const hash = hashIndex === -1 ? "" : href.slice(hashIndex);
+    const separator = withoutHash.includes("?") ? "&" : "?";
+    const name = `https://console.test${withoutHash}${separator}_rsc=test${hash}`;
+    const entry = {
+        name,
+        startTime: 0,
+        responseEnd: 1
+    } as PerformanceResourceTiming;
+    const entries = {
+        getEntries: () => [entry],
+        getEntriesByName: () => [],
+        getEntriesByType: () => []
+    } as unknown as PerformanceObserverEntryList;
+    for (const observer of observers) {
+        observer.callback(entries, observer as unknown as PerformanceObserver);
+    }
 }
 
 /**
@@ -94,19 +93,19 @@ did not commit, so a test that says "the navigation committed" has to be
 able to say so.
 */
 export function setBrowserAddress(href: string): void {
-  const url = new URL(href, "http://console.test");
-  globalThis.window = {
-    location: {
-      href: url.href,
-      pathname: url.pathname,
-      search: url.search
-    }
-  } as unknown as Window & typeof globalThis;
+    const url = new URL(href, "http://console.test");
+    globalThis.window = {
+        location: {
+            href: url.href,
+            pathname: url.pathname,
+            search: url.search
+        }
+    } as unknown as Window & typeof globalThis;
 }
 
 /**
 Take the browser's address bar away again.
 */
 export function clearBrowserAddress(): void {
-  delete (globalThis as { window?: unknown }).window;
+    delete (globalThis as { window?: unknown }).window;
 }

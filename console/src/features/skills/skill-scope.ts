@@ -1,7 +1,4 @@
-import type {
-  ScopedSkillDefinition,
-  SkillScope
-} from "@simulatorlife/autodev-core";
+import type { ScopedSkillDefinition, SkillScope } from "@simulatorlife/autodev-core";
 
 /**
 The Console's word for each place a skill can be installed.
@@ -12,10 +9,10 @@ the project this runtime is installed in, the operator's own skills, the
 machine's shared skills, and the skills Codex ships with.
 */
 export const SKILL_SCOPE_LABEL: Record<SkillScope, string> = {
-  repo: "Repo",
-  user: "User",
-  admin: "Admin",
-  system: "System"
+    repo: "Repo",
+    user: "User",
+    admin: "Admin",
+    system: "System"
 };
 
 /**
@@ -46,9 +43,9 @@ names; every other scope is a directory on this machine, so that is what it
 names. `null` is a skill that is installed nowhere.
 */
 export function skillScopePlace(skill: ScopedSkillDefinition): string | null {
-  if (skill.scope === null) return null;
-  if (skill.scope === "repo") {
-    return skill.workspace ?? UNATTRIBUTED_WORKSPACE_LABEL;
-  }
-  return skill.scopeLocation;
+    if (skill.scope === null) return null;
+    if (skill.scope === "repo") {
+        return skill.workspace ?? UNATTRIBUTED_WORKSPACE_LABEL;
+    }
+    return skill.scopeLocation;
 }

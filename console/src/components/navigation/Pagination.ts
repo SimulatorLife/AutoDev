@@ -224,7 +224,8 @@ export function Pagination({ label, offset, limit, total, hrefForOffset, testId 
                         key: `page-${entry.page}`,
                         href: hrefForOffset((entry.page - 1) * page.limit),
                         "aria-label": `Page ${entry.page}`,
-                        className: "inline-flex min-h-6 items-center rounded px-2 text-sm text-fg-muted transition-colors hover:bg-hover hover:text-fg"
+                        className:
+                            "inline-flex min-h-6 items-center rounded px-2 text-sm text-fg-muted transition-colors hover:bg-hover hover:text-fg"
                     },
                     String(entry.page)
                 )

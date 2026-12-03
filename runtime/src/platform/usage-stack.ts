@@ -21,10 +21,7 @@ import { createConnection } from "node:net";
 import path from "node:path";
 
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import {
-  runCommand,
-  runCommandSync
-} from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { runCommand, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { httpHealthProbe } from "./health-probe.ts";
 import { sleep } from "./sleep.ts";
@@ -44,140 +41,119 @@ OpenLIT's HTTP readiness probe. Its root answers with a redirect to
 `/dashboard`, which the shared health probe refuses by design, so the probe
 asks for the page that is actually served.
 */
-export const openlitHttpReady = httpHealthProbe(
-  `http://127.0.0.1:${OPENLIT_PORT}/dashboard`,
-  { cache: "no-store" }
-);
+export const openlitHttpReady = httpHealthProbe(`http://127.0.0.1:${OPENLIT_PORT}/dashboard`, { cache: "no-store" });
 
-export function isPortListening(
-  port: number,
-  host = "127.0.0.1",
-  timeoutMs = 400
-): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = createConnection({ port, host, timeout: timeoutMs });
-    socket.on("connect", () => {
-      socket.destroy();
-      resolve(true);
+export function isPortListening(port: number, host = "127.0.0.1", timeoutMs = 400): Promise<boolean> {
+    return new Promise((resolve) => {
+        const socket = createConnection({ port, host, timeout: timeoutMs });
+        socket.on("connect", () => {
+            socket.destroy();
+            resolve(true);
+        });
+        socket.on("error", () => {
+            socket.destroy();
+            resolve(false);
+        });
+        socket.on("timeout", () => {
+            socket.destroy();
+            resolve(false);
+        });
     });
-    socket.on("error", () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.on("timeout", () => {
-      socket.destroy();
-      resolve(false);
-    });
-  });
 }
 
 export interface UsageStackCommandOptions {
-  readonly cwd: string;
-  readonly stdio: "ignore" | "inherit";
-  readonly timeoutMs?: number;
-  readonly env?: NodeJS.ProcessEnv;
+    readonly cwd: string;
+    readonly stdio: "ignore" | "inherit";
+    readonly timeoutMs?: number;
+    readonly env?: NodeJS.ProcessEnv;
 }
 
 export interface UsageStackCommandResult {
-  readonly status: number | null;
-  readonly error?: Error | undefined;
+    readonly status: number | null;
+    readonly error?: Error | undefined;
 }
 
 /**
 Injectable process boundary for the Usage stack lifecycle.
 */
 export interface UsageStackDependencies {
-  readonly runCommand: (
-    command: string,
-    arguments_: readonly string[],
-    options: UsageStackCommandOptions
-  ) => UsageStackCommandResult;
-  readonly isPortListening: (port: number) => Promise<boolean>;
-  readonly isOpenlitHttpReady: () => Promise<boolean>;
-  readonly sleep: (milliseconds: number) => Promise<void>;
-  readonly writeLine: (message: string) => void;
-  /**
+    readonly runCommand: (command: string, arguments_: readonly string[], options: UsageStackCommandOptions) => UsageStackCommandResult;
+    readonly isPortListening: (port: number) => Promise<boolean>;
+    readonly isOpenlitHttpReady: () => Promise<boolean>;
+    readonly sleep: (milliseconds: number) => Promise<void>;
+    readonly writeLine: (message: string) => void;
+    /**
   The environment the canonical runner is invoked with.
   */
-  readonly runnerEnv: NodeJS.ProcessEnv;
+    readonly runnerEnv: NodeJS.ProcessEnv;
 }
 
 export interface UsageStackOptions {
-  readonly repositoryRoot: string;
-  readonly platform: NodeJS.Platform;
-  /**
+    readonly repositoryRoot: string;
+    readonly platform: NodeJS.Platform;
+    /**
   The prefix of this path's progress lines, e.g. `dev` or `install`.
   */
-  readonly label: string;
+    readonly label: string;
 }
 
-function runUsageCommand(
-  command: string,
-  arguments_: readonly string[],
-  options: UsageStackCommandOptions
-): UsageStackCommandResult {
-  const result = runCommandSync(command, arguments_, {
-    cwd: options.cwd,
-    stdio: options.stdio,
-    timeoutMs: options.timeoutMs,
-    env: options.env
-  });
-  return { status: result.status, error: result.error };
+function runUsageCommand(command: string, arguments_: readonly string[], options: UsageStackCommandOptions): UsageStackCommandResult {
+    const result = runCommandSync(command, arguments_, {
+        cwd: options.cwd,
+        stdio: options.stdio,
+        timeoutMs: options.timeoutMs,
+        env: options.env
+    });
+    return { status: result.status, error: result.error };
 }
 
 async function runUsageCommandAsync(
-  command: string,
-  arguments_: readonly string[],
-  options: UsageStackCommandOptions
+    command: string,
+    arguments_: readonly string[],
+    options: UsageStackCommandOptions
 ): Promise<UsageStackCommandResult> {
-  const result = await runCommand(command, arguments_, {
-    cwd: options.cwd,
-    stdio: options.stdio,
-    timeoutMs: options.timeoutMs,
-    env: options.env
-  });
-  return { status: result.status, error: result.error };
+    const result = await runCommand(command, arguments_, {
+        cwd: options.cwd,
+        stdio: options.stdio,
+        timeoutMs: options.timeoutMs,
+        env: options.env
+    });
+    return { status: result.status, error: result.error };
 }
 
 function defaultDependencies(): UsageStackDependencies {
-  return {
-    runCommand: runUsageCommand,
-    isPortListening: (port) => isPortListening(port),
-    isOpenlitHttpReady: openlitHttpReady,
-    sleep,
-    writeLine,
-    runnerEnv: { ...process.env }
-  };
+    return {
+        runCommand: runUsageCommand,
+        isPortListening: (port) => isPortListening(port),
+        isOpenlitHttpReady: openlitHttpReady,
+        sleep,
+        writeLine,
+        runnerEnv: { ...process.env }
+    };
 }
 
 function commandSucceeded(result: UsageStackCommandResult): boolean {
-  return result.error === undefined && result.status === 0;
+    return result.error === undefined && result.status === 0;
 }
 
-function dockerInfo(
-  dependencies: UsageStackDependencies,
-  options: UsageStackOptions
-): boolean {
-  return commandSucceeded(
-    dependencies.runCommand("docker", ["info"], {
-      cwd: options.repositoryRoot,
-      stdio: "ignore",
-      timeoutMs: DOCKER_PROBE_TIMEOUT_MS
-    })
-  );
+function dockerInfo(dependencies: UsageStackDependencies, options: UsageStackOptions): boolean {
+    return commandSucceeded(
+        dependencies.runCommand("docker", ["info"], {
+            cwd: options.repositoryRoot,
+            stdio: "ignore",
+            timeoutMs: DOCKER_PROBE_TIMEOUT_MS
+        })
+    );
 }
 
-function waitForDockerEngine(
-  dependencies: UsageStackDependencies,
-  options: UsageStackOptions
-): Promise<boolean> {
-  return waitForProbe(
-    {
-      probe: () => Promise.resolve(dockerInfo(dependencies, options)),
-      sleep: dependencies.sleep
-    },
-    DOCKER_READY_TIMEOUT_MS
-  );
+function waitForDockerEngine(dependencies: UsageStackDependencies, options: UsageStackOptions): Promise<boolean> {
+    return waitForProbe(
+        {
+            probe: () => Promise.resolve(dockerInfo(dependencies, options)),
+            sleep: dependencies.sleep
+        },
+        DOCKER_READY_TIMEOUT_MS
+    );
 }
 
 /**
@@ -200,57 +176,42 @@ starts normally. Docker Desktop is therefore launched the way Finder
 launches it: with only the login-session identity, never the caller's
 environment.
 */
-export function desktopLaunchEnvironment(
-  callerEnvironment: NodeJS.ProcessEnv
-): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = { PATH: LOGIN_SESSION_PATH };
-  for (const name of ["HOME", "USER", "LOGNAME"] as const) {
-    const value = callerEnvironment[name];
-    if (value) environment[name] = value;
-  }
-  return environment;
+export function desktopLaunchEnvironment(callerEnvironment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const environment: NodeJS.ProcessEnv = { PATH: LOGIN_SESSION_PATH };
+    for (const name of ["HOME", "USER", "LOGNAME"] as const) {
+        const value = callerEnvironment[name];
+        if (value) environment[name] = value;
+    }
+    return environment;
 }
 
-async function ensureDockerEngine(
-  dependencies: UsageStackDependencies,
-  options: UsageStackOptions
-): Promise<void> {
-  if (dockerInfo(dependencies, options)) return;
-  if (options.platform !== "darwin") {
-    throw new Error(
-      "Docker Engine is required for OpenLIT Usage. Start Docker, then rerun this command."
-    );
-  }
+async function ensureDockerEngine(dependencies: UsageStackDependencies, options: UsageStackOptions): Promise<void> {
+    if (dockerInfo(dependencies, options)) return;
+    if (options.platform !== "darwin") {
+        throw new Error("Docker Engine is required for OpenLIT Usage. Start Docker, then rerun this command.");
+    }
 
-  dependencies.writeLine(
-    `[${options.label}] Docker Engine is unavailable; starting Docker Desktop...`
-  );
-  const launched = dependencies.runCommand("open", ["-a", "Docker"], {
-    cwd: options.repositoryRoot,
-    stdio: "ignore",
-    timeoutMs: 10_000,
-    env: desktopLaunchEnvironment(dependencies.runnerEnv)
-  });
-  if (!commandSucceeded(launched)) {
-    throw new Error(
-      "Docker Desktop could not be launched. Install or start Docker Desktop, then rerun this command."
-    );
-  }
-  if (!(await waitForDockerEngine(dependencies, options))) {
-    throw new Error(
-      "Docker Desktop did not make Docker Engine ready within 120 seconds. Check Docker Desktop, then rerun this command."
-    );
-  }
+    dependencies.writeLine(`[${options.label}] Docker Engine is unavailable; starting Docker Desktop...`);
+    const launched = dependencies.runCommand("open", ["-a", "Docker"], {
+        cwd: options.repositoryRoot,
+        stdio: "ignore",
+        timeoutMs: 10_000,
+        env: desktopLaunchEnvironment(dependencies.runnerEnv)
+    });
+    if (!commandSucceeded(launched)) {
+        throw new Error("Docker Desktop could not be launched. Install or start Docker Desktop, then rerun this command.");
+    }
+    if (!(await waitForDockerEngine(dependencies, options))) {
+        throw new Error("Docker Desktop did not make Docker Engine ready within 120 seconds. Check Docker Desktop, then rerun this command.");
+    }
 }
 
-async function isStackReady(
-  dependencies: UsageStackDependencies
-): Promise<boolean> {
-  const [clickhouseReady, openlitReady] = await Promise.all([
-    dependencies.isPortListening(CLICKHOUSE_HTTP_PORT),
-    dependencies.isOpenlitHttpReady()
-  ]);
-  return clickhouseReady && openlitReady;
+async function isStackReady(dependencies: UsageStackDependencies): Promise<boolean> {
+    const [clickhouseReady, openlitReady] = await Promise.all([
+        dependencies.isPortListening(CLICKHOUSE_HTTP_PORT),
+        dependencies.isOpenlitHttpReady()
+    ]);
+    return clickhouseReady && openlitReady;
 }
 
 /**
@@ -262,56 +223,39 @@ deployed Usage v5 response contract -- so this is one call to it and a
 readiness wait. A failure names the stack, because the caller that
 invoked it cannot know more than the runner reported.
 */
-export async function ensureUsageStack(
-  options: UsageStackOptions,
-  overrides: Partial<UsageStackDependencies> = {}
-): Promise<void> {
-  const dependencies = { ...defaultDependencies(), ...overrides };
-  await ensureDockerEngine(dependencies, options);
+export async function ensureUsageStack(options: UsageStackOptions, overrides: Partial<UsageStackDependencies> = {}): Promise<void> {
+    const dependencies = { ...defaultDependencies(), ...overrides };
+    await ensureDockerEngine(dependencies, options);
 
-  dependencies.writeLine(
-    `[${options.label}] Reconciling the OpenLIT and ClickHouse Usage services...`
-  );
-  const upOptions: UsageStackCommandOptions = {
-    cwd: options.repositoryRoot,
-    stdio: "inherit",
-    env: dependencies.runnerEnv
-  };
-  const started =
-    overrides.runCommand === undefined
-      ? await runUsageCommandAsync(
-          "bash",
-          [path.join(options.repositoryRoot, "scripts", "openlit", "up.sh")],
-          upOptions
-        )
-      : dependencies.runCommand(
-          "bash",
-          [path.join(options.repositoryRoot, "scripts", "openlit", "up.sh")],
-          upOptions
+    dependencies.writeLine(`[${options.label}] Reconciling the OpenLIT and ClickHouse Usage services...`);
+    const upOptions: UsageStackCommandOptions = {
+        cwd: options.repositoryRoot,
+        stdio: "inherit",
+        env: dependencies.runnerEnv
+    };
+    const started =
+        overrides.runCommand === undefined
+            ? await runUsageCommandAsync("bash", [path.join(options.repositoryRoot, "scripts", "openlit", "up.sh")], upOptions)
+            : dependencies.runCommand("bash", [path.join(options.repositoryRoot, "scripts", "openlit", "up.sh")], upOptions);
+    if (!commandSucceeded(started)) {
+        const detail = started.error?.message;
+        throw new Error(
+            detail
+                ? `OpenLIT startup failed: ${detail}`
+                : `OpenLIT startup failed with exit status ${String(started.status)}. The runner reported the cause above — an unresponsive Docker Engine and a stack that never became ready are different failures with different fixes.`
         );
-  if (!commandSucceeded(started)) {
-    const detail = started.error?.message;
-    throw new Error(
-      detail
-        ? `OpenLIT startup failed: ${detail}`
-        : `OpenLIT startup failed with exit status ${String(started.status)}. The runner reported the cause above — an unresponsive Docker Engine and a stack that never became ready are different failures with different fixes.`
-    );
-  }
+    }
 
-  const ready = await waitForProbe(
-    {
-      probe: () => isStackReady(dependencies),
-      sleep: dependencies.sleep
-    },
-    STACK_READY_TIMEOUT_MS
-  );
-  if (!ready) {
-    throw new Error(
-      "OpenLIT or ClickHouse did not become ready within 120 seconds; check the Docker Compose logs and rerun this command."
+    const ready = await waitForProbe(
+        {
+            probe: () => isStackReady(dependencies),
+            sleep: dependencies.sleep
+        },
+        STACK_READY_TIMEOUT_MS
     );
-  }
+    if (!ready) {
+        throw new Error("OpenLIT or ClickHouse did not become ready within 120 seconds; check the Docker Compose logs and rerun this command.");
+    }
 
-  dependencies.writeLine(
-    `[${options.label}] ✔ OpenLIT Usage v5 and ClickHouse are ready (ports ${OPENLIT_PORT}, ${CLICKHOUSE_HTTP_PORT}).`
-  );
+    dependencies.writeLine(`[${options.label}] ✔ OpenLIT Usage v5 and ClickHouse are ready (ports ${OPENLIT_PORT}, ${CLICKHOUSE_HTTP_PORT}).`);
 }

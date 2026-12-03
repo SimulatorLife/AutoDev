@@ -4,16 +4,16 @@ import type { AgentRole } from "../agents/types.ts";
 Canonical AutoDev workspace/repository configuration.
 */
 export interface WorkspaceEntry {
-  /**
+    /**
   Stable workspace key; currently the canonical GitHub owner/repository.
   */
-  readonly id: string;
-  readonly baseBranch: string;
-  readonly enabled: boolean;
-  /**
+    readonly id: string;
+    readonly baseBranch: string;
+    readonly enabled: boolean;
+    /**
   Null means workspace role scope has not been configured.
   */
-  readonly agentRoles: readonly AgentRole[] | null;
+    readonly agentRoles: readonly AgentRole[] | null;
 }
 
 export type WorkspaceCatalogStatus = "valid" | "invalid" | "unavailable";
@@ -28,14 +28,14 @@ define. Such an entry parses, the catalog reports "valid", and the scope
 silently excludes every agent that could ever work in the workspace.
 */
 export type WorkspaceConfigurationHealth =
-  | { readonly status: "configured" }
-  | {
-      readonly status: "invalid-role-scope";
-      /**
+    | { readonly status: "configured" }
+    | {
+          readonly status: "invalid-role-scope";
+          /**
       The scope names that no configured role answers to.
       */
-      readonly unknownRoles: readonly string[];
-    };
+          readonly unknownRoles: readonly string[];
+      };
 
 /**
 What the runtime currently reports for one workspace.
@@ -48,12 +48,10 @@ distinction the Agents and Providers surfaces make, and it is the only
 honest one: an idle workspace and an unobserved workspace are different
 facts.
 */
-export type WorkspaceRuntimeAvailability =
-  | { readonly status: "not-observed" }
-  | { readonly status: "observed"; readonly liveAgents: number };
+export type WorkspaceRuntimeAvailability = { readonly status: "not-observed" } | { readonly status: "observed"; readonly liveAgents: number };
 
 export interface WorkspaceAttribution {
-  readonly workspace: string;
-  readonly workspaceId?: string;
-  readonly isLocal: boolean;
+    readonly workspace: string;
+    readonly workspaceId?: string;
+    readonly isLocal: boolean;
 }

@@ -19,173 +19,146 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 
 import {
-  type ActiveSession,
-  AGENT_METHODS,
-  type AgentApp,
-  ClientApp,
-  type ClientConnection,
-  ndJsonStream,
-  PROTOCOL_VERSION,
-  RequestError,
-  type RequestPermissionRequest,
-  type RequestPermissionResponse,
-  type SendRequestOptions,
-  type SessionConfigOption,
-  type Stream
+    type ActiveSession,
+    AGENT_METHODS,
+    type AgentApp,
+    ClientApp,
+    type ClientConnection,
+    ndJsonStream,
+    PROTOCOL_VERSION,
+    RequestError,
+    type RequestPermissionRequest,
+    type RequestPermissionResponse,
+    type SendRequestOptions,
+    type SessionConfigOption,
+    type Stream
 } from "@agentclientprotocol/sdk";
 import {
-  type AllocationCandidateVerdict,
-  type ClientSurface,
-  clientSurfaceFromCoordinatorSession,
-  isRecord,
-  isSafeRejectionFailureClass,
-  SIGN_IN_REQUIRED_FAILURE_CLASS
+    type AllocationCandidateVerdict,
+    type ClientSurface,
+    clientSurfaceFromCoordinatorSession,
+    isRecord,
+    isSafeRejectionFailureClass,
+    SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
-import {
-  type AcpProviderLaunchSpec,
-  buildAcpProviderLaunchSpec
-} from "@simulatorlife/autodev-runtime/acp/provider-profiles";
-import {
-  agentActivity,
-  type AgentActivityTracker
-} from "@simulatorlife/autodev-runtime/agents";
+import { type AcpProviderLaunchSpec, buildAcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
+import { agentActivity, type AgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
-import {
-  evaluateReadOnlyToolCall,
-  isShellToolName
-} from "@simulatorlife/autodev-runtime/agents/read-only-policy";
+import { evaluateReadOnlyToolCall, isShellToolName } from "@simulatorlife/autodev-runtime/agents/read-only-policy";
 import { isDisabledNativeFileTool } from "@simulatorlife/autodev-runtime/hooks/file-surface";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
 import {
-  AllocationAttemptRejected,
-  AllocationUnavailableError,
-  type Candidate,
-  type ExcludedCandidates,
-  isProviderAllocationLimitReason,
-  ManagedTurnAdmissionDenied,
-  NO_EXCLUDED_CANDIDATES,
-  providerAllocationLimitReason,
-  type RoutingPolicy
+    AllocationAttemptRejected,
+    AllocationUnavailableError,
+    type Candidate,
+    type ExcludedCandidates,
+    isProviderAllocationLimitReason,
+    ManagedTurnAdmissionDenied,
+    NO_EXCLUDED_CANDIDATES,
+    providerAllocationLimitReason,
+    type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import {
-  type AgentLaunchStage,
-  recordAgentLaunchStage,
-  recordXacpxStartupAttempt
-} from "@simulatorlife/autodev-runtime/router/telemetry";
-import {
-  type AcpProviderId,
-  resolveAcpProviderId
-} from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { type AgentLaunchStage, recordAgentLaunchStage, recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
+import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
-import {
-  hasRoleContract,
-  providerContract,
-  roleContract
-} from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { hasRoleContract, providerContract, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/opencli-mcp-app";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import {
-  classifyCliLimit,
-  LIMIT_SOURCE_REPORTED,
-  type ProviderLimit
-} from "@simulatorlife/autodev-runtime/shared/provider-limits";
+import { classifyCliLimit, LIMIT_SOURCE_REPORTED, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { composeRoleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-prompts";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import {
-  isDisabledNativeDelegationTool,
-  isDisabledNativeWebTool,
-  mcpToolName,
-  normalizeToolName
+    isDisabledNativeDelegationTool,
+    isDisabledNativeWebTool,
+    mcpToolName,
+    normalizeToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import {
-  buildOpencliRoleTaskSpec,
-  cancelOpencliRoleTurn,
-  isOpencliProvider,
-  type OpencliExecutionLookupResult,
-  type OpencliRoleTaskSpec,
-  OpencliRoleTurnRejected,
-  type OpencliRunner,
-  type OpencliRunResult,
-  queryOpencliRoleTurn,
-  runOpencliRoleTurn
+    buildOpencliRoleTaskSpec,
+    cancelOpencliRoleTurn,
+    isOpencliProvider,
+    type OpencliExecutionLookupResult,
+    type OpencliRoleTaskSpec,
+    OpencliRoleTurnRejected,
+    type OpencliRunner,
+    type OpencliRunResult,
+    queryOpencliRoleTurn,
+    runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import {
-  ACP_EXECUTOR_FAILURE_REASONS,
-  ACP_EXECUTOR_SETTLED,
-  appendExecutorDiagnostic,
-  type ExecutorAttribution,
-  ExecutorCleanupFailure,
-  ExecutorStartFailure,
-  type ExecutorTicket,
-  startExecutor
+    ACP_EXECUTOR_FAILURE_REASONS,
+    ACP_EXECUTOR_SETTLED,
+    appendExecutorDiagnostic,
+    type ExecutorAttribution,
+    ExecutorCleanupFailure,
+    ExecutorStartFailure,
+    type ExecutorTicket,
+    startExecutor
 } from "./executor-supervisor.ts";
 import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
 
 export interface XacpxBinaries {
-  readonly xacpxBin: string;
-  readonly acpxBin: string;
+    readonly xacpxBin: string;
+    readonly acpxBin: string;
 }
 
 export interface PinnedSessionRecord {
-  readonly sessionId: string;
-  readonly role: string;
-  readonly provider: string;
-  readonly model: string;
-  readonly reasoningEffort: string | null;
-  readonly cwd: string;
-  readonly parentSessionId: string | null;
-  readonly createdAt: string;
+    readonly sessionId: string;
+    readonly role: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly reasoningEffort: string | null;
+    readonly cwd: string;
+    readonly parentSessionId: string | null;
+    readonly createdAt: string;
 }
 
-function managedTurnAllocationFailure(
-  session: PinnedSessionRecord,
-  error: unknown,
-  isProvisional: boolean
-): unknown {
-  if (isProvisional && error instanceof ManagedTurnAdmissionDenied &&
-    error.reason !== "session_turn_in_progress") {
-    const reason = isProviderAllocationLimitReason(error.reason) ? error.reason : "candidate_unavailable";
-    return new AllocationAttemptRejected(session, error, reason);
-  }
-  if (isProvisional) return error;
-  if ((error instanceof ManagedTurnAdmissionDenied || error instanceof AllocationAttemptRejected) &&
-    isProviderAllocationLimitReason(error.reason)) {
-    return new AllocationUnavailableError(error.message, { cause: error, providerLimitReached: true });
-  }
-  return error instanceof AllocationAttemptRejected ? error.cause : error;
+function managedTurnAllocationFailure(session: PinnedSessionRecord, error: unknown, isProvisional: boolean): unknown {
+    if (isProvisional && error instanceof ManagedTurnAdmissionDenied && error.reason !== "session_turn_in_progress") {
+        const reason = isProviderAllocationLimitReason(error.reason) ? error.reason : "candidate_unavailable";
+        return new AllocationAttemptRejected(session, error, reason);
+    }
+    if (isProvisional) return error;
+    if (
+        (error instanceof ManagedTurnAdmissionDenied || error instanceof AllocationAttemptRejected) &&
+        isProviderAllocationLimitReason(error.reason)
+    ) {
+        return new AllocationUnavailableError(error.message, { cause: error, providerLimitReached: true });
+    }
+    return error instanceof AllocationAttemptRejected ? error.cause : error;
 }
 
 export type SessionDispatchPlan =
-  | {
-      readonly kind: "acp";
-      readonly session: PinnedSessionRecord;
-      readonly launch: AcpProviderLaunchSpec;
-      readonly allocation: readonly AllocationCandidateVerdict[];
-    }
-  | {
-      readonly kind: "opencli";
-      readonly session: PinnedSessionRecord;
-      readonly task: OpencliRoleTaskSpec;
-      readonly allocation: readonly AllocationCandidateVerdict[];
-    };
+    | {
+          readonly kind: "acp";
+          readonly session: PinnedSessionRecord;
+          readonly launch: AcpProviderLaunchSpec;
+          readonly allocation: readonly AllocationCandidateVerdict[];
+      }
+    | {
+          readonly kind: "opencli";
+          readonly session: PinnedSessionRecord;
+          readonly task: OpencliRoleTaskSpec;
+          readonly allocation: readonly AllocationCandidateVerdict[];
+      };
 
 /**
 Token usage a provider reported for one turn; absent fields were not
 reported and stay unavailable rather than zero.
 */
 export interface XacpxTurnUsage {
-  readonly input: number | null;
-  readonly output: number | null;
-  readonly cacheRead: number | null;
+    readonly input: number | null;
+    readonly output: number | null;
+    readonly cacheRead: number | null;
 }
 
 /**
@@ -194,60 +167,60 @@ once and ends once, completed or failed; the session fields are the pinned
 session's own.
 */
 export type XacpxTurnEvent = {
-  /**
+    /**
   Unique per turn; the start and the end of one turn share it.
   */
-  readonly turnId: string;
-  readonly sessionId: string;
-  readonly parentSessionId: string | null;
-  readonly provider: string;
-  readonly model: string;
-  readonly role: string;
-  /**
+    readonly turnId: string;
+    readonly sessionId: string;
+    readonly parentSessionId: string | null;
+    readonly provider: string;
+    readonly model: string;
+    readonly role: string;
+    /**
   The directory the session works in.
   */
-  readonly cwd: string;
-  readonly transport: "acp" | "opencli";
-  readonly clientSurface?: ClientSurface | null;
-  /**
+    readonly cwd: string;
+    readonly transport: "acp" | "opencli";
+    readonly clientSurface?: ClientSurface | null;
+    /**
   The candidates the routing policy walked for this turn: every provider it
   refused before the one it chose, each with the reason it was refused. The
   turn's diagnostics trail carries it, so the record of the turn says why the
   turn went where it went.
   */
-  readonly allocation?: readonly AllocationCandidateVerdict[];
+    readonly allocation?: readonly AllocationCandidateVerdict[];
 } & (
-  | { readonly type: "turn_started" }
-  | {
-      readonly type: "turn_completed";
-      readonly stopReason: string;
-      readonly usage: XacpxTurnUsage | null;
-    }
-  | {
-      readonly type: "turn_failed";
-      readonly cancelled: boolean;
-      /**
+    | { readonly type: "turn_started" }
+    | {
+          readonly type: "turn_completed";
+          readonly stopReason: string;
+          readonly usage: XacpxTurnUsage | null;
+      }
+    | {
+          readonly type: "turn_failed";
+          readonly cancelled: boolean;
+          /**
       Whether the turn reached a running executor: a live ACP session, or
       an OpenCLI run handed to its site. False when the executor never
       started (not installed, failed ACP initialize or session/new), so the
       failure is a launch failure rather than a failure of the work.
       */
-      readonly started: boolean;
-      readonly detail: string;
-      readonly failureClass?: string | null;
-    }
+          readonly started: boolean;
+          readonly detail: string;
+          readonly failureClass?: string | null;
+      }
 );
 
 export interface XacpxTurnEventSink {
-  emit(event: XacpxTurnEvent): void;
+    emit(event: XacpxTurnEvent): void;
 }
 
 /**
 Content-free progress from the actual turn owner, not a synthetic heartbeat.
 */
 export interface XacpxTurnProgress {
-  readonly at: string;
-  readonly summary: string;
+    readonly at: string;
+    readonly summary: string;
 }
 
 export const XACPX_STUCK_AFTER_MS = 5 * 60_000;
@@ -258,59 +231,54 @@ const ACP_STARTUP_TIMEOUT_MS = 60_000;
 type TurnProgressObserver = (progress: XacpxTurnProgress) => void;
 
 interface ActiveTurn {
-  readonly controller: AbortController;
-  readonly settled: Promise<void>;
-  readonly onProgress: TurnProgressObserver | undefined;
-  progress: XacpxTurnProgress | null;
-  lastReportedAt: number;
-  observedProviderUpdate: boolean;
+    readonly controller: AbortController;
+    readonly settled: Promise<void>;
+    readonly onProgress: TurnProgressObserver | undefined;
+    progress: XacpxTurnProgress | null;
+    lastReportedAt: number;
+    observedProviderUpdate: boolean;
 }
 
 /** Keep the SDK's single update consumer; retain text exactly as readText did,
 while projecting only bounded, content-free execution milestones. */
-async function readAcpTurnText(
-  session: ActiveSession,
-  observe: (summary: string) => void
-): Promise<string> {
-  let output = "";
-  for (;;) {
-    const message = await session.nextUpdate();
-    if (message.kind === "stop") return output;
-    const update = message.update;
-    switch (update.sessionUpdate) {
-      case "agent_message_chunk": {
-        if (update.content.type === "text") output += update.content.text;
-        observe("Provider producing response");
-        break;
-      }
-      case "agent_thought_chunk": {
-        observe("Provider reasoning");
-        break;
-      }
-      case "tool_call": {
-        observe("Provider reported a tool call");
-        break;
-      }
-      case "tool_call_update": {
-        observe("Provider reported a tool update");
-        break;
-      }
-      case "plan": {
-        observe("Provider updated its plan");
-        break;
-      }
-      default: {
-        // Configuration and presentation notifications are not evidence of work.
-        break;
-      }
+async function readAcpTurnText(session: ActiveSession, observe: (summary: string) => void): Promise<string> {
+    let output = "";
+    for (;;) {
+        const message = await session.nextUpdate();
+        if (message.kind === "stop") return output;
+        const update = message.update;
+        switch (update.sessionUpdate) {
+            case "agent_message_chunk": {
+                if (update.content.type === "text") output += update.content.text;
+                observe("Provider producing response");
+                break;
+            }
+            case "agent_thought_chunk": {
+                observe("Provider reasoning");
+                break;
+            }
+            case "tool_call": {
+                observe("Provider reported a tool call");
+                break;
+            }
+            case "tool_call_update": {
+                observe("Provider reported a tool update");
+                break;
+            }
+            case "plan": {
+                observe("Provider updated its plan");
+                break;
+            }
+            default: {
+                // Configuration and presentation notifications are not evidence of work.
+                break;
+            }
+        }
     }
-  }
 }
 
 function reportedTokenCount(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : null;
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 /**
@@ -318,56 +286,52 @@ The turn usage an ACP agent reported in its prompt response (an unstable
 ACP field many agents omit), or null when it reported none.
 */
 function reportedTurnUsage(response: object): XacpxTurnUsage | null {
-  const usage: unknown = "usage" in response ? response.usage : null;
-  if (!usage || typeof usage !== "object") return null;
-  const fields = usage as Record<string, unknown>;
-  const reported: XacpxTurnUsage = {
-    input: reportedTokenCount(fields.inputTokens),
-    output: reportedTokenCount(fields.outputTokens),
-    cacheRead: reportedTokenCount(fields.cachedReadTokens)
-  };
-  return reported.input === null &&
-    reported.output === null &&
-    reported.cacheRead === null
-    ? null
-    : reported;
+    const usage: unknown = "usage" in response ? response.usage : null;
+    if (!usage || typeof usage !== "object") return null;
+    const fields = usage as Record<string, unknown>;
+    const reported: XacpxTurnUsage = {
+        input: reportedTokenCount(fields.inputTokens),
+        output: reportedTokenCount(fields.outputTokens),
+        cacheRead: reportedTokenCount(fields.cachedReadTokens)
+    };
+    return reported.input === null && reported.output === null && reported.cacheRead === null ? null : reported;
 }
 
 export interface PlanSessionRequest {
-  readonly sessionId: string;
-  readonly role: string;
-  readonly cwd: string;
-  readonly systemPrompt: string;
-  readonly promptOrTask: string;
-  readonly repository?: string;
-  readonly parentSessionId?: string | null;
-  readonly authorizedWorkspaceRoot?: string | null;
-  /**
+    readonly sessionId: string;
+    readonly role: string;
+    readonly cwd: string;
+    readonly systemPrompt: string;
+    readonly promptOrTask: string;
+    readonly repository?: string;
+    readonly parentSessionId?: string | null;
+    readonly authorizedWorkspaceRoot?: string | null;
+    /**
   The client surface the caller observed at its own ingress, when it observed
   one. The surface is never inferred from the provider that serves the turn.
   */
-  readonly clientSurface?: ClientSurface | null;
+    readonly clientSurface?: ClientSurface | null;
 }
 
 export interface AcpTransportConnection {
-  readonly target: Stream | AgentApp;
-  isAlive?: () => boolean;
-  close?: () => void | Promise<void>;
+    readonly target: Stream | AgentApp;
+    isAlive?: () => boolean;
+    close?: () => void | Promise<void>;
 }
 
 export type AcpTransportFactory = (
-  launch: AcpProviderLaunchSpec,
-  receipt?: number,
-  diagnostics?: number
+    launch: AcpProviderLaunchSpec,
+    receipt?: number,
+    diagnostics?: number
 ) => AcpTransportConnection | Promise<AcpTransportConnection>;
 
 export interface SessionTurnResult {
-  readonly session: PinnedSessionRecord;
-  readonly kind: "acp" | "opencli";
-  readonly outputText: string;
-  readonly stopReason: string;
-  readonly acpSessionId: string | null;
-  readonly conversationId?: string;
+    readonly session: PinnedSessionRecord;
+    readonly kind: "acp" | "opencli";
+    readonly outputText: string;
+    readonly stopReason: string;
+    readonly acpSessionId: string | null;
+    readonly conversationId?: string;
 }
 
 /**
@@ -377,71 +341,54 @@ a completed task. Match only the full, provider-specific banner; arbitrary
 agent prose, quoted errors and partial results are not CLI diagnostics.
 */
 const ANTIGRAVITY_QUOTA_BANNER =
-  /^⚠\u{FE0F}? Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d{1,6}[hms])+\.)?$/u;
+    /^⚠\u{FE0F}? Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d{1,6}[hms])+\.)?$/u;
 
-type AcpStartupStage =
-  "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
+type AcpStartupStage = "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
 type AcpStartupFailureKind = "deadline" | "cancelled" | "rejected";
 
 export interface AcpCleanupTaskFailure {
-  readonly message: string;
-  readonly failureClass: string | null;
-  readonly partialOutput: string;
+    readonly message: string;
+    readonly failureClass: string | null;
+    readonly partialOutput: string;
 }
 
 export class AcpSessionCleanupFailure extends Error {
-  readonly cleanupReason: string;
-  readonly taskFailure: AcpCleanupTaskFailure | null;
+    readonly cleanupReason: string;
+    readonly taskFailure: AcpCleanupTaskFailure | null;
 
-  constructor(
-    cause: unknown,
-    startup?: {
-      stage: AcpStartupStage;
-      kind: AcpStartupFailureKind;
-      error: unknown;
-    },
-    taskFailure?: AcpCleanupTaskFailure | null
-  ) {
-    // Only locally generated fixed diagnostics are exposed; arbitrary
-    // provider stderr, request data and credentials must not enter history.
-    const cleanup =
-      cause instanceof ExecutorCleanupFailure
-        ? cause.reason
-        : "cleanup_unverified";
-    super(
-      `ACP session cleanup failed (${cleanup})${startup ? ` after ${startup.stage} ${startup.kind}` : ""}.`,
-      {
-        cause: startup
-          ? new AggregateError(
-              [startup.error, cause],
-              "ACP startup and cleanup failed."
-            )
-          : cause
-      }
-    );
-    this.name = "AcpSessionCleanupFailure";
-    this.cleanupReason = cleanup;
-    this.taskFailure = taskFailure ?? null;
-  }
+    constructor(
+        cause: unknown,
+        startup?: {
+            stage: AcpStartupStage;
+            kind: AcpStartupFailureKind;
+            error: unknown;
+        },
+        taskFailure?: AcpCleanupTaskFailure | null
+    ) {
+        // Only locally generated fixed diagnostics are exposed; arbitrary
+        // provider stderr, request data and credentials must not enter history.
+        const cleanup = cause instanceof ExecutorCleanupFailure ? cause.reason : "cleanup_unverified";
+        super(`ACP session cleanup failed (${cleanup})${startup ? ` after ${startup.stage} ${startup.kind}` : ""}.`, {
+            cause: startup ? new AggregateError([startup.error, cause], "ACP startup and cleanup failed.") : cause
+        });
+        this.name = "AcpSessionCleanupFailure";
+        this.cleanupReason = cleanup;
+        this.taskFailure = taskFailure ?? null;
+    }
 }
 
 export class AcpTurnFailure extends Error {
-  readonly limit: ProviderLimit | null;
-  readonly partialOutput: string;
-  readonly failureClass: string | null;
+    readonly limit: ProviderLimit | null;
+    readonly partialOutput: string;
+    readonly failureClass: string | null;
 
-  constructor(
-    message: string,
-    limit: ProviderLimit | null = null,
-    partialOutput = "",
-    failureClass: string | null = null
-  ) {
-    super(message);
-    this.name = "AcpTurnFailure";
-    this.limit = limit;
-    this.partialOutput = partialOutput;
-    this.failureClass = failureClass;
-  }
+    constructor(message: string, limit: ProviderLimit | null = null, partialOutput = "", failureClass: string | null = null) {
+        super(message);
+        this.name = "AcpTurnFailure";
+        this.limit = limit;
+        this.partialOutput = partialOutput;
+        this.failureClass = failureClass;
+    }
 }
 
 /**
@@ -452,36 +399,34 @@ class AcpStartupRejected extends AcpTurnFailure {}
 /** Recognize the observed Codex adapter's complete diagnostic, not JSON
 embedded in an agent's explanation, code block, or partial answer.
 */
-function codexErrorEnvelope(
-  text: string
-): { status: number; code: string; body: string } | null {
-  if (text.length > 16_384) return null;
-  const body = text.replace(
-    /^Warning: Model metadata for `[^`\r\n]+` not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\s*/u,
-    ""
-  );
-  try {
-    const value: unknown = JSON.parse(body);
-    if (
-      !isRecord(value) ||
-      value.type !== "error" ||
-      typeof value.status !== "number" ||
-      !Number.isSafeInteger(value.status) ||
-      value.status < 400 ||
-      value.status > 599 ||
-      !isRecord(value.error) ||
-      typeof value.error.code !== "string" ||
-      typeof value.error.message !== "string"
-    )
-      return null;
-    return { status: value.status, code: value.error.code, body };
-  } catch {
-    return null;
-  }
+function codexErrorEnvelope(text: string): { status: number; code: string; body: string } | null {
+    if (text.length > 16_384) return null;
+    const body = text.replace(
+        /^Warning: Model metadata for `[^`\r\n]+` not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\s*/u,
+        ""
+    );
+    try {
+        const value: unknown = JSON.parse(body);
+        if (
+            !isRecord(value) ||
+            value.type !== "error" ||
+            typeof value.status !== "number" ||
+            !Number.isSafeInteger(value.status) ||
+            value.status < 400 ||
+            value.status > 599 ||
+            !isRecord(value.error) ||
+            typeof value.error.code !== "string" ||
+            typeof value.error.message !== "string"
+        )
+            return null;
+        return { status: value.status, code: value.error.code, body };
+    } catch {
+        return null;
+    }
 }
 
 function acpAuthenticationFailure(text: string): boolean {
-  return /^Authentication required\.?$/iu.test(text.trim());
+    return /^Authentication required\.?$/iu.test(text.trim());
 }
 
 /**
@@ -491,188 +436,138 @@ Extract the most specific diagnostic message from an ACP error.
 parsed JSON error payload in `data`).
 */
 function acpErrorDetail(error: unknown): string {
-  if (error instanceof RequestError) {
-    if (isRecord(error.data)) {
-      if (typeof error.data.details === "string" && error.data.details.trim())
-        return error.data.details;
-      if (error.data.type === "error") return JSON.stringify(error.data);
-      if (typeof error.data.message === "string" && error.data.message.trim())
-        return error.data.message;
-    } else if (typeof error.data === "string" && error.data.trim()) {
-      return error.data;
+    if (error instanceof RequestError) {
+        if (isRecord(error.data)) {
+            if (typeof error.data.details === "string" && error.data.details.trim()) return error.data.details;
+            if (error.data.type === "error") return JSON.stringify(error.data);
+            if (typeof error.data.message === "string" && error.data.message.trim()) return error.data.message;
+        } else if (typeof error.data === "string" && error.data.trim()) {
+            return error.data;
+        }
     }
-  }
-  return errorMessage(error);
+    return errorMessage(error);
 }
 
-function classifyAcpError(
-  provider: string,
-  error: unknown
-): AcpTurnFailure | null {
-  if (error instanceof AcpTurnFailure) return error;
-  if (
-    error instanceof RequestError &&
-    error.code === RequestError.authRequired().code
-  )
-    return new AcpTurnFailure(
-      error.message,
-      null,
-      "",
-      SIGN_IN_REQUIRED_FAILURE_CLASS
-    );
-  return classifyAcpDiagnostic(provider, acpErrorDetail(error));
+function classifyAcpError(provider: string, error: unknown): AcpTurnFailure | null {
+    if (error instanceof AcpTurnFailure) return error;
+    if (error instanceof RequestError && error.code === RequestError.authRequired().code)
+        return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+    return classifyAcpDiagnostic(provider, acpErrorDetail(error));
 }
 
-function classifyAcpDiagnostic(
-  provider: string,
-  outputText: string
-): AcpTurnFailure | null {
-  const text = outputText.trim();
-  if (acpAuthenticationFailure(text))
-    return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-  if (resolveAcpProviderId(provider) === "codex") {
-    const envelope = codexErrorEnvelope(text);
-    if (envelope) {
-      const failureClass =
-        envelope.code === "model_not_found"
-          ? "invalid_model"
-          : classifyProviderFailure(envelope.status, envelope.body);
-      const limit = ["quota_exhausted", "session_limit", "throttled"].includes(
-        failureClass
-      )
-        ? classifyCliLimit(envelope.body)
-        : null;
-      return new AcpTurnFailure(text, limit, "", failureClass);
-    }
-  }
-  if (resolveAcpProviderId(provider) === "antigravity") {
-    if (text.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(text)) {
-      const limit = classifyCliLimit(text);
-      if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
-    }
-    // Antigravity can emit progress text earlier in a turn and then append its
-    // standalone quota banner as the final line before stopping with end_turn.
-    // Ignore banners inside open fenced code blocks or quoted prose.
-    const lines = text.split(/\r?\n/u);
-    let lastNonEmptyIndex = lines.length - 1;
-    while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
-      lastNonEmptyIndex -= 1;
-    }
-    if (lastNonEmptyIndex > 0) {
-      const candidate = lines[lastNonEmptyIndex]!.trim();
-      if (candidate.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(candidate)) {
-        let isInFence = false;
-        for (let index = 0; index < lastNonEmptyIndex; index += 1) {
-          if (/^\s*```/u.test(lines[index]!)) isInFence = !isInFence;
+function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
+    const text = outputText.trim();
+    if (acpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+    if (resolveAcpProviderId(provider) === "codex") {
+        const envelope = codexErrorEnvelope(text);
+        if (envelope) {
+            const failureClass = envelope.code === "model_not_found" ? "invalid_model" : classifyProviderFailure(envelope.status, envelope.body);
+            const limit = ["quota_exhausted", "session_limit", "throttled"].includes(failureClass) ? classifyCliLimit(envelope.body) : null;
+            return new AcpTurnFailure(text, limit, "", failureClass);
         }
-        if (!isInFence) {
-          const limit = classifyCliLimit(candidate);
-          if (limit) {
-            const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
-            return new AcpTurnFailure(candidate, limit, partialOutput, "quota_exhausted");
-          }
-        }
-      }
     }
-  }
-  return null;
+    if (resolveAcpProviderId(provider) === "antigravity") {
+        if (text.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(text)) {
+            const limit = classifyCliLimit(text);
+            if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
+        }
+        // Antigravity can emit progress text earlier in a turn and then append its
+        // standalone quota banner as the final line before stopping with end_turn.
+        // Ignore banners inside open fenced code blocks or quoted prose.
+        const lines = text.split(/\r?\n/u);
+        let lastNonEmptyIndex = lines.length - 1;
+        while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
+            lastNonEmptyIndex -= 1;
+        }
+        if (lastNonEmptyIndex > 0) {
+            const candidate = lines[lastNonEmptyIndex]!.trim();
+            if (candidate.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(candidate)) {
+                let isInFence = false;
+                for (let index = 0; index < lastNonEmptyIndex; index += 1) {
+                    if (/^\s*```/u.test(lines[index]!)) isInFence = !isInFence;
+                }
+                if (!isInFence) {
+                    const limit = classifyCliLimit(candidate);
+                    if (limit) {
+                        const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
+                        return new AcpTurnFailure(candidate, limit, partialOutput, "quota_exhausted");
+                    }
+                }
+            }
+        }
+    }
+    return null;
 }
 
 const PASSTHROUGH_FAILURE_CLASSES: ReadonlySet<string> = new Set([
-  "invalid_model",
-  SIGN_IN_REQUIRED_FAILURE_CLASS,
-  "authentication",
-  "unsupported_request",
-  "request_error"
+    "invalid_model",
+    SIGN_IN_REQUIRED_FAILURE_CLASS,
+    "authentication",
+    "unsupported_request",
+    "request_error"
 ]);
 
-const NON_COOLDOWN_FAILURE_CLASSES: ReadonlySet<string> = new Set([
-  "unsupported_request",
-  "request_error"
-]);
+const NON_COOLDOWN_FAILURE_CLASSES: ReadonlySet<string> = new Set(["unsupported_request", "request_error"]);
 
 /**
 The failure class a failed turn is recorded under, or null when the turn
 carries no provider verdict (e.g. an unclassified stop reason).
 */
-function turnFailureClass(
-  failureClass: string | null,
-  limit: ProviderLimit | null
-): string | null {
-  if (!failureClass && !limit) return null;
-  if (failureClass && PASSTHROUGH_FAILURE_CLASSES.has(failureClass)) {
-    return failureClass;
-  }
-  return limit?.limitClass ?? failureClass ?? "upstream_error";
+function turnFailureClass(failureClass: string | null, limit: ProviderLimit | null): string | null {
+    if (!failureClass && !limit) return null;
+    if (failureClass && PASSTHROUGH_FAILURE_CLASSES.has(failureClass)) {
+        return failureClass;
+    }
+    return limit?.limitClass ?? failureClass ?? "upstream_error";
 }
 
-export function verifyAcpTurnCompletion(
-  provider: string,
-  stopReason: string,
-  outputText: string,
-  signal?: AbortSignal
-): void {
-  if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
-  const diagnostic = classifyAcpDiagnostic(provider, outputText);
-  if (diagnostic) throw diagnostic;
-  // ACP distinguishes end_turn from cancellation, token/request limits
-  // and refusal. A transport response is not itself a successful task.
-  if (stopReason !== "end_turn")
-    throw new AcpTurnFailure(
-      `ACP turn ended without completion (stopReason: ${stopReason}).`,
-      null,
-      outputText
-    );
+export function verifyAcpTurnCompletion(provider: string, stopReason: string, outputText: string, signal?: AbortSignal): void {
+    if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
+    const diagnostic = classifyAcpDiagnostic(provider, outputText);
+    if (diagnostic) throw diagnostic;
+    // ACP distinguishes end_turn from cancellation, token/request limits
+    // and refusal. A transport response is not itself a successful task.
+    if (stopReason !== "end_turn") throw new AcpTurnFailure(`ACP turn ended without completion (stopReason: ${stopReason}).`, null, outputText);
 }
 
 interface LiveOpencliSessionHandle {
-  readonly repository: string;
-  conversationId: string | null;
-  active: { controller: AbortController; settled: Promise<void> } | null;
-  /**
+    readonly repository: string;
+    conversationId: string | null;
+    active: { controller: AbortController; settled: Promise<void> } | null;
+    /**
   Conversation outcome is uncertain: refuse further follow-ups on this session.
   */
-  uncertain: boolean;
-  /**
+    uncertain: boolean;
+    /**
   Subprocess cleanup is unverified: requires recovery before releasing scope.
   */
-  cleanupUncertain: boolean;
+    cleanupUncertain: boolean;
 }
 
 interface LiveAcpSessionHandle {
-  readonly transport: AcpTransportConnection;
-  readonly connection: ClientConnection;
-  readonly activeSession: ActiveSession;
-  readonly acpSessionId: string;
-  readonly systemPrompt: string;
-  readonly injectSystemPromptOnFirstTurn: boolean;
-  promptSent: boolean;
+    readonly transport: AcpTransportConnection;
+    readonly connection: ClientConnection;
+    readonly activeSession: ActiveSession;
+    readonly acpSessionId: string;
+    readonly systemPrompt: string;
+    readonly injectSystemPromptOnFirstTurn: boolean;
+    promptSent: boolean;
 }
 
-function rejectPermissionResponse(
-  request: RequestPermissionRequest
-): RequestPermissionResponse {
-  const rejectOption = request.options.find(
-    (option) => option.kind === "reject_once" || option.kind === "reject_always"
-  );
-  if (rejectOption) {
-    return {
-      outcome: { outcome: "selected", optionId: rejectOption.optionId }
-    };
-  }
-  return { outcome: { outcome: "cancelled" } };
+function rejectPermissionResponse(request: RequestPermissionRequest): RequestPermissionResponse {
+    const rejectOption = request.options.find((option) => option.kind === "reject_once" || option.kind === "reject_always");
+    if (rejectOption) {
+        return {
+            outcome: { outcome: "selected", optionId: rejectOption.optionId }
+        };
+    }
+    return { outcome: { outcome: "cancelled" } };
 }
 
 // ACP sessions see each AutoDev MCP server under its own canonical name.
-function parseQualifiedMcpTool(
-  rawName: string
-): { server: string; tool: string } | null {
-  const qualified = /^mcp__([a-zA-Z0-9_-]+?)__([a-zA-Z0-9_.-]+)$/u.exec(
-    rawName.trim()
-  );
-  return qualified?.[1] && qualified[2]
-    ? { server: qualified[1], tool: qualified[2] }
-    : null;
+function parseQualifiedMcpTool(rawName: string): { server: string; tool: string } | null {
+    const qualified = /^mcp__([a-zA-Z0-9_-]+?)__([a-zA-Z0-9_.-]+)$/u.exec(rawName.trim());
+    return qualified?.[1] && qualified[2] ? { server: qualified[1], tool: qualified[2] } : null;
 }
 
 /**
@@ -680,49 +575,42 @@ Validate that a delegated child role exists in the canonical execution contract
 and cannot escalate to an orchestrator role.
 */
 export function validateDelegatedRole(role: string): string {
-  const normalized = role.trim().toLowerCase();
-  if (!hasRoleContract(normalized)) {
-    throw new Error(`Unknown delegated agent role '${role}'.`);
-  }
-  const contract = roleContract(normalized);
-  if (normalized === "orchestrator" || contract.kind === "orchestrator") {
-    throw new Error(
-      `Role escalation denied: delegated child agents cannot run as '${normalized}'.`
-    );
-  }
-  return normalized;
+    const normalized = role.trim().toLowerCase();
+    if (!hasRoleContract(normalized)) {
+        throw new Error(`Unknown delegated agent role '${role}'.`);
+    }
+    const contract = roleContract(normalized);
+    if (normalized === "orchestrator" || contract.kind === "orchestrator") {
+        throw new Error(`Role escalation denied: delegated child agents cannot run as '${normalized}'.`);
+    }
+    return normalized;
 }
 
 /**
 Validate that a delegated workspace directory is an existing absolute directory
 and stays confined within `authorizedWorkspaceRoot` when provided.
 */
-export function validateDelegatedWorkspace(
-  cwd: string,
-  authorizedWorkspaceRoot?: string | null
-): string {
-  const trimmed = cwd.trim();
-  if (!trimmed || !path.isAbsolute(trimmed)) {
-    throw new Error(`Delegated workspace must be an absolute path: '${cwd}'.`);
-  }
-  let resolvedCwd: string;
-  try {
-    resolvedCwd = realpathSync(trimmed);
-  } catch {
-    throw new Error(`Delegated workspace does not exist: '${trimmed}'.`);
-  }
-  if (!statSync(resolvedCwd).isDirectory()) {
-    throw new Error(`Delegated workspace must be a directory: '${trimmed}'.`);
-  }
-  if (authorizedWorkspaceRoot?.trim()) {
-    const resolvedRoot = realpathSync(authorizedWorkspaceRoot.trim());
-    if (!isPathWithin(resolvedRoot, resolvedCwd)) {
-      throw new Error(
-        `Workspace confinement violation: '${trimmed}' is outside authorized workspace '${resolvedRoot}'.`
-      );
+export function validateDelegatedWorkspace(cwd: string, authorizedWorkspaceRoot?: string | null): string {
+    const trimmed = cwd.trim();
+    if (!trimmed || !path.isAbsolute(trimmed)) {
+        throw new Error(`Delegated workspace must be an absolute path: '${cwd}'.`);
     }
-  }
-  return resolvedCwd;
+    let resolvedCwd: string;
+    try {
+        resolvedCwd = realpathSync(trimmed);
+    } catch {
+        throw new Error(`Delegated workspace does not exist: '${trimmed}'.`);
+    }
+    if (!statSync(resolvedCwd).isDirectory()) {
+        throw new Error(`Delegated workspace must be a directory: '${trimmed}'.`);
+    }
+    if (authorizedWorkspaceRoot?.trim()) {
+        const resolvedRoot = realpathSync(authorizedWorkspaceRoot.trim());
+        if (!isPathWithin(resolvedRoot, resolvedCwd)) {
+            throw new Error(`Workspace confinement violation: '${trimmed}' is outside authorized workspace '${resolvedRoot}'.`);
+        }
+    }
+    return resolvedCwd;
 }
 
 /**
@@ -730,13 +618,10 @@ Compose the canonical leaf and role-specific system prompt for a delegated role
 from `agents/prompts/`, delegating to the single shared prompt composer.
 */
 export function renderRoleSystemPrompt(
-  role: string,
-  repositoryRoot: string = resolveRuntimeSourceRoot(
-    import.meta.dirname,
-    process.env.AUTODEV_REPO_ROOT
-  )
+    role: string,
+    repositoryRoot: string = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT)
 ): string {
-  return composeRoleSystemPrompt(role, repositoryRoot);
+    return composeRoleSystemPrompt(role, repositoryRoot);
 }
 
 /**
@@ -745,83 +630,61 @@ role contract (unknown-role fail-closed, native file-surface block, shell
 enablement, role MCP/tool allowlists, and read-only boundary) so delegated
 subagents receive exactly their contracted permissions regardless of provider.
 */
-export function resolveAcpPermissionResponse(
-  role: string,
-  request: RequestPermissionRequest
-): RequestPermissionResponse {
-  if (!hasRoleContract(role)) {
-    return rejectPermissionResponse(request);
-  }
-  const contract = roleContract(role);
-  const toolName = (
-    request.toolCall.name ??
-    request.toolCall.title ??
-    ""
-  ).trim();
-  if (
-    !toolName ||
-    isDisabledNativeFileTool(toolName) ||
-    isDisabledNativeWebTool(toolName) ||
-    isDisabledNativeDelegationTool(toolName)
-  ) {
-    return rejectPermissionResponse(request);
-  }
-  if (
-    contract.shell === false &&
-    isShellToolName(normalizeToolName(toolName))
-  ) {
-    return rejectPermissionResponse(request);
-  }
-  const mcpTool = parseQualifiedMcpTool(toolName);
-  let policyToolName = toolName;
-  if (!mcpTool && toolName.trimStart().startsWith("mcp__")) {
-    return rejectPermissionResponse(request);
-  }
-  if (mcpTool) {
-    const matches = contract.mcp.filter((server) => server === mcpTool.server);
-    if (matches.length !== 1) {
-      return rejectPermissionResponse(request);
+export function resolveAcpPermissionResponse(role: string, request: RequestPermissionRequest): RequestPermissionResponse {
+    if (!hasRoleContract(role)) {
+        return rejectPermissionResponse(request);
     }
-    const server = matches[0]!;
-    policyToolName = mcpToolName(server, mcpTool.tool);
-    const roleTools = contract.mcpTools;
-    const serverAllowlist =
-      roleTools && Object.hasOwn(roleTools, server)
-        ? roleTools[server]
-        : undefined;
-    if (
-      Array.isArray(serverAllowlist) &&
-      !serverAllowlist.includes(mcpTool.tool)
-    ) {
-      return rejectPermissionResponse(request);
+    const contract = roleContract(role);
+    const toolName = (request.toolCall.name ?? request.toolCall.title ?? "").trim();
+    if (!toolName || isDisabledNativeFileTool(toolName) || isDisabledNativeWebTool(toolName) || isDisabledNativeDelegationTool(toolName)) {
+        return rejectPermissionResponse(request);
     }
-  }
-  if (contract.kind === "orchestrator") {
-    const orchestratorDecision = evaluateOrchestratorToolCall({
-      toolName: policyToolName,
-      toolInput: request.toolCall.rawInput
-    });
-    if (!orchestratorDecision.allowed) {
-      return rejectPermissionResponse(request);
+    if (contract.shell === false && isShellToolName(normalizeToolName(toolName))) {
+        return rejectPermissionResponse(request);
     }
-  }
-  const isReadOnly = contract.readOnly === true;
-  if (isReadOnly) {
-    const decision = evaluateReadOnlyToolCall({
-      toolName: policyToolName,
-      toolInput: request.toolCall.rawInput
-    });
-    if (!decision.allowed) {
-      return rejectPermissionResponse(request);
+    const mcpTool = parseQualifiedMcpTool(toolName);
+    let policyToolName = toolName;
+    if (!mcpTool && toolName.trimStart().startsWith("mcp__")) {
+        return rejectPermissionResponse(request);
     }
-  }
-  const allowOption =
-    request.options.find((option) => option.kind === "allow_once") ??
-    request.options.find((option) => option.kind === "allow_always");
-  if (!allowOption) {
-    return rejectPermissionResponse(request);
-  }
-  return { outcome: { outcome: "selected", optionId: allowOption.optionId } };
+    if (mcpTool) {
+        const matches = contract.mcp.filter((server) => server === mcpTool.server);
+        if (matches.length !== 1) {
+            return rejectPermissionResponse(request);
+        }
+        const server = matches[0]!;
+        policyToolName = mcpToolName(server, mcpTool.tool);
+        const roleTools = contract.mcpTools;
+        const serverAllowlist = roleTools && Object.hasOwn(roleTools, server) ? roleTools[server] : undefined;
+        if (Array.isArray(serverAllowlist) && !serverAllowlist.includes(mcpTool.tool)) {
+            return rejectPermissionResponse(request);
+        }
+    }
+    if (contract.kind === "orchestrator") {
+        const orchestratorDecision = evaluateOrchestratorToolCall({
+            toolName: policyToolName,
+            toolInput: request.toolCall.rawInput
+        });
+        if (!orchestratorDecision.allowed) {
+            return rejectPermissionResponse(request);
+        }
+    }
+    const isReadOnly = contract.readOnly === true;
+    if (isReadOnly) {
+        const decision = evaluateReadOnlyToolCall({
+            toolName: policyToolName,
+            toolInput: request.toolCall.rawInput
+        });
+        if (!decision.allowed) {
+            return rejectPermissionResponse(request);
+        }
+    }
+    const allowOption =
+        request.options.find((option) => option.kind === "allow_once") ?? request.options.find((option) => option.kind === "allow_always");
+    if (!allowOption) {
+        return rejectPermissionResponse(request);
+    }
+    return { outcome: { outcome: "selected", optionId: allowOption.optionId } };
 }
 
 /**
@@ -830,240 +693,176 @@ Start the executor and wait until it is running. A child that cannot start
 `error` event rather than a throw; waiting for `spawn` turns it into a failed
 turn instead of an unhandled event that would take the Runtime down.
 */
-async function defaultAcpTransportFactory(
-  launch: AcpProviderLaunchSpec,
-  receipt?: number,
-  diagnostics?: number
-): Promise<AcpTransportConnection> {
-  if (receipt === undefined) {
-    const executor = await startExecutor(launch);
-    return {
-      target: executorStream(executor.child),
-      close: executor.close,
-      isAlive: executor.isAlive
-    };
-  }
-  // The supervisor holds the original private receipt inode and (for
-  // managed Router workers) the immutable Runtime release lease.
-  const isManaged = Boolean(
-    process.env.AUTODEV_ROUTER_WORKER_GENERATION && process.send
-  );
-  const child = spawn(
-    process.execPath,
-    [
-      path.join(import.meta.dirname, "executor-supervisor.ts"),
-      "--receipt",
-      ...(diagnostics === undefined ? [] : ["--diagnostics"])
-    ],
-    {
-      detached: true,
-      stdio: [
-        "pipe",
-        "pipe",
-        "ignore",
-        "ipc",
-        receipt,
-        isManaged ? 4 : "ignore",
-        ...(diagnostics === undefined ? [] : [diagnostics])
-      ]
+async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt?: number, diagnostics?: number): Promise<AcpTransportConnection> {
+    if (receipt === undefined) {
+        const executor = await startExecutor(launch);
+        return {
+            target: executorStream(executor.child),
+            close: executor.close,
+            isAlive: executor.isAlive
+        };
     }
-  );
-  const exited = Promise.withResolvers<number | null>();
-  const startup = Promise.withResolvers<{
-    started: boolean;
-    notStarted?: boolean;
-    message?: string;
-  }>();
-  let cleanupReason:
-    ConstructorParameters<typeof ExecutorCleanupFailure>[0] | undefined;
-  const disconnect = () => {
-    if (child.connected) child.disconnect();
-  };
-  const waitForSupervisorExit = () =>
-    rejectAfter(
-      exited.promise,
-      20_000,
-      () => new ExecutorCleanupFailure("supervisor_exit_timeout")
-    ).finally(disconnect);
-  child.once("exit", (code) => {
-    exited.resolve(code);
-    startup.resolve({
-      started: false,
-      message: "ACP supervisor exited before startup acknowledgement."
-    });
-  });
-  child.on("error", () => {
-    // A post-spawn IPC error is not process exit evidence. Keep waiting
-    // for the detached supervisor's actual exit or bounded timeout.
-    startup.resolve({
-      started: false,
-      message: "ACP supervisor transport failed."
-    });
-  });
-  child.on("message", (message: unknown) => {
-    if (!message || typeof message !== "object") return;
-    if ("type" in message && message.type === "started")
-      startup.resolve({ started: true });
-    if (
-      "type" in message &&
-      message.type === "cleanup_failed" &&
-      "reason" in message
-    ) {
-      cleanupReason = ACP_EXECUTOR_FAILURE_REASONS.find(
-        (reason) => reason === message.reason
-      );
-    }
-    if ("type" in message && message.type === "startup_failed") {
-      startup.resolve({
-        started: false,
-        notStarted: "notStarted" in message && message.notStarted === true,
-        message:
-          "message" in message && typeof message.message === "string"
-            ? message.message
-            : "ACP executor startup failed."
-      });
-    }
-  });
-  try {
-    await once(child, "spawn");
-  } catch (error) {
-    // No supervisor was spawned and its launch gate never received a start
-    // request. The Router still owns the original receipt descriptor.
-    try {
-      recordLeaseTransition(receipt, ACP_EXECUTOR_SETTLED);
-      appendExecutorDiagnostic(diagnostics, {
-        event: "settlement",
-        at: new Date().toISOString(),
-        outcome: "settled"
-      });
-    } catch (receiptError) {
-      throw new AcpSessionCleanupFailure(
-        new ExecutorCleanupFailure("receipt_write_failed"),
+    // The supervisor holds the original private receipt inode and (for
+    // managed Router workers) the immutable Runtime release lease.
+    const isManaged = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION && process.send);
+    const child = spawn(
+        process.execPath,
+        [path.join(import.meta.dirname, "executor-supervisor.ts"), "--receipt", ...(diagnostics === undefined ? [] : ["--diagnostics"])],
         {
-          stage: "transport",
-          kind: "rejected",
-          error: receiptError
+            detached: true,
+            stdio: ["pipe", "pipe", "ignore", "ipc", receipt, isManaged ? 4 : "ignore", ...(diagnostics === undefined ? [] : [diagnostics])]
         }
-      );
-    }
-    throw new ExecutorStartFailure("ACP supervisor could not spawn.", {
-      cause: error
+    );
+    const exited = Promise.withResolvers<number | null>();
+    const startup = Promise.withResolvers<{
+        started: boolean;
+        notStarted?: boolean;
+        message?: string;
+    }>();
+    let cleanupReason: ConstructorParameters<typeof ExecutorCleanupFailure>[0] | undefined;
+    const disconnect = () => {
+        if (child.connected) child.disconnect();
+    };
+    const waitForSupervisorExit = () =>
+        rejectAfter(exited.promise, 20_000, () => new ExecutorCleanupFailure("supervisor_exit_timeout")).finally(disconnect);
+    child.once("exit", (code) => {
+        exited.resolve(code);
+        startup.resolve({
+            started: false,
+            message: "ACP supervisor exited before startup acknowledgement."
+        });
     });
-  }
-  const target = executorStream(child);
-  let acknowledgement: Awaited<typeof startup.promise>;
-  try {
-    await rejectAfter(
-      new Promise<void>((resolve, reject) => {
-        child.send({ type: "start", launch }, (error) =>
-          error ? reject(error) : resolve()
-        );
-      }),
-      10_000,
-      () => new Error("ACP supervisor start message deadline elapsed.")
-    );
-    acknowledgement = await rejectAfter(
-      startup.promise,
-      20_000,
-      () =>
-        new Error("ACP supervisor startup acknowledgement deadline elapsed.")
-    );
-  } catch (error) {
-    disconnect();
-    // A lost start acknowledgement is not necessarily uncertain cleanup:
-    // the supervisor can still settle its gate/executor on IPC disconnect.
-    const code = await waitForSupervisorExit().catch(
-      (cleanupError: unknown) => {
-        throw new AcpSessionCleanupFailure(cleanupError, {
-          stage: "transport",
-          kind: "rejected",
-          error
+    child.on("error", () => {
+        // A post-spawn IPC error is not process exit evidence. Keep waiting
+        // for the detached supervisor's actual exit or bounded timeout.
+        startup.resolve({
+            started: false,
+            message: "ACP supervisor transport failed."
         });
-      }
-    );
-    if (code === 0) {
-      throw new ExecutorStartFailure(
-        "ACP supervisor startup failed before prompt submission; executor settled.",
-        { cause: error }
-      );
-    }
-    throw new AcpSessionCleanupFailure(
-      new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown"),
-      {
-        stage: "transport",
-        kind: "rejected",
-        error
-      }
-    );
-  }
-  if (!acknowledgement.started) {
-    disconnect();
-    const message = acknowledgement.message ?? "ACP executor startup failed.";
-    const error = new Error(message);
-    const code = await waitForSupervisorExit().catch(
-      (cleanupError: unknown) => {
-        throw new AcpSessionCleanupFailure(cleanupError, {
-          stage: "transport",
-          kind: "rejected",
-          error
-        });
-      }
-    );
-    // No prompt can have been sent while startup was unacknowledged.
-    if (code === 0) {
-      throw new ExecutorStartFailure(message);
-    }
-    throw new AcpSessionCleanupFailure(
-      new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown"),
-      {
-        stage: "transport",
-        kind: "rejected",
-        error
-      }
-    );
-  }
-  let isRetiring = false;
-  let closing: Promise<void> | undefined;
-  return {
-    target,
-    isAlive: () =>
-      child.exitCode === null && child.signalCode === null && !isRetiring,
-    close: () => {
-      isRetiring = true;
-      return (closing ??= (async () => {
-        // Keep IPC connected for the supervisor's fixed diagnostic. A lost
-        // IPC channel still closes its launch gate and starts cleanup.
-        if (child.connected) {
-          try {
-            child.send({ type: "close" }, (error) => {
-              if (error) disconnect();
-            });
-          } catch {
-            disconnect();
-          }
+    });
+    child.on("message", (message: unknown) => {
+        if (!message || typeof message !== "object") return;
+        if ("type" in message && message.type === "started") startup.resolve({ started: true });
+        if ("type" in message && message.type === "cleanup_failed" && "reason" in message) {
+            cleanupReason = ACP_EXECUTOR_FAILURE_REASONS.find((reason) => reason === message.reason);
         }
-        const code = await waitForSupervisorExit();
-        if (code !== 0)
-          throw new ExecutorCleanupFailure(
-            cleanupReason ?? "supervisor_exit_unknown"
-          );
-      })().catch((error: unknown) => {
-        // The supervisor can settle after the caller's deadline. A rejected
-        // wait must not permanently cache a stale settlement result.
-        closing = undefined;
-        throw error;
-      }));
+        if ("type" in message && message.type === "startup_failed") {
+            startup.resolve({
+                started: false,
+                notStarted: "notStarted" in message && message.notStarted === true,
+                message: "message" in message && typeof message.message === "string" ? message.message : "ACP executor startup failed."
+            });
+        }
+    });
+    try {
+        await once(child, "spawn");
+    } catch (error) {
+        // No supervisor was spawned and its launch gate never received a start
+        // request. The Router still owns the original receipt descriptor.
+        try {
+            recordLeaseTransition(receipt, ACP_EXECUTOR_SETTLED);
+            appendExecutorDiagnostic(diagnostics, {
+                event: "settlement",
+                at: new Date().toISOString(),
+                outcome: "settled"
+            });
+        } catch (receiptError) {
+            throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure("receipt_write_failed"), {
+                stage: "transport",
+                kind: "rejected",
+                error: receiptError
+            });
+        }
+        throw new ExecutorStartFailure("ACP supervisor could not spawn.", {
+            cause: error
+        });
     }
-  };
+    const target = executorStream(child);
+    let acknowledgement: Awaited<typeof startup.promise>;
+    try {
+        await rejectAfter(
+            new Promise<void>((resolve, reject) => {
+                child.send({ type: "start", launch }, (error) => (error ? reject(error) : resolve()));
+            }),
+            10_000,
+            () => new Error("ACP supervisor start message deadline elapsed.")
+        );
+        acknowledgement = await rejectAfter(startup.promise, 20_000, () => new Error("ACP supervisor startup acknowledgement deadline elapsed."));
+    } catch (error) {
+        disconnect();
+        // A lost start acknowledgement is not necessarily uncertain cleanup:
+        // the supervisor can still settle its gate/executor on IPC disconnect.
+        const code = await waitForSupervisorExit().catch((cleanupError: unknown) => {
+            throw new AcpSessionCleanupFailure(cleanupError, {
+                stage: "transport",
+                kind: "rejected",
+                error
+            });
+        });
+        if (code === 0) {
+            throw new ExecutorStartFailure("ACP supervisor startup failed before prompt submission; executor settled.", { cause: error });
+        }
+        throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown"), {
+            stage: "transport",
+            kind: "rejected",
+            error
+        });
+    }
+    if (!acknowledgement.started) {
+        disconnect();
+        const message = acknowledgement.message ?? "ACP executor startup failed.";
+        const error = new Error(message);
+        const code = await waitForSupervisorExit().catch((cleanupError: unknown) => {
+            throw new AcpSessionCleanupFailure(cleanupError, {
+                stage: "transport",
+                kind: "rejected",
+                error
+            });
+        });
+        // No prompt can have been sent while startup was unacknowledged.
+        if (code === 0) {
+            throw new ExecutorStartFailure(message);
+        }
+        throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown"), {
+            stage: "transport",
+            kind: "rejected",
+            error
+        });
+    }
+    let isRetiring = false;
+    let closing: Promise<void> | undefined;
+    return {
+        target,
+        isAlive: () => child.exitCode === null && child.signalCode === null && !isRetiring,
+        close: () => {
+            isRetiring = true;
+            return (closing ??= (async () => {
+                // Keep IPC connected for the supervisor's fixed diagnostic. A lost
+                // IPC channel still closes its launch gate and starts cleanup.
+                if (child.connected) {
+                    try {
+                        child.send({ type: "close" }, (error) => {
+                            if (error) disconnect();
+                        });
+                    } catch {
+                        disconnect();
+                    }
+                }
+                const code = await waitForSupervisorExit();
+                if (code !== 0) throw new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown");
+            })().catch((error: unknown) => {
+                // The supervisor can settle after the caller's deadline. A rejected
+                // wait must not permanently cache a stale settlement result.
+                closing = undefined;
+                throw error;
+            }));
+        }
+    };
 }
 
 function executorStream(child: ChildProcess): Stream {
-  if (!child.stdin || !child.stdout)
-    throw new Error("ACP executor did not open stdio pipes.");
-  return ndJsonStream(
-    Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-    Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
-  );
+    if (!child.stdin || !child.stdout) throw new Error("ACP executor did not open stdio pipes.");
+    return ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>);
 }
 
 /**
@@ -1071,53 +870,28 @@ A Runtime dependency's bin shim, from the dependency tree this module
 resolves through -- the installed Runtime's protected closure, never a
 configured repository root.
 */
-function resolvePackageBinary(
-  packageName: string,
-  name: string,
-  environmentKey: string,
-  environment: NodeJS.ProcessEnv
-): string {
-  const configured = environment[environmentKey]?.trim();
-  if (configured) return configured;
-  const binDirectory = runtimeBinDirectory(packageName);
-  const candidate = binDirectory ? path.join(binDirectory, name) : null;
-  if (candidate && existsSync(candidate)) return candidate;
-  throw new Error(
-    `${name} binary is not in the Runtime dependency tree; reinstall AutoDev or set ${environmentKey}.`
-  );
+function resolvePackageBinary(packageName: string, name: string, environmentKey: string, environment: NodeJS.ProcessEnv): string {
+    const configured = environment[environmentKey]?.trim();
+    if (configured) return configured;
+    const binDirectory = runtimeBinDirectory(packageName);
+    const candidate = binDirectory ? path.join(binDirectory, name) : null;
+    if (candidate && existsSync(candidate)) return candidate;
+    throw new Error(`${name} binary is not in the Runtime dependency tree; reinstall AutoDev or set ${environmentKey}.`);
 }
 
-export function resolveXacpxBinaries(
-  environment: NodeJS.ProcessEnv = process.env
-): XacpxBinaries {
-  return {
-    xacpxBin: resolvePackageBinary(
-      "@ganglion/xacpx",
-      "xacpx",
-      "AUTODEV_XACPX_BIN",
-      environment
-    ),
-    acpxBin: resolvePackageBinary(
-      "acpx",
-      "acpx",
-      "AUTODEV_ACPX_BIN",
-      environment
-    )
-  };
+export function resolveXacpxBinaries(environment: NodeJS.ProcessEnv = process.env): XacpxBinaries {
+    return {
+        xacpxBin: resolvePackageBinary("@ganglion/xacpx", "xacpx", "AUTODEV_XACPX_BIN", environment),
+        acpxBin: resolvePackageBinary("acpx", "acpx", "AUTODEV_ACPX_BIN", environment)
+    };
 }
 
-function connectAgentAppTarget(
-  client: ClientApp,
-  target: AgentApp
-): ClientConnection {
-  return client.connect(target);
+function connectAgentAppTarget(client: ClientApp, target: AgentApp): ClientConnection {
+    return client.connect(target);
 }
 
-function connectStreamTarget(
-  client: ClientApp,
-  target: Stream
-): ClientConnection {
-  return client.connect(target);
+function connectStreamTarget(client: ClientApp, target: Stream): ClientConnection {
+    return client.connect(target);
 }
 
 /**
@@ -1126,436 +900,315 @@ any task is sent. The launch override prevents inheritance of a stale global
 model; the ACP selector catches an adapter that substitutes another model.
 */
 async function confirmAcpSessionAllocation(
-  connection: ClientConnection,
-  activeSession: ActiveSession,
-  launch: AcpProviderLaunchSpec,
-  optionsForRequest?: SendRequestOptions
+    connection: ClientConnection,
+    activeSession: ActiveSession,
+    launch: AcpProviderLaunchSpec,
+    optionsForRequest?: SendRequestOptions
 ): Promise<void> {
-  let options = activeSession.newSessionResponse.configOptions;
-  // Older transports may omit config options; the documented launch
-  // override remains the model input in that case.
-  if (!options) return;
-  const findModelOption = (
-    list: readonly SessionConfigOption[] | null | undefined
-  ) =>
-    list?.find(
-      (candidate) => candidate.id === "model" || candidate.category === "model"
-    );
-  const findEffortOption = (
-    list: readonly SessionConfigOption[] | null | undefined
-  ) =>
-    list?.find(
-      (candidate) =>
-        candidate.id === "reasoning_effort" ||
-        candidate.id === "effort" ||
-        candidate.category === "thought_level"
-    );
-  const optionHasValue = (
-    candidate: SessionConfigOption | undefined,
-    value: string
-  ): boolean =>
-    candidate?.type === "select" &&
-    candidate.options.some((entry) =>
-      "value" in entry
-        ? entry.value === value
-        : entry.options.some((nested) => nested.value === value)
-    );
-  const isRequireModelOption = launch.provider === "codex";
-  const initialModelOption = findModelOption(options);
-  const initialEffortOption = findEffortOption(options);
+    let options = activeSession.newSessionResponse.configOptions;
+    // Older transports may omit config options; the documented launch
+    // override remains the model input in that case.
+    if (!options) return;
+    const findModelOption = (list: readonly SessionConfigOption[] | null | undefined) =>
+        list?.find((candidate) => candidate.id === "model" || candidate.category === "model");
+    const findEffortOption = (list: readonly SessionConfigOption[] | null | undefined) =>
+        list?.find((candidate) => candidate.id === "reasoning_effort" || candidate.id === "effort" || candidate.category === "thought_level");
+    const optionHasValue = (candidate: SessionConfigOption | undefined, value: string): boolean =>
+        candidate?.type === "select" &&
+        candidate.options.some((entry) => ("value" in entry ? entry.value === value : entry.options.some((nested) => nested.value === value)));
+    const isRequireModelOption = launch.provider === "codex";
+    const initialModelOption = findModelOption(options);
+    const initialEffortOption = findEffortOption(options);
 
-  let desiredModel = launch.model;
-  let desiredEffort = launch.reasoningEffort;
-  if (
-    initialModelOption?.type === "select" &&
-    !optionHasValue(initialModelOption, desiredModel)
-  ) {
-    // Some ACP adapters (e.g. Antigravity) separate compound Router model ids
-    // like `gemini-4-hydrogen-medium` into a base `model` option plus a
-    // `thought_level` option.
-    const lastDash = desiredModel.lastIndexOf("-");
-    if (lastDash > 0 && lastDash < desiredModel.length - 1) {
-      const baseModel = desiredModel.slice(0, lastDash);
-      const effortSuffix = desiredModel.slice(lastDash + 1);
-      if (
-        optionHasValue(initialModelOption, baseModel) &&
-        optionHasValue(initialEffortOption, effortSuffix) &&
-        (!desiredEffort || desiredEffort === effortSuffix)
-      ) {
-        desiredModel = baseModel;
-        desiredEffort = effortSuffix;
-      }
+    let desiredModel = launch.model;
+    let desiredEffort = launch.reasoningEffort;
+    if (initialModelOption?.type === "select" && !optionHasValue(initialModelOption, desiredModel)) {
+        // Some ACP adapters (e.g. Antigravity) separate compound Router model ids
+        // like `gemini-4-hydrogen-medium` into a base `model` option plus a
+        // `thought_level` option.
+        const lastDash = desiredModel.lastIndexOf("-");
+        if (lastDash > 0 && lastDash < desiredModel.length - 1) {
+            const baseModel = desiredModel.slice(0, lastDash);
+            const effortSuffix = desiredModel.slice(lastDash + 1);
+            if (
+                optionHasValue(initialModelOption, baseModel) &&
+                optionHasValue(initialEffortOption, effortSuffix) &&
+                (!desiredEffort || desiredEffort === effortSuffix)
+            ) {
+                desiredModel = baseModel;
+                desiredEffort = effortSuffix;
+            }
+        }
+        // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
+        // full versioned model ids in its `model` select option.
+        if (launch.provider === "claude" && !optionHasValue(initialModelOption, desiredModel)) {
+            const familyMatch = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(desiredModel);
+            const alias = familyMatch?.[1];
+            if (alias && optionHasValue(initialModelOption, alias)) {
+                desiredModel = alias;
+            }
+        }
     }
-    // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
-    // full versioned model ids in its `model` select option.
-    if (
-      launch.provider === "claude" &&
-      !optionHasValue(initialModelOption, desiredModel)
-    ) {
-      const familyMatch = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(
-        desiredModel
-      );
-      const alias = familyMatch?.[1];
-      if (alias && optionHasValue(initialModelOption, alias)) {
-        desiredModel = alias;
-      }
-    }
-  }
 
-  const shouldCheckModel =
-    isRequireModelOption ||
-    (initialModelOption?.type === "select" &&
-      (launch.provider !== "copilot" ||
-        launch.model !== COPILOT_DEFAULT_MODEL));
-  const shouldCheckEffort = Boolean(
-    desiredEffort &&
-    (isRequireModelOption || initialEffortOption?.type === "select")
-  );
-  if (!shouldCheckModel && !shouldCheckEffort) return;
+    const shouldCheckModel =
+        isRequireModelOption || (initialModelOption?.type === "select" && (launch.provider !== "copilot" || launch.model !== COPILOT_DEFAULT_MODEL));
+    const shouldCheckEffort = Boolean(desiredEffort && (isRequireModelOption || initialEffortOption?.type === "select"));
+    if (!shouldCheckModel && !shouldCheckEffort) return;
 
-  const confirm = async (
-    label: string,
-    findOption: (
-      list: readonly SessionConfigOption[] | null | undefined
-    ) => SessionConfigOption | undefined,
-    desired: string,
-    currentOptions: SessionConfigOption[] | null | undefined
-  ): Promise<SessionConfigOption[] | null | undefined> => {
-    const option = findOption(currentOptions);
-    const matches = (candidate: SessionConfigOption | undefined): boolean =>
-      candidate?.type === "select" && candidate.currentValue === desired;
-    if (matches(option)) return currentOptions;
-    if (!option || !optionHasValue(option, desired)) {
-      throw new AcpTurnFailure(
-        `${launch.provider} ACP cannot select allocated ${label} '${desired}'.`,
-        null,
-        "",
-        "invalid_model"
-      );
-    }
-    const response = await connection.agent.request(
-      AGENT_METHODS.session_set_config_option,
-      {
-        sessionId: activeSession.sessionId,
-        configId: option.id,
-        value: desired
-      },
-      optionsForRequest
-    );
-    const updatedOptions = response.configOptions;
-    if (!matches(findOption(updatedOptions))) {
-      throw new AcpTurnFailure(
-        `${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`,
-        null,
-        "",
-        "invalid_model"
-      );
-    }
-    return updatedOptions;
-  };
+    const confirm = async (
+        label: string,
+        findOption: (list: readonly SessionConfigOption[] | null | undefined) => SessionConfigOption | undefined,
+        desired: string,
+        currentOptions: SessionConfigOption[] | null | undefined
+    ): Promise<SessionConfigOption[] | null | undefined> => {
+        const option = findOption(currentOptions);
+        const matches = (candidate: SessionConfigOption | undefined): boolean => candidate?.type === "select" && candidate.currentValue === desired;
+        if (matches(option)) return currentOptions;
+        if (!option || !optionHasValue(option, desired)) {
+            throw new AcpTurnFailure(`${launch.provider} ACP cannot select allocated ${label} '${desired}'.`, null, "", "invalid_model");
+        }
+        const response = await connection.agent.request(
+            AGENT_METHODS.session_set_config_option,
+            {
+                sessionId: activeSession.sessionId,
+                configId: option.id,
+                value: desired
+            },
+            optionsForRequest
+        );
+        const updatedOptions = response.configOptions;
+        if (!matches(findOption(updatedOptions))) {
+            throw new AcpTurnFailure(`${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`, null, "", "invalid_model");
+        }
+        return updatedOptions;
+    };
 
-  if (shouldCheckModel) {
-    options = await confirm("model", findModelOption, desiredModel, options);
-  }
-  if (shouldCheckEffort && desiredEffort) {
-    options = await confirm(
-      "reasoning_effort",
-      findEffortOption,
-      desiredEffort,
-      options
-    );
-  }
-  // Changing effort must not silently change the model.
-  if (shouldCheckModel) {
-    const model = findModelOption(options);
-    if (model?.type !== "select" || model.currentValue !== desiredModel) {
-      throw new AcpTurnFailure(
-        `${launch.provider} ACP changed the allocated model during configuration.`,
-        null,
-        "",
-        "invalid_model"
-      );
+    if (shouldCheckModel) {
+        options = await confirm("model", findModelOption, desiredModel, options);
     }
-  }
+    if (shouldCheckEffort && desiredEffort) {
+        options = await confirm("reasoning_effort", findEffortOption, desiredEffort, options);
+    }
+    // Changing effort must not silently change the model.
+    if (shouldCheckModel) {
+        const model = findModelOption(options);
+        if (model?.type !== "select" || model.currentValue !== desiredModel) {
+            throw new AcpTurnFailure(`${launch.provider} ACP changed the allocated model during configuration.`, null, "", "invalid_model");
+        }
+    }
 }
 
 /** Read-only ACP auth capability. An explicit unauthenticated verdict is
 a pre-task rejection; unknown, unsupported and failed probes are not.
 Keep probing bounded independently of the provider's implementation.
 */
-async function verifyAcpAuthentication(
-  connection: ClientConnection,
-  capabilities: unknown,
-  startupSignal: AbortSignal
-): Promise<void> {
-  if (
-    !isRecord(capabilities) ||
-    !isRecord(capabilities.auth) ||
-    !isRecord(capabilities.auth.status)
-  )
-    return;
-  let status: unknown;
-  try {
-    status = await connection.agent.request(
-      "auth/status",
-      {},
-      {
-        cancellationSignal: AbortSignal.any([
-          startupSignal,
-          AbortSignal.timeout(7000)
-        ]),
-        stopWaitingOnCancel: true
-      }
-    );
-  } catch (error) {
-    startupSignal.throwIfAborted();
-    if (
-      error instanceof RequestError &&
-      error.code === RequestError.authRequired().code
-    )
-      throw error;
-    // A failed status probe is not evidence that the user is logged out.
-    return;
-  }
-  if (isRecord(status) && status.state === "unauthenticated")
-    throw RequestError.authRequired();
+async function verifyAcpAuthentication(connection: ClientConnection, capabilities: unknown, startupSignal: AbortSignal): Promise<void> {
+    if (!isRecord(capabilities) || !isRecord(capabilities.auth) || !isRecord(capabilities.auth.status)) return;
+    let status: unknown;
+    try {
+        status = await connection.agent.request(
+            "auth/status",
+            {},
+            {
+                cancellationSignal: AbortSignal.any([startupSignal, AbortSignal.timeout(7000)]),
+                stopWaitingOnCancel: true
+            }
+        );
+    } catch (error) {
+        startupSignal.throwIfAborted();
+        if (error instanceof RequestError && error.code === RequestError.authRequired().code) throw error;
+        // A failed status probe is not evidence that the user is logged out.
+        return;
+    }
+    if (isRecord(status) && status.state === "unauthenticated") throw RequestError.authRequired();
 }
 
 /**
 Dispose only local SDK resources; this is not executor settlement.
 */
-function disposeAcpClient(
-  connection: ClientConnection | undefined,
-  activeSession?: ActiveSession,
-  cause?: unknown
-): unknown {
-  let sdkFailure: unknown;
-  try {
-    activeSession?.dispose();
-  } catch (error) {
-    sdkFailure = error;
-  }
-  try {
-    connection?.close(cause);
-  } catch (error) {
-    sdkFailure ??= error;
-  }
-  return sdkFailure;
+function disposeAcpClient(connection: ClientConnection | undefined, activeSession?: ActiveSession, cause?: unknown): unknown {
+    let sdkFailure: unknown;
+    try {
+        activeSession?.dispose();
+    } catch (error) {
+        sdkFailure = error;
+    }
+    try {
+        connection?.close(cause);
+    } catch (error) {
+        sdkFailure ??= error;
+    }
+    return sdkFailure;
 }
 
 /** The owned transport's settlement is the cleanup authority. Never allow
 a local SDK close exception to skip or override verified process cleanup. */
 async function disposeAcpTransport(
-  transport: AcpTransportConnection,
-  connection: ClientConnection | undefined,
-  activeSession?: ActiveSession,
-  cause?: unknown
+    transport: AcpTransportConnection,
+    connection: ClientConnection | undefined,
+    activeSession?: ActiveSession,
+    cause?: unknown
 ): Promise<void> {
-  const sdkFailure = disposeAcpClient(connection, activeSession, cause);
-  if (transport.close) {
-    await transport.close();
-  } else if (sdkFailure !== undefined) {
-    // In-memory SDK transports have no independent executor close hook.
-    throw sdkFailure;
-  }
+    const sdkFailure = disposeAcpClient(connection, activeSession, cause);
+    if (transport.close) {
+        await transport.close();
+    } else if (sdkFailure !== undefined) {
+        // In-memory SDK transports have no independent executor close hook.
+        throw sdkFailure;
+    }
 }
 
 async function connectLiveAcpSession(
-  request: PlanSessionRequest,
-  launch: AcpProviderLaunchSpec,
-  acpTransportFactory: AcpTransportFactory,
-  ticket?: ExecutorTicket,
-  signal?: AbortSignal,
-  observe: (summary: string) => void = () => {}
+    request: PlanSessionRequest,
+    launch: AcpProviderLaunchSpec,
+    acpTransportFactory: AcpTransportFactory,
+    ticket?: ExecutorTicket,
+    signal?: AbortSignal,
+    observe: (summary: string) => void = () => {}
 ): Promise<LiveAcpSessionHandle> {
-  let transport: AcpTransportConnection;
-  try {
-    transport = await acpTransportFactory(
-      launch,
-      ticket?.receipt,
-      ticket?.diagnostics
-    );
-  } catch (error) {
-    if (error instanceof ExecutorStartFailure) {
-      throw new AcpStartupRejected(error.message, null, "", "unavailable");
-    }
-    throw error;
-  }
-  let connection: ClientConnection | undefined;
-  let stage: AcpStartupStage = "initialize";
-  // Keep cooperative cancellation during negotiation, but stop waiting for
-  // an adapter that never answers. Closing the transport below is still
-  // required; the SDK cancellation is not evidence of executor settlement.
-  const cancellation = new AbortController();
-  let cancelDeadline: NodeJS.Timeout | undefined;
-  const onAbort = () => {
-    cancelDeadline = setTimeout(
-      () => cancellation.abort(signal?.reason),
-      ACP_CANCEL_GRACE_MS
-    );
-    cancelDeadline.unref();
-  };
-  if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
-  const startupSignal = AbortSignal.any([
-    cancellation.signal,
-    AbortSignal.timeout(ACP_STARTUP_TIMEOUT_MS)
-  ]);
-  const optionsForRequest = {
-    cancellationSignal: startupSignal,
-    stopWaitingOnCancel: true
-  };
-  try {
-    const client = new ClientApp({
-      name: `autodev-xacpx-${launch.provider}`
-    }).onRequest("session/request_permission", ({ params }) =>
-      Promise.resolve(resolveAcpPermissionResponse(request.role, params))
-    );
-    connection =
-      "builder" in transport.target
-        ? connectAgentAppTarget(client, transport.target)
-        : connectStreamTarget(client, transport.target);
-    observe("ACP initialize; awaiting adapter handshake");
-    const initialized = await connection.agent.request(
-      AGENT_METHODS.initialize,
-      {
-        protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {}
-      },
-      optionsForRequest
-    );
-    signal?.throwIfAborted();
-    stage = "auth_status";
-    observe("ACP authentication capability check");
-    await verifyAcpAuthentication(
-      connection,
-      initialized.agentCapabilities,
-      startupSignal
-    );
-    signal?.throwIfAborted();
-    startupSignal.throwIfAborted();
-    stage = "session_new";
-    observe("ACP session/new; awaiting provider and MCP initialization");
-    const activeSession = await connection.agent
-      .buildSession({
-        cwd: launch.cwd,
-        mcpServers: [...launch.acpMcpServers]
-      })
-      .start(optionsForRequest);
-    signal?.throwIfAborted();
-    startupSignal.throwIfAborted();
-    stage = "configuration";
-    observe("ACP session configuration; verifying allocated model and effort");
-    await confirmAcpSessionAllocation(
-      connection,
-      activeSession,
-      launch,
-      optionsForRequest
-    );
-    signal?.throwIfAborted();
-    startupSignal.throwIfAborted();
-    return {
-      transport,
-      connection,
-      activeSession,
-      acpSessionId: activeSession.sessionId,
-      systemPrompt: launch.systemPrompt,
-      injectSystemPromptOnFirstTurn:
-        launch.isolation.systemPromptInjection === "initial_turn",
-      promptSent: false
-    };
-  } catch (error) {
-    const kind: AcpStartupFailureKind = signal?.aborted
-      ? "cancelled"
-      : startupSignal.aborted
-        ? "deadline"
-        : "rejected";
-    observe(`ACP startup ${kind} at ${stage}; verifying executor cleanup`);
+    let transport: AcpTransportConnection;
     try {
-      await disposeAcpTransport(transport, connection, undefined, error);
-    } catch (cleanupError) {
-      recordXacpxStartupAttempt({
-        provider: launch.provider,
-        model: launch.model,
-        sessionId: request.sessionId,
-        stage,
-        failureClass: "cleanup_failed",
-        cleanup: "failed",
-        fallback: "not_eligible"
-      });
-      throw new AcpSessionCleanupFailure(cleanupError, { stage, kind, error });
+        transport = await acpTransportFactory(launch, ticket?.receipt, ticket?.diagnostics);
+    } catch (error) {
+        if (error instanceof ExecutorStartFailure) {
+            throw new AcpStartupRejected(error.message, null, "", "unavailable");
+        }
+        throw error;
     }
-    // A startup deadline before prompt submission with verified cleanup
-    // is a safe pre-work rejection, not an uncertain or replayed turn.
-    if (kind === "deadline") {
-      recordXacpxStartupAttempt({
-        provider: launch.provider,
-        model: launch.model,
-        sessionId: request.sessionId,
-        stage,
-        failureClass: "timeout",
-        cleanup: "verified",
-        fallback: "eligible"
-      });
-      throw new AcpStartupRejected(
-        `ACP startup deadline elapsed at ${stage}; executor settled.`,
-        null,
-        "",
-        "timeout"
-      );
+    let connection: ClientConnection | undefined;
+    let stage: AcpStartupStage = "initialize";
+    // Keep cooperative cancellation during negotiation, but stop waiting for
+    // an adapter that never answers. Closing the transport below is still
+    // required; the SDK cancellation is not evidence of executor settlement.
+    const cancellation = new AbortController();
+    let cancelDeadline: NodeJS.Timeout | undefined;
+    const onAbort = () => {
+        cancelDeadline = setTimeout(() => cancellation.abort(signal?.reason), ACP_CANCEL_GRACE_MS);
+        cancelDeadline.unref();
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+    const startupSignal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(ACP_STARTUP_TIMEOUT_MS)]);
+    const optionsForRequest = {
+        cancellationSignal: startupSignal,
+        stopWaitingOnCancel: true
+    };
+    try {
+        const client = new ClientApp({
+            name: `autodev-xacpx-${launch.provider}`
+        }).onRequest("session/request_permission", ({ params }) => Promise.resolve(resolveAcpPermissionResponse(request.role, params)));
+        connection = "builder" in transport.target ? connectAgentAppTarget(client, transport.target) : connectStreamTarget(client, transport.target);
+        observe("ACP initialize; awaiting adapter handshake");
+        const initialized = await connection.agent.request(
+            AGENT_METHODS.initialize,
+            {
+                protocolVersion: PROTOCOL_VERSION,
+                clientCapabilities: {}
+            },
+            optionsForRequest
+        );
+        signal?.throwIfAborted();
+        stage = "auth_status";
+        observe("ACP authentication capability check");
+        await verifyAcpAuthentication(connection, initialized.agentCapabilities, startupSignal);
+        signal?.throwIfAborted();
+        startupSignal.throwIfAborted();
+        stage = "session_new";
+        observe("ACP session/new; awaiting provider and MCP initialization");
+        const activeSession = await connection.agent
+            .buildSession({
+                cwd: launch.cwd,
+                mcpServers: [...launch.acpMcpServers]
+            })
+            .start(optionsForRequest);
+        signal?.throwIfAborted();
+        startupSignal.throwIfAborted();
+        stage = "configuration";
+        observe("ACP session configuration; verifying allocated model and effort");
+        await confirmAcpSessionAllocation(connection, activeSession, launch, optionsForRequest);
+        signal?.throwIfAborted();
+        startupSignal.throwIfAborted();
+        return {
+            transport,
+            connection,
+            activeSession,
+            acpSessionId: activeSession.sessionId,
+            systemPrompt: launch.systemPrompt,
+            injectSystemPromptOnFirstTurn: launch.isolation.systemPromptInjection === "initial_turn",
+            promptSent: false
+        };
+    } catch (error) {
+        const kind: AcpStartupFailureKind = signal?.aborted ? "cancelled" : startupSignal.aborted ? "deadline" : "rejected";
+        observe(`ACP startup ${kind} at ${stage}; verifying executor cleanup`);
+        try {
+            await disposeAcpTransport(transport, connection, undefined, error);
+        } catch (cleanupError) {
+            recordXacpxStartupAttempt({
+                provider: launch.provider,
+                model: launch.model,
+                sessionId: request.sessionId,
+                stage,
+                failureClass: "cleanup_failed",
+                cleanup: "failed",
+                fallback: "not_eligible"
+            });
+            throw new AcpSessionCleanupFailure(cleanupError, { stage, kind, error });
+        }
+        // A startup deadline before prompt submission with verified cleanup
+        // is a safe pre-work rejection, not an uncertain or replayed turn.
+        if (kind === "deadline") {
+            recordXacpxStartupAttempt({
+                provider: launch.provider,
+                model: launch.model,
+                sessionId: request.sessionId,
+                stage,
+                failureClass: "timeout",
+                cleanup: "verified",
+                fallback: "eligible"
+            });
+            throw new AcpStartupRejected(`ACP startup deadline elapsed at ${stage}; executor settled.`, null, "", "timeout");
+        }
+        // The task has not been submitted. Only definitive provider/config
+        // rejection is retryable, and only after the transport close succeeded.
+        const detail = acpErrorDetail(error);
+        const diagnostic = classifyAcpError(launch.provider, error);
+        const retryable = Boolean(diagnostic && (diagnostic.failureClass || diagnostic.limit));
+        recordXacpxStartupAttempt({
+            provider: launch.provider,
+            model: launch.model,
+            sessionId: request.sessionId,
+            stage,
+            failureClass: kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? null),
+            cleanup: "verified",
+            fallback: retryable && kind !== "cancelled" ? "eligible" : "not_eligible"
+        });
+        if (retryable && diagnostic) {
+            throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
+        }
+        throw error;
+    } finally {
+        clearTimeout(cancelDeadline);
+        signal?.removeEventListener("abort", onAbort);
     }
-    // The task has not been submitted. Only definitive provider/config
-    // rejection is retryable, and only after the transport close succeeded.
-    const detail = acpErrorDetail(error);
-    const diagnostic = classifyAcpError(launch.provider, error);
-    const retryable = Boolean(
-      diagnostic && (diagnostic.failureClass || diagnostic.limit)
-    );
-    recordXacpxStartupAttempt({
-      provider: launch.provider,
-      model: launch.model,
-      sessionId: request.sessionId,
-      stage,
-      failureClass: kind === "cancelled" ? "cancelled" : diagnostic?.failureClass ?? null,
-      cleanup: "verified",
-      fallback: retryable && kind !== "cancelled" ? "eligible" : "not_eligible"
-    });
-    if (retryable && diagnostic) {
-      throw new AcpStartupRejected(
-        detail,
-        diagnostic.limit,
-        diagnostic.partialOutput,
-        diagnostic.failureClass
-      );
-    }
-    throw error;
-  } finally {
-    clearTimeout(cancelDeadline);
-    signal?.removeEventListener("abort", onAbort);
-  }
 }
 
 async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
-  // Agent may already have closed the session or not implement session/close;
-  // a rejection or a missed deadline both proceed to local disposal.
-  try {
-    // Calling an already closed SDK connection can throw synchronously.
-    // Regardless of its close acknowledgement, settle the owning executor.
-    await settledWithin(
-      Promise.resolve().then(() =>
-        live.connection.agent.request(AGENT_METHODS.session_close, {
-          sessionId: live.acpSessionId
-        })
-      ),
-      2000
-    );
-  } finally {
-    await disposeAcpTransport(
-      live.transport,
-      live.connection,
-      live.activeSession
-    );
-  }
+    // Agent may already have closed the session or not implement session/close;
+    // a rejection or a missed deadline both proceed to local disposal.
+    try {
+        // Calling an already closed SDK connection can throw synchronously.
+        // Regardless of its close acknowledgement, settle the owning executor.
+        await settledWithin(
+            Promise.resolve().then(() =>
+                live.connection.agent.request(AGENT_METHODS.session_close, {
+                    sessionId: live.acpSessionId
+                })
+            ),
+            2000
+        );
+    } finally {
+        await disposeAcpTransport(live.transport, live.connection, live.activeSession);
+    }
 }
 
 /**
@@ -1567,238 +1220,194 @@ serves a role when its transport can reach that role's MCP surface, and the
 orchestrator tier additionally requires the canonical XACPX delegation path.
 */
 export class XacpxSessionManager {
-  private readonly pins = new Map<string, PinnedSessionRecord>();
-  private readonly liveSessions = new Map<string, LiveAcpSessionHandle>();
-  private readonly opencliSessions = new Map<
-    string,
-    LiveOpencliSessionHandle
-  >();
-  private readonly policy: RoutingPolicy;
-  private readonly eventSink: XacpxTurnEventSink | null;
-  private readonly acpTransportFactory: AcpTransportFactory;
-  private readonly opencliRunner: OpencliRunner;
-  private readonly opencliReconciler: (
-    executionId: string,
-    options?: { readonly cancel?: boolean }
-  ) => Promise<OpencliExecutionLookupResult>;
-  private readonly pinLedger: AcpPinLedgerPublisher | null;
-  private readonly closingSessions = new Map<string, Promise<boolean>>();
-  private readonly activeTurns = new Map<string, ActiveTurn>();
-  private readonly uncertainCoordinatorCleanup = new Set<string>();
-  private readonly uncertainWorkerCleanup = new Map<string, string>();
-  private readonly recoveryTicketFactories = new Map<
-    string,
-    (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket
-  >();
+    private readonly pins = new Map<string, PinnedSessionRecord>();
+    private readonly liveSessions = new Map<string, LiveAcpSessionHandle>();
+    private readonly opencliSessions = new Map<string, LiveOpencliSessionHandle>();
+    private readonly policy: RoutingPolicy;
+    private readonly eventSink: XacpxTurnEventSink | null;
+    private readonly acpTransportFactory: AcpTransportFactory;
+    private readonly opencliRunner: OpencliRunner;
+    private readonly opencliReconciler: (executionId: string, options?: { readonly cancel?: boolean }) => Promise<OpencliExecutionLookupResult>;
+    private readonly pinLedger: AcpPinLedgerPublisher | null;
+    private readonly closingSessions = new Map<string, Promise<boolean>>();
+    private readonly activeTurns = new Map<string, ActiveTurn>();
+    private readonly uncertainCoordinatorCleanup = new Set<string>();
+    private readonly uncertainWorkerCleanup = new Map<string, string>();
+    private readonly recoveryTicketFactories = new Map<string, (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket>();
 
-  registerCoordinatorRecovery(
-    session: string,
-    createTicket: (
-      attribution: Omit<ExecutorAttribution, "taskId">
-    ) => ExecutorTicket
-  ): void {
-    this.recoveryTicketFactories.set(session, createTicket);
-  }
-
-  unregisterCoordinatorRecovery(session: string): void {
-    this.recoveryTicketFactories.delete(session);
-  }
-
-  private recoveryTicket(
-    session: PinnedSessionRecord,
-    transport: ExecutorAttribution["transport"]
-  ): ExecutorTicket | undefined {
-    return session.parentSessionId
-      ? this.recoveryTicketFactories.get(session.parentSessionId)?.({
-          workerSession: session.sessionId,
-          role: session.role,
-          provider: session.provider,
-          model: session.model,
-          transport
-        })
-      : undefined;
-  }
-
-  private settleRecoveryTicket(
-    ticket: ExecutorTicket | undefined,
-    source?: "acp" | "opencli",
-    reason?: string
-  ): void {
-    if (!ticket) return;
-    recordLeaseTransition(ticket.receipt, ACP_EXECUTOR_SETTLED);
-    appendExecutorDiagnostic(ticket.diagnostics, {
-      event: "settlement",
-      at: new Date().toISOString(),
-      outcome: "settled",
-      ...(source !== undefined && { source }),
-      ...(reason !== undefined && { reason })
-    });
-  }
-
-  private closeRecoveryTicket(ticket: ExecutorTicket | undefined): void {
-    if (!ticket) return;
-    try {
-      closeSync(ticket.receipt);
-    } finally {
-      if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
+    registerCoordinatorRecovery(session: string, createTicket: (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket): void {
+        this.recoveryTicketFactories.set(session, createTicket);
     }
-  }
-  /**
+
+    unregisterCoordinatorRecovery(session: string): void {
+        this.recoveryTicketFactories.delete(session);
+    }
+
+    private recoveryTicket(session: PinnedSessionRecord, transport: ExecutorAttribution["transport"]): ExecutorTicket | undefined {
+        return session.parentSessionId
+            ? this.recoveryTicketFactories.get(session.parentSessionId)?.({
+                  workerSession: session.sessionId,
+                  role: session.role,
+                  provider: session.provider,
+                  model: session.model,
+                  transport
+              })
+            : undefined;
+    }
+
+    private settleRecoveryTicket(ticket: ExecutorTicket | undefined, source?: "acp" | "opencli", reason?: string): void {
+        if (!ticket) return;
+        recordLeaseTransition(ticket.receipt, ACP_EXECUTOR_SETTLED);
+        appendExecutorDiagnostic(ticket.diagnostics, {
+            event: "settlement",
+            at: new Date().toISOString(),
+            outcome: "settled",
+            ...(source !== undefined && { source }),
+            ...(reason !== undefined && { reason })
+        });
+    }
+
+    private closeRecoveryTicket(ticket: ExecutorTicket | undefined): void {
+        if (!ticket) return;
+        try {
+            closeSync(ticket.receipt);
+        } finally {
+            if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
+        }
+    }
+    /**
   The client surface each session was started from, kept for the life of the
   session so a delegated child inherits the surface of the session that
   delegated it.
   */
-  private readonly clientSurfaces = new Map<string, ClientSurface>();
-  private readonly activityTracker: AgentActivityTracker;
+    private readonly clientSurfaces = new Map<string, ClientSurface>();
+    private readonly activityTracker: AgentActivityTracker;
 
-  constructor(options?: {
-    readonly policy?: RoutingPolicy;
-    readonly eventSink?: XacpxTurnEventSink | null;
-    readonly acpTransportFactory?: AcpTransportFactory;
-    readonly opencliRunner?: OpencliRunner;
-    readonly opencliReconciler?: (
-      executionId: string,
-      options?: { readonly cancel?: boolean }
-    ) => Promise<OpencliExecutionLookupResult>;
-    readonly pinLedger?: AcpPinLedgerPublisher | null;
-    readonly activityTracker?: AgentActivityTracker;
-  }) {
-    this.policy = options?.policy ?? ROUTING_POLICY;
-    this.eventSink = options?.eventSink ?? null;
-    this.acpTransportFactory =
-      options?.acpTransportFactory ?? defaultAcpTransportFactory;
-    this.opencliRunner = options?.opencliRunner ?? runOpencliRoleTurn;
-    this.opencliReconciler =
-      options?.opencliReconciler ??
-      ((executionId, reconcileOptions) =>
-        reconcileOptions?.cancel
-          ? cancelOpencliRoleTurn(executionId)
-          : queryOpencliRoleTurn(executionId));
-    this.pinLedger = options?.pinLedger ?? null;
-    this.activityTracker = options?.activityTracker ?? agentActivity;
-  }
+    constructor(options?: {
+        readonly policy?: RoutingPolicy;
+        readonly eventSink?: XacpxTurnEventSink | null;
+        readonly acpTransportFactory?: AcpTransportFactory;
+        readonly opencliRunner?: OpencliRunner;
+        readonly opencliReconciler?: (executionId: string, options?: { readonly cancel?: boolean }) => Promise<OpencliExecutionLookupResult>;
+        readonly pinLedger?: AcpPinLedgerPublisher | null;
+        readonly activityTracker?: AgentActivityTracker;
+    }) {
+        this.policy = options?.policy ?? ROUTING_POLICY;
+        this.eventSink = options?.eventSink ?? null;
+        this.acpTransportFactory = options?.acpTransportFactory ?? defaultAcpTransportFactory;
+        this.opencliRunner = options?.opencliRunner ?? runOpencliRoleTurn;
+        this.opencliReconciler =
+            options?.opencliReconciler ??
+            ((executionId, reconcileOptions) => (reconcileOptions?.cancel ? cancelOpencliRoleTurn(executionId) : queryOpencliRoleTurn(executionId)));
+        this.pinLedger = options?.pinLedger ?? null;
+        this.activityTracker = options?.activityTracker ?? agentActivity;
+    }
 
-  reconcileOpencliExecution(
-    executionId: string,
-    options?: { readonly cancel?: boolean }
-  ): Promise<OpencliExecutionLookupResult> {
-    return this.opencliReconciler(executionId, options);
-  }
+    reconcileOpencliExecution(executionId: string, options?: { readonly cancel?: boolean }): Promise<OpencliExecutionLookupResult> {
+        return this.opencliReconciler(executionId, options);
+    }
 
-  getPinnedSession(sessionId: string): PinnedSessionRecord | null {
-    return this.pins.get(sessionId) ?? null;
-  }
+    getPinnedSession(sessionId: string): PinnedSessionRecord | null {
+        return this.pins.get(sessionId) ?? null;
+    }
 
-  listPinnedSessions(): PinnedSessionRecord[] {
-    return this.pins.values().toArray();
-  }
+    listPinnedSessions(): PinnedSessionRecord[] {
+        return this.pins.values().toArray();
+    }
 
-  hasLiveAcpSession(sessionId: string): boolean {
-    return this.liveSessions.has(sessionId);
-  }
+    hasLiveAcpSession(sessionId: string): boolean {
+        return this.liveSessions.has(sessionId);
+    }
 
-  getSessionProgress(sessionId: string): XacpxTurnProgress | null {
-    return this.activeTurns.get(sessionId)?.progress ?? null;
-  }
+    getSessionProgress(sessionId: string): XacpxTurnProgress | null {
+        return this.activeTurns.get(sessionId)?.progress ?? null;
+    }
 
-  /**
+    /**
   Wire-compatible XACPX activity view. Outstanding work is not liveness.
   */
-  describeSessionActivity(sessionId: string): {
-    state: "idle" | "running" | "unreachable";
-    activity: { status: "idle" | "working" | "waiting"; summary?: string };
-  } {
-    const turn = this.activeTurns.get(sessionId);
-    const live = this.liveSessions.get(sessionId);
-    if (
-      live &&
-      (live.connection.signal.aborted || live.transport.isAlive?.() === false)
-    ) {
-      return {
-        state: "unreachable",
-        activity: {
-          status: "waiting",
-          summary: "ACP transport is closed or its executor has exited"
+    describeSessionActivity(sessionId: string): {
+        state: "idle" | "running" | "unreachable";
+        activity: { status: "idle" | "working" | "waiting"; summary?: string };
+    } {
+        const turn = this.activeTurns.get(sessionId);
+        const live = this.liveSessions.get(sessionId);
+        if (live && (live.connection.signal.aborted || live.transport.isAlive?.() === false)) {
+            return {
+                state: "unreachable",
+                activity: {
+                    status: "waiting",
+                    summary: "ACP transport is closed or its executor has exited"
+                }
+            };
         }
-      };
+        if (!turn) return { state: "idle", activity: { status: "idle" } };
+        const progress = turn.progress;
+        const age = progress ? Date.now() - Date.parse(progress.at) : Infinity;
+        const working = turn.observedProviderUpdate && age < XACPX_STUCK_AFTER_MS;
+        return {
+            state: "running",
+            activity: {
+                status: working ? "working" : "waiting",
+                summary: progress
+                    ? `${progress.summary}; last observed ${progress.at}${age >= XACPX_STUCK_AFTER_MS ? " (no recent progress)" : ""}`
+                    : "Turn outstanding; no progress observed"
+            }
+        };
     }
-    if (!turn) return { state: "idle", activity: { status: "idle" } };
-    const progress = turn.progress;
-    const age = progress ? Date.now() - Date.parse(progress.at) : Infinity;
-    const working = turn.observedProviderUpdate && age < XACPX_STUCK_AFTER_MS;
-    return {
-      state: "running",
-      activity: {
-        status: working ? "working" : "waiting",
-        summary: progress
-          ? `${progress.summary}; last observed ${progress.at}${age >= XACPX_STUCK_AFTER_MS ? " (no recent progress)" : ""}`
-          : "Turn outstanding; no progress observed"
-      }
-    };
-  }
 
-  private reportTurnProgress(
-    sessionId: string,
-    summary: string,
-    providerUpdate = false
-  ): void {
-    const turn = this.activeTurns.get(sessionId);
-    if (!turn) return;
-    const now = Date.now();
-    const progress = { at: new Date(now).toISOString(), summary };
-    turn.progress = progress;
-    const firstProviderUpdate = providerUpdate && !turn.observedProviderUpdate;
-    turn.observedProviderUpdate = providerUpdate;
-    if (providerUpdate)
-      this.activityTracker.touch(sessionId, { timestamp: now });
-    // Stream chunks can be numerous: keep latest evidence in memory but
-    // checkpoint only bounded samples; phase transitions are always recorded.
-    if (
-      providerUpdate &&
-      !firstProviderUpdate &&
-      now - turn.lastReportedAt < PROGRESS_REPORT_INTERVAL_MS
-    )
-      return;
-    turn.lastReportedAt = now;
-    turn.onProgress?.(progress);
-  }
+    private reportTurnProgress(sessionId: string, summary: string, providerUpdate = false): void {
+        const turn = this.activeTurns.get(sessionId);
+        if (!turn) return;
+        const now = Date.now();
+        const progress = { at: new Date(now).toISOString(), summary };
+        turn.progress = progress;
+        const firstProviderUpdate = providerUpdate && !turn.observedProviderUpdate;
+        turn.observedProviderUpdate = providerUpdate;
+        if (providerUpdate) this.activityTracker.touch(sessionId, { timestamp: now });
+        // Stream chunks can be numerous: keep latest evidence in memory but
+        // checkpoint only bounded samples; phase transitions are always recorded.
+        if (providerUpdate && !firstProviderUpdate && now - turn.lastReportedAt < PROGRESS_REPORT_INTERVAL_MS) return;
+        turn.lastReportedAt = now;
+        turn.onProgress?.(progress);
+    }
 
-  /**
+    /**
   A new delegation may continue an existing idle executor only while its
   provider/model pin is still eligible. A pin without an executor is not a
   reusable conversation. This never changes an existing session's pin.
   */
-  canReuseIdleSession(sessionId: string): boolean {
-    const pinned = this.pins.get(sessionId);
-    const opencli = this.opencliSessions.get(sessionId);
-    if (
-      !pinned ||
-      this.closingSessions.has(sessionId) ||
-      this.activeTurns.has(sessionId) ||
-      this.startsExecutor(sessionId) ||
-      opencli?.active ||
-      opencli?.uncertain ||
-      this.liveSessions.get(sessionId)?.transport.isAlive?.() === false ||
-      this.liveSessions.get(sessionId)?.connection.signal.aborted === true
-    )
-      return false;
-    try {
-      this.selectCandidateForSession(sessionId, pinned.role);
-      return true;
-    } catch {
-      return false;
+    canReuseIdleSession(sessionId: string): boolean {
+        const pinned = this.pins.get(sessionId);
+        const opencli = this.opencliSessions.get(sessionId);
+        if (
+            !pinned ||
+            this.closingSessions.has(sessionId) ||
+            this.activeTurns.has(sessionId) ||
+            this.startsExecutor(sessionId) ||
+            opencli?.active ||
+            opencli?.uncertain ||
+            this.liveSessions.get(sessionId)?.transport.isAlive?.() === false ||
+            this.liveSessions.get(sessionId)?.connection.signal.aborted === true
+        )
+            return false;
+        try {
+            this.selectCandidateForSession(sessionId, pinned.role);
+            return true;
+        } catch {
+            return false;
+        }
     }
-  }
 
-  clearPinnedSession(sessionId: string): boolean {
-    if (this.opencliSessions.get(sessionId)?.active) return false;
-    this.opencliSessions.delete(sessionId);
-    this.clientSurfaces.delete(sessionId);
-    this.pinLedger?.markClosed(sessionId);
-    return this.pins.delete(sessionId);
-  }
+    clearPinnedSession(sessionId: string): boolean {
+        if (this.opencliSessions.get(sessionId)?.active) return false;
+        this.opencliSessions.delete(sessionId);
+        this.clientSurfaces.delete(sessionId);
+        this.pinLedger?.markClosed(sessionId);
+        return this.pins.delete(sessionId);
+    }
 
-  /**
+    /**
   Select an eligible provider/model via AutoDev's RoutingPolicy while honoring
   strict per-session pinning.
 
@@ -1808,167 +1417,127 @@ export class XacpxSessionManager {
   XACPX delegation path. The transport (ACP or an opencli site) is never a
   reason to reject a candidate.
   */
-  selectCandidateForSession(
-    sessionId: string,
-    role: string,
-    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
-  ): Candidate {
-    return this.policy.selectSessionCandidate(
-      role,
-      this.pins.get(sessionId) ?? null,
-      excluded
-    );
-  }
+    selectCandidateForSession(sessionId: string, role: string, excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES): Candidate {
+        return this.policy.selectSessionCandidate(role, this.pins.get(sessionId) ?? null, excluded);
+    }
 
-  /**
+    /**
   Plan a session dispatch, pinning newly created sessions.
 
   The transport follows the provider the routing policy chose: an ACP
   provider runs the role's contracted MCP servers itself, and an opencli
   provider drives the site with the role's MCP app selected.
   */
-  planDispatch(
-    request: PlanSessionRequest,
-    environment: NodeJS.ProcessEnv = process.env,
-    excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
-  ): SessionDispatchPlan {
-    if (this.closingSessions.has(request.sessionId))
-      throw new Error("XACPX session is closing.");
-    const role = request.parentSessionId
-      ? validateDelegatedRole(request.role)
-      : request.role.trim().toLowerCase();
-    if (!hasRoleContract(role)) {
-      throw new Error(`Unknown agent role '${request.role}'.`);
-    }
-    const cwd = request.authorizedWorkspaceRoot
-      ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot)
-      : request.cwd;
-    const systemPrompt =
-      request.systemPrompt.trim() || renderRoleSystemPrompt(role);
-    const existing = this.pins.get(request.sessionId);
-    if (
-      existing &&
-      (existing.cwd !== cwd ||
-        existing.parentSessionId !== (request.parentSessionId ?? null))
-    ) {
-      throw new Error(
-        "Pinned session workspace or parent identity cannot change."
-      );
-    }
-    const opencli = this.opencliSessions.get(request.sessionId);
-    if (opencli?.active) {
-      throw new Error("An OpenCLI turn is already active for this session.");
-    }
-    if (opencli?.uncertain) {
-      throw new Error(
-        "Previous OpenCLI turn outcome is uncertain; reconcile it before starting another session."
-      );
-    }
-    if (
-      opencli &&
-      request.repository &&
-      request.repository !== opencli.repository
-    ) {
-      throw new Error("Pinned OpenCLI session repository cannot change.");
-    }
-    // The request's own record of the decision: every candidate the tier
-    // names, each with the reason it was refused, and the candidate this
-    // request used marked as the one that was chosen. The request's
-    // diagnostics trail carries it, so an operator can read why a request
-    // went where it went without reading the allocation telemetry.
-    const chosen = this.selectCandidateForSession(
-      request.sessionId,
-      role,
-      excluded
-    );
-    const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
+    planDispatch(
+        request: PlanSessionRequest,
+        environment: NodeJS.ProcessEnv = process.env,
+        excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
+    ): SessionDispatchPlan {
+        if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
+        const role = request.parentSessionId ? validateDelegatedRole(request.role) : request.role.trim().toLowerCase();
+        if (!hasRoleContract(role)) {
+            throw new Error(`Unknown agent role '${request.role}'.`);
+        }
+        const cwd = request.authorizedWorkspaceRoot ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot) : request.cwd;
+        const systemPrompt = request.systemPrompt.trim() || renderRoleSystemPrompt(role);
+        const existing = this.pins.get(request.sessionId);
+        if (existing && (existing.cwd !== cwd || existing.parentSessionId !== (request.parentSessionId ?? null))) {
+            throw new Error("Pinned session workspace or parent identity cannot change.");
+        }
+        const opencli = this.opencliSessions.get(request.sessionId);
+        if (opencli?.active) {
+            throw new Error("An OpenCLI turn is already active for this session.");
+        }
+        if (opencli?.uncertain) {
+            throw new Error("Previous OpenCLI turn outcome is uncertain; reconcile it before starting another session.");
+        }
+        if (opencli && request.repository && request.repository !== opencli.repository) {
+            throw new Error("Pinned OpenCLI session repository cannot change.");
+        }
+        // The request's own record of the decision: every candidate the tier
+        // names, each with the reason it was refused, and the candidate this
+        // request used marked as the one that was chosen. The request's
+        // diagnostics trail carries it, so an operator can read why a request
+        // went where it went without reading the allocation telemetry.
+        const chosen = this.selectCandidateForSession(request.sessionId, role, excluded);
+        const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
 
-    const session: PinnedSessionRecord = existing ?? {
-      sessionId: request.sessionId,
-      role,
-      provider: chosen.provider,
-      model: chosen.model,
-      reasoningEffort: chosen.reasoningEffort ?? null,
-      cwd,
-      parentSessionId: request.parentSessionId ?? null,
-      createdAt: new Date().toISOString()
-    };
-    const transport = isOpencliProvider(chosen.provider) ? "opencli" : "acp";
-    if (!existing) {
-      this.pins.set(request.sessionId, session);
-      this.pinLedger?.recordPin({ ...session, transport });
+        const session: PinnedSessionRecord = existing ?? {
+            sessionId: request.sessionId,
+            role,
+            provider: chosen.provider,
+            model: chosen.model,
+            reasoningEffort: chosen.reasoningEffort ?? null,
+            cwd,
+            parentSessionId: request.parentSessionId ?? null,
+            createdAt: new Date().toISOString()
+        };
+        const transport = isOpencliProvider(chosen.provider) ? "opencli" : "acp";
+        if (!existing) {
+            this.pins.set(request.sessionId, session);
+            this.pinLedger?.recordPin({ ...session, transport });
+        }
+
+        if (isOpencliProvider(chosen.provider)) {
+            // The site's MCP app is what carries this role's tool surface, so the
+            // app is selected by the role: the conversation's tools are the role's
+            // canonical contract and the coordinator that owns its delegated
+            // children is that role's own.
+            const mcpApp = providerContract(chosen.provider).mcpIngress === "gateway" ? resolveChatgptMcpApp(role, environment) : null;
+            return {
+                kind: "opencli",
+                session,
+                allocation,
+                task: buildOpencliRoleTaskSpec({
+                    role,
+                    provider: chosen.provider,
+                    model: chosen.model,
+                    reasoningEffort: chosen.reasoningEffort ?? null,
+                    repository: opencli?.repository ?? request.repository ?? path.basename(cwd),
+                    task: request.promptOrTask,
+                    sessionId: request.sessionId,
+                    conversationId: opencli?.conversationId ?? null,
+                    workspace: cwd,
+                    mcpApp,
+                    systemPrompt
+                })
+            };
+        }
+
+        const acpProvider: AcpProviderId | null = resolveAcpProviderId(chosen.provider);
+        if (!acpProvider) {
+            throw new Error(`Provider '${chosen.provider}' does not map to a supported execution transport.`);
+        }
+        return {
+            kind: "acp",
+            session,
+            allocation,
+            launch: buildAcpProviderLaunchSpec({
+                provider: acpProvider,
+                role,
+                model: chosen.model,
+                cwd,
+                systemPrompt,
+                sessionId: request.sessionId,
+                ...(request.authorizedWorkspaceRoot &&
+                    session.parentSessionId && {
+                        parentCoordinator: session.parentSessionId
+                    }),
+                reasoningEffort: chosen.reasoningEffort ?? null,
+                env: environment
+            })
+        };
     }
 
-    if (isOpencliProvider(chosen.provider)) {
-      // The site's MCP app is what carries this role's tool surface, so the
-      // app is selected by the role: the conversation's tools are the role's
-      // canonical contract and the coordinator that owns its delegated
-      // children is that role's own.
-      const mcpApp =
-        providerContract(chosen.provider).mcpIngress === "gateway"
-          ? resolveChatgptMcpApp(role, environment)
-          : null;
-      return {
-        kind: "opencli",
-        session,
-        allocation,
-        task: buildOpencliRoleTaskSpec({
-          role,
-          provider: chosen.provider,
-          model: chosen.model,
-          reasoningEffort: chosen.reasoningEffort ?? null,
-          repository:
-            opencli?.repository ?? request.repository ?? path.basename(cwd),
-          task: request.promptOrTask,
-          sessionId: request.sessionId,
-          conversationId: opencli?.conversationId ?? null,
-          workspace: cwd,
-          mcpApp,
-          systemPrompt
-        })
-      };
-    }
-
-    const acpProvider: AcpProviderId | null = resolveAcpProviderId(
-      chosen.provider
-    );
-    if (!acpProvider) {
-      throw new Error(
-        `Provider '${chosen.provider}' does not map to a supported execution transport.`
-      );
-    }
-    return {
-      kind: "acp",
-      session,
-      allocation,
-      launch: buildAcpProviderLaunchSpec({
-        provider: acpProvider,
-        role,
-        model: chosen.model,
-        cwd,
-        systemPrompt,
-        sessionId: request.sessionId,
-        ...(request.authorizedWorkspaceRoot && session.parentSessionId && {
-          parentCoordinator: session.parentSessionId
-        }),
-        reasoningEffort: chosen.reasoningEffort ?? null,
-        env: environment
-      })
-    };
-  }
-
-  /**
+    /**
   Whether a turn on this session has to start its executor: no live ACP
   session holds it and no OpenCLI conversation continues it.
   */
-  private startsExecutor(sessionId: string): boolean {
-    return (
-      !this.liveSessions.has(sessionId) &&
-      !this.opencliSessions.get(sessionId)?.conversationId
-    );
-  }
+    private startsExecutor(sessionId: string): boolean {
+        return !this.liveSessions.has(sessionId) && !this.opencliSessions.get(sessionId)?.conversationId;
+    }
 
-  /**
+    /**
   The client surface a session was started from.
 
   A session keeps the surface it was first observed with: the caller's own
@@ -1977,23 +1546,16 @@ export class XacpxSessionManager {
   session with no source-confirmed surface stays unobserved; the provider
   that serves it never names the client.
   */
-  private resolveClientSurface(
-    sessionId: string,
-    parentSessionId: string | null,
-    observed: ClientSurface | null
-  ): ClientSurface | null {
-    const known = this.clientSurfaces.get(sessionId);
-    if (known) return known;
-    const inherited = parentSessionId
-      ? (this.clientSurfaces.get(parentSessionId) ??
-        clientSurfaceFromCoordinatorSession(parentSessionId))
-      : null;
-    const surface = observed ?? inherited;
-    if (surface) this.clientSurfaces.set(sessionId, surface);
-    return surface ?? null;
-  }
+    private resolveClientSurface(sessionId: string, parentSessionId: string | null, observed: ClientSurface | null): ClientSurface | null {
+        const known = this.clientSurfaces.get(sessionId);
+        if (known) return known;
+        const inherited = parentSessionId ? (this.clientSurfaces.get(parentSessionId) ?? clientSurfaceFromCoordinatorSession(parentSessionId)) : null;
+        const surface = observed ?? inherited;
+        if (surface) this.clientSurfaces.set(sessionId, surface);
+        return surface ?? null;
+    }
 
-  /**
+    /**
   The activity record's attribution for one session turn.
 
   A delegated child is tagged with the session that delegated it, so the
@@ -2001,873 +1563,682 @@ export class XacpxSessionManager {
   delegation rather than the transport: a child serves the session that
   spawned it whichever transport runs the turn.
   */
-  private sessionAttribution(
-    session: PinnedSessionRecord,
-    transport: "acp" | "opencli",
-    clientSurface: ClientSurface | null
-  ): {
-    readonly kind: string;
-    readonly tag: string | null;
-    readonly origin: string;
-    readonly workspace: string;
-    readonly sessionId: string;
-    readonly provider: string;
-    readonly model: string;
-    readonly role: string;
-    readonly clientSurface: ClientSurface | null;
-  } {
-    return {
-      kind: "session",
-      tag: session.parentSessionId,
-      origin: session.parentSessionId ? "subagent" : transport,
-      workspace: path.basename(session.cwd),
-      sessionId: session.sessionId,
-      provider: session.provider,
-      model: session.model,
-      role: session.role,
-      clientSurface
-    };
-  }
+    private sessionAttribution(
+        session: PinnedSessionRecord,
+        transport: "acp" | "opencli",
+        clientSurface: ClientSurface | null
+    ): {
+        readonly kind: string;
+        readonly tag: string | null;
+        readonly origin: string;
+        readonly workspace: string;
+        readonly sessionId: string;
+        readonly provider: string;
+        readonly model: string;
+        readonly role: string;
+        readonly clientSurface: ClientSurface | null;
+    } {
+        return {
+            kind: "session",
+            tag: session.parentSessionId,
+            origin: session.parentSessionId ? "subagent" : transport,
+            workspace: path.basename(session.cwd),
+            sessionId: session.sessionId,
+            provider: session.provider,
+            model: session.model,
+            role: session.role,
+            clientSurface
+        };
+    }
 
-  /**
+    /**
   The turn started: the session is serving work now.
   */
-  private beginSessionActivity(
-    session: PinnedSessionRecord,
-    transport: "acp" | "opencli",
-    turnId: string,
-    clientSurface: ClientSurface | null
-  ): void {
-    this.activityTracker.beginRequest(session.sessionId, {
-      ...this.sessionAttribution(session, transport, clientSurface),
-      requestId: turnId
-    });
-  }
+    private beginSessionActivity(
+        session: PinnedSessionRecord,
+        transport: "acp" | "opencli",
+        turnId: string,
+        clientSurface: ClientSurface | null
+    ): void {
+        this.activityTracker.beginRequest(session.sessionId, {
+            ...this.sessionAttribution(session, transport, clientSurface),
+            requestId: turnId
+        });
+    }
 
-  /**
+    /**
   The turn ended. A session that stays pinned waits for the next turn of the
   client that started it, and a session whose children are still running waits
   for them instead; a failed turn ends the session's activity.
   */
-  private endSessionActivity(
-    session: PinnedSessionRecord,
-    turnId: string,
-    outcome: "success" | "failure"
-  ): void {
-    if (outcome === "failure") {
-      this.activityTracker.endRequest(session.sessionId, {
-        requestId: turnId,
-        outcome: "failure"
-      });
-      return;
+    private endSessionActivity(session: PinnedSessionRecord, turnId: string, outcome: "success" | "failure"): void {
+        if (outcome === "failure") {
+            this.activityTracker.endRequest(session.sessionId, {
+                requestId: turnId,
+                outcome: "failure"
+            });
+            return;
+        }
+        const waitingForChildren = this.activityTracker.hasLiveChildren(session.sessionId);
+        this.activityTracker.endRequest(session.sessionId, {
+            requestId: turnId,
+            // The session is pinned and alive: it waits for the next turn of the
+            // client that started it, or for the children it delegated to.
+            inputRequired: !waitingForChildren,
+            hasActiveSubagents: waitingForChildren
+        });
     }
-    const waitingForChildren = this.activityTracker.hasLiveChildren(
-      session.sessionId
-    );
-    this.activityTracker.endRequest(session.sessionId, {
-      requestId: turnId,
-      // The session is pinned and alive: it waits for the next turn of the
-      // client that started it, or for the children it delegated to.
-      inputRequired: !waitingForChildren,
-      hasActiveSubagents: waitingForChildren
-    });
-  }
 
-  /**
+    /**
   The session is closed: it is no longer live.
   */
-  private finishSessionActivity(sessionId: string): void {
-    this.activityTracker.finish(sessionId, {
-      requestId: `closed:${sessionId}`
-    });
-  }
+    private finishSessionActivity(sessionId: string): void {
+        this.activityTracker.finish(sessionId, {
+            requestId: `closed:${sessionId}`
+        });
+    }
 
-  /**
+    /**
   Dispatch and execute one turn for a session via native ACP or an opencli
   site, reusing pinned live sessions across follow-up turns.
   */
-  async executeTurn(
-    request: PlanSessionRequest,
-    environment: NodeJS.ProcessEnv = process.env,
-    signal?: AbortSignal,
-    onProgress?: TurnProgressObserver
-  ): Promise<SessionTurnResult> {
-    if (this.closingSessions.has(request.sessionId))
-      throw new Error("XACPX session is closing.");
-    if (this.activeTurns.has(request.sessionId))
-      throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
-    const controller = new AbortController();
-    const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
-    this.activeTurns.set(request.sessionId, {
-      controller,
-      settled,
-      onProgress,
-      progress: null,
-      lastReportedAt: 0,
-      observedProviderUpdate: false
-    });
-    const turnSignal = signal
-      ? AbortSignal.any([signal, controller.signal])
-      : controller.signal;
-    try {
-      this.reportTurnProgress(
-        request.sessionId,
-        "Selecting provider and admitting turn"
-      );
-      if (this.pins.has(request.sessionId))
-        return await this.executeTurnOnce(
-          request,
-          environment,
-          turnSignal,
-          NO_EXCLUDED_CANDIDATES,
-          false
-        );
-      return await this.policy.executeWithAllocationFallback(
-        request.role,
-        (excluded) =>
-          this.executeTurnOnce(
-            request,
-            environment,
-            turnSignal,
-            excluded,
-            true
-          ),
-        turnSignal
-      );
-    } finally {
-      this.activeTurns.delete(request.sessionId);
-      settle();
-    }
-  }
-
-  private async executeTurnOnce(
-    request: PlanSessionRequest,
-    environment: NodeJS.ProcessEnv,
-    signal: AbortSignal | undefined,
-    excluded: ExcludedCandidates,
-    provisional: boolean
-  ): Promise<SessionTurnResult> {
-    if (signal?.aborted) {
-      throw new Error("Session turn cancelled before dispatch.");
-    }
-    // A turn that must start the session's executor is a launch attempt:
-    // the first turn of a session, or one whose executor is gone.
-    const launchKind = this.startsExecutor(request.sessionId)
-      ? request.parentSessionId
-        ? "child"
-        : "root"
-      : null;
-    const recordLaunch = (
-      stage: AgentLaunchStage,
-      session?: PinnedSessionRecord
-    ): void => {
-      if (!launchKind) return;
-      recordAgentLaunchStage({
-        kind: launchKind,
-        stage,
-        role: session?.role ?? request.role,
-        workspace: path.basename(session?.cwd ?? request.cwd),
-        provider: session?.provider,
-        model: session?.model,
-        ...(stage === "rejected" && { reason: "dispatch_refused" })
-      });
-    };
-    recordLaunch("attempted");
-    let plan: SessionDispatchPlan;
-    try {
-      plan = this.planDispatch(request, environment, excluded);
-    } catch (error) {
-      if (provisional) this.clearPinnedSession(request.sessionId);
-      recordLaunch("rejected");
-      throw error;
-    }
-    let release: () => Promise<void>;
-    try {
-      release = await this.policy.reserveManagedTurn(
-        plan.session,
-        plan.session.sessionId,
-        plan.session.parentSessionId ?? plan.session.sessionId
-      );
-    } catch (error) {
-      if (provisional) this.clearPinnedSession(request.sessionId);
-      recordLaunch("rejected", plan.session);
-      throw managedTurnAllocationFailure(plan.session, error, provisional);
-    }
-    try {
-      if (
-        signal?.aborted ||
-        this.pins.get(request.sessionId) !== plan.session ||
-        this.closingSessions.has(request.sessionId)
-      ) {
-        if (provisional) this.clearPinnedSession(request.sessionId);
-        throw new Error("Session turn cancelled or closed before dispatch.");
-      }
-      return await this.executeAdmittedTurn(
-        request,
-        plan,
-        signal,
-        provisional,
-        recordLaunch
-      );
-    } finally {
-      // A lost release response must not turn completed work into a retry.
-      // The ingress retains the reservation until its owner is retired.
-      await release().catch(() =>
-        writeErrorLine("Managed turn admission release failed.")
-      );
-    }
-  }
-
-  private async executeAdmittedTurn(
-    request: PlanSessionRequest,
-    plan: SessionDispatchPlan,
-    signal: AbortSignal | undefined,
-    provisional: boolean,
-    recordLaunch: (
-      stage: AgentLaunchStage,
-      session?: PinnedSessionRecord
-    ) => void
-  ): Promise<SessionTurnResult> {
-    recordLaunch("admitted", plan.session);
-    this.reportTurnProgress(
-      request.sessionId,
-      "Turn admitted; preparing executor"
-    );
-    const clientSurface = this.resolveClientSurface(
-      plan.session.sessionId,
-      plan.session.parentSessionId,
-      request.clientSurface ?? null
-    );
-    const turn = {
-      turnId: randomUUID(),
-      sessionId: plan.session.sessionId,
-      parentSessionId: plan.session.parentSessionId,
-      provider: plan.session.provider,
-      model: plan.session.model,
-      role: plan.session.role,
-      cwd: plan.session.cwd,
-      transport: plan.kind,
-      clientSurface,
-      allocation: plan.allocation
-    } as const;
-    this.beginSessionActivity(
-      plan.session,
-      plan.kind,
-      turn.turnId,
-      clientSurface
-    );
-    this.eventSink?.emit({ ...turn, type: "turn_started" });
-    let isOpencliCancelled = false;
-    let isExecutorStarted = false;
-    let opencli: LiveOpencliSessionHandle | undefined;
-    if (plan.kind === "opencli") {
-      opencli = this.opencliSessions.get(request.sessionId) ?? {
-        repository: plan.task.repository ?? "",
-        conversationId: null,
-        active: null,
-        uncertain: false,
-        cleanupUncertain: false
-      };
-      this.opencliSessions.set(request.sessionId, opencli);
-    }
-    try {
-      signal?.throwIfAborted();
-      if (opencli && plan.kind === "opencli") {
+    async executeTurn(
+        request: PlanSessionRequest,
+        environment: NodeJS.ProcessEnv = process.env,
+        signal?: AbortSignal,
+        onProgress?: TurnProgressObserver
+    ): Promise<SessionTurnResult> {
+        if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
+        if (this.activeTurns.has(request.sessionId)) throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
         const controller = new AbortController();
-        const { promise: settled, resolve: settle } =
-          Promise.withResolvers<void>();
-        opencli.active = { controller, settled };
-        const abort = (): void => controller.abort();
-        signal?.addEventListener("abort", abort, { once: true });
-        let result: OpencliRunResult;
-        let ticket: ExecutorTicket | undefined;
-        let isRunnerInvoked = false;
-        let isTicketSettled = false;
-        isExecutorStarted = true;
-        recordLaunch("started", plan.session);
-        try {
-          ticket = this.recoveryTicket(plan.session, "opencli");
-          this.reportTurnProgress(
-            request.sessionId,
-            "OpenCLI request submitted; awaiting provider"
-          );
-          isRunnerInvoked = true;
-          const taskWithExecutionId: OpencliRoleTaskSpec = ticket?.ticketId
-            ? { ...plan.task, executionId: ticket.ticketId }
-            : plan.task;
-          result = await this.opencliRunner(
-            taskWithExecutionId,
-            controller.signal
-          );
-          // Once opencliRunner resolves, the subprocess has exited and settled.
-          // Validate the response after recording settlement so response-shape
-          // errors do not misclassify a settled execution as uncertain cleanup.
-          this.settleRecoveryTicket(ticket, "opencli", "completed");
-          isTicketSettled = true;
-          this.reportTurnProgress(
-            request.sessionId,
-            "OpenCLI response received; settling turn"
-          );
-          if (controller.signal.aborted) {
-            throw new Error("OpenCLI turn cancelled.");
-          }
-          if (
-            result.exitCode !== 0 ||
-            typeof result.conversationId !== "string" ||
-            !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(result.conversationId) ||
-            (opencli.conversationId !== null &&
-              result.conversationId !== opencli.conversationId)
-          ) {
-            throw new Error(
-              "OpenCLI response does not match the pinned conversation."
-            );
-          }
-          opencli.conversationId = result.conversationId;
-        } catch (error) {
-          isOpencliCancelled = controller.signal.aborted;
-          if (isTicketSettled) {
-            // Subprocess settlement was already recorded durably, so executor
-            // cleanup is verified. Mark conversation outcome uncertain so
-            // follow-up turns never replay on a mismatched/cancelled chat.
-            opencli.uncertain = true;
-          } else if (!isRunnerInvoked || error instanceof OpencliRoleTurnRejected) {
-            // The local owner or authenticated service definitively refused
-            // admission. There is no remote turn to cancel or reconcile.
-            isExecutorStarted = false;
-            // The refusal settles the outcome, so the session is not pinned to
-            // this provider: another candidate may serve the request.
-            if (provisional) this.clearPinnedSession(request.sessionId);
-            try {
-              this.settleRecoveryTicket(
-                ticket,
-                "opencli",
-                error instanceof OpencliRoleTurnRejected
-                  ? (error.settlementReason ?? "rejected_before_start")
-                  : "rejected_before_start"
-              );
-              isTicketSettled = true;
-            } catch (settlementError) {
-              opencli.uncertain = true;
-              opencli.cleanupUncertain = true;
-              throw settlementError;
-            }
-          } else if (
-            error instanceof OpencliCommandError &&
-            error.settled === true
-          ) {
-            // Authoritative settlement from the OpenCLI browser owner: the
-            // subprocess exited cleanly, so task failure is separate from
-            // executor cleanup and does not quarantine the coordinator.
-            const failureLimit = classifyCliLimit(error.message);
-            const opencliFailureClass = turnFailureClass(
-              "upstream_error",
-              failureLimit
-            );
-            if (
-              provisional &&
-              opencli.conversationId === null &&
-              isSafeRejectionFailureClass(opencliFailureClass)
-            ) {
-              this.clearPinnedSession(request.sessionId);
-            } else {
-              opencli.uncertain = true;
-            }
-            try {
-              this.settleRecoveryTicket(
-                ticket,
-                "opencli",
-                error.settlementReason ??
-                  (isOpencliCancelled ? "cancelled" : "provider_failed")
-              );
-              isTicketSettled = true;
-            } catch (settlementError) {
-              opencli.uncertain = true;
-              opencli.cleanupUncertain = true;
-              throw settlementError;
-            }
-          } else {
-            opencli.uncertain = true;
-            opencli.cleanupUncertain = true;
-          }
-          throw error;
-        } finally {
-          this.closeRecoveryTicket(ticket);
-          signal?.removeEventListener("abort", abort);
-          opencli.active = null;
-          settle();
-        }
-        COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
-        recordLaunch("succeeded", plan.session);
-        this.endSessionActivity(plan.session, turn.turnId, "success");
-        this.eventSink?.emit({
-          ...turn,
-          type: "turn_completed",
-          stopReason: "end_turn",
-          usage: null
+        const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+        this.activeTurns.set(request.sessionId, {
+            controller,
+            settled,
+            onProgress,
+            progress: null,
+            lastReportedAt: 0,
+            observedProviderUpdate: false
         });
-        return {
-          session: plan.session,
-          kind: "opencli",
-          outputText: result.outputText,
-          stopReason: "end_turn",
-          acpSessionId: null,
-          conversationId: result.conversationId
-        };
-      }
-      if (plan.kind !== "acp")
-        throw new Error("Missing OpenCLI session state.");
-
-      let handle = this.liveSessions.get(request.sessionId);
-      if (!handle) {
-        this.reportTurnProgress(
-          request.sessionId,
-          "Starting ACP executor and negotiating session"
-        );
-        const ticket = this.recoveryTicket(plan.session, "acp");
+        const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         try {
-          handle = await connectLiveAcpSession(
-            request,
-            plan.launch,
-            this.acpTransportFactory,
-            ticket,
-            signal,
-            (summary) => this.reportTurnProgress(request.sessionId, summary)
-          );
+            this.reportTurnProgress(request.sessionId, "Selecting provider and admitting turn");
+            if (this.pins.has(request.sessionId)) return await this.executeTurnOnce(request, environment, turnSignal, NO_EXCLUDED_CANDIDATES, false);
+            return await this.policy.executeWithAllocationFallback(
+                request.role,
+                (excluded) => this.executeTurnOnce(request, environment, turnSignal, excluded, true),
+                turnSignal
+            );
         } finally {
-          this.closeRecoveryTicket(ticket);
+            this.activeTurns.delete(request.sessionId);
+            settle();
         }
-        if (signal?.aborted) {
-          try {
-            await closeLiveAcpSession(handle);
-          } catch (error) {
-            throw new AcpSessionCleanupFailure(error);
-          }
-          signal.throwIfAborted();
-        }
-        this.liveSessions.set(request.sessionId, handle);
-        this.pinLedger?.recordAcpSession(
-          request.sessionId,
-          handle.acpSessionId
-        );
-      }
-      isExecutorStarted = true;
-      recordLaunch("started", plan.session);
-
-      signal?.throwIfAborted();
-      const activeHandle = handle;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const onAbort = (): void => {
-        this.reportTurnProgress(
-          request.sessionId,
-          "Cancellation requested; awaiting executor settlement"
-        );
-        void this.cancelTransport(request.sessionId).catch(() => undefined);
-        // Cooperative ACP cancellation is preferred. If the provider never
-        // acknowledges it, close the SDK connection to reject pending reads
-        // and let the existing supervised cleanup verify executor settlement.
-        cancelDeadline = setTimeout(() => {
-          activeHandle.connection.close(
-            new Error("ACP cancellation acknowledgement deadline elapsed.")
-          );
-        }, ACP_CANCEL_GRACE_MS);
-        cancelDeadline.unref();
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
-      let outputText: string;
-      const turnPrompt =
-        !handle.promptSent &&
-        handle.injectSystemPromptOnFirstTurn &&
-        handle.systemPrompt.trim().length > 0
-          ? `<system_instructions>\n${handle.systemPrompt.trim()}\n</system_instructions>\n\n${request.promptOrTask}`
-          : request.promptOrTask;
-      handle.promptSent = true;
-      try {
-        this.reportTurnProgress(
-          request.sessionId,
-          "ACP prompt submitted; awaiting provider"
-        );
-        [promptResponse, outputText] = await Promise.all([
-          handle.activeSession.prompt(turnPrompt),
-          readAcpTurnText(handle.activeSession, (summary) => {
-            if (!signal?.aborted)
-              this.reportTurnProgress(request.sessionId, summary, true);
-          })
-        ]);
-        this.reportTurnProgress(
-          request.sessionId,
-          "ACP response received; settling turn"
-        );
-      } finally {
-        clearTimeout(cancelDeadline);
-        signal?.removeEventListener("abort", onAbort);
-      }
-      verifyAcpTurnCompletion(
-        plan.session.provider,
-        promptResponse.stopReason,
-        outputText,
-        signal
-      );
-      COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
-      recordLaunch("succeeded", plan.session);
-      this.endSessionActivity(plan.session, turn.turnId, "success");
-      this.eventSink?.emit({
-        ...turn,
-        type: "turn_completed",
-        stopReason: promptResponse.stopReason,
-        usage: reportedTurnUsage(promptResponse)
-      });
-      return {
-        session: plan.session,
-        kind: "acp",
-        outputText,
-        stopReason: promptResponse.stopReason,
-        acpSessionId: handle.acpSessionId
-      };
-    } catch (error) {
-      if (
-        (error instanceof AcpSessionCleanupFailure || opencli?.uncertain) &&
-        plan.session.parentSessionId
-      ) {
-        this.uncertainWorkerCleanup.set(
-          plan.session.sessionId,
-          plan.session.parentSessionId
-        );
-        this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
-      }
-      const detail = acpErrorDetail(error);
-      const cancelled = signal?.aborted === true || isOpencliCancelled;
-      const isCleanupFailure = error instanceof AcpSessionCleanupFailure;
-      const diagnostic = isCleanupFailure
-        ? null
-        : classifyAcpError(plan.session.provider, error);
-      const limit = isCleanupFailure
-        ? null
-        : diagnostic
-          ? diagnostic.limit
-          : classifyCliLimit(detail);
-      const failureClass = isCleanupFailure
-        ? null
-        : diagnostic
-          ? diagnostic.failureClass
-          : "upstream_error";
-      const effectiveFailureClass =
-        cancelled || isCleanupFailure
-          ? null
-          : turnFailureClass(failureClass, limit);
-      if (
-        effectiveFailureClass !== null &&
-        !NON_COOLDOWN_FAILURE_CLASSES.has(effectiveFailureClass)
-      ) {
-        COOLDOWNS.cooldownProvider(plan.session.provider, {
-          failureClass: effectiveFailureClass,
-          ...(limit && {
-            resetsAt: limit.resetsAt ?? null,
-            structured:
-              limit.source === LIMIT_SOURCE_REPORTED ||
-              (resolveAcpProviderId(plan.session.provider) === "antigravity" &&
-                ANTIGRAVITY_QUOTA_BANNER.test(detail.trim()) &&
-                limit.resetsAt !== null)
-          }),
-          detail,
-          model: plan.session.model
-        });
-      }
-      recordLaunch(
-        isExecutorStarted
-          ? cancelled
-            ? "cancelled"
-            : "failed"
-          : "failed_before_start",
-        plan.session
-      );
-      this.endSessionActivity(plan.session, turn.turnId, "failure");
-      this.eventSink?.emit({
-        ...turn,
-        type: "turn_failed",
-        cancelled,
-        started: isExecutorStarted,
-        detail,
-        failureClass: effectiveFailureClass
-      });
-      // Retire a provider-failed ACP executor at the transport owner, not
-      // only at delegate.request: peer and direct ACP turns share this path.
-      if (
-        !isCleanupFailure &&
-        plan.kind === "acp" &&
-        ((!cancelled && (failureClass || limit)) ||
-          (cancelled &&
-            this.liveSessions.get(request.sessionId)?.connection.signal
-              .aborted))
-      ) {
-        try {
-          // Internal failure cleanup must not wait for its own turn to settle.
-          await this.closeSessionOnce(plan.session.sessionId);
-        } catch (cleanupError) {
-          throw new AcpSessionCleanupFailure(cleanupError, undefined, {
-            message: detail,
-            failureClass: effectiveFailureClass,
-            partialOutput:
-              error instanceof AcpTurnFailure ? error.partialOutput : ""
-          });
-        }
-      }
-      // A provider that refused the request without doing the work settles the
-      // outcome: there is nothing to reconcile and nothing to replay, so
-      // another candidate may serve the request. The refusal is safe on the
-      // provider's own evidence -- it refused the model, the request shape or
-      // the authentication -- and it is safe whether it arrived before the
-      // request was submitted or after. A turn that ran and answered with an
-      // error is not a refusal: the provider did the work of the turn, so
-      // what that work produced -- a tool call, a partial answer -- is
-      // unknown, and an unknown outcome is never replayed.
-      const refusedWithoutWork =
-        error instanceof AcpStartupRejected ||
-        error instanceof OpencliRoleTurnRejected ||
-        (isSafeRejectionFailureClass(effectiveFailureClass) &&
-          !(error instanceof AcpTurnFailure));
-      if (
-        provisional &&
-        !cancelled &&
-        refusedWithoutWork &&
-        !this.pins.has(request.sessionId)
-      ) {
-        throw new AllocationAttemptRejected(
-          plan.session,
-          error,
-          providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection"
-        );
-      }
-      if (
-        error instanceof RequestError &&
-        error.code === -32_603 &&
-        detail !== error.message
-      ) {
-        throw new Error(detail, { cause: error });
-      }
-      throw error;
     }
-  }
 
-  /**
+    private async executeTurnOnce(
+        request: PlanSessionRequest,
+        environment: NodeJS.ProcessEnv,
+        signal: AbortSignal | undefined,
+        excluded: ExcludedCandidates,
+        provisional: boolean
+    ): Promise<SessionTurnResult> {
+        if (signal?.aborted) {
+            throw new Error("Session turn cancelled before dispatch.");
+        }
+        // A turn that must start the session's executor is a launch attempt:
+        // the first turn of a session, or one whose executor is gone.
+        const launchKind = this.startsExecutor(request.sessionId) ? (request.parentSessionId ? "child" : "root") : null;
+        const recordLaunch = (stage: AgentLaunchStage, session?: PinnedSessionRecord): void => {
+            if (!launchKind) return;
+            recordAgentLaunchStage({
+                kind: launchKind,
+                stage,
+                role: session?.role ?? request.role,
+                workspace: path.basename(session?.cwd ?? request.cwd),
+                provider: session?.provider,
+                model: session?.model,
+                ...(stage === "rejected" && { reason: "dispatch_refused" })
+            });
+        };
+        recordLaunch("attempted");
+        let plan: SessionDispatchPlan;
+        try {
+            plan = this.planDispatch(request, environment, excluded);
+        } catch (error) {
+            if (provisional) this.clearPinnedSession(request.sessionId);
+            recordLaunch("rejected");
+            throw error;
+        }
+        let release: () => Promise<void>;
+        try {
+            release = await this.policy.reserveManagedTurn(
+                plan.session,
+                plan.session.sessionId,
+                plan.session.parentSessionId ?? plan.session.sessionId
+            );
+        } catch (error) {
+            if (provisional) this.clearPinnedSession(request.sessionId);
+            recordLaunch("rejected", plan.session);
+            throw managedTurnAllocationFailure(plan.session, error, provisional);
+        }
+        try {
+            if (signal?.aborted || this.pins.get(request.sessionId) !== plan.session || this.closingSessions.has(request.sessionId)) {
+                if (provisional) this.clearPinnedSession(request.sessionId);
+                throw new Error("Session turn cancelled or closed before dispatch.");
+            }
+            return await this.executeAdmittedTurn(request, plan, signal, provisional, recordLaunch);
+        } finally {
+            // A lost release response must not turn completed work into a retry.
+            // The ingress retains the reservation until its owner is retired.
+            await release().catch(() => writeErrorLine("Managed turn admission release failed."));
+        }
+    }
+
+    private async executeAdmittedTurn(
+        request: PlanSessionRequest,
+        plan: SessionDispatchPlan,
+        signal: AbortSignal | undefined,
+        provisional: boolean,
+        recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void
+    ): Promise<SessionTurnResult> {
+        recordLaunch("admitted", plan.session);
+        this.reportTurnProgress(request.sessionId, "Turn admitted; preparing executor");
+        const clientSurface = this.resolveClientSurface(plan.session.sessionId, plan.session.parentSessionId, request.clientSurface ?? null);
+        const turn = {
+            turnId: randomUUID(),
+            sessionId: plan.session.sessionId,
+            parentSessionId: plan.session.parentSessionId,
+            provider: plan.session.provider,
+            model: plan.session.model,
+            role: plan.session.role,
+            cwd: plan.session.cwd,
+            transport: plan.kind,
+            clientSurface,
+            allocation: plan.allocation
+        } as const;
+        this.beginSessionActivity(plan.session, plan.kind, turn.turnId, clientSurface);
+        this.eventSink?.emit({ ...turn, type: "turn_started" });
+        let isOpencliCancelled = false;
+        let isExecutorStarted = false;
+        let opencli: LiveOpencliSessionHandle | undefined;
+        if (plan.kind === "opencli") {
+            opencli = this.opencliSessions.get(request.sessionId) ?? {
+                repository: plan.task.repository ?? "",
+                conversationId: null,
+                active: null,
+                uncertain: false,
+                cleanupUncertain: false
+            };
+            this.opencliSessions.set(request.sessionId, opencli);
+        }
+        try {
+            signal?.throwIfAborted();
+            if (opencli && plan.kind === "opencli") {
+                const controller = new AbortController();
+                const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+                opencli.active = { controller, settled };
+                const abort = (): void => controller.abort();
+                signal?.addEventListener("abort", abort, { once: true });
+                let result: OpencliRunResult;
+                let ticket: ExecutorTicket | undefined;
+                let isRunnerInvoked = false;
+                let isTicketSettled = false;
+                isExecutorStarted = true;
+                recordLaunch("started", plan.session);
+                try {
+                    ticket = this.recoveryTicket(plan.session, "opencli");
+                    this.reportTurnProgress(request.sessionId, "OpenCLI request submitted; awaiting provider");
+                    isRunnerInvoked = true;
+                    const taskWithExecutionId: OpencliRoleTaskSpec = ticket?.ticketId ? { ...plan.task, executionId: ticket.ticketId } : plan.task;
+                    result = await this.opencliRunner(taskWithExecutionId, controller.signal);
+                    // Once opencliRunner resolves, the subprocess has exited and settled.
+                    // Validate the response after recording settlement so response-shape
+                    // errors do not misclassify a settled execution as uncertain cleanup.
+                    this.settleRecoveryTicket(ticket, "opencli", "completed");
+                    isTicketSettled = true;
+                    this.reportTurnProgress(request.sessionId, "OpenCLI response received; settling turn");
+                    if (controller.signal.aborted) {
+                        throw new Error("OpenCLI turn cancelled.");
+                    }
+                    if (
+                        result.exitCode !== 0 ||
+                        typeof result.conversationId !== "string" ||
+                        !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(result.conversationId) ||
+                        (opencli.conversationId !== null && result.conversationId !== opencli.conversationId)
+                    ) {
+                        throw new Error("OpenCLI response does not match the pinned conversation.");
+                    }
+                    opencli.conversationId = result.conversationId;
+                } catch (error) {
+                    isOpencliCancelled = controller.signal.aborted;
+                    if (isTicketSettled) {
+                        // Subprocess settlement was already recorded durably, so executor
+                        // cleanup is verified. Mark conversation outcome uncertain so
+                        // follow-up turns never replay on a mismatched/cancelled chat.
+                        opencli.uncertain = true;
+                    } else if (!isRunnerInvoked || error instanceof OpencliRoleTurnRejected) {
+                        // The local owner or authenticated service definitively refused
+                        // admission. There is no remote turn to cancel or reconcile.
+                        isExecutorStarted = false;
+                        // The refusal settles the outcome, so the session is not pinned to
+                        // this provider: another candidate may serve the request.
+                        if (provisional) this.clearPinnedSession(request.sessionId);
+                        try {
+                            this.settleRecoveryTicket(
+                                ticket,
+                                "opencli",
+                                error instanceof OpencliRoleTurnRejected
+                                    ? (error.settlementReason ?? "rejected_before_start")
+                                    : "rejected_before_start"
+                            );
+                            isTicketSettled = true;
+                        } catch (settlementError) {
+                            opencli.uncertain = true;
+                            opencli.cleanupUncertain = true;
+                            throw settlementError;
+                        }
+                    } else if (error instanceof OpencliCommandError && error.settled === true) {
+                        // Authoritative settlement from the OpenCLI browser owner: the
+                        // subprocess exited cleanly, so task failure is separate from
+                        // executor cleanup and does not quarantine the coordinator.
+                        const failureLimit = classifyCliLimit(error.message);
+                        const opencliFailureClass = turnFailureClass("upstream_error", failureLimit);
+                        if (provisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass)) {
+                            this.clearPinnedSession(request.sessionId);
+                        } else {
+                            opencli.uncertain = true;
+                        }
+                        try {
+                            this.settleRecoveryTicket(
+                                ticket,
+                                "opencli",
+                                error.settlementReason ?? (isOpencliCancelled ? "cancelled" : "provider_failed")
+                            );
+                            isTicketSettled = true;
+                        } catch (settlementError) {
+                            opencli.uncertain = true;
+                            opencli.cleanupUncertain = true;
+                            throw settlementError;
+                        }
+                    } else {
+                        opencli.uncertain = true;
+                        opencli.cleanupUncertain = true;
+                    }
+                    throw error;
+                } finally {
+                    this.closeRecoveryTicket(ticket);
+                    signal?.removeEventListener("abort", abort);
+                    opencli.active = null;
+                    settle();
+                }
+                COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
+                recordLaunch("succeeded", plan.session);
+                this.endSessionActivity(plan.session, turn.turnId, "success");
+                this.eventSink?.emit({
+                    ...turn,
+                    type: "turn_completed",
+                    stopReason: "end_turn",
+                    usage: null
+                });
+                return {
+                    session: plan.session,
+                    kind: "opencli",
+                    outputText: result.outputText,
+                    stopReason: "end_turn",
+                    acpSessionId: null,
+                    conversationId: result.conversationId
+                };
+            }
+            if (plan.kind !== "acp") throw new Error("Missing OpenCLI session state.");
+
+            let handle = this.liveSessions.get(request.sessionId);
+            if (!handle) {
+                this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");
+                const ticket = this.recoveryTicket(plan.session, "acp");
+                try {
+                    handle = await connectLiveAcpSession(request, plan.launch, this.acpTransportFactory, ticket, signal, (summary) =>
+                        this.reportTurnProgress(request.sessionId, summary)
+                    );
+                } finally {
+                    this.closeRecoveryTicket(ticket);
+                }
+                if (signal?.aborted) {
+                    try {
+                        await closeLiveAcpSession(handle);
+                    } catch (error) {
+                        throw new AcpSessionCleanupFailure(error);
+                    }
+                    signal.throwIfAborted();
+                }
+                this.liveSessions.set(request.sessionId, handle);
+                this.pinLedger?.recordAcpSession(request.sessionId, handle.acpSessionId);
+            }
+            isExecutorStarted = true;
+            recordLaunch("started", plan.session);
+
+            signal?.throwIfAborted();
+            const activeHandle = handle;
+            let cancelDeadline: NodeJS.Timeout | undefined;
+            const onAbort = (): void => {
+                this.reportTurnProgress(request.sessionId, "Cancellation requested; awaiting executor settlement");
+                void this.cancelTransport(request.sessionId).catch(() => undefined);
+                // Cooperative ACP cancellation is preferred. If the provider never
+                // acknowledges it, close the SDK connection to reject pending reads
+                // and let the existing supervised cleanup verify executor settlement.
+                cancelDeadline = setTimeout(() => {
+                    activeHandle.connection.close(new Error("ACP cancellation acknowledgement deadline elapsed."));
+                }, ACP_CANCEL_GRACE_MS);
+                cancelDeadline.unref();
+            };
+            signal?.addEventListener("abort", onAbort, { once: true });
+            let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
+            let outputText: string;
+            const turnPrompt =
+                !handle.promptSent && handle.injectSystemPromptOnFirstTurn && handle.systemPrompt.trim().length > 0
+                    ? `<system_instructions>\n${handle.systemPrompt.trim()}\n</system_instructions>\n\n${request.promptOrTask}`
+                    : request.promptOrTask;
+            handle.promptSent = true;
+            try {
+                this.reportTurnProgress(request.sessionId, "ACP prompt submitted; awaiting provider");
+                [promptResponse, outputText] = await Promise.all([
+                    handle.activeSession.prompt(turnPrompt),
+                    readAcpTurnText(handle.activeSession, (summary) => {
+                        if (!signal?.aborted) this.reportTurnProgress(request.sessionId, summary, true);
+                    })
+                ]);
+                this.reportTurnProgress(request.sessionId, "ACP response received; settling turn");
+            } finally {
+                clearTimeout(cancelDeadline);
+                signal?.removeEventListener("abort", onAbort);
+            }
+            verifyAcpTurnCompletion(plan.session.provider, promptResponse.stopReason, outputText, signal);
+            COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
+            recordLaunch("succeeded", plan.session);
+            this.endSessionActivity(plan.session, turn.turnId, "success");
+            this.eventSink?.emit({
+                ...turn,
+                type: "turn_completed",
+                stopReason: promptResponse.stopReason,
+                usage: reportedTurnUsage(promptResponse)
+            });
+            return {
+                session: plan.session,
+                kind: "acp",
+                outputText,
+                stopReason: promptResponse.stopReason,
+                acpSessionId: handle.acpSessionId
+            };
+        } catch (error) {
+            if ((error instanceof AcpSessionCleanupFailure || opencli?.uncertain) && plan.session.parentSessionId) {
+                this.uncertainWorkerCleanup.set(plan.session.sessionId, plan.session.parentSessionId);
+                this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
+            }
+            const detail = acpErrorDetail(error);
+            const cancelled = signal?.aborted === true || isOpencliCancelled;
+            const isCleanupFailure = error instanceof AcpSessionCleanupFailure;
+            const diagnostic = isCleanupFailure ? null : classifyAcpError(plan.session.provider, error);
+            const limit = isCleanupFailure ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
+            const failureClass = isCleanupFailure ? null : diagnostic ? diagnostic.failureClass : "upstream_error";
+            const effectiveFailureClass = cancelled || isCleanupFailure ? null : turnFailureClass(failureClass, limit);
+            if (effectiveFailureClass !== null && !NON_COOLDOWN_FAILURE_CLASSES.has(effectiveFailureClass)) {
+                COOLDOWNS.cooldownProvider(plan.session.provider, {
+                    failureClass: effectiveFailureClass,
+                    ...(limit && {
+                        resetsAt: limit.resetsAt ?? null,
+                        structured:
+                            limit.source === LIMIT_SOURCE_REPORTED ||
+                            (resolveAcpProviderId(plan.session.provider) === "antigravity" &&
+                                ANTIGRAVITY_QUOTA_BANNER.test(detail.trim()) &&
+                                limit.resetsAt !== null)
+                    }),
+                    detail,
+                    model: plan.session.model
+                });
+            }
+            recordLaunch(isExecutorStarted ? (cancelled ? "cancelled" : "failed") : "failed_before_start", plan.session);
+            this.endSessionActivity(plan.session, turn.turnId, "failure");
+            this.eventSink?.emit({
+                ...turn,
+                type: "turn_failed",
+                cancelled,
+                started: isExecutorStarted,
+                detail,
+                failureClass: effectiveFailureClass
+            });
+            // Retire a provider-failed ACP executor at the transport owner, not
+            // only at delegate.request: peer and direct ACP turns share this path.
+            if (
+                !isCleanupFailure &&
+                plan.kind === "acp" &&
+                ((!cancelled && (failureClass || limit)) || (cancelled && this.liveSessions.get(request.sessionId)?.connection.signal.aborted))
+            ) {
+                try {
+                    // Internal failure cleanup must not wait for its own turn to settle.
+                    await this.closeSessionOnce(plan.session.sessionId);
+                } catch (cleanupError) {
+                    throw new AcpSessionCleanupFailure(cleanupError, undefined, {
+                        message: detail,
+                        failureClass: effectiveFailureClass,
+                        partialOutput: error instanceof AcpTurnFailure ? error.partialOutput : ""
+                    });
+                }
+            }
+            // A provider that refused the request without doing the work settles the
+            // outcome: there is nothing to reconcile and nothing to replay, so
+            // another candidate may serve the request. The refusal is safe on the
+            // provider's own evidence -- it refused the model, the request shape or
+            // the authentication -- and it is safe whether it arrived before the
+            // request was submitted or after. A turn that ran and answered with an
+            // error is not a refusal: the provider did the work of the turn, so
+            // what that work produced -- a tool call, a partial answer -- is
+            // unknown, and an unknown outcome is never replayed.
+            const refusedWithoutWork =
+                error instanceof AcpStartupRejected ||
+                error instanceof OpencliRoleTurnRejected ||
+                (isSafeRejectionFailureClass(effectiveFailureClass) && !(error instanceof AcpTurnFailure));
+            if (provisional && !cancelled && refusedWithoutWork && !this.pins.has(request.sessionId)) {
+                throw new AllocationAttemptRejected(plan.session, error, providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection");
+            }
+            if (error instanceof RequestError && error.code === -32_603 && detail !== error.message) {
+                throw new Error(detail, { cause: error });
+            }
+            throw error;
+        }
+    }
+
+    /**
   Send a prompt turn on an already-pinned session without re-specifying routing inputs.
   */
-  promptSession(
-    sessionId: string,
-    promptText: string,
-    environment: NodeJS.ProcessEnv = process.env,
-    signal?: AbortSignal
-  ): Promise<SessionTurnResult> {
-    const pinned = this.pins.get(sessionId);
-    if (!pinned) {
-      throw new Error(`No pinned session found for '${sessionId}'.`);
+    promptSession(
+        sessionId: string,
+        promptText: string,
+        environment: NodeJS.ProcessEnv = process.env,
+        signal?: AbortSignal
+    ): Promise<SessionTurnResult> {
+        const pinned = this.pins.get(sessionId);
+        if (!pinned) {
+            throw new Error(`No pinned session found for '${sessionId}'.`);
+        }
+        const live = this.liveSessions.get(sessionId);
+        return this.executeTurn(
+            {
+                sessionId: pinned.sessionId,
+                role: pinned.role,
+                cwd: pinned.cwd,
+                systemPrompt: live?.systemPrompt ?? "",
+                promptOrTask: promptText,
+                ...(pinned.parentSessionId && {
+                    parentSessionId: pinned.parentSessionId
+                })
+            },
+            environment,
+            signal
+        );
     }
-    const live = this.liveSessions.get(sessionId);
-    return this.executeTurn(
-      {
-        sessionId: pinned.sessionId,
-        role: pinned.role,
-        cwd: pinned.cwd,
-        systemPrompt: live?.systemPrompt ?? "",
-        promptOrTask: promptText,
-        ...(pinned.parentSessionId && {
-          parentSessionId: pinned.parentSessionId
-        })
-      },
-      environment,
-      signal
-    );
-  }
 
-  /**
+    /**
   Request cancellation of the active ACP or OpenCLI turn for `sessionId`.
   */
-  async cancelSession(sessionId: string): Promise<boolean> {
-    const active = this.activeTurns.get(sessionId);
-    if (active) {
-      active.controller.abort();
-      return true;
+    async cancelSession(sessionId: string): Promise<boolean> {
+        const active = this.activeTurns.get(sessionId);
+        if (active) {
+            active.controller.abort();
+            return true;
+        }
+        return this.cancelTransport(sessionId);
     }
-    return this.cancelTransport(sessionId);
-  }
 
-  private async cancelTransport(sessionId: string): Promise<boolean> {
-    const opencli = this.opencliSessions.get(sessionId);
-    if (opencli?.active) {
-      opencli.active.controller.abort();
-      return true;
+    private async cancelTransport(sessionId: string): Promise<boolean> {
+        const opencli = this.opencliSessions.get(sessionId);
+        if (opencli?.active) {
+            opencli.active.controller.abort();
+            return true;
+        }
+        const live = this.liveSessions.get(sessionId);
+        if (!live) return false;
+        await live.connection.agent.notify(AGENT_METHODS.session_cancel, {
+            sessionId: live.acpSessionId
+        });
+        return true;
     }
-    const live = this.liveSessions.get(sessionId);
-    if (!live) return false;
-    await live.connection.agent.notify(AGENT_METHODS.session_cancel, {
-      sessionId: live.acpSessionId
-    });
-    return true;
-  }
 
-  /**
+    /**
   Close live transport, settle any cancelled OpenCLI turn, and clear session pin state.
   */
-  closeSession(sessionId: string): Promise<boolean> {
-    const existing = this.closingSessions.get(sessionId);
-    if (existing) return existing;
-    const active = this.activeTurns.get(sessionId);
-    active?.controller.abort();
-    const operation = (async () => {
-      if (active) await active.settled;
-      return this.closeSessionOnce(sessionId);
-    })().finally(() => {
-      this.closingSessions.delete(sessionId);
-    });
-    this.closingSessions.set(sessionId, operation);
-    return operation;
-  }
-
-  private async closeSessionOnce(sessionId: string): Promise<boolean> {
-    const parent = this.pins.get(sessionId)?.parentSessionId;
-    const opencli = this.opencliSessions.get(sessionId);
-    try {
-      if (opencli?.active) {
-        opencli.active.controller.abort();
-        await opencli.active.settled;
-      }
-      if (parent && opencli?.cleanupUncertain) {
-        this.uncertainWorkerCleanup.set(sessionId, parent);
-        this.uncertainCoordinatorCleanup.add(parent);
-      }
-      const live = this.liveSessions.get(sessionId);
-      if (live) {
-        await closeLiveAcpSession(live);
-        this.liveSessions.delete(sessionId);
-      }
-      if (!opencli?.cleanupUncertain) {
-        this.uncertainWorkerCleanup.delete(sessionId);
-      }
-      const hadPin = this.clearPinnedSession(sessionId);
-      this.finishSessionActivity(sessionId);
-      return live !== undefined || hadPin;
-    } catch (error) {
-      if (parent) {
-        this.uncertainWorkerCleanup.set(sessionId, parent);
-        this.uncertainCoordinatorCleanup.add(parent);
-      }
-      throw error;
+    closeSession(sessionId: string): Promise<boolean> {
+        const existing = this.closingSessions.get(sessionId);
+        if (existing) return existing;
+        const active = this.activeTurns.get(sessionId);
+        active?.controller.abort();
+        const operation = (async () => {
+            if (active) await active.settled;
+            return this.closeSessionOnce(sessionId);
+        })().finally(() => {
+            this.closingSessions.delete(sessionId);
+        });
+        this.closingSessions.set(sessionId, operation);
+        return operation;
     }
-  }
 
-  hasUncertainCoordinatorCleanup(coordinatorSession: string): boolean {
-    if (this.uncertainCoordinatorCleanup.has(coordinatorSession)) return true;
-    for (const owner of this.uncertainWorkerCleanup.values()) {
-      if (owner === coordinatorSession) return true;
+    private async closeSessionOnce(sessionId: string): Promise<boolean> {
+        const parent = this.pins.get(sessionId)?.parentSessionId;
+        const opencli = this.opencliSessions.get(sessionId);
+        try {
+            if (opencli?.active) {
+                opencli.active.controller.abort();
+                await opencli.active.settled;
+            }
+            if (parent && opencli?.cleanupUncertain) {
+                this.uncertainWorkerCleanup.set(sessionId, parent);
+                this.uncertainCoordinatorCleanup.add(parent);
+            }
+            const live = this.liveSessions.get(sessionId);
+            if (live) {
+                await closeLiveAcpSession(live);
+                this.liveSessions.delete(sessionId);
+            }
+            if (!opencli?.cleanupUncertain) {
+                this.uncertainWorkerCleanup.delete(sessionId);
+            }
+            const hadPin = this.clearPinnedSession(sessionId);
+            this.finishSessionActivity(sessionId);
+            return live !== undefined || hadPin;
+        } catch (error) {
+            if (parent) {
+                this.uncertainWorkerCleanup.set(sessionId, parent);
+                this.uncertainCoordinatorCleanup.add(parent);
+            }
+            throw error;
+        }
     }
-    return false;
-  }
 
-  listUncertainWorkers(coordinatorSession: string): string[] {
-    const workers: string[] = [];
-    for (const [workerSession, owner] of this.uncertainWorkerCleanup) {
-      if (owner === coordinatorSession) workers.push(workerSession);
+    hasUncertainCoordinatorCleanup(coordinatorSession: string): boolean {
+        if (this.uncertainCoordinatorCleanup.has(coordinatorSession)) return true;
+        for (const owner of this.uncertainWorkerCleanup.values()) {
+            if (owner === coordinatorSession) return true;
+        }
+        return false;
     }
-    return workers;
-  }
 
-  /**
+    listUncertainWorkers(coordinatorSession: string): string[] {
+        const workers: string[] = [];
+        for (const [workerSession, owner] of this.uncertainWorkerCleanup) {
+            if (owner === coordinatorSession) workers.push(workerSession);
+        }
+        return workers;
+    }
+
+    /**
   Retire one specific worker whose durable settlement has been verified,
   without disturbing unrelated healthy persistent workers on the same
   coordinator.
   */
-  retireVerifiedSettledWorker(
-    coordinatorSession: string,
-    workerSession: string
-  ): boolean {
-    const pinned = this.pins.get(workerSession);
-    if (
-      pinned &&
-      pinned.parentSessionId !== coordinatorSession
-    ) {
-      return false;
+    retireVerifiedSettledWorker(coordinatorSession: string, workerSession: string): boolean {
+        const pinned = this.pins.get(workerSession);
+        if (pinned && pinned.parentSessionId !== coordinatorSession) {
+            return false;
+        }
+        if (this.activeTurns.has(workerSession) || this.closingSessions.has(workerSession) || this.opencliSessions.get(workerSession)?.active) {
+            return false;
+        }
+        const live = this.liveSessions.get(workerSession);
+        if (live) {
+            disposeAcpClient(live.connection, live.activeSession);
+            this.liveSessions.delete(workerSession);
+        }
+        this.uncertainWorkerCleanup.delete(workerSession);
+        this.clearPinnedSession(workerSession);
+        this.finishSessionActivity(workerSession);
+        if (this.listUncertainWorkers(coordinatorSession).length === 0) {
+            this.uncertainCoordinatorCleanup.delete(coordinatorSession);
+        }
+        return true;
     }
-    if (
-      this.activeTurns.has(workerSession) ||
-      this.closingSessions.has(workerSession) ||
-      this.opencliSessions.get(workerSession)?.active
-    ) {
-      return false;
-    }
-    const live = this.liveSessions.get(workerSession);
-    if (live) {
-      disposeAcpClient(live.connection, live.activeSession);
-      this.liveSessions.delete(workerSession);
-    }
-    this.uncertainWorkerCleanup.delete(workerSession);
-    this.clearPinnedSession(workerSession);
-    this.finishSessionActivity(workerSession);
-    if (this.listUncertainWorkers(coordinatorSession).length === 0) {
-      this.uncertainCoordinatorCleanup.delete(coordinatorSession);
-    }
-    return true;
-  }
 
-  /**
+    /**
   Only the exclusive journal owner calls this after verifying every admitted
   executor's settlement. A timed-out close can leave an otherwise dead
   transport and its pin in memory. Drop those local resources without sending
   another provider request or waiting on a previously rejected close.
   */
-  retireVerifiedSettledWorkers(
-    coordinatorSession: string,
-    workerSessions: readonly string[]
-  ): boolean {
-    if (!this.hasUncertainCoordinatorCleanup(coordinatorSession)) return false;
-    const owned = this.listPinnedSessions().filter(
-      (session) => session.parentSessionId === coordinatorSession
-    );
-    const requested = new Set(workerSessions);
-    if (
-      owned.length !== requested.size ||
-      owned.some((session) => !requested.has(session.sessionId)) ||
-      workerSessions.some(
-        (id) =>
-          this.activeTurns.has(id) ||
-          this.closingSessions.has(id) ||
-          this.opencliSessions.get(id)?.active
-      )
-    ) {
-      return false;
+    retireVerifiedSettledWorkers(coordinatorSession: string, workerSessions: readonly string[]): boolean {
+        if (!this.hasUncertainCoordinatorCleanup(coordinatorSession)) return false;
+        const owned = this.listPinnedSessions().filter((session) => session.parentSessionId === coordinatorSession);
+        const requested = new Set(workerSessions);
+        if (
+            owned.length !== requested.size ||
+            owned.some((session) => !requested.has(session.sessionId)) ||
+            workerSessions.some((id) => this.activeTurns.has(id) || this.closingSessions.has(id) || this.opencliSessions.get(id)?.active)
+        ) {
+            return false;
+        }
+        for (const id of workerSessions) {
+            const live = this.liveSessions.get(id);
+            if (live) {
+                disposeAcpClient(live.connection, live.activeSession);
+                this.liveSessions.delete(id);
+            }
+            this.uncertainWorkerCleanup.delete(id);
+            this.clearPinnedSession(id);
+            this.finishSessionActivity(id);
+        }
+        return true;
     }
-    for (const id of workerSessions) {
-      const live = this.liveSessions.get(id);
-      if (live) {
-        disposeAcpClient(live.connection, live.activeSession);
-        this.liveSessions.delete(id);
-      }
-      this.uncertainWorkerCleanup.delete(id);
-      this.clearPinnedSession(id);
-      this.finishSessionActivity(id);
-    }
-    return true;
-  }
 
-  /**
+    /**
   The exclusive journal owner may clear this in-memory guard only after
   durable proof of every admitted executor's settlement and publication of
   a clean checkpoint. This does not close, resume or replay any session.
   */
-  acknowledgeCoordinatorSettlement(coordinatorSession: string): void {
-    this.uncertainCoordinatorCleanup.delete(coordinatorSession);
-    for (const [worker, owner] of this.uncertainWorkerCleanup) {
-      if (owner === coordinatorSession) this.uncertainWorkerCleanup.delete(worker);
+    acknowledgeCoordinatorSettlement(coordinatorSession: string): void {
+        this.uncertainCoordinatorCleanup.delete(coordinatorSession);
+        for (const [worker, owner] of this.uncertainWorkerCleanup) {
+            if (owner === coordinatorSession) this.uncertainWorkerCleanup.delete(worker);
+        }
     }
-  }
 
-  async closeAllSessions(): Promise<void> {
-    const ids = [
-      ...new Set([
-        ...this.activeTurns.keys(),
-        ...this.liveSessions.keys(),
-        ...this.pins.keys()
-      ])
-    ];
-    await Promise.all(ids.map((id) => this.closeSession(id)));
-  }
+    async closeAllSessions(): Promise<void> {
+        const ids = [...new Set([...this.activeTurns.keys(), ...this.liveSessions.keys(), ...this.pins.keys()])];
+        await Promise.all(ids.map((id) => this.closeSession(id)));
+    }
 }

@@ -16,151 +16,126 @@ boundary instead of silently writing an unreadable journal.
 import { z } from "zod";
 
 export const xacpxTaskStatusSchema = z.enum([
-  "needs_confirmation",
-  "queued",
-  "running",
-  "blocked",
-  "waiting_for_human",
-  "completed",
-  "failed",
-  "cancelled"
+    "needs_confirmation",
+    "queued",
+    "running",
+    "blocked",
+    "waiting_for_human",
+    "completed",
+    "failed",
+    "cancelled"
 ]);
 export type XacpxTaskStatus = z.infer<typeof xacpxTaskStatusSchema>;
 
-export const TERMINAL_XACPX_TASK_STATES: ReadonlySet<XacpxTaskStatus> = new Set([
-  "completed", "failed", "cancelled"
-]);
+export const TERMINAL_XACPX_TASK_STATES: ReadonlySet<XacpxTaskStatus> = new Set(["completed", "failed", "cancelled"]);
 
-export const xacpxTaskEventTypeSchema = z.enum([
-  "created",
-  "progress",
-  "status_changed",
-  "attention_required",
-  "cancel_requested"
-]);
+export const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
 
 export const xacpxTaskEventSchema = z
-  .object({
-    seq: z.number().int().positive(),
-    at: z.string(),
-    type: xacpxTaskEventTypeSchema,
-    status: xacpxTaskStatusSchema.optional(),
-    summary: z.string().optional(),
-    message: z.string().optional()
-  })
-  .strict();
-export type XacpxTaskEventRecord = Readonly<
-  z.infer<typeof xacpxTaskEventSchema>
->;
+    .object({
+        seq: z.number().int().positive(),
+        at: z.string(),
+        type: xacpxTaskEventTypeSchema,
+        status: xacpxTaskStatusSchema.optional(),
+        summary: z.string().optional(),
+        message: z.string().optional()
+    })
+    .strict();
+export type XacpxTaskEventRecord = Readonly<z.infer<typeof xacpxTaskEventSchema>>;
 
 export const xacpxTaskRecordSchema = z
-  .object({
-    taskId: z.string().min(1),
-    sourceHandle: z.string(),
-    sourceKind: z.literal("coordinator"),
-    coordinatorSession: z.string(),
-    workerSession: z.string(),
-    workspace: z.string(),
-    cwd: z.string(),
-    targetAgent: z.string(),
-    role: z.string(),
-    task: z.string(),
-    status: xacpxTaskStatusSchema,
-    allocationUnavailable: z.literal(true).optional(),
-    allocationLimited: z.literal(true).optional(),
-    summary: z.string(),
-    resultText: z.string(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-    lastProgressAt: z.string().optional(),
-    lastProgressSummary: z.string().optional(),
-    cancelRequestedAt: z.string().optional(),
-    cancelCompletedAt: z.string().optional(),
-    groupId: z.string().optional(),
-    ephemeralWorkerSession: z.boolean().optional(),
-    eventSeq: z.number().int().positive(),
-    events: z.array(xacpxTaskEventSchema)
-  })
-  .strict();
+    .object({
+        taskId: z.string().min(1),
+        sourceHandle: z.string(),
+        sourceKind: z.literal("coordinator"),
+        coordinatorSession: z.string(),
+        workerSession: z.string(),
+        workspace: z.string(),
+        cwd: z.string(),
+        targetAgent: z.string(),
+        role: z.string(),
+        task: z.string(),
+        status: xacpxTaskStatusSchema,
+        allocationUnavailable: z.literal(true).optional(),
+        allocationLimited: z.literal(true).optional(),
+        summary: z.string(),
+        resultText: z.string(),
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        lastProgressAt: z.string().optional(),
+        lastProgressSummary: z.string().optional(),
+        cancelRequestedAt: z.string().optional(),
+        cancelCompletedAt: z.string().optional(),
+        groupId: z.string().optional(),
+        ephemeralWorkerSession: z.boolean().optional(),
+        eventSeq: z.number().int().positive(),
+        events: z.array(xacpxTaskEventSchema)
+    })
+    .strict();
 export type XacpxTaskRecord = z.infer<typeof xacpxTaskRecordSchema>;
 
 export const xacpxGroupRecordSchema = z
-  .object({
-    groupId: z.string().min(1),
-    coordinatorSession: z.string(),
-    title: z.string(),
-    createdAt: z.string(),
-    updatedAt: z.string()
-  })
-  .strict();
+    .object({
+        groupId: z.string().min(1),
+        coordinatorSession: z.string(),
+        title: z.string(),
+        createdAt: z.string(),
+        updatedAt: z.string()
+    })
+    .strict();
 export type XacpxGroupRecord = Readonly<z.infer<typeof xacpxGroupRecordSchema>>;
 
 export const xacpxScopeActivitySchema = z.enum(["idle", "busy", "approval_required", "unavailable"]);
 
-export const xacpxPeerRequestStatusSchema = z.enum([
-  "needs_confirmation",
-  "running",
-  "completed",
-  "failed",
-  "delivered",
-  "cancelled"
-]);
-export type XacpxPeerRequestStatus = z.infer<
-  typeof xacpxPeerRequestStatusSchema
->;
+export const xacpxPeerRequestStatusSchema = z.enum(["needs_confirmation", "running", "completed", "failed", "delivered", "cancelled"]);
+export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;
 
 export const xacpxPeerEndpointReferenceSchema = z
-  .object({
-    alias: z.string(),
-    workspace: z.string().optional()
-  })
-  .strict();
-export type XacpxPeerEndpointReference = Readonly<
-  z.infer<typeof xacpxPeerEndpointReferenceSchema>
->;
+    .object({
+        alias: z.string(),
+        workspace: z.string().optional()
+    })
+    .strict();
+export type XacpxPeerEndpointReference = Readonly<z.infer<typeof xacpxPeerEndpointReferenceSchema>>;
 
 export const xacpxPeerTargetSchema = z
-  .object({
-    alias: z.string(),
-    workspace: z.string()
-  })
-  .strict();
+    .object({
+        alias: z.string(),
+        workspace: z.string()
+    })
+    .strict();
 
 export const xacpxPeerRequestRecordSchema = z
-  .object({
-    requestId: z.string().min(1),
-    originator: xacpxPeerEndpointReferenceSchema,
-    target: xacpxPeerTargetSchema,
-    coordinator: z.string(),
-    task: z.string(),
-    status: xacpxPeerRequestStatusSchema,
-    createdAt: z.string(),
-    updatedAt: z.string(),
-    approvedAt: z.string().optional(),
-    approvedBy: z.string().optional(),
-    startedAt: z.string().optional(),
-    completedAt: z.string().optional(),
-    deliveredAt: z.string().optional(),
-    cancelledAt: z.string().optional(),
-    targetTransportSession: z.string().optional(),
-    result: z.string().optional(),
-    resultTruncated: z.boolean().optional(),
-    error: z.string().optional()
-  })
-  .strict();
-export type XacpxPeerRequestRecord = Readonly<
-  z.infer<typeof xacpxPeerRequestRecordSchema>
->;
+    .object({
+        requestId: z.string().min(1),
+        originator: xacpxPeerEndpointReferenceSchema,
+        target: xacpxPeerTargetSchema,
+        coordinator: z.string(),
+        task: z.string(),
+        status: xacpxPeerRequestStatusSchema,
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        approvedAt: z.string().optional(),
+        approvedBy: z.string().optional(),
+        startedAt: z.string().optional(),
+        completedAt: z.string().optional(),
+        deliveredAt: z.string().optional(),
+        cancelledAt: z.string().optional(),
+        targetTransportSession: z.string().optional(),
+        result: z.string().optional(),
+        resultTruncated: z.boolean().optional(),
+        error: z.string().optional()
+    })
+    .strict();
+export type XacpxPeerRequestRecord = Readonly<z.infer<typeof xacpxPeerRequestRecordSchema>>;
 
 export const xacpxPeerWatchResultSchema = z
-  .object({
-    status: z.enum(["terminal", "timeout"]),
-    request: xacpxPeerRequestRecordSchema
-  })
-  .strict();
-export type XacpxPeerWatchResult = Readonly<
-  z.infer<typeof xacpxPeerWatchResultSchema>
->;
+    .object({
+        status: z.enum(["terminal", "timeout"]),
+        request: xacpxPeerRequestRecordSchema
+    })
+    .strict();
+export type XacpxPeerWatchResult = Readonly<z.infer<typeof xacpxPeerWatchResultSchema>>;
 
 /**
 The Unix-domain-socket JSON-lines envelope. Unknown envelope keys are ignored
@@ -168,33 +143,30 @@ and a non-object `params` degrades to an empty object, which is the leniency
 the official `xacpx mcp-stdio` frontend relies on.
 */
 const xacpxRpcParametersSchema = z.preprocess(
-  (value) =>
-    typeof value === "object" && value !== null && !Array.isArray(value)
-      ? value
-      : {},
-  z.record(z.string(), z.unknown())
+    (value) => (typeof value === "object" && value !== null && !Array.isArray(value) ? value : {}),
+    z.record(z.string(), z.unknown())
 );
 
 export const xacpxRpcRequestSchema = z.object({
-  id: z.string(),
-  method: z.string(),
-  params: xacpxRpcParametersSchema
+    id: z.string(),
+    method: z.string(),
+    params: xacpxRpcParametersSchema
 });
 export type XacpxRpcRequest = z.infer<typeof xacpxRpcRequestSchema>;
 
 export const xacpxRpcErrorSchema = z
-  .object({
-    code: z.string(),
-    message: z.string()
-  })
-  .strict();
+    .object({
+        code: z.string(),
+        message: z.string()
+    })
+    .strict();
 
 export const xacpxRpcResponseSchema = z.discriminatedUnion("ok", [
-  z.object({ id: z.string(), ok: z.literal(true), result: z.unknown() }),
-  z.object({
-    id: z.string(),
-    ok: z.literal(false),
-    error: xacpxRpcErrorSchema
-  })
+    z.object({ id: z.string(), ok: z.literal(true), result: z.unknown() }),
+    z.object({
+        id: z.string(),
+        ok: z.literal(false),
+        error: xacpxRpcErrorSchema
+    })
 ]);
 export type XacpxRpcResponse = z.infer<typeof xacpxRpcResponseSchema>;

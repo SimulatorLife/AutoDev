@@ -6,7 +6,4 @@ one entrypoint: the page renders `PermissionsView`.
 */
 
 export { PERMISSIONS_PATH } from "./paths.ts";
-export {
-  PermissionsView,
-  type PermissionsViewProperties
-} from "./PermissionsView.ts";
+export { PermissionsView, type PermissionsViewProperties } from "./PermissionsView.ts";

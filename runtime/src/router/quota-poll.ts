@@ -32,25 +32,21 @@ holds now. Evidence that names no credential is not evidence: it is dropped
 rather than guessed at.
 */
 import {
-  type CandidateQuotaExclusion,
-  candidateQuotaExclusion,
-  isAuthoritativeQuotaScope,
-  isFreshQuotaEntry,
-  isQuotaAxiProvider,
-  isQuotaAxiReport,
-  isRecord,
-  type ProviderCredential,
-  publicQuotaEntry,
-  type QuotaAxiProvider,
-  type QuotaAxiReport,
-  quotaEntryForCandidate
+    type CandidateQuotaExclusion,
+    candidateQuotaExclusion,
+    isAuthoritativeQuotaScope,
+    isFreshQuotaEntry,
+    isQuotaAxiProvider,
+    isQuotaAxiReport,
+    isRecord,
+    type ProviderCredential,
+    publicQuotaEntry,
+    type QuotaAxiProvider,
+    type QuotaAxiReport,
+    quotaEntryForCandidate
 } from "@simulatorlife/autodev-core";
 
-import {
-  claudeCollectorCredential,
-  isClaudeSubscriptionQuotaRead,
-  readClaudeQuotaCredential
-} from "../providers/claude-credential.ts";
+import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../providers/claude-credential.ts";
 import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
 
 type QuotaAxiEntry = QuotaAxiProvider;
@@ -60,21 +56,20 @@ The shortest time between two vendor reads of one provider, for vendors
 whose quota endpoint cannot be read on every poll tick. A provider absent
 here is read on every tick.
 */
-export const QUOTA_READ_INTERVAL_MS: Readonly<Record<string, number>> =
-  Object.freeze({ claude: 5 * 60_000 });
+export const QUOTA_READ_INTERVAL_MS: Readonly<Record<string, number>> = Object.freeze({ claude: 5 * 60_000 });
 
 /**
 What one poll tick should ask quota-axi for.
 */
 export interface QuotaPollPlan {
-  /**
+    /**
   The providers to read; `null` reads every provider quota-axi knows.
   */
-  readonly providers: readonly string[] | null;
-  /**
+    readonly providers: readonly string[] | null;
+    /**
   The providers whose entries are carried forward unread.
   */
-  readonly deferred: ReadonlySet<string>;
+    readonly deferred: ReadonlySet<string>;
 }
 
 /**
@@ -93,37 +88,33 @@ is why Claude has its own read interval. quota-axi rejects the flag on a
 read that does not include Claude, so it rides only on reads that do.
 */
 export function quotaAxiArgs(plan: QuotaPollPlan): string[] {
-  const arguments_ = ["--json", "--full", "--no-credential-refresh"];
-  if (plan.providers !== null)
-    arguments_.push(`--provider=${plan.providers.join(",")}`);
-  if (plan.providers === null || plan.providers.includes("claude"))
-    arguments_.push("--allow-claude-inference");
-  return arguments_;
+    const arguments_ = ["--json", "--full", "--no-credential-refresh"];
+    if (plan.providers !== null) arguments_.push(`--provider=${plan.providers.join(",")}`);
+    if (plan.providers === null || plan.providers.includes("claude")) arguments_.push("--allow-claude-inference");
+    return arguments_;
 }
 
 /**
 The persisted form of the poll's record.
 */
 export interface QuotaPollPersistence {
-  readonly report: QuotaAxiReport | null;
-  readonly readAt: Readonly<Record<string, number>>;
-  readonly routingEvidence?: Readonly<
-    Record<string, readonly RoutingQuotaObservation[]>
-  >;
-  /**
+    readonly report: QuotaAxiReport | null;
+    readonly readAt: Readonly<Record<string, number>>;
+    readonly routingEvidence?: Readonly<Record<string, readonly RoutingQuotaObservation[]>>;
+    /**
   The credential generation each bound provider's evidence belongs to; never
   part of the public report, and only a digest.
   */
-  readonly credentialGenerations?: Readonly<Record<string, string>>;
+    readonly credentialGenerations?: Readonly<Record<string, string>>;
 }
 
 interface RoutingQuotaObservation {
-  readonly entry: QuotaAxiEntry;
-  readonly observedAt: number;
+    readonly entry: QuotaAxiEntry;
+    readonly observedAt: number;
 }
 
 function observationScope(observation: RoutingQuotaObservation): string {
-  return observation.entry.quotaSemantics!.effectiveAvailability[0]!.scope;
+    return observation.entry.quotaSemantics!.effectiveAvailability[0]!.scope;
 }
 
 const CREDENTIAL_GENERATION = /^[a-f0-9]{64}$/u;
@@ -132,8 +123,8 @@ const CREDENTIAL_GENERATION = /^[a-f0-9]{64}$/u;
 const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
 
 function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
-  const retryAt = Date.parse(entry.state?.retryAfter ?? "");
-  return Number.isFinite(retryAt) && retryAt > nowMs;
+    const retryAt = Date.parse(entry.state?.retryAfter ?? "");
+    return Number.isFinite(retryAt) && retryAt > nowMs;
 }
 
 /**
@@ -145,18 +136,16 @@ names the account it was collected under, and it has to be read through the
 credential's own source.
 */
 interface CredentialBinding {
-  /**
+    /**
   The credential the provider's evidence must be attributed to.
   */
-  readonly credential: () => ProviderCredential | null;
-  /** Capture an opaque credential from the exact collector environment. */
-  readonly collectorCredential?: (
-    environment: NodeJS.ProcessEnv
-  ) => ProviderCredential | null;
-  /**
+    readonly credential: () => ProviderCredential | null;
+    /** Capture an opaque credential from the exact collector environment. */
+    readonly collectorCredential?: (environment: NodeJS.ProcessEnv) => ProviderCredential | null;
+    /**
   Whether the entry was read through that credential's own source.
   */
-  readonly readThrough: (entry: QuotaAxiEntry) => boolean;
+    readonly readThrough: (entry: QuotaAxiEntry) => boolean;
 }
 
 /**
@@ -169,22 +158,19 @@ forwarded to the collector and the collector's successful source evidence.
 type CredentialQualification = CredentialBinding | "display_only";
 
 const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialQualification>> = {
-  codex: {
-    credential: readCodexQuotaCredential,
-    readThrough: (entry) =>
-      entry.source === "oauth" &&
-      Array.isArray(entry.accountKeys) &&
-      entry.accountKeys.includes("codex-home")
-  },
-  claude: {
-    credential: readClaudeQuotaCredential,
-    collectorCredential: claudeCollectorCredential,
-    readThrough: isClaudeSubscriptionQuotaRead
-  },
-  // quota-axi reads the separate mmx/Pi credential stores or an env key.
-  // Managed mcode uses its native OAuth/profile selection. None of those
-  // collector sources proves which account and endpoint mcode will use.
-  minimax: "display_only"
+    codex: {
+        credential: readCodexQuotaCredential,
+        readThrough: (entry) => entry.source === "oauth" && Array.isArray(entry.accountKeys) && entry.accountKeys.includes("codex-home")
+    },
+    claude: {
+        credential: readClaudeQuotaCredential,
+        collectorCredential: claudeCollectorCredential,
+        readThrough: isClaudeSubscriptionQuotaRead
+    },
+    // quota-axi reads the separate mmx/Pi credential stores or an env key.
+    // Managed mcode uses its native OAuth/profile selection. None of those
+    // collector sources proves which account and endpoint mcode will use.
+    minimax: "display_only"
 };
 
 /**
@@ -196,80 +182,68 @@ changed while the read ran produced a report about a credential the Runtime
 no longer holds, and such a report is not evidence.
 */
 export interface QuotaPollRead {
-  /**
+    /**
   What this read asks quota-axi for.
   */
-  readonly plan: QuotaPollPlan;
-  /**
+    readonly plan: QuotaPollPlan;
+    /**
   Take the report this read produced, at the time it was taken.
   */
-  accept(report: QuotaAxiReport, nowMs: number): void;
+    accept(report: QuotaAxiReport, nowMs: number): void;
 }
 
 /**
 How the poll is configured.
 */
 export interface QuotaPollOptions {
-  /**
+    /**
   The shortest time between two vendor reads of one provider, for vendors
   whose quota endpoint cannot be read on every poll tick. A provider absent
   here is read on every tick.
   */
-  readonly intervals?: Readonly<Record<string, number>>;
-  /**
+    readonly intervals?: Readonly<Record<string, number>>;
+    /**
   The credential each bound provider's evidence is attributed to. A provider
   that declares no reader here is read with the credential the Runtime holds.
   */
-  readonly credentials?: Readonly<
-    Record<string, () => ProviderCredential | null>
-  >;
+    readonly credentials?: Readonly<Record<string, () => ProviderCredential | null>>;
 }
 
 export class QuotaPoll {
-  private current: QuotaAxiReport | null = null;
-  private readonly readAt = new Map<string, number>();
-  private readonly routingEvidence = new Map<
-    string,
-    readonly RoutingQuotaObservation[]
-  >();
-  private readonly intervals: Readonly<Record<string, number>>;
-  private readonly credentials: Readonly<
-    Record<string, () => ProviderCredential | null>
-  >;
-  private readonly boundGenerations = new Map<string, string>();
+    private current: QuotaAxiReport | null = null;
+    private readonly readAt = new Map<string, number>();
+    private readonly routingEvidence = new Map<string, readonly RoutingQuotaObservation[]>();
+    private readonly intervals: Readonly<Record<string, number>>;
+    private readonly credentials: Readonly<Record<string, () => ProviderCredential | null>>;
+    private readonly boundGenerations = new Map<string, string>();
 
-  constructor(options: QuotaPollOptions = {}) {
-    this.intervals = options.intervals ?? QUOTA_READ_INTERVAL_MS;
-    this.credentials = options.credentials ?? {};
-  }
+    constructor(options: QuotaPollOptions = {}) {
+        this.intervals = options.intervals ?? QUOTA_READ_INTERVAL_MS;
+        this.credentials = options.credentials ?? {};
+    }
 
-  /**
+    /**
   The binding a provider's evidence is held to, with the credential reader
   the caller injected when it declared one.
   */
-  private bindingFor(provider: string): CredentialQualification | null {
-    const declared = CREDENTIAL_BINDINGS[provider];
-    if (declared === "display_only") return declared;
-    const injected = this.credentials[provider];
-    if (declared === undefined)
-      return injected === undefined
-        ? null
-        : { credential: injected, readThrough: () => true };
-    return injected === undefined
-      ? declared
-      : { credential: injected, readThrough: declared.readThrough };
-  }
+    private bindingFor(provider: string): CredentialQualification | null {
+        const declared = CREDENTIAL_BINDINGS[provider];
+        if (declared === "display_only") return declared;
+        const injected = this.credentials[provider];
+        if (declared === undefined) return injected === undefined ? null : { credential: injected, readThrough: () => true };
+        return injected === undefined ? declared : { credential: injected, readThrough: declared.readThrough };
+    }
 
-  /**
+    /**
   Drop the evidence a provider holds: it was collected under a credential
   that no longer answers, so it describes nothing the Runtime can act on.
   */
-  private invalidateEvidence(provider: string): void {
-    this.boundGenerations.delete(provider);
-    this.routingEvidence.delete(provider);
-  }
+    private invalidateEvidence(provider: string): void {
+        this.boundGenerations.delete(provider);
+        this.routingEvidence.delete(provider);
+    }
 
-  /**
+    /**
   Bind the evidence this entry carries to the credential that answered it.
 
   A provider whose evidence is bound to a credential keeps only evidence that
@@ -278,77 +252,63 @@ export class QuotaPoll {
   that names no credential is not evidence, and it is dropped rather than
   guessed at.
   */
-  private bindEvidence(
-    provider: string,
-    entry: QuotaAxiEntry,
-    before: ProviderCredential | null
-  ): boolean {
-    const binding = this.bindingFor(provider);
-    if (binding === null) return true;
-    if (binding === "display_only" || !before) {
-      this.invalidateEvidence(provider);
-      return false;
+    private bindEvidence(provider: string, entry: QuotaAxiEntry, before: ProviderCredential | null): boolean {
+        const binding = this.bindingFor(provider);
+        if (binding === null) return true;
+        if (binding === "display_only" || !before) {
+            this.invalidateEvidence(provider);
+            return false;
+        }
+        const after = binding.credential();
+        const account = isRecord(entry.account) ? entry.account : null;
+        if (
+            !after ||
+            !CREDENTIAL_GENERATION.test(before.generation) ||
+            before.generation !== after.generation ||
+            before.accountId !== after.accountId ||
+            (after.accountId !== null &&
+                ((account?.accountId !== undefined && account.accountId !== after.accountId) || account?.identityStatus === "unverified"))
+        ) {
+            this.invalidateEvidence(provider);
+            return false;
+        }
+        if (this.boundGenerations.get(provider) !== after.generation) this.invalidateEvidence(provider);
+        if (entry.state.status === "auth_required" || entry.state.authStatus === "unusable") {
+            this.invalidateEvidence(provider);
+            return false;
+        }
+        // A reused entry is an earlier answer served from the collector's cache,
+        // not a reading; a reading that is not fresh says nothing new and must
+        // not unbind what is already bound.
+        if (entry.state.reused === true) return false;
+        if (!isFreshQuotaEntry(entry)) return this.boundGenerations.get(provider) === after.generation;
+        if (!binding.readThrough(entry) || (after.accountId !== null && account?.accountId !== after.accountId)) {
+            this.invalidateEvidence(provider);
+            return false;
+        }
+        this.boundGenerations.set(provider, after.generation);
+        return true;
     }
-    const after = binding.credential();
-    const account = isRecord(entry.account) ? entry.account : null;
-    if (
-      !after ||
-      !CREDENTIAL_GENERATION.test(before.generation) ||
-      before.generation !== after.generation ||
-      before.accountId !== after.accountId ||
-      (after.accountId !== null &&
-        ((account?.accountId !== undefined &&
-          account.accountId !== after.accountId) ||
-          account?.identityStatus === "unverified"))
-    ) {
-      this.invalidateEvidence(provider);
-      return false;
-    }
-    if (this.boundGenerations.get(provider) !== after.generation)
-      this.invalidateEvidence(provider);
-    if (
-      entry.state.status === "auth_required" ||
-      entry.state.authStatus === "unusable"
-    ) {
-      this.invalidateEvidence(provider);
-      return false;
-    }
-    // A reused entry is an earlier answer served from the collector's cache,
-    // not a reading; a reading that is not fresh says nothing new and must
-    // not unbind what is already bound.
-    if (entry.state.reused === true) return false;
-    if (!isFreshQuotaEntry(entry))
-      return this.boundGenerations.get(provider) === after.generation;
-    if (
-      !binding.readThrough(entry) ||
-      (after.accountId !== null && account?.accountId !== after.accountId)
-    ) {
-      this.invalidateEvidence(provider);
-      return false;
-    }
-    this.boundGenerations.set(provider, after.generation);
-    return true;
-  }
 
-  /**
+    /**
   The report as last read, with waiting providers' entries carried.
   */
-  get report(): QuotaAxiReport | null {
-    return this.current;
-  }
+    get report(): QuotaAxiReport | null {
+        return this.current;
+    }
 
-  /**
+    /**
   Why a provider is not asked on this tick: its vendor named a retry moment
   that has not arrived, or its last read is younger than its interval.
   */
-  private isWaiting(entry: QuotaAxiEntry, nowMs: number): boolean {
-    if (retryPending(entry, nowMs)) return true;
-    const interval = this.intervals[entry.provider] ?? 0;
-    const lastRead = this.readAt.get(entry.provider);
-    return lastRead !== undefined && nowMs - lastRead < interval;
-  }
+    private isWaiting(entry: QuotaAxiEntry, nowMs: number): boolean {
+        if (retryPending(entry, nowMs)) return true;
+        const interval = this.intervals[entry.provider] ?? 0;
+        const lastRead = this.readAt.get(entry.provider);
+        return lastRead !== undefined && nowMs - lastRead < interval;
+    }
 
-  /**
+    /**
   The read this tick should make, or `null` when every provider is waiting
   and there is nothing to ask.
 
@@ -356,36 +316,28 @@ export class QuotaPoll {
   providers the report already carries, which is quota-axi's own provider
   list for a pinned version.
   */
-  private plan(nowMs: number): QuotaPollPlan | null {
-    if (this.current === null || this.current.providers.length === 0)
-      return { providers: null, deferred: new Set() };
-    const deferred = new Set<string>();
-    const due: string[] = [];
-    for (const entry of this.current.providers) {
-      if (this.isWaiting(entry, nowMs)) deferred.add(entry.provider);
-      else due.push(entry.provider);
+    private plan(nowMs: number): QuotaPollPlan | null {
+        if (this.current === null || this.current.providers.length === 0) return { providers: null, deferred: new Set() };
+        const deferred = new Set<string>();
+        const due: string[] = [];
+        for (const entry of this.current.providers) {
+            if (this.isWaiting(entry, nowMs)) deferred.add(entry.provider);
+            else due.push(entry.provider);
+        }
+        if (due.length === 0) return null;
+        return { providers: deferred.size === 0 ? null : due, deferred };
     }
-    if (due.length === 0) return null;
-    return { providers: deferred.size === 0 ? null : due, deferred };
-  }
 
-  /**
+    /**
   The bound providers this read covers.
   */
-  private boundProviders(plan: QuotaPollPlan): string[] {
-    const covered = plan.providers;
-    const bound = [
-      ...new Set([
-        ...Object.keys(CREDENTIAL_BINDINGS),
-        ...Object.keys(this.credentials)
-      ])
-    ];
-    return bound.filter(
-      (provider) => covered === null || covered.includes(provider)
-    );
-  }
+    private boundProviders(plan: QuotaPollPlan): string[] {
+        const covered = plan.providers;
+        const bound = [...new Set([...Object.keys(CREDENTIAL_BINDINGS), ...Object.keys(this.credentials)])];
+        return bound.filter((provider) => covered === null || covered.includes(provider));
+    }
 
-  /**
+    /**
   Begin a read.
 
   The poll captures the credential of every bound provider this read covers
@@ -395,259 +347,196 @@ export class QuotaPoll {
   A credential that changed while the read ran produced a report about a
   credential the Runtime no longer holds, and that report is not evidence.
   */
-  beginRead(
-    nowMs: number,
-    collectorEnvironment?: NodeJS.ProcessEnv
-  ): QuotaPollRead | null {
-    const plan = this.plan(nowMs);
-    if (plan === null) return null;
-    const credentials = new Map<string, ProviderCredential | null>();
-    for (const provider of this.boundProviders(plan)) {
-      const binding = this.bindingFor(provider);
-      if (binding === "display_only") continue;
-      const credential = binding?.collectorCredential
-        ? collectorEnvironment === undefined
-          ? null
-          : binding.collectorCredential(collectorEnvironment)
-        : (binding?.credential() ?? null);
-      credentials.set(provider, credential);
+    beginRead(nowMs: number, collectorEnvironment?: NodeJS.ProcessEnv): QuotaPollRead | null {
+        const plan = this.plan(nowMs);
+        if (plan === null) return null;
+        const credentials = new Map<string, ProviderCredential | null>();
+        for (const provider of this.boundProviders(plan)) {
+            const binding = this.bindingFor(provider);
+            if (binding === "display_only") continue;
+            const credential = binding?.collectorCredential
+                ? collectorEnvironment === undefined
+                    ? null
+                    : binding.collectorCredential(collectorEnvironment)
+                : (binding?.credential() ?? null);
+            credentials.set(provider, credential);
+        }
+        return {
+            plan,
+            accept: (report, at) => this.acceptReport(report, plan, credentials, at)
+        };
     }
-    return {
-      plan,
-      accept: (report, at) => this.acceptReport(report, plan, credentials, at)
-    };
-  }
 
-  /**
+    /**
   Take the report a read produced: the providers that were read, plus the
   carried entries of the ones that were deferred.
   */
-  private acceptReport(
-    next: QuotaAxiReport,
-    plan: QuotaPollPlan,
-    credentials: ReadonlyMap<string, ProviderCredential | null>,
-    nowMs: number
-  ): void {
-    if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
-    const reportTime = Date.parse(next.generatedAt);
-    for (const provider of new Set(
-      next.providers.map((entry) => entry.provider)
-    )) {
-      this.readAt.set(provider, nowMs);
-      const route = provider === "agy" ? "antigravity-gemini" : provider;
-      const rawEntry = quotaEntryForCandidate(next, route);
-      if (!rawEntry) {
-        // Ambiguous or changed credential selection must not inherit a block.
-        this.invalidateEvidence(provider);
-        continue;
-      }
-      if (
-        !this.bindEvidence(
-          provider,
-          rawEntry,
-          credentials.get(provider) ?? null
-        )
-      )
-        continue;
-      const entry = publicQuotaEntry(rawEntry);
-      if (
-        !isFreshQuotaEntry(entry) ||
-        !Number.isFinite(reportTime) ||
-        reportTime > nowMs
-      )
-        continue;
-      const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
-      const observedAt = Math.min(
-        nowMs,
-        reportTime,
-        Number.isFinite(refreshedAt) ? refreshedAt : nowMs
-      );
-      if (nowMs - observedAt > QUOTA_ROUTING_MAX_AGE_MS) continue;
-      const prior = this.routingEvidence.get(provider) ?? [];
-      const observations = new Map(
-        prior.map((item) => [observationScope(item), item])
-      );
-      const scopes = entry.quotaSemantics?.effectiveAvailability;
-      if (!Array.isArray(scopes)) continue;
-      for (const scope of scopes) {
-        if (!isAuthoritativeQuotaScope(entry, scope)) continue;
-        const old = observations.get(scope.scope);
-        if (old && observedAt < old.observedAt) continue;
-        observations.set(scope.scope, {
-          observedAt,
-          entry: {
-            ...entry,
-            quotaSemantics: {
-              ...entry.quotaSemantics!,
-              effectiveAvailability: [scope]
+    private acceptReport(
+        next: QuotaAxiReport,
+        plan: QuotaPollPlan,
+        credentials: ReadonlyMap<string, ProviderCredential | null>,
+        nowMs: number
+    ): void {
+        if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
+        const reportTime = Date.parse(next.generatedAt);
+        for (const provider of new Set(next.providers.map((entry) => entry.provider))) {
+            this.readAt.set(provider, nowMs);
+            const route = provider === "agy" ? "antigravity-gemini" : provider;
+            const rawEntry = quotaEntryForCandidate(next, route);
+            if (!rawEntry) {
+                // Ambiguous or changed credential selection must not inherit a block.
+                this.invalidateEvidence(provider);
+                continue;
             }
-          }
-        });
-      }
-      this.routingEvidence.set(provider, [...observations.values()]);
-    }
-    const previous = this.current;
-    const publicReport = {
-      ...next,
-      providers: next.providers.map(publicQuotaEntry)
-    };
-    // A non-deferred lane omitted by the collector is no longer evidence.
-    const updated = new Set(next.providers.map((entry) => entry.provider));
-    const previouslyKnown = new Set([
-      ...(previous?.providers.map((entry) => entry.provider) ?? []),
-      ...this.routingEvidence.keys()
-    ]);
-    for (const provider of previouslyKnown) {
-      if (updated.has(provider) || plan.deferred.has(provider)) {
-        continue;
-      }
-
-      this.invalidateEvidence(provider);
-      this.readAt.set(provider, nowMs);
-    }
-    if (previous === null || plan.deferred.size === 0) {
-      this.current = publicReport;
-      return;
-    }
-    const carried = previous.providers.filter(
-      (entry) =>
-        plan.deferred.has(entry.provider) && !updated.has(entry.provider)
-    );
-    this.current = {
-      ...publicReport,
-      providers: [...publicReport.providers, ...carried]
-    };
-  }
-
-  exclusion(
-    candidate: { provider: string; model: string },
-    now = Date.now()
-  ): CandidateQuotaExclusion | null {
-    const identity = candidate.provider.startsWith("antigravity-")
-      ? "agy"
-      : candidate.provider;
-    const binding = this.bindingFor(identity);
-    if (binding === "display_only") return null;
-    const observations = this.routingEvidence.get(identity) ?? [];
-    if (observations.length === 0) return null;
-    for (const observation of observations) {
-      const exclusion = candidateQuotaExclusion(
-        observation.entry,
-        candidate,
-        observation.observedAt,
-        now,
-        QUOTA_ROUTING_MAX_AGE_MS
-      );
-      if (exclusion) {
-        // Resolve credentials only when a quota scope would actually refuse
-        // this candidate. Healthy readings need no synchronous secret lookup.
-        if (binding !== null) {
-          const bound = this.boundGenerations.get(identity);
-          if (
-            bound === undefined ||
-            binding.credential()?.generation !== bound
-          )
-            return null;
+            if (!this.bindEvidence(provider, rawEntry, credentials.get(provider) ?? null)) continue;
+            const entry = publicQuotaEntry(rawEntry);
+            if (!isFreshQuotaEntry(entry) || !Number.isFinite(reportTime) || reportTime > nowMs) continue;
+            const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
+            const observedAt = Math.min(nowMs, reportTime, Number.isFinite(refreshedAt) ? refreshedAt : nowMs);
+            if (nowMs - observedAt > QUOTA_ROUTING_MAX_AGE_MS) continue;
+            const prior = this.routingEvidence.get(provider) ?? [];
+            const observations = new Map(prior.map((item) => [observationScope(item), item]));
+            const scopes = entry.quotaSemantics?.effectiveAvailability;
+            if (!Array.isArray(scopes)) continue;
+            for (const scope of scopes) {
+                if (!isAuthoritativeQuotaScope(entry, scope)) continue;
+                const old = observations.get(scope.scope);
+                if (old && observedAt < old.observedAt) continue;
+                observations.set(scope.scope, {
+                    observedAt,
+                    entry: {
+                        ...entry,
+                        quotaSemantics: {
+                            ...entry.quotaSemantics!,
+                            effectiveAvailability: [scope]
+                        }
+                    }
+                });
+            }
+            this.routingEvidence.set(provider, [...observations.values()]);
         }
-        return exclusion;
-      }
+        const previous = this.current;
+        const publicReport = {
+            ...next,
+            providers: next.providers.map(publicQuotaEntry)
+        };
+        // A non-deferred lane omitted by the collector is no longer evidence.
+        const updated = new Set(next.providers.map((entry) => entry.provider));
+        const previouslyKnown = new Set([...(previous?.providers.map((entry) => entry.provider) ?? []), ...this.routingEvidence.keys()]);
+        for (const provider of previouslyKnown) {
+            if (updated.has(provider) || plan.deferred.has(provider)) {
+                continue;
+            }
+
+            this.invalidateEvidence(provider);
+            this.readAt.set(provider, nowMs);
+        }
+        if (previous === null || plan.deferred.size === 0) {
+            this.current = publicReport;
+            return;
+        }
+        const carried = previous.providers.filter((entry) => plan.deferred.has(entry.provider) && !updated.has(entry.provider));
+        this.current = {
+            ...publicReport,
+            providers: [...publicReport.providers, ...carried]
+        };
     }
-    return null;
-  }
 
-  persistenceSnapshot(): QuotaPollPersistence {
-    return {
-      report: this.current,
-      readAt: Object.fromEntries(this.readAt),
-      routingEvidence: Object.fromEntries(this.routingEvidence),
-      ...(this.boundGenerations.size > 0 && {
-        credentialGenerations: Object.fromEntries(this.boundGenerations)
-      })
-    };
-  }
+    exclusion(candidate: { provider: string; model: string }, now = Date.now()): CandidateQuotaExclusion | null {
+        const identity = candidate.provider.startsWith("antigravity-") ? "agy" : candidate.provider;
+        const binding = this.bindingFor(identity);
+        if (binding === "display_only") return null;
+        const observations = this.routingEvidence.get(identity) ?? [];
+        if (observations.length === 0) return null;
+        for (const observation of observations) {
+            const exclusion = candidateQuotaExclusion(observation.entry, candidate, observation.observedAt, now, QUOTA_ROUTING_MAX_AGE_MS);
+            if (exclusion) {
+                // Resolve credentials only when a quota scope would actually refuse
+                // this candidate. Healthy readings need no synchronous secret lookup.
+                if (binding !== null) {
+                    const bound = this.boundGenerations.get(identity);
+                    if (bound === undefined || binding.credential()?.generation !== bound) return null;
+                }
+                return exclusion;
+            }
+        }
+        return null;
+    }
 
-  /**
+    persistenceSnapshot(): QuotaPollPersistence {
+        return {
+            report: this.current,
+            readAt: Object.fromEntries(this.readAt),
+            routingEvidence: Object.fromEntries(this.routingEvidence),
+            ...(this.boundGenerations.size > 0 && {
+                credentialGenerations: Object.fromEntries(this.boundGenerations)
+            })
+        };
+    }
+
+    /**
   Restore a persisted record. A malformed record is discarded whole: the
   poll then starts with a full read, as a first start does.
   */
-  restore(value: unknown): boolean {
-    this.current = null;
-    this.readAt.clear();
-    this.routingEvidence.clear();
-    this.boundGenerations.clear();
-    if (value === null || typeof value !== "object") return false;
-    const { report, readAt, routingEvidence, credentialGenerations } =
-      value as Partial<QuotaPollPersistence>;
-    if (!isQuotaAxiReport(report)) return false;
-    this.current = {
-      ...report,
-      providers: report.providers.map(publicQuotaEntry)
-    };
-    if (
-      credentialGenerations !== null &&
-      typeof credentialGenerations === "object"
-    ) {
-      for (const [provider, generation] of Object.entries(
-        credentialGenerations
-      )) {
-        const binding = this.bindingFor(provider);
-        if (
-          typeof generation === "string" &&
-          CREDENTIAL_GENERATION.test(generation) &&
-          binding !== null &&
-          binding !== "display_only"
-        )
-          this.boundGenerations.set(provider, generation);
-      }
+    restore(value: unknown): boolean {
+        this.current = null;
+        this.readAt.clear();
+        this.routingEvidence.clear();
+        this.boundGenerations.clear();
+        if (value === null || typeof value !== "object") return false;
+        const { report, readAt, routingEvidence, credentialGenerations } = value as Partial<QuotaPollPersistence>;
+        if (!isQuotaAxiReport(report)) return false;
+        this.current = {
+            ...report,
+            providers: report.providers.map(publicQuotaEntry)
+        };
+        if (credentialGenerations !== null && typeof credentialGenerations === "object") {
+            for (const [provider, generation] of Object.entries(credentialGenerations)) {
+                const binding = this.bindingFor(provider);
+                if (typeof generation === "string" && CREDENTIAL_GENERATION.test(generation) && binding !== null && binding !== "display_only")
+                    this.boundGenerations.set(provider, generation);
+            }
+        }
+        if (readAt !== null && typeof readAt === "object") {
+            for (const [provider, at] of Object.entries(readAt)) {
+                if (typeof at === "number" && Number.isFinite(at)) this.readAt.set(provider, at);
+            }
+        }
+        if (routingEvidence && typeof routingEvidence === "object") {
+            for (const [provider, observations] of Object.entries(routingEvidence)) {
+                const route = provider === "agy" ? "antigravity-gemini" : provider;
+                const binding = this.bindingFor(provider);
+                if (
+                    binding === "display_only" ||
+                    quotaEntryForCandidate(report, route) === null ||
+                    !Array.isArray(observations) ||
+                    (binding !== null && !this.boundGenerations.has(provider))
+                )
+                    continue;
+                const valid = observations.filter((observation: RoutingQuotaObservation) => {
+                    if (
+                        !observation ||
+                        typeof observation !== "object" ||
+                        !Number.isFinite(observation.observedAt) ||
+                        observation.entry?.provider !== provider ||
+                        !isQuotaAxiProvider(observation.entry) ||
+                        !isFreshQuotaEntry(observation.entry)
+                    )
+                        return false;
+                    const scopes = observation.entry.quotaSemantics?.effectiveAvailability;
+                    return Array.isArray(scopes) && scopes.length === 1 && isAuthoritativeQuotaScope(observation.entry, scopes[0]!);
+                });
+                this.routingEvidence.set(
+                    provider,
+                    valid.map((item) => ({
+                        ...item,
+                        entry: publicQuotaEntry(item.entry)
+                    }))
+                );
+            }
+        }
+        return true;
     }
-    if (readAt !== null && typeof readAt === "object") {
-      for (const [provider, at] of Object.entries(readAt)) {
-        if (typeof at === "number" && Number.isFinite(at))
-          this.readAt.set(provider, at);
-      }
-    }
-    if (routingEvidence && typeof routingEvidence === "object") {
-      for (const [provider, observations] of Object.entries(routingEvidence)) {
-        const route = provider === "agy" ? "antigravity-gemini" : provider;
-        const binding = this.bindingFor(provider);
-        if (
-          binding === "display_only" ||
-          quotaEntryForCandidate(report, route) === null ||
-          !Array.isArray(observations) ||
-          (binding !== null && !this.boundGenerations.has(provider))
-        )
-          continue;
-        const valid = observations.filter(
-          (observation: RoutingQuotaObservation) => {
-            if (
-              !observation ||
-              typeof observation !== "object" ||
-              !Number.isFinite(observation.observedAt) ||
-              observation.entry?.provider !== provider ||
-              !isQuotaAxiProvider(observation.entry) ||
-              !isFreshQuotaEntry(observation.entry)
-            )
-              return false;
-            const scopes =
-              observation.entry.quotaSemantics?.effectiveAvailability;
-            return (
-              Array.isArray(scopes) &&
-              scopes.length === 1 &&
-              isAuthoritativeQuotaScope(observation.entry, scopes[0]!)
-            );
-          }
-        );
-        this.routingEvidence.set(
-          provider,
-          valid.map((item) => ({
-            ...item,
-            entry: publicQuotaEntry(item.entry)
-          }))
-        );
-      }
-    }
-    return true;
-  }
 }
 
 /**
@@ -660,76 +549,57 @@ Join worker-generation snapshots by individual vendor read time, not the
 aggregate generatedAt (which also advances when another vendor is read).
 A retiring worker may never replace a newer vendor observation.
 */
-export function mergeQuotaPollPersistence(
-  current: unknown,
-  incoming: unknown
-): QuotaPollPersistence | null {
-  const left = new QuotaPoll();
-  const right = new QuotaPoll();
-  const hasLeft = left.restore(current);
-  const hasRight = right.restore(incoming);
-  if (!hasRight) return hasLeft ? left.persistenceSnapshot() : null;
-  if (!hasLeft) return right.persistenceSnapshot();
-  const a = left.persistenceSnapshot();
-  const b = right.persistenceSnapshot();
-  const reportA = a.report!;
-  const reportB = b.report!;
-  const providers = new Set([
-    ...reportA.providers.map((entry) => entry.provider),
-    ...reportB.providers.map((entry) => entry.provider),
-    ...Object.keys(a.readAt),
-    ...Object.keys(b.readAt)
-  ]);
-  const entries: QuotaAxiEntry[] = [];
-  const readAt: Record<string, number> = { ...a.readAt };
-  const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> =
-    {};
-  const credentialGenerations: Record<string, string> = {};
-  for (const provider of providers) {
-    const oldAt = a.readAt[provider] ?? -Infinity;
-    const newAt = b.readAt[provider] ?? -Infinity;
-    const selected = newAt > oldAt ? b : a;
-    entries.push(
-      ...selected.report!.providers.filter(
-        (entry) => entry.provider === provider
-      )
-    );
-    const time = selected.readAt[provider];
-    if (time !== undefined) readAt[provider] = time;
-    const route = provider === "agy" ? "antigravity-gemini" : provider;
-    if (quotaEntryForCandidate(selected.report, route) === null) continue;
-    const bound = selected.credentialGenerations?.[provider];
-    if (bound !== undefined) credentialGenerations[provider] = bound;
-    // Never resurrect discarded evidence from a losing generation. Only a
-    // proven matching credential permits cross-snapshot scope merging.
-    const isSameBinding =
-      bound !== undefined &&
-      a.credentialGenerations?.[provider] ===
-        b.credentialGenerations?.[provider];
-    const observations = new Map<string, RoutingQuotaObservation>();
-    const sources = isSameBinding
-      ? [selected, selected === a ? b : a]
-      : [selected];
-    for (const item of sources.flatMap(
-      (snapshot) => snapshot.routingEvidence?.[provider] ?? []
-    )) {
-      const scope = observationScope(item);
-      const prior = observations.get(scope);
-      if (!prior || item.observedAt > prior.observedAt)
-        observations.set(scope, item);
+export function mergeQuotaPollPersistence(current: unknown, incoming: unknown): QuotaPollPersistence | null {
+    const left = new QuotaPoll();
+    const right = new QuotaPoll();
+    const hasLeft = left.restore(current);
+    const hasRight = right.restore(incoming);
+    if (!hasRight) return hasLeft ? left.persistenceSnapshot() : null;
+    if (!hasLeft) return right.persistenceSnapshot();
+    const a = left.persistenceSnapshot();
+    const b = right.persistenceSnapshot();
+    const reportA = a.report!;
+    const reportB = b.report!;
+    const providers = new Set([
+        ...reportA.providers.map((entry) => entry.provider),
+        ...reportB.providers.map((entry) => entry.provider),
+        ...Object.keys(a.readAt),
+        ...Object.keys(b.readAt)
+    ]);
+    const entries: QuotaAxiEntry[] = [];
+    const readAt: Record<string, number> = { ...a.readAt };
+    const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> = {};
+    const credentialGenerations: Record<string, string> = {};
+    for (const provider of providers) {
+        const oldAt = a.readAt[provider] ?? -Infinity;
+        const newAt = b.readAt[provider] ?? -Infinity;
+        const selected = newAt > oldAt ? b : a;
+        entries.push(...selected.report!.providers.filter((entry) => entry.provider === provider));
+        const time = selected.readAt[provider];
+        if (time !== undefined) readAt[provider] = time;
+        const route = provider === "agy" ? "antigravity-gemini" : provider;
+        if (quotaEntryForCandidate(selected.report, route) === null) continue;
+        const bound = selected.credentialGenerations?.[provider];
+        if (bound !== undefined) credentialGenerations[provider] = bound;
+        // Never resurrect discarded evidence from a losing generation. Only a
+        // proven matching credential permits cross-snapshot scope merging.
+        const isSameBinding = bound !== undefined && a.credentialGenerations?.[provider] === b.credentialGenerations?.[provider];
+        const observations = new Map<string, RoutingQuotaObservation>();
+        const sources = isSameBinding ? [selected, selected === a ? b : a] : [selected];
+        for (const item of sources.flatMap((snapshot) => snapshot.routingEvidence?.[provider] ?? [])) {
+            const scope = observationScope(item);
+            const prior = observations.get(scope);
+            if (!prior || item.observedAt > prior.observedAt) observations.set(scope, item);
+        }
+        routingEvidence[provider] = [...observations.values()];
     }
-    routingEvidence[provider] = [...observations.values()];
-  }
-  const latest =
-    Date.parse(reportB.generatedAt) > Date.parse(reportA.generatedAt)
-      ? reportB
-      : reportA;
-  return {
-    report: { ...latest, providers: entries },
-    readAt,
-    routingEvidence,
-    ...(Object.keys(credentialGenerations).length > 0 && {
-      credentialGenerations
-    })
-  };
+    const latest = Date.parse(reportB.generatedAt) > Date.parse(reportA.generatedAt) ? reportB : reportA;
+    return {
+        report: { ...latest, providers: entries },
+        readAt,
+        routingEvidence,
+        ...(Object.keys(credentialGenerations).length > 0 && {
+            credentialGenerations
+        })
+    };
 }

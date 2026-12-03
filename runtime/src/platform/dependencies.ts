@@ -1,55 +1,36 @@
-import {
-  accessSync,
-  constants as fsConstants,
-  existsSync,
-  mkdtempSync,
-  rmSync,
-  statSync
-} from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
-  resolveAgyBinary,
-  resolveCocoIndexBinary,
-  resolveCodeGraphContextBinary,
-  resolveCommandOnPath
+    resolveAgyBinary,
+    resolveCocoIndexBinary,
+    resolveCodeGraphContextBinary,
+    resolveCommandOnPath
 } from "@simulatorlife/autodev-runtime/shared/executables";
-import {
-  writeErrorLine,
-  writeLine
-} from "@simulatorlife/autodev-runtime/shared/output";
+import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 export interface DependencyOptions {
-  readonly cocoindexPackage: string;
-  readonly codegraphcontextPackage: string;
-  readonly pythonLanguageServerPackage: string;
-  readonly skipCocoIndex: boolean;
-  readonly skipCodeGraphContext: boolean;
-  readonly skipLanguageServer: boolean;
-  readonly codegraphcontextBin?: string | undefined;
-  readonly skipPipx: boolean;
-  readonly skipAntigravity: boolean;
-  readonly updateAntigravity: boolean;
+    readonly cocoindexPackage: string;
+    readonly codegraphcontextPackage: string;
+    readonly pythonLanguageServerPackage: string;
+    readonly skipCocoIndex: boolean;
+    readonly skipCodeGraphContext: boolean;
+    readonly skipLanguageServer: boolean;
+    readonly codegraphcontextBin?: string | undefined;
+    readonly skipPipx: boolean;
+    readonly skipAntigravity: boolean;
+    readonly updateAntigravity: boolean;
 }
 
 export interface DependencyDependencies {
-  readonly commandPath: (command: string) => string | null;
-  readonly capture: (
-    command: string,
-    arguments_: readonly string[],
-    environment?: NodeJS.ProcessEnv
-  ) => string | null;
-  readonly run: (
-    command: string,
-    arguments_: readonly string[],
-    environment?: NodeJS.ProcessEnv,
-    timeoutMs?: number
-  ) => number;
-  readonly fileExists: (filePath: string) => boolean;
-  readonly platform: NodeJS.Platform;
+    readonly commandPath: (command: string) => string | null;
+    readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
+    readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
+    readonly fileExists: (filePath: string) => boolean;
+    readonly platform: NodeJS.Platform;
 }
 
 const DEFAULT_COCOINDEX_PACKAGE = "cocoindex-code[full]==0.2.41";
@@ -60,269 +41,194 @@ const AGY_INSTALL_TIMEOUT_MS = 180_000;
 const AGY_VERSION_PATTERN = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/u;
 
 function defaultDependencies(): DependencyDependencies {
-  return {
-    commandPath: (command) => resolveCommandOnPath(command),
-    capture: (command, arguments_, environment) => {
-      const result = runCommandSync(command, arguments_, {
-        stdio: ["ignore", "pipe", "ignore"],
-        env: { ...process.env, ...environment },
-        timeoutMs: 15_000
-      });
-      return result.status === 0 ? result.stdout.trim() : null;
-    },
-    run: (command, arguments_, environment, timeoutMs) =>
-      runCommandSync(command, arguments_, {
-        env: { ...process.env, ...environment },
-        stdio: "inherit",
-        timeoutMs
-      }).status ?? 1,
-    fileExists: (filePath) => {
-      try {
-        accessSync(filePath, fsConstants.X_OK);
-        return statSync(filePath).isFile();
-      } catch {
-        return false;
-      }
-    },
-    platform: process.platform
-  };
+    return {
+        commandPath: (command) => resolveCommandOnPath(command),
+        capture: (command, arguments_, environment) => {
+            const result = runCommandSync(command, arguments_, {
+                stdio: ["ignore", "pipe", "ignore"],
+                env: { ...process.env, ...environment },
+                timeoutMs: 15_000
+            });
+            return result.status === 0 ? result.stdout.trim() : null;
+        },
+        run: (command, arguments_, environment, timeoutMs) =>
+            runCommandSync(command, arguments_, {
+                env: { ...process.env, ...environment },
+                stdio: "inherit",
+                timeoutMs
+            }).status ?? 1,
+        fileExists: (filePath) => {
+            try {
+                accessSync(filePath, fsConstants.X_OK);
+                return statSync(filePath).isFile();
+            } catch {
+                return false;
+            }
+        },
+        platform: process.platform
+    };
 }
 
-export function resolveDependencyOptions(
-  environment: NodeJS.ProcessEnv = process.env
-): DependencyOptions {
-  return {
-    cocoindexPackage: DEFAULT_COCOINDEX_PACKAGE,
-    codegraphcontextPackage: DEFAULT_CODEGRAPHCONTEXT_PACKAGE,
-    pythonLanguageServerPackage: DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE,
-    skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
-    skipCodeGraphContext:
-      environment.AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL === "1",
-    skipLanguageServer: environment.AUTODEV_SKIP_LSP_INSTALL === "1",
-    codegraphcontextBin: environment.AUTODEV_CODEGRAPHCONTEXT_BIN,
-    skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
-    skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
-    updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1"
-  };
+export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = process.env): DependencyOptions {
+    return {
+        cocoindexPackage: DEFAULT_COCOINDEX_PACKAGE,
+        codegraphcontextPackage: DEFAULT_CODEGRAPHCONTEXT_PACKAGE,
+        pythonLanguageServerPackage: DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE,
+        skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
+        skipCodeGraphContext: environment.AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL === "1",
+        skipLanguageServer: environment.AUTODEV_SKIP_LSP_INSTALL === "1",
+        codegraphcontextBin: environment.AUTODEV_CODEGRAPHCONTEXT_BIN,
+        skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
+        skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
+        updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1"
+    };
 }
 
 function fail(message: string): never {
-  throw new Error(message);
+    throw new Error(message);
 }
 
 /**
 Use the native Homebrew architecture even when AutoDev runs under Rosetta.
 */
 export function homebrewInvocation(
-  brew: string,
-  arguments_: readonly string[],
-  dependencies: Pick<
-    DependencyDependencies,
-    "platform" | "capture"
-  > = defaultDependencies()
+    brew: string,
+    arguments_: readonly string[],
+    dependencies: Pick<DependencyDependencies, "platform" | "capture"> = defaultDependencies()
 ): { command: string; args: string[] } {
-  const isTranslated =
-    dependencies.platform === "darwin" &&
-    dependencies.capture("sysctl", ["-n", "sysctl.proc_translated"]) === "1" &&
-    dependencies.capture("sysctl", ["-n", "hw.optional.arm64"]) === "1";
-  if (isTranslated) {
-    writeErrorLine(
-      "running Homebrew natively (this process is translated under Rosetta)"
-    );
-    return { command: "arch", args: ["-arm64", "brew", ...arguments_] };
-  }
-  return { command: brew, args: [...arguments_] };
-}
-
-function ensurePipx(
-  options: DependencyOptions,
-  dependencies: DependencyDependencies
-): string {
-  const existing = dependencies.commandPath("pipx");
-  if (existing) {
-    writeErrorLine(`ok pipx (${existing})`);
-    return existing;
-  }
-  if (options.skipPipx)
-    fail("pipx installation is disabled (AUTODEV_SKIP_PIPX_INSTALL=1)");
-
-  const brew = dependencies.commandPath("brew");
-  let userPipx: string | null = null;
-  if (brew) {
-    const { command, args } = homebrewInvocation(
-      brew,
-      ["install", "pipx"],
-      dependencies
-    );
-    writeErrorLine("installing pipx with Homebrew");
-    dependencies.run(command, args);
-  } else {
-    const python = dependencies.commandPath("python3");
-    if (!python)
-      fail("cannot install pipx automatically: python3 is unavailable");
-    writeErrorLine("installing pipx with pip --user");
-    if (
-      dependencies.run(python, ["-m", "pip", "install", "--user", "pipx"]) !== 0
-    ) {
-      fail(
-        "could not install pipx with pip --user; the Python environment may be externally managed (PEP 668)"
-      );
+    const isTranslated =
+        dependencies.platform === "darwin" &&
+        dependencies.capture("sysctl", ["-n", "sysctl.proc_translated"]) === "1" &&
+        dependencies.capture("sysctl", ["-n", "hw.optional.arm64"]) === "1";
+    if (isTranslated) {
+        writeErrorLine("running Homebrew natively (this process is translated under Rosetta)");
+        return { command: "arch", args: ["-arm64", "brew", ...arguments_] };
     }
-    const userBase = dependencies.capture(python, [
-      "-m",
-      "site",
-      "--user-base"
-    ]);
-    userPipx = userBase ? path.join(userBase, "bin", "pipx") : null;
-  }
-
-  const refreshed =
-    dependencies.commandPath("pipx") ??
-    (userPipx && dependencies.fileExists(userPipx) ? userPipx : null) ??
-    ["/opt/homebrew/bin/pipx", "/usr/local/bin/pipx"].find((filePath) =>
-      dependencies.fileExists(filePath)
-    );
-  if (!refreshed) fail("pipx installation did not put pipx on PATH");
-  dependencies.run(refreshed, ["ensurepath"]);
-  writeErrorLine(`ok pipx installed (${refreshed})`);
-  return refreshed;
+    return { command: brew, args: [...arguments_] };
 }
 
-function nativeBuildEnvironment(
-  dependencies: DependencyDependencies
-): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = {};
-  if (!process.env.SDKROOT && dependencies.platform === "darwin") {
-    const sdk = dependencies.capture("xcrun", ["--show-sdk-path"]);
-    if (sdk && existsSync(path.join(sdk, "usr", "include"))) {
-      writeErrorLine(`using macOS SDK at ${sdk} for native dependency builds`);
-      environment.SDKROOT = sdk;
+function ensurePipx(options: DependencyOptions, dependencies: DependencyDependencies): string {
+    const existing = dependencies.commandPath("pipx");
+    if (existing) {
+        writeErrorLine(`ok pipx (${existing})`);
+        return existing;
     }
-  }
-  if (
-    !process.env.CC &&
-    dependencies.platform === "darwin" &&
-    dependencies.fileExists("/usr/bin/clang")
-  ) {
-    const clangOnPath = dependencies.commandPath("clang");
-    const clangOnPathVersion = clangOnPath
-      ? (dependencies.capture(clangOnPath, ["--version"]) ?? "")
-      : "";
-    if (!clangOnPathVersion.includes("Apple clang")) {
-      writeErrorLine(
-        "using /usr/bin/clang for native builds (the clang on PATH is not Apple clang)"
-      );
-      environment.CC = "/usr/bin/clang";
-      environment.CXX = "/usr/bin/clang++";
+    if (options.skipPipx) fail("pipx installation is disabled (AUTODEV_SKIP_PIPX_INSTALL=1)");
+
+    const brew = dependencies.commandPath("brew");
+    let userPipx: string | null = null;
+    if (brew) {
+        const { command, args } = homebrewInvocation(brew, ["install", "pipx"], dependencies);
+        writeErrorLine("installing pipx with Homebrew");
+        dependencies.run(command, args);
+    } else {
+        const python = dependencies.commandPath("python3");
+        if (!python) fail("cannot install pipx automatically: python3 is unavailable");
+        writeErrorLine("installing pipx with pip --user");
+        if (dependencies.run(python, ["-m", "pip", "install", "--user", "pipx"]) !== 0) {
+            fail("could not install pipx with pip --user; the Python environment may be externally managed (PEP 668)");
+        }
+        const userBase = dependencies.capture(python, ["-m", "site", "--user-base"]);
+        userPipx = userBase ? path.join(userBase, "bin", "pipx") : null;
     }
-  }
-  return environment;
+
+    const refreshed =
+        dependencies.commandPath("pipx") ??
+        (userPipx && dependencies.fileExists(userPipx) ? userPipx : null) ??
+        ["/opt/homebrew/bin/pipx", "/usr/local/bin/pipx"].find((filePath) => dependencies.fileExists(filePath));
+    if (!refreshed) fail("pipx installation did not put pipx on PATH");
+    dependencies.run(refreshed, ["ensurepath"]);
+    writeErrorLine(`ok pipx installed (${refreshed})`);
+    return refreshed;
 }
 
-export function installCocoIndex(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies()
-): number {
-  if (options.skipCocoIndex) {
-    writeErrorLine(
-      "skipping CocoIndex Code installation (AUTODEV_SKIP_COCOINDEX_INSTALL=1)"
-    );
-    return 0;
-  }
-  const existing = dependencies.commandPath("ccc");
-  if (existing) {
-    writeErrorLine(`ok CocoIndex Code executable (${existing})`);
-    return 0;
-  }
-  const pipx = ensurePipx(options, dependencies);
-  writeErrorLine(
-    `installing CocoIndex Code with pipx (${options.cocoindexPackage})`
-  );
-  return dependencies.run(
-    pipx,
-    ["install", options.cocoindexPackage],
-    nativeBuildEnvironment(dependencies)
-  );
-}
-
-export function installCodeGraphContext(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies()
-): number {
-  if (options.skipCodeGraphContext) {
-    writeErrorLine(
-      "skipping CodeGraphContext installation (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)"
-    );
-    return 0;
-  }
-  const configured = options.codegraphcontextBin;
-  if (configured) {
-    if (dependencies.fileExists(configured)) {
-      writeErrorLine(`ok CodeGraphContext executable (${configured})`);
-      return 0;
+function nativeBuildEnvironment(dependencies: DependencyDependencies): NodeJS.ProcessEnv {
+    const environment: NodeJS.ProcessEnv = {};
+    if (!process.env.SDKROOT && dependencies.platform === "darwin") {
+        const sdk = dependencies.capture("xcrun", ["--show-sdk-path"]);
+        if (sdk && existsSync(path.join(sdk, "usr", "include"))) {
+            writeErrorLine(`using macOS SDK at ${sdk} for native dependency builds`);
+            environment.SDKROOT = sdk;
+        }
     }
-    fail(
-      `CodeGraphContext executable is missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`
-    );
-  }
-  const existing = dependencies.commandPath("codegraphcontext");
-  if (existing) {
-    writeErrorLine(`ok CodeGraphContext executable (${existing})`);
-    return 0;
-  }
-  const pipx = ensurePipx(options, dependencies);
-  writeErrorLine(
-    `installing CodeGraphContext with pipx (${options.codegraphcontextPackage})`
-  );
-  return dependencies.run(
-    pipx,
-    ["install", options.codegraphcontextPackage],
-    nativeBuildEnvironment(dependencies)
-  );
+    if (!process.env.CC && dependencies.platform === "darwin" && dependencies.fileExists("/usr/bin/clang")) {
+        const clangOnPath = dependencies.commandPath("clang");
+        const clangOnPathVersion = clangOnPath ? (dependencies.capture(clangOnPath, ["--version"]) ?? "") : "";
+        if (!clangOnPathVersion.includes("Apple clang")) {
+            writeErrorLine("using /usr/bin/clang for native builds (the clang on PATH is not Apple clang)");
+            environment.CC = "/usr/bin/clang";
+            environment.CXX = "/usr/bin/clang++";
+        }
+    }
+    return environment;
 }
 
-export function installPythonLanguageServer(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies()
-): number {
-  if (options.skipLanguageServer) {
-    writeErrorLine(
-      "skipping Python language-server installation (AUTODEV_SKIP_LSP_INSTALL=1)"
-    );
-    return 0;
-  }
-  const existing = dependencies.commandPath("pylsp");
-  if (existing) {
-    writeErrorLine(`ok Python language server (${existing})`);
-    return 0;
-  }
-  const pipx = ensurePipx(options, dependencies);
-  writeErrorLine(
-    `installing Python language server with pipx (${options.pythonLanguageServerPackage})`
-  );
-  return dependencies.run(pipx, [
-    "install",
-    options.pythonLanguageServerPackage
-  ]);
+export function installCocoIndex(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+    if (options.skipCocoIndex) {
+        writeErrorLine("skipping CocoIndex Code installation (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
+        return 0;
+    }
+    const existing = dependencies.commandPath("ccc");
+    if (existing) {
+        writeErrorLine(`ok CocoIndex Code executable (${existing})`);
+        return 0;
+    }
+    const pipx = ensurePipx(options, dependencies);
+    writeErrorLine(`installing CocoIndex Code with pipx (${options.cocoindexPackage})`);
+    return dependencies.run(pipx, ["install", options.cocoindexPackage], nativeBuildEnvironment(dependencies));
+}
+
+export function installCodeGraphContext(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+    if (options.skipCodeGraphContext) {
+        writeErrorLine("skipping CodeGraphContext installation (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)");
+        return 0;
+    }
+    const configured = options.codegraphcontextBin;
+    if (configured) {
+        if (dependencies.fileExists(configured)) {
+            writeErrorLine(`ok CodeGraphContext executable (${configured})`);
+            return 0;
+        }
+        fail(`CodeGraphContext executable is missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`);
+    }
+    const existing = dependencies.commandPath("codegraphcontext");
+    if (existing) {
+        writeErrorLine(`ok CodeGraphContext executable (${existing})`);
+        return 0;
+    }
+    const pipx = ensurePipx(options, dependencies);
+    writeErrorLine(`installing CodeGraphContext with pipx (${options.codegraphcontextPackage})`);
+    return dependencies.run(pipx, ["install", options.codegraphcontextPackage], nativeBuildEnvironment(dependencies));
+}
+
+export function installPythonLanguageServer(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+    if (options.skipLanguageServer) {
+        writeErrorLine("skipping Python language-server installation (AUTODEV_SKIP_LSP_INSTALL=1)");
+        return 0;
+    }
+    const existing = dependencies.commandPath("pylsp");
+    if (existing) {
+        writeErrorLine(`ok Python language server (${existing})`);
+        return 0;
+    }
+    const pipx = ensurePipx(options, dependencies);
+    writeErrorLine(`installing Python language server with pipx (${options.pythonLanguageServerPackage})`);
+    return dependencies.run(pipx, ["install", options.pythonLanguageServerPackage]);
 }
 
 /**
 Probe the resolved native executable without starting its background updater.
 */
-function agyVersion(
-  binary: string,
-  dependencies: DependencyDependencies,
-  environment: NodeJS.ProcessEnv
-): string | null {
-  if (!dependencies.fileExists(binary)) return null;
-  return (
-    AGY_VERSION_PATTERN.exec(
-      dependencies.capture(binary, ["--version"], {
-        ...environment,
-        AGY_CLI_DISABLE_AUTO_UPDATE: "true"
-      }) ?? ""
-    )?.[0] ?? null
-  );
+function agyVersion(binary: string, dependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): string | null {
+    if (!dependencies.fileExists(binary)) return null;
+    return (
+        AGY_VERSION_PATTERN.exec(
+            dependencies.capture(binary, ["--version"], {
+                ...environment,
+                AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+            }) ?? ""
+        )?.[0] ?? null
+    );
 }
 
 /**
@@ -331,236 +237,178 @@ or bootstrap it from the official HTTPS installer. An explicit override is
 operator-owned and is never installed over or upgraded by AutoDev.
 */
 export function installAntigravity(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies(),
-  environment: NodeJS.ProcessEnv = process.env
+    options = resolveDependencyOptions(),
+    dependencies = defaultDependencies(),
+    environment: NodeJS.ProcessEnv = process.env
 ): number {
-  if (options.skipAntigravity) {
-    writeErrorLine(
-      "skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)"
-    );
-    return 0;
-  }
-  const binary = resolveAgyBinary(environment);
-  const version = agyVersion(binary, dependencies, environment);
-  if (environment.AGY_CLI_PATH?.trim()) {
-    if (!version) fail(`Antigravity CLI override is not runnable: ${binary}`);
-    writeErrorLine(
-      `ok Antigravity CLI ${version} (${binary}; operator override)`
-    );
-    return 0;
-  }
-  if (version && !options.updateAntigravity) {
-    writeErrorLine(`ok Antigravity CLI ${version} (${binary})`);
-    return 0;
-  }
-  if (version) {
-    writeErrorLine(`updating Antigravity CLI (${version})`);
-    if (
-      dependencies.run(
-        binary,
-        ["update"],
-        environment,
-        AGY_INSTALL_TIMEOUT_MS
-      ) !== 0
-    )
-      fail("Antigravity CLI update failed");
-  } else {
-    if (dependencies.platform !== "darwin" && dependencies.platform !== "linux")
-      fail("automatic Antigravity CLI installation supports macOS and Linux");
-    const curl = dependencies.commandPath("curl");
-    const bash = dependencies.commandPath("bash");
-    if (!curl || !bash)
-      fail("Antigravity CLI installation requires curl and bash");
-    const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
-    try {
-      const script = path.join(directory, "install.sh");
-      writeErrorLine(
-        "installing Antigravity CLI from Google's official installer"
-      );
-      if (
-        dependencies.run(
-          curl,
-          [
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "60",
-            "--output",
-            script,
-            AGY_INSTALLER_URL
-          ],
-          environment,
-          65_000
-        ) !== 0
-      )
-        fail("Antigravity CLI installer download failed");
-      if (
-        dependencies.run(
-          bash,
-          [script],
-          environment,
-          AGY_INSTALL_TIMEOUT_MS
-        ) !== 0
-      )
-        fail("Antigravity CLI installation failed");
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
+    if (options.skipAntigravity) {
+        writeErrorLine("skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)");
+        return 0;
     }
-  }
-  const installed = agyVersion(binary, dependencies, environment);
-  if (!installed)
-    fail(
-      `Antigravity CLI installation did not produce a runnable executable: ${binary}`
-    );
-  writeErrorLine(`ok Antigravity CLI ${installed} (${binary})`);
-  return 0;
+    const binary = resolveAgyBinary(environment);
+    const version = agyVersion(binary, dependencies, environment);
+    if (environment.AGY_CLI_PATH?.trim()) {
+        if (!version) fail(`Antigravity CLI override is not runnable: ${binary}`);
+        writeErrorLine(`ok Antigravity CLI ${version} (${binary}; operator override)`);
+        return 0;
+    }
+    if (version && !options.updateAntigravity) {
+        writeErrorLine(`ok Antigravity CLI ${version} (${binary})`);
+        return 0;
+    }
+    if (version) {
+        writeErrorLine(`updating Antigravity CLI (${version})`);
+        if (dependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI update failed");
+    } else {
+        if (dependencies.platform !== "darwin" && dependencies.platform !== "linux")
+            fail("automatic Antigravity CLI installation supports macOS and Linux");
+        const curl = dependencies.commandPath("curl");
+        const bash = dependencies.commandPath("bash");
+        if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
+        const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
+        try {
+            const script = path.join(directory, "install.sh");
+            writeErrorLine("installing Antigravity CLI from Google's official installer");
+            if (
+                dependencies.run(
+                    curl,
+                    [
+                        "--fail",
+                        "--silent",
+                        "--show-error",
+                        "--location",
+                        "--proto",
+                        "=https",
+                        "--proto-redir",
+                        "=https",
+                        "--connect-timeout",
+                        "15",
+                        "--max-time",
+                        "60",
+                        "--output",
+                        script,
+                        AGY_INSTALLER_URL
+                    ],
+                    environment,
+                    65_000
+                ) !== 0
+            )
+                fail("Antigravity CLI installer download failed");
+            if (dependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
+        } finally {
+            rmSync(directory, { recursive: true, force: true });
+        }
+    }
+    const installed = agyVersion(binary, dependencies, environment);
+    if (!installed) fail(`Antigravity CLI installation did not produce a runnable executable: ${binary}`);
+    writeErrorLine(`ok Antigravity CLI ${installed} (${binary})`);
+    return 0;
 }
 
 export function checkAntigravity(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies(),
-  environment: NodeJS.ProcessEnv = process.env
+    options = resolveDependencyOptions(),
+    dependencies = defaultDependencies(),
+    environment: NodeJS.ProcessEnv = process.env
 ): number {
-  if (options.skipAntigravity) {
-    writeLine("skipping Antigravity CLI check (AUTODEV_SKIP_AGY_INSTALL=1)");
+    if (options.skipAntigravity) {
+        writeLine("skipping Antigravity CLI check (AUTODEV_SKIP_AGY_INSTALL=1)");
+        return 0;
+    }
+    const binary = resolveAgyBinary(environment);
+    const version = agyVersion(binary, dependencies, environment);
+    if (!version) {
+        writeLine(`missing or unreadable Antigravity CLI at ${binary}; run the AutoDev installer`);
+        return 1;
+    }
+    writeLine(`ok Antigravity CLI ${version} (${binary})`);
     return 0;
-  }
-  const binary = resolveAgyBinary(environment);
-  const version = agyVersion(binary, dependencies, environment);
-  if (!version) {
-    writeLine(
-      `missing or unreadable Antigravity CLI at ${binary}; run the AutoDev installer`
-    );
-    return 1;
-  }
-  writeLine(`ok Antigravity CLI ${version} (${binary})`);
-  return 0;
 }
 
-export function checkCocoIndex(
-  options = resolveDependencyOptions(),
-  environment: NodeJS.ProcessEnv = process.env
-): number {
-  if (options.skipCocoIndex) {
-    writeLine(
-      "skipping CocoIndex Code executable check (AUTODEV_SKIP_COCOINDEX_INSTALL=1)"
-    );
-    return 0;
-  }
-  // The same resolution the MCP launcher uses, because the launcher is what
-  // has to run the tool. pipx installs into `~/.local/bin`, which a shell
-  // profile puts on PATH and a bare process does not, so a PATH-only lookup
-  // reported an installed tool as missing.
-  const existing = resolveCocoIndexBinary(environment);
-  if (existing) {
-    writeLine(`ok CocoIndex Code executable (${existing})`);
-    return 0;
-  }
-  writeLine(
-    "missing CocoIndex Code executable ccc (run the installer without AUTODEV_SKIP_COCOINDEX_INSTALL)"
-  );
-  return 1;
+export function checkCocoIndex(options = resolveDependencyOptions(), environment: NodeJS.ProcessEnv = process.env): number {
+    if (options.skipCocoIndex) {
+        writeLine("skipping CocoIndex Code executable check (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
+        return 0;
+    }
+    // The same resolution the MCP launcher uses, because the launcher is what
+    // has to run the tool. pipx installs into `~/.local/bin`, which a shell
+    // profile puts on PATH and a bare process does not, so a PATH-only lookup
+    // reported an installed tool as missing.
+    const existing = resolveCocoIndexBinary(environment);
+    if (existing) {
+        writeLine(`ok CocoIndex Code executable (${existing})`);
+        return 0;
+    }
+    writeLine("missing CocoIndex Code executable ccc (run the installer without AUTODEV_SKIP_COCOINDEX_INSTALL)");
+    return 1;
 }
 
 export function checkCodeGraphContext(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies(),
-  environment: NodeJS.ProcessEnv = process.env
+    options = resolveDependencyOptions(),
+    dependencies = defaultDependencies(),
+    environment: NodeJS.ProcessEnv = process.env
 ): number {
-  if (options.skipCodeGraphContext) {
-    writeLine(
-      "skipping CodeGraphContext executable check (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)"
-    );
-    return 0;
-  }
-  const configured = options.codegraphcontextBin;
-  if (configured) {
-    if (dependencies.fileExists(configured)) {
-      writeLine(`ok CodeGraphContext executable (${configured})`);
-      return 0;
+    if (options.skipCodeGraphContext) {
+        writeLine("skipping CodeGraphContext executable check (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)");
+        return 0;
     }
-    writeLine(
-      `missing CodeGraphContext executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`
-    );
+    const configured = options.codegraphcontextBin;
+    if (configured) {
+        if (dependencies.fileExists(configured)) {
+            writeLine(`ok CodeGraphContext executable (${configured})`);
+            return 0;
+        }
+        writeLine(`missing CodeGraphContext executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`);
+        return 1;
+    }
+    // The same resolution the MCP launcher uses, because the launcher is what
+    // has to run the tool. pipx installs into `~/.local/bin`, which a shell
+    // profile puts on PATH and a bare process does not, so a PATH-only lookup
+    // reported an installed tool as missing -- and then the graph database
+    // check beside it answered, which is how a working dependency was reported
+    // as missing while the thing that depends on it worked.
+    const existing = resolveCodeGraphContextBinary(environment);
+    if (existing) {
+        writeLine(`ok CodeGraphContext executable (${existing})`);
+        return 0;
+    }
+    writeLine("missing CodeGraphContext executable codegraphcontext (run the installer without AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL)");
     return 1;
-  }
-  // The same resolution the MCP launcher uses, because the launcher is what
-  // has to run the tool. pipx installs into `~/.local/bin`, which a shell
-  // profile puts on PATH and a bare process does not, so a PATH-only lookup
-  // reported an installed tool as missing -- and then the graph database
-  // check beside it answered, which is how a working dependency was reported
-  // as missing while the thing that depends on it worked.
-  const existing = resolveCodeGraphContextBinary(environment);
-  if (existing) {
-    writeLine(`ok CodeGraphContext executable (${existing})`);
-    return 0;
-  }
-  writeLine(
-    "missing CodeGraphContext executable codegraphcontext (run the installer without AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL)"
-  );
-  return 1;
 }
 
-export function checkPythonLanguageServer(
-  options = resolveDependencyOptions(),
-  dependencies = defaultDependencies()
-): number {
-  if (options.skipLanguageServer) {
-    writeLine(
-      "skipping Python language-server check (AUTODEV_SKIP_LSP_INSTALL=1)"
-    );
-    return 0;
-  }
-  const existing = dependencies.commandPath("pylsp");
-  if (existing) {
-    writeLine(`ok Python language server (${existing})`);
-    return 0;
-  }
-  writeLine(
-    "missing Python language server pylsp (run the installer without AUTODEV_SKIP_LSP_INSTALL)"
-  );
-  return 1;
+export function checkPythonLanguageServer(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+    if (options.skipLanguageServer) {
+        writeLine("skipping Python language-server check (AUTODEV_SKIP_LSP_INSTALL=1)");
+        return 0;
+    }
+    const existing = dependencies.commandPath("pylsp");
+    if (existing) {
+        writeLine(`ok Python language server (${existing})`);
+        return 0;
+    }
+    writeLine("missing Python language server pylsp (run the installer without AUTODEV_SKIP_LSP_INSTALL)");
+    return 1;
 }
 
 function cli(argv: string[]): number {
-  const options = resolveDependencyOptions();
-  if (argv[0] === "install-antigravity" && argv.length === 1)
-    return installAntigravity(options);
-  if (argv[0] === "check-antigravity" && argv.length === 1)
-    return checkAntigravity(options);
-  if (argv[0] === "install-cocoindex" && argv.length === 1)
-    return installCocoIndex(options);
-  if (argv[0] === "install-codegraphcontext" && argv.length === 1)
-    return installCodeGraphContext(options);
-  if (argv[0] === "install-pylsp" && argv.length === 1)
-    return installPythonLanguageServer(options);
-  if (argv[0] === "check-cocoindex" && argv.length === 1)
-    return checkCocoIndex(options);
-  if (argv[0] === "check-codegraphcontext" && argv.length === 1)
-    return checkCodeGraphContext(options);
-  if (argv[0] === "check-pylsp" && argv.length === 1)
-    return checkPythonLanguageServer(options);
-  throw new Error(
-    "usage: dependencies install-antigravity|check-antigravity|install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
-  );
+    const options = resolveDependencyOptions();
+    if (argv[0] === "install-antigravity" && argv.length === 1) return installAntigravity(options);
+    if (argv[0] === "check-antigravity" && argv.length === 1) return checkAntigravity(options);
+    if (argv[0] === "install-cocoindex" && argv.length === 1) return installCocoIndex(options);
+    if (argv[0] === "install-codegraphcontext" && argv.length === 1) return installCodeGraphContext(options);
+    if (argv[0] === "install-pylsp" && argv.length === 1) return installPythonLanguageServer(options);
+    if (argv[0] === "check-cocoindex" && argv.length === 1) return checkCocoIndex(options);
+    if (argv[0] === "check-codegraphcontext" && argv.length === 1) return checkCodeGraphContext(options);
+    if (argv[0] === "check-pylsp" && argv.length === 1) return checkPythonLanguageServer(options);
+    throw new Error(
+        "usage: dependencies install-antigravity|check-antigravity|install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
+    );
 }
 
 if (isEntryPoint(import.meta.url)) {
-  try {
-    process.exitCode = cli(process.argv.slice(2));
-  } catch (error) {
-    writeErrorLine(
-      `dependencies: ${error instanceof Error ? error.message : String(error)}`
-    );
-    process.exitCode = 1;
-  }
+    try {
+        process.exitCode = cli(process.argv.slice(2));
+    } catch (error) {
+        writeErrorLine(`dependencies: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+    }
 }

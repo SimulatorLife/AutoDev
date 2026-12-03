@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import sandboxConfig, {
-  expectTimeoutMs
-} from "../playwright.sandbox.config.ts";
+import sandboxConfig, { expectTimeoutMs } from "../playwright.sandbox.config.ts";
 
 /**
 The sandbox configuration's clocks are real clocks.
@@ -28,53 +26,49 @@ the function is pinned here.
 const ORIGINAL = process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
 
 function withEnvironment(value: string | undefined): number {
-  if (value === undefined) {
-    delete process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
-  } else {
-    process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT = value;
-  }
-  try {
-    return expectTimeoutMs();
-  } finally {
-    if (ORIGINAL === undefined) {
-      delete process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
+    if (value === undefined) {
+        delete process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
     } else {
-      process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT = ORIGINAL;
+        process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT = value;
     }
-  }
+    try {
+        return expectTimeoutMs();
+    } finally {
+        if (ORIGINAL === undefined) {
+            delete process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
+        } else {
+            process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT = ORIGINAL;
+        }
+    }
 }
 
 test("the expect timeout is a number of milliseconds, not NaN", () => {
-  assert.equal(withEnvironment(undefined), 15_000);
-  assert.equal(withEnvironment("90000"), 90_000);
-  // The separator the language's own literals use, in a string.
-  assert.equal(withEnvironment("90_000"), 90_000);
+    assert.equal(withEnvironment(undefined), 15_000);
+    assert.equal(withEnvironment("90000"), 90_000);
+    // The separator the language's own literals use, in a string.
+    assert.equal(withEnvironment("90_000"), 90_000);
 });
 
 test("an unreadable timeout falls back to the default rather than to no timeout", () => {
-  assert.equal(withEnvironment("not a number"), 15_000);
-  assert.equal(withEnvironment(""), 15_000);
-  assert.equal(withEnvironment("0"), 15_000);
-  assert.equal(withEnvironment("-1"), 15_000);
+    assert.equal(withEnvironment("not a number"), 15_000);
+    assert.equal(withEnvironment(""), 15_000);
+    assert.equal(withEnvironment("0"), 15_000);
+    assert.equal(withEnvironment("-1"), 15_000);
 });
 
 test("the configuration's own expect timeout is finite and positive", () => {
-  const timeout = sandboxConfig.expect?.timeout;
-  assert.equal(
-    typeof timeout,
-    "number",
-    "the configuration must carry a numeric expect timeout"
-  );
-  assert.ok(
-    typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0,
-    `the expect timeout must be finite and positive, got ${String(timeout)}`
-  );
+    const timeout = sandboxConfig.expect?.timeout;
+    assert.equal(typeof timeout, "number", "the configuration must carry a numeric expect timeout");
+    assert.ok(
+        typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0,
+        `the expect timeout must be finite and positive, got ${String(timeout)}`
+    );
 });
 
 test("the configuration's test timeout is finite and positive", () => {
-  const timeout = sandboxConfig.timeout;
-  assert.ok(
-    typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0,
-    `the test timeout must be finite and positive, got ${String(timeout)}`
-  );
+    const timeout = sandboxConfig.timeout;
+    assert.ok(
+        typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0,
+        `the test timeout must be finite and positive, got ${String(timeout)}`
+    );
 });

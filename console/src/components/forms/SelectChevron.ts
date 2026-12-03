@@ -10,8 +10,7 @@ The shared select chrome reserves 32px of right padding for the chevron, so a
 select that wears the shared chrome without drawing one reads as a text field
 with a mystery gap in it.
 */
-export const SELECT_CONTROL_WRAPPER_CLASS =
-  "relative inline-flex min-w-0 max-w-full items-center";
+export const SELECT_CONTROL_WRAPPER_CLASS = "relative inline-flex min-w-0 max-w-full items-center";
 
 /**
 The same wrapper for a select that fills its column.
@@ -21,8 +20,7 @@ span that column. `inline-flex` would shrink it to its widest option, which
 is how a row of assignment selects ended up with a different width per row.
 The select carries `w-full` alongside it.
 */
-export const SELECT_CONTROL_BLOCK_WRAPPER_CLASS =
-  "relative flex min-w-0 max-w-full items-center";
+export const SELECT_CONTROL_BLOCK_WRAPPER_CLASS = "relative flex min-w-0 max-w-full items-center";
 
 /**
 The drawn chevron that tells the operator a control opens a list.
@@ -42,13 +40,12 @@ Stroke weight stays at the set's 2 -- it used to be hand-set to 2.5 here,
 which made this the one visibly heavier mark in the product.
 */
 export function SelectChevron(): React.JSX.Element {
-  return React.createElement(
-    "span",
-    {
-      className:
-        "pointer-events-none absolute right-2 flex items-center text-fg-muted",
-      "aria-hidden": true
-    },
-    React.createElement(Icon, { name: "chevronDown", size: 12 })
-  );
+    return React.createElement(
+        "span",
+        {
+            className: "pointer-events-none absolute right-2 flex items-center text-fg-muted",
+            "aria-hidden": true
+        },
+        React.createElement(Icon, { name: "chevronDown", size: 12 })
+    );
 }

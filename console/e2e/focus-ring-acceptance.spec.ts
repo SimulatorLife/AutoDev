@@ -38,7 +38,7 @@ const ROUTES = SWEEP_ROUTES;
 The controls the keyboard can reach.
 */
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
 A short window, because that is where a ring gets cut.
@@ -53,87 +53,65 @@ ring would be clipped.
 test.use({ viewport: { width: 1280, height: 600 } });
 
 for (const path of ROUTES) {
-  test(`${path} draws the focus ring whole`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} draws the focus ring whole`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    const cut = await page.evaluate((focusable) => {
-      const findings: string[] = [];
-      const controls = Array.from(
-        document.querySelectorAll<HTMLElement>(focusable)
-      ).filter(
-        (element) =>
-          element.getClientRects().length > 0 && element.checkVisibility()
-      );
-      for (const element of controls) {
-        // Focusing moves the control into view, which is where the operator
-        // would meet it, and it scrolls the page the way the keyboard would.
-        element.focus();
-        const style = getComputedStyle(element);
-        const reach =
-          (Number(style.outlineOffset.replace(/px$/u, "")) || 0) +
-          (Number(style.outlineWidth.replace(/px$/u, "")) || 0);
-        if (reach <= 0) continue;
-        const rect = element.getBoundingClientRect();
+        const cut = await page.evaluate((focusable) => {
+            const findings: string[] = [];
+            const controls = Array.from(document.querySelectorAll<HTMLElement>(focusable)).filter(
+                (element) => element.getClientRects().length > 0 && element.checkVisibility()
+            );
+            for (const element of controls) {
+                // Focusing moves the control into view, which is where the operator
+                // would meet it, and it scrolls the page the way the keyboard would.
+                element.focus();
+                const style = getComputedStyle(element);
+                const reach = (Number(style.outlineOffset.replace(/px$/u, "")) || 0) + (Number(style.outlineWidth.replace(/px$/u, "")) || 0);
+                if (reach <= 0) continue;
+                const rect = element.getBoundingClientRect();
 
-        // The nearest region that clips decides how much of the ring is
-        // painted.
-        let clip: DOMRect | null = null;
-        for (
-          let node = element.parentElement;
-          node !== null;
-          node = node.parentElement
-        ) {
-          const nodeStyle = getComputedStyle(node);
-          if (
-            nodeStyle.overflowX === "visible" &&
-            nodeStyle.overflowY === "visible" &&
-            nodeStyle.overflow === "visible"
-          ) {
-            continue;
-          }
-          const box = node.getBoundingClientRect();
-          clip =
-            clip === null
-              ? box
-              : new DOMRect(
-                  Math.max(clip.left, box.left),
-                  Math.max(clip.top, box.top),
-                  Math.min(clip.right, box.right),
-                  Math.min(clip.bottom, box.bottom)
+                // The nearest region that clips decides how much of the ring is
+                // painted.
+                let clip: DOMRect | null = null;
+                for (let node = element.parentElement; node !== null; node = node.parentElement) {
+                    const nodeStyle = getComputedStyle(node);
+                    if (nodeStyle.overflowX === "visible" && nodeStyle.overflowY === "visible" && nodeStyle.overflow === "visible") {
+                        continue;
+                    }
+                    const box = node.getBoundingClientRect();
+                    clip =
+                        clip === null
+                            ? box
+                            : new DOMRect(
+                                  Math.max(clip.left, box.left),
+                                  Math.max(clip.top, box.top),
+                                  Math.min(clip.right, box.right),
+                                  Math.min(clip.bottom, box.bottom)
+                              );
+                }
+                if (clip === null) continue;
+
+                // A control that is taller than the region that holds it is a
+                // control that scrolls: its ring is cut by the region because the
+                // control is not all there, and that is not a cut ring.
+                const isFullyInside =
+                    rect.left >= clip.left - 0.5 && rect.right <= clip.right + 0.5 && rect.top >= clip.top - 0.5 && rect.bottom <= clip.bottom + 0.5;
+                if (!isFullyInside) continue;
+
+                const cutTop = clip.top - (rect.top - reach);
+                const cutBottom = rect.bottom + reach - clip.bottom;
+                if (cutTop <= 0.5 && cutBottom <= 0.5) continue;
+                const name = element.getAttribute("aria-label") ?? element.textContent?.trim().slice(0, 30) ?? "";
+                findings.push(
+                    `<${element.tagName.toLowerCase()}> "${name}" loses ${Math.round(
+                        Math.max(cutTop, cutBottom)
+                    )}px of its ring to the edge of a scrolling region`
                 );
-        }
-        if (clip === null) continue;
+            }
+            return findings;
+        }, FOCUSABLE);
 
-        // A control that is taller than the region that holds it is a
-        // control that scrolls: its ring is cut by the region because the
-        // control is not all there, and that is not a cut ring.
-        const isFullyInside =
-          rect.left >= clip.left - 0.5 &&
-          rect.right <= clip.right + 0.5 &&
-          rect.top >= clip.top - 0.5 &&
-          rect.bottom <= clip.bottom + 0.5;
-        if (!isFullyInside) continue;
-
-        const cutTop = clip.top - (rect.top - reach);
-        const cutBottom = rect.bottom + reach - clip.bottom;
-        if (cutTop <= 0.5 && cutBottom <= 0.5) continue;
-        const name =
-          element.getAttribute("aria-label") ??
-          element.textContent?.trim().slice(0, 30) ??
-          "";
-        findings.push(
-          `<${element.tagName.toLowerCase()}> "${name}" loses ${Math.round(
-            Math.max(cutTop, cutBottom)
-          )}px of its ring to the edge of a scrolling region`
-        );
-      }
-      return findings;
-    }, FOCUSABLE);
-
-    expect(
-      cut,
-      "a control that is flush against the edge of a scrolling region loses the edge of its focus ring to the clip"
-    ).toEqual([]);
-  });
+        expect(cut, "a control that is flush against the edge of a scrolling region loses the edge of its focus ring to the clip").toEqual([]);
+    });
 }

@@ -16,54 +16,46 @@ export const metadata: Metadata = { title: "Overview" };
 /**
 Awaits the slow source reads so the landing content can stream first.
 */
-async function OverviewSignalsSection({
-  config
-}: {
-  readonly config: ControlApiConfig | null;
-}): Promise<React.JSX.Element> {
-  const data = await readOverview(config);
-  return React.createElement(OverviewSignals, { data });
+async function OverviewSignalsSection({ config }: { readonly config: ControlApiConfig | null }): Promise<React.JSX.Element> {
+    const data = await readOverview(config);
+    return React.createElement(OverviewSignals, { data });
 }
 
 function OverviewSignalsLoading(): React.JSX.Element {
-  return React.createElement(
-    "p",
-    {
-      className: `${DETAIL_PANEL_CLASS} text-sm text-fg-secondary`,
-      "aria-busy": "true",
-      "data-overview-signals-loading": ""
-    },
-    "Reading live signals from the Runtime, providers, session rollouts and telemetry. No values are shown until each source reports."
-  );
+    return React.createElement(
+        "p",
+        {
+            className: `${DETAIL_PANEL_CLASS} text-sm text-fg-secondary`,
+            "aria-busy": "true",
+            "data-overview-signals-loading": ""
+        },
+        "Reading live signals from the Runtime, providers, session rollouts and telemetry. No values are shown until each source reports."
+    );
 }
 
 export default function OverviewPage(): React.JSX.Element {
-  const { section, config } = readNodeContext("/overview");
-  const signalsFallback = React.createElement(OverviewSignalsLoading);
-  const signalsContent = React.createElement(OverviewSignalsSection, {
-    config
-  });
-  const signalsSuspense = React.createElement(
-    React.Suspense,
-    { fallback: signalsFallback },
-    signalsContent
-  );
+    const { section, config } = readNodeContext("/overview");
+    const signalsFallback = React.createElement(OverviewSignalsLoading);
+    const signalsContent = React.createElement(OverviewSignalsSection, {
+        config
+    });
+    const signalsSuspense = React.createElement(React.Suspense, { fallback: signalsFallback }, signalsContent);
 
-  return React.createElement(
-    ConsolePageShell,
-    { section },
-    React.createElement(
-      PageBody,
-      { feature: "overview" },
-      React.createElement(LiveCountRefresh),
-      React.createElement(
-        "p",
-        {
-          className: `${DETAIL_PANEL_CLASS} text-sm leading-6 text-fg-secondary`
-        },
-        "Live Runtime activity, provider verdicts, recent failures and recent telemetry, each read from its owning source."
-      ),
-      signalsSuspense
-    )
-  );
+    return React.createElement(
+        ConsolePageShell,
+        { section },
+        React.createElement(
+            PageBody,
+            { feature: "overview" },
+            React.createElement(LiveCountRefresh),
+            React.createElement(
+                "p",
+                {
+                    className: `${DETAIL_PANEL_CLASS} text-sm leading-6 text-fg-secondary`
+                },
+                "Live Runtime activity, provider verdicts, recent failures and recent telemetry, each read from its owning source."
+            ),
+            signalsSuspense
+        )
+    );
 }

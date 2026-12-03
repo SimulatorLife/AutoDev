@@ -37,12 +37,12 @@ which applies bounds the project supplied or refuses to score.
 import { createHash } from "node:crypto";
 
 import {
-  buildPlaytestPolicyValidity,
-  type PlayerPolicyValidity,
-  type PlaytestBatch,
-  playtestHumanProxyRefusal,
-  type PlaytestPolicyCompetenceBounds,
-  playtestPolicyValidityHashInput
+    buildPlaytestPolicyValidity,
+    type PlayerPolicyValidity,
+    type PlaytestBatch,
+    playtestHumanProxyRefusal,
+    type PlaytestPolicyCompetenceBounds,
+    playtestPolicyValidityHashInput
 } from "@simulatorlife/autodev-core";
 
 /**
@@ -51,33 +51,29 @@ caller of an analysis tool. Absent today; when absent, every derived record
 is `unvalidated-synthetic`.
 */
 interface PlaytestPolicyHumanPreregistration {
-  /**
+    /**
   Held-out human decision-state ids, per policy. Absent keys mean none.
   */
-  readonly heldOutHumanStateIdsByPolicyId?: Readonly<
-    Record<string, readonly string[]>
-  >;
-  /**
+    readonly heldOutHumanStateIdsByPolicyId?: Readonly<Record<string, readonly string[]>>;
+    /**
   Preregistered acceptance bounds, per policy. Absent keys mean none.
   */
-  readonly boundsByPolicyId?: Readonly<
-    Record<string, PlaytestPolicyCompetenceBounds>
-  >;
+    readonly boundsByPolicyId?: Readonly<Record<string, PlaytestPolicyCompetenceBounds>>;
 }
 
 export interface DerivePlaytestPolicyValidityInput {
-  readonly batch: PlaytestBatch;
-  /**
+    readonly batch: PlaytestBatch;
+    /**
   Approved benchmark's `policyVersions`; declares what each policy id means.
   */
-  readonly policyVersions: Readonly<Record<string, string>>;
-  readonly preregistration?: PlaytestPolicyHumanPreregistration | undefined;
-  readonly createdAt: string;
+    readonly policyVersions: Readonly<Record<string, string>>;
+    readonly preregistration?: PlaytestPolicyHumanPreregistration | undefined;
+    readonly createdAt: string;
 }
 
 interface PlaytestDerivedPolicyValidity {
-  readonly validity: PlayerPolicyValidity;
-  /**
+    readonly validity: PlayerPolicyValidity;
+    /**
   SHA-256 over Core's canonical form of the record.
   
   This is the id a `competenceReportRefs` locator cites, so a benchmark can
@@ -85,18 +81,18 @@ interface PlaytestDerivedPolicyValidity {
   computed here because Core carries no hashing: `node:crypto` cannot be
   bundled into the browser-reachable console package.
   */
-  readonly validityId: string;
-  /**
+    readonly validityId: string;
+    /**
   The citable locator for this record, as a benchmark would write it.
   */
-  readonly locator: { readonly kind: "policy-validity"; readonly id: string };
-  /**
+    readonly locator: { readonly kind: "policy-validity"; readonly id: string };
+    /**
   §6's required downgrade sentence, or null when the policy passed.
   */
-  readonly humanProxyRefusal: string | null;
-  readonly observedEpisodes: number;
-  readonly observedOpportunities: number;
-  readonly eligibleOpportunities: number;
+    readonly humanProxyRefusal: string | null;
+    readonly observedEpisodes: number;
+    readonly observedOpportunities: number;
+    readonly eligibleOpportunities: number;
 }
 
 /**
@@ -106,54 +102,48 @@ Each is a fact about the run rather than a score, so a caller can tell an
 unmeasured policy from one that failed.
 */
 type PlaytestPolicyValiditySkipReason =
-  | "no-eligible-opportunities"
-  | "no-observed-episodes"
-  | "policy-version-undeclared"
-  | "schema-hashes-unavailable";
+    "no-eligible-opportunities" | "no-observed-episodes" | "policy-version-undeclared" | "schema-hashes-unavailable";
 
 interface PlaytestUnmeasurablePolicyCell {
-  readonly policyId: string;
-  readonly cohortId: string;
-  readonly policyVersion: string | null;
-  readonly reason: PlaytestPolicyValiditySkipReason;
+    readonly policyId: string;
+    readonly cohortId: string;
+    readonly policyVersion: string | null;
+    readonly reason: PlaytestPolicyValiditySkipReason;
 }
 
 export interface DerivePlaytestPolicyValidityResult {
-  readonly records: readonly PlaytestDerivedPolicyValidity[];
-  readonly unmeasurable: readonly PlaytestUnmeasurablePolicyCell[];
+    readonly records: readonly PlaytestDerivedPolicyValidity[];
+    readonly unmeasurable: readonly PlaytestUnmeasurablePolicyCell[];
 }
 
 interface CellTotals {
-  readonly eligibleOpportunities: number;
-  readonly observedOpportunities: number;
-  readonly observedEpisodes: number;
+    readonly eligibleOpportunities: number;
+    readonly observedOpportunities: number;
+    readonly observedEpisodes: number;
 }
 
 /**
 Stable order, so the same batch always yields byte-identical output.
 */
 const POLICY_COHORT_ORDER = new Intl.Collator("en", {
-  sensitivity: "variant",
-  numeric: true
+    sensitivity: "variant",
+    numeric: true
 });
 
 function byPolicyThenCohort(
-  left: { readonly policyId: string; readonly cohortId: string },
-  right: { readonly policyId: string; readonly cohortId: string }
+    left: { readonly policyId: string; readonly cohortId: string },
+    right: { readonly policyId: string; readonly cohortId: string }
 ): number {
-  return (
-    POLICY_COHORT_ORDER.compare(left.policyId, right.policyId) ||
-    POLICY_COHORT_ORDER.compare(left.cohortId, right.cohortId)
-  );
+    return POLICY_COHORT_ORDER.compare(left.policyId, right.policyId) || POLICY_COHORT_ORDER.compare(left.cohortId, right.cohortId);
 }
 
 function skip(
-  policyId: string,
-  cohortId: string,
-  policyVersion: string | null,
-  reason: PlaytestPolicyValiditySkipReason
+    policyId: string,
+    cohortId: string,
+    policyVersion: string | null,
+    reason: PlaytestPolicyValiditySkipReason
 ): PlaytestUnmeasurablePolicyCell {
-  return { policyId, cohortId, policyVersion, reason };
+    return { policyId, cohortId, policyVersion, reason };
 }
 
 /**
@@ -164,132 +154,96 @@ them against, because each is a comparison between the policy's behaviour and
 a person's. A rate computed from synthetic episodes would let a policy stand
 in for a player on the strength of its agreement with itself.
 */
-export function derivePlaytestPolicyValidity(
-  input: DerivePlaytestPolicyValidityInput
-): DerivePlaytestPolicyValidityResult {
-  const { batch, policyVersions, preregistration } = input;
-  const manifest = batch.coverageManifest;
+export function derivePlaytestPolicyValidity(input: DerivePlaytestPolicyValidityInput): DerivePlaytestPolicyValidityResult {
+    const { batch, policyVersions, preregistration } = input;
+    const manifest = batch.coverageManifest;
 
-  if (manifest === null) {
-    // No frozen manifest means nothing recorded what this batch observed, so
-    // there is no cell to name. The caller reports the missing basis itself.
-    return { records: [], unmeasurable: [] };
-  }
-
-  const totals = new Map<string, CellTotals>();
-  const pairs = new Map<string, { policyId: string; cohortId: string }>();
-  for (const cell of manifest.cells) {
-    const id = JSON.stringify([cell.policy, cell.cohort]);
-    pairs.set(id, { policyId: cell.policy, cohortId: cell.cohort });
-    const previous = totals.get(id);
-    totals.set(id, {
-      eligibleOpportunities:
-        (previous?.eligibleOpportunities ?? 0) + cell.eligibleOpportunities,
-      observedOpportunities:
-        (previous?.observedOpportunities ?? 0) + cell.observedOpportunities,
-      observedEpisodes:
-        (previous?.observedEpisodes ?? 0) + cell.observedEpisodes
-    });
-  }
-
-  const records: PlaytestDerivedPolicyValidity[] = [];
-  const unmeasurable: PlaytestUnmeasurablePolicyCell[] = [];
-
-  for (const pair of [...pairs.values()].sort(byPolicyThenCohort)) {
-    const counted = totals.get(
-      JSON.stringify([pair.policyId, pair.cohortId])
-    ) ?? {
-      eligibleOpportunities: 0,
-      observedOpportunities: 0,
-      observedEpisodes: 0
-    };
-    const policyVersion = policyVersions[pair.policyId] ?? null;
-
-    if (
-      batch.observationSchemaHash === null ||
-      batch.actionSchemaHash === null
-    ) {
-      // The adapter never completed capabilities, so the schemas this batch's
-      // observations would be judged against were never negotiated.
-      unmeasurable.push(
-        skip(
-          pair.policyId,
-          pair.cohortId,
-          policyVersion,
-          "schema-hashes-unavailable"
-        )
-      );
-      continue;
-    }
-    if (counted.observedEpisodes === 0) {
-      unmeasurable.push(
-        skip(
-          pair.policyId,
-          pair.cohortId,
-          policyVersion,
-          "no-observed-episodes"
-        )
-      );
-      continue;
-    }
-    if (counted.eligibleOpportunities === 0) {
-      // Nothing was eligible, so there is no coverage to measure. Scoring this
-      // as 0 would assert the policy was observed and never behaved.
-      unmeasurable.push(
-        skip(
-          pair.policyId,
-          pair.cohortId,
-          policyVersion,
-          "no-eligible-opportunities"
-        )
-      );
-      continue;
-    }
-    if (policyVersion === null) {
-      // Without a declared version the record could not be tied to what
-      // actually ran, so it would look checkable and not be.
-      unmeasurable.push(
-        skip(pair.policyId, pair.cohortId, null, "policy-version-undeclared")
-      );
-      continue;
+    if (manifest === null) {
+        // No frozen manifest means nothing recorded what this batch observed, so
+        // there is no cell to name. The caller reports the missing basis itself.
+        return { records: [], unmeasurable: [] };
     }
 
-    const validity = buildPlaytestPolicyValidity({
-      workspaceId: batch.workspaceId,
-      buildSha: batch.buildSha,
-      cohortId: pair.cohortId,
-      observationSchemaHash: batch.observationSchemaHash,
-      actionSchemaHash: batch.actionSchemaHash,
-      policyId: pair.policyId,
-      policyVersion,
-      heldOutHumanStateIds:
-        preregistration?.heldOutHumanStateIdsByPolicyId?.[pair.policyId] ?? [],
-      bounds: preregistration?.boundsByPolicyId?.[pair.policyId],
-      // Unmeasured is not zero: each of these compares the policy with a
-      // person, and this run measured no person.
-      legalityRate: null,
-      repeatability: null,
-      actionAgreement: null,
-      distributionDivergence: null,
-      coverage: counted.observedOpportunities / counted.eligibleOpportunities,
-      failureModes: [],
-      interval: null,
-      createdAt: input.createdAt
-    });
+    const totals = new Map<string, CellTotals>();
+    const pairs = new Map<string, { policyId: string; cohortId: string }>();
+    for (const cell of manifest.cells) {
+        const id = JSON.stringify([cell.policy, cell.cohort]);
+        pairs.set(id, { policyId: cell.policy, cohortId: cell.cohort });
+        const previous = totals.get(id);
+        totals.set(id, {
+            eligibleOpportunities: (previous?.eligibleOpportunities ?? 0) + cell.eligibleOpportunities,
+            observedOpportunities: (previous?.observedOpportunities ?? 0) + cell.observedOpportunities,
+            observedEpisodes: (previous?.observedEpisodes ?? 0) + cell.observedEpisodes
+        });
+    }
 
-    const validityId = createHash("sha256")
-      .update(playtestPolicyValidityHashInput(validity))
-      .digest("hex");
-    records.push({
-      validity,
-      validityId,
-      locator: { kind: "policy-validity", id: validityId },
-      humanProxyRefusal: playtestHumanProxyRefusal(validity),
-      observedEpisodes: counted.observedEpisodes,
-      observedOpportunities: counted.observedOpportunities,
-      eligibleOpportunities: counted.eligibleOpportunities
-    });
-  }
+    const records: PlaytestDerivedPolicyValidity[] = [];
+    const unmeasurable: PlaytestUnmeasurablePolicyCell[] = [];
 
-  return { records, unmeasurable };
+    for (const pair of [...pairs.values()].sort(byPolicyThenCohort)) {
+        const counted = totals.get(JSON.stringify([pair.policyId, pair.cohortId])) ?? {
+            eligibleOpportunities: 0,
+            observedOpportunities: 0,
+            observedEpisodes: 0
+        };
+        const policyVersion = policyVersions[pair.policyId] ?? null;
+
+        if (batch.observationSchemaHash === null || batch.actionSchemaHash === null) {
+            // The adapter never completed capabilities, so the schemas this batch's
+            // observations would be judged against were never negotiated.
+            unmeasurable.push(skip(pair.policyId, pair.cohortId, policyVersion, "schema-hashes-unavailable"));
+            continue;
+        }
+        if (counted.observedEpisodes === 0) {
+            unmeasurable.push(skip(pair.policyId, pair.cohortId, policyVersion, "no-observed-episodes"));
+            continue;
+        }
+        if (counted.eligibleOpportunities === 0) {
+            // Nothing was eligible, so there is no coverage to measure. Scoring this
+            // as 0 would assert the policy was observed and never behaved.
+            unmeasurable.push(skip(pair.policyId, pair.cohortId, policyVersion, "no-eligible-opportunities"));
+            continue;
+        }
+        if (policyVersion === null) {
+            // Without a declared version the record could not be tied to what
+            // actually ran, so it would look checkable and not be.
+            unmeasurable.push(skip(pair.policyId, pair.cohortId, null, "policy-version-undeclared"));
+            continue;
+        }
+
+        const validity = buildPlaytestPolicyValidity({
+            workspaceId: batch.workspaceId,
+            buildSha: batch.buildSha,
+            cohortId: pair.cohortId,
+            observationSchemaHash: batch.observationSchemaHash,
+            actionSchemaHash: batch.actionSchemaHash,
+            policyId: pair.policyId,
+            policyVersion,
+            heldOutHumanStateIds: preregistration?.heldOutHumanStateIdsByPolicyId?.[pair.policyId] ?? [],
+            bounds: preregistration?.boundsByPolicyId?.[pair.policyId],
+            // Unmeasured is not zero: each of these compares the policy with a
+            // person, and this run measured no person.
+            legalityRate: null,
+            repeatability: null,
+            actionAgreement: null,
+            distributionDivergence: null,
+            coverage: counted.observedOpportunities / counted.eligibleOpportunities,
+            failureModes: [],
+            interval: null,
+            createdAt: input.createdAt
+        });
+
+        const validityId = createHash("sha256").update(playtestPolicyValidityHashInput(validity)).digest("hex");
+        records.push({
+            validity,
+            validityId,
+            locator: { kind: "policy-validity", id: validityId },
+            humanProxyRefusal: playtestHumanProxyRefusal(validity),
+            observedEpisodes: counted.observedEpisodes,
+            observedOpportunities: counted.observedOpportunities,
+            eligibleOpportunities: counted.eligibleOpportunities
+        });
+    }
+
+    return { records, unmeasurable };
 }

@@ -14,10 +14,10 @@ before that is a key pressed into a page that has not taken over yet, and
 it goes nowhere.
 */
 async function paletteTrigger(page: Page): Promise<Locator> {
-  const trigger = page.locator("[data-command-palette-trigger]");
-  await expect(trigger).toBeVisible();
-  await expect(trigger).toHaveAttribute("aria-label", /^Search \(.+?\)$/u);
-  return trigger;
+    const trigger = page.locator("[data-command-palette-trigger]");
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-label", /^Search \(.+?\)$/u);
+    return trigger;
 }
 
 /**
@@ -45,242 +45,216 @@ The rest of the spec is about the palette behaving like a dialog rather
 than like a list of links: it keeps the focus inside itself, it hands the
 focus back when it closes, and it answers a search in one keystroke.
 */
-test("the page says the client has taken over only when the page responds", async ({
-  page
-}) => {
-  await page.goto("/agents");
-  // The shared wait requires the page's hydration marker, which the page
-  // publishes when the client has taken it over.
-  await waitForPageContent(page);
+test("the page says the client has taken over only when the page responds", async ({ page }) => {
+    await page.goto("/agents");
+    // The shared wait requires the page's hydration marker, which the page
+    // publishes when the client has taken it over.
+    await waitForPageContent(page);
 
-  // The shortcut belongs to the client: the keydown listener is registered by
-  // an effect, and an effect runs only once the client is there. If the page
-  // could say the client was live before that listener existed, a key pressed
-  // in the gap would go nowhere -- and the gap is exactly what the marker has
-  // to exclude. This is the assertion that says it does.
-  await page.keyboard.press("Meta+k");
-  await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+    // The shortcut belongs to the client: the keydown listener is registered by
+    // an effect, and an effect runs only once the client is there. If the page
+    // could say the client was live before that listener existed, a key pressed
+    // in the gap would go nowhere -- and the gap is exactly what the marker has
+    // to exclude. This is the assertion that says it does.
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
 });
 
-test("the palette finds a resource by name and by what it is for", async ({
-  page
-}) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+test("the palette finds a resource by name and by what it is for", async ({ page }) => {
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  await paletteTrigger(page);
+    await paletteTrigger(page);
 
-  await page.keyboard.press("Meta+k");
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  await expect(dialog).toBeVisible();
-  // The field takes the focus, so the operator can type straight away.
-  await expect(page.locator("#command-palette-input")).toBeFocused();
+    await page.keyboard.press("Meta+k");
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await expect(dialog).toBeVisible();
+    // The field takes the focus, so the operator can type straight away.
+    await expect(page.locator("#command-palette-input")).toBeFocused();
 
-  // Every resource is offered, and each carries the sentence that says what
-  // it is for.
-  const results = page.locator("[data-command-palette] a");
-  await expect.poll(() => results.count()).toBeGreaterThanOrEqual(14);
-  await expect(results.first()).toContainText("Overview");
-  await expect(results.filter({ hasText: "Agents" }).first()).toContainText(
-    "Configured agent roles"
-  );
+    // Every resource is offered, and each carries the sentence that says what
+    // it is for.
+    const results = page.locator("[data-command-palette] a");
+    await expect.poll(() => results.count()).toBeGreaterThanOrEqual(14);
+    await expect(results.first()).toContainText("Overview");
+    await expect(results.filter({ hasText: "Agents" }).first()).toContainText("Configured agent roles");
 
-  // The purpose is searchable, which is the reason the palette exists.
-  await page.locator("#command-palette-input").fill("playtest sessions");
-  await expect(results).toHaveCount(1);
-  await expect(results.first()).toContainText("Playtesting");
+    // The purpose is searchable, which is the reason the palette exists.
+    await page.locator("#command-palette-input").fill("playtest sessions");
+    await expect(results).toHaveCount(1);
+    await expect(results.first()).toContainText("Playtesting");
 
-  // The words do not have to arrive in the page's order: the operator types
-  // the words they have, not the Console's wording.
-  await page.locator("#command-palette-input").fill("sessions playtest");
-  await expect(results).toHaveCount(1);
-  await expect(results.first()).toContainText("Playtesting");
+    // The words do not have to arrive in the page's order: the operator types
+    // the words they have, not the Console's wording.
+    await page.locator("#command-palette-input").fill("sessions playtest");
+    await expect(results).toHaveCount(1);
+    await expect(results.first()).toContainText("Playtesting");
 
-  // The answer is stated, so a screen reader hears the search resolve.
-  await expect(dialog.locator("[data-palette-count]")).toHaveText(
-    "1 resource matches."
-  );
+    // The answer is stated, so a screen reader hears the search resolve.
+    await expect(dialog.locator("[data-palette-count]")).toHaveText("1 resource matches.");
 
-  // A search that matches nothing says so rather than showing an empty list.
-  await page.locator("#command-palette-input").fill("zzzznothing");
-  await expect(page.getByText("No resource matches that.")).toBeVisible();
-  await expect(dialog.locator("[data-palette-count]")).toHaveText(
-    "No resources match that search."
-  );
+    // A search that matches nothing says so rather than showing an empty list.
+    await page.locator("#command-palette-input").fill("zzzznothing");
+    await expect(page.getByText("No resource matches that.")).toBeVisible();
+    await expect(dialog.locator("[data-palette-count]")).toHaveText("No resources match that search.");
 
-  // Escape closes it.
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+    // Escape closes it.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
 });
 
-test("the palette does not open while the operator is typing in a field", async ({
-  page
-}) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+test("the palette does not open while the operator is typing in a field", async ({ page }) => {
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  // The shortcut is for reaching the palette, not for interrupting a sentence
-  // the operator is writing. The shortcut has to exist for the check to mean
-  // anything: a palette that was never registered would not open either, and
-  // the assertion below would pass for the wrong reason.
-  await paletteTrigger(page);
-  await page.evaluate(() => {
-    const field = document.createElement("input");
-    field.id = "palette-probe-field";
-    document.body.append(field);
-    field.focus();
-  });
-  await page.keyboard.press("Meta+k");
-  await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
+    // The shortcut is for reaching the palette, not for interrupting a sentence
+    // the operator is writing. The shortcut has to exist for the check to mean
+    // anything: a palette that was never registered would not open either, and
+    // the assertion below would pass for the wrong reason.
+    await paletteTrigger(page);
+    await page.evaluate(() => {
+        const field = document.createElement("input");
+        field.id = "palette-probe-field";
+        document.body.append(field);
+        field.focus();
+    });
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
 });
 
-test("the palette hands the focus back to its trigger when it closes", async ({
-  page
-}) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+test("the palette hands the focus back to its trigger when it closes", async ({ page }) => {
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  const trigger = await paletteTrigger(page);
-  await trigger.click();
-  await expect(page.locator("#command-palette-input")).toBeFocused();
+    const trigger = await paletteTrigger(page);
+    await trigger.click();
+    await expect(page.locator("#command-palette-input")).toBeFocused();
 
-  // A dialog that takes the focus and drops it would leave the operator at
-  // the top of the document, further from where they were than the trigger
-  // they came from.
-  await page.keyboard.press("Escape");
-  await expect(trigger).toBeFocused();
+    // A dialog that takes the focus and drops it would leave the operator at
+    // the top of the document, further from where they were than the trigger
+    // they came from.
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
 });
 
 test("the palette keeps the focus inside itself", async ({ page }) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  await paletteTrigger(page);
-  await page.keyboard.press("Meta+k");
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  await expect(dialog).toBeVisible();
+    await paletteTrigger(page);
+    await page.keyboard.press("Meta+k");
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await expect(dialog).toBeVisible();
 
-  // The dialog says it is modal, so the keyboard must not walk off it into
-  // the page behind it. The modal makes the page inert and Ariakit's
-  // FocusTrapRegion cycles Tab and Shift+Tab within the dialog. Results are
-  // reached with the arrow keys (virtual focus), so the search field is the
-  // only ordinary tab stop.
-  const isFocusInsideDialog = (): Promise<boolean> =>
-    page.evaluate(
-      () => document.activeElement?.closest("[data-command-palette]") != null
-    );
-  const field = page.locator("#command-palette-input");
-  await expect(field).toBeFocused();
-  for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
-    await page.keyboard.press(key);
-    expect(await isFocusInsideDialog(), key + " left the dialog").toBe(true);
+    // The dialog says it is modal, so the keyboard must not walk off it into
+    // the page behind it. The modal makes the page inert and Ariakit's
+    // FocusTrapRegion cycles Tab and Shift+Tab within the dialog. Results are
+    // reached with the arrow keys (virtual focus), so the search field is the
+    // only ordinary tab stop.
+    const isFocusInsideDialog = (): Promise<boolean> => page.evaluate(() => document.activeElement?.closest("[data-command-palette]") != null);
+    const field = page.locator("#command-palette-input");
     await expect(field).toBeFocused();
-  }
-  await expect(dialog).toBeVisible();
+    for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+        await page.keyboard.press(key);
+        expect(await isFocusInsideDialog(), key + " left the dialog").toBe(true);
+        await expect(field).toBeFocused();
+    }
+    await expect(dialog).toBeVisible();
 });
 
 test("the palette opens the first match with Enter", async ({ page }) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  await paletteTrigger(page);
-  await page.keyboard.press("Meta+k");
-  await page.locator("#command-palette-input").fill("playtest sessions");
-  await page.keyboard.press("Enter");
+    await paletteTrigger(page);
+    await page.keyboard.press("Meta+k");
+    await page.locator("#command-palette-input").fill("playtest sessions");
+    await page.keyboard.press("Enter");
 
-  // The search answers in one keystroke: the destination is the page the
-  // search matched.
-  await expect(page).toHaveURL(/\/playtesting$/u);
-  // And the console's own rule for a navigation still holds, because the
-  // palette closed by navigating rather than by being dismissed.
-  await expect(page.locator("main h1")).toBeFocused();
+    // The search answers in one keystroke: the destination is the page the
+    // search matched.
+    await expect(page).toHaveURL(/\/playtesting$/u);
+    // And the console's own rule for a navigation still holds, because the
+    // palette closed by navigating rather than by being dismissed.
+    await expect(page.locator("main h1")).toBeFocused();
 });
 
 test("the palette fits a short window", async ({ page }) => {
-  // A phone in landscape is the shortest window the Console is used in, and
-  // it is the one where a palette that is taller than the window puts its
-  // lower half out of reach.
-  await page.setViewportSize({ width: 844, height: 390 });
-  await page.goto("/agents");
-  await waitForPageContent(page);
+    // A phone in landscape is the shortest window the Console is used in, and
+    // it is the one where a palette that is taller than the window puts its
+    // lower half out of reach.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  await paletteTrigger(page);
-  await page.keyboard.press("Meta+k");
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  await expect(dialog).toBeVisible();
+    await paletteTrigger(page);
+    await page.keyboard.press("Meta+k");
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await expect(dialog).toBeVisible();
 
-  const geometry = await page.evaluate(() => {
-    const overlay = document.querySelector("[data-command-palette-backdrop]");
-    const dialogElement = document.querySelector("[data-command-palette]");
-    const list = dialogElement?.querySelector("[role='listbox']");
-    const overlayBox = overlay?.getBoundingClientRect();
-    const dialogBox = dialogElement?.getBoundingClientRect();
-    const listBox = list?.getBoundingClientRect();
-    // What the operator can actually see where the first result is.
-    const hit =
-      listBox === undefined
-        ? null
-        : document.elementFromPoint(
-            Math.round(listBox.left + 40),
-            Math.round(listBox.top + 20)
-          );
-    return {
-      overlayWidth: overlayBox?.width ?? 0,
-      overlayHeight: overlayBox?.height ?? 0,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      dialogBottom: dialogBox?.bottom ?? 0,
-      firstResultPainted:
-        hit !== null && hit.closest("[data-command-palette]") !== null
-    };
-  });
+    const geometry = await page.evaluate(() => {
+        const overlay = document.querySelector("[data-command-palette-backdrop]");
+        const dialogElement = document.querySelector("[data-command-palette]");
+        const list = dialogElement?.querySelector("[role='listbox']");
+        const overlayBox = overlay?.getBoundingClientRect();
+        const dialogBox = dialogElement?.getBoundingClientRect();
+        const listBox = list?.getBoundingClientRect();
+        // What the operator can actually see where the first result is.
+        const hit = listBox === undefined ? null : document.elementFromPoint(Math.round(listBox.left + 40), Math.round(listBox.top + 20));
+        return {
+            overlayWidth: overlayBox?.width ?? 0,
+            overlayHeight: overlayBox?.height ?? 0,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            dialogBottom: dialogBox?.bottom ?? 0,
+            firstResultPainted: hit !== null && hit.closest("[data-command-palette]") !== null
+        };
+    });
 
-  // The overlay is the window and not the header it happens to be rendered
-  // in: an element with a backdrop filter is the containing block for its
-  // fixed descendants, so a palette rendered inside the shell's frosted
-  // header is "fixed" to the header.
-  expect(geometry.overlayWidth).toBe(geometry.viewportWidth);
-  expect(geometry.overlayHeight).toBe(geometry.viewportHeight);
-  // And the dialog is inside the window, so every result is reachable.
-  expect(geometry.dialogBottom).toBeLessThanOrEqual(geometry.viewportHeight);
-  expect(geometry.firstResultPainted).toBe(true);
+    // The overlay is the window and not the header it happens to be rendered
+    // in: an element with a backdrop filter is the containing block for its
+    // fixed descendants, so a palette rendered inside the shell's frosted
+    // header is "fixed" to the header.
+    expect(geometry.overlayWidth).toBe(geometry.viewportWidth);
+    expect(geometry.overlayHeight).toBe(geometry.viewportHeight);
+    // And the dialog is inside the window, so every result is reachable.
+    expect(geometry.dialogBottom).toBeLessThanOrEqual(geometry.viewportHeight);
+    expect(geometry.firstResultPainted).toBe(true);
 });
 
 test("the palette selects a result the keyboard can move", async ({ page }) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+    await page.goto("/agents");
+    await waitForPageContent(page);
 
-  await paletteTrigger(page);
-  await page.keyboard.press("Meta+k");
-  const field = page.locator("#command-palette-input");
-  await expect(field).toBeFocused();
+    await paletteTrigger(page);
+    await page.keyboard.press("Meta+k");
+    const field = page.locator("#command-palette-input");
+    await expect(field).toBeFocused();
 
-  // The first match is selected before a key is pressed, the way every
-  // command palette the operator already knows behaves.
-  const selected = page.locator("[data-active-item]");
-  await expect(selected).toHaveCount(1);
-  await expect(selected).toContainText("Overview");
+    // The first match is selected before a key is pressed, the way every
+    // command palette the operator already knows behaves.
+    const selected = page.locator("[data-active-item]");
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toContainText("Overview");
 
-  // The arrow keys move the selection -- and the focus stays in the field,
-  // because the field is where the next keystroke belongs.
-  await page.keyboard.press("ArrowDown");
-  await expect(selected).toHaveCount(1);
-  await expect(selected).toContainText("Agents");
-  await page.keyboard.press("ArrowDown");
-  await expect(selected).toHaveCount(1);
-  await expect(selected).toContainText("Providers");
-  await expect(field).toBeFocused();
+    // The arrow keys move the selection -- and the focus stays in the field,
+    // because the field is where the next keystroke belongs.
+    await page.keyboard.press("ArrowDown");
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toContainText("Agents");
+    await page.keyboard.press("ArrowDown");
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toContainText("Providers");
+    await expect(field).toBeFocused();
 
-  // The selection is said out loud: it is an accent bar, and an accent bar
-  // is not something a screen reader can see.
-  await expect(page.locator("[data-palette-selection]")).toHaveText(
-    /Providers is selected\./u
-  );
+    // The selection is said out loud: it is an accent bar, and an accent bar
+    // is not something a screen reader can see.
+    await expect(page.locator("[data-palette-selection]")).toHaveText(/Providers is selected\./u);
 
-  // `Enter` opens what is selected, not what was first.
-  const href = await selected.getAttribute("href");
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`${href}$`, "u"));
+    // `Enter` opens what is selected, not what was first.
+    const href = await selected.getAttribute("href");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`${href}$`, "u"));
 });
 
 /**
@@ -298,141 +272,104 @@ product. A purpose line too faint to read is a sentence the operator cannot
 use, and it is the one sentence that tells them which surface they want.
 */
 test("the open palette is legible, whole and named", async ({ page }) => {
-  await page.goto("/agents");
-  await waitForPageContent(page);
-  await paletteTrigger(page);
-  await page.keyboard.press("Meta+k");
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  await expect(dialog).toBeVisible();
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await paletteTrigger(page);
+    await page.keyboard.press("Meta+k");
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await expect(dialog).toBeVisible();
 
-  const illegible = await illegibleText(page, "[data-command-palette] *");
+    const illegible = await illegibleText(page, "[data-command-palette] *");
 
-  const cut = await page.evaluate(() => {
-    const overlay = document.querySelector("[data-command-palette]");
-    if (overlay === null) return [] as string[];
-    const findings: string[] = [];
-    const elements = overlay.querySelectorAll("*");
-    for (const element of elements) {
-      const style = getComputedStyle(element);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        !element.checkVisibility()
-      )
-        continue;
-      const box = element.getBoundingClientRect();
-      if (
-        box.width <= 1 ||
-        box.height <= 1 ||
-        style.overflowX === "auto" ||
-        style.overflowX === "scroll" ||
-        style.textOverflow === "ellipsis" ||
-        element.clientWidth === 0
-      )
-        continue;
-      const over = element.scrollWidth - element.clientWidth;
-      if (over <= 1) continue;
-      findings.push(
-        `"${(element.textContent ?? "").trim().slice(0, 40)}" loses ${String(over)}px`
-      );
-    }
-    return findings;
-  });
-
-  expect(
-    illegible,
-    "the palette's words have to be readable: they say what each surface is for"
-  ).toEqual([]);
-  expect(cut, "nothing in the palette may be cut off").toEqual([]);
-
-  // And every control in it is named: the palette is a list of links, and a
-  // link with no name is a link the operator cannot tell from another.
-  const client = await page.context().newCDPSession(page);
-  await client.send("Accessibility.enable");
-  const { nodes } = await client.send("Accessibility.getFullAXTree");
-  const unnamed = nodes
-    .filter((node) => {
-      const role = node.role?.value;
-      if (
-        role === undefined ||
-        !["link", "button", "textbox", "option", "checkbox"].includes(role) ||
-        node.ignored === true
-      )
-        return false;
-      return (node.name?.value ?? "").trim() === "";
-    })
-    .map((node) => node.role?.value ?? "");
-  expect(unnamed, "every control in the palette names itself").toEqual([]);
-});
-
-test("partial record failures are announced and retried when Search is reopened", async ({
-  page
-}) => {
-  let requests = 0;
-  await page.route("**/api/console/search", async (route) => {
-    requests += 1;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        providers: { providers: [{ id: "codex" }] },
-        unavailableSources: requests === 1 ? ["models"] : []
-      })
+    const cut = await page.evaluate(() => {
+        const overlay = document.querySelector("[data-command-palette]");
+        if (overlay === null) return [] as string[];
+        const findings: string[] = [];
+        const elements = overlay.querySelectorAll("*");
+        for (const element of elements) {
+            const style = getComputedStyle(element);
+            if (style.display === "none" || style.visibility === "hidden" || !element.checkVisibility()) continue;
+            const box = element.getBoundingClientRect();
+            if (
+                box.width <= 1 ||
+                box.height <= 1 ||
+                style.overflowX === "auto" ||
+                style.overflowX === "scroll" ||
+                style.textOverflow === "ellipsis" ||
+                element.clientWidth === 0
+            )
+                continue;
+            const over = element.scrollWidth - element.clientWidth;
+            if (over <= 1) continue;
+            findings.push(`"${(element.textContent ?? "").trim().slice(0, 40)}" loses ${String(over)}px`);
+        }
+        return findings;
     });
-  });
-  await page.goto("/agents");
-  await waitForPageContent(page);
-  const trigger = await paletteTrigger(page);
-  await trigger.click();
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  const status = dialog.locator("[data-search-record-status]");
-  await expect(status).toContainText(
-    "Some search records are unavailable: Models"
-  );
-  await expect(status).toHaveAttribute("role", "status");
-  await expect(
-    dialog.getByRole("option", { name: /codex Provider/u })
-  ).toBeVisible();
 
-  await page.keyboard.press("Escape");
-  await trigger.click();
-  await expect.poll(() => requests).toBe(2);
-  await expect(status).toHaveText("");
-  await expect(
-    dialog.getByRole("option", { name: /codex Provider/u })
-  ).toBeVisible();
+    expect(illegible, "the palette's words have to be readable: they say what each surface is for").toEqual([]);
+    expect(cut, "nothing in the palette may be cut off").toEqual([]);
+
+    // And every control in it is named: the palette is a list of links, and a
+    // link with no name is a link the operator cannot tell from another.
+    const client = await page.context().newCDPSession(page);
+    await client.send("Accessibility.enable");
+    const { nodes } = await client.send("Accessibility.getFullAXTree");
+    const unnamed = nodes
+        .filter((node) => {
+            const role = node.role?.value;
+            if (role === undefined || !["link", "button", "textbox", "option", "checkbox"].includes(role) || node.ignored === true) return false;
+            return (node.name?.value ?? "").trim() === "";
+        })
+        .map((node) => node.role?.value ?? "");
+    expect(unnamed, "every control in the palette names itself").toEqual([]);
 });
 
-test("total record failure is announced while canonical section results remain usable", async ({
-  page
-}) => {
-  await page.route("**/api/console/search", (route) =>
-    route.fulfill({
-      status: 503,
-      contentType: "application/json",
-      body: JSON.stringify({
-        unavailableSources: [
-          "endpoint",
-          "providers",
-          "models",
-          "agentRoles",
-          "workspaces"
-        ]
-      })
-    })
-  );
-  await page.goto("/agents");
-  await waitForPageContent(page);
-  await (await paletteTrigger(page)).click();
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  await expect(dialog.locator("[data-search-record-status]")).toContainText(
-    "Search records are unavailable: search service"
-  );
-  await expect(dialog.locator("[data-search-record-status]")).toContainText(
-    "Section results remain available"
-  );
-  await expect(dialog.locator("a")).toHaveCount(14);
-  await expect(
-    dialog.getByRole("option", { name: /^Agents\b/u })
-  ).toBeVisible();
+test("partial record failures are announced and retried when Search is reopened", async ({ page }) => {
+    let requests = 0;
+    await page.route("**/api/console/search", async (route) => {
+        requests += 1;
+        await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+                providers: { providers: [{ id: "codex" }] },
+                unavailableSources: requests === 1 ? ["models"] : []
+            })
+        });
+    });
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    const trigger = await paletteTrigger(page);
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    const status = dialog.locator("[data-search-record-status]");
+    await expect(status).toContainText("Some search records are unavailable: Models");
+    await expect(status).toHaveAttribute("role", "status");
+    await expect(dialog.getByRole("option", { name: /codex Provider/u })).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await trigger.click();
+    await expect.poll(() => requests).toBe(2);
+    await expect(status).toHaveText("");
+    await expect(dialog.getByRole("option", { name: /codex Provider/u })).toBeVisible();
+});
+
+test("total record failure is announced while canonical section results remain usable", async ({ page }) => {
+    await page.route("**/api/console/search", (route) =>
+        route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+                unavailableSources: ["endpoint", "providers", "models", "agentRoles", "workspaces"]
+            })
+        })
+    );
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await (await paletteTrigger(page)).click();
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await expect(dialog.locator("[data-search-record-status]")).toContainText("Search records are unavailable: search service");
+    await expect(dialog.locator("[data-search-record-status]")).toContainText("Section results remain available");
+    await expect(dialog.locator("a")).toHaveCount(14);
+    await expect(dialog.getByRole("option", { name: /^Agents\b/u })).toBeVisible();
 });

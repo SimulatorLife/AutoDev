@@ -25,19 +25,10 @@ import type { NextRequest, NextResponse } from "next/server.js";
 
 import { type WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/config.ts";
 import { editorBaseRevision } from "../../../../../src/lib/server/canonical-source.ts";
-import {
-  patchWorkspace,
-  readControlApiConfig
-} from "../../../../../src/lib/server/control-api.ts";
-import {
-  isSameOriginMutation,
-  readStrictUrlEncodedFormBody
-} from "../../../../../src/lib/server/form-mutation.ts";
+import { patchWorkspace, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
+import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../src/lib/server/mutation-rejection.ts";
-import {
-  isWorkspacesReturnPath,
-  WORKSPACES_PATH
-} from "../../../../../src/lib/workspace-paths.ts";
+import { isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../src/lib/workspace-paths.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -57,21 +48,16 @@ about the configuration they just changed.
 The destination is a bounded Workspaces path and not one the browser chose,
 so a write can never redirect off this Console.
 */
-function redirectToWorkspaces(
-  returnTo: string,
-  workspaceId: string,
-  outcome?: WorkspaceConfigSaveOutcome,
-  basedOn?: string
-): NextResponse {
-  const query = new URLSearchParams();
-  if (outcome) query.set("save", outcome);
-  if (basedOn) query.set("based", basedOn);
-  // The list names the workspace it is showing the outcome for; the
-  // workspace's own page has it in its path, and repeating it in the query
-  // would be a second place for the same fact to disagree.
-  if (returnTo === WORKSPACES_PATH) query.set("workspace", workspaceId);
-  const suffix = query.toString();
-  return redirectTo(`${returnTo}${suffix.length > 0 ? `?${suffix}` : ""}`);
+function redirectToWorkspaces(returnTo: string, workspaceId: string, outcome?: WorkspaceConfigSaveOutcome, basedOn?: string): NextResponse {
+    const query = new URLSearchParams();
+    if (outcome) query.set("save", outcome);
+    if (basedOn) query.set("based", basedOn);
+    // The list names the workspace it is showing the outcome for; the
+    // workspace's own page has it in its path, and repeating it in the query
+    // would be a second place for the same fact to disagree.
+    if (returnTo === WORKSPACES_PATH) query.set("workspace", workspaceId);
+    const suffix = query.toString();
+    return redirectTo(`${returnTo}${suffix.length > 0 ? `?${suffix}` : ""}`);
 }
 
 /**
@@ -81,22 +67,20 @@ A conflict and a refused update are different facts: the first says the
 catalog moved under the write, the second says the write could not be
 expressed. They get different outcomes, and the reason is the Runtime's.
 */
-function saveOutcomeForFailure(
-  result: Awaited<ReturnType<typeof patchWorkspace>>
-): WorkspaceConfigSaveOutcome {
-  if (result.kind !== "http-error") return "failed";
-  switch (result.code) {
-    case "autodev_control_workspace_revision_conflict": {
-      return "conflict";
+function saveOutcomeForFailure(result: Awaited<ReturnType<typeof patchWorkspace>>): WorkspaceConfigSaveOutcome {
+    if (result.kind !== "http-error") return "failed";
+    switch (result.code) {
+        case "autodev_control_workspace_revision_conflict": {
+            return "conflict";
+        }
+        case "autodev_control_workspace_invalid_update":
+        case "autodev_control_api_invalid_body": {
+            return "validation";
+        }
+        default: {
+            return "failed";
+        }
     }
-    case "autodev_control_workspace_invalid_update":
-    case "autodev_control_api_invalid_body": {
-      return "validation";
-    }
-    default: {
-      return "failed";
-    }
-  }
 }
 
 /**
@@ -106,99 +90,76 @@ A scope that is not configured and a scope that names no role are different
 facts, so the form says which one it means and the list is read from the
 names it carries.
 */
-type RoleScope =
-  | { readonly ok: true; readonly agentRoles: readonly string[] | null }
-  | { readonly ok: false };
+type RoleScope = { readonly ok: true; readonly agentRoles: readonly string[] | null } | { readonly ok: false };
 
 function readRoleScope(form: URLSearchParams): RoleScope {
-  const mode = form.get("agentRolesMode");
-  if (mode === "unscoped") return { ok: true, agentRoles: null };
-  if (mode !== "scoped") return { ok: false };
-  const text = (form.get("agentRoles") ?? "").trim();
-  return {
-    ok: true,
-    agentRoles:
-      text.length === 0 ? [] : text.split(",").map((role) => role.trim())
-  };
+    const mode = form.get("agentRolesMode");
+    if (mode === "unscoped") return { ok: true, agentRoles: null };
+    if (mode !== "scoped") return { ok: false };
+    const text = (form.get("agentRoles") ?? "").trim();
+    return {
+        ok: true,
+        agentRoles: text.length === 0 ? [] : text.split(",").map((role) => role.trim())
+    };
 }
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ owner: string; repository: string }> }
-): Promise<NextResponse> {
-  const { owner, repository } = await context.params;
-  if (
-    !WORKSPACE_OWNER_PATTERN.test(owner) ||
-    !WORKSPACE_REPOSITORY_PATTERN.test(repository)
-  ) {
-    return redirectToWorkspaces(
-      WORKSPACES_PATH,
-      `${owner}/${repository}`,
-      "failed"
+export async function POST(request: NextRequest, context: { params: Promise<{ owner: string; repository: string }> }): Promise<NextResponse> {
+    const { owner, repository } = await context.params;
+    if (!WORKSPACE_OWNER_PATTERN.test(owner) || !WORKSPACE_REPOSITORY_PATTERN.test(repository)) {
+        return redirectToWorkspaces(WORKSPACES_PATH, `${owner}/${repository}`, "failed");
+    }
+    const workspaceId = `${owner}/${repository}`;
+    if (!isSameOriginMutation(request)) {
+        return redirectToWorkspaces(WORKSPACES_PATH, workspaceId, "failed");
+    }
+
+    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
+    if (!form || form.getAll("expectedRevision").length !== 1) {
+        return redirectToWorkspaces(WORKSPACES_PATH, workspaceId, "failed");
+    }
+
+    // Where the write answers to. The control carries it and the route checks it
+    // against the Workspaces paths, so the destination is the surface the
+    // operator wrote from and nothing else.
+    const requestedReturnTo = form.get("returnTo");
+    const returnTo = isWorkspacesReturnPath(requestedReturnTo) ? requestedReturnTo : WORKSPACES_PATH;
+
+    const expectedRevision = form.get("expectedRevision");
+    if (expectedRevision === null || !CONTROL_API_REVISION_PATTERN.test(expectedRevision)) {
+        return redirectToWorkspaces(returnTo, workspaceId, "failed");
+    }
+    const enabled = form.get("enabled");
+    if (enabled !== "true" && enabled !== "false") {
+        return redirectToWorkspaces(returnTo, workspaceId, "validation");
+    }
+    const baseBranch = (form.get("baseBranch") ?? "").trim();
+    if (baseBranch.length === 0) {
+        return redirectToWorkspaces(returnTo, workspaceId, "validation");
+    }
+    const scope = readRoleScope(form);
+    if (!scope.ok) {
+        return redirectToWorkspaces(returnTo, workspaceId, "validation");
+    }
+
+    const config = readControlApiConfig();
+    if (!config) {
+        return redirectToWorkspaces(returnTo, workspaceId, "failed");
+    }
+
+    const result = await patchWorkspace(
+        owner,
+        repository,
+        {
+            expectedRevision,
+            enabled: enabled === "true",
+            baseBranch,
+            agentRoles: scope.agentRoles
+        },
+        config
     );
-  }
-  const workspaceId = `${owner}/${repository}`;
-  if (!isSameOriginMutation(request)) {
-    return redirectToWorkspaces(WORKSPACES_PATH, workspaceId, "failed");
-  }
-
-  const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-  if (!form || form.getAll("expectedRevision").length !== 1) {
-    return redirectToWorkspaces(WORKSPACES_PATH, workspaceId, "failed");
-  }
-
-  // Where the write answers to. The control carries it and the route checks it
-  // against the Workspaces paths, so the destination is the surface the
-  // operator wrote from and nothing else.
-  const requestedReturnTo = form.get("returnTo");
-  const returnTo = isWorkspacesReturnPath(requestedReturnTo)
-    ? requestedReturnTo
-    : WORKSPACES_PATH;
-
-  const expectedRevision = form.get("expectedRevision");
-  if (
-    expectedRevision === null ||
-    !CONTROL_API_REVISION_PATTERN.test(expectedRevision)
-  ) {
-    return redirectToWorkspaces(returnTo, workspaceId, "failed");
-  }
-  const enabled = form.get("enabled");
-  if (enabled !== "true" && enabled !== "false") {
-    return redirectToWorkspaces(returnTo, workspaceId, "validation");
-  }
-  const baseBranch = (form.get("baseBranch") ?? "").trim();
-  if (baseBranch.length === 0) {
-    return redirectToWorkspaces(returnTo, workspaceId, "validation");
-  }
-  const scope = readRoleScope(form);
-  if (!scope.ok) {
-    return redirectToWorkspaces(returnTo, workspaceId, "validation");
-  }
-
-  const config = readControlApiConfig();
-  if (!config) {
-    return redirectToWorkspaces(returnTo, workspaceId, "failed");
-  }
-
-  const result = await patchWorkspace(
-    owner,
-    repository,
-    {
-      expectedRevision,
-      enabled: enabled === "true",
-      baseBranch,
-      agentRoles: scope.agentRoles
-    },
-    config
-  );
-  if (result.kind === "ok") {
-    return redirectToWorkspaces(returnTo, workspaceId);
-  }
-  const outcome = saveOutcomeForFailure(result);
-  return redirectToWorkspaces(
-    returnTo,
-    workspaceId,
-    outcome,
-    editorBaseRevision(outcome, expectedRevision)
-  );
+    if (result.kind === "ok") {
+        return redirectToWorkspaces(returnTo, workspaceId);
+    }
+    const outcome = saveOutcomeForFailure(result);
+    return redirectToWorkspaces(returnTo, workspaceId, outcome, editorBaseRevision(outcome, expectedRevision));
 }

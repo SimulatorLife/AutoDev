@@ -1,970 +1,786 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import {
-  createServer,
-  type IncomingHttpHeaders,
-  type IncomingMessage,
-  request as httpRequest,
-  type Server,
-  type ServerResponse
-} from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import {
-  type RouterGenerationEndpoint,
-  RouterIngress,
-  type RouterIngressEvent,
-  SESSION_GENERATION_LOST
-} from "../src/router/ingress.ts";
-import {
-  hasXacpxCoordinatorCheckpoint,
-  hasXacpxCoordinatorJournal,
-  openXacpxCoordinatorJournal
-} from "../src/xacpx/coordinator-journal.ts";
+import { type RouterGenerationEndpoint, RouterIngress, type RouterIngressEvent, SESSION_GENERATION_LOST } from "../src/router/ingress.ts";
+import { hasXacpxCoordinatorCheckpoint, hasXacpxCoordinatorJournal, openXacpxCoordinatorJournal } from "../src/xacpx/coordinator-journal.ts";
 
 async function worker(
-  id: string,
-  options: { ready?: boolean; token?: string } = {}
+    id: string,
+    options: { ready?: boolean; token?: string } = {}
 ): Promise<{
-  server: Server;
-  endpoint: RouterGenerationEndpoint;
-  finishStreams: () => void;
+    server: Server;
+    endpoint: RouterGenerationEndpoint;
+    finishStreams: () => void;
 }> {
-  const streams = new Set<ServerResponse>();
-  const server = createServer((request, response) => {
-    if (request.url === "/health/readiness") {
-      response.writeHead(options.ready === false ? 503 : 200, {
-        "content-type": "application/json"
-      });
-      response.end(
-        JSON.stringify({
-          status: options.ready === false ? "draining" : "ready",
-          router: "codex-model-router",
-          lifecycle: {
-            state: options.ready === false ? "draining" : "ready",
-            draining: options.ready === false,
-            changedAt: "2026-11-16T00:00:00.000Z",
-            activeResponseRequests: 0
-          }
-        })
-      );
-      return;
-    }
-    if (
-      options.token &&
-      request.headers.authorization !== "Bearer " + options.token
-    ) {
-      response.writeHead(401);
-      response.end("unauthorized");
-      return;
-    }
-    if (request.url === "/headers") {
-      response.writeHead(200, {
-        connection: "close, X-Worker-Hop",
-        "x-worker-hop": "private",
-        "proxy-authenticate": "Basic realm=worker",
-        "proxy-authorization": "private",
-        "proxy-connection": "private",
-        te: "trailers",
-        trailer: "X-Worker-Trailer",
-        upgrade: "private",
-        "x-end-to-end": "preserved"
-      });
-      response.write(JSON.stringify(request.headers));
-      response.addTrailers({ "X-Worker-Trailer": "private" });
-      response.end();
-      return;
-    }
-    if (request.url === "/stall") {
-      return;
-    }
-    if (request.url === "/stream") {
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write("data: " + id + "-first\n\n");
-      streams.add(response);
-      response.once("close", () => streams.delete(response));
-      return;
-    }
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      response.setHeader("x-worker", id);
-      response.setHeader(
-        "x-seen-request-id",
-        String(request.headers["x-request-id"] ?? "")
-      );
-      response.end(Buffer.concat(chunks).toString() || id);
+    const streams = new Set<ServerResponse>();
+    const server = createServer((request, response) => {
+        if (request.url === "/health/readiness") {
+            response.writeHead(options.ready === false ? 503 : 200, {
+                "content-type": "application/json"
+            });
+            response.end(
+                JSON.stringify({
+                    status: options.ready === false ? "draining" : "ready",
+                    router: "codex-model-router",
+                    lifecycle: {
+                        state: options.ready === false ? "draining" : "ready",
+                        draining: options.ready === false,
+                        changedAt: "2026-11-16T00:00:00.000Z",
+                        activeResponseRequests: 0
+                    }
+                })
+            );
+            return;
+        }
+        if (options.token && request.headers.authorization !== "Bearer " + options.token) {
+            response.writeHead(401);
+            response.end("unauthorized");
+            return;
+        }
+        if (request.url === "/headers") {
+            response.writeHead(200, {
+                connection: "close, X-Worker-Hop",
+                "x-worker-hop": "private",
+                "proxy-authenticate": "Basic realm=worker",
+                "proxy-authorization": "private",
+                "proxy-connection": "private",
+                te: "trailers",
+                trailer: "X-Worker-Trailer",
+                upgrade: "private",
+                "x-end-to-end": "preserved"
+            });
+            response.write(JSON.stringify(request.headers));
+            response.addTrailers({ "X-Worker-Trailer": "private" });
+            response.end();
+            return;
+        }
+        if (request.url === "/stall") {
+            return;
+        }
+        if (request.url === "/stream") {
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            response.write("data: " + id + "-first\n\n");
+            streams.add(response);
+            response.once("close", () => streams.delete(response));
+            return;
+        }
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+            response.setHeader("x-worker", id);
+            response.setHeader("x-seen-request-id", String(request.headers["x-request-id"] ?? ""));
+            response.end(Buffer.concat(chunks).toString() || id);
+        });
     });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  return {
-    server,
-    endpoint: { id, host: "127.0.0.1", port: address.port },
-    finishStreams: () => {
-      for (const response of streams) response.end("data: " + id + "-done\n\n");
-    }
-  };
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    return {
+        server,
+        endpoint: { id, host: "127.0.0.1", port: address.port },
+        finishStreams: () => {
+            for (const response of streams) response.end("data: " + id + "-done\n\n");
+        }
+    };
 }
 
 async function close(server: Server): Promise<void> {
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
 test("only proven empty XACPX coordinators re-register after generation or ingress loss", async (t) => {
-  const root = realpathSync(
-    mkdtempSync(path.join(tmpdir(), "autodev-idle-xacpx-"))
-  );
-  const workspace = path.join(root, "workspace");
-  const foreign = path.join(root, "foreign");
-  const history = path.join(root, "history");
-  mkdirSync(workspace);
-  mkdirSync(foreign);
-  const previous = await worker("previous");
-  const successor = await worker("successor");
-  const ingress = new RouterIngress();
-  ingress.openSessionHistory(history);
-  t.after(async () => {
-    await Promise.all([close(previous.server), close(successor.server)]);
-    rmSync(root, { recursive: true, force: true });
-  });
-  const register = (owner: RouterIngress, session: string, cwd = workspace) =>
-    owner.admitXacpxRequest(session, false, {
-      registrationWorkspace: cwd,
-      readOnly: false
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-idle-xacpx-")));
+    const workspace = path.join(root, "workspace");
+    const foreign = path.join(root, "foreign");
+    const history = path.join(root, "history");
+    mkdirSync(workspace);
+    mkdirSync(foreign);
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    const ingress = new RouterIngress();
+    ingress.openSessionHistory(history);
+    t.after(async () => {
+        await Promise.all([close(previous.server), close(successor.server)]);
+        rmSync(root, { recursive: true, force: true });
     });
-  const admitted = (
-    result: ReturnType<RouterIngress["admitXacpxRequest"]>,
-    id: string
-  ) => {
-    assert.ok(result && typeof result !== "symbol");
-    assert.equal(result.generationId, id);
-    result.finish();
-  };
-  try {
-    await ingress.activateGeneration(previous.endpoint);
-    admitted(register(ingress, "idle"), "previous");
-    admitted(
-      ingress.admitXacpxRequest("idle", false, { readOnly: true }),
-      "previous"
-    );
-    admitted(register(ingress, "dirty"), "previous");
-    admitted(
-      ingress.admitXacpxRequest("dirty", false, { readOnly: false }),
-      "previous"
-    );
-    // A subsequent registration must not erase evidence of possible work.
-    admitted(register(ingress, "dirty"), "previous");
-    admitted(ingress.admitXacpxRequest("legacy", false), "previous");
-    ingress.failGeneration("previous");
-    await ingress.activateGeneration(successor.endpoint);
-    assert.equal(register(ingress, "idle", foreign), SESSION_GENERATION_LOST);
-    assert.equal(
-      ingress.admitXacpxRequest("idle", false, { readOnly: true }),
-      SESSION_GENERATION_LOST
-    );
-    assert.equal(register(ingress, "dirty"), SESSION_GENERATION_LOST);
-    assert.equal(
-      ingress.admitXacpxRequest("dirty", false, {
-        registrationWorkspace: workspace,
-        readOnly: false,
-        checkpointAvailable: true,
-        journalExists: true
-      }),
-      SESSION_GENERATION_LOST,
-      "a legacy successor cannot restore a journal"
-    );
-    assert.equal(register(ingress, "legacy"), SESSION_GENERATION_LOST);
-    admitted(register(ingress, "idle"), "successor");
-  } finally {
-    ingress.closeSessionHistory();
-  }
-  const restarted = new RouterIngress();
-  restarted.openSessionHistory(history);
-  try {
-    await restarted.activateGeneration({
-      ...successor.endpoint,
-      xacpxJournalVersion: 1
-    });
-    // The legacy idle marker cannot override a managed journal that is
-    // corrupt, inaccessible, bound to another workspace, or still leased.
-    assert.equal(
-      restarted.admitXacpxRequest("idle", false, {
-        registrationWorkspace: workspace,
-        readOnly: false,
-        checkpointAvailable: false,
-        journalExists: true
-      }),
-      SESSION_GENERATION_LOST
-    );
-    assert.equal(
-      restarted.admitXacpxRequest("idle", false, { readOnly: true }),
-      SESSION_GENERATION_LOST,
-      "a rejected registration must not pin the successor"
-    );
-    admitted(
-      restarted.admitXacpxRequest("idle", false, {
-        registrationWorkspace: workspace,
-        readOnly: false,
-        checkpointAvailable: true,
-        journalExists: true
-      }),
-      "successor"
-    );
-    // A journal may also survive an acknowledged close (which removes
-    // the affinity claim). Use a real checkpoint and directory lease to
-    // verify that no owner can be claimed until its predecessor settles.
-    const journalRoot = path.join(root, "journals");
-    const journal = openXacpxCoordinatorJournal(
-      journalRoot,
-      "closed",
-      workspace
-    );
-    const registration = (cwd: string) =>
-      restarted.admitXacpxRequest("closed", false, {
-        registrationWorkspace: cwd,
-        readOnly: false,
-        journalExists: hasXacpxCoordinatorJournal(journalRoot, "closed"),
-        checkpointAvailable: hasXacpxCoordinatorCheckpoint(
-          journalRoot,
-          "closed",
-          cwd
-        )
-      });
+    const register = (owner: RouterIngress, session: string, cwd = workspace) =>
+        owner.admitXacpxRequest(session, false, {
+            registrationWorkspace: cwd,
+            readOnly: false
+        });
+    const admitted = (result: ReturnType<RouterIngress["admitXacpxRequest"]>, id: string) => {
+        assert.ok(result && typeof result !== "symbol");
+        assert.equal(result.generationId, id);
+        result.finish();
+    };
     try {
-      journal.save({
-        version: 1,
-        coordinatorSession: "closed",
-        workspaceRoot: workspace,
-        createdAt: new Date().toISOString(),
-        mayHaveExecuted: false,
-        tasks: [],
-        groups: [],
-        peers: []
-      });
-      assert.equal(registration(workspace), SESSION_GENERATION_LOST);
-      assert.equal(
-        restarted.admitXacpxRequest("closed", false, {
-          readOnly: true,
-          journalExists: true
-        }),
-        SESSION_GENERATION_LOST
-      );
+        await ingress.activateGeneration(previous.endpoint);
+        admitted(register(ingress, "idle"), "previous");
+        admitted(ingress.admitXacpxRequest("idle", false, { readOnly: true }), "previous");
+        admitted(register(ingress, "dirty"), "previous");
+        admitted(ingress.admitXacpxRequest("dirty", false, { readOnly: false }), "previous");
+        // A subsequent registration must not erase evidence of possible work.
+        admitted(register(ingress, "dirty"), "previous");
+        admitted(ingress.admitXacpxRequest("legacy", false), "previous");
+        ingress.failGeneration("previous");
+        await ingress.activateGeneration(successor.endpoint);
+        assert.equal(register(ingress, "idle", foreign), SESSION_GENERATION_LOST);
+        assert.equal(ingress.admitXacpxRequest("idle", false, { readOnly: true }), SESSION_GENERATION_LOST);
+        assert.equal(register(ingress, "dirty"), SESSION_GENERATION_LOST);
+        assert.equal(
+            ingress.admitXacpxRequest("dirty", false, {
+                registrationWorkspace: workspace,
+                readOnly: false,
+                checkpointAvailable: true,
+                journalExists: true
+            }),
+            SESSION_GENERATION_LOST,
+            "a legacy successor cannot restore a journal"
+        );
+        assert.equal(register(ingress, "legacy"), SESSION_GENERATION_LOST);
+        admitted(register(ingress, "idle"), "successor");
     } finally {
-      journal.close();
+        ingress.closeSessionHistory();
     }
-    assert.equal(registration(foreign), SESSION_GENERATION_LOST);
-    admitted(registration(workspace), "successor");
-    assert.equal(register(restarted, "dirty"), SESSION_GENERATION_LOST);
-    assert.equal(
-      restarted.admitXacpxRequest("dirty", false, {
-        registrationWorkspace: workspace,
-        readOnly: false,
-        checkpointAvailable: true,
-        checkpointVersion: 2,
-        journalExists: true
-      }),
-      SESSION_GENERATION_LOST,
-      "a v1 rollback worker cannot restore receipt-aware journals"
-    );
-    admitted(
-      restarted.admitXacpxRequest("dirty", false, {
-        registrationWorkspace: workspace,
-        readOnly: false,
-        checkpointAvailable: true,
-        checkpointVersion: 1,
-        journalExists: true
-      }),
-      "successor"
-    );
-    admitted(
-      restarted.admitXacpxRequest("idle", false, { readOnly: false }),
-      "successor"
-    );
-    restarted.failGeneration("successor");
-    await restarted.activateGeneration(previous.endpoint);
-    assert.equal(register(restarted, "idle"), SESSION_GENERATION_LOST);
-  } finally {
-    restarted.closeSessionHistory();
-  }
+    const restarted = new RouterIngress();
+    restarted.openSessionHistory(history);
+    try {
+        await restarted.activateGeneration({
+            ...successor.endpoint,
+            xacpxJournalVersion: 1
+        });
+        // The legacy idle marker cannot override a managed journal that is
+        // corrupt, inaccessible, bound to another workspace, or still leased.
+        assert.equal(
+            restarted.admitXacpxRequest("idle", false, {
+                registrationWorkspace: workspace,
+                readOnly: false,
+                checkpointAvailable: false,
+                journalExists: true
+            }),
+            SESSION_GENERATION_LOST
+        );
+        assert.equal(
+            restarted.admitXacpxRequest("idle", false, { readOnly: true }),
+            SESSION_GENERATION_LOST,
+            "a rejected registration must not pin the successor"
+        );
+        admitted(
+            restarted.admitXacpxRequest("idle", false, {
+                registrationWorkspace: workspace,
+                readOnly: false,
+                checkpointAvailable: true,
+                journalExists: true
+            }),
+            "successor"
+        );
+        // A journal may also survive an acknowledged close (which removes
+        // the affinity claim). Use a real checkpoint and directory lease to
+        // verify that no owner can be claimed until its predecessor settles.
+        const journalRoot = path.join(root, "journals");
+        const journal = openXacpxCoordinatorJournal(journalRoot, "closed", workspace);
+        const registration = (cwd: string) =>
+            restarted.admitXacpxRequest("closed", false, {
+                registrationWorkspace: cwd,
+                readOnly: false,
+                journalExists: hasXacpxCoordinatorJournal(journalRoot, "closed"),
+                checkpointAvailable: hasXacpxCoordinatorCheckpoint(journalRoot, "closed", cwd)
+            });
+        try {
+            journal.save({
+                version: 1,
+                coordinatorSession: "closed",
+                workspaceRoot: workspace,
+                createdAt: new Date().toISOString(),
+                mayHaveExecuted: false,
+                tasks: [],
+                groups: [],
+                peers: []
+            });
+            assert.equal(registration(workspace), SESSION_GENERATION_LOST);
+            assert.equal(
+                restarted.admitXacpxRequest("closed", false, {
+                    readOnly: true,
+                    journalExists: true
+                }),
+                SESSION_GENERATION_LOST
+            );
+        } finally {
+            journal.close();
+        }
+        assert.equal(registration(foreign), SESSION_GENERATION_LOST);
+        admitted(registration(workspace), "successor");
+        assert.equal(register(restarted, "dirty"), SESSION_GENERATION_LOST);
+        assert.equal(
+            restarted.admitXacpxRequest("dirty", false, {
+                registrationWorkspace: workspace,
+                readOnly: false,
+                checkpointAvailable: true,
+                checkpointVersion: 2,
+                journalExists: true
+            }),
+            SESSION_GENERATION_LOST,
+            "a v1 rollback worker cannot restore receipt-aware journals"
+        );
+        admitted(
+            restarted.admitXacpxRequest("dirty", false, {
+                registrationWorkspace: workspace,
+                readOnly: false,
+                checkpointAvailable: true,
+                checkpointVersion: 1,
+                journalExists: true
+            }),
+            "successor"
+        );
+        admitted(restarted.admitXacpxRequest("idle", false, { readOnly: false }), "successor");
+        restarted.failGeneration("successor");
+        await restarted.activateGeneration(previous.endpoint);
+        assert.equal(register(restarted, "idle"), SESSION_GENERATION_LOST);
+    } finally {
+        restarted.closeSessionHistory();
+    }
 });
 
 test("failed successor never replaces the active generation", async () => {
-  const ingress = new RouterIngress();
-  const current = await worker("current");
-  const failed = await worker("failed", { ready: false });
-  try {
-    await ingress.listen(0, "127.0.0.1");
-    const address = ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    const base = "http://127.0.0.1:" + address.port;
-    assert.equal(
-      (await fetch(base + "/_autodev/ingress/readiness")).status,
-      503
-    );
-    assert.equal(await ingress.activateGeneration(current.endpoint), null);
-    await assert.rejects(
-      ingress.activateGeneration(failed.endpoint),
-      /not ready/
-    );
-    assert.equal(ingress.getStatus().activeGenerationId, "current");
-    const response = await fetch(base + "/");
-    assert.equal(response.headers.get("x-worker"), "current");
-    assert.equal(await response.text(), "current");
-  } finally {
-    await Promise.all([
-      close(ingress.server),
-      close(current.server),
-      close(failed.server)
-    ]);
-  }
+    const ingress = new RouterIngress();
+    const current = await worker("current");
+    const failed = await worker("failed", { ready: false });
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        assert.equal((await fetch(base + "/_autodev/ingress/readiness")).status, 503);
+        assert.equal(await ingress.activateGeneration(current.endpoint), null);
+        await assert.rejects(ingress.activateGeneration(failed.endpoint), /not ready/);
+        assert.equal(ingress.getStatus().activeGenerationId, "current");
+        const response = await fetch(base + "/");
+        assert.equal(response.headers.get("x-worker"), "current");
+        assert.equal(await response.text(), "current");
+    } finally {
+        await Promise.all([close(ingress.server), close(current.server), close(failed.server)]);
+    }
 });
 
 test("cutover preserves established SSE and waits for safe retirement", async () => {
-  const events: RouterIngressEvent[] = [];
-  const ingress = new RouterIngress({ onEvent: (event) => events.push(event) });
-  const previous = await worker("previous");
-  const successor = await worker("successor");
-  try {
-    await ingress.listen(0, "127.0.0.1");
-    const address = ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    const base = "http://127.0.0.1:" + address.port;
-    await ingress.activateGeneration(previous.endpoint);
-    const stream = await fetch(base + "/stream");
-    assert.equal(stream.status, 200);
-    const reader = stream.body!.getReader();
-    assert.match(
-      new TextDecoder().decode((await reader.read()).value),
-      /previous-first/
-    );
-    assert.equal(
-      await ingress.activateGeneration(successor.endpoint),
-      "previous"
-    );
-    assert.deepEqual(
-      ingress.getStatus().generations.find((entry) => entry.id === "previous"),
-      { id: "previous", state: "retiring", inFlight: 1, activeExecutions: 0 }
-    );
-    const next = await fetch(base + "/", {
-      method: "POST",
-      headers: {
-        "x-request-id": "known-request",
-        authorization: "Bearer token"
-      },
-      body: "posted-body"
-    });
-    assert.equal(next.headers.get("x-worker"), "successor");
-    assert.equal(next.headers.get("x-seen-request-id"), "known-request");
-    assert.equal(await next.text(), "posted-body");
-    previous.finishStreams();
-    assert.match(
-      new TextDecoder().decode((await reader.read()).value),
-      /previous-done/
-    );
-    await reader.cancel();
-    await ingress.waitForRetirement("previous");
-    assert.equal(
-      ingress.getStatus().generations.find((entry) => entry.id === "previous")
-        ?.state,
-      "retired"
-    );
-    assert.ok(
-      events.some(
-        (event) =>
-          event.phase === "generation_retired" &&
-          event.generationId === "previous"
-      )
-    );
-    await assert.rejects(ingress.waitForRetirement("successor"), /active/);
-  } finally {
-    await Promise.all([
-      close(ingress.server),
-      close(previous.server),
-      close(successor.server)
-    ]);
-  }
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({ onEvent: (event) => events.push(event) });
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(previous.endpoint);
+        const stream = await fetch(base + "/stream");
+        assert.equal(stream.status, 200);
+        const reader = stream.body!.getReader();
+        assert.match(new TextDecoder().decode((await reader.read()).value), /previous-first/);
+        assert.equal(await ingress.activateGeneration(successor.endpoint), "previous");
+        assert.deepEqual(
+            ingress.getStatus().generations.find((entry) => entry.id === "previous"),
+            { id: "previous", state: "retiring", inFlight: 1, activeExecutions: 0 }
+        );
+        const next = await fetch(base + "/", {
+            method: "POST",
+            headers: {
+                "x-request-id": "known-request",
+                authorization: "Bearer token"
+            },
+            body: "posted-body"
+        });
+        assert.equal(next.headers.get("x-worker"), "successor");
+        assert.equal(next.headers.get("x-seen-request-id"), "known-request");
+        assert.equal(await next.text(), "posted-body");
+        previous.finishStreams();
+        assert.match(new TextDecoder().decode((await reader.read()).value), /previous-done/);
+        await reader.cancel();
+        await ingress.waitForRetirement("previous");
+        assert.equal(ingress.getStatus().generations.find((entry) => entry.id === "previous")?.state, "retired");
+        assert.ok(events.some((event) => event.phase === "generation_retired" && event.generationId === "previous"));
+        await assert.rejects(ingress.waitForRetirement("successor"), /active/);
+    } finally {
+        await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
+    }
 });
 
-test(
-  "retirement deadline aborts only the predecessor's admitted requests",
-  { timeout: 10_000 },
-  async () => {
+test("retirement deadline aborts only the predecessor's admitted requests", { timeout: 10_000 }, async () => {
     const events: RouterIngressEvent[] = [];
     const ingress = new RouterIngress({
-      retirementDrainTimeoutMs: 500,
-      onEvent: (event) => events.push(event)
+        retirementDrainTimeoutMs: 500,
+        onEvent: (event) => events.push(event)
     });
     const previous = await worker("previous");
     const successor = await worker("successor");
     try {
-      await ingress.listen(0, "127.0.0.1");
-      const address = ingress.server.address();
-      assert.ok(address && typeof address !== "string");
-      const base = "http://127.0.0.1:" + address.port;
-      await ingress.activateGeneration(previous.endpoint);
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(previous.endpoint);
 
-      const stream = await fetch(base + "/stream");
-      const reader = stream.body!.getReader();
-      assert.match(
-        new TextDecoder().decode((await reader.read()).value),
-        /previous-first/
-      );
-      const streamAborted = assert.rejects(reader.read());
-      const stallAdmitted = new Promise<void>((resolve) => {
-        previous.server.once("request", () => resolve());
-      });
-      const stallAborted = assert.rejects(
-        fetch(base + "/stall", { method: "POST" })
-      );
-      await stallAdmitted;
+        const stream = await fetch(base + "/stream");
+        const reader = stream.body!.getReader();
+        assert.match(new TextDecoder().decode((await reader.read()).value), /previous-first/);
+        const streamAborted = assert.rejects(reader.read());
+        const stallAdmitted = new Promise<void>((resolve) => {
+            previous.server.once("request", () => resolve());
+        });
+        const stallAborted = assert.rejects(fetch(base + "/stall", { method: "POST" }));
+        await stallAdmitted;
 
-      await ingress.activateGeneration(successor.endpoint);
-      assert.deepEqual(ingress.getStatus().generations[0], {
-        id: "previous",
-        state: "retiring",
-        inFlight: 2,
-        activeExecutions: 0
-      });
-      const next = await fetch(base + "/stream");
-      const nextReader = next.body!.getReader();
-      assert.match(
-        new TextDecoder().decode((await nextReader.read()).value),
-        /successor-first/
-      );
+        await ingress.activateGeneration(successor.endpoint);
+        assert.deepEqual(ingress.getStatus().generations[0], {
+            id: "previous",
+            state: "retiring",
+            inFlight: 2,
+            activeExecutions: 0
+        });
+        const next = await fetch(base + "/stream");
+        const nextReader = next.body!.getReader();
+        assert.match(new TextDecoder().decode((await nextReader.read()).value), /successor-first/);
 
-      await ingress.waitForRetirement("previous");
-      await Promise.all([streamAborted, stallAborted]);
-      assert.deepEqual(ingress.getStatus().generations, [
-        { id: "previous", state: "retired", inFlight: 0, activeExecutions: 0 },
-        { id: "successor", state: "active", inFlight: 1, activeExecutions: 0 }
-      ]);
-      assert.deepEqual(
-        events.filter((event) => event.generationId === "previous"),
-        [
-          { phase: "generation_activated", generationId: "previous" },
-          {
-            phase: "generation_drain_deadline_expired",
-            generationId: "previous",
-            inFlight: 2
-          },
-          { phase: "generation_retired", generationId: "previous" }
-        ]
-      );
-      successor.finishStreams();
-      assert.match(
-        new TextDecoder().decode((await nextReader.read()).value),
-        /successor-done/
-      );
-      assert.equal((await nextReader.read()).done, true);
-      assert.equal(await (await fetch(base)).text(), "successor");
+        await ingress.waitForRetirement("previous");
+        await Promise.all([streamAborted, stallAborted]);
+        assert.deepEqual(ingress.getStatus().generations, [
+            { id: "previous", state: "retired", inFlight: 0, activeExecutions: 0 },
+            { id: "successor", state: "active", inFlight: 1, activeExecutions: 0 }
+        ]);
+        assert.deepEqual(
+            events.filter((event) => event.generationId === "previous"),
+            [
+                { phase: "generation_activated", generationId: "previous" },
+                {
+                    phase: "generation_drain_deadline_expired",
+                    generationId: "previous",
+                    inFlight: 2
+                },
+                { phase: "generation_retired", generationId: "previous" }
+            ]
+        );
+        successor.finishStreams();
+        assert.match(new TextDecoder().decode((await nextReader.read()).value), /successor-done/);
+        assert.equal((await nextReader.read()).done, true);
+        assert.equal(await (await fetch(base)).text(), "successor");
     } finally {
-      await Promise.all([
-        close(ingress.server),
-        close(previous.server),
-        close(successor.server)
-      ]);
+        await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
     }
-  }
-);
+});
 
-test(
-  "running delegated executions hold a retiring generation past its drain deadline",
-  { timeout: 10_000 },
-  async () => {
+test("running delegated executions hold a retiring generation past its drain deadline", { timeout: 10_000 }, async () => {
     const events: RouterIngressEvent[] = [];
     const ingress = new RouterIngress({
-      retirementDrainTimeoutMs: 200,
-      onEvent: (event) => {
-        events.push(event);
-      }
+        retirementDrainTimeoutMs: 200,
+        onEvent: (event) => {
+            events.push(event);
+        }
     });
     const previous = await worker("previous");
     const successor = await worker("successor");
     try {
-      await ingress.listen(0, "127.0.0.1");
-      const address = ingress.server.address();
-      assert.ok(address && typeof address !== "string");
-      const base = "http://127.0.0.1:" + address.port;
-      await ingress.activateGeneration(previous.endpoint);
-      // A long-poll watch of a running child, admitted on the predecessor.
-      const watchAdmitted = new Promise<void>((resolve) => {
-        previous.server.once("request", () => resolve());
-      });
-      let isWatchSettled = false;
-      const watchAborted = (async () => {
-        try {
-          await assert.rejects(fetch(base + "/stall", { method: "POST" }));
-        } finally {
-          isWatchSettled = true;
-        }
-      })();
-      await watchAdmitted;
-      ingress.setGenerationActiveExecutions("previous", 1);
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(previous.endpoint);
+        // A long-poll watch of a running child, admitted on the predecessor.
+        const watchAdmitted = new Promise<void>((resolve) => {
+            previous.server.once("request", () => resolve());
+        });
+        let isWatchSettled = false;
+        const watchAborted = (async () => {
+            try {
+                await assert.rejects(fetch(base + "/stall", { method: "POST" }));
+            } finally {
+                isWatchSettled = true;
+            }
+        })();
+        await watchAdmitted;
+        ingress.setGenerationActiveExecutions("previous", 1);
 
-      await ingress.activateGeneration(successor.endpoint);
-      await delay(500);
-      assert.equal(isWatchSettled, false);
-      assert.deepEqual(ingress.getStatus().generations[0], {
-        id: "previous",
-        state: "retiring",
-        inFlight: 1,
-        activeExecutions: 1
-      });
-      assert.equal(await (await fetch(base)).text(), "successor");
-
-      // Settlement leaves the watch carrying the terminal result one more
-      // drain period rather than aborting it at once.
-      ingress.setGenerationActiveExecutions("previous", 0);
-      await delay(100);
-      assert.equal(isWatchSettled, false);
-      await ingress.waitForRetirement("previous");
-      await watchAborted;
-      assert.deepEqual(
-        events.filter((event) => event.generationId === "previous"),
-        [
-          { phase: "generation_activated", generationId: "previous" },
-          {
-            phase: "generation_drain_held",
-            generationId: "previous",
+        await ingress.activateGeneration(successor.endpoint);
+        await delay(500);
+        assert.equal(isWatchSettled, false);
+        assert.deepEqual(ingress.getStatus().generations[0], {
+            id: "previous",
+            state: "retiring",
             inFlight: 1,
             activeExecutions: 1
-          },
-          {
-            phase: "generation_drain_deadline_expired",
-            generationId: "previous",
-            inFlight: 1
-          },
-          { phase: "generation_retired", generationId: "previous" }
-        ]
-      );
-    } finally {
-      await Promise.all([
-        close(ingress.server),
-        close(previous.server),
-        close(successor.server)
-      ]);
-    }
-  }
-);
+        });
+        assert.equal(await (await fetch(base)).text(), "successor");
 
-test(
-  "the execution ceiling bounds a hold whose executions never settle",
-  { timeout: 10_000 },
-  async () => {
-    const events: RouterIngressEvent[] = [];
-    const ingress = new RouterIngress({
-      retirementDrainTimeoutMs: 100,
-      executionDrainCeilingMs: 400,
-      onEvent: (event) => {
-        events.push(event);
-      }
-    });
-    const previous = await worker("previous");
-    const successor = await worker("successor");
-    try {
-      await ingress.listen(0, "127.0.0.1");
-      const address = ingress.server.address();
-      assert.ok(address && typeof address !== "string");
-      const base = "http://127.0.0.1:" + address.port;
-      await ingress.activateGeneration(previous.endpoint);
-      const admitted = new Promise<void>((resolve) => {
-        previous.server.once("request", () => resolve());
-      });
-      const aborted = assert.rejects(fetch(base + "/stall", { method: "POST" }));
-      await admitted;
-      ingress.setGenerationActiveExecutions("previous", 2);
-      const startedAt = performance.now();
-      await ingress.activateGeneration(successor.endpoint);
-      await ingress.waitForRetirement("previous");
-      await aborted;
-      assert.ok(performance.now() - startedAt >= 350);
-      assert.deepEqual(
-        events
-          .filter((event) => event.generationId === "previous")
-          .map((event) => event.phase),
-        [
-          "generation_activated",
-          "generation_drain_held",
-          "generation_drain_deadline_expired",
-          "generation_retired"
-        ]
-      );
-      // Reports after retirement are ignored.
-      ingress.setGenerationActiveExecutions("previous", 0);
-      assert.equal(ingress.getStatus().generations[0]?.state, "retired");
+        // Settlement leaves the watch carrying the terminal result one more
+        // drain period rather than aborting it at once.
+        ingress.setGenerationActiveExecutions("previous", 0);
+        await delay(100);
+        assert.equal(isWatchSettled, false);
+        await ingress.waitForRetirement("previous");
+        await watchAborted;
+        assert.deepEqual(
+            events.filter((event) => event.generationId === "previous"),
+            [
+                { phase: "generation_activated", generationId: "previous" },
+                {
+                    phase: "generation_drain_held",
+                    generationId: "previous",
+                    inFlight: 1,
+                    activeExecutions: 1
+                },
+                {
+                    phase: "generation_drain_deadline_expired",
+                    generationId: "previous",
+                    inFlight: 1
+                },
+                { phase: "generation_retired", generationId: "previous" }
+            ]
+        );
     } finally {
-      await Promise.all([
-        close(ingress.server),
-        close(previous.server),
-        close(successor.server)
-      ]);
+        await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
     }
-  }
-);
-
-test(
-  "a drained generation clears its deadline and never aborts the successor",
-  { timeout: 10_000 },
-  async () => {
-    const events: RouterIngressEvent[] = [];
-    const ingress = new RouterIngress({
-      retirementDrainTimeoutMs: 500,
-      onEvent: (event) => events.push(event)
-    });
-    const previous = await worker("previous");
-    const successor = await worker("successor");
-    try {
-      await ingress.listen(0, "127.0.0.1");
-      const address = ingress.server.address();
-      assert.ok(address && typeof address !== "string");
-      const base = "http://127.0.0.1:" + address.port;
-      await ingress.activateGeneration(previous.endpoint);
-      const stream = await fetch(base + "/stream");
-      const reader = stream.body!.getReader();
-      await reader.read();
-      await ingress.activateGeneration(successor.endpoint);
-      previous.finishStreams();
-      assert.match(
-        new TextDecoder().decode((await reader.read()).value),
-        /previous-done/
-      );
-      assert.equal((await reader.read()).done, true);
-      await ingress.waitForRetirement("previous");
-      await delay(550);
-      assert.equal(
-        events.filter((event) => event.phase === "generation_retired").length,
-        1
-      );
-      assert.ok(
-        events.every(
-          (event) => event.phase !== "generation_drain_deadline_expired"
-        )
-      );
-      assert.equal(await (await fetch(base)).text(), "successor");
-    } finally {
-      await Promise.all([
-        close(ingress.server),
-        close(previous.server),
-        close(successor.server)
-      ]);
-    }
-  }
-);
-
-test("ingress rejects invalid retirement deadlines", () => {
-  for (const retirementDrainTimeoutMs of [
-    0,
-    -1,
-    1.5,
-    NaN,
-    Infinity,
-    2_147_483_648
-  ]) {
-    assert.throws(
-      () => new RouterIngress({ retirementDrainTimeoutMs }),
-      /Invalid ingress retirement drain timeout/
-    );
-  }
-  for (const executionDrainCeilingMs of [100, 1.5, NaN, 2_147_483_648]) {
-    assert.throws(
-      () =>
-        new RouterIngress({
-          retirementDrainTimeoutMs: 200,
-          executionDrainCeilingMs
-        }),
-      /Invalid ingress execution drain ceiling/
-    );
-  }
 });
 
-async function ingressRequest(
-  port: number,
-  path: string,
-  headers: IncomingHttpHeaders
-): Promise<IncomingMessage> {
-  const request = httpRequest({ host: "127.0.0.1", port, path, headers });
-  const response = new Promise<IncomingMessage>((resolve, reject) => {
-    request.once("response", resolve);
-    request.once("error", reject);
-    request.once("upgrade", (_response, socket) => {
-      socket.destroy();
-      reject(new Error("Unexpected protocol upgrade"));
+test("the execution ceiling bounds a hold whose executions never settle", { timeout: 10_000 }, async () => {
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({
+        retirementDrainTimeoutMs: 100,
+        executionDrainCeilingMs: 400,
+        onEvent: (event) => {
+            events.push(event);
+        }
     });
-  });
-  request.end();
-  return response;
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(previous.endpoint);
+        const admitted = new Promise<void>((resolve) => {
+            previous.server.once("request", () => resolve());
+        });
+        const aborted = assert.rejects(fetch(base + "/stall", { method: "POST" }));
+        await admitted;
+        ingress.setGenerationActiveExecutions("previous", 2);
+        const startedAt = performance.now();
+        await ingress.activateGeneration(successor.endpoint);
+        await ingress.waitForRetirement("previous");
+        await aborted;
+        assert.ok(performance.now() - startedAt >= 350);
+        assert.deepEqual(
+            events.filter((event) => event.generationId === "previous").map((event) => event.phase),
+            ["generation_activated", "generation_drain_held", "generation_drain_deadline_expired", "generation_retired"]
+        );
+        // Reports after retirement are ignored.
+        ingress.setGenerationActiveExecutions("previous", 0);
+        assert.equal(ingress.getStatus().generations[0]?.state, "retired");
+    } finally {
+        await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
+    }
+});
+
+test("a drained generation clears its deadline and never aborts the successor", { timeout: 10_000 }, async () => {
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({
+        retirementDrainTimeoutMs: 500,
+        onEvent: (event) => events.push(event)
+    });
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(previous.endpoint);
+        const stream = await fetch(base + "/stream");
+        const reader = stream.body!.getReader();
+        await reader.read();
+        await ingress.activateGeneration(successor.endpoint);
+        previous.finishStreams();
+        assert.match(new TextDecoder().decode((await reader.read()).value), /previous-done/);
+        assert.equal((await reader.read()).done, true);
+        await ingress.waitForRetirement("previous");
+        await delay(550);
+        assert.equal(events.filter((event) => event.phase === "generation_retired").length, 1);
+        assert.ok(events.every((event) => event.phase !== "generation_drain_deadline_expired"));
+        assert.equal(await (await fetch(base)).text(), "successor");
+    } finally {
+        await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
+    }
+});
+
+test("ingress rejects invalid retirement deadlines", () => {
+    for (const retirementDrainTimeoutMs of [0, -1, 1.5, NaN, Infinity, 2_147_483_648]) {
+        assert.throws(() => new RouterIngress({ retirementDrainTimeoutMs }), /Invalid ingress retirement drain timeout/);
+    }
+    for (const executionDrainCeilingMs of [100, 1.5, NaN, 2_147_483_648]) {
+        assert.throws(
+            () =>
+                new RouterIngress({
+                    retirementDrainTimeoutMs: 200,
+                    executionDrainCeilingMs
+                }),
+            /Invalid ingress execution drain ceiling/
+        );
+    }
+});
+
+async function ingressRequest(port: number, path: string, headers: IncomingHttpHeaders): Promise<IncomingMessage> {
+    const request = httpRequest({ host: "127.0.0.1", port, path, headers });
+    const response = new Promise<IncomingMessage>((resolve, reject) => {
+        request.once("response", resolve);
+        request.once("error", reject);
+        request.once("upgrade", (_response, socket) => {
+            socket.destroy();
+            reject(new Error("Unexpected protocol upgrade"));
+        });
+    });
+    request.end();
+    return response;
 }
 
 test("ingress strips hop-by-hop headers in both directions", async () => {
-  const ingress = new RouterIngress();
-  const current = await worker("current");
-  try {
-    await ingress.listen(0, "127.0.0.1");
-    await ingress.activateGeneration(current.endpoint);
-    const address = ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    const response = await ingressRequest(address.port, "/headers", {
-      connection: "close, X-Client-Hop, X-Request-ID",
-      "x-client-hop": "private",
-      "x-request-id": "connection-scoped-id",
-      "proxy-authorization": "Basic private",
-      "proxy-authenticate": "private",
-      "proxy-connection": "private",
-      te: "trailers",
-      authorization: "Bearer fixture",
-      "x-end-to-end": "preserved"
-    });
-    const chunks: Buffer[] = [];
-    for await (const chunk of response) chunks.push(chunk as Buffer);
-    const observed = JSON.parse(
-      Buffer.concat(chunks).toString("utf8")
-    ) as IncomingHttpHeaders;
-    assert.equal(response.statusCode, 200);
-    for (const name of [
-      "proxy-authorization",
-      "proxy-authenticate",
-      "proxy-connection",
-      "te",
-      "trailer",
-      "upgrade"
-    ]) {
-      assert.equal(observed[name], undefined, name);
-      assert.equal(response.headers[name], undefined, name);
+    const ingress = new RouterIngress();
+    const current = await worker("current");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        await ingress.activateGeneration(current.endpoint);
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const response = await ingressRequest(address.port, "/headers", {
+            connection: "close, X-Client-Hop, X-Request-ID",
+            "x-client-hop": "private",
+            "x-request-id": "connection-scoped-id",
+            "proxy-authorization": "Basic private",
+            "proxy-authenticate": "private",
+            "proxy-connection": "private",
+            te: "trailers",
+            authorization: "Bearer fixture",
+            "x-end-to-end": "preserved"
+        });
+        const chunks: Buffer[] = [];
+        for await (const chunk of response) chunks.push(chunk as Buffer);
+        const observed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as IncomingHttpHeaders;
+        assert.equal(response.statusCode, 200);
+        for (const name of ["proxy-authorization", "proxy-authenticate", "proxy-connection", "te", "trailer", "upgrade"]) {
+            assert.equal(observed[name], undefined, name);
+            assert.equal(response.headers[name], undefined, name);
+        }
+        assert.equal(observed["x-client-hop"], undefined);
+        assert.equal(response.headers["x-worker-hop"], undefined);
+        assert.deepEqual(response.trailers, {});
+        assert.equal(observed.authorization, "Bearer fixture");
+        assert.equal(observed["x-end-to-end"], "preserved");
+        assert.equal(response.headers["x-end-to-end"], "preserved");
+        assert.match(observed["x-request-id"] as string, /^[\da-f-]{36}$/i);
+    } finally {
+        await Promise.all([close(ingress.server), close(current.server)]);
     }
-    assert.equal(observed["x-client-hop"], undefined);
-    assert.equal(response.headers["x-worker-hop"], undefined);
-    assert.deepEqual(response.trailers, {});
-    assert.equal(observed.authorization, "Bearer fixture");
-    assert.equal(observed["x-end-to-end"], "preserved");
-    assert.equal(response.headers["x-end-to-end"], "preserved");
-    assert.match(observed["x-request-id"] as string, /^[\da-f-]{36}$/i);
-  } finally {
-    await Promise.all([close(ingress.server), close(current.server)]);
-  }
 });
 
 test("ingress explicitly refuses upgrades without admitting them", async () => {
-  const ingress = new RouterIngress();
-  const current = await worker("current");
-  try {
-    await ingress.listen(0, "127.0.0.1");
-    await ingress.activateGeneration(current.endpoint);
-    const address = ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    let forwarded = 0;
-    current.server.on("request", () => {
-      forwarded += 1;
-    });
-    current.server.on("upgrade", (_request, socket) => {
-      forwarded += 1;
-      socket.destroy();
-    });
-    const response = await ingressRequest(address.port, "/stream", {
-      connection: "Upgrade",
-      upgrade: "websocket"
-    });
-    response.resume();
-    assert.equal(response.statusCode, 501);
-    assert.equal(response.headers.connection, "close");
-    assert.equal(forwarded, 0);
-    assert.equal(ingress.getStatus().generations[0]?.inFlight, 0);
-    const ordinary = await fetch("http://127.0.0.1:" + address.port + "/");
-    assert.equal(await ordinary.text(), "current");
-  } finally {
-    await Promise.all([close(ingress.server), close(current.server)]);
-  }
+    const ingress = new RouterIngress();
+    const current = await worker("current");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        await ingress.activateGeneration(current.endpoint);
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        let forwarded = 0;
+        current.server.on("request", () => {
+            forwarded += 1;
+        });
+        current.server.on("upgrade", (_request, socket) => {
+            forwarded += 1;
+            socket.destroy();
+        });
+        const response = await ingressRequest(address.port, "/stream", {
+            connection: "Upgrade",
+            upgrade: "websocket"
+        });
+        response.resume();
+        assert.equal(response.statusCode, 501);
+        assert.equal(response.headers.connection, "close");
+        assert.equal(forwarded, 0);
+        assert.equal(ingress.getStatus().generations[0]?.inFlight, 0);
+        const ordinary = await fetch("http://127.0.0.1:" + address.port + "/");
+        assert.equal(await ordinary.text(), "current");
+    } finally {
+        await Promise.all([close(ingress.server), close(current.server)]);
+    }
 });
 
 test("ingress delegates authentication and creates request IDs", async () => {
-  const ingress = new RouterIngress();
-  const secured = await worker("secured", { token: "fixture-token" });
-  try {
-    await ingress.listen(0, "127.0.0.1");
-    await ingress.activateGeneration(secured.endpoint);
-    const address = ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    const base = "http://127.0.0.1:" + address.port;
-    assert.equal((await fetch(base + "/")).status, 401);
-    const response = await fetch(base + "/", {
-      headers: { authorization: "Bearer fixture-token" }
-    });
-    assert.equal(response.status, 200);
-    assert.match(
-      response.headers.get("x-seen-request-id") ?? "",
-      /^[\da-f-]{36}$/i
-    );
-  } finally {
-    await Promise.all([close(ingress.server), close(secured.server)]);
-  }
+    const ingress = new RouterIngress();
+    const secured = await worker("secured", { token: "fixture-token" });
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        await ingress.activateGeneration(secured.endpoint);
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        assert.equal((await fetch(base + "/")).status, 401);
+        const response = await fetch(base + "/", {
+            headers: { authorization: "Bearer fixture-token" }
+        });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("x-seen-request-id") ?? "", /^[\da-f-]{36}$/i);
+    } finally {
+        await Promise.all([close(ingress.server), close(secured.server)]);
+    }
 });
 
 test("ACP, provider, and MCP session affinity survives cutover and refuses lost owners", async () => {
-  const ingress = new RouterIngress({ retirementDrainTimeoutMs: 400 });
-  const acpFirstServer = await worker("first");
-  const acpSecondServer = await worker("second");
-  // Augment workers with response headers that simulate ACP creation/deletion
-  acpFirstServer.server.removeAllListeners("request");
-  acpFirstServer.server.on("request", (request, response) => {
-    if (request.url === "/health/readiness") {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          status: "ready",
-          router: "codex-model-router",
-          lifecycle: { state: "ready", draining: false }
-        })
-      );
-      return;
+    const ingress = new RouterIngress({ retirementDrainTimeoutMs: 400 });
+    const acpFirstServer = await worker("first");
+    const acpSecondServer = await worker("second");
+    // Augment workers with response headers that simulate ACP creation/deletion
+    acpFirstServer.server.removeAllListeners("request");
+    acpFirstServer.server.on("request", (request, response) => {
+        if (request.url === "/health/readiness") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(
+                JSON.stringify({
+                    status: "ready",
+                    router: "codex-model-router",
+                    lifecycle: { state: "ready", draining: false }
+                })
+            );
+            return;
+        }
+        if (request.url === "/v1/acp/sessions" && request.method === "POST") {
+            response.writeHead(200, {
+                "content-type": "application/json",
+                "x-autodev-session-id": "sess-alpha"
+            });
+            response.end(JSON.stringify({ worker: "first", sessionId: "sess-alpha" }));
+            return;
+        }
+        if (request.url === "/mcp" && request.method === "POST") {
+            response.writeHead(200, { "mcp-session-id": "mcp-on-first" }).end();
+            return;
+        }
+        if (request.url === "/v1/acp/sessions/sess-alpha/cancel") {
+            response.writeHead(404).end();
+            return;
+        }
+        if (request.url === "/v1/acp/sessions/sess-alpha" && request.method === "DELETE") {
+            if (request.headers["x-test-refuse-close"]) {
+                response.writeHead(403).end();
+                return;
+            }
+            response.writeHead(200, {
+                "content-type": "application/json",
+                "x-autodev-session-id": "sess-alpha",
+                "x-autodev-session-ended": "1"
+            });
+            response.end(JSON.stringify({ worker: "first", closed: true }));
+            return;
+        }
+        response.setHeader("x-worker", "first");
+        response.end("first");
+    });
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(acpFirstServer.endpoint);
+
+        // 1. Establish both an ACP session and a pinned provider session on first generation.
+        const created = await fetch(base + "/v1/acp/sessions", {
+            method: "POST",
+            headers: { "x-autodev-session-id": "sess-alpha" }
+        });
+        assert.equal(created.status, 200);
+        assert.equal((await created.json()).worker, "first");
+
+        const pinnedFirst = await fetch(base + "/v1/responses", {
+            headers: { "x-codex-session-id": "provider-pinned-1" }
+        });
+        assert.equal(pinnedFirst.headers.get("x-worker"), "first");
+        const mcp = await fetch(base + "/mcp", { method: "POST" });
+        assert.equal(mcp.headers.get("mcp-session-id"), "mcp-on-first");
+
+        // 2. Cut over to successor: new unpinned and new session traffic move to second.
+        await ingress.activateGeneration(acpSecondServer.endpoint);
+        assert.equal(
+            ingress.getStatus().generations.find((entry) => entry.id === "first")?.state,
+            "retiring",
+            "first generation stays retiring while ACP and provider sessions remain open"
+        );
+
+        const newTraffic = await fetch(base + "/");
+        assert.equal(newTraffic.headers.get("x-worker"), "second");
+        const newSession = await fetch(base + "/v1/responses", {
+            headers: { "x-codex-session-id": "provider-pinned-2" }
+        });
+        assert.equal(newSession.headers.get("x-worker"), "second");
+
+        const cancelled = await fetch(base + "/v1/acp/sessions/sess-alpha/cancel", {
+            method: "POST"
+        });
+        assert.equal(cancelled.status, 404, "there was no active ACP turn to cancel");
+        const refusedClose = await fetch(base + "/v1/acp/sessions/sess-alpha", {
+            method: "DELETE",
+            headers: { "x-test-refuse-close": "1" }
+        });
+        assert.equal(refusedClose.status, 403);
+
+        // 3. Existing ACP prompt and pinned provider session remain pinned to first.
+        const acpPrompt = await fetch(base + "/v1/acp/sessions/sess-alpha/prompt", {
+            method: "POST"
+        });
+        assert.equal(acpPrompt.headers.get("x-worker"), "first");
+        const pinnedContinuation = await fetch(base + "/v1/responses", {
+            headers: { "session-id": "provider-pinned-1" }
+        });
+        assert.equal(pinnedContinuation.headers.get("x-worker"), "first");
+        const continueMcp = await fetch(base + "/mcp", {
+            headers: { "mcp-session-id": "mcp-on-first" }
+        });
+        assert.equal(continueMcp.headers.get("x-worker"), "first");
+
+        // 4. Ending ACP session explicitly removes it; drain deadline cleans up the unclosed provider pin.
+        const deleted = await fetch(base + "/v1/acp/sessions/sess-alpha", {
+            method: "DELETE"
+        });
+        assert.equal(deleted.status, 200);
+        await ingress.waitForRetirement("first");
+        assert.equal(ingress.getStatus().generations.find((entry) => entry.id === "first")?.state, "retired");
+
+        // Expiring a worker's drain does not authorize a new attempt on the successor.
+        const postRetire = await fetch(base + "/v1/responses", {
+            headers: { "x-codex-session-id": "provider-pinned-1" }
+        });
+        assert.equal(postRetire.status, 410);
+        assert.deepEqual(await postRetire.json(), {
+            error: { code: "router_session_generation_lost" }
+        });
+        assert.equal(postRetire.headers.get("x-worker"), null);
+        const lostMcp = await fetch(base + "/mcp", {
+            headers: { "mcp-session-id": "mcp-on-first" }
+        });
+        assert.equal(lostMcp.status, 404);
+        assert.equal(lostMcp.headers.get("x-worker"), null);
+        assert.deepEqual(await lostMcp.json(), {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32_001, message: "Session not found" }
+        });
+        const newMcp = await fetch(base + "/mcp", { method: "POST" });
+        assert.equal(newMcp.headers.get("x-worker"), "second");
+    } finally {
+        await Promise.all([close(ingress.server), close(acpFirstServer.server), close(acpSecondServer.server)]);
     }
-    if (request.url === "/v1/acp/sessions" && request.method === "POST") {
-      response.writeHead(200, {
-        "content-type": "application/json",
-        "x-autodev-session-id": "sess-alpha"
-      });
-      response.end(
-        JSON.stringify({ worker: "first", sessionId: "sess-alpha" })
-      );
-      return;
-    }
-    if (request.url === "/mcp" && request.method === "POST") {
-      response.writeHead(200, { "mcp-session-id": "mcp-on-first" }).end();
-      return;
-    }
-    if (request.url === "/v1/acp/sessions/sess-alpha/cancel") {
-      response.writeHead(404).end();
-      return;
-    }
-    if (
-      request.url === "/v1/acp/sessions/sess-alpha" &&
-      request.method === "DELETE"
-    ) {
-      if (request.headers["x-test-refuse-close"]) {
-        response.writeHead(403).end();
-        return;
-      }
-      response.writeHead(200, {
-        "content-type": "application/json",
-        "x-autodev-session-id": "sess-alpha",
-        "x-autodev-session-ended": "1"
-      });
-      response.end(JSON.stringify({ worker: "first", closed: true }));
-      return;
-    }
-    response.setHeader("x-worker", "first");
-    response.end("first");
-  });
-  try {
-    await ingress.listen(0, "127.0.0.1");
-    const address = ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    const base = "http://127.0.0.1:" + address.port;
-    await ingress.activateGeneration(acpFirstServer.endpoint);
-
-    // 1. Establish both an ACP session and a pinned provider session on first generation.
-    const created = await fetch(base + "/v1/acp/sessions", {
-      method: "POST",
-      headers: { "x-autodev-session-id": "sess-alpha" }
-    });
-    assert.equal(created.status, 200);
-    assert.equal((await created.json()).worker, "first");
-
-    const pinnedFirst = await fetch(base + "/v1/responses", {
-      headers: { "x-codex-session-id": "provider-pinned-1" }
-    });
-    assert.equal(pinnedFirst.headers.get("x-worker"), "first");
-    const mcp = await fetch(base + "/mcp", { method: "POST" });
-    assert.equal(mcp.headers.get("mcp-session-id"), "mcp-on-first");
-
-    // 2. Cut over to successor: new unpinned and new session traffic move to second.
-    await ingress.activateGeneration(acpSecondServer.endpoint);
-    assert.equal(
-      ingress.getStatus().generations.find((entry) => entry.id === "first")
-        ?.state,
-      "retiring",
-      "first generation stays retiring while ACP and provider sessions remain open"
-    );
-
-    const newTraffic = await fetch(base + "/");
-    assert.equal(newTraffic.headers.get("x-worker"), "second");
-    const newSession = await fetch(base + "/v1/responses", {
-      headers: { "x-codex-session-id": "provider-pinned-2" }
-    });
-    assert.equal(newSession.headers.get("x-worker"), "second");
-
-    const cancelled = await fetch(base + "/v1/acp/sessions/sess-alpha/cancel", {
-      method: "POST"
-    });
-    assert.equal(
-      cancelled.status,
-      404,
-      "there was no active ACP turn to cancel"
-    );
-    const refusedClose = await fetch(base + "/v1/acp/sessions/sess-alpha", {
-      method: "DELETE",
-      headers: { "x-test-refuse-close": "1" }
-    });
-    assert.equal(refusedClose.status, 403);
-
-    // 3. Existing ACP prompt and pinned provider session remain pinned to first.
-    const acpPrompt = await fetch(base + "/v1/acp/sessions/sess-alpha/prompt", {
-      method: "POST"
-    });
-    assert.equal(acpPrompt.headers.get("x-worker"), "first");
-    const pinnedContinuation = await fetch(base + "/v1/responses", {
-      headers: { "session-id": "provider-pinned-1" }
-    });
-    assert.equal(pinnedContinuation.headers.get("x-worker"), "first");
-    const continueMcp = await fetch(base + "/mcp", {
-      headers: { "mcp-session-id": "mcp-on-first" }
-    });
-    assert.equal(continueMcp.headers.get("x-worker"), "first");
-
-    // 4. Ending ACP session explicitly removes it; drain deadline cleans up the unclosed provider pin.
-    const deleted = await fetch(base + "/v1/acp/sessions/sess-alpha", {
-      method: "DELETE"
-    });
-    assert.equal(deleted.status, 200);
-    await ingress.waitForRetirement("first");
-    assert.equal(
-      ingress.getStatus().generations.find((entry) => entry.id === "first")
-        ?.state,
-      "retired"
-    );
-
-    // Expiring a worker's drain does not authorize a new attempt on the successor.
-    const postRetire = await fetch(base + "/v1/responses", {
-      headers: { "x-codex-session-id": "provider-pinned-1" }
-    });
-    assert.equal(postRetire.status, 410);
-    assert.deepEqual(await postRetire.json(), {
-      error: { code: "router_session_generation_lost" }
-    });
-    assert.equal(postRetire.headers.get("x-worker"), null);
-    const lostMcp = await fetch(base + "/mcp", {
-      headers: { "mcp-session-id": "mcp-on-first" }
-    });
-    assert.equal(lostMcp.status, 404);
-    assert.equal(lostMcp.headers.get("x-worker"), null);
-    assert.deepEqual(await lostMcp.json(), {
-      jsonrpc: "2.0",
-      id: null,
-      error: { code: -32_001, message: "Session not found" }
-    });
-    const newMcp = await fetch(base + "/mcp", { method: "POST" });
-    assert.equal(newMcp.headers.get("x-worker"), "second");
-  } finally {
-    await Promise.all([
-      close(ingress.server),
-      close(acpFirstServer.server),
-      close(acpSecondServer.server)
-    ]);
-  }
 });

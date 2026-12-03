@@ -1,9 +1,6 @@
 import React from "react";
 
-import {
-  VERBATIM_DATA_ATTRIBUTE,
-  VERBATIM_DATA_VALUE
-} from "../ui/verbatim.ts";
+import { VERBATIM_DATA_ATTRIBUTE, VERBATIM_DATA_VALUE } from "../ui/verbatim.ts";
 
 /**
 The Console's code and config surfaces.
@@ -33,7 +30,7 @@ lose to whichever cap the stylesheet happens to emit last. Height is applied
 through `CODE_BLOCK_HEIGHT_CLASS` instead, which is a closed set.
 */
 const CODE_BLOCK_BASE_CLASS =
-  "overflow-auto whitespace-pre-wrap rounded border border-border bg-background font-mono text-xs leading-relaxed text-fg-secondary";
+    "overflow-auto whitespace-pre-wrap rounded border border-border bg-background font-mono text-xs leading-relaxed text-fg-secondary";
 
 export const CODE_BLOCK_CLASS = `${CODE_BLOCK_BASE_CLASS} p-4`;
 
@@ -54,88 +51,80 @@ source. The editor borrows the control's border, background, and focus tokens
 and declares its own padding instead.
 */
 export const CODE_EDITOR_CLASS =
-  "w-full min-h-[32rem] resize-y overflow-auto rounded border border-border-strong bg-input p-4 font-mono text-xs leading-relaxed text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60";
+    "w-full min-h-[32rem] resize-y overflow-auto rounded border border-border-strong bg-input p-4 font-mono text-xs leading-relaxed text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60";
 
 /**
 Height caps for a standalone block. A closed set rather than a free-form
 class, for the reason given on `CODE_BLOCK_CLASS`.
 */
 export const CODE_BLOCK_HEIGHT_CLASS = {
-  /**
+    /**
   No cap: short content keeps its natural height.
   */
-  auto: "",
-  /**
+    auto: "",
+    /**
   The default for a supporting block, such as a diff or a system prompt.
   */
-  secondary: "max-h-[32rem]",
-  /**
+    secondary: "max-h-[32rem]",
+    /**
   Taller, for a block that is the page's primary document rather than a
   supporting one -- the canonical source an operator came to edit. A
   supporting block beside it stays on `secondary`, which is the point.
   */
-  primary: "max-h-[40rem]"
+    primary: "max-h-[40rem]"
 } as const;
 
 export type CodeBlockHeight = keyof typeof CODE_BLOCK_HEIGHT_CLASS;
 
 export interface CodeBlockProperties {
-  /**
+    /**
   The exact text to display. Rendered verbatim, never reformatted.
   */
-  readonly content: string;
-  readonly height?: CodeBlockHeight | undefined;
-  /**
+    readonly content: string;
+    readonly height?: CodeBlockHeight | undefined;
+    /**
   Accessible name when the block has no visible heading.
   */
-  readonly ariaLabel?: string | undefined;
-  /**
+    readonly ariaLabel?: string | undefined;
+    /**
   Extra attributes, for the state flags the Console asserts on.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
-  /**
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    /**
   Positional utilities only. Carries no property the base class sets.
   */
-  readonly className?: string | undefined;
+    readonly className?: string | undefined;
 }
 
-export function CodeBlock({
-  content,
-  height = "secondary",
-  ariaLabel,
-  dataAttributes,
-  className
-}: CodeBlockProperties): React.JSX.Element {
-  return React.createElement(
-    "pre",
-    {
-      className: `${CODE_BLOCK_CLASS} ${CODE_BLOCK_HEIGHT_CLASS[height]}${
-        className === undefined ? "" : ` ${className}`
-      }`,
-      ...(ariaLabel !== undefined && { "aria-label": ariaLabel }),
-      // The block is quoted, not rendered: it carries the author's or the
-      // service's own words, and it says so, so a check that reads the page's
-      // text knows to leave it alone.
-      [VERBATIM_DATA_ATTRIBUTE]: VERBATIM_DATA_VALUE,
-      ...dataAttributes
-    },
-    content
-  );
+export function CodeBlock({ content, height = "secondary", ariaLabel, dataAttributes, className }: CodeBlockProperties): React.JSX.Element {
+    return React.createElement(
+        "pre",
+        {
+            className: `${CODE_BLOCK_CLASS} ${CODE_BLOCK_HEIGHT_CLASS[height]}${className === undefined ? "" : ` ${className}`}`,
+            ...(ariaLabel !== undefined && { "aria-label": ariaLabel }),
+            // The block is quoted, not rendered: it carries the author's or the
+            // service's own words, and it says so, so a check that reads the page's
+            // text knows to leave it alone.
+            [VERBATIM_DATA_ATTRIBUTE]: VERBATIM_DATA_VALUE,
+            ...dataAttributes
+        },
+        content
+    );
 }
 
 export interface CodeEditorProperties {
-  /**
+    /**
   Form control name the edited text submits under.
   */
-  readonly name: string;
-  readonly defaultValue: string;
-  /**
+    readonly name: string;
+    readonly defaultValue: string;
+    /**
   Accessible name for the editor; pair it with a visible heading.
   */
-  readonly ariaLabel: string;
-  readonly id?: string | undefined;
-  readonly rows?: number | undefined;
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    readonly ariaLabel: string;
+    readonly id?: string | undefined;
+    readonly rows?: number | undefined;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
 }
 
 /**
@@ -145,26 +134,19 @@ A real `<textarea>` rather than a contenteditable or a widget: it submits
 with a plain form post, it is operable by keyboard and announced correctly,
 and it still works when the Console is served with scripting disabled.
 */
-export function CodeEditor({
-  name,
-  defaultValue,
-  ariaLabel,
-  id,
-  rows = 24,
-  dataAttributes
-}: CodeEditorProperties): React.JSX.Element {
-  return React.createElement("textarea", {
-    id,
-    name,
-    rows,
-    required: true,
-    spellCheck: false,
-    defaultValue,
-    "aria-label": ariaLabel,
-    className: CODE_EDITOR_CLASS,
-    // The source being edited is the author's own words, quoted into the
-    // editor rather than rendered by the Console.
-    [VERBATIM_DATA_ATTRIBUTE]: VERBATIM_DATA_VALUE,
-    ...dataAttributes
-  });
+export function CodeEditor({ name, defaultValue, ariaLabel, id, rows = 24, dataAttributes }: CodeEditorProperties): React.JSX.Element {
+    return React.createElement("textarea", {
+        id,
+        name,
+        rows,
+        required: true,
+        spellCheck: false,
+        defaultValue,
+        "aria-label": ariaLabel,
+        className: CODE_EDITOR_CLASS,
+        // The source being edited is the author's own words, quoted into the
+        // editor rather than rendered by the Console.
+        [VERBATIM_DATA_ATTRIBUTE]: VERBATIM_DATA_VALUE,
+        ...dataAttributes
+    });
 }

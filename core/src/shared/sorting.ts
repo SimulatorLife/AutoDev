@@ -26,5 +26,5 @@ here are identifiers, keys and reasons that must compare the same
 everywhere.
 */
 export function compareStrings(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+    return left < right ? -1 : left > right ? 1 : 0;
 }

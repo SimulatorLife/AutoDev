@@ -32,76 +32,70 @@ import { join, relative, sep } from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 
-
 function isDir(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
+    try {
+        return statSync(p).isDirectory();
+    } catch {
+        return false;
+    }
 }
 
 /**
 True when `client` looks like an OpenLIT client checkout.
 */
 export function hasClientTree(client: string): boolean {
-  return (
-    !!client && isDir(join(client, "src/app")) && isDir(join(client, "src"))
-  );
+    return !!client && isDir(join(client, "src/app")) && isDir(join(client, "src"));
 }
 
 function walk(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) walk(path, out);
-    else out.push(path);
-  }
-  return out;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path, out);
+        else out.push(path);
+    }
+    return out;
 }
 
 const normalise = (r: string) => (r === "/" ? "/" : r.replace(/\/$/u, ""));
 
 function beforeDelimiter(value: string, delimiter: string): string {
-  const index = value.indexOf(delimiter);
-  return index === -1 ? value : value.slice(0, index);
+    const index = value.indexOf(delimiter);
+    return index === -1 ? value : value.slice(0, index);
 }
 
 function toRoute(app: string, file: string): string {
-  const stripped = relative(app, file).replace(/\/(page|route)\.tsx?$/u, "");
-  const withoutFile =
-    stripped === "page.tsx" || stripped === "route.ts" ? "" : stripped;
-  return (
-    "/" +
-    withoutFile
-      .split("/")
-      .filter((seg) => seg && (!seg.startsWith("(") || !seg.endsWith(")")))
-      .join("/")
-      .replace(/\/$/u, "")
-  );
+    const stripped = relative(app, file).replace(/\/(page|route)\.tsx?$/u, "");
+    const withoutFile = stripped === "page.tsx" || stripped === "route.ts" ? "" : stripped;
+    return (
+        "/" +
+        withoutFile
+            .split("/")
+            .filter((seg) => seg && (!seg.startsWith("(") || !seg.endsWith(")")))
+            .join("/")
+            .replace(/\/$/u, "")
+    );
 }
 
 function readRouteSets(client: string): {
-  pages: Set<string>;
-  api: Set<string>;
+    pages: Set<string>;
+    api: Set<string>;
 } {
-  const app = join(client, "src/app");
-  const pages = new Set<string>();
-  const api = new Set<string>();
-  for (const file of walk(app)) {
-    const rel = relative(app, file);
-    if (/(^|\/)page\.tsx?$/u.test(rel))
-      pages.add(normalise(toRoute(app, file)));
-    else if (/(^|\/)route\.tsx?$/u.test(rel))
-      api.add(normalise(toRoute(app, file)));
-  }
-  return { pages, api };
+    const app = join(client, "src/app");
+    const pages = new Set<string>();
+    const api = new Set<string>();
+    for (const file of walk(app)) {
+        const rel = relative(app, file);
+        if (/(^|\/)page\.tsx?$/u.test(rel)) pages.add(normalise(toRoute(app, file)));
+        else if (/(^|\/)route\.tsx?$/u.test(rel)) api.add(normalise(toRoute(app, file)));
+    }
+    return { pages, api };
 }
 
 /**
 `/settings/:path*` matches `/settings` and every page below it.
 */
 function stripMatcher(token: string): string {
-  return token.replace(/\/:\w+\*$/u, "");
+    return token.replace(/\/:\w+\*$/u, "");
 }
 
 /**
@@ -109,57 +103,50 @@ An interpolated suffix names a fixed prefix plus a value only known at
 runtime, so the target is truncated at the first `${` and wildcard-matched.
 */
 function matches(target: string, routes: Set<string>): boolean {
-  const withoutQuery = beforeDelimiter(target, "?");
-  const withoutFragment = beforeDelimiter(withoutQuery, "#");
-  const withoutInterpolation = beforeDelimiter(withoutFragment, "${");
-  const base = normalise(withoutInterpolation.replace(/\/$/u, ""));
-  if (routes.has(base)) return true;
-  const segs = base.split("/").filter(Boolean);
-  for (const route of routes) {
-    const routeSegs = normalise(route).split("/").filter(Boolean);
-    const catchAll = routeSegs.findIndex((s) => s.startsWith("[..."));
-    if (catchAll !== -1) {
-      if (
-        segs.length >= catchAll &&
-        segs.slice(0, catchAll).every((s, index) => routeSegs[index] === s)
-      ) {
-        return true;
-      }
-      continue;
+    const withoutQuery = beforeDelimiter(target, "?");
+    const withoutFragment = beforeDelimiter(withoutQuery, "#");
+    const withoutInterpolation = beforeDelimiter(withoutFragment, "${");
+    const base = normalise(withoutInterpolation.replace(/\/$/u, ""));
+    if (routes.has(base)) return true;
+    const segs = base.split("/").filter(Boolean);
+    for (const route of routes) {
+        const routeSegs = normalise(route).split("/").filter(Boolean);
+        const catchAll = routeSegs.findIndex((s) => s.startsWith("[..."));
+        if (catchAll !== -1) {
+            if (segs.length >= catchAll && segs.slice(0, catchAll).every((s, index) => routeSegs[index] === s)) {
+                return true;
+            }
+            continue;
+        }
+        if (routeSegs.length !== segs.length) {
+            if (
+                segs.length < routeSegs.length &&
+                segs.every((seg, index) => routeSegs[index] === seg) &&
+                routeSegs.slice(segs.length).every((s) => s.startsWith("["))
+            ) {
+                return true;
+            }
+            continue;
+        }
+        if (routeSegs.every((seg, index) => seg.startsWith("[") || seg === segs[index])) {
+            return true;
+        }
     }
-    if (routeSegs.length !== segs.length) {
-      if (
-        segs.length < routeSegs.length &&
-        segs.every((seg, index) => routeSegs[index] === seg) &&
-        routeSegs.slice(segs.length).every((s) => s.startsWith("["))
-      ) {
-        return true;
-      }
-      continue;
-    }
-    if (
-      routeSegs.every(
-        (seg, index) => seg.startsWith("[") || seg === segs[index]
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
+    return false;
 }
 
 /**
 A middleware matcher is a prefix assertion, so a shorter route resolves it.
 */
 function matchesAsMatcherPrefix(target: string, routes: Set<string>): boolean {
-  const base = normalise(stripMatcher(target));
-  if (routes.has(base)) return true;
-  const baseSegs = base.split("/").filter(Boolean);
-  for (const route of routes) {
-    const routeSegs = normalise(route).split("/").filter(Boolean);
-    if (baseSegs.every((seg, index) => routeSegs[index] === seg)) return true;
-  }
-  return false;
+    const base = normalise(stripMatcher(target));
+    if (routes.has(base)) return true;
+    const baseSegs = base.split("/").filter(Boolean);
+    for (const route of routes) {
+        const routeSegs = normalise(route).split("/").filter(Boolean);
+        if (baseSegs.every((seg, index) => routeSegs[index] === seg)) return true;
+    }
+    return false;
 }
 
 /**
@@ -170,109 +157,79 @@ the wildcard rule. `pathname.startsWith("/api")` is an idiom here, hence the
 that is only a prefix of another page (e.g. `/agents`) is a dead link.
 */
 function matchesApi(target: string, routes: Set<string>): boolean {
-  const withoutQuery = beforeDelimiter(target, "?");
-  const withoutInterpolation = beforeDelimiter(withoutQuery, "${");
-  const base = normalise(withoutInterpolation.replace(/\/$/u, ""));
-  if (routes.has(base)) return true;
-  const segs = base.split("/").filter(Boolean);
-  for (const route of routes) {
-    const routeSegs = normalise(route).split("/").filter(Boolean);
-    const catchAll = routeSegs.findIndex((s) => s.startsWith("[..."));
-    if (catchAll !== -1) {
-      if (
-        segs.length >= catchAll &&
-        segs.slice(0, catchAll).every((s, index) => routeSegs[index] === s)
-      ) {
-        return true;
-      }
-      continue;
+    const withoutQuery = beforeDelimiter(target, "?");
+    const withoutInterpolation = beforeDelimiter(withoutQuery, "${");
+    const base = normalise(withoutInterpolation.replace(/\/$/u, ""));
+    if (routes.has(base)) return true;
+    const segs = base.split("/").filter(Boolean);
+    for (const route of routes) {
+        const routeSegs = normalise(route).split("/").filter(Boolean);
+        const catchAll = routeSegs.findIndex((s) => s.startsWith("[..."));
+        if (catchAll !== -1) {
+            if (segs.length >= catchAll && segs.slice(0, catchAll).every((s, index) => routeSegs[index] === s)) {
+                return true;
+            }
+            continue;
+        }
+        if (routeSegs.length >= segs.length && segs.every((s, index) => routeSegs[index]?.startsWith("[") || routeSegs[index] === s)) {
+            return true;
+        }
+        if (segs.every((s, index) => routeSegs[index] === s)) return true;
     }
-    if (
-      routeSegs.length >= segs.length &&
-      segs.every(
-        (s, index) =>
-          routeSegs[index]?.startsWith("[") || routeSegs[index] === s
-      )
-    ) {
-      return true;
-    }
-    if (segs.every((s, index) => routeSegs[index] === s)) return true;
-  }
-  return false;
+    return false;
 }
 
 const PATH_LITERAL = /["'`](\/[A-Za-z0-9][^"'`\s]*)/gu;
 const NOT_A_PATH: readonly RegExp[] = [
-  /^\/[a-z]+,$/u, // a regex replacement flag such as "/g,"
-  /^\/(use-assessments|session-outcome)\??$/u, // fragments joined onto a base
-  /\.(md|json|ya?ml|txt|csv)$/u // a document inside a repository, not a route
+    /^\/[a-z]+,$/u, // a regex replacement flag such as "/g,"
+    /^\/(use-assessments|session-outcome)\??$/u, // fragments joined onto a base
+    /\.(md|json|ya?ml|txt|csv)$/u // a document inside a repository, not a route
 ];
 const FILE_NOT_ABOUT_ROUTES: Record<string, string> = {
-  // Matches macOS/Linux filesystem path roots inside error-message text.
-  "utils/validation.ts": "filesystem path prefixes"
+    // Matches macOS/Linux filesystem path roots inside error-message text.
+    "utils/validation.ts": "filesystem path prefixes"
 };
 
-const stripComments = (source: string) =>
-  source
-    .replaceAll(/\/\*[\s\S]*?\*\//gu, "")
-    .replaceAll(/(^|[^:])\/\/[^\n]*/gu, "$1");
+const stripComments = (source: string) => source.replaceAll(/\/\*[\s\S]*?\*\//gu, "").replaceAll(/(^|[^:])\/\/[^\n]*/gu, "$1");
 
 function isNonRouteLiteral(target: string): boolean {
-  return (
-    /^\/(_next|images|static|favicon)/u.test(target) ||
-    NOT_A_PATH.some((pattern) => pattern.test(target))
-  );
+    return /^\/(_next|images|static|favicon)/u.test(target) || NOT_A_PATH.some((pattern) => pattern.test(target));
 }
 
-function literalHasRoute(
-  target: string,
-  pages: Set<string>,
-  api: Set<string>
-): boolean {
-  const isMatcher = /:\w+\*$/u.test(target);
-  const candidate = isMatcher ? stripMatcher(target) : target;
-  if (candidate === "/api" || candidate.startsWith("/api/")) {
-    return matchesApi(candidate, api);
-  }
-  return isMatcher
-    ? matchesAsMatcherPrefix(candidate, pages)
-    : matches(target, pages);
-}
-
-function deadPathLiteralsInFile(
-  file: string,
-  source: string,
-  pages: Set<string>,
-  api: Set<string>
-): string[] {
-  const rel = relative(source, file);
-  if (rel in FILE_NOT_ABOUT_ROUTES) return [];
-
-  const body = stripComments(readFileSync(file, "utf8"));
-  const dead: string[] = [];
-  PATH_LITERAL.lastIndex = 0;
-  for (const match of body.matchAll(PATH_LITERAL)) {
-    const target = match[1]!;
-    if (isNonRouteLiteral(target) || literalHasRoute(target, pages, api)) {
-      continue;
+function literalHasRoute(target: string, pages: Set<string>, api: Set<string>): boolean {
+    const isMatcher = /:\w+\*$/u.test(target);
+    const candidate = isMatcher ? stripMatcher(target) : target;
+    if (candidate === "/api" || candidate.startsWith("/api/")) {
+        return matchesApi(candidate, api);
     }
-    dead.push(`${rel} -> ${target}`);
-  }
-  return dead;
+    return isMatcher ? matchesAsMatcherPrefix(candidate, pages) : matches(target, pages);
+}
+
+function deadPathLiteralsInFile(file: string, source: string, pages: Set<string>, api: Set<string>): string[] {
+    const rel = relative(source, file);
+    if (rel in FILE_NOT_ABOUT_ROUTES) return [];
+
+    const body = stripComments(readFileSync(file, "utf8"));
+    const dead: string[] = [];
+    PATH_LITERAL.lastIndex = 0;
+    for (const match of body.matchAll(PATH_LITERAL)) {
+        const target = match[1]!;
+        if (isNonRouteLiteral(target) || literalHasRoute(target, pages, api)) {
+            continue;
+        }
+        dead.push(`${rel} -> ${target}`);
+    }
+    return dead;
 }
 
 /**
 Every path literal under `client/src` that resolves to no route.
 */
 export function deadPathLiterals(client: string): string[] {
-  const source = join(client, "src");
-  const { pages, api } = readRouteSets(client);
-  const files = walk(source).filter(
-    (file) => /\.tsx?$/u.test(file) && !file.includes("__tests__")
-  );
-  return files.flatMap((file) =>
-    deadPathLiteralsInFile(file, source, pages, api)
-  );
+    const source = join(client, "src");
+    const { pages, api } = readRouteSets(client);
+    const files = walk(source).filter((file) => /\.tsx?$/u.test(file) && !file.includes("__tests__"));
+    return files.flatMap((file) => deadPathLiteralsInFile(file, source, pages, api));
 }
 
 /**
@@ -285,13 +242,13 @@ added after it, which is exactly how a guard ends up passing forever without
 ever examining the code it governs.
 */
 export function clientSourceModules(client: string): string[] {
-  const source = join(client, "src");
-  if (!isDir(source)) throw new Error(`no client source tree at ${source}`);
-  return walk(source)
-    .filter((file) => /\.tsx?$/u.test(file))
-    .filter((file) => !file.includes(`${sep}__tests__${sep}`))
-    .map((file) => relative(source, file))
-    .sort(compareStrings);
+    const source = join(client, "src");
+    if (!isDir(source)) throw new Error(`no client source tree at ${source}`);
+    return walk(source)
+        .filter((file) => /\.tsx?$/u.test(file))
+        .filter((file) => !file.includes(`${sep}__tests__${sep}`))
+        .map((file) => relative(source, file))
+        .sort(compareStrings);
 }
 
 /**
@@ -300,21 +257,18 @@ The middleware chain (CSRF, auth, demo-account) only runs on
 exception: it is a redirect with no request of its own.
 */
 export function pagesOutsideMiddleware(client: string): string[] {
-  const { pages } = readRouteSets(client);
-  const middleware = readFileSync(join(client, "src/middleware.ts"), "utf8");
-  const at = middleware.indexOf("matcher:");
-  const matcher = middleware.slice(at, middleware.indexOf("];", at));
-  const patterns: string[] = [];
-  PATH_LITERAL.lastIndex = 0;
-  for (const m of stripComments(matcher).matchAll(PATH_LITERAL)) {
-    if (!m[1]!.startsWith("/api")) patterns.push(m[1]!);
-  }
-  if (patterns.length === 0)
-    throw new Error("no page patterns parsed from config.matcher");
-  return [...pages]
-    .filter((page) => page !== "/")
-    .filter((page) =>
-      patterns.every((p) => !matchesAsMatcherPrefix(p, new Set([page])))
-    )
-    .sort(compareStrings);
+    const { pages } = readRouteSets(client);
+    const middleware = readFileSync(join(client, "src/middleware.ts"), "utf8");
+    const at = middleware.indexOf("matcher:");
+    const matcher = middleware.slice(at, middleware.indexOf("];", at));
+    const patterns: string[] = [];
+    PATH_LITERAL.lastIndex = 0;
+    for (const m of stripComments(matcher).matchAll(PATH_LITERAL)) {
+        if (!m[1]!.startsWith("/api")) patterns.push(m[1]!);
+    }
+    if (patterns.length === 0) throw new Error("no page patterns parsed from config.matcher");
+    return [...pages]
+        .filter((page) => page !== "/")
+        .filter((page) => patterns.every((p) => !matchesAsMatcherPrefix(p, new Set([page]))))
+        .sort(compareStrings);
 }

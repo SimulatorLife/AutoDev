@@ -37,8 +37,7 @@ Read from the source rather than from the resolver, because the resolver
 is the thing that fails -- and the file it fails on is not the file that
 made the mistake.
 */
-const TSX_IMPORT =
-  /from\s+["'][^"']*\.tsx["']|import\s*\(?["'][^"']*\.tsx["']/u;
+const TSX_IMPORT = /from\s+["'][^"']*\.tsx["']|import\s*\(?["'][^"']*\.tsx["']/u;
 
 /**
 The source without its comments.
@@ -47,41 +46,39 @@ A comment that names a `.tsx` import is a comment, and a guard that reads
 one as an import reports a file that has done nothing.
 */
 function withoutComments(source: string): string {
-  return source
-    .replaceAll(/\/\*[\s\S]*?\*\//gu, "")
-    .replaceAll(/(^|[^:])\/\/.*$/gmu, "$1");
+    return source.replaceAll(/\/\*[\s\S]*?\*\//gu, "").replaceAll(/(^|[^:])\/\/.*$/gmu, "$1");
 }
 
 function consoleSources(directory: string): string[] {
-  const found: string[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      found.push(...consoleSources(path));
-      continue;
+    const found: string[] = [];
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name);
+        if (entry.isDirectory()) {
+            found.push(...consoleSources(path));
+            continue;
+        }
+        if (extname(entry.name) === ".ts") {
+            found.push(path);
+        }
     }
-    if (extname(entry.name) === ".ts") {
-      found.push(path);
-    }
-  }
-  return found;
+    return found;
 }
 
 test("a module Node loads may not import a module that carries JSX", () => {
-  const consoleRoot = fileURLToPath(new URL("../", import.meta.url));
-  const offenders: string[] = [];
-  for (const root of SOURCE_ROOTS) {
-    for (const path of consoleSources(join(consoleRoot, root))) {
-      const relativePath = relative(consoleRoot, path).replaceAll("\\", "/");
-      const source = withoutComments(readFileSync(path, "utf8"));
-      if (!TSX_IMPORT.test(source)) continue;
-      offenders.push(relativePath);
+    const consoleRoot = fileURLToPath(new URL("../", import.meta.url));
+    const offenders: string[] = [];
+    for (const root of SOURCE_ROOTS) {
+        for (const path of consoleSources(join(consoleRoot, root))) {
+            const relativePath = relative(consoleRoot, path).replaceAll("\\", "/");
+            const source = withoutComments(readFileSync(path, "utf8"));
+            if (!TSX_IMPORT.test(source)) continue;
+            offenders.push(relativePath);
+        }
     }
-  }
-  assert.deepEqual(
-    offenders,
-    [],
-    "a .ts module may not import a .tsx module: Node cannot load JSX, so every " +
-      "test that imports the .ts module fails with ERR_UNKNOWN_FILE_EXTENSION"
-  );
+    assert.deepEqual(
+        offenders,
+        [],
+        "a .ts module may not import a .tsx module: Node cannot load JSX, so every " +
+            "test that imports the .ts module fails with ERR_UNKNOWN_FILE_EXTENSION"
+    );
 });

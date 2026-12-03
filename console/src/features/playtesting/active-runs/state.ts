@@ -5,99 +5,81 @@ response; nothing infers batch state, and nothing treats a failed read as
 an up-to-date one.
 */
 import {
-  controlApiPlaytestingActiveRunsResponseSchema,
-  type ControlApiPlaytestingRunRecord,
-  controlApiPlaytestingRunStatusResponseSchema,
-  isRecord,
-  type PlaytestCompletionCounts,
-  playtestEpisodeRecordId,
-  type PlaytestJsonValue,
-  type PlaytestRunAssignmentOutcome,
-  PLAYTESTS_EPISODE_STATES,
-  PLAYTESTS_GAME_OUTCOMES,
-  type PlaytestSessionReference,
-  playtestVisualEpisodeRecordId
+    controlApiPlaytestingActiveRunsResponseSchema,
+    type ControlApiPlaytestingRunRecord,
+    controlApiPlaytestingRunStatusResponseSchema,
+    isRecord,
+    type PlaytestCompletionCounts,
+    playtestEpisodeRecordId,
+    type PlaytestJsonValue,
+    type PlaytestRunAssignmentOutcome,
+    PLAYTESTS_EPISODE_STATES,
+    PLAYTESTS_GAME_OUTCOMES,
+    type PlaytestSessionReference,
+    playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
 
 /**
 Terminal states are read once, then that batch stops being polled.
 */
-const TERMINAL_RUN_STATES = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "truncated"
-]);
+const TERMINAL_RUN_STATES = new Set(["completed", "failed", "cancelled", "truncated"]);
 
 export const INITIAL_POLL_INTERVAL_MS = 1500;
 export const MAX_POLL_INTERVAL_MS = 30_000;
 const MAX_TRACKED_RUNS = 64;
 
 export type PlaytestingActiveRunsFreshness =
-  /**
+    /**
   At least one nonterminal batch is being watched and reads are succeeding.
   */
-  | "live"
-  /**
+    | "live"
+    /**
   No batch is known nonterminal, so nothing is being watched.
   */
-  | "idle"
-  /**
+    | "idle"
+    /**
   A read failed; no displayed value is being claimed as current.
   */
-  | "unavailable";
+    | "unavailable";
 
 export interface PlaytestingActiveRun {
-  readonly batchId: string;
-  readonly assignmentCount: number;
-  readonly createdAt: string;
-  readonly sessions: readonly PlaytestSessionReference[];
-  readonly record: ControlApiPlaytestingRunRecord;
+    readonly batchId: string;
+    readonly assignmentCount: number;
+    readonly createdAt: string;
+    readonly sessions: readonly PlaytestSessionReference[];
+    readonly record: ControlApiPlaytestingRunRecord;
 }
 
-function parseSessionReferences(
-  value: unknown,
-  batchId: string,
-  assignmentCount: number
-): readonly PlaytestSessionReference[] | null {
-  if (!Array.isArray(value) || value.length !== assignmentCount) return null;
-  const assignments = new Set<string>();
-  const episodes = new Set<string>();
-  const sessions: PlaytestSessionReference[] = [];
-  for (const candidate of value) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.assignmentId !== "string" ||
-      candidate.assignmentId.length === 0 ||
-      typeof candidate.episodeId !== "string" ||
-      candidate.episodeId.length === 0 ||
-      assignments.has(candidate.assignmentId) ||
-      episodes.has(candidate.episodeId)
-    ) {
-      return null;
+function parseSessionReferences(value: unknown, batchId: string, assignmentCount: number): readonly PlaytestSessionReference[] | null {
+    if (!Array.isArray(value) || value.length !== assignmentCount) return null;
+    const assignments = new Set<string>();
+    const episodes = new Set<string>();
+    const sessions: PlaytestSessionReference[] = [];
+    for (const candidate of value) {
+        if (
+            !isRecord(candidate) ||
+            typeof candidate.assignmentId !== "string" ||
+            candidate.assignmentId.length === 0 ||
+            typeof candidate.episodeId !== "string" ||
+            candidate.episodeId.length === 0 ||
+            assignments.has(candidate.assignmentId) ||
+            episodes.has(candidate.episodeId)
+        ) {
+            return null;
+        }
+        const adapterEpisodeId = playtestEpisodeRecordId(batchId, candidate.assignmentId);
+        const visualEpisodeId = playtestVisualEpisodeRecordId(batchId, candidate.assignmentId);
+        if (candidate.episodeId !== adapterEpisodeId && candidate.episodeId !== visualEpisodeId) {
+            return null;
+        }
+        assignments.add(candidate.assignmentId);
+        episodes.add(candidate.episodeId);
+        sessions.push({
+            assignmentId: candidate.assignmentId,
+            episodeId: candidate.episodeId
+        });
     }
-    const adapterEpisodeId = playtestEpisodeRecordId(
-      batchId,
-      candidate.assignmentId
-    );
-    const visualEpisodeId = playtestVisualEpisodeRecordId(
-      batchId,
-      candidate.assignmentId
-    );
-    if (
-      candidate.episodeId !== adapterEpisodeId &&
-      candidate.episodeId !== visualEpisodeId
-    ) {
-      return null;
-    }
-    assignments.add(candidate.assignmentId);
-    episodes.add(candidate.episodeId);
-    sessions.push({
-      assignmentId: candidate.assignmentId,
-      episodeId: candidate.episodeId
-    });
-  }
-  return sessions;
+    return sessions;
 }
 
 /**
@@ -105,38 +87,29 @@ Read the active-runs envelope for exactly one workspace. Returns null rather
 than a partial list: one malformed entry fails the whole read, so the view
 can never show a subset that looks complete.
 */
-export function readActiveRuns(
-  value: unknown,
-  workspaceId: string
-): readonly PlaytestingActiveRun[] | null {
-  if (!isRecord(value) || value.kind !== "ok") return null;
-  const response = controlApiPlaytestingActiveRunsResponseSchema.safeParse(
-    value.data
-  );
-  if (!response.success || response.data.workspaceId !== workspaceId) {
-    return null;
-  }
-  const parsed: PlaytestingActiveRun[] = [];
-  for (const entry of response.data.runs.slice(0, MAX_TRACKED_RUNS)) {
-    const sessions = parseSessionReferences(
-      entry.sessions,
-      entry.batchId,
-      entry.assignmentCount
-    );
-    if (sessions === null) return null;
-    parsed.push({
-      batchId: entry.batchId,
-      assignmentCount: entry.assignmentCount,
-      createdAt: entry.createdAt,
-      sessions,
-      record: entry.status
-    });
-  }
-  return parsed;
+export function readActiveRuns(value: unknown, workspaceId: string): readonly PlaytestingActiveRun[] | null {
+    if (!isRecord(value) || value.kind !== "ok") return null;
+    const response = controlApiPlaytestingActiveRunsResponseSchema.safeParse(value.data);
+    if (!response.success || response.data.workspaceId !== workspaceId) {
+        return null;
+    }
+    const parsed: PlaytestingActiveRun[] = [];
+    for (const entry of response.data.runs.slice(0, MAX_TRACKED_RUNS)) {
+        const sessions = parseSessionReferences(entry.sessions, entry.batchId, entry.assignmentCount);
+        if (sessions === null) return null;
+        parsed.push({
+            batchId: entry.batchId,
+            assignmentCount: entry.assignmentCount,
+            createdAt: entry.createdAt,
+            sessions,
+            record: entry.status
+        });
+    }
+    return parsed;
 }
 
 export function isTerminal(record: ControlApiPlaytestingRunRecord): boolean {
-  return TERMINAL_RUN_STATES.has(record.status);
+    return TERMINAL_RUN_STATES.has(record.status);
 }
 
 /**
@@ -146,33 +119,26 @@ that owner ID; completed outcomes are also checked for persisted/recovered
 runs. An unrelated active batch must never turn an arbitrary missing URL
 into a perpetual "initializing" state.
 */
-export function activeRunOwnsEpisode(
-  run: PlaytestingActiveRun,
-  episodeId: string
-): boolean {
-  if (isTerminal(run.record)) return false;
-  if (run.sessions.some((session) => session.episodeId === episodeId)) {
-    return true;
-  }
-  const result = run.record.result;
-  if (!isRecord(result) || !Array.isArray(result.outcomes)) return false;
-  return result.outcomes.some(
-    (entry) => isRecord(entry) && entry.episodeId === episodeId
-  );
+export function activeRunOwnsEpisode(run: PlaytestingActiveRun, episodeId: string): boolean {
+    if (isTerminal(run.record)) return false;
+    if (run.sessions.some((session) => session.episodeId === episodeId)) {
+        return true;
+    }
+    const result = run.record.result;
+    if (!isRecord(result) || !Array.isArray(result.outcomes)) return false;
+    return result.outcomes.some((entry) => isRecord(entry) && entry.episodeId === episodeId);
 }
 
 /**
 Only a positively observed role restriction hides the cancel action.
 */
-export function cancellationAvailability(
-  operatorActionsAvailable: boolean | null
-): { readonly allowed: boolean; readonly reason: string | null } {
-  return operatorActionsAvailable === false
-    ? {
-        allowed: false,
-        reason: "Only an authorized operator can cancel this run."
-      }
-    : { allowed: true, reason: null };
+export function cancellationAvailability(operatorActionsAvailable: boolean | null): { readonly allowed: boolean; readonly reason: string | null } {
+    return operatorActionsAvailable === false
+        ? {
+              allowed: false,
+              reason: "Only an authorized operator can cancel this run."
+          }
+        : { allowed: true, reason: null };
 }
 
 /**
@@ -180,33 +146,18 @@ Read one run-status envelope for exactly this workspace and batch. The
 active-runs read lists only nonterminal batches, so a batch that finished
 between polls is resolved through this status read rather than dropped.
 */
-export function readRunStatus(
-  value: unknown,
-  workspaceId: string,
-  batchId: string
-): ControlApiPlaytestingRunRecord | null {
-  if (!isRecord(value) || value.kind !== "ok") return null;
-  const parsed = controlApiPlaytestingRunStatusResponseSchema.safeParse(
-    value.data
-  );
-  return parsed.success &&
-    parsed.data.workspaceId === workspaceId &&
-    parsed.data.run.batchId === batchId
-    ? parsed.data.run
-    : null;
+export function readRunStatus(value: unknown, workspaceId: string, batchId: string): ControlApiPlaytestingRunRecord | null {
+    if (!isRecord(value) || value.kind !== "ok") return null;
+    const parsed = controlApiPlaytestingRunStatusResponseSchema.safeParse(value.data);
+    return parsed.success && parsed.data.workspaceId === workspaceId && parsed.data.run.batchId === batchId ? parsed.data.run : null;
 }
 
 /**
 Watched batches the latest active read no longer lists: they finished.
 */
-export function departedRuns(
-  previous: readonly PlaytestingActiveRun[],
-  next: readonly PlaytestingActiveRun[]
-): readonly PlaytestingActiveRun[] {
-  const listed = new Set(next.map((run) => run.batchId));
-  return previous.filter(
-    (run) => !isTerminal(run.record) && !listed.has(run.batchId)
-  );
+export function departedRuns(previous: readonly PlaytestingActiveRun[], next: readonly PlaytestingActiveRun[]): readonly PlaytestingActiveRun[] {
+    const listed = new Set(next.map((run) => run.batchId));
+    return previous.filter((run) => !isTerminal(run.record) && !listed.has(run.batchId));
 }
 
 /**
@@ -214,14 +165,9 @@ Seed the single status owner with the exact start acknowledgement before its
 first active-list read. A very short batch may already be terminal by then,
 so the next poll must resolve the seeded run through its status route.
 */
-export function trackStartedRun(
-  previous: readonly PlaytestingActiveRun[],
-  started: PlaytestingActiveRun
-): readonly PlaytestingActiveRun[] {
-  const active = previous.filter(
-    (run) => !isTerminal(run.record) && run.batchId !== started.batchId
-  );
-  return mergeRunsRead(previous, [...active, started], []);
+export function trackStartedRun(previous: readonly PlaytestingActiveRun[], started: PlaytestingActiveRun): readonly PlaytestingActiveRun[] {
+    const active = previous.filter((run) => !isTerminal(run.record) && run.batchId !== started.batchId);
+    return mergeRunsRead(previous, [...active, started], []);
 }
 
 /**
@@ -231,53 +177,51 @@ A finished batch therefore stays visible with its final status instead of
 vanishing at the moment it completes.
 */
 export function mergeRunsRead(
-  previous: readonly PlaytestingActiveRun[],
-  next: readonly PlaytestingActiveRun[],
-  resolvedDepartures: readonly PlaytestingActiveRun[]
+    previous: readonly PlaytestingActiveRun[],
+    next: readonly PlaytestingActiveRun[],
+    resolvedDepartures: readonly PlaytestingActiveRun[]
 ): readonly PlaytestingActiveRun[] {
-  const seen = new Set<string>();
-  const merged: PlaytestingActiveRun[] = [];
-  const retainedTerminal = previous.filter((run) => isTerminal(run.record));
-  for (const run of [...next, ...resolvedDepartures, ...retainedTerminal]) {
-    if (seen.has(run.batchId)) continue;
-    seen.add(run.batchId);
-    merged.push(run);
-  }
-  return merged.slice(0, MAX_TRACKED_RUNS);
+    const seen = new Set<string>();
+    const merged: PlaytestingActiveRun[] = [];
+    const retainedTerminal = previous.filter((run) => isTerminal(run.record));
+    for (const run of [...next, ...resolvedDepartures, ...retainedTerminal]) {
+        if (seen.has(run.batchId)) continue;
+        seen.add(run.batchId);
+        merged.push(run);
+    }
+    return merged.slice(0, MAX_TRACKED_RUNS);
 }
 
 /**
 Polling continues only while some batch is genuinely nonterminal.
 */
 export function isWatching(runs: readonly PlaytestingActiveRun[]): boolean {
-  return runs.some((run) => !isTerminal(run.record));
+    return runs.some((run) => !isTerminal(run.record));
 }
 
 /**
 A successful read is `live` or `idle` by whether anything remains to watch.
 */
-export function freshnessForSuccess(
-  runs: readonly PlaytestingActiveRun[]
-): PlaytestingActiveRunsFreshness {
-  return isWatching(runs) ? "live" : "idle";
+export function freshnessForSuccess(runs: readonly PlaytestingActiveRun[]): PlaytestingActiveRunsFreshness {
+    return isWatching(runs) ? "live" : "idle";
 }
 
 /**
 A failed read is `unavailable`, never the previous frame's `live`.
 */
 export function freshnessForFailure(): PlaytestingActiveRunsFreshness {
-  return "unavailable";
+    return "unavailable";
 }
 
 interface PollLoopHandle {
-  /**
+    /**
   Poll once immediately, then re-arm after each completed poll.
   */
-  readonly start: () => void;
-  /**
+    readonly start: () => void;
+    /**
   Cancel the pending arm. No further poll is issued.
   */
-  readonly stop: () => void;
+    readonly stop: () => void;
 }
 
 /**
@@ -294,44 +238,41 @@ to require.
 reaching a terminal state or pausing ends the loop promptly.
 */
 export function createPollLoop(options: {
-  readonly poll: () => Promise<void>;
-  readonly shouldContinue: () => boolean;
-  /**
+    readonly poll: () => Promise<void>;
+    readonly shouldContinue: () => boolean;
+    /**
   Backoff for the arm following the poll that just completed.
   */
-  readonly delayFor: () => number;
+    readonly delayFor: () => number;
 }): PollLoopHandle {
-  let isStopped = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const step = async (): Promise<void> => {
-    if (isStopped) return;
-    await options.poll();
-    if (isStopped || !options.shouldContinue()) return;
-    timer = setTimeout(() => {
-      void step();
-    }, options.delayFor());
-  };
-  return {
-    start: () => {
-      void step();
-    },
-    stop: () => {
-      isStopped = true;
-      if (timer !== null) clearTimeout(timer);
-    }
-  };
+    let isStopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const step = async (): Promise<void> => {
+        if (isStopped) return;
+        await options.poll();
+        if (isStopped || !options.shouldContinue()) return;
+        timer = setTimeout(() => {
+            void step();
+        }, options.delayFor());
+    };
+    return {
+        start: () => {
+            void step();
+        },
+        stop: () => {
+            isStopped = true;
+            if (timer !== null) clearTimeout(timer);
+        }
+    };
 }
 
 /**
 Exponential backoff, capped, so a failing Runtime is not hammered.
 */
 export function nextPollDelayMs(consecutiveFailures: number): number {
-  const exponent = Math.max(0, Math.floor(consecutiveFailures));
-  if (exponent >= 16) return MAX_POLL_INTERVAL_MS;
-  return Math.min(
-    INITIAL_POLL_INTERVAL_MS * 2 ** exponent,
-    MAX_POLL_INTERVAL_MS
-  );
+    const exponent = Math.max(0, Math.floor(consecutiveFailures));
+    if (exponent >= 16) return MAX_POLL_INTERVAL_MS;
+    return Math.min(INITIAL_POLL_INTERVAL_MS * 2 ** exponent, MAX_POLL_INTERVAL_MS);
 }
 
 /**
@@ -344,15 +285,11 @@ than a tile that silently renders "not observed" forever — which is exactly
 what happened when the panel read `succeeded`/`failed`/`quota-blocked`/
 `episodes`, none of which the Runtime ever writes.
 */
-export function assignmentCounts(
-  record: ControlApiPlaytestingRunRecord
-): Readonly<Record<keyof PlaytestCompletionCounts, PlaytestJsonValue>> | null {
-  if (!isRecord(record.result)) return null;
-  const { counts } = record.result;
-  if (!isRecord(counts)) return null;
-  return counts as Readonly<
-    Record<keyof PlaytestCompletionCounts, PlaytestJsonValue>
-  >;
+export function assignmentCounts(record: ControlApiPlaytestingRunRecord): Readonly<Record<keyof PlaytestCompletionCounts, PlaytestJsonValue>> | null {
+    if (!isRecord(record.result)) return null;
+    const { counts } = record.result;
+    if (!isRecord(counts)) return null;
+    return counts as Readonly<Record<keyof PlaytestCompletionCounts, PlaytestJsonValue>>;
 }
 
 /**
@@ -360,77 +297,63 @@ Read each recorded assignment from the run owner's result without inferring
 game outcomes from Runtime execution state. A malformed row invalidates the
 whole list; silently dropping one would make the visible results incomplete.
 */
-export function assignmentOutcomes(
-  record: ControlApiPlaytestingRunRecord
-): readonly PlaytestRunAssignmentOutcome[] | null {
-  if (!isRecord(record.result) || !Array.isArray(record.result.outcomes)) {
-    return null;
-  }
-  const assignmentIds = new Set<string>();
-  const episodeIds = new Set<string>();
-  const outcomes: PlaytestRunAssignmentOutcome[] = [];
-  for (const value of record.result.outcomes) {
-    if (
-      !isRecord(value) ||
-      typeof value.assignmentId !== "string" ||
-      value.assignmentId.trim().length === 0 ||
-      value.assignmentId.length > 256 ||
-      (typeof value.episodeId !== "string" && value.episodeId !== null) ||
-      (typeof value.episodeId === "string" &&
-        (value.episodeId.trim().length === 0 ||
-          value.episodeId.length > 256)) ||
-      typeof value.started !== "boolean" ||
-      typeof value.eligible !== "boolean" ||
-      !isAssignmentTerminalState(value.state) ||
-      !isGameOutcome(value.gameOutcome) ||
-      (value.eligible && value.state !== "completed") ||
-      (value.episodeId === null &&
-        (value.gameOutcome !== null ||
-          value.started ||
-          value.eligible ||
-          (value.state !== "cancelled" &&
-            value.state !== "infrastructure-failed"))) ||
-      (value.episodeId !== null && value.gameOutcome === null) ||
-      assignmentIds.has(value.assignmentId) ||
-      (typeof value.episodeId === "string" && episodeIds.has(value.episodeId))
-    ) {
-      return null;
+export function assignmentOutcomes(record: ControlApiPlaytestingRunRecord): readonly PlaytestRunAssignmentOutcome[] | null {
+    if (!isRecord(record.result) || !Array.isArray(record.result.outcomes)) {
+        return null;
     }
-    assignmentIds.add(value.assignmentId);
-    if (typeof value.episodeId === "string") episodeIds.add(value.episodeId);
-    outcomes.push({
-      assignmentId: value.assignmentId,
-      episodeId: value.episodeId,
-      state: value.state,
-      started: value.started,
-      eligible: value.eligible,
-      gameOutcome: value.gameOutcome
-    });
-  }
-  return outcomes;
+    const assignmentIds = new Set<string>();
+    const episodeIds = new Set<string>();
+    const outcomes: PlaytestRunAssignmentOutcome[] = [];
+    for (const value of record.result.outcomes) {
+        if (
+            !isRecord(value) ||
+            typeof value.assignmentId !== "string" ||
+            value.assignmentId.trim().length === 0 ||
+            value.assignmentId.length > 256 ||
+            (typeof value.episodeId !== "string" && value.episodeId !== null) ||
+            (typeof value.episodeId === "string" && (value.episodeId.trim().length === 0 || value.episodeId.length > 256)) ||
+            typeof value.started !== "boolean" ||
+            typeof value.eligible !== "boolean" ||
+            !isAssignmentTerminalState(value.state) ||
+            !isGameOutcome(value.gameOutcome) ||
+            (value.eligible && value.state !== "completed") ||
+            (value.episodeId === null &&
+                (value.gameOutcome !== null ||
+                    value.started ||
+                    value.eligible ||
+                    (value.state !== "cancelled" && value.state !== "infrastructure-failed"))) ||
+            (value.episodeId !== null && value.gameOutcome === null) ||
+            assignmentIds.has(value.assignmentId) ||
+            (typeof value.episodeId === "string" && episodeIds.has(value.episodeId))
+        ) {
+            return null;
+        }
+        assignmentIds.add(value.assignmentId);
+        if (typeof value.episodeId === "string") episodeIds.add(value.episodeId);
+        outcomes.push({
+            assignmentId: value.assignmentId,
+            episodeId: value.episodeId,
+            state: value.state,
+            started: value.started,
+            eligible: value.eligible,
+            gameOutcome: value.gameOutcome
+        });
+    }
+    return outcomes;
 }
 
-function isAssignmentTerminalState(
-  value: unknown
-): value is PlaytestRunAssignmentOutcome["state"] {
-  return (
-    typeof value === "string" &&
-    PLAYTESTS_EPISODE_STATES.includes(
-      value as PlaytestRunAssignmentOutcome["state"]
-    ) &&
-    value !== "assigned" &&
-    value !== "started"
-  );
+function isAssignmentTerminalState(value: unknown): value is PlaytestRunAssignmentOutcome["state"] {
+    return (
+        typeof value === "string" &&
+        PLAYTESTS_EPISODE_STATES.includes(value as PlaytestRunAssignmentOutcome["state"]) &&
+        value !== "assigned" &&
+        value !== "started"
+    );
 }
 
-function isGameOutcome(
-  value: unknown
-): value is PlaytestRunAssignmentOutcome["gameOutcome"] {
-  return (
-    value === null ||
-    (typeof value === "string" &&
-      PLAYTESTS_GAME_OUTCOMES.includes(
-        value as NonNullable<PlaytestRunAssignmentOutcome["gameOutcome"]>
-      ))
-  );
+function isGameOutcome(value: unknown): value is PlaytestRunAssignmentOutcome["gameOutcome"] {
+    return (
+        value === null ||
+        (typeof value === "string" && PLAYTESTS_GAME_OUTCOMES.includes(value as NonNullable<PlaytestRunAssignmentOutcome["gameOutcome"]>))
+    );
 }

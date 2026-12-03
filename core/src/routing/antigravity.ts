@@ -12,19 +12,13 @@ The Runtime owns which model ids each route serves
 for the behaviour all three share: agy fixes a model's reasoning effort in
 its id (`-low`, `-medium`, `-high`).
 */
-export const ANTIGRAVITY_PROVIDERS = Object.freeze([
-  "antigravity-gemini",
-  "antigravity-argon",
-  "antigravity-claude-gpt"
-] as const);
+export const ANTIGRAVITY_PROVIDERS = Object.freeze(["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"] as const);
 
 export type AntigravityProvider = (typeof ANTIGRAVITY_PROVIDERS)[number];
 
 /**
 Whether a provider id is one the Antigravity service serves.
 */
-export function isAntigravityProvider(
-  provider: string
-): provider is AntigravityProvider {
-  return (ANTIGRAVITY_PROVIDERS as readonly string[]).includes(provider);
+export function isAntigravityProvider(provider: string): provider is AntigravityProvider {
+    return (ANTIGRAVITY_PROVIDERS as readonly string[]).includes(provider);
 }

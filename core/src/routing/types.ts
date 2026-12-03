@@ -8,8 +8,8 @@ when available. An opaque credential has a null account ID and requires
 provider-specific proof that the collector used the exact captured token.
 */
 export interface ProviderCredential {
-  readonly accountId: string | null;
-  readonly generation: string;
+    readonly accountId: string | null;
+    readonly generation: string;
 }
 
 /**
@@ -34,9 +34,9 @@ value: there is no way to hold a priority and be disabled at the same time.
 export type ProviderRolePriority = 1 | 2 | 3 | "disabled";
 
 export interface RouteDefinition {
-  readonly provider: string;
-  readonly pattern: string;
-  readonly baseUrl: string;
+    readonly provider: string;
+    readonly pattern: string;
+    readonly baseUrl: string;
 }
 
 /**
@@ -48,36 +48,28 @@ group the two without parsing prose. `selected` is the one member that is
 not a refusal: it names the candidate the policy chose.
 */
 export const ROUTER_ALLOCATION_REASONS = [
-  "selected",
-  "intent_mismatch",
-  "role_mcp_unavailable",
-  "already_attempted",
-  "quota_exhausted",
-  "rate_limited",
-  "cooling_down",
-  "provider_ineligible",
-  "pinned_session_conflict",
-  "safe_rejection",
-  "candidate_unavailable"
+    "selected",
+    "intent_mismatch",
+    "role_mcp_unavailable",
+    "already_attempted",
+    "quota_exhausted",
+    "rate_limited",
+    "cooling_down",
+    "provider_ineligible",
+    "pinned_session_conflict",
+    "safe_rejection",
+    "candidate_unavailable"
 ] as const;
 
 export type RouterAllocationReason = (typeof ROUTER_ALLOCATION_REASONS)[number];
 
-const ROUTER_ALLOCATION_REASON_SET: ReadonlySet<string> = new Set(
-  ROUTER_ALLOCATION_REASONS
-);
+const ROUTER_ALLOCATION_REASON_SET: ReadonlySet<string> = new Set(ROUTER_ALLOCATION_REASONS);
 
 /**
 Whether a value is one of the reasons a candidate can be refused for.
 */
-export function isAllocationRefusalReason(
-  value: unknown
-): value is Exclude<RouterAllocationReason, "selected"> {
-  return (
-    typeof value === "string" &&
-    value !== "selected" &&
-    ROUTER_ALLOCATION_REASON_SET.has(value)
-  );
+export function isAllocationRefusalReason(value: unknown): value is Exclude<RouterAllocationReason, "selected"> {
+    return typeof value === "string" && value !== "selected" && ROUTER_ALLOCATION_REASON_SET.has(value);
 }
 
 /**
@@ -98,13 +90,9 @@ account, the model or the request.
 Every other answer is an unknown outcome: the provider may have done part of
 the work before it failed.
 */
-export const SAFE_REJECTION_FAILURE_CLASSES = [
-  "invalid_model",
-  "unsupported_request"
-] as const;
+export const SAFE_REJECTION_FAILURE_CLASSES = ["invalid_model", "unsupported_request"] as const;
 
-export type SafeRejectionFailureClass =
-  (typeof SAFE_REJECTION_FAILURE_CLASSES)[number];
+export type SafeRejectionFailureClass = (typeof SAFE_REJECTION_FAILURE_CLASSES)[number];
 
 /**
 Whether a provider's answer proves that it refused the request without doing
@@ -114,14 +102,8 @@ This is the evidence a fallback needs before it may serve the same request
 from another candidate: the refusal settles the outcome, so the request is
 not replayed against a provider that may already have acted on it.
 */
-export function isSafeRejectionFailureClass(
-  value: string | null | undefined
-): value is SafeRejectionFailureClass {
-  return (
-    value !== null &&
-    value !== undefined &&
-    (SAFE_REJECTION_FAILURE_CLASSES as readonly string[]).includes(value)
-  );
+export function isSafeRejectionFailureClass(value: string | null | undefined): value is SafeRejectionFailureClass {
+    return value !== null && value !== undefined && (SAFE_REJECTION_FAILURE_CLASSES as readonly string[]).includes(value);
 }
 
 export type RouterAllocationOutcome = "selected" | "excluded";
@@ -133,28 +115,17 @@ Whether one candidate can serve a role right now.
 could choose but did not, because a higher-ranked candidate was chosen
 first; `excluded` is one it refused, with a reason.
 */
-export const ROUTER_ALLOCATION_VERDICT_STATUSES = [
-  "selected",
-  "available",
-  "excluded"
-] as const;
+export const ROUTER_ALLOCATION_VERDICT_STATUSES = ["selected", "available", "excluded"] as const;
 
-export type AllocationVerdictStatus =
-  (typeof ROUTER_ALLOCATION_VERDICT_STATUSES)[number];
+export type AllocationVerdictStatus = (typeof ROUTER_ALLOCATION_VERDICT_STATUSES)[number];
 
 /**
 Whether a value is one candidate's verdict status.
 */
-const ALLOCATION_VERDICT_STATUS_SET: ReadonlySet<string> = new Set(
-  ROUTER_ALLOCATION_VERDICT_STATUSES
-);
+const ALLOCATION_VERDICT_STATUS_SET: ReadonlySet<string> = new Set(ROUTER_ALLOCATION_VERDICT_STATUSES);
 
-export function isAllocationVerdictStatus(
-  value: unknown
-): value is AllocationVerdictStatus {
-  return (
-    typeof value === "string" && ALLOCATION_VERDICT_STATUS_SET.has(value)
-  );
+export function isAllocationVerdictStatus(value: unknown): value is AllocationVerdictStatus {
+    return typeof value === "string" && ALLOCATION_VERDICT_STATUS_SET.has(value);
 }
 
 /**
@@ -167,27 +138,27 @@ stable category a consumer groups by, and is absent for a candidate the
 policy did not refuse.
 */
 export interface AllocationCandidateVerdict {
-  readonly provider: string;
-  /**
+    readonly provider: string;
+    /**
   The model the policy would use for this provider in this role, or `null`
   when the provider never reaches this role and therefore has no model.
   */
-  readonly model: string | null;
-  readonly status: AllocationVerdictStatus;
-  readonly reason: Exclude<RouterAllocationReason, "selected"> | null;
-  readonly detail: string | null;
+    readonly model: string | null;
+    readonly status: AllocationVerdictStatus;
+    readonly reason: Exclude<RouterAllocationReason, "selected"> | null;
+    readonly detail: string | null;
 }
 
 /**
 One role's effective allocation verdict.
 */
 export interface AllocationRoleVerdict {
-  readonly role: string;
-  /**
+    readonly role: string;
+    /**
   The tier the role resolves to, or `null` when the role names no tier.
   */
-  readonly tier: string | null;
-  readonly candidates: readonly AllocationCandidateVerdict[];
+    readonly tier: string | null;
+    readonly candidates: readonly AllocationCandidateVerdict[];
 }
 
 /**
@@ -196,9 +167,9 @@ model it serves that role with. A `disabled` priority keeps its `model` so
 re-enabling restores the previous choice instead of forcing it to be re-picked.
 */
 export interface ProviderRoleAssignment {
-  readonly priority: ProviderRolePriority;
-  readonly model: string | null;
-  readonly reasoningEffort?: string | null;
+    readonly priority: ProviderRolePriority;
+    readonly model: string | null;
+    readonly reasoningEffort?: string | null;
 }
 
 /**
@@ -207,21 +178,21 @@ configured choice rather than an absent value — the Console renders it as an
 explicit `Unlimited` option rather than an empty field.
 */
 export interface ProviderAgentLimits {
-  /**
+    /**
   Max concurrent agents for one session on this provider; `null` is unlimited.
   */
-  readonly perSession: number | null;
-  /**
+    readonly perSession: number | null;
+    /**
   Max concurrent agents across all sessions on this provider; `null` is unlimited.
   */
-  readonly acrossSessions: number | null;
+    readonly acrossSessions: number | null;
 }
 
 /**
 Operator-controlled routing state persisted by the Runtime router.
 */
 export interface RoutingPolicyState {
-  /**
+    /**
   Per-provider, per-role priority and model assignment.
   
   A role is present only when an operator actually assigned it. This is not a
@@ -233,38 +204,31 @@ export interface RoutingPolicyState {
   every reader index a key that need not exist, and nothing failed until a
   consumer did.
   */
-  readonly roleAssignments: Readonly<
-    Record<
-      string,
-      Readonly<Partial<Record<ProviderRole, ProviderRoleAssignment>>>
-    >
-  >;
-  /**
+    readonly roleAssignments: Readonly<Record<string, Readonly<Partial<Record<ProviderRole, ProviderRoleAssignment>>>>>;
+    /**
   Providers disabled globally. This is independent of the per-role
   assignments: disabling a provider suppresses it for every role while
   preserving those assignments, so re-enabling restores the same
   configuration.
   */
-  readonly disabledProviders: readonly string[];
-  readonly disabledModels: readonly string[];
-  /**
+    readonly disabledProviders: readonly string[];
+    readonly disabledModels: readonly string[];
+    /**
   Named AutoDev role aliases disabled at Runtime admission.
   */
-  readonly disabledAgentRoles: readonly string[];
-  /**
+    readonly disabledAgentRoles: readonly string[];
+    /**
   Monotonic per-role generation for stale-write detection, including ABA changes.
   */
-  readonly agentEnablementRevisions: Readonly<Record<string, number>>;
-  /**
+    readonly agentEnablementRevisions: Readonly<Record<string, number>>;
+    /**
   Per-provider concurrency limits; absent providers are unconstrained.
   */
-  readonly providerLimits: Readonly<Record<string, ProviderAgentLimits>>;
-  /**
+    readonly providerLimits: Readonly<Record<string, ProviderAgentLimits>>;
+    /**
   Per-provider model preference for individual agent roles (`explorer`,
   `worker`, ...). It wins over the tier's model for that role only; a role
   absent here uses its tier's model.
   */
-  readonly agentModels: Readonly<
-    Record<string, Readonly<Record<string, string>>>
-  >;
+    readonly agentModels: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }

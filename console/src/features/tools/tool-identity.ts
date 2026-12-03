@@ -15,7 +15,7 @@ wrote exactly one. The composition and the id that carries it are assembled
 here now, and the page asks for the entry rather than deriving it.
 */
 export function qualifiedToolName(tool: ToolCatalogItem): string {
-  return tool.server ? `mcp__${tool.server}__${tool.name}` : tool.name;
+    return tool.server ? `mcp__${tool.server}__${tool.name}` : tool.name;
 }
 
 /**
@@ -24,7 +24,7 @@ pages share this id so URL-addressable navigation stays stable across
 both source and role filter changes.
 */
 export function toolId(tool: ToolCatalogItem): string {
-  return encodeURIComponent(qualifiedToolName(tool));
+    return encodeURIComponent(qualifiedToolName(tool));
 }
 
 /**
@@ -36,11 +36,11 @@ contain a percent sign is not a malformed escape. So the decode falls back
 to the segment itself rather than throwing away the address.
 */
 function decodeToolId(id: string): string {
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
+    try {
+        return decodeURIComponent(id);
+    } catch {
+        return id;
+    }
 }
 
 /**
@@ -56,12 +56,7 @@ with the nearest match would be answering a different question.
 what that means: a catalogue that was fully read says the tool does not
 exist, and a catalogue that was only partly read says it could not be read.
 */
-export function findToolById(
-  tools: readonly ToolCatalogItem[],
-  id: string
-): ToolCatalogItem | undefined {
-  const decoded = decodeToolId(id);
-  return tools.find(
-    (tool) => toolId(tool) === id || qualifiedToolName(tool) === decoded
-  );
+export function findToolById(tools: readonly ToolCatalogItem[], id: string): ToolCatalogItem | undefined {
+    const decoded = decodeToolId(id);
+    return tools.find((tool) => toolId(tool) === id || qualifiedToolName(tool) === decoded);
 }

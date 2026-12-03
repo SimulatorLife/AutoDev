@@ -17,119 +17,105 @@ form as well.
 */
 export const CONTROL_API_REVISION_PATTERN = /^[a-f0-9]{64}$/u;
 
-export const controlApiRevisionSchema = z
-  .string()
-  .regex(CONTROL_API_REVISION_PATTERN);
+export const controlApiRevisionSchema = z.string().regex(CONTROL_API_REVISION_PATTERN);
 
 /**
 Git commit or sha256 revision hashes accepted by prompt history reads.
 */
-export const CONTROL_API_GIT_REVISION_PATTERN =
-  /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+export const CONTROL_API_GIT_REVISION_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 
-export const controlApiGitRevisionSchema = z
-  .string()
-  .regex(CONTROL_API_GIT_REVISION_PATTERN);
+export const controlApiGitRevisionSchema = z.string().regex(CONTROL_API_GIT_REVISION_PATTERN);
 
 /**
 One reason a canonical source cannot be applied, shared across RuleSync catalogs.
 */
 export const ruleSyncValidationIssueSchema = z
-  .object({
-    location: z.string(),
-    message: z.string()
-  })
-  .readonly();
+    .object({
+        location: z.string(),
+        message: z.string()
+    })
+    .readonly();
 
-export const ruleSyncValidationIssueListSchema = z
-  .array(ruleSyncValidationIssueSchema)
-  .readonly();
+export const ruleSyncValidationIssueListSchema = z.array(ruleSyncValidationIssueSchema).readonly();
 
 export const controlApiEnablementSchema = z
-  .object({
-    enabled: z.boolean(),
-    mutable: z.boolean()
-  })
-  .readonly();
+    .object({
+        enabled: z.boolean(),
+        mutable: z.boolean()
+    })
+    .readonly();
 
-export const convergenceStatusSchema = z.enum([
-  "converged",
-  "pending",
-  "error",
-  "not-observed"
-]);
+export const convergenceStatusSchema = z.enum(["converged", "pending", "error", "not-observed"]);
 
 export const reconciliationDiffSchema = z
-  .object({
-    summary: z.string(),
-    identifier: z.string()
-  })
-  .readonly();
+    .object({
+        summary: z.string(),
+        identifier: z.string()
+    })
+    .readonly();
 
 export const reconciliationStatusSchema = z
-  .object({
-    convergence: convergenceStatusSchema,
-    desiredGeneration: z.string().nullable(),
-    observedGeneration: z.string().nullable(),
-    lastApplyAt: z.string().nullable(),
-    lastObservationAt: z.string().nullable(),
-    lastError: z.string().nullable(),
-    explanation: z.string()
-  })
-  .readonly();
+    .object({
+        convergence: convergenceStatusSchema,
+        desiredGeneration: z.string().nullable(),
+        observedGeneration: z.string().nullable(),
+        lastApplyAt: z.string().nullable(),
+        lastObservationAt: z.string().nullable(),
+        lastError: z.string().nullable(),
+        explanation: z.string()
+    })
+    .readonly();
 
 export const operationHistoryChangesSchema = z
-  .object({
-    desiredGeneration: z.string().nullable(),
-    observedGeneration: z.string().nullable(),
-    restartRequired: z.boolean()
-  })
-  .readonly();
+    .object({
+        desiredGeneration: z.string().nullable(),
+        observedGeneration: z.string().nullable(),
+        restartRequired: z.boolean()
+    })
+    .readonly();
 
 export const operationHistoryEntrySchema = z
-  .object({
-    action: z.string(),
-    resource: z.string(),
-    timestamp: z.string(),
-    actor: z.string().nullable(),
-    outcome: z.enum(["ok", "denied", "error"]),
-    reason: z.string().nullable(),
-    changes: operationHistoryChangesSchema
-  })
-  .readonly();
+    .object({
+        action: z.string(),
+        resource: z.string(),
+        timestamp: z.string(),
+        actor: z.string().nullable(),
+        outcome: z.enum(["ok", "denied", "error"]),
+        reason: z.string().nullable(),
+        changes: operationHistoryChangesSchema
+    })
+    .readonly();
 
 export const reconciliationViewSchema = z
-  .object({
-    status: reconciliationStatusSchema,
-    history: z.array(operationHistoryEntrySchema).readonly()
-  })
-  .readonly();
+    .object({
+        status: reconciliationStatusSchema,
+        history: z.array(operationHistoryEntrySchema).readonly()
+    })
+    .readonly();
 
 export const enablementWithConvergenceSchema = z
-  .object({
-    enabled: z.boolean(),
-    mutable: z.boolean(),
-    convergence: reconciliationStatusSchema
-  })
-  .readonly();
+    .object({
+        enabled: z.boolean(),
+        mutable: z.boolean(),
+        convergence: reconciliationStatusSchema
+    })
+    .readonly();
 
 export const controlApiErrorSchema = z
-  .object({
-    code: z.string(),
-    message: z.string(),
-    status: z.number()
-  })
-  .readonly();
+    .object({
+        code: z.string(),
+        message: z.string(),
+        status: z.number()
+    })
+    .readonly();
 
 export const controlApiErrorEnvelopeSchema = z
-  .object({
-    error: controlApiErrorSchema
-  })
-  .readonly();
+    .object({
+        error: controlApiErrorSchema
+    })
+    .readonly();
 
 export type ControlApiError = z.infer<typeof controlApiErrorSchema>;
-export type ControlApiErrorEnvelope = z.infer<
-  typeof controlApiErrorEnvelopeSchema
->;
+export type ControlApiErrorEnvelope = z.infer<typeof controlApiErrorEnvelopeSchema>;
 export type ControlApiEnablement = z.infer<typeof controlApiEnablementSchema>;
 export type ControlApiValidationIssue = RuleSyncValidationIssue;

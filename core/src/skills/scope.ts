@@ -46,12 +46,12 @@ reach is a configuration defect, and the Console says so rather than
 listing it as if it were live.
 */
 export interface SkillScopeFacts {
-  readonly scope: SkillScope;
-  /**
+    readonly scope: SkillScope;
+    /**
   The directory the skill was found in.
   */
-  readonly location: string;
-  /**
+    readonly location: string;
+    /**
   The workspace a repo-scoped skill belongs to.
   
   `null` for every other scope, and for a repo-scoped skill whose
@@ -59,33 +59,33 @@ export interface SkillScopeFacts {
   repository is not the same as no workspace, and the Console has to be
   able to say which one it is looking at.
   */
-  readonly workspace: string | null;
+    readonly workspace: string | null;
 }
 
 export interface SkillScopeRoots {
-  /**
+    /**
   The operator's home directory.
   */
-  readonly home: string;
-  /**
+    readonly home: string;
+    /**
   Codex's home directory, where its own skills live.
   */
-  readonly codexHome: string;
-  /**
+    readonly codexHome: string;
+    /**
   The repository this runtime is installed in.
   */
-  readonly repositoryRoot: string;
+    readonly repositoryRoot: string;
 }
 
 /**
 One place a skill can be, and what that place means.
 */
 export interface SkillScopeCandidate {
-  readonly scope: SkillScope;
-  /**
+    readonly scope: SkillScope;
+    /**
   The directory the skill would live in.
   */
-  readonly directory: string;
+    readonly directory: string;
 }
 
 /**
@@ -95,21 +95,18 @@ The order is the answer: the first candidate that holds the skill is the
 copy an agent gets, so a skill that exists in two places is one skill with
 one scope, and the Console reports the one that wins.
 */
-export function skillScopeCandidates(
-  name: string,
-  roots: SkillScopeRoots
-): readonly SkillScopeCandidate[] {
-  return [
-    {
-      scope: "repo",
-      directory: `${roots.repositoryRoot}/.agents/skills/${name}`
-    },
-    { scope: "user", directory: `${roots.home}/.agents/skills/${name}` },
-    { scope: "user", directory: `${roots.codexHome}/skills/${name}` },
-    { scope: "admin", directory: `${ADMIN_SKILLS_DIRECTORY}/${name}` },
-    {
-      scope: "system",
-      directory: `${roots.codexHome}/skills/.system/${name}`
-    }
-  ];
+export function skillScopeCandidates(name: string, roots: SkillScopeRoots): readonly SkillScopeCandidate[] {
+    return [
+        {
+            scope: "repo",
+            directory: `${roots.repositoryRoot}/.agents/skills/${name}`
+        },
+        { scope: "user", directory: `${roots.home}/.agents/skills/${name}` },
+        { scope: "user", directory: `${roots.codexHome}/skills/${name}` },
+        { scope: "admin", directory: `${ADMIN_SKILLS_DIRECTORY}/${name}` },
+        {
+            scope: "system",
+            directory: `${roots.codexHome}/skills/.system/${name}`
+        }
+    ];
 }

@@ -32,54 +32,54 @@ export const MUTATION_REJECTION_SCHEMA = "autodev-console-mutation-rejected-v1";
 Why a mutation route did not forward a change, or what came back.
 */
 type MutationRejectionCause =
-  /**
+    /**
   Not a same-origin browser form submission.
   */
-  | "cross_origin"
-  /**
+    | "cross_origin"
+    /**
   The path names no valid provider, role, model or agent.
   */
-  | "invalid_target"
-  /**
+    | "invalid_target"
+    /**
   The body is not a bounded url-encoded form.
   */
-  | "invalid_body"
-  /**
+    | "invalid_body"
+    /**
   The return path is not one this route redirects to.
   */
-  | "invalid_return_path"
-  /**
+    | "invalid_return_path"
+    /**
   The form's fields are missing, extra, or out of range.
   */
-  | "invalid_fields"
-  /**
+    | "invalid_fields"
+    /**
   The Console has no Control API base URL or service credential.
   */
-  | "control_api_unconfigured"
-  /**
+    | "control_api_unconfigured"
+    /**
   The Runtime answered with a refusal or failure.
   */
-  | "runtime_rejected"
-  /**
+    | "runtime_rejected"
+    /**
   The Runtime could not be reached.
   */
-  | "runtime_unreachable";
+    | "runtime_unreachable";
 
 export interface MutationRejection {
-  /**
+    /**
   The Console route, e.g. `/api/providers/[provider]/roles/[role]`.
   */
-  readonly route: string;
-  readonly cause: MutationRejectionCause;
-  /**
+    readonly route: string;
+    readonly cause: MutationRejectionCause;
+    /**
   The resource the change was for, when the path named a valid one.
   */
-  readonly resource?: string | undefined;
-  readonly status?: number | undefined;
-  /**
+    readonly resource?: string | undefined;
+    readonly status?: number | undefined;
+    /**
   The Runtime's error code, never its message.
   */
-  readonly code?: string | undefined;
+    readonly code?: string | undefined;
 }
 
 /**
@@ -88,21 +88,21 @@ Bounded, so a log line cannot be inflated by what a request named.
 const MAX_FIELD_CHARS = 200;
 
 function bounded(value: string | undefined): string | undefined {
-  return value === undefined ? undefined : value.slice(0, MAX_FIELD_CHARS);
+    return value === undefined ? undefined : value.slice(0, MAX_FIELD_CHARS);
 }
 
 export function logMutationRejection(rejection: MutationRejection): void {
-  process.stderr.write(
-    `${JSON.stringify({
-      schema: MUTATION_REJECTION_SCHEMA,
-      timestamp: new Date().toISOString(),
-      route: rejection.route,
-      cause: rejection.cause,
-      resource: bounded(rejection.resource) ?? null,
-      status: rejection.status ?? null,
-      code: bounded(rejection.code) ?? null
-    })}\n`
-  );
+    process.stderr.write(
+        `${JSON.stringify({
+            schema: MUTATION_REJECTION_SCHEMA,
+            timestamp: new Date().toISOString(),
+            route: rejection.route,
+            cause: rejection.cause,
+            resource: bounded(rejection.resource) ?? null,
+            status: rejection.status ?? null,
+            code: bounded(rejection.code) ?? null
+        })}\n`
+    );
 }
 
 /**
@@ -113,7 +113,7 @@ browser follows it with a GET, so a reloaded form cannot resubmit the
 change the server already turned away.
 */
 export function redirectTo(location: string): NextResponse {
-  return new NextResponse(null, { status: 303, headers: { location } });
+    return new NextResponse(null, { status: 303, headers: { location } });
 }
 
 /**
@@ -126,28 +126,25 @@ defaults to the page the route owns and is overridden once the form has
 named the page it came from.
 */
 export function mutationFailure(
-  route: string,
-  defaultReturnTo: string
-): (
-  rejection: Omit<MutationRejection, "route">,
-  returnTo?: string
-) => NextResponse {
-  return (rejection, returnTo = defaultReturnTo): NextResponse => {
-    logMutationRejection({ route, ...rejection });
-    return redirectTo(withControlFailure(returnTo));
-  };
+    route: string,
+    defaultReturnTo: string
+): (rejection: Omit<MutationRejection, "route">, returnTo?: string) => NextResponse {
+    return (rejection, returnTo = defaultReturnTo): NextResponse => {
+        logMutationRejection({ route, ...rejection });
+        return redirectTo(withControlFailure(returnTo));
+    };
 }
 
 /**
 The cause and evidence a failed Control API result gives.
 */
 export function runtimeRejection(
-  result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>
+    result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>
 ): Pick<MutationRejection, "cause" | "status" | "code"> {
-  if (result.kind === "unreachable") return { cause: "runtime_unreachable" };
-  return {
-    cause: "runtime_rejected",
-    ...("status" in result && { status: result.status }),
-    code: result.code
-  };
+    if (result.kind === "unreachable") return { cause: "runtime_unreachable" };
+    return {
+        cause: "runtime_rejected",
+        ...("status" in result && { status: result.status }),
+        code: result.code
+    };
 }

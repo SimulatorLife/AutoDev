@@ -2,16 +2,8 @@
 
 import React from "react";
 
-import {
-  type UsageTelemetryState,
-  useUsageTelemetry
-} from "../usage/use-usage-telemetry.ts";
-import {
-  type WorkspaceRequestLookup,
-  workspaceRequestLookup,
-  type WorkspaceRequestReading,
-  workspaceRequestValue
-} from "./workspace-usage.ts";
+import { type UsageTelemetryState, useUsageTelemetry } from "../usage/use-usage-telemetry.ts";
+import { type WorkspaceRequestLookup, workspaceRequestLookup, type WorkspaceRequestReading, workspaceRequestValue } from "./workspace-usage.ts";
 
 /**
 The readings the table's rows share.
@@ -22,7 +14,7 @@ expensive thing the Console does by the number of rows. The rows learn
 their own reading from here rather than asking for it themselves.
 */
 interface WorkspaceRequestTelemetryValue {
-  readonly readings: WorkspaceRequestLookup;
+    readonly readings: WorkspaceRequestLookup;
 }
 
 /**
@@ -33,8 +25,7 @@ to render, so the context has no default value: a cell that finds none
 says it has no reading yet, which is the honest thing to say, rather than
 inventing one.
 */
-const WorkspaceRequestTelemetryContext =
-  React.createContext<WorkspaceRequestTelemetryValue | null>(null);
+const WorkspaceRequestTelemetryContext = React.createContext<WorkspaceRequestTelemetryValue | null>(null);
 
 /**
 The reading each row shows, given what the browser knows.
@@ -45,32 +36,29 @@ pending answer is a reading of its own rather than an empty one, because
 a row whose number is on its way has not been measured as making no
 requests.
 */
-export function workspaceRequestReadings(
-  state: UsageTelemetryState,
-  workspaceIds: readonly string[]
-): WorkspaceRequestLookup {
-  const readings = new Map<string, WorkspaceRequestReading>();
-  if (state.status === "pending") {
-    // The read has not answered. Every row says so, and none of them says
-    // zero: a number that has not arrived is not a measurement.
-    for (const workspaceId of workspaceIds) {
-      readings.set(workspaceId, { kind: "pending" });
+export function workspaceRequestReadings(state: UsageTelemetryState, workspaceIds: readonly string[]): WorkspaceRequestLookup {
+    const readings = new Map<string, WorkspaceRequestReading>();
+    if (state.status === "pending") {
+        // The read has not answered. Every row says so, and none of them says
+        // zero: a number that has not arrived is not a measurement.
+        for (const workspaceId of workspaceIds) {
+            readings.set(workspaceId, { kind: "pending" });
+        }
+        return readings;
     }
-    return readings;
-  }
-  if (state.status === "unavailable") {
-    for (const workspaceId of workspaceIds) {
-      readings.set(workspaceId, { kind: "unavailable" });
+    if (state.status === "unavailable") {
+        for (const workspaceId of workspaceIds) {
+            readings.set(workspaceId, { kind: "unavailable" });
+        }
+        return readings;
     }
-    return readings;
-  }
-  if (state.payload.scope !== "workspace-requests") {
-    for (const workspaceId of workspaceIds) {
-      readings.set(workspaceId, { kind: "unavailable" });
+    if (state.payload.scope !== "workspace-requests") {
+        for (const workspaceId of workspaceIds) {
+            readings.set(workspaceId, { kind: "unavailable" });
+        }
+        return readings;
     }
-    return readings;
-  }
-  return workspaceRequestLookup(state.payload.source, workspaceIds);
+    return workspaceRequestLookup(state.payload.source, workspaceIds);
 }
 
 /**
@@ -83,19 +71,15 @@ renders with the rows it has and the numbers arrive afterwards, which is
 why every row starts in the pending state rather than in a zero.
 */
 export function WorkspaceRequestTelemetryProvider({
-  workspaceIds,
-  children
-}: {
-  readonly workspaceIds: readonly string[];
-  readonly children: React.ReactNode;
-}): React.JSX.Element {
-  const state = useUsageTelemetry("workspace-requests");
-  const readings = workspaceRequestReadings(state, workspaceIds);
-  return React.createElement(
-    WorkspaceRequestTelemetryContext.Provider,
-    { value: { readings } },
+    workspaceIds,
     children
-  );
+}: {
+    readonly workspaceIds: readonly string[];
+    readonly children: React.ReactNode;
+}): React.JSX.Element {
+    const state = useUsageTelemetry("workspace-requests");
+    const readings = workspaceRequestReadings(state, workspaceIds);
+    return React.createElement(WorkspaceRequestTelemetryContext.Provider, { value: { readings } }, children);
 }
 
 /**
@@ -105,12 +89,8 @@ The cell renders the same value the workspace detail renders, from the
 same vocabulary, so the two surfaces cannot drift into different words
 for the same fact.
 */
-export function WorkspaceRequestCell({
-  workspaceId
-}: {
-  readonly workspaceId: string;
-}): React.JSX.Element {
-  const telemetry = React.useContext(WorkspaceRequestTelemetryContext);
-  const reading = telemetry?.readings.get(workspaceId);
-  return workspaceRequestValue(reading ?? { kind: "pending" });
+export function WorkspaceRequestCell({ workspaceId }: { readonly workspaceId: string }): React.JSX.Element {
+    const telemetry = React.useContext(WorkspaceRequestTelemetryContext);
+    const reading = telemetry?.readings.get(workspaceId);
+    return workspaceRequestValue(reading ?? { kind: "pending" });
 }

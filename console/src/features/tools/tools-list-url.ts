@@ -49,17 +49,15 @@ is what the filter chips used to do, and it is how "mcp" reached the screen
 as "Mcp" -- while the rest of the Console says "MCP", in the navigation, in
 the page title and in the catalogue's own card.
 */
-export const TOOL_SOURCE_LABEL: Readonly<
-  Record<(typeof TOOL_SOURCE_FILTERS)[number], string>
-> = {
-  all: "All",
-  native: "Native",
-  mcp: "MCP",
-  plugin: "Plugin"
+export const TOOL_SOURCE_LABEL: Readonly<Record<(typeof TOOL_SOURCE_FILTERS)[number], string>> = {
+    all: "All",
+    native: "Native",
+    mcp: "MCP",
+    plugin: "Plugin"
 };
 
 export function isToolSource(value: string): value is ToolSource {
-  return ["native", "mcp", "plugin"].includes(value);
+    return ["native", "mcp", "plugin"].includes(value);
 }
 
 /**
@@ -69,13 +67,13 @@ Exposed on its own because an entry's own address needs it: the detail route
 is a path, so the list's state travels beside it as a query.
 */
 function toolsListQuery(filters: ToolsListFilters): string {
-  const parameters = new URLSearchParams();
-  if (filters.source && filters.source !== "all") {
-    parameters.set("source", filters.source);
-  }
-  if (filters.role) parameters.set("role", filters.role);
-  if (filters.query) parameters.set("q", filters.query);
-  return parameters.toString();
+    const parameters = new URLSearchParams();
+    if (filters.source && filters.source !== "all") {
+        parameters.set("source", filters.source);
+    }
+    if (filters.role) parameters.set("role", filters.role);
+    if (filters.query) parameters.set("q", filters.query);
+    return parameters.toString();
 }
 
 /**
@@ -86,25 +84,22 @@ empty one: a bare `?q=` is a different address from no address, and the list
 should have one address.
 */
 export function toolsListHref(filters: ToolsListFilters): string {
-  const query = toolsListQuery(filters);
-  return query ? `${TOOLS_LIST_PATH}?${query}` : TOOLS_LIST_PATH;
+    const query = toolsListQuery(filters);
+    return query ? `${TOOLS_LIST_PATH}?${query}` : TOOLS_LIST_PATH;
 }
 
 /**
 The same list, narrowed to one source.
 */
-export function toolsSourceHref(
-  filters: ToolsListFilters,
-  source: ToolSource | "all"
-): string {
-  return toolsListHref({ ...filters, source });
+export function toolsSourceHref(filters: ToolsListFilters, source: ToolSource | "all"): string {
+    return toolsListHref({ ...filters, source });
 }
 
 /**
 The same list, narrowed to one role -- or to every role, when the role is empty.
 */
 export function toolsRoleHref(filters: ToolsListFilters, role: string): string {
-  return toolsListHref({ ...filters, role });
+    return toolsListHref({ ...filters, role });
 }
 
 /**
@@ -116,9 +111,9 @@ the operator to the whole catalogue and they had to search for the same tool
 a second time.
 */
 export function toolDetailHref(filters: ToolsListFilters, id: string): string {
-  const query = toolsListQuery(filters);
-  const path = `${TOOLS_LIST_PATH}/${id}`;
-  return query ? `${path}?${query}` : path;
+    const query = toolsListQuery(filters);
+    const path = `${TOOLS_LIST_PATH}/${id}`;
+    return query ? `${path}?${query}` : path;
 }
 
 /**
@@ -136,27 +131,22 @@ facets, and the facets are chosen by clicking; a free-text query that also
 matched them would make "smart" return the tools exposed to the smart role
 and every tool whose description happened to contain the word.
 */
-export function filterTools(
-  tools: readonly ToolCatalogItem[],
-  filters: ToolsListFilters
-): readonly ToolCatalogItem[] {
-  const source = isToolSource(filters.source) ? filters.source : null;
-  const role = filters.role;
-  // Trimmed here rather than by the caller: a query that is only whitespace
-  // is not a query, and the module that owns the matching rule owns what
-  // counts as one.
-  const needle = filters.query.trim().toLowerCase();
-  if (source === null && role === "" && needle === "") return tools;
-  return tools.filter((tool) => {
-    if (source !== null && tool.source !== source) return false;
-    if (role !== "" && !tool.exposedRoles.includes(role)) return false;
-    if (needle !== "" && !toolMatchesQuery(tool, needle)) return false;
-    return true;
-  });
+export function filterTools(tools: readonly ToolCatalogItem[], filters: ToolsListFilters): readonly ToolCatalogItem[] {
+    const source = isToolSource(filters.source) ? filters.source : null;
+    const role = filters.role;
+    // Trimmed here rather than by the caller: a query that is only whitespace
+    // is not a query, and the module that owns the matching rule owns what
+    // counts as one.
+    const needle = filters.query.trim().toLowerCase();
+    if (source === null && role === "" && needle === "") return tools;
+    return tools.filter((tool) => {
+        if (source !== null && tool.source !== source) return false;
+        if (role !== "" && !tool.exposedRoles.includes(role)) return false;
+        if (needle !== "" && !toolMatchesQuery(tool, needle)) return false;
+        return true;
+    });
 }
 
 function toolMatchesQuery(tool: ToolCatalogItem, needle: string): boolean {
-  return [tool.name, tool.server ?? "", tool.description ?? ""].some((field) =>
-    field.toLowerCase().includes(needle)
-  );
+    return [tool.name, tool.server ?? "", tool.description ?? ""].some((field) => field.toLowerCase().includes(needle));
 }

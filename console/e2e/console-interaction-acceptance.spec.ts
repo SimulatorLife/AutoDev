@@ -38,71 +38,51 @@ would be of a control that had already finished working.
 const CHECK_DELAY_MS = 1500;
 
 test("a table that scrolls is reachable by a keyboard", async ({ page }) => {
-  await page.setViewportSize({ width: PHONE_WIDTH, height: PHONE_HEIGHT });
-  await page.goto(AGENTS_ROUTE);
-  await waitForPageContent(page);
+    await page.setViewportSize({ width: PHONE_WIDTH, height: PHONE_HEIGHT });
+    await page.goto(AGENTS_ROUTE);
+    await waitForPageContent(page);
 
-  const region = page.locator(TABLE_REGION).first();
-  await expect(region).toBeVisible();
+    const region = page.locator(TABLE_REGION).first();
+    await expect(region).toBeVisible();
 
-  // The region is where the table scrolls, so it has to scroll here: the table
-  // is wider than the viewport at this width.
-  const scrolls = await region.evaluate(
-    (element) => element.scrollWidth > element.clientWidth + 1
-  );
-  expect(scrolls).toBe(true);
+    // The region is where the table scrolls, so it has to scroll here: the table
+    // is wider than the viewport at this width.
+    const scrolls = await region.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
+    expect(scrolls).toBe(true);
 
-  // The region takes focus, and the arrow keys scroll it.
-  await region.focus();
-  const before = await region.evaluate((element) => element.scrollLeft);
-  await page.keyboard.press("ArrowRight");
-  await expect
-    .poll(() => region.evaluate((element) => element.scrollLeft))
-    .toBeGreaterThan(before);
+    // The region takes focus, and the arrow keys scroll it.
+    await region.focus();
+    const before = await region.evaluate((element) => element.scrollLeft);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(before);
 });
 
-test("a control that is working keeps the operator's place", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.route("**/api/providers/*/check", async (route) => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, CHECK_DELAY_MS);
+test("a control that is working keeps the operator's place", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route("**/api/providers/*/check", async (route) => {
+        await new Promise((resolve) => {
+            setTimeout(resolve, CHECK_DELAY_MS);
+        });
+        await route.continue();
     });
-    await route.continue();
-  });
-  await page.goto(PROVIDERS_ROUTE);
-  await waitForPageContent(page);
+    await page.goto(PROVIDERS_ROUTE);
+    await waitForPageContent(page);
 
-  const form = page.locator(CHECK_FORM);
-  const control = page.locator(CHECK_BUTTON);
-  await control.focus();
-  await control.click();
+    const form = page.locator(CHECK_FORM);
+    const control = page.locator(CHECK_BUTTON);
+    await control.focus();
+    await control.click();
 
-  // The control is working: the enclosing form is aria-busy while the button
-  // stays enabled (disabled = false) rather than dropping out of focus order.
-  await expect(form).toHaveAttribute("aria-busy", "true");
-  const disabledWhileWorking = await control.evaluate(
-    (element) => (element as HTMLButtonElement).disabled
-  );
-  expect(disabledWhileWorking).toBe(false);
-  expect(
-    await page.evaluate(
-      () =>
-        (document.activeElement as HTMLElement | null)?.dataset.providerCheck ??
-        null
-    )
-  ).toBe("claude");
+    // The control is working: the enclosing form is aria-busy while the button
+    // stays enabled (disabled = false) rather than dropping out of focus order.
+    await expect(form).toHaveAttribute("aria-busy", "true");
+    const disabledWhileWorking = await control.evaluate((element) => (element as HTMLButtonElement).disabled);
+    expect(disabledWhileWorking).toBe(false);
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.providerCheck ?? null)).toBe("claude");
 
-  // Once the check finishes, focus remains on the control the operator used.
-  await expect(form).not.toHaveAttribute("aria-busy", "true");
-  expect(
-    await page.evaluate(
-      () =>
-        (document.activeElement as HTMLElement | null)?.dataset.providerCheck ??
-        null
-    )
-  ).toBe("claude");
+    // Once the check finishes, focus remains on the control the operator used.
+    await expect(form).not.toHaveAttribute("aria-busy", "true");
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.providerCheck ?? null)).toBe("claude");
 });
 
 /**
@@ -125,50 +105,42 @@ control that cannot act -- a disabled one, a busy one -- is not a target and
 is not asked to be one.
 */
 test("a control that can act is a pointer target", async ({ page }) => {
-  const offenders: string[] = [];
-  let seen = 0;
+    const offenders: string[] = [];
+    let seen = 0;
 
-  for (const path of SWEEP_ROUTES) {
-    await page.goto(path);
-    await waitForPageContent(page);
+    for (const path of SWEEP_ROUTES) {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    const found = await page.evaluate(() => {
-      const findings: string[] = [];
-      let counted = 0;
-      const buttons = document.querySelectorAll<HTMLButtonElement>("button");
-      for (const element of buttons) {
-        const style = getComputedStyle(element);
-        if (
-          style.display === "none" ||
-          style.visibility === "hidden" ||
-          element.closest("[hidden]") ||
-          element.disabled ||
-          element.getAttribute("aria-disabled") === "true"
-        )
-          continue;
-        counted += 1;
-        if (style.cursor === "pointer") continue;
-        findings.push(
-          `"${(element.textContent ?? "").trim().slice(0, 40)}" shows ${style.cursor}`
-        );
-      }
-      return { findings, counted };
-    });
+        const found = await page.evaluate(() => {
+            const findings: string[] = [];
+            let counted = 0;
+            const buttons = document.querySelectorAll<HTMLButtonElement>("button");
+            for (const element of buttons) {
+                const style = getComputedStyle(element);
+                if (
+                    style.display === "none" ||
+                    style.visibility === "hidden" ||
+                    element.closest("[hidden]") ||
+                    element.disabled ||
+                    element.getAttribute("aria-disabled") === "true"
+                )
+                    continue;
+                counted += 1;
+                if (style.cursor === "pointer") continue;
+                findings.push(`"${(element.textContent ?? "").trim().slice(0, 40)}" shows ${style.cursor}`);
+            }
+            return { findings, counted };
+        });
 
-    seen += found.counted;
-    for (const finding of found.findings) offenders.push(`${path}: ${finding}`);
-  }
+        seen += found.counted;
+        for (const finding of found.findings) offenders.push(`${path}: ${finding}`);
+    }
 
-  expect(
-    offenders,
-    "a button that can act must not show the default arrow: the pointer is the cheapest signal that it is a target"
-  ).toEqual([]);
-  // The sweep has to have read something. A Console that failed to render would
-  // answer every route with an error page, and an error page carries no button
-  // at all -- so a sweep that found nothing would pass the rule above without
-  // having looked at a single control.
-  expect(
-    seen,
-    "the sweep has to read the buttons the Console renders, not an error page"
-  ).toBeGreaterThan(20);
+    expect(offenders, "a button that can act must not show the default arrow: the pointer is the cheapest signal that it is a target").toEqual([]);
+    // The sweep has to have read something. A Console that failed to render would
+    // answer every route with an error page, and an error page carries no button
+    // at all -- so a sweep that found nothing would pass the rule above without
+    // having looked at a single control.
+    expect(seen, "the sweep has to read the buttons the Console renders, not an error page").toBeGreaterThan(20);
 });

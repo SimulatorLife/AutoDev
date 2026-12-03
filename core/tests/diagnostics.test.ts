@@ -2,298 +2,274 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  classifyToolFailure,
-  type FleetScanTotals,
-  type HookDenialSummary,
-  isSessionDiagnosticsReport,
-  isSessionFleetScanResponse,
-  isSessionHookDenialsResponse,
-  isSessionRecentListResponse,
-  isToolFailureCategory,
-  renderFleetScanReport,
-  renderHookDenialsReport,
-  renderRecentSessions,
-  renderSessionDiagnosticsReport,
-  SESSION_DIAGNOSTICS_SCHEMA,
-  SESSION_FLEET_SCAN_SCHEMA,
-  SESSION_HOOK_DENIALS_SCHEMA,
-  SESSION_RECENT_LIST_SCHEMA,
-  type SessionDiagnosticsAggregates,
-  type SessionDiagnosticsReport,
-  type SessionFleetScanResponse,
-  type SessionHookDenialsResponse,
-  type SessionRecentListResponse,
-  type SessionThreadEfficiency,
-  TOOL_FAILURE_CATEGORIES
+    classifyToolFailure,
+    type FleetScanTotals,
+    type HookDenialSummary,
+    isSessionDiagnosticsReport,
+    isSessionFleetScanResponse,
+    isSessionHookDenialsResponse,
+    isSessionRecentListResponse,
+    isToolFailureCategory,
+    renderFleetScanReport,
+    renderHookDenialsReport,
+    renderRecentSessions,
+    renderSessionDiagnosticsReport,
+    SESSION_DIAGNOSTICS_SCHEMA,
+    SESSION_FLEET_SCAN_SCHEMA,
+    SESSION_HOOK_DENIALS_SCHEMA,
+    SESSION_RECENT_LIST_SCHEMA,
+    type SessionDiagnosticsAggregates,
+    type SessionDiagnosticsReport,
+    type SessionFleetScanResponse,
+    type SessionHookDenialsResponse,
+    type SessionRecentListResponse,
+    type SessionThreadEfficiency,
+    TOOL_FAILURE_CATEGORIES
 } from "../src/diagnostics/index.ts";
 
 const SESSION_ID = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
 const THREAD_ID = "01a0ba16-d54c-78f2-9367-3f80e9a8f75f";
 
 function aggregates(): SessionDiagnosticsAggregates {
-  return {
-    threadCount: 1,
-    totalTokens: 1000,
-    inputTokens: 800,
-    cachedInputTokens: 400,
-    outputTokens: 100,
-    reasoningOutputTokens: 50,
-    cacheHitPct: 50,
-    reasoningPct: 50,
-    peakInputTokens: 800,
-    cacheDrops: 0,
-    compactions: 0,
-    contextCompactedEvents: 0,
-    maxReplacementItems: 0,
-    maxReplacementBytes: 0,
-    maxReplacementImages: 0,
-    responseImageItems: 0,
-    maxInitialDeveloperBytes: 0,
-    maxInitialDeveloperChars: 0,
-    maxInitialDeveloperTokens: null,
-    maxSkillsCatalogBytes: 0,
-    maxSkillsLoaded: 0,
-    skillsByRoot: {},
-    uniqueSkillsRead: 0,
-    skillReadCounts: {},
-    turnsTotal: 1,
-    turnsByOutcome: { completed: 1 },
-    gapsCount: 0,
-    toolCallsTotal: 1,
-    toolCallsByName: { read_file: 1 },
-    toolFailuresTotal: 1,
-    toolFailuresByCategory: { "pretooluse-hook": 1 },
-    preToolUseBlocks: 1,
-    routerRequests: 1,
-    routerFailures: 0,
-    routerSkippedTotal: 0,
-    routerSkippedByReason: {},
-    routerRetries: 0,
-    exhaustionWaits: 0,
-    transportErrors: 0,
-    providerHops: 0,
-    byProvider: {
-      claude: { requests: 1, failures: 0, elapsedMs: 120, toolCalls: 1 }
-    }
-  };
+    return {
+        threadCount: 1,
+        totalTokens: 1000,
+        inputTokens: 800,
+        cachedInputTokens: 400,
+        outputTokens: 100,
+        reasoningOutputTokens: 50,
+        cacheHitPct: 50,
+        reasoningPct: 50,
+        peakInputTokens: 800,
+        cacheDrops: 0,
+        compactions: 0,
+        contextCompactedEvents: 0,
+        maxReplacementItems: 0,
+        maxReplacementBytes: 0,
+        maxReplacementImages: 0,
+        responseImageItems: 0,
+        maxInitialDeveloperBytes: 0,
+        maxInitialDeveloperChars: 0,
+        maxInitialDeveloperTokens: null,
+        maxSkillsCatalogBytes: 0,
+        maxSkillsLoaded: 0,
+        skillsByRoot: {},
+        uniqueSkillsRead: 0,
+        skillReadCounts: {},
+        turnsTotal: 1,
+        turnsByOutcome: { completed: 1 },
+        gapsCount: 0,
+        toolCallsTotal: 1,
+        toolCallsByName: { read_file: 1 },
+        toolFailuresTotal: 1,
+        toolFailuresByCategory: { "pretooluse-hook": 1 },
+        preToolUseBlocks: 1,
+        routerRequests: 1,
+        routerFailures: 0,
+        routerSkippedTotal: 0,
+        routerSkippedByReason: {},
+        routerRetries: 0,
+        exhaustionWaits: 0,
+        transportErrors: 0,
+        providerHops: 0,
+        byProvider: {
+            claude: { requests: 1, failures: 0, elapsedMs: 120, toolCalls: 1 }
+        }
+    };
 }
 
 function report(): SessionDiagnosticsReport {
-  return {
-    schema: SESSION_DIAGNOSTICS_SCHEMA,
-    found: true,
-    requestedId: SESSION_ID,
-    rootSessionId: SESSION_ID,
-    matchedByThreadId: false,
-    clientSurface: "codex_desktop",
-    threads: [
-      {
-        id: THREAD_ID,
-        sessionId: SESSION_ID,
-        parentId: null,
-        nickname: "worker",
-        role: "worker",
-        model: "autodev/worker",
-        modelProvider: "claude",
-        cliVersion: "1.2.3",
+    return {
+        schema: SESSION_DIAGNOSTICS_SCHEMA,
+        found: true,
+        requestedId: SESSION_ID,
+        rootSessionId: SESSION_ID,
+        matchedByThreadId: false,
         clientSurface: "codex_desktop",
-        cwd: "/repo",
-        file: "/repo/.rollout.jsonl",
-        start: "2026-11-10T12:00:00.000Z",
-        end: "2026-11-10T12:00:10.000Z",
-        counts: { turns: 1 },
-        turns: [
-          {
-            turnId: "t1",
-            started: "2026-11-10T12:00:02.000Z",
-            ended: "2026-11-10T12:00:10.000Z",
-            outcome: "completed",
-            detail: "done"
-          }
+        threads: [
+            {
+                id: THREAD_ID,
+                sessionId: SESSION_ID,
+                parentId: null,
+                nickname: "worker",
+                role: "worker",
+                model: "autodev/worker",
+                modelProvider: "claude",
+                cliVersion: "1.2.3",
+                clientSurface: "codex_desktop",
+                cwd: "/repo",
+                file: "/repo/.rollout.jsonl",
+                start: "2026-11-10T12:00:00.000Z",
+                end: "2026-11-10T12:00:10.000Z",
+                counts: { turns: 1 },
+                turns: [
+                    {
+                        turnId: "t1",
+                        started: "2026-11-10T12:00:02.000Z",
+                        ended: "2026-11-10T12:00:10.000Z",
+                        outcome: "completed",
+                        detail: "done"
+                    }
+                ],
+                gaps: [],
+                tools: { read_file: 1 },
+                toolFailures: [
+                    {
+                        at: "2026-11-10T12:00:05.000Z",
+                        tool: "read_file",
+                        callId: "c1",
+                        detail: "Command blocked by PreToolUse hook: no secrets",
+                        category: "pretooluse-hook",
+                        input: 'read_file {path:"README.md"}'
+                    }
+                ],
+                investigation: {
+                    observed: true,
+                    firstEditAt: null,
+                    toolCalls: 1,
+                    tokens: 1000,
+                    filesRead: 1,
+                    repeatedReads: 0,
+                    searches: 0,
+                    repeatedSearches: 0,
+                    context: { ccc: 0, cgc: 0, lsp: 0 }
+                }
+            }
         ],
-        gaps: [],
-        tools: { read_file: 1 },
-        toolFailures: [
-          {
-            at: "2026-11-10T12:00:05.000Z",
-            tool: "read_file",
-            callId: "c1",
-            detail: "Command blocked by PreToolUse hook: no secrets",
-            category: "pretooluse-hook",
-            input: 'read_file {path:"README.md"}'
-          }
+        router: [
+            {
+                thread: THREAD_ID,
+                model: "autodev/worker",
+                matchedBy: "thread",
+                requests: 1,
+                byProvider: {
+                    claude: { requests: 1, failures: 0, elapsedMs: 120, toolCalls: 1 }
+                },
+                failures: [],
+                providerSequence: ["claude"],
+                modelSequence: ["claude-sonnet-5"]
+            }
         ],
-        investigation: {
-          observed: true,
-          firstEditAt: null,
-          toolCalls: 1,
-          tokens: 1000,
-          filesRead: 1,
-          repeatedReads: 0,
-          searches: 0,
-          repeatedSearches: 0,
-          context: { ccc: 0, cgc: 0, lsp: 0 }
-        }
-      }
-    ],
-    router: [
-      {
-        thread: THREAD_ID,
-        model: "autodev/worker",
-        matchedBy: "thread",
-        requests: 1,
-        byProvider: {
-          claude: { requests: 1, failures: 0, elapsedMs: 120, toolCalls: 1 }
-        },
-        failures: [],
-        providerSequence: ["claude"],
-        modelSequence: ["claude-sonnet-5"]
-      }
-    ],
-    logs: [
-      {
-        file: "/repo/run/codex-model-router.launchd.err.log",
-        modified: "2026-11-10T12:00:10.000Z",
-        bytes: 128
-      }
-    ],
-    bridgeAlerts: [],
-    live: null,
-    efficiency: null,
-    aggregates: aggregates(),
-    eventsPage: { items: [], total: 0, limit: 50, offset: 0, hasMore: false },
-    itemsPage: { items: [], total: 0, limit: 50, offset: 0, hasMore: false }
-  };
+        logs: [
+            {
+                file: "/repo/run/codex-model-router.launchd.err.log",
+                modified: "2026-11-10T12:00:10.000Z",
+                bytes: 128
+            }
+        ],
+        bridgeAlerts: [],
+        live: null,
+        efficiency: null,
+        aggregates: aggregates(),
+        eventsPage: { items: [], total: 0, limit: 50, offset: 0, hasMore: false },
+        itemsPage: { items: [], total: 0, limit: 50, offset: 0, hasMore: false }
+    };
 }
 
 function threadEfficiency(): SessionThreadEfficiency {
-  return {
-    tokens: {
-      observed: true,
-      samples: 1,
-      inputTokens: 800,
-      cachedInputTokens: 400,
-      outputTokens: 100,
-      reasoningOutputTokens: 50,
-      totalTokens: 1000,
-      cacheHitPct: 50,
-      reasoningPct: 50,
-      peakInputTokens: 800,
-      cacheDrops: 0
-    },
-    compaction: {
-      count: 0,
-      contextCompactedEvents: 0,
-      maxReplacementItems: 0,
-      maxReplacementBytes: 0,
-      maxReplacementImages: 0,
-      responseImageItems: 0
-    },
-    prompt: {
-      initialDeveloperBytes: 2048,
-      initialDeveloperChars: 2000,
-      initialDeveloperTokens: null,
-      skillsCatalogBytes: 512,
-      skillsLoaded: 2,
-      skillsByRoot: { r2: 2 },
-      skillsRead: ["bug-fix", "kiss"],
-      skillReadCounts: { "bug-fix": 3, kiss: 1 }
-    }
-  };
+    return {
+        tokens: {
+            observed: true,
+            samples: 1,
+            inputTokens: 800,
+            cachedInputTokens: 400,
+            outputTokens: 100,
+            reasoningOutputTokens: 50,
+            totalTokens: 1000,
+            cacheHitPct: 50,
+            reasoningPct: 50,
+            peakInputTokens: 800,
+            cacheDrops: 0
+        },
+        compaction: {
+            count: 0,
+            contextCompactedEvents: 0,
+            maxReplacementItems: 0,
+            maxReplacementBytes: 0,
+            maxReplacementImages: 0,
+            responseImageItems: 0
+        },
+        prompt: {
+            initialDeveloperBytes: 2048,
+            initialDeveloperChars: 2000,
+            initialDeveloperTokens: null,
+            skillsCatalogBytes: 512,
+            skillsLoaded: 2,
+            skillsByRoot: { r2: 2 },
+            skillsRead: ["bug-fix", "kiss"],
+            skillReadCounts: { "bug-fix": 3, kiss: 1 }
+        }
+    };
 }
 
 /**
 A report whose one thread carries efficiency evidence.
 */
 function measuredReport(
-  prompt: Partial<SessionThreadEfficiency["prompt"]> = {},
-  aggregateOverrides: Partial<SessionDiagnosticsAggregates> = {}
+    prompt: Partial<SessionThreadEfficiency["prompt"]> = {},
+    aggregateOverrides: Partial<SessionDiagnosticsAggregates> = {}
 ): SessionDiagnosticsReport {
-  const base = report();
-  const efficiency = threadEfficiency();
-  return {
-    ...base,
-    threads: [
-      {
-        ...base.threads[0]!,
-        efficiency: {
-          ...efficiency,
-          prompt: { ...efficiency.prompt, ...prompt }
+    const base = report();
+    const efficiency = threadEfficiency();
+    return {
+        ...base,
+        threads: [
+            {
+                ...base.threads[0]!,
+                efficiency: {
+                    ...efficiency,
+                    prompt: { ...efficiency.prompt, ...prompt }
+                }
+            }
+        ],
+        aggregates: {
+            ...aggregates(),
+            maxInitialDeveloperBytes: 2048,
+            maxInitialDeveloperChars: 2000,
+            maxSkillsCatalogBytes: 512,
+            maxSkillsLoaded: 2,
+            skillsByRoot: { r2: 2 },
+            uniqueSkillsRead: 2,
+            skillReadCounts: { "bug-fix": 3, kiss: 1 },
+            ...aggregateOverrides
         }
-      }
-    ],
-    aggregates: {
-      ...aggregates(),
-      maxInitialDeveloperBytes: 2048,
-      maxInitialDeveloperChars: 2000,
-      maxSkillsCatalogBytes: 512,
-      maxSkillsLoaded: 2,
-      skillsByRoot: { r2: 2 },
-      uniqueSkillsRead: 2,
-      skillReadCounts: { "bug-fix": 3, kiss: 1 },
-      ...aggregateOverrides
-    }
-  };
+    };
 }
 
 /**
 A measured report whose prompt lacks its character count.
 */
 function withoutPromptChars(): unknown {
-  const base = measuredReport();
-  const thread = base.threads[0]!;
-  const efficiency = thread.efficiency!;
-  const { initialDeveloperChars: _omitted, ...prompt } = efficiency.prompt;
-  return {
-    ...base,
-    threads: [{ ...thread, efficiency: { ...efficiency, prompt } }]
-  };
+    const base = measuredReport();
+    const thread = base.threads[0]!;
+    const efficiency = thread.efficiency!;
+    const { initialDeveloperChars: _omitted, ...prompt } = efficiency.prompt;
+    return {
+        ...base,
+        threads: [{ ...thread, efficiency: { ...efficiency, prompt } }]
+    };
 }
 
 function recentList(): SessionRecentListResponse {
-  return {
-    schema: SESSION_RECENT_LIST_SCHEMA,
-    limit: 10,
-    sessions: [
-      {
-        id: SESSION_ID,
-        started: "2026-11-10T12:00:00.000Z",
-        lastWrite: "2026-11-10T12:00:10.000Z",
-        threads: 2,
-        cwd: "/repo",
-        clientSurface: "codex_desktop"
-      }
-    ]
-  };
+    return {
+        schema: SESSION_RECENT_LIST_SCHEMA,
+        limit: 10,
+        sessions: [
+            {
+                id: SESSION_ID,
+                started: "2026-11-10T12:00:00.000Z",
+                lastWrite: "2026-11-10T12:00:10.000Z",
+                threads: 2,
+                cwd: "/repo",
+                clientSurface: "codex_desktop"
+            }
+        ]
+    };
 }
 
 function fleetTotals(): FleetScanTotals {
-  return {
-    sessions: 1,
-    threads: 2,
-    totalTokens: 1000,
-    inputTokens: 800,
-    cachedInputTokens: 400,
-    cacheHitPct: 50,
-    cacheDrops: 0,
-    compactions: 0,
-    toolFailuresByCategory: { "pretooluse-hook": 1 },
-    preToolUseReasons: [{ reason: "no secrets", count: 1 }],
-    routerSkippedByReason: [{ key: "probe_unavailable", count: 2 }]
-  };
-}
-
-function fleetScan(): SessionFleetScanResponse {
-  return {
-    schema: SESSION_FLEET_SCAN_SCHEMA,
-    limit: 10,
-    sessions: [
-      {
-        id: SESSION_ID,
-        started: "2026-11-10T12:00:00.000Z",
-        lastWrite: "2026-11-10T12:00:10.000Z",
-        cwd: "/repo",
-        clientSurface: "codex_desktop",
+    return {
+        sessions: 1,
         threads: 2,
         totalTokens: 1000,
         inputTokens: 800,
@@ -301,360 +277,337 @@ function fleetScan(): SessionFleetScanResponse {
         cacheHitPct: 50,
         cacheDrops: 0,
         compactions: 0,
-        maxSkillsLoaded: 0,
-        toolFailures: 1,
-        preToolUseBlocks: 1,
-        topFailureCategory: "pretooluse-hook",
-        routerRequests: 1,
-        routerFailures: 0,
-        routerSkipped: { probe_unavailable: 2 },
-        providers: { claude: 1 }
-      }
-    ],
-    totals: fleetTotals()
-  };
+        toolFailuresByCategory: { "pretooluse-hook": 1 },
+        preToolUseReasons: [{ reason: "no secrets", count: 1 }],
+        routerSkippedByReason: [{ key: "probe_unavailable", count: 2 }]
+    };
+}
+
+function fleetScan(): SessionFleetScanResponse {
+    return {
+        schema: SESSION_FLEET_SCAN_SCHEMA,
+        limit: 10,
+        sessions: [
+            {
+                id: SESSION_ID,
+                started: "2026-11-10T12:00:00.000Z",
+                lastWrite: "2026-11-10T12:00:10.000Z",
+                cwd: "/repo",
+                clientSurface: "codex_desktop",
+                threads: 2,
+                totalTokens: 1000,
+                inputTokens: 800,
+                cachedInputTokens: 400,
+                cacheHitPct: 50,
+                cacheDrops: 0,
+                compactions: 0,
+                maxSkillsLoaded: 0,
+                toolFailures: 1,
+                preToolUseBlocks: 1,
+                topFailureCategory: "pretooluse-hook",
+                routerRequests: 1,
+                routerFailures: 0,
+                routerSkipped: { probe_unavailable: 2 },
+                providers: { claude: 1 }
+            }
+        ],
+        totals: fleetTotals()
+    };
 }
 
 function hookSummary(): HookDenialSummary {
-  return {
-    logFile: "/repo/hooks/hooks.log",
-    sinceDays: 7,
-    cutoff: "2026-11-03T00:00:00.000Z",
-    totalLines: 12,
-    preToolUseDenials: 2,
-    byPolicy: { "no-secrets": 2 },
-    byRole: { worker: 2 },
-    byReason: [{ reason: "no secrets", count: 2 }],
-    topCommands: [{ commandHead: "cat .env", policy: "no-secrets", count: 2 }]
-  };
+    return {
+        logFile: "/repo/hooks/hooks.log",
+        sinceDays: 7,
+        cutoff: "2026-11-03T00:00:00.000Z",
+        totalLines: 12,
+        preToolUseDenials: 2,
+        byPolicy: { "no-secrets": 2 },
+        byRole: { worker: 2 },
+        byReason: [{ reason: "no secrets", count: 2 }],
+        topCommands: [{ commandHead: "cat .env", policy: "no-secrets", count: 2 }]
+    };
 }
 
 function hookDenials(): SessionHookDenialsResponse {
-  return { schema: SESSION_HOOK_DENIALS_SCHEMA, summary: hookSummary() };
+    return { schema: SESSION_HOOK_DENIALS_SCHEMA, summary: hookSummary() };
 }
 
 test("tool failures are categorized by the first rule that matches", () => {
-  assert.equal(
-    classifyToolFailure("Command blocked by PreToolUse hook: denied"),
-    "pretooluse-hook"
-  );
-  assert.equal(
-    classifyToolFailure("Delegation is unavailable in this session"),
-    "delegation-unavailable"
-  );
-  assert.equal(
-    classifyToolFailure("collab spawn failed: agent thread limit reached"),
-    "spawn-limit"
-  );
-  assert.equal(
-    classifyToolFailure("apply_patch verification failed"),
-    "apply-patch"
-  );
-  assert.equal(classifyToolFailure("Transport closed"), "transport-closed");
-  assert.equal(classifyToolFailure("aborted by user"), "aborted");
-  assert.equal(classifyToolFailure("something else entirely"), "other");
+    assert.equal(classifyToolFailure("Command blocked by PreToolUse hook: denied"), "pretooluse-hook");
+    assert.equal(classifyToolFailure("Delegation is unavailable in this session"), "delegation-unavailable");
+    assert.equal(classifyToolFailure("collab spawn failed: agent thread limit reached"), "spawn-limit");
+    assert.equal(classifyToolFailure("apply_patch verification failed"), "apply-patch");
+    assert.equal(classifyToolFailure("Transport closed"), "transport-closed");
+    assert.equal(classifyToolFailure("aborted by user"), "aborted");
+    assert.equal(classifyToolFailure("something else entirely"), "other");
 });
 
 test("a JSON-wrapped syntax error is its own category, not a plain syntax error", () => {
-  const detail = "SyntaxError: Unexpected token ':'";
-  assert.equal(classifyToolFailure(detail), "syntax-error");
-  assert.equal(
-    classifyToolFailure(detail, '{"path":"README.md"}'),
-    "json-wrap-syntax"
-  );
+    const detail = "SyntaxError: Unexpected token ':'";
+    assert.equal(classifyToolFailure(detail), "syntax-error");
+    assert.equal(classifyToolFailure(detail, '{"path":"README.md"}'), "json-wrap-syntax");
 });
 
 test("every category name is a known category", () => {
-  assert.ok(TOOL_FAILURE_CATEGORIES.includes("pretooluse-hook"));
-  assert.ok(TOOL_FAILURE_CATEGORIES.includes("json-wrap-syntax"));
-  assert.equal(isToolFailureCategory("pretooluse-hook"), true);
-  assert.equal(isToolFailureCategory("not-a-category"), false);
-  assert.equal(isToolFailureCategory(""), false);
+    assert.ok(TOOL_FAILURE_CATEGORIES.includes("pretooluse-hook"));
+    assert.ok(TOOL_FAILURE_CATEGORIES.includes("json-wrap-syntax"));
+    assert.equal(isToolFailureCategory("pretooluse-hook"), true);
+    assert.equal(isToolFailureCategory("not-a-category"), false);
+    assert.equal(isToolFailureCategory(""), false);
 });
 
 test("the diagnostics report validator accepts a report and rejects a broken one", () => {
-  assert.equal(isSessionDiagnosticsReport(report()), true);
-  assert.equal(isSessionDiagnosticsReport(null), false);
-  assert.equal(isSessionDiagnosticsReport("not an object"), false);
+    assert.equal(isSessionDiagnosticsReport(report()), true);
+    assert.equal(isSessionDiagnosticsReport(null), false);
+    assert.equal(isSessionDiagnosticsReport("not an object"), false);
 
-  const wrongSchema = { ...report(), schema: "autodev-session-diagnostics-v2" };
-  assert.equal(isSessionDiagnosticsReport(wrongSchema), false);
+    const wrongSchema = { ...report(), schema: "autodev-session-diagnostics-v2" };
+    assert.equal(isSessionDiagnosticsReport(wrongSchema), false);
 
-  const brokenAggregate = {
-    ...report(),
-    aggregates: { ...aggregates(), totalTokens: "many" }
-  };
-  assert.equal(isSessionDiagnosticsReport(brokenAggregate), false);
+    const brokenAggregate = {
+        ...report(),
+        aggregates: { ...aggregates(), totalTokens: "many" }
+    };
+    assert.equal(isSessionDiagnosticsReport(brokenAggregate), false);
 
-  const brokenThread = {
-    ...report(),
-    threads: [{ ...report().threads[0], investigation: { observed: "yes" } }]
-  };
-  assert.equal(isSessionDiagnosticsReport(brokenThread), false);
+    const brokenThread = {
+        ...report(),
+        threads: [{ ...report().threads[0], investigation: { observed: "yes" } }]
+    };
+    assert.equal(isSessionDiagnosticsReport(brokenThread), false);
 
-  const brokenInvestigation = {
-    ...report(),
-    threads: [
-      {
-        ...report().threads[0],
-        investigation: { ...report().threads[0]!.investigation, tokens: null }
-      }
-    ]
-  };
-  assert.equal(
-    isSessionDiagnosticsReport(brokenInvestigation),
-    true,
-    "an unobserved token count is null, not a missing measurement"
-  );
+    const brokenInvestigation = {
+        ...report(),
+        threads: [
+            {
+                ...report().threads[0],
+                investigation: { ...report().threads[0]!.investigation, tokens: null }
+            }
+        ]
+    };
+    assert.equal(isSessionDiagnosticsReport(brokenInvestigation), true, "an unobserved token count is null, not a missing measurement");
 });
 
 test("the prompt measurements validate characters, tokens and skill read counts", () => {
-  assert.equal(isSessionDiagnosticsReport(measuredReport()), true);
-  assert.equal(
-    isSessionDiagnosticsReport(
-      measuredReport(
-        { initialDeveloperTokens: 512 },
-        { maxInitialDeveloperTokens: 512 }
-      )
-    ),
-    true,
-    "a token count is accepted when a tokenizer measured it"
-  );
+    assert.equal(isSessionDiagnosticsReport(measuredReport()), true);
+    assert.equal(
+        isSessionDiagnosticsReport(measuredReport({ initialDeveloperTokens: 512 }, { maxInitialDeveloperTokens: 512 })),
+        true,
+        "a token count is accepted when a tokenizer measured it"
+    );
 
-  const rejected: Record<string, SessionDiagnosticsReport | unknown> = {
-    "missing chars": withoutPromptChars(),
-    "negative tokens": measuredReport({ initialDeveloperTokens: -1 }),
-    "fractional chars": measuredReport({ initialDeveloperChars: 1.5 }),
-    "string tokens": measuredReport({
-      initialDeveloperTokens: "512" as unknown as number
-    }),
-    "count for an unread skill": measuredReport({
-      skillReadCounts: { "bug-fix": 3, kiss: 1, dry: 1 }
-    }),
-    "read skill without a count": measuredReport({
-      skillReadCounts: { "bug-fix": 3 }
-    }),
-    "zero count": measuredReport({
-      skillReadCounts: { "bug-fix": 0, kiss: 1 }
-    }),
-    "fractional count": measuredReport({
-      skillReadCounts: { "bug-fix": 1.5, kiss: 1 }
-    }),
-    "duplicate skill": measuredReport({
-      skillsRead: ["kiss", "kiss"],
-      skillReadCounts: { kiss: 2 }
-    }),
-    "aggregate unique mismatch": measuredReport({}, { uniqueSkillsRead: 3 }),
-    "aggregate missing counts": {
-      ...measuredReport(),
-      aggregates: { ...measuredReport().aggregates, skillReadCounts: undefined }
-    },
-    "aggregate string tokens": measuredReport(
-      {},
-      { maxInitialDeveloperTokens: "1" as unknown as number }
-    )
-  };
-  for (const [name, payload] of Object.entries(rejected))
-    assert.equal(isSessionDiagnosticsReport(payload), false, name);
+    const rejected: Record<string, SessionDiagnosticsReport | unknown> = {
+        "missing chars": withoutPromptChars(),
+        "negative tokens": measuredReport({ initialDeveloperTokens: -1 }),
+        "fractional chars": measuredReport({ initialDeveloperChars: 1.5 }),
+        "string tokens": measuredReport({
+            initialDeveloperTokens: "512" as unknown as number
+        }),
+        "count for an unread skill": measuredReport({
+            skillReadCounts: { "bug-fix": 3, kiss: 1, dry: 1 }
+        }),
+        "read skill without a count": measuredReport({
+            skillReadCounts: { "bug-fix": 3 }
+        }),
+        "zero count": measuredReport({
+            skillReadCounts: { "bug-fix": 0, kiss: 1 }
+        }),
+        "fractional count": measuredReport({
+            skillReadCounts: { "bug-fix": 1.5, kiss: 1 }
+        }),
+        "duplicate skill": measuredReport({
+            skillsRead: ["kiss", "kiss"],
+            skillReadCounts: { kiss: 2 }
+        }),
+        "aggregate unique mismatch": measuredReport({}, { uniqueSkillsRead: 3 }),
+        "aggregate missing counts": {
+            ...measuredReport(),
+            aggregates: { ...measuredReport().aggregates, skillReadCounts: undefined }
+        },
+        "aggregate string tokens": measuredReport({}, { maxInitialDeveloperTokens: "1" as unknown as number })
+    };
+    for (const [name, payload] of Object.entries(rejected)) assert.equal(isSessionDiagnosticsReport(payload), false, name);
 });
 
 test("the efficiency text shows prompt characters, unknown tokens and repeated skill reads", () => {
-  const text = renderSessionDiagnosticsReport(measuredReport(), {
-    failures: false,
-    efficiency: true,
-    items: false,
-    events: false
-  });
-  assert.match(text, /prompt dev=2\.0 KB\/2000 chars\/\? tokens /u);
-  assert.match(text, /read=2 \[bug-fix×3, kiss\]/u);
+    const text = renderSessionDiagnosticsReport(measuredReport(), {
+        failures: false,
+        efficiency: true,
+        items: false,
+        events: false
+    });
+    assert.match(text, /prompt dev=2\.0 KB\/2000 chars\/\? tokens /u);
+    assert.match(text, /read=2 \[bug-fix×3, kiss\]/u);
 
-  const tokenized = renderSessionDiagnosticsReport(
-    measuredReport(
-      { initialDeveloperTokens: 512 },
-      { maxInitialDeveloperTokens: 512 }
-    ),
-    { failures: false, efficiency: true, items: false, events: false }
-  );
-  assert.match(tokenized, /\/2000 chars\/512 tokens /u);
+    const tokenized = renderSessionDiagnosticsReport(measuredReport({ initialDeveloperTokens: 512 }, { maxInitialDeveloperTokens: 512 }), {
+        failures: false,
+        efficiency: true,
+        items: false,
+        events: false
+    });
+    assert.match(tokenized, /\/2000 chars\/512 tokens /u);
 });
 
 test("the other diagnostics validators fail closed on a malformed payload", () => {
-  assert.equal(isSessionRecentListResponse(recentList()), true);
-  assert.equal(
-    isSessionRecentListResponse({ ...recentList(), limit: "10" }),
-    false
-  );
-  assert.equal(
-    isSessionRecentListResponse({ ...recentList(), sessions: {} }),
-    false
-  );
+    assert.equal(isSessionRecentListResponse(recentList()), true);
+    assert.equal(isSessionRecentListResponse({ ...recentList(), limit: "10" }), false);
+    assert.equal(isSessionRecentListResponse({ ...recentList(), sessions: {} }), false);
 
-  assert.equal(isSessionFleetScanResponse(fleetScan()), true);
-  assert.equal(
-    isSessionFleetScanResponse({
-      ...fleetScan(),
-      totals: { ...fleetTotals(), cacheHitPct: "50" }
-    }),
-    false
-  );
+    assert.equal(isSessionFleetScanResponse(fleetScan()), true);
+    assert.equal(
+        isSessionFleetScanResponse({
+            ...fleetScan(),
+            totals: { ...fleetTotals(), cacheHitPct: "50" }
+        }),
+        false
+    );
 
-  assert.equal(isSessionHookDenialsResponse(hookDenials()), true);
-  assert.equal(
-    isSessionHookDenialsResponse({
-      ...hookDenials(),
-      summary: { ...hookSummary(), preToolUseDenials: "two" }
-    }),
-    false
-  );
+    assert.equal(isSessionHookDenialsResponse(hookDenials()), true);
+    assert.equal(
+        isSessionHookDenialsResponse({
+            ...hookDenials(),
+            summary: { ...hookSummary(), preToolUseDenials: "two" }
+        }),
+        false
+    );
 });
 
 test("the text report names the session, its threads and its failures", () => {
-  const text = renderSessionDiagnosticsReport(report(), {
-    failures: true,
-    efficiency: false,
-    items: false,
-    events: false
-  });
-  assert.match(text, /thread 01a0ba16-d54c-78f2-9367-3f80e9a8f75f/u);
-  assert.match(text, /role=worker/u);
-  assert.match(text, /TOOL FAILED/u);
-  assert.match(text, /PreToolUse hook/u);
-  assert.match(text, /autodev\/worker/u);
+    const text = renderSessionDiagnosticsReport(report(), {
+        failures: true,
+        efficiency: false,
+        items: false,
+        events: false
+    });
+    assert.match(text, /thread 01a0ba16-d54c-78f2-9367-3f80e9a8f75f/u);
+    assert.match(text, /role=worker/u);
+    assert.match(text, /TOOL FAILED/u);
+    assert.match(text, /PreToolUse hook/u);
+    assert.match(text, /autodev\/worker/u);
 });
 
 test("a report that matched no rollout or native observation says so instead of rendering nothing", () => {
-  const text = renderSessionDiagnosticsReport({
-    ...report(),
-    found: false,
-    threads: [],
-    router: []
-  });
-  // `found: false` means neither evidence source matched, so the text names
-  // both rather than implying only rollouts were searched.
-  assert.match(
-    text,
-    /No rollout or retained native lifecycle observation found/u
-  );
+    const text = renderSessionDiagnosticsReport({
+        ...report(),
+        found: false,
+        threads: [],
+        router: []
+    });
+    // `found: false` means neither evidence source matched, so the text names
+    // both rather than implying only rollouts were searched.
+    assert.match(text, /No rollout or retained native lifecycle observation found/u);
 });
 
 test("the recent-sessions text lists the session and its thread count", () => {
-  const text = renderRecentSessions(recentList());
-  assert.match(text, /01a0ba14-d54c-78f2-9367-3f80e9a8f75f/u);
-  assert.match(text, /threads=2/u);
-  assert.match(text, /client=codex_desktop/u);
+    const text = renderRecentSessions(recentList());
+    assert.match(text, /01a0ba14-d54c-78f2-9367-3f80e9a8f75f/u);
+    assert.match(text, /threads=2/u);
+    assert.match(text, /client=codex_desktop/u);
 });
 
 test("the fleet scan text carries the totals and the per-session row", () => {
-  const text = renderFleetScanReport(fleetScan());
-  assert.match(text, /fleet scan \(1 sessions, 2 threads\)/u);
-  assert.match(text, /client=codex_desktop/u);
-  assert.match(text, /tokens=/u);
-  assert.match(text, /pretooluse-hook/u);
+    const text = renderFleetScanReport(fleetScan());
+    assert.match(text, /fleet scan \(1 sessions, 2 threads\)/u);
+    assert.match(text, /client=codex_desktop/u);
+    assert.match(text, /tokens=/u);
+    assert.match(text, /pretooluse-hook/u);
 });
 
 test("diagnostics guards reject unrecognised clientSurface values and accept null", () => {
-  assert.equal(
-    isSessionDiagnosticsReport({ ...report(), clientSurface: null }),
-    true
-  );
-  assert.equal(
-    isSessionDiagnosticsReport({ ...report(), clientSurface: "bogus" }),
-    false
-  );
-  assert.equal(
-    isSessionDiagnosticsReport({
-      ...report(),
-      threads: [{ ...report().threads[0]!, clientSurface: "bogus" }]
-    }),
-    false
-  );
-  assert.equal(
-    isSessionRecentListResponse({
-      ...recentList(),
-      sessions: [{ ...recentList().sessions[0]!, clientSurface: "bogus" }]
-    }),
-    false
-  );
-  assert.equal(
-    isSessionFleetScanResponse({
-      ...fleetScan(),
-      sessions: [{ ...fleetScan().sessions[0]!, clientSurface: "bogus" }]
-    }),
-    false
-  );
+    assert.equal(isSessionDiagnosticsReport({ ...report(), clientSurface: null }), true);
+    assert.equal(isSessionDiagnosticsReport({ ...report(), clientSurface: "bogus" }), false);
+    assert.equal(
+        isSessionDiagnosticsReport({
+            ...report(),
+            threads: [{ ...report().threads[0]!, clientSurface: "bogus" }]
+        }),
+        false
+    );
+    assert.equal(
+        isSessionRecentListResponse({
+            ...recentList(),
+            sessions: [{ ...recentList().sessions[0]!, clientSurface: "bogus" }]
+        }),
+        false
+    );
+    assert.equal(
+        isSessionFleetScanResponse({
+            ...fleetScan(),
+            sessions: [{ ...fleetScan().sessions[0]!, clientSurface: "bogus" }]
+        }),
+        false
+    );
 });
 
 test("thread text rendering carries clientSurface or dash when unobserved", () => {
-  const observed = renderSessionDiagnosticsReport(report());
-  assert.match(observed, /codex=1\.2\.3 client=codex_desktop/u);
-  const unobserved = renderSessionDiagnosticsReport({
-    ...report(),
-    clientSurface: null,
-    threads: [{ ...report().threads[0]!, clientSurface: null }]
-  });
-  assert.match(unobserved, /codex=1\.2\.3 client=-/u);
+    const observed = renderSessionDiagnosticsReport(report());
+    assert.match(observed, /codex=1\.2\.3 client=codex_desktop/u);
+    const unobserved = renderSessionDiagnosticsReport({
+        ...report(),
+        clientSurface: null,
+        threads: [{ ...report().threads[0]!, clientSurface: null }]
+    });
+    assert.match(unobserved, /codex=1\.2\.3 client=-/u);
 });
 
 test("the hook denial text separates an empty window from a populated one", () => {
-  const empty = renderHookDenialsReport({
-    ...hookSummary(),
-    preToolUseDenials: 0
-  });
-  assert.match(empty, /no structured PreToolUse denial entries/u);
+    const empty = renderHookDenialsReport({
+        ...hookSummary(),
+        preToolUseDenials: 0
+    });
+    assert.match(empty, /no structured PreToolUse denial entries/u);
 
-  const populated = renderHookDenialsReport(hookSummary());
-  assert.match(populated, /preToolUseDenials=2/u);
-  assert.match(populated, /cat \.env/u);
+    const populated = renderHookDenialsReport(hookSummary());
+    assert.match(populated, /preToolUseDenials=2/u);
+    assert.match(populated, /cat \.env/u);
 });
 
 test("diagnostics validator and text renderer support source-confirmed ACP pin attribution", () => {
-  const base = report();
-  const pinnedReport: SessionDiagnosticsReport = {
-    ...base,
-    acpPins: [
-      {
-        sessionId: "child-worker-1",
-        parentSessionId: `local:orchestrator:repo:${SESSION_ID}`,
-        acpSessionId: THREAD_ID,
-        role: "worker",
-        provider: "claude",
-        model: "claude-sonnet-4-5",
-        reasoningEffort: "high",
-        transport: "acp",
-        cwd: "/repo",
-        createdAt: "2026-11-10T12:00:00.000Z",
-        updatedAt: "2026-11-10T12:00:10.000Z",
-        closedAt: null
-      }
-    ],
-    router: [
-      {
-        thread: THREAD_ID,
-        model: null,
-        matchedBy: "acp-pin",
-        pinSessionId: "child-worker-1",
-        pinRole: "worker",
-        pinTransport: "acp",
-        requests: 0,
-        byProvider: {},
-        failures: [],
-        providerSequence: ["claude"],
-        modelSequence: ["claude-sonnet-4-5"]
-      }
-    ]
-  };
-  assert.equal(isSessionDiagnosticsReport(pinnedReport), true);
-  assert.equal(
-    isSessionDiagnosticsReport({
-      ...pinnedReport,
-      acpPins: [{ ...pinnedReport.acpPins![0]!, transport: "bogus" }]
-    }),
-    false
-  );
-  const text = renderSessionDiagnosticsReport(pinnedReport);
-  assert.match(
-    text,
-    /acp-pin \(acp\) role=worker provider=claude model=claude-sonnet-4-5 session=child-worker-1/u
-  );
-  assert.match(text, /== acp session pins \(1\)/u);
+    const base = report();
+    const pinnedReport: SessionDiagnosticsReport = {
+        ...base,
+        acpPins: [
+            {
+                sessionId: "child-worker-1",
+                parentSessionId: `local:orchestrator:repo:${SESSION_ID}`,
+                acpSessionId: THREAD_ID,
+                role: "worker",
+                provider: "claude",
+                model: "claude-sonnet-4-5",
+                reasoningEffort: "high",
+                transport: "acp",
+                cwd: "/repo",
+                createdAt: "2026-11-10T12:00:00.000Z",
+                updatedAt: "2026-11-10T12:00:10.000Z",
+                closedAt: null
+            }
+        ],
+        router: [
+            {
+                thread: THREAD_ID,
+                model: null,
+                matchedBy: "acp-pin",
+                pinSessionId: "child-worker-1",
+                pinRole: "worker",
+                pinTransport: "acp",
+                requests: 0,
+                byProvider: {},
+                failures: [],
+                providerSequence: ["claude"],
+                modelSequence: ["claude-sonnet-4-5"]
+            }
+        ]
+    };
+    assert.equal(isSessionDiagnosticsReport(pinnedReport), true);
+    assert.equal(
+        isSessionDiagnosticsReport({
+            ...pinnedReport,
+            acpPins: [{ ...pinnedReport.acpPins![0]!, transport: "bogus" }]
+        }),
+        false
+    );
+    const text = renderSessionDiagnosticsReport(pinnedReport);
+    assert.match(text, /acp-pin \(acp\) role=worker provider=claude model=claude-sonnet-4-5 session=child-worker-1/u);
+    assert.match(text, /== acp session pins \(1\)/u);
 });

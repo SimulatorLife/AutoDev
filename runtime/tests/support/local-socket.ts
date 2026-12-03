@@ -29,9 +29,9 @@ const SOCKET_NAME = "engine.sock";
 Standard temporary roots, shortest-fitting first; `tmpdir` is preferred.
 */
 function socketTemporaryRoots(): string[] {
-  const roots = [tmpdir()];
-  if (process.platform !== "win32") roots.push("/tmp", "/var/tmp");
-  return roots;
+    const roots = [tmpdir()];
+    if (process.platform !== "win32") roots.push("/tmp", "/var/tmp");
+    return roots;
 }
 
 /**
@@ -40,28 +40,22 @@ falling back to shorter standard roots when `tmpdir()` alone would overflow
 `sun_path`.
 */
 function createSocketDirectory(): string {
-  const rejected: string[] = [];
-  for (const root of socketTemporaryRoots()) {
-    const directory = path.join(root, `${SOCKET_DIR_PREFIX}XXXXXX`);
-    // mkdtemp replaces the six X characters with random ones.
-    const projected = path.join(directory, SOCKET_NAME);
-    if (Buffer.byteLength(projected) >= SUN_PATH_LIMIT) {
-      rejected.push(
-        `${projected} needs ${Buffer.byteLength(projected)} bytes of a ${SUN_PATH_LIMIT}-byte sun_path`
-      );
-      continue;
+    const rejected: string[] = [];
+    for (const root of socketTemporaryRoots()) {
+        const directory = path.join(root, `${SOCKET_DIR_PREFIX}XXXXXX`);
+        // mkdtemp replaces the six X characters with random ones.
+        const projected = path.join(directory, SOCKET_NAME);
+        if (Buffer.byteLength(projected) >= SUN_PATH_LIMIT) {
+            rejected.push(`${projected} needs ${Buffer.byteLength(projected)} bytes of a ${SUN_PATH_LIMIT}-byte sun_path`);
+            continue;
+        }
+        try {
+            return mkdtempSync(directory);
+        } catch (error) {
+            rejected.push(`${root}: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
-    try {
-      return mkdtempSync(directory);
-    } catch (error) {
-      rejected.push(
-        `${root}: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-  }
-  throw new Error(
-    `Unable to create a directory for a Unix socket path: ${rejected.join("; ")}`
-  );
+    throw new Error(`Unable to create a directory for a Unix socket path: ${rejected.join("; ")}`);
 }
 
 /**
@@ -70,20 +64,18 @@ Run a body against a local socket that exists for the body's duration.
 The socket is removed with the directory that holds it, so a test leaves
 nothing behind.
 */
-export async function withLocalSocket<T>(
-  run: (socket: string) => Promise<T>
-): Promise<T> {
-  const directory = createSocketDirectory();
-  const socket = path.join(directory, SOCKET_NAME);
-  const server = createServer();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socket, resolve);
-    });
-    return await run(socket);
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    rmSync(directory, { recursive: true, force: true });
-  }
+export async function withLocalSocket<T>(run: (socket: string) => Promise<T>): Promise<T> {
+    const directory = createSocketDirectory();
+    const socket = path.join(directory, SOCKET_NAME);
+    const server = createServer();
+    try {
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(socket, resolve);
+        });
+        return await run(socket);
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        rmSync(directory, { recursive: true, force: true });
+    }
 }

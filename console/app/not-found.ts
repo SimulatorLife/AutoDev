@@ -13,9 +13,9 @@ operator who follows a stale link sees "AutoDev Console" in the tab and
 has to read the page to learn that nothing was found.
 */
 export const metadata: Metadata = {
-  title: "Page not found"
+    title: "Page not found"
 };
 
 export default function NotFound(): React.JSX.Element {
-  return React.createElement(ConsoleNotFoundShell);
+    return React.createElement(ConsoleNotFoundShell);
 }

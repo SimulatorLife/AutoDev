@@ -8,17 +8,17 @@ import { ConsoleLoadingShell } from "../src/components/layout/AppShell.ts";
 import { FormNavigationOwner } from "../src/components/navigation/FormNavigationOwner.ts";
 
 export const metadata: Metadata = {
-  // `template` is what makes the per-route titles worth declaring: a route
-  // says "worker · Agents" and the product name is appended here rather than
-  // retyped in nineteen route files. `default` covers the one route that
-  // declares no title of its own.
-  title: {
-    default: "AutoDev Console",
-    template: "%s · AutoDev Console"
-  },
-  description: "AutoDev single-user control and observability console.",
-  applicationName: "AutoDev Console",
-  robots: { index: false, follow: false }
+    // `template` is what makes the per-route titles worth declaring: a route
+    // says "worker · Agents" and the product name is appended here rather than
+    // retyped in nineteen route files. `default` covers the one route that
+    // declares no title of its own.
+    title: {
+        default: "AutoDev Console",
+        template: "%s · AutoDev Console"
+    },
+    description: "AutoDev single-user control and observability console.",
+    applicationName: "AutoDev Console",
+    robots: { index: false, follow: false }
 };
 
 /**
@@ -53,32 +53,24 @@ and fetches the page again. Both of those make the navigation depend on a
 second round trip, and a second round trip that does not arrive is a
 navigation whose commit never runs.
 */
-export default function RootLayout({
-  children
-}: {
-  readonly children: React.ReactNode;
-}): React.JSX.Element {
-  const loadingFallback = React.createElement(ConsoleLoadingShell);
-  return React.createElement(
-    "html",
-    { lang: "en" },
-    React.createElement(
-      "body",
-      {
-        className: "bg-background text-fg antialiased"
-      },
-      // First in the body, so it is listening before any control is
-      // rendered: an auto-submitting select submits from here, hydrated or
-      // not (see submit-on-change.ts).
-      React.createElement("script", {
-        dangerouslySetInnerHTML: { __html: SUBMIT_ON_CHANGE_SCRIPT }
-      }),
-      React.createElement(
-        React.Suspense,
-        { fallback: loadingFallback },
-        children
-      ),
-      React.createElement(FormNavigationOwner)
-    )
-  );
+export default function RootLayout({ children }: { readonly children: React.ReactNode }): React.JSX.Element {
+    const loadingFallback = React.createElement(ConsoleLoadingShell);
+    return React.createElement(
+        "html",
+        { lang: "en" },
+        React.createElement(
+            "body",
+            {
+                className: "bg-background text-fg antialiased"
+            },
+            // First in the body, so it is listening before any control is
+            // rendered: an auto-submitting select submits from here, hydrated or
+            // not (see submit-on-change.ts).
+            React.createElement("script", {
+                dangerouslySetInnerHTML: { __html: SUBMIT_ON_CHANGE_SCRIPT }
+            }),
+            React.createElement(React.Suspense, { fallback: loadingFallback }, children),
+            React.createElement(FormNavigationOwner)
+        )
+    );
 }

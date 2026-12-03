@@ -17,8 +17,7 @@ export type ToolSource = "native" | "mcp" | "plugin";
 Authoritative source that produced this tool entry. The Tools catalog
 never claims a tool is ready without an authoritative source.
 */
-export type ToolSourceAuthority =
-  "rulesync-mcp" | "rulesync-plugin" | "execution-contract" | "codex-native";
+export type ToolSourceAuthority = "rulesync-mcp" | "rulesync-plugin" | "execution-contract" | "codex-native";
 
 /**
 Availability states for a Tools catalog entry. The catalog never fabricates
@@ -27,21 +26,21 @@ ready/healthy values; missing or invalid authority remains explicit.
 export type ToolAvailability = "configured" | "not-observed" | "invalid";
 
 export interface ToolCatalogItem {
-  readonly name: string;
-  readonly source: ToolSource;
-  readonly sourceAuthority: ToolSourceAuthority;
-  readonly server?: string;
-  readonly description?: string;
-  readonly exposedRoles: readonly AgentRole[];
-  readonly availability: ToolAvailability;
-  readonly canonicalEditSurface?: ToolCanonicalEditSurface;
-  readonly usage?: ToolUsageEvidence;
+    readonly name: string;
+    readonly source: ToolSource;
+    readonly sourceAuthority: ToolSourceAuthority;
+    readonly server?: string;
+    readonly description?: string;
+    readonly exposedRoles: readonly AgentRole[];
+    readonly availability: ToolAvailability;
+    readonly canonicalEditSurface?: ToolCanonicalEditSurface;
+    readonly usage?: ToolUsageEvidence;
 }
 
 export interface ToolCanonicalEditSurface {
-  readonly section: "mcps" | "agents" | "prompts";
-  readonly identifier: string;
-  readonly label?: string;
+    readonly section: "mcps" | "agents" | "prompts";
+    readonly identifier: string;
+    readonly label?: string;
 }
 
 /**
@@ -50,9 +49,9 @@ that missing telemetry is rendered explicitly rather than defaulted to
 zero; `observed` distinguishes a genuine zero from unobserved telemetry.
 */
 export interface ToolUsageEvidence {
-  readonly calls: number | null;
-  readonly errors: number | null;
-  readonly observed: boolean;
+    readonly calls: number | null;
+    readonly errors: number | null;
+    readonly observed: boolean;
 }
 
 /**
@@ -69,7 +68,6 @@ source behind them was read: `coverage` says what the catalogue holds, and
 - `unknown`: the RuleSync source was not observed, so the catalogue's
   content is not known.
 */
-export type ToolCatalogCoverage =
-  "complete" | "partial" | "unavailable" | "unknown";
+export type ToolCatalogCoverage = "complete" | "partial" | "unavailable" | "unknown";
 
 export type ToolCatalogValidity = "valid" | "invalid" | "not-observed";

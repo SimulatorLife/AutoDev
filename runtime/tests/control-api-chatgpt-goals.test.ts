@@ -7,554 +7,581 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  CHATGPT_GOALS_CONTROL_PATH,
-  CHATGPT_GOALS_SCHEMA_ID,
-  type ChatgptGoalsStatus,
-  chatgptGoalsStatusSchema,
-  LOCAL_CONTROL_API_ACTOR
+    CHATGPT_GOALS_CONTROL_PATH,
+    CHATGPT_GOALS_SCHEMA_ID,
+    type ChatgptGoalsStatus,
+    chatgptGoalsStatusSchema,
+    LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
 import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
-import {
-  applyGatewayOperatorGoalAction,
-  listGatewayOperatorGoals
-} from "../src/mcp/chatgpt-goal-operator.ts";
+import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
 import { createGoalProbePermits, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
-import {
-  chatgptGoalSetInputSchema,
-  chatgptGoalUpdateInputSchema,
-  createChatgptGoalStore
-} from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
-import {
-  ensureLocalAdmission,
-  gatewayXacpxCoordinatorSession,
-  mcpGatewayDirectory
-} from "../src/mcp/gateway-admission.ts";
-import {
-  openXacpxCoordinatorJournal,
-  xacpxCoordinatorJournalDirectory
-} from "../src/xacpx/coordinator-journal.ts";
+import { ensureLocalAdmission, gatewayXacpxCoordinatorSession, mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
+import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 
-async function withControlServer(
-  codexHome: string,
-  token: string,
-  run: (baseUrl: string) => Promise<void>
-): Promise<void> {
-  const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-  process.env.AUTODEV_CONTROL_API_TOKEN = token;
-  const server = http.createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    void (async () => {
-      const handled = await handleControlApiRequest(
-        request,
-        response,
-        url.pathname,
-        { codexHome }
-      );
-      if (!handled) {
-        response.writeHead(404).end();
-      }
-    })();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  try {
-    await run(`http://127.0.0.1:${String(address.port)}`);
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    if (previousToken === undefined) {
-      delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    } else {
-      process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+async function withControlServer(codexHome: string, token: string, run: (baseUrl: string) => Promise<void>): Promise<void> {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = token;
+    const server = http.createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1");
+        void (async () => {
+            const handled = await handleControlApiRequest(request, response, url.pathname, { codexHome });
+            if (!handled) {
+                response.writeHead(404).end();
+            }
+        })();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    try {
+        await run(`http://127.0.0.1:${String(address.port)}`);
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        if (previousToken === undefined) {
+            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        } else {
+            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        }
     }
-  }
 }
 
 test("Control API /control/mcp-gateway/goals enforces auth, lists goals, and performs revision-fenced operator actions", async () => {
-  using root = mkdtempDisposableSync(
-    path.join(tmpdir(), "autodev-control-goals-")
-  );
-  const codexHome = path.join(root.path, ".codex");
-  const goalsDirectory = path.join(mcpGatewayDirectory(codexHome), "goals");
-  const store = createChatgptGoalStore(goalsDirectory);
-  const scope = {
-    conversationKey: "0123456789abcdef01234567",
-    role: "orchestrator",
-    workspace: "/Users/operator/Projects/AutoDev",
-    session: "session-control-01"
-  };
-  store.set(
-    scope,
-    chatgptGoalSetInputSchema.parse({
-      expectedRevision: 0,
-      idempotencyKey: "control-api-goal-set1",
-      title: "Control API goal",
-      rawCommand: "/goal Preserve the recorded objective",
-      acceptanceCriteria: ["Passes"],
-      remainingWork: ["Step 1"]
-    })
-  );
-
-  const token = "test-control-api-token-goals";
-  const headers = {
-    authorization: `Bearer ${token}`,
-    "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
-    "content-type": "application/json"
-  };
-
-  await withControlServer(codexHome, token, async (baseUrl) => {
-    const endpoint = `${baseUrl}${CHATGPT_GOALS_CONTROL_PATH}`;
-
-    // Unauthenticated rejected.
-    const unauth = await fetch(endpoint);
-    assert.equal(unauth.status, 401);
-
-    // Unsupported method returns 405 with Allow: GET, POST.
-    const del = await fetch(endpoint, { method: "DELETE", headers });
-    assert.equal(del.status, 405);
-    assert.equal(del.headers.get("allow"), "GET, POST");
-
-    // GET returns active goal.
-    const initialResp = await fetch(endpoint, { headers });
-    assert.equal(initialResp.status, 200);
-    const initial = (await initialResp.json()) as {
-      schema: string;
-      automaticContinuationTransport: string;
-      userConfirmedContinuationTransport: string;
-      userConfirmedContinuationRoles: string[];
-      goals: Array<{
-        recordKey: string;
-        revision: number;
-        status: string;
-        title: string;
-        objective: string | null;
-      }>;
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goals-"));
+    const codexHome = path.join(root.path, ".codex");
+    const goalsDirectory = path.join(mcpGatewayDirectory(codexHome), "goals");
+    const store = createChatgptGoalStore(goalsDirectory);
+    const scope = {
+        conversationKey: "0123456789abcdef01234567",
+        role: "orchestrator",
+        workspace: "/Users/operator/Projects/AutoDev",
+        session: "session-control-01"
     };
-    assert.equal(initial.schema, CHATGPT_GOALS_SCHEMA_ID);
-    assert.equal(initial.automaticContinuationTransport, "unqualified");
-    assert.equal(initial.userConfirmedContinuationTransport, "unavailable");
-    assert.deepEqual(initial.userConfirmedContinuationRoles, []);
-    assert.equal(initial.goals.length, 1);
-    const recordKey = initial.goals[0]!.recordKey;
-    assert.equal(initial.goals[0]!.title, "Control API goal");
-    assert.equal(initial.goals[0]!.objective, "Preserve the recorded objective");
+    store.set(
+        scope,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "control-api-goal-set1",
+            title: "Control API goal",
+            rawCommand: "/goal Preserve the recorded objective",
+            acceptanceCriteria: ["Passes"],
+            remainingWork: ["Step 1"]
+        })
+    );
 
-    // POST pause succeeds and advances revision.
-    const pausedResp = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        action: "pause",
-        recordKey,
-        expectedRevision: 1,
-        reason: "Operator check"
-      })
+    const token = "test-control-api-token-goals";
+    const headers = {
+        authorization: `Bearer ${token}`,
+        "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
+        "content-type": "application/json"
+    };
+
+    await withControlServer(codexHome, token, async (baseUrl) => {
+        const endpoint = `${baseUrl}${CHATGPT_GOALS_CONTROL_PATH}`;
+
+        // Unauthenticated rejected.
+        const unauth = await fetch(endpoint);
+        assert.equal(unauth.status, 401);
+
+        // Unsupported method returns 405 with Allow: GET, POST.
+        const del = await fetch(endpoint, { method: "DELETE", headers });
+        assert.equal(del.status, 405);
+        assert.equal(del.headers.get("allow"), "GET, POST");
+
+        // GET returns active goal.
+        const initialResp = await fetch(endpoint, { headers });
+        assert.equal(initialResp.status, 200);
+        const initial = (await initialResp.json()) as {
+            schema: string;
+            automaticContinuationTransport: string;
+            userConfirmedContinuationTransport: string;
+            userConfirmedContinuationRoles: string[];
+            goals: Array<{
+                recordKey: string;
+                revision: number;
+                status: string;
+                title: string;
+                objective: string | null;
+            }>;
+        };
+        assert.equal(initial.schema, CHATGPT_GOALS_SCHEMA_ID);
+        assert.equal(initial.automaticContinuationTransport, "unqualified");
+        assert.equal(initial.userConfirmedContinuationTransport, "unavailable");
+        assert.deepEqual(initial.userConfirmedContinuationRoles, []);
+        assert.equal(initial.goals.length, 1);
+        const recordKey = initial.goals[0]!.recordKey;
+        assert.equal(initial.goals[0]!.title, "Control API goal");
+        assert.equal(initial.goals[0]!.objective, "Preserve the recorded objective");
+
+        // POST pause succeeds and advances revision.
+        const pausedResp = await fetch(endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                action: "pause",
+                recordKey,
+                expectedRevision: 1,
+                reason: "Operator check"
+            })
+        });
+        assert.equal(pausedResp.status, 200);
+        const paused = (await pausedResp.json()) as typeof initial;
+        assert.equal(paused.goals[0]!.status, "paused");
+        assert.equal(paused.goals[0]!.revision, 2);
+
+        // Stale revision fails with 409 conflict.
+        const conflict = await fetch(endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                action: "resume",
+                recordKey,
+                expectedRevision: 1
+            })
+        });
+        assert.equal(conflict.status, 409);
+
+        const orphanedResume = await fetch(endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ action: "resume", recordKey, expectedRevision: 2 })
+        });
+        assert.equal(orphanedResume.status, 409);
+        assert.match(await orphanedResume.text(), /requires the goal's current workspace binding/u);
+
+        const clear = (reason?: string) =>
+            fetch(endpoint, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                    action: "clear",
+                    recordKey,
+                    expectedRevision: 2,
+                    ...(reason && { reason })
+                })
+            });
+        const missingAttestation = await clear();
+        assert.equal(missingAttestation.status, 400);
+        assert.equal(store.get(scope).goal?.status, "paused");
+
+        const clearedResp = await clear("Inspected the old workspace and confirmed all work settled.");
+        assert.equal(clearedResp.status, 200);
+        const cleared = (await clearedResp.json()) as typeof initial;
+        assert.equal(cleared.goals.length, 0);
+        assert.partialDeepStrictEqual(store.getLastOperatorClear(recordKey), {
+            source: "operator_attestation",
+            revision: 3,
+            reason: "Inspected the old workspace and confirmed all work settled.",
+            goal: { title: "Control API goal", status: "paused" }
+        });
+
+        store.set(
+            scope,
+            chatgptGoalSetInputSchema.parse({
+                expectedRevision: 3,
+                idempotencyKey: "control-api-new-goal",
+                title: "Start a distinct goal"
+            })
+        );
+        assert.equal(store.getLastOperatorClear(recordKey)?.goal.title, "Control API goal");
     });
-    assert.equal(pausedResp.status, 200);
-    const paused = (await pausedResp.json()) as typeof initial;
-    assert.equal(paused.goals[0]!.status, "paused");
-    assert.equal(paused.goals[0]!.revision, 2);
-
-    // Stale revision fails with 409 conflict.
-    const conflict = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        action: "resume",
-        recordKey,
-        expectedRevision: 1
-      })
-    });
-    assert.equal(conflict.status, 409);
-
-    const orphanedResume = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ action: "resume", recordKey, expectedRevision: 2 })
-    });
-    assert.equal(orphanedResume.status, 409);
-    assert.match(await orphanedResume.text(), /requires the goal's current workspace binding/u);
-
-    const clear = (reason?: string) => fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        action: "clear",
-        recordKey,
-        expectedRevision: 2,
-        ...(reason && { reason })
-      })
-    });
-    const missingAttestation = await clear();
-    assert.equal(missingAttestation.status, 400);
-    assert.equal(store.get(scope).goal?.status, "paused");
-
-    const clearedResp = await clear("Inspected the old workspace and confirmed all work settled.");
-    assert.equal(clearedResp.status, 200);
-    const cleared = (await clearedResp.json()) as typeof initial;
-    assert.equal(cleared.goals.length, 0);
-    assert.partialDeepStrictEqual(store.getLastOperatorClear(recordKey), {
-      source: "operator_attestation",
-      revision: 3,
-      reason: "Inspected the old workspace and confirmed all work settled.",
-      goal: { title: "Control API goal", status: "paused" }
-    });
-
-    store.set(scope, chatgptGoalSetInputSchema.parse({
-      expectedRevision: 3,
-      idempotencyKey: "control-api-new-goal",
-      title: "Start a distinct goal"
-    }));
-    assert.equal(store.getLastOperatorClear(recordKey)?.goal.title, "Control API goal");
-  });
 });
 
 test("the goals Control API exposes redacted probe receipts and preserves goal availability if the history is unreadable", async () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-probes-"));
-  const codexHome = path.join(root.path, ".codex");
-  const directory = path.join(mcpGatewayDirectory(codexHome), "goals");
-  const store = createChatgptGoalStore(directory);
-  const { probeReceipts } = store;
-  store.set({
-    conversationKey: "abcdef0123456789abcdef01", role: "orchestrator",
-    workspace: path.join(root.path, "project"), session: "goal-session"
-  }, chatgptGoalSetInputSchema.parse({
-    expectedRevision: 0, idempotencyKey: "goal-with-probe-history", title: "Keep the goal visible"
-  }));
-  const now = Date.now();
-  const permits = createGoalProbePermits(probeReceipts, () => now);
-  const scope = {
-    conversationKey: "0123456789abcdef01234567", role: "orchestrator", workspace: null, session: null
-  };
-  const permit = permits.issue(scope, null);
-  const claim = permits.claim(scope, permit, null);
-  assert.ok(claim);
-  assert.equal(permits.report(scope, claim.settlementToken, null, "acknowledged"), true);
-
-  const token = "test-control-api-token-probes";
-  await withControlServer(codexHome, token, async (baseUrl) => {
-    const read = async () => {
-      const response = await fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
-        headers: { authorization: `Bearer ${token}`, "x-autodev-actor": LOCAL_CONTROL_API_ACTOR }
-      });
-      assert.equal(response.status, 200);
-      const body = await response.text();
-      assert.equal(body.includes(permit), false);
-      assert.equal(body.includes(claim.settlementToken), false);
-      assert.equal(body.includes(scope.conversationKey), false);
-      return chatgptGoalsStatusSchema.parse(JSON.parse(body));
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-probes-"));
+    const codexHome = path.join(root.path, ".codex");
+    const directory = path.join(mcpGatewayDirectory(codexHome), "goals");
+    const store = createChatgptGoalStore(directory);
+    const { probeReceipts } = store;
+    store.set(
+        {
+            conversationKey: "abcdef0123456789abcdef01",
+            role: "orchestrator",
+            workspace: path.join(root.path, "project"),
+            session: "goal-session"
+        },
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "goal-with-probe-history",
+            title: "Keep the goal visible"
+        })
+    );
+    const now = Date.now();
+    const permits = createGoalProbePermits(probeReceipts, () => now);
+    const scope = {
+        conversationKey: "0123456789abcdef01234567",
+        role: "orchestrator",
+        workspace: null,
+        session: null
     };
-    const view = await read();
-    assert.deepEqual(view.diagnosticProbes, probeReceipts.listRecent(now));
-    assert.partialDeepStrictEqual(view.diagnosticProbes?.[0], {
-      probeId: claim.probeId, widgetResourceUri: GOAL_UI_URI,
-      widgetBridgeOutcome: "acknowledged", hostDelivery: "not_observed"
-    });
-    assert.equal(view.automaticContinuationTransport, "unqualified");
+    const permit = permits.issue(scope, null);
+    const claim = permits.claim(scope, permit, null);
+    assert.ok(claim);
+    assert.equal(permits.report(scope, claim.settlementToken, null, "acknowledged"), true);
 
-    writeFileSync(path.join(directory, "probe-receipts.json"), "{");
-    const unavailable = await read();
-    assert.equal(unavailable.diagnosticProbes, null);
-    assert.equal(unavailable.goals[0]?.title, "Keep the goal visible");
-  });
+    const token = "test-control-api-token-probes";
+    await withControlServer(codexHome, token, async (baseUrl) => {
+        const read = async () => {
+            const response = await fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
+                headers: { authorization: `Bearer ${token}`, "x-autodev-actor": LOCAL_CONTROL_API_ACTOR }
+            });
+            assert.equal(response.status, 200);
+            const body = await response.text();
+            assert.equal(body.includes(permit), false);
+            assert.equal(body.includes(claim.settlementToken), false);
+            assert.equal(body.includes(scope.conversationKey), false);
+            return chatgptGoalsStatusSchema.parse(JSON.parse(body));
+        };
+        const view = await read();
+        assert.deepEqual(view.diagnosticProbes, probeReceipts.listRecent(now));
+        assert.partialDeepStrictEqual(view.diagnosticProbes?.[0], {
+            probeId: claim.probeId,
+            widgetResourceUri: GOAL_UI_URI,
+            widgetBridgeOutcome: "acknowledged",
+            hostDelivery: "not_observed"
+        });
+        assert.equal(view.automaticContinuationTransport, "unqualified");
+
+        writeFileSync(path.join(directory, "probe-receipts.json"), "{");
+        const unavailable = await read();
+        assert.equal(unavailable.diagnosticProbes, null);
+        assert.equal(unavailable.goals[0]?.title, "Keep the goal visible");
+    });
 });
 
 test("goal delegation exposes exact-session task metadata from the Router journal", async () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-delegation-"));
-  const directory = realpathSync(root.path);
-  const codexHome = path.join(directory, ".codex");
-  const workspace = path.join(directory, "project");
-  const otherWorkspace = path.join(directory, "other-project");
-  const nested = path.join(workspace, "delegate");
-  const unrelated = path.join(workspace, "other-delegate");
-  mkdirSync(workspace);
-  mkdirSync(otherWorkspace);
-  mkdirSync(nested);
-  mkdirSync(unrelated);
-  ensureLocalAdmission(codexHome);
-  const scope = { conversationKey: "0123456789abcdef01234567", role: "orchestrator", workspace };
-  const admission = { codexHome, admittedBy: LOCAL_CONTROL_API_ACTOR };
-  const { binding } = admitExternalWorkspace({ ...admission, ...scope });
-  const { binding: other } = admitExternalWorkspace({
-    ...admission, ...scope, conversationKey: "abcdef0123456789abcdef01"
-  });
-  const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
-  store.set(binding, chatgptGoalSetInputSchema.parse({
-    expectedRevision: 0,
-    idempotencyKey: "control-api-goal-task-scope",
-    title: "Goal with delegated work"
-  }));
-  store.update(binding, chatgptGoalUpdateInputSchema.parse({
-    expectedRevision: 1, idempotencyKey: "control-api-goal-task-pause", status: "paused"
-  }));
-  const { goal } = store.get(binding);
-  assert.ok(goal);
-  const journalRoot = xacpxCoordinatorJournalDirectory(codexHome);
-  const coordinator = gatewayXacpxCoordinatorSession("external", scope.role, workspace, binding.session);
-  const otherCoordinator = gatewayXacpxCoordinatorSession("external", scope.role, workspace, other.session);
-  const task = {
-    taskId: "goal-task-1",
-    sourceHandle: coordinator,
-    sourceKind: "coordinator" as const,
-    coordinatorSession: coordinator,
-    workerSession: "private-worker-handle",
-    workspace,
-    cwd: workspace,
-    targetAgent: "validator",
-    role: "validator",
-    task: "private task prompt",
-    summary: "private summary",
-    resultText: "private output",
-    status: "waiting_for_human" as const,
-    createdAt: goal.createdAt,
-    updatedAt: goal.createdAt,
-    eventSeq: 1,
-    events: []
-  };
-  const beforeGoal = new Date(Date.parse(goal.createdAt) - 1).toISOString();
-  const nextUpdate = new Date(Date.parse(goal.createdAt) + 1).toISOString();
-  const journal = openXacpxCoordinatorJournal(journalRoot, coordinator, workspace);
-  const otherJournal = openXacpxCoordinatorJournal(journalRoot, otherCoordinator, workspace);
-  try {
-    const baseCheckpoint = {
-      version: 1 as const,
-      workspaceRoot: workspace,
-      createdAt: beforeGoal,
-      mayHaveExecuted: false,
-      groups: [],
-      peers: []
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-delegation-"));
+    const directory = realpathSync(root.path);
+    const codexHome = path.join(directory, ".codex");
+    const workspace = path.join(directory, "project");
+    const otherWorkspace = path.join(directory, "other-project");
+    const nested = path.join(workspace, "delegate");
+    const unrelated = path.join(workspace, "other-delegate");
+    mkdirSync(workspace);
+    mkdirSync(otherWorkspace);
+    mkdirSync(nested);
+    mkdirSync(unrelated);
+    ensureLocalAdmission(codexHome);
+    const scope = { conversationKey: "0123456789abcdef01234567", role: "orchestrator", workspace };
+    const admission = { codexHome, admittedBy: LOCAL_CONTROL_API_ACTOR };
+    const { binding } = admitExternalWorkspace({ ...admission, ...scope });
+    const { binding: other } = admitExternalWorkspace({
+        ...admission,
+        ...scope,
+        conversationKey: "abcdef0123456789abcdef01"
+    });
+    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+    store.set(
+        binding,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "control-api-goal-task-scope",
+            title: "Goal with delegated work"
+        })
+    );
+    store.update(
+        binding,
+        chatgptGoalUpdateInputSchema.parse({
+            expectedRevision: 1,
+            idempotencyKey: "control-api-goal-task-pause",
+            status: "paused"
+        })
+    );
+    const { goal } = store.get(binding);
+    assert.ok(goal);
+    const journalRoot = xacpxCoordinatorJournalDirectory(codexHome);
+    const coordinator = gatewayXacpxCoordinatorSession("external", scope.role, workspace, binding.session);
+    const otherCoordinator = gatewayXacpxCoordinatorSession("external", scope.role, workspace, other.session);
+    const task = {
+        taskId: "goal-task-1",
+        sourceHandle: coordinator,
+        sourceKind: "coordinator" as const,
+        coordinatorSession: coordinator,
+        workerSession: "private-worker-handle",
+        workspace,
+        cwd: workspace,
+        targetAgent: "validator",
+        role: "validator",
+        task: "private task prompt",
+        summary: "private summary",
+        resultText: "private output",
+        status: "waiting_for_human" as const,
+        createdAt: goal.createdAt,
+        updatedAt: goal.createdAt,
+        eventSeq: 1,
+        events: []
     };
-    journal.save({
-      ...baseCheckpoint,
-      coordinatorSession: coordinator,
-      tasks: [
-        { ...task, taskId: "old-task", createdAt: beforeGoal },
-        { ...task, taskId: "goal-task-2", status: "completed", updatedAt: nextUpdate, cwd: nested },
-        task
-      ]
-    });
-    otherJournal.save({
-      ...baseCheckpoint,
-      coordinatorSession: otherCoordinator,
-      tasks: [{
-        ...task, taskId: "other-conversation-task", sourceHandle: otherCoordinator,
-        coordinatorSession: otherCoordinator, cwd: unrelated
-      }]
-    });
-    await withControlServer(codexHome, "goal-delegation-test-token", async (baseUrl) => {
-      const read = async () => {
-        const response = await fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
-          headers: {
-            authorization: "Bearer goal-delegation-test-token",
-            "x-autodev-actor": LOCAL_CONTROL_API_ACTOR
-          }
+    const beforeGoal = new Date(Date.parse(goal.createdAt) - 1).toISOString();
+    const nextUpdate = new Date(Date.parse(goal.createdAt) + 1).toISOString();
+    const journal = openXacpxCoordinatorJournal(journalRoot, coordinator, workspace);
+    const otherJournal = openXacpxCoordinatorJournal(journalRoot, otherCoordinator, workspace);
+    try {
+        const baseCheckpoint = {
+            version: 1 as const,
+            workspaceRoot: workspace,
+            createdAt: beforeGoal,
+            mayHaveExecuted: false,
+            groups: [],
+            peers: []
+        };
+        journal.save({
+            ...baseCheckpoint,
+            coordinatorSession: coordinator,
+            tasks: [
+                { ...task, taskId: "old-task", createdAt: beforeGoal },
+                { ...task, taskId: "goal-task-2", status: "completed", updatedAt: nextUpdate, cwd: nested },
+                task
+            ]
         });
-        assert.equal(response.status, 200);
-        const result = await response.json() as ChatgptGoalsStatus;
-        return result.goals[0];
-      };
-      const observed = await read();
-      assert.deepEqual(observed?.delegatedWork, {
-        totalTasks: 2,
-        tasks: [
-          {
-            taskId: "goal-task-1", agent: "validator", role: "validator",
-            status: "waiting_for_human", updatedAt: goal.createdAt
-          },
-          {
-            taskId: "goal-task-2", agent: "validator", role: "validator",
-            status: "completed", updatedAt: nextUpdate
-          }
-        ]
-      });
-      assert.ok(observed);
-      assert.equal(observed.commandsRecovery, "idle");
-      const clearAction = {
-        action: "clear" as const,
-        recordKey: observed.recordKey,
-        expectedRevision: observed.revision,
-        reason: "Reviewed the workspace and its pending work."
-      };
-      const post = (action: "clear" | "resume", expectedRevision = clearAction.expectedRevision) => fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
-        method: "POST",
-        headers: {
-          authorization: "Bearer goal-delegation-test-token",
-          "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({ ...clearAction, action, expectedRevision })
-      });
-      const clear = () => post("clear");
-      const resume = () => post("resume");
-      const refusedResume = await resume();
-      assert.equal(refusedResume.status, 409);
-      assert.match(await refusedResume.text(), /unresolved delegated work/u);
-      assert.deepEqual(store.get(binding).goal?.observedUsage, goal.observedUsage);
-      assert.equal((await read())?.status, "paused");
-      assert.equal(observed.clearBlockedReason, "The coordinator has unresolved delegated work or approvals.");
-      const delegatedConflict = await clear();
-      assert.equal(delegatedConflict.status, 409);
-      assert.match(await delegatedConflict.text(), /unresolved delegated work/u);
-      assert.equal((await read())?.revision, observed.revision);
-
-      const checkpoint = path.join(journalRoot, createHash("sha256").update(coordinator).digest("hex"), "checkpoint.json");
-      const previous = journal.readCurrent();
-      assert.ok(previous);
-      for (const invalid of ["", "{"]) {
-        writeFileSync(checkpoint, invalid);
-        assert.partialDeepStrictEqual(await read(), {
-          revision: observed.revision,
-          delegatedWork: null,
-          commandsRecovery: "unavailable",
-          clearBlockedReason: "The XACPX coordinator checkpoint could not be verified."
+        otherJournal.save({
+            ...baseCheckpoint,
+            coordinatorSession: otherCoordinator,
+            tasks: [
+                {
+                    ...task,
+                    taskId: "other-conversation-task",
+                    sourceHandle: otherCoordinator,
+                    coordinatorSession: otherCoordinator,
+                    cwd: unrelated
+                }
+            ]
         });
-        const unreadableResume = await resume();
-        assert.equal(unreadableResume.status, 409);
-        assert.match(await unreadableResume.text(), /coordinator checkpoint could not be verified/u);
-        const unreadableConflict = await clear();
-        assert.equal(unreadableConflict.status, 409);
-        assert.match(await unreadableConflict.text(), /coordinator checkpoint could not be verified/u);
-        assert.equal(store.getLastOperatorClear(clearAction.recordKey), null);
-      }
-      journal.save(previous);
+        await withControlServer(codexHome, "goal-delegation-test-token", async (baseUrl) => {
+            const read = async () => {
+                const response = await fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
+                    headers: {
+                        authorization: "Bearer goal-delegation-test-token",
+                        "x-autodev-actor": LOCAL_CONTROL_API_ACTOR
+                    }
+                });
+                assert.equal(response.status, 200);
+                const result = (await response.json()) as ChatgptGoalsStatus;
+                return result.goals[0];
+            };
+            const observed = await read();
+            assert.deepEqual(observed?.delegatedWork, {
+                totalTasks: 2,
+                tasks: [
+                    {
+                        taskId: "goal-task-1",
+                        agent: "validator",
+                        role: "validator",
+                        status: "waiting_for_human",
+                        updatedAt: goal.createdAt
+                    },
+                    {
+                        taskId: "goal-task-2",
+                        agent: "validator",
+                        role: "validator",
+                        status: "completed",
+                        updatedAt: nextUpdate
+                    }
+                ]
+            });
+            assert.ok(observed);
+            assert.equal(observed.commandsRecovery, "idle");
+            const clearAction = {
+                action: "clear" as const,
+                recordKey: observed.recordKey,
+                expectedRevision: observed.revision,
+                reason: "Reviewed the workspace and its pending work."
+            };
+            const post = (action: "clear" | "resume", expectedRevision = clearAction.expectedRevision) =>
+                fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
+                    method: "POST",
+                    headers: {
+                        authorization: "Bearer goal-delegation-test-token",
+                        "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
+                        "content-type": "application/json"
+                    },
+                    body: JSON.stringify({ ...clearAction, action, expectedRevision })
+                });
+            const clear = () => post("clear");
+            const resume = () => post("resume");
+            const refusedResume = await resume();
+            assert.equal(refusedResume.status, 409);
+            assert.match(await refusedResume.text(), /unresolved delegated work/u);
+            assert.deepEqual(store.get(binding).goal?.observedUsage, goal.observedUsage);
+            assert.equal((await read())?.status, "paused");
+            assert.equal(observed.clearBlockedReason, "The coordinator has unresolved delegated work or approvals.");
+            const delegatedConflict = await clear();
+            assert.equal(delegatedConflict.status, 409);
+            assert.match(await delegatedConflict.text(), /unresolved delegated work/u);
+            assert.equal((await read())?.revision, observed.revision);
 
-      const run = path.join(codexHome, "run");
-      const otherLease = createWorkspaceLease(run, commandWorkspaceKey(unrelated)).tryAcquire();
-      assert.ok(otherLease);
-      try {
-        // The same root's other coordinator does not give access to its
-        // task directory or its lease.
-        assert.equal((await read())?.commandsRecovery, "idle");
-        const lease = createWorkspaceLease(run, commandWorkspaceKey(nested)).tryAcquire();
-        assert.ok(lease);
-        try {
-          assert.equal((await read())?.commandsRecovery, "busy");
-          assert.equal(listGatewayOperatorGoals(codexHome)[0]?.commandsRecovery, "busy");
-          const commandsResume = await resume();
-          assert.equal(commandsResume.status, 409);
-          assert.match(await commandsResume.text(), /Commands recovery lease/u);
-          const commandsConflict = await clear();
-          assert.equal(commandsConflict.status, 409);
-          assert.match(await commandsConflict.text(), /Commands recovery lease/u);
-          assert.throws(
-            () => applyGatewayOperatorGoalAction(codexHome, clearAction),
-            /Commands recovery lease/u
-          );
-        } finally {
-          lease.release(false);
-        }
-        assert.equal((await read())?.commandsRecovery, "unavailable");
-        const cleanupConflict = await clear();
-        assert.equal(cleanupConflict.status, 409);
-        assert.match(await cleanupConflict.text(), /cleanup could not be verified/u);
-      } finally {
-        otherLease.release();
-      }
-      // A protected supervisor receipt settles the retained lease. The
-      // other binding's pending delegate is irrelevant to this exact goal.
-      appendFileSync(
-        path.join(run, `command-${commandWorkspaceKey(nested)}.lock`),
-        "supervised-not-started=1\n"
-      );
-      journal.save({
-        ...baseCheckpoint,
-        coordinatorSession: coordinator,
-        mayHaveExecuted: true,
-        tasks: [{ ...task, status: "cancelled", updatedAt: nextUpdate, cwd: nested }]
-      });
-      const unresolvedCleanup = await clear();
-      assert.equal(unresolvedCleanup.status, 409);
-      assert.match(await unresolvedCleanup.text(), /execution settlement/u);
-      journal.save({
-        ...baseCheckpoint,
-        coordinatorSession: coordinator,
-        tasks: [{ ...task, status: "cancelled", updatedAt: nextUpdate, cwd: nested }]
-      });
-      assert.partialDeepStrictEqual(await read(), { commandsRecovery: "idle", clearBlockedReason: null });
+            const checkpoint = path.join(journalRoot, createHash("sha256").update(coordinator).digest("hex"), "checkpoint.json");
+            const previous = journal.readCurrent();
+            assert.ok(previous);
+            for (const invalid of ["", "{"]) {
+                writeFileSync(checkpoint, invalid);
+                assert.partialDeepStrictEqual(await read(), {
+                    revision: observed.revision,
+                    delegatedWork: null,
+                    commandsRecovery: "unavailable",
+                    clearBlockedReason: "The XACPX coordinator checkpoint could not be verified."
+                });
+                const unreadableResume = await resume();
+                assert.equal(unreadableResume.status, 409);
+                assert.match(await unreadableResume.text(), /coordinator checkpoint could not be verified/u);
+                const unreadableConflict = await clear();
+                assert.equal(unreadableConflict.status, 409);
+                assert.match(await unreadableConflict.text(), /coordinator checkpoint could not be verified/u);
+                assert.equal(store.getLastOperatorClear(clearAction.recordKey), null);
+            }
+            journal.save(previous);
 
-      const resumed = await resume();
-      assert.equal(resumed.status, 200);
-      assert.partialDeepStrictEqual(await read(), { status: "open", revision: observed.revision + 1 });
-      admitExternalWorkspace({ ...admission, ...scope, workspace: otherWorkspace, rebind: true });
-      assert.partialDeepStrictEqual(await read(), {
-        orphaned: true, delegatedWork: null, commandsRecovery: null, clearBlockedReason: null
-      });
-      assert.equal((await post("clear", observed.revision + 1)).status, 200);
-      assert.equal(await read(), undefined);
-    });
-  } finally {
-    otherJournal.close();
-    journal.close();
-  }
+            const run = path.join(codexHome, "run");
+            const otherLease = createWorkspaceLease(run, commandWorkspaceKey(unrelated)).tryAcquire();
+            assert.ok(otherLease);
+            try {
+                // The same root's other coordinator does not give access to its
+                // task directory or its lease.
+                assert.equal((await read())?.commandsRecovery, "idle");
+                const lease = createWorkspaceLease(run, commandWorkspaceKey(nested)).tryAcquire();
+                assert.ok(lease);
+                try {
+                    assert.equal((await read())?.commandsRecovery, "busy");
+                    assert.equal(listGatewayOperatorGoals(codexHome)[0]?.commandsRecovery, "busy");
+                    const commandsResume = await resume();
+                    assert.equal(commandsResume.status, 409);
+                    assert.match(await commandsResume.text(), /Commands recovery lease/u);
+                    const commandsConflict = await clear();
+                    assert.equal(commandsConflict.status, 409);
+                    assert.match(await commandsConflict.text(), /Commands recovery lease/u);
+                    assert.throws(() => applyGatewayOperatorGoalAction(codexHome, clearAction), /Commands recovery lease/u);
+                } finally {
+                    lease.release(false);
+                }
+                assert.equal((await read())?.commandsRecovery, "unavailable");
+                const cleanupConflict = await clear();
+                assert.equal(cleanupConflict.status, 409);
+                assert.match(await cleanupConflict.text(), /cleanup could not be verified/u);
+            } finally {
+                otherLease.release();
+            }
+            // A protected supervisor receipt settles the retained lease. The
+            // other binding's pending delegate is irrelevant to this exact goal.
+            appendFileSync(path.join(run, `command-${commandWorkspaceKey(nested)}.lock`), "supervised-not-started=1\n");
+            journal.save({
+                ...baseCheckpoint,
+                coordinatorSession: coordinator,
+                mayHaveExecuted: true,
+                tasks: [{ ...task, status: "cancelled", updatedAt: nextUpdate, cwd: nested }]
+            });
+            const unresolvedCleanup = await clear();
+            assert.equal(unresolvedCleanup.status, 409);
+            assert.match(await unresolvedCleanup.text(), /execution settlement/u);
+            journal.save({
+                ...baseCheckpoint,
+                coordinatorSession: coordinator,
+                tasks: [{ ...task, status: "cancelled", updatedAt: nextUpdate, cwd: nested }]
+            });
+            assert.partialDeepStrictEqual(await read(), { commandsRecovery: "idle", clearBlockedReason: null });
+
+            const resumed = await resume();
+            assert.equal(resumed.status, 200);
+            assert.partialDeepStrictEqual(await read(), { status: "open", revision: observed.revision + 1 });
+            admitExternalWorkspace({ ...admission, ...scope, workspace: otherWorkspace, rebind: true });
+            assert.partialDeepStrictEqual(await read(), {
+                orphaned: true,
+                delegatedWork: null,
+                commandsRecovery: null,
+                clearBlockedReason: null
+            });
+            assert.equal((await post("clear", observed.revision + 1)).status, 200);
+            assert.equal(await read(), undefined);
+        });
+    } finally {
+        otherJournal.close();
+        journal.close();
+    }
 });
 
 test("operator clear waits for pending nested Commands and archives invalidated evidence", async () => {
-  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-command-"));
-  const directory = realpathSync(root.path);
-  const codexHome = path.join(directory, ".codex");
-  const workspace = path.join(directory, "project");
-  const nested = path.join(workspace, "command-workspace");
-  mkdirSync(nested, { recursive: true });
-  ensureLocalAdmission(codexHome);
-  const { binding } = admitExternalWorkspace({
-    codexHome, admittedBy: LOCAL_CONTROL_API_ACTOR,
-    conversationKey: "0123456789abcdef01234567", role: "orchestrator", workspace
-  });
-  const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"), {
-    listBindings: () => [binding]
-  });
-  store.set(binding, chatgptGoalSetInputSchema.parse({
-    expectedRevision: 0, idempotencyKey: "control-goal-command-recovery", title: "Verify workspace"
-  }));
-  assert.equal(store.recordObservedCheck(binding, {
-    source: "gateway_command", name: "test", outcome: "passed"
-  }), true);
-  const [initial] = listGatewayOperatorGoals(codexHome);
-  assert.ok(initial);
-  const action = {
-    action: "clear" as const, recordKey: initial.recordKey, expectedRevision: initial.revision,
-    reason: "Verified that pending workspace work settled."
-  };
-  const token = "test-control-api-token-nested-command";
-  const headers = {
-    authorization: `Bearer ${token}`,
-    "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
-    "content-type": "application/json"
-  };
-
-  await withControlServer(codexHome, token, async (baseUrl) => {
-    const endpoint = baseUrl + CHATGPT_GOALS_CONTROL_PATH;
-    const clear = () => fetch(endpoint, { method: "POST", headers, body: JSON.stringify(action) });
-    const lease = createWorkspaceLease(path.join(codexHome, "run"), commandWorkspaceKey(nested)).tryAcquire();
-    assert.ok(lease);
-    try {
-      // Leave the command intent pending to simulate a broker that stopped before settlement.
-      store.beginWorkspaceCommand(nested);
-      const listing = await fetch(endpoint, { headers });
-      assert.equal(listing.status, 200);
-      const status = await listing.json() as ChatgptGoalsStatus;
-      assert.partialDeepStrictEqual(status.goals[0], {
-        commandsRecovery: "busy", revision: initial.revision, delegatedWork: null
-      });
-      const refused = await clear();
-      assert.equal(refused.status, 409);
-      assert.match(await refused.text(), /Commands recovery lease/u);
-      assert.equal(store.pendingWorkspaceCommands(workspace).length, 1);
-      assert.equal(store.getLastOperatorClear(action.recordKey), null);
-      assert.partialDeepStrictEqual(store.get(binding).goal?.verifiedChecks, [{ stale: false }]);
-    } finally {
-      lease.release();
-    }
-    assert.equal(listGatewayOperatorGoals(codexHome)[0]?.commandsRecovery, "idle");
-    assert.equal((await clear()).status, 200);
-    assert.deepEqual(store.pendingWorkspaceCommands(workspace), []);
-    assert.partialDeepStrictEqual(store.getLastOperatorClear(action.recordKey), {
-      revision: initial.revision + 1,
-      goal: { verifiedChecks: [{ name: "test", outcome: "passed", stale: true }] }
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-command-"));
+    const directory = realpathSync(root.path);
+    const codexHome = path.join(directory, ".codex");
+    const workspace = path.join(directory, "project");
+    const nested = path.join(workspace, "command-workspace");
+    mkdirSync(nested, { recursive: true });
+    ensureLocalAdmission(codexHome);
+    const { binding } = admitExternalWorkspace({
+        codexHome,
+        admittedBy: LOCAL_CONTROL_API_ACTOR,
+        conversationKey: "0123456789abcdef01234567",
+        role: "orchestrator",
+        workspace
     });
-  });
+    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"), {
+        listBindings: () => [binding]
+    });
+    store.set(
+        binding,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "control-goal-command-recovery",
+            title: "Verify workspace"
+        })
+    );
+    assert.equal(
+        store.recordObservedCheck(binding, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "passed"
+        }),
+        true
+    );
+    const [initial] = listGatewayOperatorGoals(codexHome);
+    assert.ok(initial);
+    const action = {
+        action: "clear" as const,
+        recordKey: initial.recordKey,
+        expectedRevision: initial.revision,
+        reason: "Verified that pending workspace work settled."
+    };
+    const token = "test-control-api-token-nested-command";
+    const headers = {
+        authorization: `Bearer ${token}`,
+        "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
+        "content-type": "application/json"
+    };
+
+    await withControlServer(codexHome, token, async (baseUrl) => {
+        const endpoint = baseUrl + CHATGPT_GOALS_CONTROL_PATH;
+        const clear = () => fetch(endpoint, { method: "POST", headers, body: JSON.stringify(action) });
+        const lease = createWorkspaceLease(path.join(codexHome, "run"), commandWorkspaceKey(nested)).tryAcquire();
+        assert.ok(lease);
+        try {
+            // Leave the command intent pending to simulate a broker that stopped before settlement.
+            store.beginWorkspaceCommand(nested);
+            const listing = await fetch(endpoint, { headers });
+            assert.equal(listing.status, 200);
+            const status = (await listing.json()) as ChatgptGoalsStatus;
+            assert.partialDeepStrictEqual(status.goals[0], {
+                commandsRecovery: "busy",
+                revision: initial.revision,
+                delegatedWork: null
+            });
+            const refused = await clear();
+            assert.equal(refused.status, 409);
+            assert.match(await refused.text(), /Commands recovery lease/u);
+            assert.equal(store.pendingWorkspaceCommands(workspace).length, 1);
+            assert.equal(store.getLastOperatorClear(action.recordKey), null);
+            assert.partialDeepStrictEqual(store.get(binding).goal?.verifiedChecks, [{ stale: false }]);
+        } finally {
+            lease.release();
+        }
+        assert.equal(listGatewayOperatorGoals(codexHome)[0]?.commandsRecovery, "idle");
+        assert.equal((await clear()).status, 200);
+        assert.deepEqual(store.pendingWorkspaceCommands(workspace), []);
+        assert.partialDeepStrictEqual(store.getLastOperatorClear(action.recordKey), {
+            revision: initial.revision + 1,
+            goal: { verifiedChecks: [{ name: "test", outcome: "passed", stale: true }] }
+        });
+    });
 });

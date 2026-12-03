@@ -16,6 +16,6 @@ loader produces one too, and borrowing the MCP module's copy for it would
 make the hooks depend on the MCPs for a type that is about neither.
 */
 export interface RuleSyncValidationIssue {
-  readonly location: string;
-  readonly message: string;
+    readonly location: string;
+    readonly message: string;
 }

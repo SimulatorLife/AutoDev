@@ -63,63 +63,36 @@ no session or request identifiers are recorded.
 */
 
 import {
-  context,
-  type Counter,
-  type Histogram,
-  type Meter,
-  metrics,
-  propagation,
-  type Span,
-  SpanKind,
-  SpanStatusCode,
-  trace,
-  type Tracer,
-  type UpDownCounter
+    context,
+    type Counter,
+    type Histogram,
+    type Meter,
+    metrics,
+    propagation,
+    type Span,
+    SpanKind,
+    SpanStatusCode,
+    trace,
+    type Tracer,
+    type UpDownCounter
 } from "@opentelemetry/api";
-import {
-  AggregationTemporalityPreference,
-  OTLPMetricExporter
-} from "@opentelemetry/exporter-metrics-otlp-http";
-import {
-  detectResources,
-  envDetector,
-  type Resource,
-  resourceFromAttributes
-} from "@opentelemetry/resources";
-import {
-  MeterProvider,
-  type MetricReader,
-  PeriodicExportingMetricReader
-} from "@opentelemetry/sdk-metrics";
-import type {
-  ReadableSpan,
-  SpanExporter,
-  TracerProvider
-} from "@opentelemetry/sdk-trace";
+import { AggregationTemporalityPreference, OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
+import { detectResources, envDetector, type Resource, resourceFromAttributes } from "@opentelemetry/resources";
+import { MeterProvider, type MetricReader, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
+import type { ReadableSpan, SpanExporter, TracerProvider } from "@opentelemetry/sdk-trace";
 // Stable attributes come from the versioned package. MCP/GenAI names below
 // are sourced from the pinned Development model, not the package's deprecated
 // redirect entries, and are guarded by the semantic-convention pin test.
-import {
-  ATTR_ERROR_TYPE,
-  ATTR_NETWORK_TRANSPORT,
-  ATTR_SERVICE_NAME,
-  ATTR_SERVICE_VERSION
-} from "@opentelemetry/semantic-conventions";
+import { ATTR_ERROR_TYPE, ATTR_NETWORK_TRANSPORT, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions";
 import { safeAutoDevSessionId } from "@simulatorlife/autodev-core";
 import {
-  readOtlpHeaders,
-  readOtlpMetricEndpoint,
-  readOtlpTraceEndpoint,
-  resolveOtlpSignalEndpoint
+    readOtlpHeaders,
+    readOtlpMetricEndpoint,
+    readOtlpTraceEndpoint,
+    resolveOtlpSignalEndpoint
 } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
-import {
-  safeAutoDevAgentRole,
-  safeAutoDevWorkspaceKey
-} from "@simulatorlife/autodev-runtime/telemetry/resource-context";
-import {
-  buildOtlpSpanProcessors,
-  registerTracerProvider
-} from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
+import { safeAutoDevAgentRole, safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import type { CommandSchedulingEvent } from "./command-scheduler.ts";
 import type { CommandDefinition, CommandResult } from "./commands-catalogue.ts";
@@ -135,8 +108,7 @@ const ATTR_MCP_METHOD_NAME = "mcp.method.name" as const;
 const ATTR_GEN_AI_TOOL_NAME = "gen_ai.tool.name" as const;
 const ATTR_GEN_AI_OPERATION_NAME = "gen_ai.operation.name" as const;
 
-export const MCP_SEMCONV_GENAI_REVISION =
-  "bcc7f9c2856fa7f4feb753f54d4ebba9455cc3dc" as const;
+export const MCP_SEMCONV_GENAI_REVISION = "bcc7f9c2856fa7f4feb753f54d4ebba9455cc3dc" as const;
 
 const MCP_METHOD_NAME_VALUE_TOOLS_CALL = "tools/call" as const;
 const MCP_OPERATION_NAME_EXECUTE_TOOL = "execute_tool" as const;
@@ -144,170 +116,141 @@ const MCP_OPERATION_NAME_EXECUTE_TOOL = "execute_tool" as const;
 const TRACER_NAME = "autodev.codex-tools-mcp";
 const TRACER_VERSION = "1.0.0";
 const SERVICE_NAME = "autodev-codex-tools-mcp";
-let externalTelemetry:
-  | { server: string; endpoint: string; headers: Record<string, string> }
-  | undefined;
+let externalTelemetry: { server: string; endpoint: string; headers: Record<string, string> } | undefined;
 
 /**
 Reuse the same MCP span contract in the externally scoped tool filter.
 */
-export function configureExternalMcpTelemetry(
-  server: string,
-  endpoint: string,
-  headers: Record<string, string>
-): void {
-  if (commandExecutionContext || state.initialized) {
-    throw new Error("MCP telemetry already initialized or configured");
-  }
-  externalTelemetry = { server, endpoint, headers };
+export function configureExternalMcpTelemetry(server: string, endpoint: string, headers: Record<string, string>): void {
+    if (commandExecutionContext || state.initialized) {
+        throw new Error("MCP telemetry already initialized or configured");
+    }
+    externalTelemetry = { server, endpoint, headers };
 }
 const ATTR_VALUE_MAX_LENGTH = 64;
-let commandExecutionContext:
-  { role: string; workspace: string | null } | undefined;
+let commandExecutionContext: { role: string; workspace: string | null } | undefined;
 
 /**
 The Commands stdio backend owns execution spans, not another tools/call
 observation. Configure its resource before the first command is executed.
 The role and workspace come from trusted backend admission.
 */
-export function configureCommandExecutionTelemetry(
-  role: string,
-  workspace: string | null
-): void {
-  if (commandExecutionContext || externalTelemetry || state.initialized) {
-    throw new Error("MCP telemetry already configured");
-  }
-  commandExecutionContext = { role, workspace };
+export function configureCommandExecutionTelemetry(role: string, workspace: string | null): void {
+    if (commandExecutionContext || externalTelemetry || state.initialized) {
+        throw new Error("MCP telemetry already configured");
+    }
+    commandExecutionContext = { role, workspace };
 }
 
 interface McpMetricInstruments {
-  readonly mcpToolCalls: Counter;
-  readonly mcpToolCallDuration: Histogram;
-  readonly commandExecutions: Counter;
-  readonly commandDuration: Histogram;
-  readonly commandActive: UpDownCounter;
-  readonly commandDenials: Counter;
-  readonly commandCleanups: Counter;
-  readonly commandScheduling: Counter;
-  readonly commandSchedulingWait: Histogram;
-  readonly goalBrowserDecisions: Counter;
-  readonly goalBrowserDeliveryLatency: Histogram;
+    readonly mcpToolCalls: Counter;
+    readonly mcpToolCallDuration: Histogram;
+    readonly commandExecutions: Counter;
+    readonly commandDuration: Histogram;
+    readonly commandActive: UpDownCounter;
+    readonly commandDenials: Counter;
+    readonly commandCleanups: Counter;
+    readonly commandScheduling: Counter;
+    readonly commandSchedulingWait: Histogram;
+    readonly goalBrowserDecisions: Counter;
+    readonly goalBrowserDeliveryLatency: Histogram;
 }
 
-export type CommandDenialReason =
-  | "authorization_revoked"
-  | "invalid_arguments"
-  | "workspace_busy"
-  | "task_store_rejected";
+export type CommandDenialReason = "authorization_revoked" | "invalid_arguments" | "workspace_busy" | "task_store_rejected";
 
 export type CommandCleanupOutcome = "verified" | "uncertain";
 
 interface ShimTelemetryState {
-  tracer: Tracer;
-  provider: TracerProvider | null;
-  meterProvider: MeterProvider | null;
-  instruments: McpMetricInstruments | null;
-  initialized: boolean;
-  otlpExporterInstalled: boolean;
-  otlpMetricExporterInstalled: boolean;
-  testExporter: SpanExporter | null;
-  testMetricReader: MetricReader | null;
+    tracer: Tracer;
+    provider: TracerProvider | null;
+    meterProvider: MeterProvider | null;
+    instruments: McpMetricInstruments | null;
+    initialized: boolean;
+    otlpExporterInstalled: boolean;
+    otlpMetricExporterInstalled: boolean;
+    testExporter: SpanExporter | null;
+    testMetricReader: MetricReader | null;
 }
 
 const state: ShimTelemetryState = {
-  tracer: trace.getTracer(TRACER_NAME, TRACER_VERSION),
-  provider: null,
-  meterProvider: null,
-  instruments: null,
-  initialized: false,
-  otlpExporterInstalled: false,
-  otlpMetricExporterInstalled: false,
-  testExporter: null,
-  testMetricReader: null
+    tracer: trace.getTracer(TRACER_NAME, TRACER_VERSION),
+    provider: null,
+    meterProvider: null,
+    instruments: null,
+    initialized: false,
+    otlpExporterInstalled: false,
+    otlpMetricExporterInstalled: false,
+    testExporter: null,
+    testMetricReader: null
 };
 
 function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
-  return {
-    mcpToolCalls: meter.createCounter("autodev.mcp.tool_calls", {
-      description: "MCP tools/call invocations observed by AutoDev.",
-      unit: "{call}"
-    }),
-    mcpToolCallDuration: meter.createHistogram(
-      "autodev.mcp.tool_call.duration",
-      {
-        description:
-          "Duration of MCP tools/call invocations observed by AutoDev.",
-        unit: "ms"
-      }
-    ),
-    commandExecutions: meter.createCounter("autodev.command.executions", {
-      description:
-        "Approved Commands MCP executions by command id, class, and outcome.",
-      unit: "{execution}"
-    }),
-    commandDuration: meter.createHistogram("autodev.command.duration", {
-      description: "Duration of approved Commands MCP executions.",
-      unit: "ms"
-    }),
-    commandActive: meter.createUpDownCounter("autodev.command.active", {
-      description: "Currently active approved Commands MCP executions.",
-      unit: "{command}"
-    }),
-    commandDenials: meter.createCounter("autodev.command.denials", {
-      description: "Commands MCP invocations refused before execution.",
-      unit: "{denial}"
-    }),
-    commandScheduling: meter.createCounter("autodev.command.scheduling", {
-      description: "Command subscriber scheduling lifecycle events.",
-      unit: "{event}"
-    }),
-    commandSchedulingWait: meter.createHistogram(
-      "autodev.command.scheduling.wait",
-      {
-        description: "Time from submission to execution or joining.",
-        unit: "ms"
-      }
-    ),
-    commandCleanups: meter.createCounter("autodev.command.cleanups", {
-      description:
-        "Descendant process cleanup verification outcomes for Commands MCP.",
-      unit: "{cleanup}"
-    }),
-    goalBrowserDecisions: meter.createCounter("autodev.goal.browser_continuation.decisions", {
-      description:
-        "Browser goal coordinator decisions per enrolled-tab observation, by decision and observed turn lifecycle.",
-      unit: "{decision}"
-    }),
-    goalBrowserDeliveryLatency: meter.createHistogram(
-      "autodev.goal.browser_continuation.delivery_latency",
-      {
-        description: "Time from continuation claim to an observed accepted prompt in the enrolled tab.",
-        unit: "ms"
-      }
-    )
-  };
+    return {
+        mcpToolCalls: meter.createCounter("autodev.mcp.tool_calls", {
+            description: "MCP tools/call invocations observed by AutoDev.",
+            unit: "{call}"
+        }),
+        mcpToolCallDuration: meter.createHistogram("autodev.mcp.tool_call.duration", {
+            description: "Duration of MCP tools/call invocations observed by AutoDev.",
+            unit: "ms"
+        }),
+        commandExecutions: meter.createCounter("autodev.command.executions", {
+            description: "Approved Commands MCP executions by command id, class, and outcome.",
+            unit: "{execution}"
+        }),
+        commandDuration: meter.createHistogram("autodev.command.duration", {
+            description: "Duration of approved Commands MCP executions.",
+            unit: "ms"
+        }),
+        commandActive: meter.createUpDownCounter("autodev.command.active", {
+            description: "Currently active approved Commands MCP executions.",
+            unit: "{command}"
+        }),
+        commandDenials: meter.createCounter("autodev.command.denials", {
+            description: "Commands MCP invocations refused before execution.",
+            unit: "{denial}"
+        }),
+        commandScheduling: meter.createCounter("autodev.command.scheduling", {
+            description: "Command subscriber scheduling lifecycle events.",
+            unit: "{event}"
+        }),
+        commandSchedulingWait: meter.createHistogram("autodev.command.scheduling.wait", {
+            description: "Time from submission to execution or joining.",
+            unit: "ms"
+        }),
+        commandCleanups: meter.createCounter("autodev.command.cleanups", {
+            description: "Descendant process cleanup verification outcomes for Commands MCP.",
+            unit: "{cleanup}"
+        }),
+        goalBrowserDecisions: meter.createCounter("autodev.goal.browser_continuation.decisions", {
+            description: "Browser goal coordinator decisions per enrolled-tab observation, by decision and observed turn lifecycle.",
+            unit: "{decision}"
+        }),
+        goalBrowserDeliveryLatency: meter.createHistogram("autodev.goal.browser_continuation.delivery_latency", {
+            description: "Time from continuation claim to an observed accepted prompt in the enrolled tab.",
+            unit: "ms"
+        })
+    };
 }
 
 function createOtlpMetricReader(): MetricReader | null {
-  const endpoint = externalTelemetry?.endpoint
-    ? resolveOtlpSignalEndpoint(externalTelemetry.endpoint, "metrics")
-    : readOtlpMetricEndpoint();
-  if (!endpoint) return null;
-  try {
-    return new PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter({
-        url: endpoint,
-        headers: externalTelemetry?.headers ?? readOtlpHeaders("metrics"),
-        temporalityPreference: AggregationTemporalityPreference.CUMULATIVE
-      }),
-      exportIntervalMillis: 60_000,
-      exportTimeoutMillis: 10_000,
-      cardinalityLimits: { default: 500 }
-    });
-  } catch {
-    logTelemetryError("otlp_metric_exporter_configuration_failed");
-    return null;
-  }
+    const endpoint = externalTelemetry?.endpoint ? resolveOtlpSignalEndpoint(externalTelemetry.endpoint, "metrics") : readOtlpMetricEndpoint();
+    if (!endpoint) return null;
+    try {
+        return new PeriodicExportingMetricReader({
+            exporter: new OTLPMetricExporter({
+                url: endpoint,
+                headers: externalTelemetry?.headers ?? readOtlpHeaders("metrics"),
+                temporalityPreference: AggregationTemporalityPreference.CUMULATIVE
+            }),
+            exportIntervalMillis: 60_000,
+            exportTimeoutMillis: 10_000,
+            cardinalityLimits: { default: 500 }
+        });
+    } catch {
+        logTelemetryError("otlp_metric_exporter_configuration_failed");
+        return null;
+    }
 }
 
 /**
@@ -324,61 +267,47 @@ keeps `ensureOtelInitialized` synchronous and guarantees the SDK
 registration happens before any tool call.
 */
 function buildResource(): Resource {
-  // Start with the env-detected attributes so the parent's
-  // OTEL_RESOURCE_ATTRIBUTES (set by withAutoDevOtelResourceContext in
-  // runtime/src/providers/claude.ts) and OTEL_SERVICE_NAME reach the shim's
-  // spans. Non-AutoDev attributes pass through verbatim; AutoDev
-  // context is validated below.
-  const environmentResource = detectResources({ detectors: [envDetector] });
-  const merged: Record<string, string> = {};
-  for (const [key, value] of Object.entries(environmentResource.attributes)) {
-    if (typeof value === "string" && value.length > 0) merged[key] = value;
-  }
-  // The shim's own producer identity always wins, so a misconfigured
-  // OTEL_SERVICE_NAME=autodev-router cannot mislabel these spans.
-  merged[ATTR_SERVICE_NAME] = commandExecutionContext
-    ? "autodev-commands-mcp"
-    : externalTelemetry
-      ? "autodev-chatgpt-mcp"
-      : SERVICE_NAME;
-  merged[ATTR_SERVICE_VERSION] = TRACER_VERSION;
-  const workspace = safeAutoDevWorkspaceKey(
-    commandExecutionContext
-      ? commandExecutionContext.workspace
-      : merged[ATTR_AUTODEV_WORKSPACE]
-  );
-  if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
-  else delete merged[ATTR_AUTODEV_WORKSPACE];
-  const role = safeAutoDevAgentRole(
-    commandExecutionContext
-      ? commandExecutionContext.role
-      : merged[ATTR_AUTODEV_AGENT_ROLE]
-  );
-  if (role) merged[ATTR_AUTODEV_AGENT_ROLE] = role;
-  else delete merged[ATTR_AUTODEV_AGENT_ROLE];
-  return resourceFromAttributes(merged);
+    // Start with the env-detected attributes so the parent's
+    // OTEL_RESOURCE_ATTRIBUTES (set by withAutoDevOtelResourceContext in
+    // runtime/src/providers/claude.ts) and OTEL_SERVICE_NAME reach the shim's
+    // spans. Non-AutoDev attributes pass through verbatim; AutoDev
+    // context is validated below.
+    const environmentResource = detectResources({ detectors: [envDetector] });
+    const merged: Record<string, string> = {};
+    for (const [key, value] of Object.entries(environmentResource.attributes)) {
+        if (typeof value === "string" && value.length > 0) merged[key] = value;
+    }
+    // The shim's own producer identity always wins, so a misconfigured
+    // OTEL_SERVICE_NAME=autodev-router cannot mislabel these spans.
+    merged[ATTR_SERVICE_NAME] = commandExecutionContext ? "autodev-commands-mcp" : externalTelemetry ? "autodev-chatgpt-mcp" : SERVICE_NAME;
+    merged[ATTR_SERVICE_VERSION] = TRACER_VERSION;
+    const workspace = safeAutoDevWorkspaceKey(commandExecutionContext ? commandExecutionContext.workspace : merged[ATTR_AUTODEV_WORKSPACE]);
+    if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
+    else delete merged[ATTR_AUTODEV_WORKSPACE];
+    const role = safeAutoDevAgentRole(commandExecutionContext ? commandExecutionContext.role : merged[ATTR_AUTODEV_AGENT_ROLE]);
+    if (role) merged[ATTR_AUTODEV_AGENT_ROLE] = role;
+    else delete merged[ATTR_AUTODEV_AGENT_ROLE];
+    return resourceFromAttributes(merged);
 }
 
 function safeTrim(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > ATTR_VALUE_MAX_LENGTH) {
-    return null;
-  }
-  return trimmed;
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || trimmed.length > ATTR_VALUE_MAX_LENGTH) {
+        return null;
+    }
+    return trimmed;
 }
 
 function logTelemetryError(message: string): void {
-  try {
-    const producer = commandExecutionContext
-      ? "autodev-commands"
-      : "autodev-codex-tools";
-    process.stderr.write(`[${producer}-telemetry] ${message}\n`);
-  } catch {
-    /*
+    try {
+        const producer = commandExecutionContext ? "autodev-commands" : "autodev-codex-tools";
+        process.stderr.write(`[${producer}-telemetry] ${message}\n`);
+    } catch {
+        /*
     ignore
     */
-  }
+    }
 }
 
 /**
@@ -389,66 +318,58 @@ with respect to MCP traffic; BatchSpanProcessor sends spans
 asynchronously.
 */
 export function ensureOtelInitialized(): Tracer {
-  if (state.initialized) return state.tracer;
-  state.initialized = true;
-  const scopeName = commandExecutionContext
-    ? "autodev.commands-mcp"
-    : externalTelemetry
-      ? "autodev.chatgpt-mcp"
-      : TRACER_NAME;
-  const resource = buildResource();
-  try {
-    const built = buildOtlpSpanProcessors({
-      endpoint: externalTelemetry?.endpoint ?? readOtlpTraceEndpoint(),
-      headers: externalTelemetry?.headers ?? readOtlpHeaders("traces"),
-      testExporter: state.testExporter,
-      onExporterError: () =>
-        logTelemetryError("otlp_exporter_configuration_failed")
-    });
-    state.otlpExporterInstalled = built.hasOtlpExporter;
-    const spanProcessors = built.processors;
-    if (spanProcessors.length > 0) {
-      const provider = registerTracerProvider({
-        resource,
-        spanProcessors
-      });
-      state.provider = provider;
-      state.tracer = trace.getTracer(scopeName, TRACER_VERSION);
+    if (state.initialized) return state.tracer;
+    state.initialized = true;
+    const scopeName = commandExecutionContext ? "autodev.commands-mcp" : externalTelemetry ? "autodev.chatgpt-mcp" : TRACER_NAME;
+    const resource = buildResource();
+    try {
+        const built = buildOtlpSpanProcessors({
+            endpoint: externalTelemetry?.endpoint ?? readOtlpTraceEndpoint(),
+            headers: externalTelemetry?.headers ?? readOtlpHeaders("traces"),
+            testExporter: state.testExporter,
+            onExporterError: () => logTelemetryError("otlp_exporter_configuration_failed")
+        });
+        state.otlpExporterInstalled = built.hasOtlpExporter;
+        const spanProcessors = built.processors;
+        if (spanProcessors.length > 0) {
+            const provider = registerTracerProvider({
+                resource,
+                spanProcessors
+            });
+            state.provider = provider;
+            state.tracer = trace.getTracer(scopeName, TRACER_VERSION);
+        }
+    } catch {
+        state.provider = null;
+        state.otlpExporterInstalled = false;
+        logTelemetryError("tracer_provider_initialization_failed");
     }
-  } catch {
-    state.provider = null;
-    state.otlpExporterInstalled = false;
-    logTelemetryError("tracer_provider_initialization_failed");
-  }
-  try {
-    // A test reader replaces the OTLP reader, as the test span exporter does.
-    const otlpMetricReader =
-      state.testMetricReader === null ? createOtlpMetricReader() : null;
-    state.otlpMetricExporterInstalled = otlpMetricReader !== null;
-    const reader = state.testMetricReader ?? otlpMetricReader;
-    const readers = reader === null ? [] : [reader];
-    if (readers.length > 0) {
-      const meterProvider = new MeterProvider({ resource, readers });
-      state.meterProvider = meterProvider;
-      metrics.setGlobalMeterProvider(meterProvider);
-      state.instruments = createMcpMetricInstruments(
-        meterProvider.getMeter(scopeName, TRACER_VERSION)
-      );
+    try {
+        // A test reader replaces the OTLP reader, as the test span exporter does.
+        const otlpMetricReader = state.testMetricReader === null ? createOtlpMetricReader() : null;
+        state.otlpMetricExporterInstalled = otlpMetricReader !== null;
+        const reader = state.testMetricReader ?? otlpMetricReader;
+        const readers = reader === null ? [] : [reader];
+        if (readers.length > 0) {
+            const meterProvider = new MeterProvider({ resource, readers });
+            state.meterProvider = meterProvider;
+            metrics.setGlobalMeterProvider(meterProvider);
+            state.instruments = createMcpMetricInstruments(meterProvider.getMeter(scopeName, TRACER_VERSION));
+        }
+    } catch {
+        state.meterProvider = null;
+        state.otlpMetricExporterInstalled = false;
+        state.instruments = null;
+        logTelemetryError("meter_provider_initialization_failed");
     }
-  } catch {
-    state.meterProvider = null;
-    state.otlpMetricExporterInstalled = false;
-    state.instruments = null;
-    logTelemetryError("meter_provider_initialization_failed");
-  }
-  return state.tracer;
+    return state.tracer;
 }
 
 /**
 Whether the official OTLP HTTP exporter is installed. Exposed for diagnostics.
 */
 export function isOtlpExporterInstalled(): boolean {
-  return state.otlpExporterInstalled;
+    return state.otlpExporterInstalled;
 }
 
 /**
@@ -456,12 +377,10 @@ Install a test metric reader before the first telemetry event. Production
 never calls this.
 */
 export function setTestMetricReader(reader: MetricReader | null): void {
-  if (state.initialized && state.testMetricReader !== reader) {
-    throw new Error(
-      "The MCP telemetry test metric reader must be set before initialization."
-    );
-  }
-  state.testMetricReader = reader;
+    if (state.initialized && state.testMetricReader !== reader) {
+        throw new Error("The MCP telemetry test metric reader must be set before initialization.");
+    }
+    state.testMetricReader = reader;
 }
 
 /**
@@ -470,36 +389,30 @@ never calls this; the test suite uses one in-memory exporter and resets
 its contents between cases rather than replacing the global SDK.
 */
 export function setTestExporter(exporter: SpanExporter | null): void {
-  if (state.initialized && state.testExporter !== exporter) {
-    throw new Error(
-      "The codex-tools-shim telemetry test exporter must be set before the first span."
-    );
-  }
-  state.testExporter = exporter;
+    if (state.initialized && state.testExporter !== exporter) {
+        throw new Error("The codex-tools-shim telemetry test exporter must be set before the first span.");
+    }
+    state.testExporter = exporter;
 }
 
 export function getFinishedSpans(): ReadableSpan[] {
-  const exporter = state.testExporter as
-    (SpanExporter & { getFinishedSpans?: () => ReadableSpan[] }) | null;
-  try {
-    return typeof exporter?.getFinishedSpans === "function"
-      ? [...exporter.getFinishedSpans()]
-      : [];
-  } catch {
-    return [];
-  }
+    const exporter = state.testExporter as (SpanExporter & { getFinishedSpans?: () => ReadableSpan[] }) | null;
+    try {
+        return typeof exporter?.getFinishedSpans === "function" ? [...exporter.getFinishedSpans()] : [];
+    } catch {
+        return [];
+    }
 }
 
 export function resetTelemetryForTest(): void {
-  const exporter = state.testExporter as
-    (SpanExporter & { reset?: () => void }) | null;
-  try {
-    exporter?.reset?.();
-  } catch {
-    /*
+    const exporter = state.testExporter as (SpanExporter & { reset?: () => void }) | null;
+    try {
+        exporter?.reset?.();
+    } catch {
+        /*
     ignore test exporter cleanup failures
     */
-  }
+    }
 }
 
 /**
@@ -511,38 +424,38 @@ A component that closes while its process lives on -- a backend pool --
 flushes; only the process's own exit shuts the provider down.
 */
 export async function flushTelemetry(): Promise<void> {
-  try {
-    await state.provider?.forceFlush();
-  } catch {
-    logTelemetryError("tracer_provider_flush_failed");
-  }
-  try {
-    await state.meterProvider?.forceFlush();
-  } catch {
-    logTelemetryError("meter_provider_flush_failed");
-  }
+    try {
+        await state.provider?.forceFlush();
+    } catch {
+        logTelemetryError("tracer_provider_flush_failed");
+    }
+    try {
+        await state.meterProvider?.forceFlush();
+    } catch {
+        logTelemetryError("meter_provider_flush_failed");
+    }
 }
 
 export async function shutdownTelemetry(): Promise<void> {
-  const provider = state.provider;
-  state.provider = null;
-  if (provider) {
-    try {
-      await provider.shutdown();
-    } catch {
-      logTelemetryError("tracer_provider_shutdown_failed");
+    const provider = state.provider;
+    state.provider = null;
+    if (provider) {
+        try {
+            await provider.shutdown();
+        } catch {
+            logTelemetryError("tracer_provider_shutdown_failed");
+        }
     }
-  }
-  const meterProvider = state.meterProvider;
-  state.meterProvider = null;
-  state.instruments = null;
-  if (meterProvider) {
-    try {
-      await meterProvider.shutdown();
-    } catch {
-      logTelemetryError("meter_provider_shutdown_failed");
+    const meterProvider = state.meterProvider;
+    state.meterProvider = null;
+    state.instruments = null;
+    if (meterProvider) {
+        try {
+            await meterProvider.shutdown();
+        } catch {
+            logTelemetryError("meter_provider_shutdown_failed");
+        }
     }
-  }
 }
 
 /**
@@ -557,55 +470,49 @@ silently no-ops and leaves the previous context manager, propagator, or
 provider in place.
 */
 export async function shutdownTelemetryForTest(): Promise<void> {
-  const provider = state.provider;
-  const meterProvider = state.meterProvider;
-  state.provider = null;
-  state.meterProvider = null;
-  state.instruments = null;
-  state.tracer = trace.getTracer(TRACER_NAME, TRACER_VERSION);
-  state.otlpExporterInstalled = false;
-  state.otlpMetricExporterInstalled = false;
-  state.initialized = false;
-  state.testMetricReader = null;
-  externalTelemetry = undefined;
-  commandExecutionContext = undefined;
-  for (const disable of [
-    () => trace.disable(),
-    () => metrics.disable(),
-    () => context.disable(),
-    () => propagation.disable()
-  ]) {
-    try {
-      disable();
-    } catch {
-      /*
+    const provider = state.provider;
+    const meterProvider = state.meterProvider;
+    state.provider = null;
+    state.meterProvider = null;
+    state.instruments = null;
+    state.tracer = trace.getTracer(TRACER_NAME, TRACER_VERSION);
+    state.otlpExporterInstalled = false;
+    state.otlpMetricExporterInstalled = false;
+    state.initialized = false;
+    state.testMetricReader = null;
+    externalTelemetry = undefined;
+    commandExecutionContext = undefined;
+    for (const disable of [() => trace.disable(), () => metrics.disable(), () => context.disable(), () => propagation.disable()]) {
+        try {
+            disable();
+        } catch {
+            /*
       ignore disable failures
       */
+        }
     }
-  }
-  try {
-    if (provider) await provider.shutdown();
-  } catch {
-    /*
+    try {
+        if (provider) await provider.shutdown();
+    } catch {
+        /*
     ignore shutdown failures
     */
-  }
-  try {
-    if (meterProvider) await meterProvider.shutdown();
-  } catch {
-    /*
+    }
+    try {
+        if (meterProvider) await meterProvider.shutdown();
+    } catch {
+        /*
     ignore shutdown failures
     */
-  }
-  const exporter = state.testExporter as
-    (SpanExporter & { shutdown?: () => Promise<void> }) | null;
-  try {
-    if (exporter) await exporter.shutdown();
-  } catch {
-    /*
+    }
+    const exporter = state.testExporter as (SpanExporter & { shutdown?: () => Promise<void> }) | null;
+    try {
+        if (exporter) await exporter.shutdown();
+    } catch {
+        /*
     ignore
     */
-  }
+    }
 }
 
 /**
@@ -614,118 +521,126 @@ optional and untrusted until validated here; the caller must take them from
 the verified grant or admission, never from MCP arguments or headers.
 */
 export interface McpToolCallCorrelation {
-  /**
+    /**
   The canonical backend server name the call was routed to.
   */
-  readonly server?: string | null;
-  /**
+    readonly server?: string | null;
+    /**
   The AutoDev role the call was admitted under.
   */
-  readonly role?: string | null;
-  /**
+    readonly role?: string | null;
+    /**
   The AutoDev workspace key (`owner/repo` or a bounded label), never a path.
   */
-  readonly workspace?: string | null;
-  /**
+    readonly workspace?: string | null;
+    /**
   The AutoDev session ID the router also attributes, for trace joins.
   */
-  readonly sessionId?: string | null;
-  /** Verified goal incarnation at admission; trace context only. */
-  readonly goalId?: string | null;
+    readonly sessionId?: string | null;
+    /** Verified goal incarnation at admission; trace context only. */
+    readonly goalId?: string | null;
 }
 
-function correlationAttributes(
-  correlation: McpToolCallCorrelation | undefined
-): Record<string, string> {
-  const attributes: Record<string, string> = {};
-  const server = safeTrim(correlation?.server);
-  if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
-  const role = safeAutoDevAgentRole(correlation?.role);
-  if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-  const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
-  if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-  const sessionId = safeAutoDevSessionId(correlation?.sessionId);
-  if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
-  if (typeof correlation?.goalId === "string" && GOAL_ID_PATTERN.test(correlation.goalId)) {
-    attributes[ATTR_AUTODEV_GOAL_ID] = correlation.goalId;
-  }
-  return attributes;
+function correlationAttributes(correlation: McpToolCallCorrelation | undefined): Record<string, string> {
+    const attributes: Record<string, string> = {};
+    const server = safeTrim(correlation?.server);
+    if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
+    const role = safeAutoDevAgentRole(correlation?.role);
+    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+    const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
+    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    const sessionId = safeAutoDevSessionId(correlation?.sessionId);
+    if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+    if (typeof correlation?.goalId === "string" && GOAL_ID_PATTERN.test(correlation.goalId)) {
+        attributes[ATTR_AUTODEV_GOAL_ID] = correlation.goalId;
+    }
+    return attributes;
 }
 
 export interface ToolCallOutcome {
-  status: "ok" | "error";
-  /** Goal ID returned by the authenticated goal mutation owner (including replays). */
-  readonly resultGoalId?: string;
-  // Per-invocation result, not a count of committed transitions or native delivery.
-  readonly goalContinuation?:
-    | "request_ready" | "request_stopped" | "request_waiting" | "request_unavailable"
-    | "request_reconciliation" | "request_error" | "claim_authorized" | "claim_error"
-    | "settlement_bridge_acknowledged" | "settlement_denied" | "settlement_ambiguous"
-    | "settlement_cancelled" | "settlement_unconfirmed" | "settlement_error";
-  /**
+    status: "ok" | "error";
+    /** Goal ID returned by the authenticated goal mutation owner (including replays). */
+    readonly resultGoalId?: string;
+    // Per-invocation result, not a count of committed transitions or native delivery.
+    readonly goalContinuation?:
+        | "request_ready"
+        | "request_stopped"
+        | "request_waiting"
+        | "request_unavailable"
+        | "request_reconciliation"
+        | "request_error"
+        | "claim_authorized"
+        | "claim_error"
+        | "settlement_bridge_acknowledged"
+        | "settlement_denied"
+        | "settlement_ambiguous"
+        | "settlement_cancelled"
+        | "settlement_unconfirmed"
+        | "settlement_error";
+    /**
   Categorical error tag; never includes tool arguments or output.
   */
-  errorType?: string;
+    errorType?: string;
 }
 
 function attachOutcome(span: Span, outcome: ToolCallOutcome): void {
-  if (outcome.goalContinuation) {
-    try {
-      span.setAttribute(ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME, outcome.goalContinuation);
-    } catch {
-      // Attribute failure must not change the tool result.
+    if (outcome.goalContinuation) {
+        try {
+            span.setAttribute(ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME, outcome.goalContinuation);
+        } catch {
+            // Attribute failure must not change the tool result.
+        }
     }
-  }
-  if (outcome.status === "error") {
-    const errorType = safeTrim(outcome.errorType);
-    if (errorType) {
-      try {
-        span.setAttribute(ATTR_ERROR_TYPE, errorType);
-      } catch {
-        /*
+    if (outcome.status === "error") {
+        const errorType = safeTrim(outcome.errorType);
+        if (errorType) {
+            try {
+                span.setAttribute(ATTR_ERROR_TYPE, errorType);
+            } catch {
+                /*
         ignore attribute failures
         */
-      }
-    }
-    try {
-      span.setStatus({ code: SpanStatusCode.ERROR });
-    } catch {
-      /*
+            }
+        }
+        try {
+            span.setStatus({ code: SpanStatusCode.ERROR });
+        } catch {
+            /*
       ignore
       */
+        }
+        return;
     }
-    return;
-  }
-  try {
-    span.setStatus({ code: SpanStatusCode.OK });
-  } catch {
-    /*
+    try {
+        span.setStatus({ code: SpanStatusCode.OK });
+    } catch {
+        /*
     ignore
     */
-  }
+    }
 }
 
 function traceContextCarrier(metadata: unknown): Record<string, string> {
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
-    return {};
-  }
-  const fields = metadata as Record<string, unknown>;
-  const carrier: Record<string, string> = {};
-  for (const key of ["traceparent", "tracestate", "baggage"] as const) {
-    const value = fields[key];
-    if (typeof value === "string" && value.length <= 4096) {
-      carrier[key] = value;
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+        return {};
     }
-  }
-  return carrier;
+    const fields = metadata as Record<string, unknown>;
+    const carrier: Record<string, string> = {};
+    for (const key of ["traceparent", "tracestate", "baggage"] as const) {
+        const value = fields[key];
+        if (typeof value === "string" && value.length <= 4096) {
+            carrier[key] = value;
+        }
+    }
+    return carrier;
 }
 
 function endSpan(span: Span): void {
-  try {
-    span.end();
-  } catch {
-    // Exporter/span finalization failures must not change the MCP response.
-  }
+    try {
+        span.end();
+    } catch {
+        // Exporter/span finalization failures must not change the MCP response.
+    }
 }
 
 /**
@@ -746,184 +661,161 @@ the span is finalized as ERROR and the throw propagates so the shim's
 own error handling remains the single owner of caller-visible
 failure semantics.
 */
-function mcpMetricAttributes(
-  outcome: ToolCallOutcome,
-  correlation?: McpToolCallCorrelation
-): Record<string, string> {
-  // Strictly bounded dimensions: never include tool names, session IDs,
-  // arguments, results, or paths.
-  const attributes: Record<string, string> = {
-    "autodev.mcp.outcome": outcome.status
-  };
-  if (outcome.goalContinuation) {
-    attributes[ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME] = outcome.goalContinuation;
-  }
-  const server = safeTrim(correlation?.server ?? externalTelemetry?.server);
-  if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
-  const role = safeAutoDevAgentRole(correlation?.role);
-  if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-  const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
-  if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-  if (outcome.status === "error") {
-    const errorType = safeTrim(outcome.errorType);
-    if (errorType) attributes[ATTR_ERROR_TYPE] = errorType;
-  }
-  return attributes;
+function mcpMetricAttributes(outcome: ToolCallOutcome, correlation?: McpToolCallCorrelation): Record<string, string> {
+    // Strictly bounded dimensions: never include tool names, session IDs,
+    // arguments, results, or paths.
+    const attributes: Record<string, string> = {
+        "autodev.mcp.outcome": outcome.status
+    };
+    if (outcome.goalContinuation) {
+        attributes[ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME] = outcome.goalContinuation;
+    }
+    const server = safeTrim(correlation?.server ?? externalTelemetry?.server);
+    if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
+    const role = safeAutoDevAgentRole(correlation?.role);
+    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+    const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
+    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    if (outcome.status === "error") {
+        const errorType = safeTrim(outcome.errorType);
+        if (errorType) attributes[ATTR_ERROR_TYPE] = errorType;
+    }
+    return attributes;
 }
 
-function recordToolCallMetrics(
-  outcome: ToolCallOutcome,
-  durationMs: number,
-  correlation?: McpToolCallCorrelation
-): void {
-  const instruments = state.instruments;
-  if (!instruments) return;
-  try {
-    const attributes = mcpMetricAttributes(outcome, correlation);
-    instruments.mcpToolCalls.add(1, attributes);
-    instruments.mcpToolCallDuration.record(Math.max(0, durationMs), attributes);
-  } catch {
-    // Metric recording failures must never alter the MCP response.
-  }
+function recordToolCallMetrics(outcome: ToolCallOutcome, durationMs: number, correlation?: McpToolCallCorrelation): void {
+    const instruments = state.instruments;
+    if (!instruments) return;
+    try {
+        const attributes = mcpMetricAttributes(outcome, correlation);
+        instruments.mcpToolCalls.add(1, attributes);
+        instruments.mcpToolCallDuration.record(Math.max(0, durationMs), attributes);
+    } catch {
+        // Metric recording failures must never alter the MCP response.
+    }
 }
 
 export async function recordToolCallSpan(
-  name: string,
-  callback: () => Promise<ToolCallOutcome>,
-  metadata?: unknown,
-  correlation?: McpToolCallCorrelation
+    name: string,
+    callback: () => Promise<ToolCallOutcome>,
+    metadata?: unknown,
+    correlation?: McpToolCallCorrelation
 ): Promise<ToolCallOutcome> {
-  let span: Span | null = null;
-  const started = performance.now();
-  try {
-    const tracer = ensureOtelInitialized();
-    const attributes: Record<string, string> = {
-      [ATTR_MCP_METHOD_NAME]: MCP_METHOD_NAME_VALUE_TOOLS_CALL,
-      [ATTR_GEN_AI_OPERATION_NAME]: MCP_OPERATION_NAME_EXECUTE_TOOL,
-      [ATTR_NETWORK_TRANSPORT]: "pipe"
-    };
-    if (externalTelemetry)
-      attributes[ATTR_AUTODEV_MCP_SERVER] = externalTelemetry.server;
-    Object.assign(attributes, correlationAttributes(correlation));
-    const toolName = safeTrim(name);
-    if (toolName) attributes[ATTR_GEN_AI_TOOL_NAME] = toolName;
-    const spanName = toolName ? `tools/call ${toolName}` : "tools/call";
-    const parentContext = propagation.extract(
-      context.active(),
-      traceContextCarrier(metadata)
-    );
-    span = tracer.startSpan(
-      spanName,
-      { kind: SpanKind.SERVER, attributes },
-      parentContext
-    );
-  } catch {
-    // If tracing cannot initialize, run the operation without instrumentation.
-    // This branch must not skip or retry the callback.
-    logTelemetryError("tool_call_span_initialization_failed");
-  }
-
-  if (!span) return callback();
-
-  try {
-    const outcome = await callback();
-    // A registration can create a goal after admission; a replay can return
-    // an older incarnation. Only the owning goal mutation result may override it.
-    if (outcome.status === "ok" && typeof outcome.resultGoalId === "string" && GOAL_ID_PATTERN.test(outcome.resultGoalId)) {
-      try {
-        span.setAttribute(ATTR_AUTODEV_GOAL_ID, outcome.resultGoalId);
-      } catch {
-        // Attribute failure must not change the MCP result.
-      }
+    let span: Span | null = null;
+    const started = performance.now();
+    try {
+        const tracer = ensureOtelInitialized();
+        const attributes: Record<string, string> = {
+            [ATTR_MCP_METHOD_NAME]: MCP_METHOD_NAME_VALUE_TOOLS_CALL,
+            [ATTR_GEN_AI_OPERATION_NAME]: MCP_OPERATION_NAME_EXECUTE_TOOL,
+            [ATTR_NETWORK_TRANSPORT]: "pipe"
+        };
+        if (externalTelemetry) attributes[ATTR_AUTODEV_MCP_SERVER] = externalTelemetry.server;
+        Object.assign(attributes, correlationAttributes(correlation));
+        const toolName = safeTrim(name);
+        if (toolName) attributes[ATTR_GEN_AI_TOOL_NAME] = toolName;
+        const spanName = toolName ? `tools/call ${toolName}` : "tools/call";
+        const parentContext = propagation.extract(context.active(), traceContextCarrier(metadata));
+        span = tracer.startSpan(spanName, { kind: SpanKind.SERVER, attributes }, parentContext);
+    } catch {
+        // If tracing cannot initialize, run the operation without instrumentation.
+        // This branch must not skip or retry the callback.
+        logTelemetryError("tool_call_span_initialization_failed");
     }
-    attachOutcome(span, outcome);
-    recordToolCallMetrics(outcome, performance.now() - started, correlation);
-    return outcome;
-  } catch (error) {
-    const errorOutcome: ToolCallOutcome = {
-      status: "error",
-      errorType: "_OTHER"
-    };
-    attachOutcome(span, errorOutcome);
-    recordToolCallMetrics(
-      errorOutcome,
-      performance.now() - started,
-      correlation
-    );
-    throw error;
-  } finally {
-    endSpan(span);
-  }
+
+    if (!span) return callback();
+
+    try {
+        const outcome = await callback();
+        // A registration can create a goal after admission; a replay can return
+        // an older incarnation. Only the owning goal mutation result may override it.
+        if (outcome.status === "ok" && typeof outcome.resultGoalId === "string" && GOAL_ID_PATTERN.test(outcome.resultGoalId)) {
+            try {
+                span.setAttribute(ATTR_AUTODEV_GOAL_ID, outcome.resultGoalId);
+            } catch {
+                // Attribute failure must not change the MCP result.
+            }
+        }
+        attachOutcome(span, outcome);
+        recordToolCallMetrics(outcome, performance.now() - started, correlation);
+        return outcome;
+    } catch (error) {
+        const errorOutcome: ToolCallOutcome = {
+            status: "error",
+            errorType: "_OTHER"
+        };
+        attachOutcome(span, errorOutcome);
+        recordToolCallMetrics(errorOutcome, performance.now() - started, correlation);
+        throw error;
+    } finally {
+        endSpan(span);
+    }
 }
 
 /**
 Record a bounded refusal of a Commands MCP invocation before launch.
 */
 export function recordCommandDenial(
-  commandId: string,
-  executionClass: CommandDefinition["executionClass"],
-  reason: CommandDenialReason,
-  admittedContext?: { role: string; workspace: string | null }
+    commandId: string,
+    executionClass: CommandDefinition["executionClass"],
+    reason: CommandDenialReason,
+    admittedContext?: { role: string; workspace: string | null }
 ): void {
-  if (!commandExecutionContext && !admittedContext) return;
-  try {
-    ensureOtelInitialized();
-    state.instruments?.commandDenials.add(1, {
-      "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
-      "autodev.command.class": executionClass,
-      "autodev.command.denial_reason": reason
-    });
-  } catch {
-    // Observation cannot alter denial behavior.
-  }
+    if (!commandExecutionContext && !admittedContext) return;
+    try {
+        ensureOtelInitialized();
+        state.instruments?.commandDenials.add(1, {
+            "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
+            "autodev.command.class": executionClass,
+            "autodev.command.denial_reason": reason
+        });
+    } catch {
+        // Observation cannot alter denial behavior.
+    }
 }
 
 /**
 Record whether descendant process cleanup was verified after command settlement.
 */
 export function recordCommandScheduling(
-  commandId: string,
-  executionClass: CommandDefinition["executionClass"],
-  event: CommandSchedulingEvent,
-  elapsedMs: number,
-  admittedContext?: { role: string; workspace: string | null }
+    commandId: string,
+    executionClass: CommandDefinition["executionClass"],
+    event: CommandSchedulingEvent,
+    elapsedMs: number,
+    admittedContext?: { role: string; workspace: string | null }
 ): void {
-  if (!commandExecutionContext && !admittedContext) return;
-  try {
-    ensureOtelInitialized();
-    const attributes = {
-      "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
-      "autodev.command.class": executionClass,
-      "autodev.command.scheduling_event": event
-    };
-    state.instruments?.commandScheduling.add(1, attributes);
-    if (event === "execute" || event === "join")
-      state.instruments?.commandSchedulingWait.record(
-        Math.max(0, elapsedMs),
-        attributes
-      );
-  } catch {
-    // Scheduling never depends on telemetry.
-  }
+    if (!commandExecutionContext && !admittedContext) return;
+    try {
+        ensureOtelInitialized();
+        const attributes = {
+            "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
+            "autodev.command.class": executionClass,
+            "autodev.command.scheduling_event": event
+        };
+        state.instruments?.commandScheduling.add(1, attributes);
+        if (event === "execute" || event === "join") state.instruments?.commandSchedulingWait.record(Math.max(0, elapsedMs), attributes);
+    } catch {
+        // Scheduling never depends on telemetry.
+    }
 }
 
 export function recordCommandCleanupOutcome(
-  commandId: string,
-  executionClass: CommandDefinition["executionClass"],
-  outcome: CommandCleanupOutcome,
-  admittedContext?: { role: string; workspace: string | null }
+    commandId: string,
+    executionClass: CommandDefinition["executionClass"],
+    outcome: CommandCleanupOutcome,
+    admittedContext?: { role: string; workspace: string | null }
 ): void {
-  if (!commandExecutionContext && !admittedContext) return;
-  try {
-    ensureOtelInitialized();
-    state.instruments?.commandCleanups.add(1, {
-      "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
-      "autodev.command.class": executionClass,
-      "autodev.command.cleanup_outcome": outcome
-    });
-  } catch {
-    // Observation cannot alter cleanup behavior.
-  }
+    if (!commandExecutionContext && !admittedContext) return;
+    try {
+        ensureOtelInitialized();
+        state.instruments?.commandCleanups.add(1, {
+            "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
+            "autodev.command.class": executionClass,
+            "autodev.command.cleanup_outcome": outcome
+        });
+    } catch {
+        // Observation cannot alter cleanup behavior.
+    }
 }
 
 /**
@@ -933,136 +825,117 @@ deliberately not a tools/call span, so existing MCP counts do not double.
 Never export argv, paths, output, messages, or task/session identifiers.
 */
 export async function recordCommandExecutionSpan(
-  commandId: string,
-  executionClass: CommandDefinition["executionClass"],
-  callback: () => Promise<CommandResult>,
-  metadata?: unknown,
-  admittedContext?: { role: string; workspace: string | null }
+    commandId: string,
+    executionClass: CommandDefinition["executionClass"],
+    callback: () => Promise<CommandResult>,
+    metadata?: unknown,
+    admittedContext?: { role: string; workspace: string | null }
 ): Promise<CommandResult> {
-  // Gateway-owned Commands frontends share a tracer, not a global role.
-  const executionContext = admittedContext ?? commandExecutionContext;
-  if (!executionContext) return callback();
-  let span: Span | null = null;
-  const safeCommandId = safeTrim(commandId) ?? "_OTHER";
-  const started = performance.now();
-  let isTrackedActive = false;
-  try {
-    span = ensureOtelInitialized().startSpan(
-      "command.execute",
-      {
-        kind: SpanKind.INTERNAL,
-        attributes: {
-          "autodev.command.id": safeCommandId,
-          "autodev.command.class": executionClass,
-          ...(safeAutoDevAgentRole(executionContext.role) && {
-            [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevAgentRole(
-              executionContext.role
-            )!
-          }),
-          ...(safeAutoDevWorkspaceKey(executionContext.workspace) && {
-            [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(
-              executionContext.workspace
-            )!
-          })
-        }
-      },
-      propagation.extract(context.active(), traceContextCarrier(metadata))
-    );
-    if (state.instruments) {
-      state.instruments.commandActive.add(1, {
-        "autodev.command.class": executionClass
-      });
-      isTrackedActive = true;
-    }
-  } catch {
-    logTelemetryError("command_span_initialization_failed");
-  }
-  try {
-    const result = await callback();
-    if (span) {
-      try {
-        span.setAttribute("autodev.command.outcome", result.status);
-        span.setAttribute("autodev.command.duration_ms", result.durationMs);
-        if (result.exitCode !== null)
-          span.setAttribute("autodev.command.exit_code", result.exitCode);
-        span.setAttribute(
-          "autodev.command.output_truncated",
-          result.outputTruncated
+    // Gateway-owned Commands frontends share a tracer, not a global role.
+    const executionContext = admittedContext ?? commandExecutionContext;
+    if (!executionContext) return callback();
+    let span: Span | null = null;
+    const safeCommandId = safeTrim(commandId) ?? "_OTHER";
+    const started = performance.now();
+    let isTrackedActive = false;
+    try {
+        span = ensureOtelInitialized().startSpan(
+            "command.execute",
+            {
+                kind: SpanKind.INTERNAL,
+                attributes: {
+                    "autodev.command.id": safeCommandId,
+                    "autodev.command.class": executionClass,
+                    ...(safeAutoDevAgentRole(executionContext.role) && {
+                        [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevAgentRole(executionContext.role)!
+                    }),
+                    ...(safeAutoDevWorkspaceKey(executionContext.workspace) && {
+                        [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(executionContext.workspace)!
+                    })
+                }
+            },
+            propagation.extract(context.active(), traceContextCarrier(metadata))
         );
-      } catch {
-        /*
+        if (state.instruments) {
+            state.instruments.commandActive.add(1, {
+                "autodev.command.class": executionClass
+            });
+            isTrackedActive = true;
+        }
+    } catch {
+        logTelemetryError("command_span_initialization_failed");
+    }
+    try {
+        const result = await callback();
+        if (span) {
+            try {
+                span.setAttribute("autodev.command.outcome", result.status);
+                span.setAttribute("autodev.command.duration_ms", result.durationMs);
+                if (result.exitCode !== null) span.setAttribute("autodev.command.exit_code", result.exitCode);
+                span.setAttribute("autodev.command.output_truncated", result.outputTruncated);
+            } catch {
+                /*
         observation cannot change the command result
         */
-      }
-      attachOutcome(
-        span,
-        result.status === "succeeded"
-          ? { status: "ok" }
-          : { status: "error", errorType: result.status }
-      );
-    }
-    try {
-      const metricAttributes = {
-        "autodev.command.id": safeCommandId,
-        "autodev.command.class": executionClass,
-        "autodev.command.outcome": result.status
-      };
-      state.instruments?.commandExecutions.add(1, metricAttributes);
-      state.instruments?.commandDuration.record(
-        Math.max(0, result.durationMs),
-        metricAttributes
-      );
-    } catch {
-      /*
+            }
+            attachOutcome(span, result.status === "succeeded" ? { status: "ok" } : { status: "error", errorType: result.status });
+        }
+        try {
+            const metricAttributes = {
+                "autodev.command.id": safeCommandId,
+                "autodev.command.class": executionClass,
+                "autodev.command.outcome": result.status
+            };
+            state.instruments?.commandExecutions.add(1, metricAttributes);
+            state.instruments?.commandDuration.record(Math.max(0, result.durationMs), metricAttributes);
+        } catch {
+            /*
       observation cannot change the command result
       */
-    }
-    return result;
-  } catch (error) {
-    if (span) {
-      try {
-        span.setAttribute("autodev.command.outcome", "infrastructure_error");
-      } catch {
-        /*
+        }
+        return result;
+    } catch (error) {
+        if (span) {
+            try {
+                span.setAttribute("autodev.command.outcome", "infrastructure_error");
+            } catch {
+                /*
         ignore attribute failures
         */
-      }
-      attachOutcome(span, {
-        status: "error",
-        errorType: "infrastructure_error"
-      });
-    }
-    try {
-      const metricAttributes = {
-        "autodev.command.id": safeCommandId,
-        "autodev.command.class": executionClass,
-        "autodev.command.outcome": "infrastructure_error"
-      };
-      state.instruments?.commandExecutions.add(1, metricAttributes);
-      state.instruments?.commandDuration.record(
-        Math.max(0, performance.now() - started),
-        metricAttributes
-      );
-    } catch {
-      /*
+            }
+            attachOutcome(span, {
+                status: "error",
+                errorType: "infrastructure_error"
+            });
+        }
+        try {
+            const metricAttributes = {
+                "autodev.command.id": safeCommandId,
+                "autodev.command.class": executionClass,
+                "autodev.command.outcome": "infrastructure_error"
+            };
+            state.instruments?.commandExecutions.add(1, metricAttributes);
+            state.instruments?.commandDuration.record(Math.max(0, performance.now() - started), metricAttributes);
+        } catch {
+            /*
       ignore metric failures
       */
-    }
-    throw error;
-  } finally {
-    if (isTrackedActive) {
-      try {
-        state.instruments?.commandActive.add(-1, {
-          "autodev.command.class": executionClass
-        });
-      } catch {
-        /*
+        }
+        throw error;
+    } finally {
+        if (isTrackedActive) {
+            try {
+                state.instruments?.commandActive.add(-1, {
+                    "autodev.command.class": executionClass
+                });
+            } catch {
+                /*
         ignore metric failures
         */
-      }
+            }
+        }
+        if (span) endSpan(span);
     }
-    if (span) endSpan(span);
-  }
 }
 
 /**
@@ -1072,21 +945,21 @@ Observed delivery latency is recorded only for observed deliveries, never for
 acknowledgments.
 */
 export function recordGoalBrowserContinuation(event: {
-  readonly decision: string;
-  readonly lifecycle: string | null;
-  readonly deliveryLatencyMs?: number;
+    readonly decision: string;
+    readonly lifecycle: string | null;
+    readonly deliveryLatencyMs?: number;
 }): void {
-  try {
-    ensureOtelInitialized();
-    const attributes = {
-      "autodev.goal.browser_continuation.decision": event.decision,
-      "autodev.goal.browser_continuation.lifecycle": event.lifecycle ?? "unobserved"
-    };
-    state.instruments?.goalBrowserDecisions.add(1, attributes);
-    if (event.decision === "delivery_observed" && event.deliveryLatencyMs !== undefined) {
-      state.instruments?.goalBrowserDeliveryLatency.record(Math.max(0, event.deliveryLatencyMs));
+    try {
+        ensureOtelInitialized();
+        const attributes = {
+            "autodev.goal.browser_continuation.decision": event.decision,
+            "autodev.goal.browser_continuation.lifecycle": event.lifecycle ?? "unobserved"
+        };
+        state.instruments?.goalBrowserDecisions.add(1, attributes);
+        if (event.decision === "delivery_observed" && event.deliveryLatencyMs !== undefined) {
+            state.instruments?.goalBrowserDeliveryLatency.record(Math.max(0, event.deliveryLatencyMs));
+        }
+    } catch {
+        // Continuation never depends on telemetry.
     }
-  } catch {
-    // Continuation never depends on telemetry.
-  }
 }

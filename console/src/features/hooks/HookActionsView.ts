@@ -8,45 +8,29 @@ import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 /**
 The same declared action representation on the list and detail pages.
 */
-export function HookActionsView({
-  actions
-}: {
-  readonly actions: readonly HookAction[];
-}): React.JSX.Element {
-  if (actions.length === 0) {
+export function HookActionsView({ actions }: { readonly actions: readonly HookAction[] }): React.JSX.Element {
+    if (actions.length === 0) {
+        return React.createElement("p", { className: MUTED_META_CLASS }, "No hook actions configured.");
+    }
     return React.createElement(
-      "p",
-      { className: MUTED_META_CLASS },
-      "No hook actions configured."
+        "ol",
+        { className: "flex flex-col gap-3", "aria-label": "Declared hook actions" },
+        actions.map((action, index) =>
+            React.createElement(
+                "li",
+                { key: index, className: "flex flex-col gap-2" },
+                React.createElement(
+                    DetailGrid,
+                    { columns: 2 },
+                    React.createElement(DetailValue, { label: "Matcher" }, action.matcher ?? "*"),
+                    React.createElement(DetailValue, { label: "Status message" }, action.statusMessage ?? "Not specified")
+                ),
+                React.createElement(CodeBlock, {
+                    content: action.command,
+                    ariaLabel: "Hook command",
+                    height: "auto"
+                })
+            )
+        )
     );
-  }
-  return React.createElement(
-    "ol",
-    { className: "flex flex-col gap-3", "aria-label": "Declared hook actions" },
-    actions.map((action, index) =>
-      React.createElement(
-        "li",
-        { key: index, className: "flex flex-col gap-2" },
-        React.createElement(
-          DetailGrid,
-          { columns: 2 },
-          React.createElement(
-            DetailValue,
-            { label: "Matcher" },
-            action.matcher ?? "*"
-          ),
-          React.createElement(
-            DetailValue,
-            { label: "Status message" },
-            action.statusMessage ?? "Not specified"
-          )
-        ),
-        React.createElement(CodeBlock, {
-          content: action.command,
-          ariaLabel: "Hook command",
-          height: "auto"
-        })
-      )
-    )
-  );
 }

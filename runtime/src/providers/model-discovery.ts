@@ -2,21 +2,21 @@
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
 import {
-  type AntigravityProvider,
-  CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
-  type ControlApiDiscoveredProviderModel,
-  type ControlApiProviderModelDiscovery,
-  type ControlApiProviderModelsResponse,
-  isRecord
+    type AntigravityProvider,
+    CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
+    type ControlApiDiscoveredProviderModel,
+    type ControlApiProviderModelDiscovery,
+    type ControlApiProviderModelsResponse,
+    isRecord
 } from "@simulatorlife/autodev-core";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
-  ANTIGRAVITY_PROVIDER_PATTERNS,
-  COPILOT_DECLARED_MODEL_IDS,
-  COPILOT_MODEL_DECLARATION_SOURCE,
-  OPENCLI_PROVIDERS,
-  type OpencliProvider
+    ANTIGRAVITY_PROVIDER_PATTERNS,
+    COPILOT_DECLARED_MODEL_IDS,
+    COPILOT_MODEL_DECLARATION_SOURCE,
+    OPENCLI_PROVIDERS,
+    type OpencliProvider
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { execa } from "execa";
@@ -48,8 +48,7 @@ const MAX_HTTP_RESPONSE_BYTES = 256 * 1024;
 // stale Codex model list and no selectable Codex model.
 const MAX_CODEX_MODEL_LIST_BYTES = 2 * 1024 * 1024;
 const MINIMAX_API_BASE_URL = "https://api.minimax.io";
-const ANTHROPIC_MODEL_LIST_URL =
-  "https://api.anthropic.com/v1/models?limit=100";
+const ANTHROPIC_MODEL_LIST_URL = "https://api.anthropic.com/v1/models?limit=100";
 const ANTHROPIC_API_VERSION = "2023-06-01";
 const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
 const CODEX_BACKEND_BASE_URL = "https://chatgpt.com/backend-api/codex";
@@ -77,47 +76,45 @@ const DISPLAY_NAME_LIMIT = 256;
 const MODEL_LIST_LINE_SPLIT = /\r?\n/u;
 const TRAILING_SLASH_PATTERN = /\/+$/u;
 const MODEL_DISCOVERY_COLLATOR = new Intl.Collator();
-const DISCOVERY_PERSISTENCE_SCHEMA =
-  "autodev-provider-model-discovery-state-v1" as const;
+const DISCOVERY_PERSISTENCE_SCHEMA = "autodev-provider-model-discovery-state-v1" as const;
 
 interface PersistedProviderModels {
-  readonly source: string;
-  readonly observedAt: string;
-  readonly lastAttemptAt: string;
-  readonly reason: string | null;
-  readonly models: readonly ProviderModelDiscoveryItem[];
+    readonly source: string;
+    readonly observedAt: string;
+    readonly lastAttemptAt: string;
+    readonly reason: string | null;
+    readonly models: readonly ProviderModelDiscoveryItem[];
 }
 
 const persistedProviderModels = new Map<string, PersistedProviderModels>();
 let isInvalidPersistedProviderModels = false;
 
 export interface ProviderModelDiscoveryItem {
-  readonly id: string;
-  readonly displayName: string | null;
+    readonly id: string;
+    readonly displayName: string | null;
 }
 
 export interface ProviderModelDiscoveryAdapter {
-  readonly source: string;
-  discover(signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]>;
+    readonly source: string;
+    discover(signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]>;
 }
 
 export interface ProviderModelDiscoveryOptions {
-  readonly providerIds?: () => readonly string[];
-  readonly adapters?: Readonly<Record<string, ProviderModelDiscoveryAdapter>>;
-  readonly now?: () => Date;
-  readonly refreshIntervalMs?: number;
-  /**
+    readonly providerIds?: () => readonly string[];
+    readonly adapters?: Readonly<Record<string, ProviderModelDiscoveryAdapter>>;
+    readonly now?: () => Date;
+    readonly refreshIntervalMs?: number;
+    /**
   First retry delay after a failed or empty listing; doubles to the refresh interval.
   */
-  readonly retryBaseMs?: number;
-  readonly onSnapshotChanged?: (() => void) | undefined;
-  /**
+    readonly retryBaseMs?: number;
+    readonly onSnapshotChanged?: (() => void) | undefined;
+    /**
   What each listing said about the provider's account: the bridge's message
   when it reported the account must be signed in again, null when it listed
   models. The Router records it as provider health evidence.
   */
-  readonly onSignIn?:
-    ((provider: string, detail: string | null) => void) | undefined;
+    readonly onSignIn?: ((provider: string, detail: string | null) => void) | undefined;
 }
 
 /**
@@ -125,142 +122,120 @@ A model listing a bridge refused because its provider account must be
 signed in again (`sign_in_required`).
 */
 export class ProviderSignInRequiredError extends Error {
-  override readonly name = "ProviderSignInRequiredError";
+    override readonly name = "ProviderSignInRequiredError";
 }
 
 function isCanonicalTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString() === value
-  );
+    return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 
 /**
 Snapshot only the last provider-confirmed IDs, never credentials or routing policy.
 */
 export function providerModelDiscoveryPersistenceSnapshot(): unknown {
-  return {
-    schema: DISCOVERY_PERSISTENCE_SCHEMA,
-    providers: [...persistedProviderModels]
-      .sort(([left], [right]) => MODEL_DISCOVERY_COLLATOR.compare(left, right))
-      .map(([provider, snapshot]) => ({ provider, ...snapshot }))
-  };
+    return {
+        schema: DISCOVERY_PERSISTENCE_SCHEMA,
+        providers: [...persistedProviderModels]
+            .sort(([left], [right]) => MODEL_DISCOVERY_COLLATOR.compare(left, right))
+            .map(([provider, snapshot]) => ({ provider, ...snapshot }))
+    };
 }
 
 /**
 Restore a bounded cache; Runtime will expose it as stale until refresh succeeds.
 */
-export function restoreProviderModelDiscoveryPersistence(
-  value: unknown
-): boolean {
-  persistedProviderModels.clear();
-  isInvalidPersistedProviderModels = false;
-  if (value === null || value === undefined) return true;
-  if (
-    !isRecord(value) ||
-    value.schema !== DISCOVERY_PERSISTENCE_SCHEMA ||
-    !Array.isArray(value.providers) ||
-    value.providers.length > 64
-  ) {
-    isInvalidPersistedProviderModels = true;
-    return false;
-  }
-
-  const configured = new Set(ROUTING_POLICY.providerIds());
-  const providers = new Set<string>();
-  for (const candidate of value.providers) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.provider !== "string" ||
-      candidate.provider.trim() !== candidate.provider ||
-      !PROVIDER_ID_PATTERN.test(candidate.provider) ||
-      providers.has(candidate.provider) ||
-      typeof candidate.source !== "string" ||
-      candidate.source.trim().length === 0 ||
-      candidate.source.length > 128 ||
-      !isCanonicalTimestamp(candidate.observedAt) ||
-      !isCanonicalTimestamp(candidate.lastAttemptAt) ||
-      (candidate.reason !== null &&
-        (typeof candidate.reason !== "string" ||
-          candidate.reason.trim().length === 0 ||
-          candidate.reason.length > 2048)) ||
-      !Array.isArray(candidate.models) ||
-      candidate.models.length > MAX_DISCOVERED_MODELS
-    ) {
-      persistedProviderModels.clear();
-      isInvalidPersistedProviderModels = true;
-      return false;
-    }
-
-    const modelIds = new Set<string>();
-    const models: ProviderModelDiscoveryItem[] = [];
-    for (const model of candidate.models) {
-      if (
-        !isRecord(model) ||
-        typeof model.id !== "string" ||
-        !MODEL_ID_PATTERN.test(model.id) ||
-        modelIds.has(model.id) ||
-        (model.displayName !== null &&
-          (typeof model.displayName !== "string" ||
-            model.displayName.length > DISPLAY_NAME_LIMIT))
-      ) {
-        persistedProviderModels.clear();
+export function restoreProviderModelDiscoveryPersistence(value: unknown): boolean {
+    persistedProviderModels.clear();
+    isInvalidPersistedProviderModels = false;
+    if (value === null || value === undefined) return true;
+    if (!isRecord(value) || value.schema !== DISCOVERY_PERSISTENCE_SCHEMA || !Array.isArray(value.providers) || value.providers.length > 64) {
         isInvalidPersistedProviderModels = true;
         return false;
-      }
-      modelIds.add(model.id);
-      models.push({
-        id: model.id,
-        displayName: model.displayName as string | null
-      });
     }
-    providers.add(candidate.provider);
-    // A provider that is no longer configured has no listing to refresh, so
-    // restoring its snapshot would persist it again on every write.
-    if (!configured.has(candidate.provider)) continue;
-    persistedProviderModels.set(candidate.provider, {
-      source: candidate.source,
-      observedAt: candidate.observedAt,
-      lastAttemptAt: candidate.lastAttemptAt,
-      reason: candidate.reason as string | null,
-      models
-    });
-  }
-  return true;
+
+    const configured = new Set(ROUTING_POLICY.providerIds());
+    const providers = new Set<string>();
+    for (const candidate of value.providers) {
+        if (
+            !isRecord(candidate) ||
+            typeof candidate.provider !== "string" ||
+            candidate.provider.trim() !== candidate.provider ||
+            !PROVIDER_ID_PATTERN.test(candidate.provider) ||
+            providers.has(candidate.provider) ||
+            typeof candidate.source !== "string" ||
+            candidate.source.trim().length === 0 ||
+            candidate.source.length > 128 ||
+            !isCanonicalTimestamp(candidate.observedAt) ||
+            !isCanonicalTimestamp(candidate.lastAttemptAt) ||
+            (candidate.reason !== null &&
+                (typeof candidate.reason !== "string" || candidate.reason.trim().length === 0 || candidate.reason.length > 2048)) ||
+            !Array.isArray(candidate.models) ||
+            candidate.models.length > MAX_DISCOVERED_MODELS
+        ) {
+            persistedProviderModels.clear();
+            isInvalidPersistedProviderModels = true;
+            return false;
+        }
+
+        const modelIds = new Set<string>();
+        const models: ProviderModelDiscoveryItem[] = [];
+        for (const model of candidate.models) {
+            if (
+                !isRecord(model) ||
+                typeof model.id !== "string" ||
+                !MODEL_ID_PATTERN.test(model.id) ||
+                modelIds.has(model.id) ||
+                (model.displayName !== null && (typeof model.displayName !== "string" || model.displayName.length > DISPLAY_NAME_LIMIT))
+            ) {
+                persistedProviderModels.clear();
+                isInvalidPersistedProviderModels = true;
+                return false;
+            }
+            modelIds.add(model.id);
+            models.push({
+                id: model.id,
+                displayName: model.displayName as string | null
+            });
+        }
+        providers.add(candidate.provider);
+        // A provider that is no longer configured has no listing to refresh, so
+        // restoring its snapshot would persist it again on every write.
+        if (!configured.has(candidate.provider)) continue;
+        persistedProviderModels.set(candidate.provider, {
+            source: candidate.source,
+            observedAt: candidate.observedAt,
+            lastAttemptAt: candidate.lastAttemptAt,
+            reason: candidate.reason as string | null,
+            models
+        });
+    }
+    return true;
 }
 
-export function parseAntigravityModelList(
-  output: string
-): readonly ProviderModelDiscoveryItem[] {
-  if (Buffer.byteLength(output, "utf8") > MAX_AGY_OUTPUT_BYTES) {
-    throw new Error("agy model list exceeded the response bound");
-  }
-  const lines = output
-    .split(MODEL_LIST_LINE_SPLIT)
-    .filter((line) => line.trim().length > 0);
-  if (lines.length > MAX_DISCOVERED_MODELS) {
-    throw new Error("agy model list exceeded the model-count bound");
-  }
-  const models: ProviderModelDiscoveryItem[] = [];
-  const seen = new Set<string>();
-  for (const line of lines) {
-    const separator = line.indexOf("\t");
-    const id = (separator === -1 ? line : line.slice(0, separator)).trim();
-    const displayName =
-      separator === -1 ? "" : line.slice(separator + 1).trim();
-    if (!MODEL_ID_PATTERN.test(id) || seen.has(id)) {
-      throw new Error(
-        "agy model list contained an invalid or duplicate model ID"
-      );
+export function parseAntigravityModelList(output: string): readonly ProviderModelDiscoveryItem[] {
+    if (Buffer.byteLength(output, "utf8") > MAX_AGY_OUTPUT_BYTES) {
+        throw new Error("agy model list exceeded the response bound");
     }
-    if (displayName.length > DISPLAY_NAME_LIMIT) {
-      throw new Error("agy model list contained an oversized display name");
+    const lines = output.split(MODEL_LIST_LINE_SPLIT).filter((line) => line.trim().length > 0);
+    if (lines.length > MAX_DISCOVERED_MODELS) {
+        throw new Error("agy model list exceeded the model-count bound");
     }
-    seen.add(id);
-    models.push({ id, displayName: displayName || null });
-  }
-  return models;
+    const models: ProviderModelDiscoveryItem[] = [];
+    const seen = new Set<string>();
+    for (const line of lines) {
+        const separator = line.indexOf("\t");
+        const id = (separator === -1 ? line : line.slice(0, separator)).trim();
+        const displayName = separator === -1 ? "" : line.slice(separator + 1).trim();
+        if (!MODEL_ID_PATTERN.test(id) || seen.has(id)) {
+            throw new Error("agy model list contained an invalid or duplicate model ID");
+        }
+        if (displayName.length > DISPLAY_NAME_LIMIT) {
+            throw new Error("agy model list contained an oversized display name");
+        }
+        seen.add(id);
+        models.push({ id, displayName: displayName || null });
+    }
+    return models;
 }
 
 /**
@@ -274,38 +249,31 @@ every provider, so the providers asking while a listing is running share it
 rather than each spawning the CLI.
 */
 export function createAntigravityModelDiscoveryAdapters(
-  environment: NodeJS.ProcessEnv = process.env,
-  timeoutMs: number = ANTIGRAVITY_CLI_TIMEOUT_MS
+    environment: NodeJS.ProcessEnv = process.env,
+    timeoutMs: number = ANTIGRAVITY_CLI_TIMEOUT_MS
 ): Readonly<Record<AntigravityProvider, ProviderModelDiscoveryAdapter>> {
-  let listing: Promise<readonly ProviderModelDiscoveryItem[]> | null = null;
-  const sharedListing = (
-    signal: AbortSignal
-  ): Promise<readonly ProviderModelDiscoveryItem[]> => {
-    if (listing === null) {
-      const started: Promise<readonly ProviderModelDiscoveryItem[]> =
-        listAgyModels(environment, timeoutMs, signal).finally(() => {
-          if (listing === started) listing = null;
-        });
-      listing = started;
-    }
-    return listing;
-  };
-  const adapter = (
-    provider: AntigravityProvider
-  ): ProviderModelDiscoveryAdapter => ({
-    source: "agy models",
-    discover: async (signal) => {
-      const models = await sharedListing(signal);
-      return models.filter((model) =>
-        ANTIGRAVITY_PROVIDER_PATTERNS[provider].test(model.id)
-      );
-    }
-  });
-  return {
-    "antigravity-gemini": adapter("antigravity-gemini"),
-    "antigravity-argon": adapter("antigravity-argon"),
-    "antigravity-claude-gpt": adapter("antigravity-claude-gpt")
-  };
+    let listing: Promise<readonly ProviderModelDiscoveryItem[]> | null = null;
+    const sharedListing = (signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]> => {
+        if (listing === null) {
+            const started: Promise<readonly ProviderModelDiscoveryItem[]> = listAgyModels(environment, timeoutMs, signal).finally(() => {
+                if (listing === started) listing = null;
+            });
+            listing = started;
+        }
+        return listing;
+    };
+    const adapter = (provider: AntigravityProvider): ProviderModelDiscoveryAdapter => ({
+        source: "agy models",
+        discover: async (signal) => {
+            const models = await sharedListing(signal);
+            return models.filter((model) => ANTIGRAVITY_PROVIDER_PATTERNS[provider].test(model.id));
+        }
+    });
+    return {
+        "antigravity-gemini": adapter("antigravity-gemini"),
+        "antigravity-argon": adapter("antigravity-argon"),
+        "antigravity-claude-gpt": adapter("antigravity-claude-gpt")
+    };
 }
 
 /**
@@ -313,253 +281,198 @@ Run the `agy models` listing once. Execa owns the subprocess lifecycle
 (deadline, output bound, cancellation, termination); this function only
 translates its result into the discovery contract.
 */
-async function listAgyModels(
-  environment: NodeJS.ProcessEnv,
-  timeoutMs: number,
-  signal: AbortSignal
-): Promise<readonly ProviderModelDiscoveryItem[]> {
-  const cancelled = (): Error =>
-    new Error("provider model discovery was cancelled");
-  if (signal.aborted) throw cancelled();
-  const result = await execa(resolveAgyBinary(environment), ["models"], {
-    cwd: environment.AUTODEV_REPO_ROOT?.trim() || process.cwd(),
-    env: environment,
-    extendEnv: false,
-    stdio: ["ignore", "pipe", "ignore"],
-    encoding: "buffer",
-    maxBuffer: { stdout: MAX_AGY_OUTPUT_BYTES },
-    timeout: timeoutMs,
-    cancelSignal: signal,
-    forceKillAfterDelay: 250,
-    reject: false
-  });
-  if (result.isCanceled) throw cancelled();
-  if (result.timedOut) throw new Error("agy model discovery timed out");
-  if (result.isMaxBuffer) {
-    throw new Error("agy model list exceeded the response bound");
-  }
-  if (result.exitCode === undefined && !result.isTerminated) {
-    throw new Error("agy models could not be started");
-  }
-  if (result.exitCode !== 0) {
-    throw new Error(
-      "agy models exited with status " + String(result.exitCode ?? null)
-    );
-  }
-  return parseAntigravityModelList(Buffer.from(result.stdout).toString("utf8"));
+async function listAgyModels(environment: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]> {
+    const cancelled = (): Error => new Error("provider model discovery was cancelled");
+    if (signal.aborted) throw cancelled();
+    const result = await execa(resolveAgyBinary(environment), ["models"], {
+        cwd: environment.AUTODEV_REPO_ROOT?.trim() || process.cwd(),
+        env: environment,
+        extendEnv: false,
+        stdio: ["ignore", "pipe", "ignore"],
+        encoding: "buffer",
+        maxBuffer: { stdout: MAX_AGY_OUTPUT_BYTES },
+        timeout: timeoutMs,
+        cancelSignal: signal,
+        forceKillAfterDelay: 250,
+        reject: false
+    });
+    if (result.isCanceled) throw cancelled();
+    if (result.timedOut) throw new Error("agy model discovery timed out");
+    if (result.isMaxBuffer) {
+        throw new Error("agy model list exceeded the response bound");
+    }
+    if (result.exitCode === undefined && !result.isTerminated) {
+        throw new Error("agy models could not be started");
+    }
+    if (result.exitCode !== 0) {
+        throw new Error("agy models exited with status " + String(result.exitCode ?? null));
+    }
+    return parseAntigravityModelList(Buffer.from(result.stdout).toString("utf8"));
 }
 
-async function boundedResponseText(
-  response: Response,
-  limitBytes: number
-): Promise<string> {
-  const declaredLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > limitBytes) {
-    throw new Error("Provider model-list response exceeded the size bound.");
-  }
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  const readNext = async (): Promise<void> => {
-    const { done, value } = await reader.read();
-    if (done) return;
-    totalBytes += value.byteLength;
-    if (totalBytes > limitBytes) {
-      void reader.cancel();
-      throw new Error("Provider model-list response exceeded the size bound.");
+async function boundedResponseText(response: Response, limitBytes: number): Promise<string> {
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > limitBytes) {
+        throw new Error("Provider model-list response exceeded the size bound.");
     }
-    chunks.push(value);
-    await readNext();
-  };
-  await readNext();
-  return Buffer.concat(
-    chunks.map((chunk) => Buffer.from(chunk)),
-    totalBytes
-  ).toString("utf8");
-}
-
-function parseOpenAiModelList(
-  payload: unknown
-): readonly ProviderModelDiscoveryItem[] {
-  if (
-    !payload ||
-    typeof payload !== "object" ||
-    Array.isArray(payload) ||
-    !Array.isArray((payload as { data?: unknown }).data)
-  ) {
-    throw new Error(
-      "MiniMax model-list response did not contain a model list."
-    );
-  }
-  const entries = (payload as { data: unknown[] }).data;
-  if (entries.length > MAX_DISCOVERED_MODELS) {
-    throw new Error("MiniMax model list exceeded the model-count bound.");
-  }
-  const seen = new Set<string>();
-  return entries.map((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      throw new Error("MiniMax model list contained an invalid entry.");
-    }
-    const candidate = entry as Record<string, unknown>;
-    const id = candidate.id;
-    const displayName = candidate.name;
-    if (
-      typeof id !== "string" ||
-      !MODEL_ID_PATTERN.test(id) ||
-      seen.has(id) ||
-      (displayName !== undefined &&
-        (typeof displayName !== "string" ||
-          displayName.length > DISPLAY_NAME_LIMIT))
-    ) {
-      throw new Error(
-        "MiniMax model list contained an invalid or duplicate model ID."
-      );
-    }
-    seen.add(id);
-    return {
-      id,
-      displayName: typeof displayName === "string" ? displayName : null
+    if (!response.body) return "";
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    const readNext = async (): Promise<void> => {
+        const { done, value } = await reader.read();
+        if (done) return;
+        totalBytes += value.byteLength;
+        if (totalBytes > limitBytes) {
+            void reader.cancel();
+            throw new Error("Provider model-list response exceeded the size bound.");
+        }
+        chunks.push(value);
+        await readNext();
     };
-  });
+    await readNext();
+    return Buffer.concat(
+        chunks.map((chunk) => Buffer.from(chunk)),
+        totalBytes
+    ).toString("utf8");
+}
+
+function parseOpenAiModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Array.isArray((payload as { data?: unknown }).data)) {
+        throw new Error("MiniMax model-list response did not contain a model list.");
+    }
+    const entries = (payload as { data: unknown[] }).data;
+    if (entries.length > MAX_DISCOVERED_MODELS) {
+        throw new Error("MiniMax model list exceeded the model-count bound.");
+    }
+    const seen = new Set<string>();
+    return entries.map((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            throw new Error("MiniMax model list contained an invalid entry.");
+        }
+        const candidate = entry as Record<string, unknown>;
+        const id = candidate.id;
+        const displayName = candidate.name;
+        if (
+            typeof id !== "string" ||
+            !MODEL_ID_PATTERN.test(id) ||
+            seen.has(id) ||
+            (displayName !== undefined && (typeof displayName !== "string" || displayName.length > DISPLAY_NAME_LIMIT))
+        ) {
+            throw new Error("MiniMax model list contained an invalid or duplicate model ID.");
+        }
+        seen.add(id);
+        return {
+            id,
+            displayName: typeof displayName === "string" ? displayName : null
+        };
+    });
 }
 
 export async function discoverMiniMaxModels(
-  environment: NodeJS.ProcessEnv = process.env,
-  fetchImpl: typeof fetch = fetch,
-  parentSignal?: AbortSignal
+    environment: NodeJS.ProcessEnv = process.env,
+    fetchImpl: typeof fetch = fetch,
+    parentSignal?: AbortSignal
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-  const apiKey = resolveManagedSecret("MINIMAX_API_KEY", environment);
-  if (!apiKey) {
-    throw new Error("MINIMAX_API_KEY is not configured for model discovery.");
-  }
-  const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
-  const signal =
-    parentSignal === undefined
-      ? timeout
-      : AbortSignal.any([parentSignal, timeout]);
-  const response = await fetchImpl(`${MINIMAX_API_BASE_URL}/v1/models`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-    signal
-  });
-  if (!response.ok) {
-    throw new Error(`MiniMax model-list API returned HTTP ${response.status}.`);
-  }
-  let payload: unknown;
-  try {
-    payload = JSON.parse(
-      await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)
-    ) as unknown;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE))
-      throw error;
-    throw new Error("MiniMax model-list API returned invalid JSON.");
-  }
-  return parseOpenAiModelList(payload);
+    const apiKey = resolveManagedSecret("MINIMAX_API_KEY", environment);
+    if (!apiKey) {
+        throw new Error("MINIMAX_API_KEY is not configured for model discovery.");
+    }
+    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
+    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
+    const response = await fetchImpl(`${MINIMAX_API_BASE_URL}/v1/models`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+        signal
+    });
+    if (!response.ok) {
+        throw new Error(`MiniMax model-list API returned HTTP ${response.status}.`);
+    }
+    let payload: unknown;
+    try {
+        payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
+    } catch (error) {
+        if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
+        throw new Error("MiniMax model-list API returned invalid JSON.");
+    }
+    return parseOpenAiModelList(payload);
 }
 
-function minimaxModelAdapter(
-  environment: NodeJS.ProcessEnv = process.env,
-  fetchImpl: typeof fetch = fetch
-): ProviderModelDiscoveryAdapter {
-  return {
-    source: "MiniMax GET /v1/models",
-    discover: (signal) => discoverMiniMaxModels(environment, fetchImpl, signal)
-  };
+function minimaxModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+    return {
+        source: "MiniMax GET /v1/models",
+        discover: (signal) => discoverMiniMaxModels(environment, fetchImpl, signal)
+    };
 }
 
 /**
 A local bridge listing for provider-owned models, used by opencli.
 */
 export interface BridgeModelListSource {
-  /**
+    /**
   The name the provider is reported under in errors.
   */
-  readonly label: string;
-  readonly host: string;
-  readonly port: string;
-  /**
+    readonly label: string;
+    readonly host: string;
+    readonly port: string;
+    /**
   A query naming the provider, for a bridge serving several.
   */
-  readonly query?: string;
-  /**
+    readonly query?: string;
+    /**
   Keep only the ids that start with this, for a bridge serving several providers.
   */
-  readonly modelPrefix?: string;
+    readonly modelPrefix?: string;
 }
 
 export async function discoverBridgeModels(
-  source: BridgeModelListSource,
-  fetchImpl: typeof fetch = fetch,
-  parentSignal?: AbortSignal
+    source: BridgeModelListSource,
+    fetchImpl: typeof fetch = fetch,
+    parentSignal?: AbortSignal
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-  const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
-  const signal =
-    parentSignal === undefined
-      ? timeout
-      : AbortSignal.any([parentSignal, timeout]);
-  const response = await fetchImpl(
-    `http://${source.host}:${source.port}/v1/models${source.query ? `?${source.query}` : ""}`,
-    {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal
+    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
+    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
+    const response = await fetchImpl(`http://${source.host}:${source.port}/v1/models${source.query ? `?${source.query}` : ""}`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal
+    });
+    if (!response.ok) {
+        const signIn = providerSignInRequiredMessage(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES).catch(() => ""));
+        if (signIn !== null) throw new ProviderSignInRequiredError(signIn);
+        throw new Error(`${source.label} bridge model list returned HTTP ${response.status}.`);
     }
-  );
-  if (!response.ok) {
-    const signIn = providerSignInRequiredMessage(
-      await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES).catch(
-        () => ""
-      )
-    );
-    if (signIn !== null) throw new ProviderSignInRequiredError(signIn);
-    throw new Error(
-      `${source.label} bridge model list returned HTTP ${response.status}.`
-    );
-  }
-  let payload: unknown;
-  try {
-    payload = JSON.parse(
-      await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)
-    ) as unknown;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE))
-      throw error;
-    throw new Error(`${source.label} bridge model list returned invalid JSON.`);
-  }
-  const models = parseOpenAiModelList(payload);
-  const prefix = source.modelPrefix;
-  return prefix === undefined
-    ? models
-    : models.filter((model) => model.id.startsWith(prefix));
+    let payload: unknown;
+    try {
+        payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
+    } catch (error) {
+        if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
+        throw new Error(`${source.label} bridge model list returned invalid JSON.`);
+    }
+    const models = parseOpenAiModelList(payload);
+    const prefix = source.modelPrefix;
+    return prefix === undefined ? models : models.filter((model) => model.id.startsWith(prefix));
 }
 
 /**
 One opencli provider's models: the opencli bridge lists every site's models
 (Gemini's read from the site itself), and each provider keeps its own.
 */
-export function opencliModelSource(
-  provider: OpencliProvider,
-  environment: NodeJS.ProcessEnv = process.env
-): BridgeModelListSource {
-  return {
-    label: provider,
-    host: environment.OPENCLI_PROXY_HOST?.trim() || "127.0.0.1",
-    port: environment.OPENCLI_PROXY_PORT?.trim() || "4004",
-    query: `provider=${provider}`,
-    modelPrefix: `${provider}-`
-  };
+export function opencliModelSource(provider: OpencliProvider, environment: NodeJS.ProcessEnv = process.env): BridgeModelListSource {
+    return {
+        label: provider,
+        host: environment.OPENCLI_PROXY_HOST?.trim() || "127.0.0.1",
+        port: environment.OPENCLI_PROXY_PORT?.trim() || "4004",
+        query: `provider=${provider}`,
+        modelPrefix: `${provider}-`
+    };
 }
 
-function bridgeModelAdapter(
-  source: BridgeModelListSource,
-  fetchImpl: typeof fetch = fetch
-): ProviderModelDiscoveryAdapter {
-  return {
-    source: `${source.label} bridge GET /v1/models`,
-    discover: (signal) => discoverBridgeModels(source, fetchImpl, signal)
-  };
+function bridgeModelAdapter(source: BridgeModelListSource, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+    return {
+        source: `${source.label} bridge GET /v1/models`,
+        discover: (signal) => discoverBridgeModels(source, fetchImpl, signal)
+    };
 }
 
 /**
@@ -570,404 +483,321 @@ the models this account can run rather than the models Anthropic sells. The
 Runtime needs that distinction: a model the account cannot run is not a
 choice an operator may assign to a role.
 */
-export function parseAnthropicModelList(
-  payload: unknown
-): readonly ProviderModelDiscoveryItem[] {
-  if (
-    !isRecord(payload) ||
-    !Array.isArray(payload.data) ||
-    payload.data.length > MAX_DISCOVERED_MODELS
-  ) {
-    throw new Error(
-      "Claude model-list response did not contain a bounded models array."
-    );
-  }
-  const seen = new Set<string>();
-  return payload.data.map((entry) => {
-    if (!isRecord(entry)) {
-      throw new Error("Claude model-list response contained an invalid entry.");
+export function parseAnthropicModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
+    if (!isRecord(payload) || !Array.isArray(payload.data) || payload.data.length > MAX_DISCOVERED_MODELS) {
+        throw new Error("Claude model-list response did not contain a bounded models array.");
     }
-    const id = entry.id;
-    const displayName = entry.display_name;
-    if (
-      typeof id !== "string" ||
-      !MODEL_ID_PATTERN.test(id) ||
-      seen.has(id) ||
-      (displayName !== undefined &&
-        (typeof displayName !== "string" ||
-          displayName.length > DISPLAY_NAME_LIMIT))
-    ) {
-      throw new Error(
-        "Claude model-list response contained an invalid or duplicate model ID."
-      );
-    }
-    seen.add(id);
-    return {
-      id,
-      displayName: typeof displayName === "string" ? displayName : null
-    };
-  });
+    const seen = new Set<string>();
+    return payload.data.map((entry) => {
+        if (!isRecord(entry)) {
+            throw new Error("Claude model-list response contained an invalid entry.");
+        }
+        const id = entry.id;
+        const displayName = entry.display_name;
+        if (
+            typeof id !== "string" ||
+            !MODEL_ID_PATTERN.test(id) ||
+            seen.has(id) ||
+            (displayName !== undefined && (typeof displayName !== "string" || displayName.length > DISPLAY_NAME_LIMIT))
+        ) {
+            throw new Error("Claude model-list response contained an invalid or duplicate model ID.");
+        }
+        seen.add(id);
+        return {
+            id,
+            displayName: typeof displayName === "string" ? displayName : null
+        };
+    });
 }
 
 export async function discoverClaudeModels(
-  environment: NodeJS.ProcessEnv = process.env,
-  fetchImpl: typeof fetch = fetch,
-  parentSignal?: AbortSignal,
-  readToken: (environment_: NodeJS.ProcessEnv) => string = readClaudeOAuthToken
+    environment: NodeJS.ProcessEnv = process.env,
+    fetchImpl: typeof fetch = fetch,
+    parentSignal?: AbortSignal,
+    readToken: (environment_: NodeJS.ProcessEnv) => string = readClaudeOAuthToken
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-  const token = readToken(environment);
-  if (!token) {
-    throw new Error(
-      "Claude Code OAuth token is not configured for model discovery."
-    );
-  }
-  const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
-  const signal =
-    parentSignal === undefined
-      ? timeout
-      : AbortSignal.any([parentSignal, timeout]);
-  const response = await fetchImpl(ANTHROPIC_MODEL_LIST_URL, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "anthropic-beta": ANTHROPIC_OAUTH_BETA,
-      "anthropic-version": ANTHROPIC_API_VERSION,
-      Accept: "application/json"
-    },
-    signal
-  });
-  if (!response.ok) {
-    throw new Error(`Claude model-list API returned HTTP ${response.status}.`);
-  }
-  let payload: unknown;
-  try {
-    payload = JSON.parse(
-      await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)
-    ) as unknown;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE))
-      throw error;
-    throw new Error("Claude model-list API returned invalid JSON.");
-  }
-  return parseAnthropicModelList(payload);
+    const token = readToken(environment);
+    if (!token) {
+        throw new Error("Claude Code OAuth token is not configured for model discovery.");
+    }
+    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
+    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
+    const response = await fetchImpl(ANTHROPIC_MODEL_LIST_URL, {
+        method: "GET",
+        headers: {
+            Authorization: `Bearer ${token}`,
+            "anthropic-beta": ANTHROPIC_OAUTH_BETA,
+            "anthropic-version": ANTHROPIC_API_VERSION,
+            Accept: "application/json"
+        },
+        signal
+    });
+    if (!response.ok) {
+        throw new Error(`Claude model-list API returned HTTP ${response.status}.`);
+    }
+    let payload: unknown;
+    try {
+        payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
+    } catch (error) {
+        if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
+        throw new Error("Claude model-list API returned invalid JSON.");
+    }
+    return parseAnthropicModelList(payload);
 }
 
-function claudeModelAdapter(
-  environment: NodeJS.ProcessEnv = process.env,
-  fetchImpl: typeof fetch = fetch
-): ProviderModelDiscoveryAdapter {
-  return {
-    source: "Claude account GET /v1/models",
-    discover: (signal) => discoverClaudeModels(environment, fetchImpl, signal)
-  };
+function claudeModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+    return {
+        source: "Claude account GET /v1/models",
+        discover: (signal) => discoverClaudeModels(environment, fetchImpl, signal)
+    };
 }
 
-export function parseCodexModelList(
-  payload: unknown
-): readonly ProviderModelDiscoveryItem[] {
-  if (
-    !isRecord(payload) ||
-    !Array.isArray(payload.models) ||
-    payload.models.length > MAX_DISCOVERED_MODELS
-  ) {
-    throw new Error(
-      "Codex model-list response did not contain a bounded models array."
-    );
-  }
-  const seen = new Set<string>();
-  return payload.models.flatMap((entry) => {
-    if (!isRecord(entry)) {
-      throw new Error("Codex model-list response contained an invalid entry.");
+export function parseCodexModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
+    if (!isRecord(payload) || !Array.isArray(payload.models) || payload.models.length > MAX_DISCOVERED_MODELS) {
+        throw new Error("Codex model-list response did not contain a bounded models array.");
     }
-    const id = entry.slug;
-    const displayName = entry.display_name;
-    if (
-      typeof id !== "string" ||
-      !MODEL_ID_PATTERN.test(id) ||
-      seen.has(id) ||
-      (displayName !== undefined &&
-        (typeof displayName !== "string" ||
-          displayName.length > DISPLAY_NAME_LIMIT))
-    ) {
-      throw new Error(
-        "Codex model-list response contained an invalid or duplicate model ID."
-      );
-    }
-    seen.add(id);
-    // The account marks the models it keeps out of a model picker
-    // (`visibility: "hide"`) and the ones it does not serve through the
-    // API. Those are platform-internal models -- a reserved capacity pool,
-    // the automatic reviewer -- and offering them as role assignments would
-    // be offering a choice the provider itself does not offer.
-    if (entry.visibility !== "list" || entry.supported_in_api === false)
-      return [];
-    return [
-      {
-        id,
-        displayName: typeof displayName === "string" ? displayName : null
-      }
-    ];
-  });
+    const seen = new Set<string>();
+    return payload.models.flatMap((entry) => {
+        if (!isRecord(entry)) {
+            throw new Error("Codex model-list response contained an invalid entry.");
+        }
+        const id = entry.slug;
+        const displayName = entry.display_name;
+        if (
+            typeof id !== "string" ||
+            !MODEL_ID_PATTERN.test(id) ||
+            seen.has(id) ||
+            (displayName !== undefined && (typeof displayName !== "string" || displayName.length > DISPLAY_NAME_LIMIT))
+        ) {
+            throw new Error("Codex model-list response contained an invalid or duplicate model ID.");
+        }
+        seen.add(id);
+        // The account marks the models it keeps out of a model picker
+        // (`visibility: "hide"`) and the ones it does not serve through the
+        // API. Those are platform-internal models -- a reserved capacity pool,
+        // the automatic reviewer -- and offering them as role assignments would
+        // be offering a choice the provider itself does not offer.
+        if (entry.visibility !== "list" || entry.supported_in_api === false) return [];
+        return [
+            {
+                id,
+                displayName: typeof displayName === "string" ? displayName : null
+            }
+        ];
+    });
 }
 
 function codexRouteUsesAccountBackend(): boolean {
-  const route = ROUTES.find((candidate) => candidate.provider === "codex");
-  if (!route) return false;
-  try {
-    const configured = new URL(route.baseUrl);
-    const expected = new URL(CODEX_BACKEND_BASE_URL);
-    return (
-      configured.origin === expected.origin &&
-      configured.pathname.replace(TRAILING_SLASH_PATTERN, "") ===
-        expected.pathname.replace(TRAILING_SLASH_PATTERN, "")
-    );
-  } catch {
-    return false;
-  }
+    const route = ROUTES.find((candidate) => candidate.provider === "codex");
+    if (!route) return false;
+    try {
+        const configured = new URL(route.baseUrl);
+        const expected = new URL(CODEX_BACKEND_BASE_URL);
+        return (
+            configured.origin === expected.origin &&
+            configured.pathname.replace(TRAILING_SLASH_PATTERN, "") === expected.pathname.replace(TRAILING_SLASH_PATTERN, "")
+        );
+    } catch {
+        return false;
+    }
 }
 
 export async function discoverCodexModels(
-  fetchImpl: typeof fetch = fetch,
-  loadAuth: typeof loadCodexAuth = loadCodexAuth,
-  parentSignal?: AbortSignal
+    fetchImpl: typeof fetch = fetch,
+    loadAuth: typeof loadCodexAuth = loadCodexAuth,
+    parentSignal?: AbortSignal
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-  if (!codexRouteUsesAccountBackend()) {
-    throw new Error(
-      "Codex route is not the account backend used for provider model discovery."
-    );
-  }
-  const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
-  const signal =
-    parentSignal === undefined
-      ? timeout
-      : AbortSignal.any([parentSignal, timeout]);
-  let auth: Awaited<ReturnType<typeof loadCodexAuth>>;
-  try {
-    auth = await loadAuth();
-  } catch {
-    throw new Error(
-      "Codex account authentication is unavailable for model discovery."
-    );
-  }
-  if (signal.aborted) {
-    throw new Error("Codex model discovery was cancelled.");
-  }
-  const url = new URL(CODEX_MODEL_LIST_URL);
-  url.searchParams.set("client_version", CODEX_ACCOUNT_CLIENT_VERSION);
-
-  const response = await fetchImpl(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${auth.token}`,
-      "chatgpt-account-id": auth.accountId,
-      Accept: "application/json"
-    },
-    signal
-  });
-  if (!response.ok) {
-    throw new Error(`Codex model-list API returned HTTP ${response.status}.`);
-  }
-  let payload: unknown;
-  try {
-    payload = JSON.parse(
-      await boundedResponseText(response, MAX_CODEX_MODEL_LIST_BYTES)
-    ) as unknown;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) {
-      throw error;
+    if (!codexRouteUsesAccountBackend()) {
+        throw new Error("Codex route is not the account backend used for provider model discovery.");
     }
-    throw new Error("Codex model-list API returned invalid JSON.");
-  }
-  return parseCodexModelList(payload);
+    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
+    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
+    let auth: Awaited<ReturnType<typeof loadCodexAuth>>;
+    try {
+        auth = await loadAuth();
+    } catch {
+        throw new Error("Codex account authentication is unavailable for model discovery.");
+    }
+    if (signal.aborted) {
+        throw new Error("Codex model discovery was cancelled.");
+    }
+    const url = new URL(CODEX_MODEL_LIST_URL);
+    url.searchParams.set("client_version", CODEX_ACCOUNT_CLIENT_VERSION);
+
+    const response = await fetchImpl(url, {
+        method: "GET",
+        headers: {
+            Authorization: `Bearer ${auth.token}`,
+            "chatgpt-account-id": auth.accountId,
+            Accept: "application/json"
+        },
+        signal
+    });
+    if (!response.ok) {
+        throw new Error(`Codex model-list API returned HTTP ${response.status}.`);
+    }
+    let payload: unknown;
+    try {
+        payload = JSON.parse(await boundedResponseText(response, MAX_CODEX_MODEL_LIST_BYTES)) as unknown;
+    } catch (error) {
+        if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) {
+            throw error;
+        }
+        throw new Error("Codex model-list API returned invalid JSON.");
+    }
+    return parseCodexModelList(payload);
 }
 
-function codexModelAdapter(
-  fetchImpl: typeof fetch = fetch
-): ProviderModelDiscoveryAdapter {
-  return {
-    source: "Codex account GET /backend-api/codex/models",
-    discover: (signal) => discoverCodexModels(fetchImpl, loadCodexAuth, signal)
-  };
+function codexModelAdapter(fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+    return {
+        source: "Codex account GET /backend-api/codex/models",
+        discover: (signal) => discoverCodexModels(fetchImpl, loadCodexAuth, signal)
+    };
 }
 
-function defaultAdapters(): Readonly<
-  Record<string, ProviderModelDiscoveryAdapter>
-> {
-  return {
-    ...createAntigravityModelDiscoveryAdapters(),
-    minimax: minimaxModelAdapter(),
-    codex: codexModelAdapter(),
-    claude: claudeModelAdapter(),
-    ...Object.fromEntries(
-      OPENCLI_PROVIDERS.map((provider) => [
-        provider,
-        bridgeModelAdapter(opencliModelSource(provider))
-      ])
-    )
-  };
+function defaultAdapters(): Readonly<Record<string, ProviderModelDiscoveryAdapter>> {
+    return {
+        ...createAntigravityModelDiscoveryAdapters(),
+        minimax: minimaxModelAdapter(),
+        codex: codexModelAdapter(),
+        claude: claudeModelAdapter(),
+        ...Object.fromEntries(OPENCLI_PROVIDERS.map((provider) => [provider, bridgeModelAdapter(opencliModelSource(provider))]))
+    };
 }
 
-function unavailable(
-  source: string | null,
-  lastAttemptAt: string | null,
-  reason: string
-): ControlApiProviderModelDiscovery {
-  return { status: "unavailable", source, lastAttemptAt, reason };
+function unavailable(source: string | null, lastAttemptAt: string | null, reason: string): ControlApiProviderModelDiscovery {
+    return { status: "unavailable", source, lastAttemptAt, reason };
 }
 
 export class ProviderModelDiscoveryService {
-  private readonly providerIds: () => readonly string[];
-  private readonly adapters: Readonly<
-    Record<string, ProviderModelDiscoveryAdapter>
-  >;
-  private readonly now: () => Date;
-  private readonly refreshIntervalMs: number;
-  private readonly onSnapshotChanged: (() => void) | undefined;
-  private readonly onSignIn:
-    ((provider: string, detail: string | null) => void) | undefined;
-  private readonly states = new Map<string, ControlApiProviderModelDiscovery>();
-  private refreshTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly retryBaseMs: number;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private retryAttempt = 0;
-  private refreshInFlight: Promise<void> | null = null;
-  private abortController: AbortController | null = null;
-  private stopped = false;
+    private readonly providerIds: () => readonly string[];
+    private readonly adapters: Readonly<Record<string, ProviderModelDiscoveryAdapter>>;
+    private readonly now: () => Date;
+    private readonly refreshIntervalMs: number;
+    private readonly onSnapshotChanged: (() => void) | undefined;
+    private readonly onSignIn: ((provider: string, detail: string | null) => void) | undefined;
+    private readonly states = new Map<string, ControlApiProviderModelDiscovery>();
+    private refreshTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly retryBaseMs: number;
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
+    private retryAttempt = 0;
+    private refreshInFlight: Promise<void> | null = null;
+    private abortController: AbortController | null = null;
+    private stopped = false;
 
-  constructor(options: ProviderModelDiscoveryOptions = {}) {
-    this.providerIds =
-      options.providerIds ?? (() => ROUTING_POLICY.providerIds());
-    this.adapters = options.adapters ?? defaultAdapters();
-    this.now = options.now ?? (() => new Date());
-    this.refreshIntervalMs =
-      options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
-    this.retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
-    this.onSnapshotChanged = options.onSnapshotChanged;
-    this.onSignIn = options.onSignIn;
-    for (const provider of this.providerIds()) {
-      if (provider === "copilot") {
-        const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
-          id,
-          displayName: null,
-          routeability: ROUTING_POLICY.modelRouteability(provider, id)
-        }));
-        persistedProviderModels.delete(provider);
-        ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
-        this.states.set(provider, {
-          status: "declared",
-          source: COPILOT_MODEL_DECLARATION_SOURCE,
-          models
-        });
-        continue;
-      }
-      const adapter = this.adapters[provider];
-      if (!adapter) {
-        persistedProviderModels.delete(provider);
-        ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
-        this.states.set(
-          provider,
-          unavailable(
-            null,
-            null,
-            "No machine-readable model discovery adapter is configured for this provider."
-          )
-        );
-        continue;
-      }
-      const persisted = persistedProviderModels.get(provider);
-      if (persisted) {
-        const models = persisted.models.map(
-          (model) =>
-            ({
-              ...model,
-              routeability: ROUTING_POLICY.modelRouteability(provider, model.id)
-            }) satisfies ControlApiDiscoveredProviderModel
-        );
-        const reason = persisted.reason
-          ? `Runtime restarted before a current listing was confirmed. Last refresh: ${persisted.reason}`
-          : "Runtime restarted; the last-known provider listing awaits fresh confirmation.";
-        this.states.set(provider, {
-          status: "stale",
-          source: persisted.source,
-          observedAt: persisted.observedAt,
-          lastAttemptAt: persisted.lastAttemptAt,
-          reason,
-          models
-        });
-        ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
-        continue;
-      }
-      this.states.set(
-        provider,
-        unavailable(
-          adapter.source,
-          null,
-          isInvalidPersistedProviderModels
-            ? "The persisted model snapshot was invalid and was discarded; waiting for a fresh provider listing."
-            : "Model availability has not been observed yet."
-        )
-      );
-      ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+    constructor(options: ProviderModelDiscoveryOptions = {}) {
+        this.providerIds = options.providerIds ?? (() => ROUTING_POLICY.providerIds());
+        this.adapters = options.adapters ?? defaultAdapters();
+        this.now = options.now ?? (() => new Date());
+        this.refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
+        this.retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
+        this.onSnapshotChanged = options.onSnapshotChanged;
+        this.onSignIn = options.onSignIn;
+        for (const provider of this.providerIds()) {
+            if (provider === "copilot") {
+                const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
+                    id,
+                    displayName: null,
+                    routeability: ROUTING_POLICY.modelRouteability(provider, id)
+                }));
+                persistedProviderModels.delete(provider);
+                ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+                this.states.set(provider, {
+                    status: "declared",
+                    source: COPILOT_MODEL_DECLARATION_SOURCE,
+                    models
+                });
+                continue;
+            }
+            const adapter = this.adapters[provider];
+            if (!adapter) {
+                persistedProviderModels.delete(provider);
+                ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+                this.states.set(provider, unavailable(null, null, "No machine-readable model discovery adapter is configured for this provider."));
+                continue;
+            }
+            const persisted = persistedProviderModels.get(provider);
+            if (persisted) {
+                const models = persisted.models.map(
+                    (model) =>
+                        ({
+                            ...model,
+                            routeability: ROUTING_POLICY.modelRouteability(provider, model.id)
+                        }) satisfies ControlApiDiscoveredProviderModel
+                );
+                const reason = persisted.reason
+                    ? `Runtime restarted before a current listing was confirmed. Last refresh: ${persisted.reason}`
+                    : "Runtime restarted; the last-known provider listing awaits fresh confirmation.";
+                this.states.set(provider, {
+                    status: "stale",
+                    source: persisted.source,
+                    observedAt: persisted.observedAt,
+                    lastAttemptAt: persisted.lastAttemptAt,
+                    reason,
+                    models
+                });
+                ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+                continue;
+            }
+            this.states.set(
+                provider,
+                unavailable(
+                    adapter.source,
+                    null,
+                    isInvalidPersistedProviderModels
+                        ? "The persisted model snapshot was invalid and was discarded; waiting for a fresh provider listing."
+                        : "Model availability has not been observed yet."
+                )
+            );
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+        }
     }
-  }
 
-  snapshot(): ControlApiProviderModelsResponse {
-    return {
-      schema: CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
-      source: "runtime-provider-discovery",
-      providers: [...this.providerIds()]
-        .sort(MODEL_DISCOVERY_COLLATOR.compare)
-        .map((provider) => ({
-          provider,
-          discovery:
-            this.states.get(provider) ??
-            unavailable(
-              null,
-              null,
-              "Provider model availability was not observed."
-            )
-        }))
-    };
-  }
-
-  start(): void {
-    if (this.stopped || this.refreshTimer !== null) return;
-    void this.refresh();
-    this.refreshTimer = setInterval(
-      () => void this.refresh(),
-      this.refreshIntervalMs
-    );
-    this.refreshTimer.unref();
-  }
-
-  stop(): void {
-    this.stopped = true;
-    if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
-    this.refreshTimer = null;
-    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-    this.retryTimer = null;
-    this.abortController?.abort();
-    for (const provider of this.providerIds()) {
-      ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+    snapshot(): ControlApiProviderModelsResponse {
+        return {
+            schema: CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
+            source: "runtime-provider-discovery",
+            providers: [...this.providerIds()].sort(MODEL_DISCOVERY_COLLATOR.compare).map((provider) => ({
+                provider,
+                discovery: this.states.get(provider) ?? unavailable(null, null, "Provider model availability was not observed.")
+            }))
+        };
     }
-  }
 
-  refresh(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    if (this.refreshInFlight) return this.refreshInFlight;
-    const abortController = new AbortController();
-    this.abortController = abortController;
-    this.refreshInFlight = this.refreshProviders(abortController.signal)
-      .then((unconfirmed) => this.scheduleRetry(unconfirmed))
-      .finally(() => {
-        this.refreshInFlight = null;
-        if (this.abortController === abortController)
-          this.abortController = null;
-      });
-    return this.refreshInFlight;
-  }
+    start(): void {
+        if (this.stopped || this.refreshTimer !== null) return;
+        void this.refresh();
+        this.refreshTimer = setInterval(() => void this.refresh(), this.refreshIntervalMs);
+        this.refreshTimer.unref();
+    }
 
-  /**
+    stop(): void {
+        this.stopped = true;
+        if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
+        this.refreshTimer = null;
+        if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        this.abortController?.abort();
+        for (const provider of this.providerIds()) {
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+        }
+    }
+
+    refresh(): Promise<void> {
+        if (this.stopped) return Promise.resolve();
+        if (this.refreshInFlight) return this.refreshInFlight;
+        const abortController = new AbortController();
+        this.abortController = abortController;
+        this.refreshInFlight = this.refreshProviders(abortController.signal)
+            .then((unconfirmed) => this.scheduleRetry(unconfirmed))
+            .finally(() => {
+                this.refreshInFlight = null;
+                if (this.abortController === abortController) this.abortController = null;
+            });
+        return this.refreshInFlight;
+    }
+
+    /**
   Retry soon after a listing that did not confirm a provider's models.
   
   The periodic refresh is every 15 minutes, so one failed listing -- the
@@ -977,191 +807,149 @@ export class ProviderModelDiscoveryService {
   never been observed. A failed or empty listing is retried at 30 s,
   doubling to the refresh interval, until every provider confirms.
   */
-  private scheduleRetry(unconfirmed: number): void {
-    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-    this.retryTimer = null;
-    if (unconfirmed === 0 || this.stopped) {
-      this.retryAttempt = 0;
-      return;
+    private scheduleRetry(unconfirmed: number): void {
+        if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        if (unconfirmed === 0 || this.stopped) {
+            this.retryAttempt = 0;
+            return;
+        }
+        const delay = Math.min(this.retryBaseMs * 2 ** this.retryAttempt, this.refreshIntervalMs);
+        this.retryAttempt += 1;
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            void this.refresh();
+        }, delay);
+        this.retryTimer.unref();
     }
-    const delay = Math.min(
-      this.retryBaseMs * 2 ** this.retryAttempt,
-      this.refreshIntervalMs
-    );
-    this.retryAttempt += 1;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      void this.refresh();
-    }, delay);
-    this.retryTimer.unref();
-  }
 
-  /**
+    /**
   Re-read one provider's listing now, as an operator's provider check does,
   and return its discovery state afterwards. A declaration needs no probe.
   A provider with no listing or declaration returns null.
   */
-  async refreshProvider(
-    provider: string
-  ): Promise<ControlApiProviderModelDiscovery | null> {
-    if (this.stopped) return null;
-    const state = this.states.get(provider);
-    if (state?.status === "declared") return state;
-    if (!Object.hasOwn(this.adapters, provider)) return null;
-    await this.refreshProviders(
-      AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS),
-      [provider]
-    );
-    return this.states.get(provider) ?? null;
-  }
+    async refreshProvider(provider: string): Promise<ControlApiProviderModelDiscovery | null> {
+        if (this.stopped) return null;
+        const state = this.states.get(provider);
+        if (state?.status === "declared") return state;
+        if (!Object.hasOwn(this.adapters, provider)) return null;
+        await this.refreshProviders(AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS), [provider]);
+        return this.states.get(provider) ?? null;
+    }
 
-  /**
+    /**
   Refresh providers; resolves to how many did not confirm their models.
   */
-  private async refreshProviders(
-    signal: AbortSignal,
-    providers: readonly string[] = this.providerIds()
-  ): Promise<number> {
-    let unconfirmed = 0;
-    await Promise.all(
-      providers.map(async (provider) => {
-        const adapter = this.adapters[provider];
-        const previous = this.states.get(provider);
-        if (!adapter || previous?.status === "declared") return;
-        const attemptedAt = this.now().toISOString();
-        try {
-          const discovered = await adapter.discover(signal);
-          if (this.stopped || signal.aborted) return;
-          const ids = new Set<string>();
-          const models = discovered.map((model) => {
-            if (!MODEL_ID_PATTERN.test(model.id) || ids.has(model.id)) {
-              throw new Error(
-                "Provider model source returned an invalid or duplicate ID."
-              );
-            }
-            ids.add(model.id);
-            return {
-              id: model.id,
-              displayName: model.displayName,
-              routeability: ROUTING_POLICY.modelRouteability(provider, model.id)
-            } satisfies ControlApiDiscoveredProviderModel;
-          });
-          if (models.length > MAX_DISCOVERED_MODELS) {
-            throw new Error(
-              "Provider model source exceeded the model-count bound."
-            );
-          }
-          // A listing with no models says nothing the last listing did not:
-          // a provider that listed models has not lost all of them between
-          // two reads. Keep the last non-empty listing and ask again.
-          const previousModels =
-            previous &&
-            (previous.status === "observed" || previous.status === "stale")
-              ? previous.models
-              : [];
-          if (previous && models.length === 0 && previousModels.length > 0) {
-            unconfirmed += 1;
-            this.states.set(provider, {
-              status: "stale",
-              source: adapter.source,
-              observedAt:
-                "observedAt" in previous ? previous.observedAt : attemptedAt,
-              lastAttemptAt: attemptedAt,
-              reason:
-                "The provider listed no models; keeping the last non-empty listing until it lists models again.",
-              models: previousModels
-            });
-            ROUTING_POLICY.setDiscoveredProviderModels(
-              provider,
-              previousModels
-            );
-            this.persistCurrentState(provider);
-            return;
-          }
-          if (models.length === 0) unconfirmed += 1;
-          else this.onSignIn?.(provider, null);
-          const observedAt = this.now().toISOString();
-          this.states.set(provider, {
-            status: "observed",
-            source: adapter.source,
-            observedAt,
-            lastAttemptAt: attemptedAt,
-            models
-          });
-          ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
-          this.persistCurrentState(provider);
-        } catch (error) {
-          if (this.stopped || signal.aborted) return;
-          unconfirmed += 1;
-          this.recordListingFailure(
-            provider,
-            adapter,
-            previous,
-            attemptedAt,
-            error
-          );
-        }
-      })
-    );
-    return unconfirmed;
-  }
+    private async refreshProviders(signal: AbortSignal, providers: readonly string[] = this.providerIds()): Promise<number> {
+        let unconfirmed = 0;
+        await Promise.all(
+            providers.map(async (provider) => {
+                const adapter = this.adapters[provider];
+                const previous = this.states.get(provider);
+                if (!adapter || previous?.status === "declared") return;
+                const attemptedAt = this.now().toISOString();
+                try {
+                    const discovered = await adapter.discover(signal);
+                    if (this.stopped || signal.aborted) return;
+                    const ids = new Set<string>();
+                    const models = discovered.map((model) => {
+                        if (!MODEL_ID_PATTERN.test(model.id) || ids.has(model.id)) {
+                            throw new Error("Provider model source returned an invalid or duplicate ID.");
+                        }
+                        ids.add(model.id);
+                        return {
+                            id: model.id,
+                            displayName: model.displayName,
+                            routeability: ROUTING_POLICY.modelRouteability(provider, model.id)
+                        } satisfies ControlApiDiscoveredProviderModel;
+                    });
+                    if (models.length > MAX_DISCOVERED_MODELS) {
+                        throw new Error("Provider model source exceeded the model-count bound.");
+                    }
+                    // A listing with no models says nothing the last listing did not:
+                    // a provider that listed models has not lost all of them between
+                    // two reads. Keep the last non-empty listing and ask again.
+                    const previousModels = previous && (previous.status === "observed" || previous.status === "stale") ? previous.models : [];
+                    if (previous && models.length === 0 && previousModels.length > 0) {
+                        unconfirmed += 1;
+                        this.states.set(provider, {
+                            status: "stale",
+                            source: adapter.source,
+                            observedAt: "observedAt" in previous ? previous.observedAt : attemptedAt,
+                            lastAttemptAt: attemptedAt,
+                            reason: "The provider listed no models; keeping the last non-empty listing until it lists models again.",
+                            models: previousModels
+                        });
+                        ROUTING_POLICY.setDiscoveredProviderModels(provider, previousModels);
+                        this.persistCurrentState(provider);
+                        return;
+                    }
+                    if (models.length === 0) unconfirmed += 1;
+                    else this.onSignIn?.(provider, null);
+                    const observedAt = this.now().toISOString();
+                    this.states.set(provider, {
+                        status: "observed",
+                        source: adapter.source,
+                        observedAt,
+                        lastAttemptAt: attemptedAt,
+                        models
+                    });
+                    ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+                    this.persistCurrentState(provider);
+                } catch (error) {
+                    if (this.stopped || signal.aborted) return;
+                    unconfirmed += 1;
+                    this.recordListingFailure(provider, adapter, previous, attemptedAt, error);
+                }
+            })
+        );
+        return unconfirmed;
+    }
 
-  /**
+    /**
   A listing that failed: the provider keeps its last listing as stale, or
   has none; a listing refused for a signed-out account is reported too.
   */
-  private recordListingFailure(
-    provider: string,
-    adapter: ProviderModelDiscoveryAdapter,
-    previous: ControlApiProviderModelDiscovery | undefined,
-    attemptedAt: string,
-    error: unknown
-  ): void {
-    if (error instanceof ProviderSignInRequiredError)
-      this.onSignIn?.(provider, error.message);
-    const reason =
-      error instanceof Error
-        ? error.message
-        : "Provider model discovery failed.";
-    if (
-      previous &&
-      (previous.status === "observed" || previous.status === "stale")
-    ) {
-      this.states.set(provider, {
-        status: "stale",
-        source: adapter.source,
-        observedAt: previous.observedAt,
-        lastAttemptAt: attemptedAt,
-        reason,
-        models: previous.models
-      });
-      ROUTING_POLICY.setDiscoveredProviderModels(provider, previous.models);
-      this.persistCurrentState(provider);
-    } else {
-      this.states.set(
-        provider,
-        unavailable(adapter.source, attemptedAt, reason)
-      );
-      ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+    private recordListingFailure(
+        provider: string,
+        adapter: ProviderModelDiscoveryAdapter,
+        previous: ControlApiProviderModelDiscovery | undefined,
+        attemptedAt: string,
+        error: unknown
+    ): void {
+        if (error instanceof ProviderSignInRequiredError) this.onSignIn?.(provider, error.message);
+        const reason = error instanceof Error ? error.message : "Provider model discovery failed.";
+        if (previous && (previous.status === "observed" || previous.status === "stale")) {
+            this.states.set(provider, {
+                status: "stale",
+                source: adapter.source,
+                observedAt: previous.observedAt,
+                lastAttemptAt: attemptedAt,
+                reason,
+                models: previous.models
+            });
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, previous.models);
+            this.persistCurrentState(provider);
+        } else {
+            this.states.set(provider, unavailable(adapter.source, attemptedAt, reason));
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+        }
     }
-  }
 
-  private persistCurrentState(provider: string): void {
-    const state = this.states.get(provider);
-    if (state?.status !== "observed" && state?.status !== "stale") return;
-    persistedProviderModels.set(provider, {
-      source: state.source,
-      observedAt: state.observedAt,
-      lastAttemptAt: state.lastAttemptAt,
-      reason: state.status === "stale" ? state.reason : null,
-      models: state.models.map(({ id, displayName }) => ({ id, displayName }))
-    });
-    this.onSnapshotChanged?.();
-  }
+    private persistCurrentState(provider: string): void {
+        const state = this.states.get(provider);
+        if (state?.status !== "observed" && state?.status !== "stale") return;
+        persistedProviderModels.set(provider, {
+            source: state.source,
+            observedAt: state.observedAt,
+            lastAttemptAt: state.lastAttemptAt,
+            reason: state.status === "stale" ? state.reason : null,
+            models: state.models.map(({ id, displayName }) => ({ id, displayName }))
+        });
+        this.onSnapshotChanged?.();
+    }
 }
 
-export function createProviderModelDiscoveryService(
-  options: ProviderModelDiscoveryOptions = {}
-): ProviderModelDiscoveryService {
-  return new ProviderModelDiscoveryService(options);
+export function createProviderModelDiscoveryService(options: ProviderModelDiscoveryOptions = {}): ProviderModelDiscoveryService {
+    return new ProviderModelDiscoveryService(options);
 }

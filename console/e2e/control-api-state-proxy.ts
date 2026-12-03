@@ -18,29 +18,17 @@ responses are synthetic and complete. This one only ever *degrades* the
 answer it forwards, and it always answers the control route honestly, so a
 spec that flips the state and puts it back is leaving no trace.
 */
-import {
-  createServer,
-  type IncomingMessage,
-  type ServerResponse
-} from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 
 const PORT = Number(process.env.AUTODEV_STATE_PROXY_PORT ?? 4370);
-const UPSTREAM =
-  process.env.AUTODEV_STATE_PROXY_UPSTREAM ?? "http://127.0.0.1:4368";
+const UPSTREAM = process.env.AUTODEV_STATE_PROXY_UPSTREAM ?? "http://127.0.0.1:4368";
 
 /**
 The states a service can be in when the Console asks it a question.
 */
-const STATES = [
-  "normal",
-  "slow",
-  "unavailable",
-  "unauthorized",
-  "error",
-  "catalogue-invalid"
-] as const;
+const STATES = ["normal", "slow", "unavailable", "unauthorized", "error", "catalogue-invalid"] as const;
 
 type ProxyState = (typeof STATES)[number];
 
@@ -56,39 +44,31 @@ waited with it. The proxy's own deadline is longer than the Console's
 five-second one on purpose -- the Console's deadline is the one that
 should normally fire, and this is the backstop for a read that outlives it.
 */
-const UPSTREAM_TIMEOUT_MS = Number(
-  process.env.AUTODEV_STATE_PROXY_UPSTREAM_TIMEOUT_MS ?? 10_000
-);
+const UPSTREAM_TIMEOUT_MS = Number(process.env.AUTODEV_STATE_PROXY_UPSTREAM_TIMEOUT_MS ?? 10_000);
 
 const proxyState: { current: ProxyState } = { current: "normal" };
 
 function readProxyState(): ProxyState {
-  return proxyState.current;
+    return proxyState.current;
 }
 
 function isProxyState(value: unknown): value is ProxyState {
-  return (
-    typeof value === "string" && (STATES as readonly string[]).includes(value)
-  );
+    return typeof value === "string" && (STATES as readonly string[]).includes(value);
 }
 
-function sendJson(
-  response: ServerResponse,
-  status: number,
-  body: unknown
-): void {
-  const encoded = Buffer.from(JSON.stringify(body));
-  response.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": encoded.length
-  });
-  response.end(encoded);
+function sendJson(response: ServerResponse, status: number, body: unknown): void {
+    const encoded = Buffer.from(JSON.stringify(body));
+    response.writeHead(status, {
+        "content-type": "application/json",
+        "content-length": encoded.length
+    });
+    response.end(encoded);
 }
 
 async function readBody(request: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks).toString("utf8");
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -98,8 +78,8 @@ A header that arrived more than once arrives as an array, and an array is
 not a header value: the first one is the one the caller meant.
 */
 function headerValue(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? "";
-  return value ?? "";
+    if (Array.isArray(value)) return value[0] ?? "";
+    return value ?? "";
 }
 
 /**
@@ -107,30 +87,30 @@ The answer a degraded service gives, in the Control API's own error
 envelope, so the Console reads the code the envelope carries.
 */
 function degradedAnswer(degraded: ProxyState): {
-  readonly status: number;
-  readonly body: unknown;
+    readonly status: number;
+    readonly body: unknown;
 } {
-  if (degraded === "unauthorized")
+    if (degraded === "unauthorized")
+        return {
+            status: 401,
+            body: {
+                error: {
+                    message: "The Control API refused this reader's credential.",
+                    type: "autodev_control_api_error",
+                    code: "autodev_control_api_unauthorized"
+                }
+            }
+        };
     return {
-      status: 401,
-      body: {
-        error: {
-          message: "The Control API refused this reader's credential.",
-          type: "autodev_control_api_error",
-          code: "autodev_control_api_unauthorized"
+        status: 503,
+        body: {
+            error: {
+                message: "The Control API is not available right now.",
+                type: "autodev_control_api_error",
+                code: "autodev_control_api_unavailable"
+            }
         }
-      }
     };
-  return {
-    status: 503,
-    body: {
-      error: {
-        message: "The Control API is not available right now.",
-        type: "autodev_control_api_error",
-        code: "autodev_control_api_unavailable"
-      }
-    }
-  };
 }
 
 /**
@@ -144,12 +124,12 @@ That is a state the transport-level degradations above cannot express,
 because they replace the answer instead of describing it.
 */
 const CATALOGUE_ROUTES: Readonly<Record<string, string>> = {
-  "/control/agents": ".rulesync/agents.jsonc",
-  "/control/hooks": ".rulesync/hooks.jsonc",
-  "/control/mcps": ".rulesync/mcp.jsonc",
-  "/control/permissions": "config/config.autodev.toml",
-  "/control/prompts": ".rulesync/prompts",
-  "/control/skills": ".rulesync/skills"
+    "/control/agents": ".rulesync/agents.jsonc",
+    "/control/hooks": ".rulesync/hooks.jsonc",
+    "/control/mcps": ".rulesync/mcp.jsonc",
+    "/control/permissions": "config/config.autodev.toml",
+    "/control/prompts": ".rulesync/prompts",
+    "/control/skills": ".rulesync/skills"
 };
 
 /**
@@ -160,200 +140,190 @@ not be applied declares nothing that may be shown, and leaving the entries
 in place would let a page render a thing the Runtime has disowned.
 */
 function brokenCatalogue(pathname: string, body: unknown): unknown {
-  if (!isRecord(body)) return body;
-  if (pathname === "/control/hooks") {
-    return {
-      ...body,
-      valid: false,
-      issues: [
-        {
-          location: CATALOGUE_ROUTES[pathname] ?? pathname,
-          message: "The hook declaration could not be applied."
-        }
-      ],
-      events: []
-    };
-  }
-  if (pathname === "/control/mcps") {
-    return {
-      ...body,
-      valid: false,
-      issues: [
-        {
-          location: CATALOGUE_ROUTES[pathname] ?? pathname,
-          message: "The MCP declaration could not be applied."
-        }
-      ],
-      servers: []
-    };
-  }
-  if (pathname === "/control/tools") {
-    return {
-      ...body,
-      validity: "invalid",
-      totalTools: null,
-      tools: []
-    };
-  }
-  if (pathname === "/control/skills") {
-    return {
-      ...body,
-      valid: false,
-      issues: [
-        {
-          location: CATALOGUE_ROUTES[pathname] ?? pathname,
-          message: "The skill catalogue could not be applied."
-        }
-      ],
-      skills: [],
-      unresolvedAssignments: []
-    };
-  }
-  if (pathname === "/control/prompts") {
-    return {
-      ...body,
-      valid: false,
-      issues: [
-        {
-          location: CATALOGUE_ROUTES[pathname] ?? pathname,
-          message: "The prompt catalogue could not be applied."
-        }
-      ],
-      totalCommands: null,
-      commands: []
-    };
-  }
-  if (pathname === "/control/agents") {
-    // The agent catalogue is the execution contract's roles, so an unread
-    // contract is an unread catalogue -- and the response says which of the
-    // two it is.
-    return {
-      ...body,
-      executionContractObserved: false,
-      totalAgents: null,
-      agents: []
-    };
-  }
-  if (pathname === "/control/permissions") {
-    // The role matrices are the execution contract's roles, for the same
-    // reason: an unread contract leaves no matrix and is not an empty one.
-    return {
-      ...body,
-      executionContractObserved: false,
-      rolePermissions: {}
-    };
-  }
-  return body;
+    if (!isRecord(body)) return body;
+    if (pathname === "/control/hooks") {
+        return {
+            ...body,
+            valid: false,
+            issues: [
+                {
+                    location: CATALOGUE_ROUTES[pathname] ?? pathname,
+                    message: "The hook declaration could not be applied."
+                }
+            ],
+            events: []
+        };
+    }
+    if (pathname === "/control/mcps") {
+        return {
+            ...body,
+            valid: false,
+            issues: [
+                {
+                    location: CATALOGUE_ROUTES[pathname] ?? pathname,
+                    message: "The MCP declaration could not be applied."
+                }
+            ],
+            servers: []
+        };
+    }
+    if (pathname === "/control/tools") {
+        return {
+            ...body,
+            validity: "invalid",
+            totalTools: null,
+            tools: []
+        };
+    }
+    if (pathname === "/control/skills") {
+        return {
+            ...body,
+            valid: false,
+            issues: [
+                {
+                    location: CATALOGUE_ROUTES[pathname] ?? pathname,
+                    message: "The skill catalogue could not be applied."
+                }
+            ],
+            skills: [],
+            unresolvedAssignments: []
+        };
+    }
+    if (pathname === "/control/prompts") {
+        return {
+            ...body,
+            valid: false,
+            issues: [
+                {
+                    location: CATALOGUE_ROUTES[pathname] ?? pathname,
+                    message: "The prompt catalogue could not be applied."
+                }
+            ],
+            totalCommands: null,
+            commands: []
+        };
+    }
+    if (pathname === "/control/agents") {
+        // The agent catalogue is the execution contract's roles, so an unread
+        // contract is an unread catalogue -- and the response says which of the
+        // two it is.
+        return {
+            ...body,
+            executionContractObserved: false,
+            totalAgents: null,
+            agents: []
+        };
+    }
+    if (pathname === "/control/permissions") {
+        // The role matrices are the execution contract's roles, for the same
+        // reason: an unread contract leaves no matrix and is not an empty one.
+        return {
+            ...body,
+            executionContractObserved: false,
+            rolePermissions: {}
+        };
+    }
+    return body;
 }
 
-const server = createServer(
-  async (request: IncomingMessage, response: ServerResponse) => {
+const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/__state") {
-      if (request.method === "GET") {
-        sendJson(response, 200, { state: proxyState.current });
-        return;
-      }
-      if (request.method === "POST") {
-        const raw = await readBody(request);
-        let requested: unknown;
-        try {
-          requested = (JSON.parse(raw) as { readonly state?: unknown }).state;
-        } catch {
-          sendJson(response, 400, { error: "the state must be sent as JSON" });
-          return;
+        if (request.method === "GET") {
+            sendJson(response, 200, { state: proxyState.current });
+            return;
         }
-        if (!isProxyState(requested)) {
-          sendJson(response, 400, { error: `unknown state`, states: STATES });
-          return;
+        if (request.method === "POST") {
+            const raw = await readBody(request);
+            let requested: unknown;
+            try {
+                requested = (JSON.parse(raw) as { readonly state?: unknown }).state;
+            } catch {
+                sendJson(response, 400, { error: "the state must be sent as JSON" });
+                return;
+            }
+            if (!isProxyState(requested)) {
+                sendJson(response, 400, { error: `unknown state`, states: STATES });
+                return;
+            }
+            proxyState.current = requested;
+            sendJson(response, 200, { state: proxyState.current });
+            return;
         }
-        proxyState.current = requested;
-        sendJson(response, 200, { state: proxyState.current });
+        response.writeHead(405).end();
         return;
-      }
-      response.writeHead(405).end();
-      return;
     }
     if (proxyState.current === "unavailable") {
-      // A service that is down does not answer at all: the connection is
-      // closed without a response, which is what the Console sees when the
-      // Control API is not listening.
-      request.socket.destroy();
-      return;
+        // A service that is down does not answer at all: the connection is
+        // closed without a response, which is what the Console sees when the
+        // Control API is not listening.
+        request.socket.destroy();
+        return;
     }
     if (proxyState.current === "slow") {
-      // A service that is up but slow: the answer is the healthy one, it just
-      // arrives late, which is the state a page has to show something for
-      // while it waits.
-      await new Promise((resolve) => {
-        setTimeout(resolve, DELAY_MS);
-      });
+        // A service that is up but slow: the answer is the healthy one, it just
+        // arrives late, which is the state a page has to show something for
+        // while it waits.
+        await new Promise((resolve) => {
+            setTimeout(resolve, DELAY_MS);
+        });
     }
     // The fixture may have changed state during the simulated delay.
     const state = readProxyState();
     if (["unavailable", "unauthorized", "error"].includes(state)) {
-      const answer = degradedAnswer(state);
-      sendJson(response, answer.status, answer.body);
-      return;
+        const answer = degradedAnswer(state);
+        sendJson(response, answer.status, answer.body);
+        return;
     }
     let upstream: Response | null;
     try {
-      upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
-        method: request.method ?? "GET",
-        headers: {
-          authorization: headerValue(request.headers.authorization),
-          "x-autodev-actor": headerValue(request.headers["x-autodev-actor"]),
-          "content-type":
-            headerValue(request.headers["content-type"]) || "application/json",
-          // One connection per forwarded request. A pooled connection can be one
-          // the service has already closed, and a request written into a closed
-          // connection is never answered -- the caller waits for an answer that
-          // cannot arrive. The traffic here is a test fixture's, so the
-          // connection cost is not worth a hang.
-          connection: "close"
-        },
-        body:
-          request.method === "GET" || request.method === "HEAD"
-            ? null
-            : await readBody(request),
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-      });
+        upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
+            method: request.method ?? "GET",
+            headers: {
+                authorization: headerValue(request.headers.authorization),
+                "x-autodev-actor": headerValue(request.headers["x-autodev-actor"]),
+                "content-type": headerValue(request.headers["content-type"]) || "application/json",
+                // One connection per forwarded request. A pooled connection can be one
+                // the service has already closed, and a request written into a closed
+                // connection is never answered -- the caller waits for an answer that
+                // cannot arrive. The traffic here is a test fixture's, so the
+                // connection cost is not worth a hang.
+                connection: "close"
+            },
+            body: request.method === "GET" || request.method === "HEAD" ? null : await readBody(request),
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+        });
     } catch {
-      upstream = null;
+        upstream = null;
     }
     if (upstream === null) {
-      // The service this proxy stands in front of is not there, or it did not
-      // answer in time. That is a state the Console has to answer for, not a
-      // reason for the proxy to fall over: a harness that dies with its
-      // upstream cannot measure the degraded states it exists to measure.
-      const answer = degradedAnswer("unavailable");
-      sendJson(response, answer.status, answer.body);
-      return;
+        // The service this proxy stands in front of is not there, or it did not
+        // answer in time. That is a state the Console has to answer for, not a
+        // reason for the proxy to fall over: a harness that dies with its
+        // upstream cannot measure the degraded states it exists to measure.
+        const answer = degradedAnswer("unavailable");
+        sendJson(response, answer.status, answer.body);
+        return;
     }
     const payload = Buffer.from(await upstream.arrayBuffer());
     if (proxyState.current === "catalogue-invalid") {
-      // The service answered, and the answer says the catalogue could not be
-      // applied. The transport is healthy, so the answer is forwarded with the
-      // catalogue broken in it -- the state a page has to answer for.
-      const contentType = upstream.headers.get("content-type") ?? "";
-      if (contentType.includes("application/json")) {
-        const broken = brokenCatalogue(
-          url.pathname,
-          JSON.parse(payload.toString("utf8")) as unknown
-        );
-        sendJson(response, upstream.status, broken);
-        return;
-      }
+        // The service answered, and the answer says the catalogue could not be
+        // applied. The transport is healthy, so the answer is forwarded with the
+        // catalogue broken in it -- the state a page has to answer for.
+        const contentType = upstream.headers.get("content-type") ?? "";
+        if (contentType.includes("application/json")) {
+            const broken = brokenCatalogue(url.pathname, JSON.parse(payload.toString("utf8")) as unknown);
+            sendJson(response, upstream.status, broken);
+            return;
+        }
     }
     response.writeHead(upstream.status, {
-      "content-type":
-        upstream.headers.get("content-type") ?? "application/json",
-      "content-length": payload.length
+        "content-type": upstream.headers.get("content-type") ?? "application/json",
+        "content-length": payload.length
     });
     response.end(payload);
-  }
-);
+});
 
 server.listen(PORT, "127.0.0.1", () => {
-  process.stdout.write(`control api state proxy on ${String(PORT)}\n`);
+    process.stdout.write(`control api state proxy on ${String(PORT)}\n`);
 });

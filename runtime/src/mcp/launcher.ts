@@ -3,32 +3,29 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {
-  isPathWithin,
-  pathsOverlap,
-  physicalPath
-} from "@simulatorlife/autodev-data/files";
+import { isPathWithin, pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
-  isExecutable,
-  resolveCocoIndexBinary,
-  resolveCodeGraphContextBinary,
-  resolveRuntimePackageBin,
-  runtimeBinDirectory
+    isExecutable,
+    resolveCocoIndexBinary,
+    resolveCodeGraphContextBinary,
+    resolveRuntimePackageBin,
+    runtimeBinDirectory
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { declaredDelegatedRoleNames } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { resolveSkillRoots } from "@simulatorlife/autodev-runtime/shared/skill-reads";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import {
-  MCP_FILESYSTEM_READ_ONLY_ENV,
-  MCP_FILESYSTEM_WORKSPACE_ONLY_ENV,
-  MCP_SERVER_CODEGRAPHCONTEXT,
-  MCP_SERVER_COMMANDS,
-  MCP_SERVER_FILESYSTEM,
-  MCP_SERVER_GITHUB,
-  MCP_SERVER_PLAYTEST,
-  MCP_SERVER_XACPX
+    MCP_FILESYSTEM_READ_ONLY_ENV,
+    MCP_FILESYSTEM_WORKSPACE_ONLY_ENV,
+    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_COMMANDS,
+    MCP_SERVER_FILESYSTEM,
+    MCP_SERVER_GITHUB,
+    MCP_SERVER_PLAYTEST,
+    MCP_SERVER_XACPX
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
@@ -42,15 +39,15 @@ The Runtime source directory this launcher module belongs to.
 const RUNTIME_SOURCE_DIRECTORY = path.resolve(import.meta.dirname, "..");
 
 export type McpName =
-  | "lsp"
-  | "playwright"
-  | "cocoindex-code"
-  | typeof MCP_SERVER_CODEGRAPHCONTEXT
-  | typeof MCP_SERVER_COMMANDS
-  | typeof MCP_SERVER_FILESYSTEM
-  | typeof MCP_SERVER_GITHUB
-  | typeof MCP_SERVER_PLAYTEST
-  | typeof MCP_SERVER_XACPX;
+    | "lsp"
+    | "playwright"
+    | "cocoindex-code"
+    | typeof MCP_SERVER_CODEGRAPHCONTEXT
+    | typeof MCP_SERVER_COMMANDS
+    | typeof MCP_SERVER_FILESYSTEM
+    | typeof MCP_SERVER_GITHUB
+    | typeof MCP_SERVER_PLAYTEST
+    | typeof MCP_SERVER_XACPX;
 /**
 `pathPrepend` holds directories the server needs ahead of the caller's PATH.
 lsp-mcp-server spawns its language servers (`typescript-language-server`)
@@ -59,9 +56,9 @@ AutoDev's `node_modules/.bin`: without it every TypeScript request fails with
 ENOENT and lsp-mcp-server exits, which Codex reports as "Transport closed".
 */
 export interface McpCommand {
-  binary: string;
-  args: string[];
-  pathPrepend: string[];
+    binary: string;
+    args: string[];
+    pathPrepend: string[];
 }
 
 /**
@@ -74,117 +71,91 @@ has to tell the servers it starts the user's own home, or the launcher looks
 for `ccc` and `codegraphcontext` in a home that holds neither and reports
 both as missing.
 */
-export function resolveMcpCommand(
-  name: string,
-  environment: NodeJS.ProcessEnv = process.env
-): McpCommand {
-  const tool = name as McpName;
-  // Every Node-based server runs from the Runtime's own dependency tree with
-  // the current Node: the walk starts at this module, so an installed Runtime
-  // runs its protected closure and no configured root or caller PATH can swap
-  // the executable for one from an editable checkout.
-  const node = process.execPath;
-  const nodeBin = path.dirname(node);
-  if (tool === "lsp") {
-    const languageServers = runtimeBinDirectory("typescript-language-server");
-    return {
-      binary: node,
-      args: [resolveRuntimePackageBin("lsp-mcp-server", "lsp-mcp-server")],
-      pathPrepend: [...(languageServers ? [languageServers] : []), nodeBin]
-    };
-  }
-  if (tool === "playwright")
-    return {
-      binary: node,
-      args: [
-        resolveRuntimePackageBin("@playwright/mcp", "playwright-mcp"),
-        ...(environment.AUTODEV_PLAYWRIGHT_HEADED === "1"
-          ? []
-          : ["--headless"]),
-        "--no-sandbox",
-        "--isolated"
-      ],
-      pathPrepend: []
-    };
-  if (tool === MCP_SERVER_FILESYSTEM)
-    // `runMcp` supplies the workspace and any local read roots. A read-only
-    // role's server lists only the tools that cannot change the filesystem.
-    return {
-      binary: node,
-      args: [
-        resolveRuntimePackageBin(
-          "@modelcontextprotocol/server-filesystem",
-          "mcp-server-filesystem"
-        ),
-        ...(environment[MCP_FILESYSTEM_READ_ONLY_ENV] === "1"
-          ? ["--read-only"]
-          : [])
-      ],
-      pathPrepend: [nodeBin]
-    };
-  if (tool === "cocoindex-code") {
-    const binary = resolveCocoIndexBinary(environment);
-    if (!binary)
-      throw new Error(
-        "AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN"
-      );
-    return { binary, args: ["mcp"], pathPrepend: [] };
-  }
-  if (tool === MCP_SERVER_CODEGRAPHCONTEXT) {
-    const binary = resolveCodeGraphContextBinary(environment);
-    if (!binary)
-      throw new Error(
-        "AutoDev CodeGraphContext MCP binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
-      );
-    return { binary, args: ["mcp", "start"], pathPrepend: [] };
-  }
-  if (tool === MCP_SERVER_GITHUB) {
-    return {
-      binary: node,
-      args: [
-        resolveRuntimePackageBin(
-          "@modelcontextprotocol/server-github",
-          "mcp-server-github"
-        )
-      ],
-      pathPrepend: [nodeBin]
-    };
-  }
-  if (tool === MCP_SERVER_XACPX) {
-    const arguments_ = [
-      resolveRuntimePackageBin("@ganglion/xacpx", "xacpx"),
-      "mcp-stdio"
-    ];
-    const coordinatorSession =
-      environment.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
-    if (coordinatorSession)
-      arguments_.push("--coordinator-session", coordinatorSession);
-    const xacpxWorkspace = environment.AUTODEV_XACPX_WORKSPACE?.trim();
-    if (xacpxWorkspace) arguments_.push("--workspace", xacpxWorkspace);
-    const acpBins = runtimeBinDirectory("@ganglion/xacpx");
-    return {
-      binary: node,
-      args: arguments_,
-      pathPrepend: [...(acpBins ? [acpBins] : []), nodeBin]
-    };
-  }
-  if (tool === MCP_SERVER_COMMANDS) {
-    // Runtime-owned servers are this launcher's own sibling modules, so the
-    // code that runs is the tree the launcher itself was loaded from.
-    return {
-      binary: node,
-      args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/commands-main.ts")],
-      pathPrepend: [nodeBin]
-    };
-  }
-  if (tool === MCP_SERVER_PLAYTEST || tool === "playtest") {
-    return {
-      binary: node,
-      args: [path.join(RUNTIME_SOURCE_DIRECTORY, "playtesting/mcp-main.ts")],
-      pathPrepend: []
-    };
-  }
-  throw new Error(`unsupported AutoDev MCP: ${name || "<missing>"}`);
+export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv = process.env): McpCommand {
+    const tool = name as McpName;
+    // Every Node-based server runs from the Runtime's own dependency tree with
+    // the current Node: the walk starts at this module, so an installed Runtime
+    // runs its protected closure and no configured root or caller PATH can swap
+    // the executable for one from an editable checkout.
+    const node = process.execPath;
+    const nodeBin = path.dirname(node);
+    if (tool === "lsp") {
+        const languageServers = runtimeBinDirectory("typescript-language-server");
+        return {
+            binary: node,
+            args: [resolveRuntimePackageBin("lsp-mcp-server", "lsp-mcp-server")],
+            pathPrepend: [...(languageServers ? [languageServers] : []), nodeBin]
+        };
+    }
+    if (tool === "playwright")
+        return {
+            binary: node,
+            args: [
+                resolveRuntimePackageBin("@playwright/mcp", "playwright-mcp"),
+                ...(environment.AUTODEV_PLAYWRIGHT_HEADED === "1" ? [] : ["--headless"]),
+                "--no-sandbox",
+                "--isolated"
+            ],
+            pathPrepend: []
+        };
+    if (tool === MCP_SERVER_FILESYSTEM)
+        // `runMcp` supplies the workspace and any local read roots. A read-only
+        // role's server lists only the tools that cannot change the filesystem.
+        return {
+            binary: node,
+            args: [
+                resolveRuntimePackageBin("@modelcontextprotocol/server-filesystem", "mcp-server-filesystem"),
+                ...(environment[MCP_FILESYSTEM_READ_ONLY_ENV] === "1" ? ["--read-only"] : [])
+            ],
+            pathPrepend: [nodeBin]
+        };
+    if (tool === "cocoindex-code") {
+        const binary = resolveCocoIndexBinary(environment);
+        if (!binary) throw new Error("AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN");
+        return { binary, args: ["mcp"], pathPrepend: [] };
+    }
+    if (tool === MCP_SERVER_CODEGRAPHCONTEXT) {
+        const binary = resolveCodeGraphContextBinary(environment);
+        if (!binary) throw new Error("AutoDev CodeGraphContext MCP binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
+        return { binary, args: ["mcp", "start"], pathPrepend: [] };
+    }
+    if (tool === MCP_SERVER_GITHUB) {
+        return {
+            binary: node,
+            args: [resolveRuntimePackageBin("@modelcontextprotocol/server-github", "mcp-server-github")],
+            pathPrepend: [nodeBin]
+        };
+    }
+    if (tool === MCP_SERVER_XACPX) {
+        const arguments_ = [resolveRuntimePackageBin("@ganglion/xacpx", "xacpx"), "mcp-stdio"];
+        const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
+        if (coordinatorSession) arguments_.push("--coordinator-session", coordinatorSession);
+        const xacpxWorkspace = environment.AUTODEV_XACPX_WORKSPACE?.trim();
+        if (xacpxWorkspace) arguments_.push("--workspace", xacpxWorkspace);
+        const acpBins = runtimeBinDirectory("@ganglion/xacpx");
+        return {
+            binary: node,
+            args: arguments_,
+            pathPrepend: [...(acpBins ? [acpBins] : []), nodeBin]
+        };
+    }
+    if (tool === MCP_SERVER_COMMANDS) {
+        // Runtime-owned servers are this launcher's own sibling modules, so the
+        // code that runs is the tree the launcher itself was loaded from.
+        return {
+            binary: node,
+            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/commands-main.ts")],
+            pathPrepend: [nodeBin]
+        };
+    }
+    if (tool === MCP_SERVER_PLAYTEST || tool === "playtest") {
+        return {
+            binary: node,
+            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "playtesting/mcp-main.ts")],
+            pathPrepend: []
+        };
+    }
+    throw new Error(`unsupported AutoDev MCP: ${name || "<missing>"}`);
 }
 
 /**
@@ -202,24 +173,12 @@ repository's own skills stay as editable as the rest of it.
 directories: a client that sends its own roots can narrow them, never widen
 them past the workspace.
 */
-export function filesystemDirectoryArguments(
-  workspace: string,
-  repositoryRoot: string,
-  home = homedir()
-): string[] {
-  const root = physicalPath(workspace);
-  const readOnly = [
-    ...new Set([
-      ...resolveSkillRoots(repositoryRoot).map(physicalPath),
-      ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home)
-    ])
-  ].filter((directory) => !pathsOverlap(directory, root));
-  return [
-    "--confine-roots",
-    ...readOnly.flatMap((directory) => ["--read-only-dir", directory]),
-    "--",
-    root
-  ];
+export function filesystemDirectoryArguments(workspace: string, repositoryRoot: string, home = homedir()): string[] {
+    const root = physicalPath(workspace);
+    const readOnly = [
+        ...new Set([...resolveSkillRoots(repositoryRoot).map(physicalPath), ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home)])
+    ].filter((directory) => !pathsOverlap(directory, root));
+    return ["--confine-roots", ...readOnly.flatMap((directory) => ["--read-only-dir", directory]), "--", root];
 }
 
 /**
@@ -230,20 +189,13 @@ cocoindex-code with no project and no workspace to bind to. Callers that know
 the active workspace say so through `AUTODEV_MCP_WORKSPACE`; without it the
 caller's own directory stays authoritative.
 */
-export function resolveMcpWorkspace(
-  environment: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd()
-): string {
-  const configured = environment.AUTODEV_MCP_WORKSPACE?.trim();
-  if (!configured) return cwd;
-  if (!path.isAbsolute(configured))
-    throw new Error(
-      `AUTODEV_MCP_WORKSPACE must be an absolute path; got "${configured}"`
-    );
-  const workspace = path.resolve(configured);
-  if (!existsSync(workspace))
-    throw new Error(`AUTODEV_MCP_WORKSPACE does not exist: ${workspace}`);
-  return workspace;
+export function resolveMcpWorkspace(environment: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string {
+    const configured = environment.AUTODEV_MCP_WORKSPACE?.trim();
+    if (!configured) return cwd;
+    if (!path.isAbsolute(configured)) throw new Error(`AUTODEV_MCP_WORKSPACE must be an absolute path; got "${configured}"`);
+    const workspace = path.resolve(configured);
+    if (!existsSync(workspace)) throw new Error(`AUTODEV_MCP_WORKSPACE does not exist: ${workspace}`);
+    return workspace;
 }
 
 /**
@@ -258,17 +210,14 @@ workspace under it, skipped initialization, and left `ccc mcp` exiting with
 "Not in an initialized project directory". The launcher follows the same
 physical ancestors and looks for the same marker as `ccc mcp`.
 */
-export function findCocoindexProjectRoot(
-  startDirectory: string
-): string | null {
-  let directory = physicalPath(startDirectory);
-  for (;;) {
-    if (existsSync(path.join(directory, ".cocoindex_code", "settings.yml")))
-      return directory;
-    const parent = path.dirname(directory);
-    if (parent === directory) return null;
-    directory = parent;
-  }
+export function findCocoindexProjectRoot(startDirectory: string): string | null {
+    let directory = physicalPath(startDirectory);
+    for (;;) {
+        if (existsSync(path.join(directory, ".cocoindex_code", "settings.yml"))) return directory;
+        const parent = path.dirname(directory);
+        if (parent === directory) return null;
+        directory = parent;
+    }
 }
 
 /**
@@ -283,30 +232,24 @@ its ancestors and the filesystem root are never a project: initializing one
 would index everything beneath it, so a server started there is refused
 rather than bound to the wrong tree.
 */
-export function resolveCocoindexInitRoot(
-  workspace: string,
-  home: string = homedir()
-): string {
-  const resolvedHome = physicalPath(home);
-  let root = physicalPath(workspace);
-  for (let directory = root; directory !== resolvedHome;) {
-    const parent = path.dirname(directory);
-    if (parent === directory) break;
-    if (
-      existsSync(path.join(directory, ".cocoindex_code", "settings.yml")) ||
-      existsSync(path.join(directory, ".git"))
-    ) {
-      root = directory;
-      break;
+export function resolveCocoindexInitRoot(workspace: string, home: string = homedir()): string {
+    const resolvedHome = physicalPath(home);
+    let root = physicalPath(workspace);
+    for (let directory = root; directory !== resolvedHome;) {
+        const parent = path.dirname(directory);
+        if (parent === directory) break;
+        if (existsSync(path.join(directory, ".cocoindex_code", "settings.yml")) || existsSync(path.join(directory, ".git"))) {
+            root = directory;
+            break;
+        }
+        directory = parent;
     }
-    directory = parent;
-  }
-  const coversHome = isPathWithin(root, resolvedHome);
-  if (coversHome || path.dirname(root) === root)
-    throw new Error(
-      `AutoDev cocoindex-code will not index ${root}: it is the home directory, one of its ancestors or the filesystem root. Start the server inside a project workspace or point AUTODEV_MCP_WORKSPACE at one.`
-    );
-  return root;
+    const coversHome = isPathWithin(root, resolvedHome);
+    if (coversHome || path.dirname(root) === root)
+        throw new Error(
+            `AutoDev cocoindex-code will not index ${root}: it is the home directory, one of its ancestors or the filesystem root. Start the server inside a project workspace or point AUTODEV_MCP_WORKSPACE at one.`
+        );
+    return root;
 }
 
 /**
@@ -316,136 +259,104 @@ launch command (the ChatGPT gateway passes the Commands MCP its role and
 workspace this way); they are passed to the server unchanged.
 */
 export function runMcp(
-  name: string,
-  repositoryRoot: string,
-  environment: NodeJS.ProcessEnv = process.env,
-  serverArguments: readonly string[] = []
+    name: string,
+    repositoryRoot: string,
+    environment: NodeJS.ProcessEnv = process.env,
+    serverArguments: readonly string[] = []
 ): number | Promise<number> {
-  const workspace = resolveMcpWorkspace(environment);
-  if (name === MCP_SERVER_XACPX) {
-    return withXacpxLaunchEnvironment(
-      workspace,
-      {
-        ...environment,
-        XACPX_ORCHESTRATION_SOCKET: resolveXacpxOrchestrationSocketPath(
-          undefined,
-          environment
-        )
-      },
-      declaredDelegatedRoleNames(),
-      (launchEnvironment) =>
-        runMcpCommand(
-          name,
-          repositoryRoot,
-          workspace,
-          launchEnvironment,
-          serverArguments
-        )
-    );
-  }
-  return runMcpCommand(
-    name,
-    repositoryRoot,
-    workspace,
-    environment,
-    serverArguments
-  );
+    const workspace = resolveMcpWorkspace(environment);
+    if (name === MCP_SERVER_XACPX) {
+        return withXacpxLaunchEnvironment(
+            workspace,
+            {
+                ...environment,
+                XACPX_ORCHESTRATION_SOCKET: resolveXacpxOrchestrationSocketPath(undefined, environment)
+            },
+            declaredDelegatedRoleNames(),
+            (launchEnvironment) => runMcpCommand(name, repositoryRoot, workspace, launchEnvironment, serverArguments)
+        );
+    }
+    return runMcpCommand(name, repositoryRoot, workspace, environment, serverArguments);
 }
 
 function runMcpCommand(
-  name: string,
-  repositoryRoot: string,
-  workspace: string,
-  environment: NodeJS.ProcessEnv,
-  serverArguments: readonly string[]
+    name: string,
+    repositoryRoot: string,
+    workspace: string,
+    environment: NodeJS.ProcessEnv,
+    serverArguments: readonly string[]
 ): number | Promise<number> {
-  const command = resolveMcpCommand(name, environment);
-  if (!isExecutable(command.binary))
-    throw new Error(
-      `AutoDev MCP binary is missing or not executable: ${command.binary}`
-    );
-  const childEnvironment =
-    command.pathPrepend.length > 0
-      ? {
-          ...environment,
-          PATH: [...command.pathPrepend, environment.PATH ?? ""]
-            .filter(Boolean)
-            .join(path.delimiter)
-        }
-      : environment;
-  if (name === "cocoindex-code" && !findCocoindexProjectRoot(workspace)) {
-    spawnSync(command.binary, ["init"], {
-      cwd: resolveCocoindexInitRoot(workspace, environment.HOME || homedir()),
-      env: environment,
-      stdio: ["ignore", "ignore", "inherit"]
-    });
-    if (!findCocoindexProjectRoot(workspace))
-      throw new Error(
-        `AutoDev cocoindex-code has no project under ${workspace}; run \`ccc init\` there or point AUTODEV_MCP_WORKSPACE at an initialized project directory.`
-      );
-  }
-  const arguments_ = [
-    ...command.args,
-    ...serverArguments,
-    ...(name === MCP_SERVER_FILESYSTEM
-      ? environment[MCP_FILESYSTEM_WORKSPACE_ONLY_ENV] === "1"
-        ? ["--confine-roots", "--", physicalPath(workspace)]
-        : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir())
-      : [])
-  ];
-  const options = {
-    cwd: workspace,
-    env:
-      name === MCP_SERVER_CODEGRAPHCONTEXT
-        ? codeGraphWorkspaceEnvironment(workspace, childEnvironment)
-        : childEnvironment,
-    stdio: "inherit" as const
-  };
-  if (name === MCP_SERVER_XACPX) {
-    // Keep the launcher alive to dispose its private config after the
-    // vendor process exits. Forward termination even when only the launcher
-    // (rather than its entire process group) receives the signal.
-    return new Promise<number>((resolve, reject) => {
-      const child = spawn(command.binary, arguments_, options);
-      const terminate = () => child.kill("SIGTERM");
-      const interrupt = () => child.kill("SIGINT");
-      const detach = () => {
-        process.off("SIGTERM", terminate);
-        process.off("SIGINT", interrupt);
-      };
-      process.on("SIGTERM", terminate);
-      process.on("SIGINT", interrupt);
-      child.once("error", (error) => {
-        detach();
-        reject(error);
-      });
-      child.once("close", (code) => {
-        detach();
-        resolve(code ?? 1);
-      });
-    });
-  }
-  const result = spawnSync(command.binary, arguments_, options);
-  if (result.error) throw result.error;
-  return result.status ?? 1;
+    const command = resolveMcpCommand(name, environment);
+    if (!isExecutable(command.binary)) throw new Error(`AutoDev MCP binary is missing or not executable: ${command.binary}`);
+    const childEnvironment =
+        command.pathPrepend.length > 0
+            ? {
+                  ...environment,
+                  PATH: [...command.pathPrepend, environment.PATH ?? ""].filter(Boolean).join(path.delimiter)
+              }
+            : environment;
+    if (name === "cocoindex-code" && !findCocoindexProjectRoot(workspace)) {
+        runCommandSync(command.binary, ["init"], {
+            cwd: resolveCocoindexInitRoot(workspace, environment.HOME || homedir()),
+            env: environment,
+            stdio: ["ignore", "ignore", "inherit"]
+        });
+        if (!findCocoindexProjectRoot(workspace))
+            throw new Error(
+                `AutoDev cocoindex-code has no project under ${workspace}; run \`ccc init\` there or point AUTODEV_MCP_WORKSPACE at an initialized project directory.`
+            );
+    }
+    const arguments_ = [
+        ...command.args,
+        ...serverArguments,
+        ...(name === MCP_SERVER_FILESYSTEM
+            ? environment[MCP_FILESYSTEM_WORKSPACE_ONLY_ENV] === "1"
+                ? ["--confine-roots", "--", physicalPath(workspace)]
+                : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir())
+            : [])
+    ];
+    const options = {
+        cwd: workspace,
+        env: name === MCP_SERVER_CODEGRAPHCONTEXT ? codeGraphWorkspaceEnvironment(workspace, childEnvironment) : childEnvironment,
+        stdio: "inherit" as const
+    };
+    if (name === MCP_SERVER_XACPX) {
+        // Keep the launcher alive to dispose its private config after the
+        // vendor process exits. Forward termination even when only the launcher
+        // (rather than its entire process group) receives the signal.
+        return new Promise<number>((resolve, reject) => {
+            const child = spawn(command.binary, arguments_, options);
+            const terminate = () => child.kill("SIGTERM");
+            const interrupt = () => child.kill("SIGINT");
+            const detach = () => {
+                process.off("SIGTERM", terminate);
+                process.off("SIGINT", interrupt);
+            };
+            process.on("SIGTERM", terminate);
+            process.on("SIGINT", interrupt);
+            child.once("error", (error) => {
+                detach();
+                reject(error);
+            });
+            child.once("close", (code) => {
+                detach();
+                resolve(code ?? 1);
+            });
+        });
+    }
+    // The MCP server runs for the client's whole session on the inherited
+    // stdio, so it stays a direct child rather than a short-lived command.
+    const result = spawnSync(command.binary, arguments_, options);
+    if (result.error) throw result.error;
+    return result.status ?? 1;
 }
 
 if (isEntryPoint(import.meta.url)) {
-  try {
-    const repositoryRoot = resolveRuntimeSourceRoot(
-      import.meta.dirname,
-      process.env.AUTODEV_REPO_ROOT
-    );
-    process.exitCode = await runMcp(
-      process.argv[2] ?? "",
-      repositoryRoot,
-      process.env,
-      process.argv.slice(3)
-    );
-  } catch (error) {
-    writeErrorLine(
-      `autodev mcp: ${error instanceof Error ? error.message : error}`
-    );
-    process.exitCode = 2;
-  }
+    try {
+        const repositoryRoot = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
+        process.exitCode = await runMcp(process.argv[2] ?? "", repositoryRoot, process.env, process.argv.slice(3));
+    } catch (error) {
+        writeErrorLine(`autodev mcp: ${error instanceof Error ? error.message : error}`);
+        process.exitCode = 2;
+    }
 }

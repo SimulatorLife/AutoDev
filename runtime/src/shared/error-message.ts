@@ -19,5 +19,5 @@ thrown value is not always an `Error`, and stringifying whatever was thrown
 is the only way to keep the detail.
 */
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+    return error instanceof Error ? error.message : String(error);
 }

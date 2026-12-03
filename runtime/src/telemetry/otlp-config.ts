@@ -36,46 +36,39 @@ the requested signal; anything else gets `/v1/<signal>` appended. A value
 that is not a URL at all has no endpoint, so the caller exports nothing
 rather than exporting to a broken destination.
 */
-export function resolveOtlpSignalEndpoint(
-  base: string,
-  signal: OtlpSignal
-): string | null {
-  try {
-    const endpoint = new URL(base);
-    const path = endpoint.pathname.replace(TRAILING_SLASH_PATTERN, "");
-    endpoint.pathname = SIGNAL_ENDPOINT_SUFFIX_PATTERN.test(path)
-      ? path.replace(SIGNAL_ENDPOINT_SUFFIX_PATTERN, `/v1/${signal}`)
-      : `${path}/v1/${signal}`;
-    return endpoint.toString();
-  } catch {
-    return null;
-  }
+export function resolveOtlpSignalEndpoint(base: string, signal: OtlpSignal): string | null {
+    try {
+        const endpoint = new URL(base);
+        const path = endpoint.pathname.replace(TRAILING_SLASH_PATTERN, "");
+        endpoint.pathname = SIGNAL_ENDPOINT_SUFFIX_PATTERN.test(path)
+            ? path.replace(SIGNAL_ENDPOINT_SUFFIX_PATTERN, `/v1/${signal}`)
+            : `${path}/v1/${signal}`;
+        return endpoint.toString();
+    } catch {
+        return null;
+    }
 }
 
 /**
 The endpoint traces are exported to: the signal-specific variable when it
 is set, otherwise the base endpoint resolved for traces.
 */
-export function readOtlpTraceEndpoint(
-  environment: NodeJS.ProcessEnv = process.env
-): string | null {
-  const specific = environment.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim();
-  if (specific) return specific;
-  const base = environment.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
-  return base ? resolveOtlpSignalEndpoint(base, "traces") : null;
+export function readOtlpTraceEndpoint(environment: NodeJS.ProcessEnv = process.env): string | null {
+    const specific = environment.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim();
+    if (specific) return specific;
+    const base = environment.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+    return base ? resolveOtlpSignalEndpoint(base, "traces") : null;
 }
 
 /**
 The endpoint metrics are exported to: the signal-specific variable when it
 is set, otherwise the base endpoint resolved for metrics.
 */
-export function readOtlpMetricEndpoint(
-  environment: NodeJS.ProcessEnv = process.env
-): string | null {
-  const specific = environment.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT?.trim();
-  if (specific) return specific;
-  const base = environment.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
-  return base ? resolveOtlpSignalEndpoint(base, "metrics") : null;
+export function readOtlpMetricEndpoint(environment: NodeJS.ProcessEnv = process.env): string | null {
+    const specific = environment.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT?.trim();
+    if (specific) return specific;
+    const base = environment.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+    return base ? resolveOtlpSignalEndpoint(base, "metrics") : null;
 }
 
 /**
@@ -85,26 +78,24 @@ Values are percent-decoded when they decode cleanly and kept verbatim when
 they do not, so a header whose value contains a stray `%` still reaches the
 collector rather than being dropped.
 */
-export function parseOtlpHeaders(
-  ...sources: Array<string | undefined>
-): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const source of sources) {
-    if (!source) continue;
-    for (const item of source.split(",")) {
-      const separator = item.indexOf("=");
-      if (separator <= 0) continue;
-      const key = item.slice(0, separator).trim();
-      const encodedValue = item.slice(separator + 1).trim();
-      if (!key || !encodedValue) continue;
-      try {
-        headers[key] = decodeURIComponent(encodedValue);
-      } catch {
-        headers[key] = encodedValue;
-      }
+export function parseOtlpHeaders(...sources: Array<string | undefined>): Record<string, string> {
+    const headers: Record<string, string> = {};
+    for (const source of sources) {
+        if (!source) continue;
+        for (const item of source.split(",")) {
+            const separator = item.indexOf("=");
+            if (separator <= 0) continue;
+            const key = item.slice(0, separator).trim();
+            const encodedValue = item.slice(separator + 1).trim();
+            if (!key || !encodedValue) continue;
+            try {
+                headers[key] = decodeURIComponent(encodedValue);
+            } catch {
+                headers[key] = encodedValue;
+            }
+        }
     }
-  }
-  return headers;
+    return headers;
 }
 
 /**
@@ -112,14 +103,9 @@ The headers one signal is exported with: the shared OTLP headers plus the
 headers that name that signal specifically. The signal-specific list wins
 on a key both of them carry.
 */
-export function readOtlpHeaders(
-  signal: OtlpSignal,
-  environment: NodeJS.ProcessEnv = process.env
-): Record<string, string> {
-  return parseOtlpHeaders(
-    environment.OTEL_EXPORTER_OTLP_HEADERS,
-    signal === "traces"
-      ? environment.OTEL_EXPORTER_OTLP_TRACES_HEADERS
-      : environment.OTEL_EXPORTER_OTLP_METRICS_HEADERS
-  );
+export function readOtlpHeaders(signal: OtlpSignal, environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
+    return parseOtlpHeaders(
+        environment.OTEL_EXPORTER_OTLP_HEADERS,
+        signal === "traces" ? environment.OTEL_EXPORTER_OTLP_TRACES_HEADERS : environment.OTEL_EXPORTER_OTLP_METRICS_HEADERS
+    );
 }

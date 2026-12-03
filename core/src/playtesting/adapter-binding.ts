@@ -20,23 +20,22 @@ import { isRecord } from "../shared/object-guards.ts";
 The protocol methods a binding may supply.
 */
 export const PLAYTESTS_BINDABLE_METHODS = [
-  "capabilities",
-  "reset",
-  "observe",
-  "legalActions",
-  "step",
-  "outcome",
-  "invariants",
-  "snapshot",
-  "replay",
-  "fork",
-  "captureEvents",
-  "captureFrame",
-  "cancel"
+    "capabilities",
+    "reset",
+    "observe",
+    "legalActions",
+    "step",
+    "outcome",
+    "invariants",
+    "snapshot",
+    "replay",
+    "fork",
+    "captureEvents",
+    "captureFrame",
+    "cancel"
 ] as const;
 
-export type PlaytestBindableMethod =
-  (typeof PLAYTESTS_BINDABLE_METHODS)[number];
+export type PlaytestBindableMethod = (typeof PLAYTESTS_BINDABLE_METHODS)[number];
 
 /**
 Methods the Runtime cannot proceed without. An adapter missing one is not a
@@ -47,13 +46,7 @@ derived from the game's declared schemas, so a game that bound its own
 `capabilities` would have it silently ignored — requiring that binding would
 ask a game to write a function nothing ever calls.
 */
-export const PLAYTESTS_REQUIRED_BINDINGS: readonly PlaytestBindableMethod[] = [
-  "reset",
-  "observe",
-  "legalActions",
-  "step",
-  "outcome"
-];
+export const PLAYTESTS_REQUIRED_BINDINGS: readonly PlaytestBindableMethod[] = ["reset", "observe", "legalActions", "step", "outcome"];
 
 /**
 Methods AutoDev answers itself rather than dispatching to the game.
@@ -61,63 +54,59 @@ Methods AutoDev answers itself rather than dispatching to the game.
 A game may still bind these; the derived answer is what is served, so a
 game's own implementation cannot overwrite the digests AutoDev computed.
 */
-export const PLAYTESTS_ADAPTER_OWNED_METHODS: readonly PlaytestBindableMethod[] =
-  ["capabilities"];
+export const PLAYTESTS_ADAPTER_OWNED_METHODS: readonly PlaytestBindableMethod[] = ["capabilities"];
 
 /**
 How a bound function is reached on the game object: a property name, or a
 name plus a dotted path for a factory that returns a namespace.
 */
 export interface PlaytestBindingReference {
-  /**
+    /**
   Property on the object the entry factory returned.
   */
-  readonly export: string;
-  /**
+    readonly export: string;
+    /**
   Optional dotted path when the factory returns a nested namespace.
   */
-  readonly path?: string;
+    readonly path?: string;
 }
 
 export interface PlaytestAdapterBinding {
-  readonly schema: typeof PLAYTESTS_ADAPTER_BINDING_SCHEMA;
-  readonly schemaVersion: 1;
-  /**
+    readonly schema: typeof PLAYTESTS_ADAPTER_BINDING_SCHEMA;
+    readonly schemaVersion: 1;
+    /**
   Onboarding tier, stated rather than assumed. `declarative` means the
   declarations alone drive the game; `generated-scaffold` means AutoDev
   generated the bodies and the game filled them in.
   */
-  readonly tier: "declarative" | "generated-scaffold";
-  /**
+    readonly tier: "declarative" | "generated-scaffold";
+    /**
   Module the generic runtime imports, resolved inside the integration directory.
   */
-  readonly entry: string;
-  /**
+    readonly entry: string;
+    /**
   Named factory the module exports, called once per adapter process.
   */
-  readonly factory: string;
-  /**
+    readonly factory: string;
+    /**
   The engine RNG version used by `reset(seed)`. Without a version the Runtime
   does not claim seeded-run reproducibility.
   */
-  readonly rngVersion?: string;
-  /**
+    readonly rngVersion?: string;
+    /**
   The game's own schemas. AutoDev derives their digests rather than reading
   them from the file, which is what stops a hand-written adapter drifting
   when a schema is edited.
   */
-  readonly schemas: Readonly<{
-    readonly observation: Readonly<Record<string, unknown>>;
-    readonly action: Readonly<Record<string, unknown>>;
-    readonly event: Readonly<Record<string, unknown>>;
-  }>;
-  readonly bindings: Readonly<
-    Partial<Record<PlaytestBindableMethod, PlaytestBindingReference>>
-  >;
+    readonly schemas: Readonly<{
+        readonly observation: Readonly<Record<string, unknown>>;
+        readonly action: Readonly<Record<string, unknown>>;
+        readonly event: Readonly<Record<string, unknown>>;
+    }>;
+    readonly bindings: Readonly<Partial<Record<PlaytestBindableMethod, PlaytestBindingReference>>>;
 }
 
-export const PLAYTESTS_ADAPTER_BINDING_SCHEMA =
-  "autodev-playtest-adapter-binding-v1" as const;
+export const PLAYTESTS_ADAPTER_BINDING_SCHEMA = "autodev-playtest-adapter-binding-v1" as const;
 
 /**
 AutoDev's own adapter image, pinned.
@@ -128,8 +117,7 @@ code reaches the adapter through the approved checkout. This is the same for
 every onboarded game: two games cannot disagree about what protocol version
 they are speaking because neither of them supplies it.
 */
-export const PLAYTESTS_AUTODEV_ADAPTER_IMAGE_DIGEST =
-  "sha256:autodev-playtest-adapter@sha256:" as const;
+export const PLAYTESTS_AUTODEV_ADAPTER_IMAGE_DIGEST = "sha256:autodev-playtest-adapter@sha256:" as const;
 
 /**
 The canonical integration directory a repository declares Playtesting in.
@@ -161,55 +149,44 @@ is resolved inside the approved checkout so the sandbox's read-only,
 SHA-addressed mount is what bounds it.
 */
 export const PLAYTESTS_GENERIC_ADAPTER_COMMAND: readonly string[] = [
-  "/opt/autodev/playtest-adapter/main.js",
-  "--integration-dir",
-  PLAYTESTS_INTEGRATION_DIR
+    "/opt/autodev/playtest-adapter/main.js",
+    "--integration-dir",
+    PLAYTESTS_INTEGRATION_DIR
 ];
 
 /**
 True when this adapter is AutoDev's, not a game-supplied command.
 */
-export function isGenericPlaytestAdapter(
-  command: readonly string[]
-): boolean {
-  return (
-    command.length > 0 && command[0] === PLAYTESTS_GENERIC_ADAPTER_COMMAND[0]
-  );
+export function isGenericPlaytestAdapter(command: readonly string[]): boolean {
+    return command.length > 0 && command[0] === PLAYTESTS_GENERIC_ADAPTER_COMMAND[0];
 }
 
 export type PlaytestBindingGap = {
-  readonly kind: "missing-required";
-  readonly method: PlaytestBindableMethod;
-  readonly message: string;
+    readonly kind: "missing-required";
+    readonly method: PlaytestBindableMethod;
+    readonly message: string;
 };
 
 export type PlaytestBindingResolution =
-  | {
-      readonly kind: "resolved";
-      readonly methods: Readonly<Record<string, string>>;
-      readonly gaps: readonly PlaytestBindingGap[];
-    }
-  | {
-      readonly kind: "rejected";
-      readonly message: string;
-    };
+    | {
+          readonly kind: "resolved";
+          readonly methods: Readonly<Record<string, string>>;
+          readonly gaps: readonly PlaytestBindingGap[];
+      }
+    | {
+          readonly kind: "rejected";
+          readonly message: string;
+      };
 
 const EXPORT_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const PATH_SEGMENT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const RNG_VERSION_PATTERN = /^[A-Za-z\d][A-Za-z\d._:+@-]{0,127}$/u;
 
 function isValidReference(value: unknown): boolean {
-  if (
-    !isRecord(value) ||
-    typeof value.export !== "string" ||
-    !EXPORT_NAME_PATTERN.test(value.export)
-  )
-    return false;
-  if (value.path === undefined) return true;
-  if (typeof value.path !== "string" || value.path.length === 0) return false;
-  return value.path
-    .split(".")
-    .every((segment) => PATH_SEGMENT_PATTERN.test(segment));
+    if (!isRecord(value) || typeof value.export !== "string" || !EXPORT_NAME_PATTERN.test(value.export)) return false;
+    if (value.path === undefined) return true;
+    if (typeof value.path !== "string" || value.path.length === 0) return false;
+    return value.path.split(".").every((segment) => PATH_SEGMENT_PATTERN.test(segment));
 }
 
 /**
@@ -220,60 +197,50 @@ it still has to write instead of discovering it as an unexplained refusal
 mid-run.
 */
 function bindingHeaderError(value: Record<string, unknown>): string | null {
-  if (value.schema !== PLAYTESTS_ADAPTER_BINDING_SCHEMA) {
-    return `The adapter binding must declare schema ${PLAYTESTS_ADAPTER_BINDING_SCHEMA}.`;
-  }
-  if (value.schemaVersion !== 1) return "Unsupported adapter binding version.";
-  if (value.tier !== "declarative" && value.tier !== "generated-scaffold") {
-    return "The adapter binding must state its onboarding tier as declarative or generated-scaffold.";
-  }
-  if (typeof value.entry !== "string" || value.entry.length === 0) {
-    return "The adapter binding must name an entry module.";
-  }
-  if (
-    typeof value.factory !== "string" ||
-    !EXPORT_NAME_PATTERN.test(value.factory)
-  ) {
-    return "The adapter binding must name a factory export.";
-  }
-  if (!isRecord(value.bindings)) {
-    return "The adapter binding must declare its protocol bindings.";
-  }
-  return null;
+    if (value.schema !== PLAYTESTS_ADAPTER_BINDING_SCHEMA) {
+        return `The adapter binding must declare schema ${PLAYTESTS_ADAPTER_BINDING_SCHEMA}.`;
+    }
+    if (value.schemaVersion !== 1) return "Unsupported adapter binding version.";
+    if (value.tier !== "declarative" && value.tier !== "generated-scaffold") {
+        return "The adapter binding must state its onboarding tier as declarative or generated-scaffold.";
+    }
+    if (typeof value.entry !== "string" || value.entry.length === 0) {
+        return "The adapter binding must name an entry module.";
+    }
+    if (typeof value.factory !== "string" || !EXPORT_NAME_PATTERN.test(value.factory)) {
+        return "The adapter binding must name a factory export.";
+    }
+    if (!isRecord(value.bindings)) {
+        return "The adapter binding must declare its protocol bindings.";
+    }
+    return null;
 }
 
 function bindingRngError(value: Record<string, unknown>): string | null {
-  if (
-    value.rngVersion !== undefined &&
-    (typeof value.rngVersion !== "string" ||
-      !RNG_VERSION_PATTERN.test(value.rngVersion))
-  ) {
-    return "The adapter binding rngVersion must be a bounded, named engine RNG version.";
-  }
-  return null;
+    if (value.rngVersion !== undefined && (typeof value.rngVersion !== "string" || !RNG_VERSION_PATTERN.test(value.rngVersion))) {
+        return "The adapter binding rngVersion must be a bounded, named engine RNG version.";
+    }
+    return null;
 }
 
 function bindingSchemaError(value: Record<string, unknown>): string | null {
-  for (const key of ["observation", "action", "event"]) {
-    const schema = isRecord(value.schemas) ? value.schemas[key] : undefined;
-    if (!isRecord(schema)) {
-      return `The adapter binding must declare the game's ${key} schema.`;
+    for (const key of ["observation", "action", "event"]) {
+        const schema = isRecord(value.schemas) ? value.schemas[key] : undefined;
+        if (!isRecord(schema)) {
+            return `The adapter binding must declare the game's ${key} schema.`;
+        }
     }
-  }
-  return null;
+    return null;
 }
 
 function bindingMethodsError(value: Record<string, unknown>): string | null {
-  const bindings = value.bindings as Record<string, unknown>;
-  for (const [method, reference] of Object.entries(bindings)) {
-    if (
-      !(PLAYTESTS_BINDABLE_METHODS as readonly string[]).includes(method) ||
-      !isValidReference(reference)
-    ) {
-      return `The binding for "${method}" is not a resolvable protocol reference.`;
+    const bindings = value.bindings as Record<string, unknown>;
+    for (const [method, reference] of Object.entries(bindings)) {
+        if (!(PLAYTESTS_BINDABLE_METHODS as readonly string[]).includes(method) || !isValidReference(reference)) {
+            return `The binding for "${method}" is not a resolvable protocol reference.`;
+        }
     }
-  }
-  return null;
+    return null;
 }
 
 /**
@@ -283,48 +250,35 @@ An unbindable method is listed rather than defaulted, so a game is told what
 it still has to write instead of discovering it as an unexplained refusal
 mid-run.
 */
-export function resolvePlaytestAdapterBinding(
-  value: unknown
-): PlaytestBindingResolution {
-  if (!isRecord(value)) {
-    return {
-      kind: "rejected",
-      message: "The adapter binding must be an object."
-    };
-  }
-  const error =
-    bindingHeaderError(value) ??
-    bindingRngError(value) ??
-    bindingSchemaError(value) ??
-    bindingMethodsError(value);
-  if (error !== null) return { kind: "rejected", message: error };
+export function resolvePlaytestAdapterBinding(value: unknown): PlaytestBindingResolution {
+    if (!isRecord(value)) {
+        return {
+            kind: "rejected",
+            message: "The adapter binding must be an object."
+        };
+    }
+    const error = bindingHeaderError(value) ?? bindingRngError(value) ?? bindingSchemaError(value) ?? bindingMethodsError(value);
+    if (error !== null) return { kind: "rejected", message: error };
 
-  const rawBindings = value.bindings as Record<
-    string,
-    PlaytestBindingReference
-  >;
-  const gaps = PLAYTESTS_REQUIRED_BINDINGS.flatMap((method) =>
-    rawBindings[method] === undefined
-      ? [
-          {
-            kind: "missing-required" as const,
+    const rawBindings = value.bindings as Record<string, PlaytestBindingReference>;
+    const gaps = PLAYTESTS_REQUIRED_BINDINGS.flatMap((method) =>
+        rawBindings[method] === undefined
+            ? [
+                  {
+                      kind: "missing-required" as const,
+                      method,
+                      message: `The game has no declared ${method} binding; AutoDev will not supply a default for it.`
+                  }
+              ]
+            : []
+    );
+    const methods = Object.fromEntries(
+        Object.entries(rawBindings).map(([method, reference]) => [
             method,
-            message: `The game has no declared ${method} binding; AutoDev will not supply a default for it.`
-          }
-        ]
-      : []
-  );
-  const methods = Object.fromEntries(
-    Object.entries(rawBindings).map(([method, reference]) => [
-      method,
-      typeof reference.path === "string"
-        ? `${reference.export}.${reference.path}`
-        : reference.export
-    ])
-  );
-  return gaps.length > 0
-    ? { kind: "rejected", message: gaps.map((gap) => gap.message).join(" ") }
-    : { kind: "resolved", methods, gaps };
+            typeof reference.path === "string" ? `${reference.export}.${reference.path}` : reference.export
+        ])
+    );
+    return gaps.length > 0 ? { kind: "rejected", message: gaps.map((gap) => gap.message).join(" ") } : { kind: "resolved", methods, gaps };
 }
 
 /**
@@ -333,12 +287,6 @@ Methods a binding leaves to AutoDev, which it therefore cannot perform.
 AutoDev-owned methods are excluded: they are always served, so leaving one
 unbound is not a capability gap and must not be reported as one.
 */
-export function unboundPlaytestMethods(
-  binding: PlaytestAdapterBinding
-): readonly PlaytestBindableMethod[] {
-  return PLAYTESTS_BINDABLE_METHODS.filter(
-    (method) =>
-      binding.bindings[method] === undefined &&
-      !PLAYTESTS_ADAPTER_OWNED_METHODS.includes(method)
-  );
+export function unboundPlaytestMethods(binding: PlaytestAdapterBinding): readonly PlaytestBindableMethod[] {
+    return PLAYTESTS_BINDABLE_METHODS.filter((method) => binding.bindings[method] === undefined && !PLAYTESTS_ADAPTER_OWNED_METHODS.includes(method));
 }

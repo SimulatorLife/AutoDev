@@ -28,19 +28,14 @@ AutoDev can name it. The portable source names the bundled plugins AutoDev
 allows; the composer needs the installed set to name the rest.
 */
 export function listBundledPlugins(codexHome: string): string[] {
-  const cacheRoot = path.join(
-    codexHome,
-    "plugins",
-    "cache",
-    BUNDLED_MARKETPLACE
-  );
-  try {
-    return readdirSync(cacheRoot, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort((left, right) => COLLATOR.compare(left, right));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
+    const cacheRoot = path.join(codexHome, "plugins", "cache", BUNDLED_MARKETPLACE);
+    try {
+        return readdirSync(cacheRoot, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => entry.name)
+            .sort((left, right) => COLLATOR.compare(left, right));
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+    }
 }

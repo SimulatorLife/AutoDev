@@ -14,9 +14,6 @@ under `$CODEX_HOME` carries no skills.
 `home` is read at call time so a process (or test) that sets `HOME` gets its
 own installed skills.
 */
-export function installedSkillDirectory(
-  name: string,
-  home: string = homedir()
-): string {
-  return path.join(home, ".agents", "skills", name);
+export function installedSkillDirectory(name: string, home: string = homedir()): string {
+    return path.join(home, ".agents", "skills", name);
 }

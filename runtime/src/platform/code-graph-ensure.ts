@@ -13,48 +13,26 @@ AutoDev's own state directory, never in the repository.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  writeSync
-} from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync, readlinkSync, rmSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import {
-  atomicWriteSync,
-  physicalPath
-} from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
-import {
-  writeErrorLine,
-  writeLine
-} from "@simulatorlife/autodev-runtime/shared/output";
+import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
-import {
-  ensurePrivateDirectory,
-  privateRead,
-  privateWrite
-} from "../shared/private-service-files.ts";
+import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import {
-  type CommandOptions,
-  type CommandOutcome,
-  runCommandSync
-} from "../shared/subprocess.ts";
+import { type CommandOptions, type CommandOutcome, runCommandSync } from "../shared/subprocess.ts";
 
 const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY =
-  "MATCH (r:Repository) OPTIONAL MATCH (r)-[:CONTAINS*]->(f:File) OPTIONAL MATCH (f)-[:CONTAINS]->(s) RETURN r.path AS path, count(DISTINCT f) AS files, count(DISTINCT CASE WHEN f.language IS NOT NULL THEN f END) AS codeFiles, count(DISTINCT s) AS symbols";
+    "MATCH (r:Repository) OPTIONAL MATCH (r)-[:CONTAINS*]->(f:File) OPTIONAL MATCH (f)-[:CONTAINS]->(s) RETURN r.path AS path, count(DISTINCT f) AS files, count(DISTINCT CASE WHEN f.language IS NOT NULL THEN f END) AS codeFiles, count(DISTINCT s) AS symbols";
 const JSON_RESULT_START = /^\[/m;
 // Python's `rich` console wraps output at 80 columns by default when stdout is
 // piped, or whenever `is_dumb_terminal` is true (`is_terminal && TERM=dumb`),
@@ -66,269 +44,212 @@ const JSON_RESULT_START = /^\[/m;
 const CGC_QUERY_COLUMNS = "10000";
 
 export interface CodeGraphState {
-  stamp: string;
-  refreshedAt: string;
-  action: "index" | "update";
-  summary: CodeGraphRepositorySummary;
+    stamp: string;
+    refreshedAt: string;
+    action: "index" | "update";
+    summary: CodeGraphRepositorySummary;
 }
 
 export interface CodeGraphRepositorySummary {
-  readonly path: string;
-  readonly files: number;
-  readonly codeFiles: number;
-  readonly symbols: number;
+    readonly path: string;
+    readonly files: number;
+    readonly codeFiles: number;
+    readonly symbols: number;
 }
 
-export type CodeGraphWorkerResult =
-  "indexed" | "updated" | "fresh" | "locked" | "failed";
+export type CodeGraphWorkerResult = "indexed" | "updated" | "fresh" | "locked" | "failed";
 
 /**
 The repository's git top level, or null outside a git checkout.
 */
 export function gitRoot(cwd: string): string | null {
-  const result = runCommandSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd,
-    stdio: ["ignore", "pipe", "ignore"]
-  });
-  return result.status === 0 ? result.stdout.trim() : null;
+    const result = runCommandSync("git", ["rev-parse", "--show-toplevel"], {
+        cwd,
+        stdio: ["ignore", "pipe", "ignore"]
+    });
+    return result.status === 0 ? result.stdout.trim() : null;
 }
 
 /**
 AutoDev's per-repository CGC state directory.
 */
-export function codeGraphStateDirectory(
-  root: string,
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const codexHome =
-    environment.CODEX_HOME ??
-    path.join(environment.HOME ?? homedir(), ".codex");
-  const key = createHash("sha256").update(root).digest("hex").slice(0, 16);
-  return path.join(codexHome, "provider-runtime", "code-graph", key);
+export function codeGraphStateDirectory(root: string, environment: NodeJS.ProcessEnv = process.env): string {
+    const codexHome = environment.CODEX_HOME ?? path.join(environment.HOME ?? homedir(), ".codex");
+    const key = createHash("sha256").update(root).digest("hex").slice(0, 16);
+    return path.join(codexHome, "provider-runtime", "code-graph", key);
 }
 
 function git(root: string, arguments_: string[]): string {
-  return commandOutput("git", arguments_, {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+    return commandOutput("git", arguments_, {
+        cwd: root,
+        stdio: ["ignore", "pipe", "pipe"]
+    });
 }
 
 /**
 Identifies the checkout's content: the commit plus every uncommitted change.
 */
 export function checkoutStamp(root: string): string {
-  const hash = createHash("sha256")
-    .update(git(root, ["rev-parse", "HEAD"]))
-    .update("\0")
-    .update(git(root, ["status", "--porcelain", "--untracked-files=all"]));
-  const changedPaths = new Set([
-    ...git(root, ["diff", "--name-only", "-z", "HEAD", "--"])
-      .split("\0")
-      .filter(Boolean),
-    ...git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
-      .split("\0")
-      .filter(Boolean)
-  ]);
-  for (const relativePath of [...changedPaths].sort(compareStrings)) {
-    const file = path.resolve(root, relativePath);
-    hash.update("\0").update(relativePath).update("\0");
-    try {
-      const stat = lstatSync(file);
-      const kind = stat.isSymbolicLink()
-        ? "symlink"
-        : stat.isFile()
-          ? "file"
-          : "other";
-      const content = stat.isSymbolicLink()
-        ? readlinkSync(file)
-        : stat.isFile()
-          ? readFileSync(file)
-          : "";
-      hash
-        .update(String(stat.mode & 0o7777))
+    const hash = createHash("sha256")
+        .update(git(root, ["rev-parse", "HEAD"]))
         .update("\0")
-        .update(kind)
-        .update("\0")
-        .update(createHash("sha256").update(content).digest("hex"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      hash.update("missing");
+        .update(git(root, ["status", "--porcelain", "--untracked-files=all"]));
+    const changedPaths = new Set([
+        ...git(root, ["diff", "--name-only", "-z", "HEAD", "--"]).split("\0").filter(Boolean),
+        ...git(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean)
+    ]);
+    for (const relativePath of [...changedPaths].sort(compareStrings)) {
+        const file = path.resolve(root, relativePath);
+        hash.update("\0").update(relativePath).update("\0");
+        try {
+            const stat = lstatSync(file);
+            const kind = stat.isSymbolicLink() ? "symlink" : stat.isFile() ? "file" : "other";
+            const content = stat.isSymbolicLink() ? readlinkSync(file) : stat.isFile() ? readFileSync(file) : "";
+            hash.update(String(stat.mode & 0o7777))
+                .update("\0")
+                .update(kind)
+                .update("\0")
+                .update(createHash("sha256").update(content).digest("hex"));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            hash.update("missing");
+        }
     }
-  }
-  return hash.digest("hex");
+    return hash.digest("hex");
 }
 
 function readState(file: string): CodeGraphState | null {
-  try {
-    const parsed: unknown = JSON.parse(privateRead(file));
-    if (
-      !isRecord(parsed) ||
-      typeof parsed.stamp !== "string" ||
-      !/^[0-9a-f]{64}$/u.test(parsed.stamp) ||
-      typeof parsed.refreshedAt !== "string" ||
-      (parsed.action !== "index" && parsed.action !== "update") ||
-      !isRecord(parsed.summary) ||
-      typeof parsed.summary.path !== "string"
-    )
-      return null;
-    const summary = {
-      path: parsed.summary.path,
-      files: numericField(parsed.summary.files, "files"),
-      codeFiles: numericField(parsed.summary.codeFiles, "codeFiles"),
-      symbols: numericField(parsed.summary.symbols, "symbols")
-    };
-    if (!isCodeGraphRepositoryHealthy(summary)) return null;
-    return {
-      stamp: parsed.stamp,
-      refreshedAt: parsed.refreshedAt,
-      action: parsed.action,
-      summary
-    };
-  } catch {
-    return null;
-  }
+    try {
+        const parsed: unknown = JSON.parse(privateRead(file));
+        if (
+            !isRecord(parsed) ||
+            typeof parsed.stamp !== "string" ||
+            !/^[0-9a-f]{64}$/u.test(parsed.stamp) ||
+            typeof parsed.refreshedAt !== "string" ||
+            (parsed.action !== "index" && parsed.action !== "update") ||
+            !isRecord(parsed.summary) ||
+            typeof parsed.summary.path !== "string"
+        )
+            return null;
+        const summary = {
+            path: parsed.summary.path,
+            files: numericField(parsed.summary.files, "files"),
+            codeFiles: numericField(parsed.summary.codeFiles, "codeFiles"),
+            symbols: numericField(parsed.summary.symbols, "symbols")
+        };
+        if (!isCodeGraphRepositoryHealthy(summary)) return null;
+        return {
+            stamp: parsed.stamp,
+            refreshedAt: parsed.refreshedAt,
+            action: parsed.action,
+            summary
+        };
+    } catch {
+        return null;
+    }
 }
 
 function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
 }
 
 /**
 Take the per-repository lock, replacing one whose owner has exited.
 */
 function acquireLock(lock: string): boolean {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(lock, "wx", 0o600);
-      try {
-        writeSync(fd, String(process.pid));
-      } finally {
-        closeSync(fd);
-      }
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const owner = Number(readFileSync(lock, "utf8").trim());
-      if (Number.isSafeInteger(owner) && owner > 0 && processAlive(owner))
-        return false;
-      rmSync(lock, { force: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            const fd = openSync(lock, "wx", 0o600);
+            try {
+                writeSync(fd, String(process.pid));
+            } finally {
+                closeSync(fd);
+            }
+            return true;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            const owner = Number(readFileSync(lock, "utf8").trim());
+            if (Number.isSafeInteger(owner) && owner > 0 && processAlive(owner)) return false;
+            rmSync(lock, { force: true });
+        }
     }
-  }
-  return false;
+    return false;
 }
 
 function numericField(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
-    throw new Error(`codegraphcontext query returned invalid ${field} count`);
-  return value;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new Error(`codegraphcontext query returned invalid ${field} count`);
+    return value;
 }
 
 /**
 Whether an indexed repository has files and, when it contains recognized code
 files, linked symbol edges (`(File)-[:CONTAINS]->(symbol)`).
 */
-export function isCodeGraphRepositoryHealthy(
-  summary: CodeGraphRepositorySummary
-): boolean {
-  return summary.files > 0 && (summary.codeFiles === 0 || summary.symbols > 0);
+export function isCodeGraphRepositoryHealthy(summary: CodeGraphRepositorySummary): boolean {
+    return summary.files > 0 && (summary.codeFiles === 0 || summary.symbols > 0);
 }
 
-function codeGraphRepositoryHealthError(
-  root: string,
-  summary: CodeGraphRepositorySummary | undefined
-): string {
-  if (!summary) return `repository ${root} is missing from the graph`;
-  if (summary.files === 0) return `repository ${root} has 0 indexed files`;
-  return `repository ${root} has ${summary.codeFiles} indexed code files (${summary.files} files) but 0 linked symbols`;
+function codeGraphRepositoryHealthError(root: string, summary: CodeGraphRepositorySummary | undefined): string {
+    if (!summary) return `repository ${root} is missing from the graph`;
+    if (summary.files === 0) return `repository ${root} has 0 indexed files`;
+    return `repository ${root} has ${summary.codeFiles} indexed code files (${summary.files} files) but 0 linked symbols`;
 }
 
-function findRepositorySummary(
-  repositories: readonly CodeGraphRepositorySummary[],
-  root: string
-): CodeGraphRepositorySummary | undefined {
-  const canonical = physicalPath(root);
-  if (
-    repositories.some(
-      (entry) =>
-        !path.isAbsolute(entry.path) || physicalPath(entry.path) !== canonical
-    )
-  )
-    throw new Error(
-      "CodeGraphContext workspace graph contains a foreign repository."
-    );
-  return repositories.find((entry) => physicalPath(entry.path) === canonical);
+function findRepositorySummary(repositories: readonly CodeGraphRepositorySummary[], root: string): CodeGraphRepositorySummary | undefined {
+    const canonical = physicalPath(root);
+    if (repositories.some((entry) => !path.isAbsolute(entry.path) || physicalPath(entry.path) !== canonical))
+        throw new Error("CodeGraphContext workspace graph contains a foreign repository.");
+    return repositories.find((entry) => physicalPath(entry.path) === canonical);
 }
 
 /**
 The indexed repositories and their file/symbol linkage counts, parsed from
 `query`'s JSON.
 */
-function indexedRepositories(
-  binary: string,
-  environment: NodeJS.ProcessEnv
-): CodeGraphRepositorySummary[] {
-  const queryEnvironment: NodeJS.ProcessEnv = {
-    ...environment,
-    COLUMNS: CGC_QUERY_COLUMNS,
-    FORCE_COLOR: "",
-    NO_COLOR: "1",
-    TTY_COMPATIBLE: "0"
-  };
-  delete queryEnvironment.TERM;
-  const output = commandOutput(binary, ["query", REPOSITORIES_QUERY], {
-    env: queryEnvironment,
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  const start = output.search(JSON_RESULT_START);
-  if (start < 0)
-    throw new Error("codegraphcontext query returned no JSON result");
-  const rows = JSON.parse(output.slice(start)) as {
-    path?: unknown;
-    files?: unknown;
-    codeFiles?: unknown;
-    symbols?: unknown;
-  }[];
-  return rows
-    .filter(
-      (row): row is typeof row & { path: string } =>
-        typeof row.path === "string"
-    )
-    .map((row) => ({
-      path: row.path,
-      files: numericField(row.files, "files"),
-      codeFiles: numericField(row.codeFiles, "codeFiles"),
-      symbols: numericField(row.symbols, "symbols")
-    }));
+function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): CodeGraphRepositorySummary[] {
+    const queryEnvironment: NodeJS.ProcessEnv = {
+        ...environment,
+        COLUMNS: CGC_QUERY_COLUMNS,
+        FORCE_COLOR: "",
+        NO_COLOR: "1",
+        TTY_COMPATIBLE: "0"
+    };
+    delete queryEnvironment.TERM;
+    const output = commandOutput(binary, ["query", REPOSITORIES_QUERY], {
+        env: queryEnvironment,
+        stdio: ["ignore", "pipe", "pipe"]
+    });
+    const start = output.search(JSON_RESULT_START);
+    if (start < 0) throw new Error("codegraphcontext query returned no JSON result");
+    const rows = JSON.parse(output.slice(start)) as {
+        path?: unknown;
+        files?: unknown;
+        codeFiles?: unknown;
+        symbols?: unknown;
+    }[];
+    return rows
+        .filter((row): row is typeof row & { path: string } => typeof row.path === "string")
+        .map((row) => ({
+            path: row.path,
+            files: numericField(row.files, "files"),
+            codeFiles: numericField(row.codeFiles, "codeFiles"),
+            symbols: numericField(row.symbols, "symbols")
+        }));
 }
 
 /**
 Read the indexed file and linked-symbol counts for `root`, or null if `root` is
 not present in the graph.
 */
-export function inspectCodeGraphRepository(
-  root: string,
-  environment: NodeJS.ProcessEnv = process.env
-): CodeGraphRepositorySummary | null {
-  const binary = resolveCodeGraphContextBinary(environment);
-  if (!binary)
-    throw new Error(
-      "CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
-    );
-  return (
-    findRepositorySummary(
-      indexedRepositories(
-        binary,
-        codeGraphWorkspaceEnvironment(root, environment)
-      ),
-      root
-    ) ?? null
-  );
+export function inspectCodeGraphRepository(root: string, environment: NodeJS.ProcessEnv = process.env): CodeGraphRepositorySummary | null {
+    const binary = resolveCodeGraphContextBinary(environment);
+    if (!binary) throw new Error("CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
+    return findRepositorySummary(indexedRepositories(binary, codeGraphWorkspaceEnvironment(root, environment)), root) ?? null;
 }
 
 /**
@@ -336,14 +257,10 @@ The standard output of a command that has to succeed, through the Runtime's
 one subprocess runner. A command that exits non-zero, or never produces a
 status at all, throws with the child's own account of why.
 */
-function commandOutput(
-  command: string,
-  arguments_: readonly string[],
-  options: CommandOptions
-): string {
-  const result = runCommandSync(command, arguments_, options);
-  if (result.status === 0) return result.stdout;
-  throw new Error(failureReason(result), { cause: result.error });
+function commandOutput(command: string, arguments_: readonly string[], options: CommandOptions): string {
+    const result = runCommandSync(command, arguments_, options);
+    if (result.status === 0) return result.stdout;
+    throw new Error(failureReason(result), { cause: result.error });
 }
 
 /**
@@ -362,17 +279,17 @@ went to the terminal, or it never started) is described by its status, or by
 the runner's account of why it produced none.
 */
 function failureReason(result: CommandOutcome): string {
-  const lines = `${result.stderr}\n${result.stdout}`
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  const database = lines.find((line) => line.startsWith("Using database:"));
-  const cause = lines.findLast((line) => !line.startsWith(" ")) ?? "";
-  const reason = [database, cause].filter((part) => part !== "").join(" — ");
-  if (reason !== "") return reason;
-  return result.status === null
-    ? (result.error?.message ?? "the command did not exit")
-    : `the command exited with status ${result.status} without saying why`;
+    const lines = `${result.stderr}\n${result.stdout}`
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== "");
+    const database = lines.find((line) => line.startsWith("Using database:"));
+    const cause = lines.findLast((line) => !line.startsWith(" ")) ?? "";
+    const reason = [database, cause].filter((part) => part !== "").join(" — ");
+    if (reason !== "") return reason;
+    return result.status === null
+        ? (result.error?.message ?? "the command did not exit")
+        : `the command exited with status ${result.status} without saying why`;
 }
 
 /**
@@ -389,134 +306,92 @@ symbols reports empty stats and drops containment edges until repaired.
 The graph is a dependency this repository's own tooling needs, so the check
 that names it belongs beside the check that says the executable is there.
 */
-export function checkCodeGraphDatabase(
-  environment: NodeJS.ProcessEnv = process.env,
-  repositoryRoot?: string
-): number {
-  const binary = resolveCodeGraphContextBinary(environment);
-  if (!binary) {
-    writeErrorLine(
-      "missing CodeGraphContext executable, so its graph database cannot be reached"
-    );
-    return 1;
-  }
-  try {
-    const repositories = indexedRepositories(
-      binary,
-      repositoryRoot
-        ? codeGraphWorkspaceEnvironment(repositoryRoot, environment)
-        : environment
-    );
-    if (repositoryRoot) {
-      const repository = findRepositorySummary(repositories, repositoryRoot);
-      if (repository && !isCodeGraphRepositoryHealthy(repository)) {
-        writeErrorLine(
-          `CodeGraphContext graph database is unhealthy: ${codeGraphRepositoryHealthError(repositoryRoot, repository)}`
-        );
+export function checkCodeGraphDatabase(environment: NodeJS.ProcessEnv = process.env, repositoryRoot?: string): number {
+    const binary = resolveCodeGraphContextBinary(environment);
+    if (!binary) {
+        writeErrorLine("missing CodeGraphContext executable, so its graph database cannot be reached");
         return 1;
-      }
     }
-    writeLine("ok CodeGraphContext graph database");
-    return 0;
-  } catch (error) {
-    writeErrorLine(
-      `CodeGraphContext graph database is not answering: ${error instanceof Error ? error.message : error}`
-    );
-    return 1;
-  }
+    try {
+        const repositories = indexedRepositories(binary, repositoryRoot ? codeGraphWorkspaceEnvironment(repositoryRoot, environment) : environment);
+        if (repositoryRoot) {
+            const repository = findRepositorySummary(repositories, repositoryRoot);
+            if (repository && !isCodeGraphRepositoryHealthy(repository)) {
+                writeErrorLine(`CodeGraphContext graph database is unhealthy: ${codeGraphRepositoryHealthError(repositoryRoot, repository)}`);
+                return 1;
+            }
+        }
+        writeLine("ok CodeGraphContext graph database");
+        return 0;
+    } catch (error) {
+        writeErrorLine(`CodeGraphContext graph database is not answering: ${error instanceof Error ? error.message : error}`);
+        return 1;
+    }
 }
 
 /**
 Index or refresh `root`'s graph unless it is current and healthy or another
 run holds it.
 */
-export function runCodeGraphWorker(
-  root: string,
-  environment: NodeJS.ProcessEnv = process.env
-): CodeGraphWorkerResult {
-  const stateDirectory = codeGraphStateDirectory(root, environment);
-  ensurePrivateDirectory(stateDirectory);
-  const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "exclusive");
-  if (lease === null) return "locked";
-  const lock = path.join(stateDirectory, "lock");
-  const stateFile = path.join(stateDirectory, "state.json");
-  const failureFile = path.join(stateDirectory, "failure.json");
-  let isLocked = false;
-  try {
-    isLocked = acquireLock(lock);
-    if (!isLocked) return "locked";
-    const stamp = checkoutStamp(root);
-    const binary = resolveCodeGraphContextBinary(environment);
-    if (!binary)
-      throw new Error(
-        "CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN"
-      );
-    const graphEnvironment = codeGraphWorkspaceEnvironment(root, environment);
-    const existing = findRepositorySummary(
-      indexedRepositories(binary, graphEnvironment),
-      root
-    );
-    const isIndexed = existing !== undefined;
-    if (
-      existing &&
-      isCodeGraphRepositoryHealthy(existing) &&
-      readState(stateFile)?.stamp === stamp
-    ) {
-      rmSync(failureFile, { force: true });
-      return "fresh";
-    }
-    const action = isIndexed ? "update" : "index";
-    // Clear any prior freshness stamp before mutating the graph so an
-    // interrupted or failed refresh can never leave a stale stamp matching a
-    // partial or zero-symbol index.
-    rmSync(stateFile, { force: true });
-    commandOutput(
-      binary,
-      isIndexed
-        ? ["update", "--quiet", root]
-        : ["index", "--no-progress", root],
-      {
-        cwd: root,
-        env: graphEnvironment,
-        stdio: ["ignore", "inherit", "inherit"]
-      }
-    );
-    const refreshed = findRepositorySummary(
-      indexedRepositories(binary, graphEnvironment),
-      root
-    );
-    if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed))
-      throw new Error(codeGraphRepositoryHealthError(root, refreshed));
-    const state: CodeGraphState = {
-      stamp,
-      refreshedAt: new Date().toISOString(),
-      action,
-      summary: refreshed
-    };
-    atomicWriteSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
-      mode: 0o600
-    });
-    rmSync(failureFile, { force: true });
-    return isIndexed ? "updated" : "indexed";
-  } catch (error) {
-    if (isLocked) {
-      rmSync(stateFile, { force: true });
-      privateWrite(
-        failureFile,
-        JSON.stringify({ status: "failed", at: new Date().toISOString() })
-      );
-    }
-    writeErrorLine(
-      `code-graph-ensure: ${root}: ${error instanceof Error ? error.message : error}`
-    );
-    return "failed";
-  } finally {
+export function runCodeGraphWorker(root: string, environment: NodeJS.ProcessEnv = process.env): CodeGraphWorkerResult {
+    const stateDirectory = codeGraphStateDirectory(root, environment);
+    ensurePrivateDirectory(stateDirectory);
+    const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "exclusive");
+    if (lease === null) return "locked";
+    const lock = path.join(stateDirectory, "lock");
+    const stateFile = path.join(stateDirectory, "state.json");
+    const failureFile = path.join(stateDirectory, "failure.json");
+    let isLocked = false;
     try {
-      if (isLocked) rmSync(lock, { force: true });
+        isLocked = acquireLock(lock);
+        if (!isLocked) return "locked";
+        const stamp = checkoutStamp(root);
+        const binary = resolveCodeGraphContextBinary(environment);
+        if (!binary) throw new Error("CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
+        const graphEnvironment = codeGraphWorkspaceEnvironment(root, environment);
+        const existing = findRepositorySummary(indexedRepositories(binary, graphEnvironment), root);
+        const isIndexed = existing !== undefined;
+        if (existing && isCodeGraphRepositoryHealthy(existing) && readState(stateFile)?.stamp === stamp) {
+            rmSync(failureFile, { force: true });
+            return "fresh";
+        }
+        const action = isIndexed ? "update" : "index";
+        // Clear any prior freshness stamp before mutating the graph so an
+        // interrupted or failed refresh can never leave a stale stamp matching a
+        // partial or zero-symbol index.
+        rmSync(stateFile, { force: true });
+        commandOutput(binary, isIndexed ? ["update", "--quiet", root] : ["index", "--no-progress", root], {
+            cwd: root,
+            env: graphEnvironment,
+            stdio: ["ignore", "inherit", "inherit"]
+        });
+        const refreshed = findRepositorySummary(indexedRepositories(binary, graphEnvironment), root);
+        if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed)) throw new Error(codeGraphRepositoryHealthError(root, refreshed));
+        const state: CodeGraphState = {
+            stamp,
+            refreshedAt: new Date().toISOString(),
+            action,
+            summary: refreshed
+        };
+        atomicWriteSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
+            mode: 0o600
+        });
+        rmSync(failureFile, { force: true });
+        return isIndexed ? "updated" : "indexed";
+    } catch (error) {
+        if (isLocked) {
+            rmSync(stateFile, { force: true });
+            privateWrite(failureFile, JSON.stringify({ status: "failed", at: new Date().toISOString() }));
+        }
+        writeErrorLine(`code-graph-ensure: ${root}: ${error instanceof Error ? error.message : error}`);
+        return "failed";
     } finally {
-      closeSync(lease);
+        try {
+            if (isLocked) rmSync(lock, { force: true });
+        } finally {
+            closeSync(lease);
+        }
     }
-  }
 }
 
 /**
@@ -525,77 +400,55 @@ mutate the graph while a gateway query is in flight, and a repository
 registration by itself is never treated as a completed index.
 */
 export function acquireCodeGraphReadLease(
-  root: string,
-  environment: NodeJS.ProcessEnv = process.env
+    root: string,
+    environment: NodeJS.ProcessEnv = process.env
 ): { readonly summary: CodeGraphRepositorySummary; release(): void } {
-  const stateDirectory = codeGraphStateDirectory(
-    physicalPath(root),
-    environment
-  );
-  const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "shared");
-  if (lease === null)
-    throw new Error(
-      "CodeGraphContext indexing is pending or in progress; retry after indexing completes."
-    );
-  try {
-    const lock = lstatSync(path.join(stateDirectory, "lock"), {
-      throwIfNoEntry: false
-    });
-    if (lock)
-      throw new Error(
-        "CodeGraphContext indexing is in progress or was interrupted; retry after recovery."
-      );
-    if (privateRead(path.join(stateDirectory, "failure.json")))
-      throw new Error(
-        "CodeGraphContext last indexing attempt failed; see the managed graph worker log. Retry on a subsequent call."
-      );
-    const state = readState(path.join(stateDirectory, "state.json"));
-    if (!state || physicalPath(state.summary.path) !== physicalPath(root))
-      throw new Error(
-        "CodeGraphContext has no verified completed index; indexing is pending."
-      );
-    let isReleased = false;
-    return {
-      summary: state.summary,
-      release() {
-        if (isReleased) return;
-        isReleased = true;
+    const stateDirectory = codeGraphStateDirectory(physicalPath(root), environment);
+    const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "shared");
+    if (lease === null) throw new Error("CodeGraphContext indexing is pending or in progress; retry after indexing completes.");
+    try {
+        const lock = lstatSync(path.join(stateDirectory, "lock"), {
+            throwIfNoEntry: false
+        });
+        if (lock) throw new Error("CodeGraphContext indexing is in progress or was interrupted; retry after recovery.");
+        if (privateRead(path.join(stateDirectory, "failure.json")))
+            throw new Error("CodeGraphContext last indexing attempt failed; see the managed graph worker log. Retry on a subsequent call.");
+        const state = readState(path.join(stateDirectory, "state.json"));
+        if (!state || physicalPath(state.summary.path) !== physicalPath(root))
+            throw new Error("CodeGraphContext has no verified completed index; indexing is pending.");
+        let isReleased = false;
+        return {
+            summary: state.summary,
+            release() {
+                if (isReleased) return;
+                isReleased = true;
+                closeSync(lease);
+            }
+        };
+    } catch (error) {
         closeSync(lease);
-      }
-    };
-  } catch (error) {
-    closeSync(lease);
-    throw error;
-  }
+        throw error;
+    }
 }
 
-export type SpawnCodeGraphWorker = (
-  root: string,
-  log: string,
-  environment: NodeJS.ProcessEnv
-) => void;
+export type SpawnCodeGraphWorker = (root: string, log: string, environment: NodeJS.ProcessEnv) => void;
 
-function spawnDetachedWorker(
-  root: string,
-  log: string,
-  environment: NodeJS.ProcessEnv
-): void {
-  const fd = openSync(log, "a", 0o600);
-  try {
-    const child = spawn(
-      process.execPath,
-      [fileURLToPath(import.meta.url), WORKER_FLAG, root],
-      { cwd: root, env: environment, detached: true, stdio: ["ignore", fd, fd] }
-    );
-    child.once("error", (error) => {
-      writeErrorLine(
-        `code-graph-ensure: worker launch failed: ${error.message}`
-      );
-    });
-    child.unref();
-  } finally {
-    closeSync(fd);
-  }
+function spawnDetachedWorker(root: string, log: string, environment: NodeJS.ProcessEnv): void {
+    const fd = openSync(log, "a", 0o600);
+    try {
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), WORKER_FLAG, root], {
+            cwd: root,
+            env: environment,
+            detached: true,
+            stdio: ["ignore", fd, fd]
+        });
+        child.once("error", (error) => {
+            writeErrorLine(`code-graph-ensure: worker launch failed: ${error.message}`);
+        });
+        child.unref();
+    } finally {
+        closeSync(fd);
+    }
 }
 
 /**
@@ -603,24 +456,20 @@ Start the background worker for the checkout containing `cwd`. Returns the
 repository root it was started for, or null outside a git checkout.
 */
 export function ensureCodeGraph(
-  cwd: string,
-  environment: NodeJS.ProcessEnv = process.env,
-  spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker
+    cwd: string,
+    environment: NodeJS.ProcessEnv = process.env,
+    spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker
 ): string | null {
-  const root = gitRoot(cwd);
-  if (!root) return null;
-  return startCodeGraphWorker(physicalPath(root), environment, spawnWorker);
+    const root = gitRoot(cwd);
+    if (!root) return null;
+    return startCodeGraphWorker(physicalPath(root), environment, spawnWorker);
 }
 
-function startCodeGraphWorker(
-  root: string,
-  environment: NodeJS.ProcessEnv,
-  spawnWorker: SpawnCodeGraphWorker
-): string {
-  const stateDirectory = codeGraphStateDirectory(root, environment);
-  ensurePrivateDirectory(stateDirectory);
-  spawnWorker(root, path.join(stateDirectory, "worker.log"), environment);
-  return root;
+function startCodeGraphWorker(root: string, environment: NodeJS.ProcessEnv, spawnWorker: SpawnCodeGraphWorker): string {
+    const stateDirectory = codeGraphStateDirectory(root, environment);
+    ensurePrivateDirectory(stateDirectory);
+    spawnWorker(root, path.join(stateDirectory, "worker.log"), environment);
+    return root;
 }
 
 /**
@@ -630,39 +479,38 @@ checkout. Coalesce launch attempts across roles; the worker's process lock
 and checkout stamp remain the authoritative concurrency/freshness guards.
 */
 export function createAdmittedCodeGraphEnsurer(
-  environment: NodeJS.ProcessEnv,
-  spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker,
-  now: () => number = Date.now
+    environment: NodeJS.ProcessEnv,
+    spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker,
+    now: () => number = Date.now
 ): (workspace: string) => void {
-  const lastAttempt = new Map<string, number>();
-  const retryIntervalMs = 30_000;
-  const maxRetainedWorkspaces = 256;
-  return (workspace) => {
-    const root = physicalPath(workspace);
-    const time = now();
-    const previous = lastAttempt.get(root);
-    if (previous !== undefined && time - previous < retryIntervalMs) return;
-    const checkout = gitRoot(root);
-    if (checkout === null || physicalPath(checkout) !== root)
-      throw new Error("CodeGraphContext requires an admitted repository root.");
-    startCodeGraphWorker(root, environment, spawnWorker);
-    lastAttempt.delete(root);
-    lastAttempt.set(root, time);
-    if (lastAttempt.size > maxRetainedWorkspaces) {
-      const oldest = lastAttempt.keys().next();
-      if (!oldest.done) lastAttempt.delete(oldest.value);
-    }
-  };
+    const lastAttempt = new Map<string, number>();
+    const retryIntervalMs = 30_000;
+    const maxRetainedWorkspaces = 256;
+    return (workspace) => {
+        const root = physicalPath(workspace);
+        const time = now();
+        const previous = lastAttempt.get(root);
+        if (previous !== undefined && time - previous < retryIntervalMs) return;
+        const checkout = gitRoot(root);
+        if (checkout === null || physicalPath(checkout) !== root) throw new Error("CodeGraphContext requires an admitted repository root.");
+        startCodeGraphWorker(root, environment, spawnWorker);
+        lastAttempt.delete(root);
+        lastAttempt.set(root, time);
+        if (lastAttempt.size > maxRetainedWorkspaces) {
+            const oldest = lastAttempt.keys().next();
+            if (!oldest.done) lastAttempt.delete(oldest.value);
+        }
+    };
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const [flag, root] = process.argv.slice(2);
-  if (flag === WORKER_FLAG && root) {
-    const result = runCodeGraphWorker(root);
-    writeLine(`${new Date().toISOString()} ${root}: ${result}`);
-    process.exitCode = result === "failed" ? 1 : 0;
-  } else {
-    writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG} <repo-root>`);
-    process.exitCode = 2;
-  }
+    const [flag, root] = process.argv.slice(2);
+    if (flag === WORKER_FLAG && root) {
+        const result = runCodeGraphWorker(root);
+        writeLine(`${new Date().toISOString()} ${root}: ${result}`);
+        process.exitCode = result === "failed" ? 1 : 0;
+    } else {
+        writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG} <repo-root>`);
+        process.exitCode = 2;
+    }
 }

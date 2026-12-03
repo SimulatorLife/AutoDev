@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import {
-  mkdirSync,
-  mkdtempDisposableSync,
-  realpathSync,
-  writeFileSync
-} from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,139 +13,117 @@ import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 
 test(
-  "gateway adapter releases its HTTP session on stdin EOF and hides transport error bodies",
-  {
-    timeout: 15_000
-  },
-  async () => {
-    using root = mkdtempDisposableSync(
-      path.join(tmpdir(), "autodev-gateway-client-")
-    );
-    const home = realpathSync(root.path);
-    const codexHome = path.join(home, ".codex");
-    const workspace = path.join(home, "project");
-    mkdirSync(workspace);
-    ensureLocalAdmission(codexHome);
-    const sentinel = "synthetic-private-upstream-error";
-    const protocolVersions: Array<string | string[] | undefined> = [];
-    let deleted = 0;
-    let isAdmitted = false;
-    const server = createServer((request, response) => {
-      if (request.method === "DELETE") {
-        if (request.headers["mcp-session-id"] === "fixture-session")
-          deleted += 1;
-        response.writeHead(204).end();
-        return;
-      }
-      if (request.method === "GET") {
-        response.writeHead(405).end();
-        return;
-      }
-      const chunks: Buffer[] = [];
-      request.on("data", (chunk: Buffer) => chunks.push(chunk));
-      request.on("end", () => {
-        const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (message.id === undefined) {
-          response.writeHead(202).end();
-          return;
-        }
-        const reply = (result: unknown) => {
-          response
-            .writeHead(200, {
-              "content-type": "application/json",
-              "mcp-session-id": "fixture-session"
-            })
-            .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
-        };
-        if (message.method === "initialize") {
-          reply({
-            protocolVersion: message.params.protocolVersion,
-            capabilities: { tools: {} },
-            serverInfo: { name: "gateway-fixture", version: "1" }
-          });
-        } else if (message.method === "tools/call") {
-          protocolVersions.push(request.headers["mcp-protocol-version"]);
-          isAdmitted =
-            typeof message.params._meta?.[SESSION_GRANT_META_KEY] === "string";
-          if (message.params.arguments?.fail) {
-            response.writeHead(503).end(sentinel);
-          } else {
-            // Tool output is not an initialization response.
-            reply({
-              content: [{ type: "text", text: "fixture" }],
-              protocolVersion: "not-a-negotiated-version"
+    "gateway adapter releases its HTTP session on stdin EOF and hides transport error bodies",
+    {
+        timeout: 15_000
+    },
+    async () => {
+        using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-"));
+        const home = realpathSync(root.path);
+        const codexHome = path.join(home, ".codex");
+        const workspace = path.join(home, "project");
+        mkdirSync(workspace);
+        ensureLocalAdmission(codexHome);
+        const sentinel = "synthetic-private-upstream-error";
+        const protocolVersions: Array<string | string[] | undefined> = [];
+        let deleted = 0;
+        let isAdmitted = false;
+        const server = createServer((request, response) => {
+            if (request.method === "DELETE") {
+                if (request.headers["mcp-session-id"] === "fixture-session") deleted += 1;
+                response.writeHead(204).end();
+                return;
+            }
+            if (request.method === "GET") {
+                response.writeHead(405).end();
+                return;
+            }
+            const chunks: Buffer[] = [];
+            request.on("data", (chunk: Buffer) => chunks.push(chunk));
+            request.on("end", () => {
+                const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+                if (message.id === undefined) {
+                    response.writeHead(202).end();
+                    return;
+                }
+                const reply = (result: unknown) => {
+                    response
+                        .writeHead(200, {
+                            "content-type": "application/json",
+                            "mcp-session-id": "fixture-session"
+                        })
+                        .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+                };
+                if (message.method === "initialize") {
+                    reply({
+                        protocolVersion: message.params.protocolVersion,
+                        capabilities: { tools: {} },
+                        serverInfo: { name: "gateway-fixture", version: "1" }
+                    });
+                } else if (message.method === "tools/call") {
+                    protocolVersions.push(request.headers["mcp-protocol-version"]);
+                    isAdmitted = typeof message.params._meta?.[SESSION_GRANT_META_KEY] === "string";
+                    if (message.params.arguments?.fail) {
+                        response.writeHead(503).end(sentinel);
+                    } else {
+                        // Tool output is not an initialization response.
+                        reply({
+                            content: [{ type: "text", text: "fixture" }],
+                            protocolVersion: "not-a-negotiated-version"
+                        });
+                    }
+                } else {
+                    reply({ tools: [] });
+                }
             });
-          }
-        } else {
-          reply({ tools: [] });
+        });
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        assert.ok(address && typeof address !== "string");
+        writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+        const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "commands"],
+            cwd: workspace,
+            env: {
+                HOME: home,
+                CODEX_HOME: codexHome,
+                AUTODEV_HOME: path.join(home, ".autodev")
+            },
+            stderr: "pipe"
+        });
+        let stderr = "";
+        transport.stderr?.on("data", (chunk: Buffer) => {
+            stderr += chunk.toString();
+        });
+        const client = new Client({ name: "gateway-adapter-test", version: "1" });
+        try {
+            await client.connect(transport, { timeout: 5000 });
+            const call = (fail: boolean) => client.callTool({ name: "fixture", arguments: { fail } });
+            assert.match(JSON.stringify(await call(false)), /fixture/u);
+            await assert.rejects(
+                call(true),
+                (error: unknown) => error instanceof Error && error.message.includes("HTTP 503") && !error.message.includes(sentinel)
+            );
+            assert.ok(isAdmitted);
+            assert.equal(protocolVersions.length, 2);
+            assert.ok(protocolVersions[0]);
+            assert.equal(protocolVersions[0], protocolVersions[1]);
+            await client.close();
+            assert.equal(deleted, 1);
+            assert.doesNotMatch(stderr, new RegExp(sentinel, "u"));
+        } finally {
+            await client.close().catch(() => {});
+            const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+            server.closeAllConnections();
+            await closed;
         }
-      });
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    writeFileSync(
-      path.join(codexHome, "mcp-gateway", "gateway.json"),
-      JSON.stringify({ mcpPort: address.port }),
-      { mode: 0o600 }
-    );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [
-        path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"),
-        "commands"
-      ],
-      cwd: workspace,
-      env: {
-        HOME: home,
-        CODEX_HOME: codexHome,
-        AUTODEV_HOME: path.join(home, ".autodev")
-      },
-      stderr: "pipe"
-    });
-    let stderr = "";
-    transport.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    const client = new Client({ name: "gateway-adapter-test", version: "1" });
-    try {
-      await client.connect(transport, { timeout: 5000 });
-      const call = (fail: boolean) =>
-        client.callTool({ name: "fixture", arguments: { fail } });
-      assert.match(JSON.stringify(await call(false)), /fixture/u);
-      await assert.rejects(
-        call(true),
-        (error: unknown) =>
-          error instanceof Error &&
-          error.message.includes("HTTP 503") &&
-          !error.message.includes(sentinel)
-      );
-      assert.ok(isAdmitted);
-      assert.equal(protocolVersions.length, 2);
-      assert.ok(protocolVersions[0]);
-      assert.equal(protocolVersions[0], protocolVersions[1]);
-      await client.close();
-      assert.equal(deleted, 1);
-      assert.doesNotMatch(stderr, new RegExp(sentinel, "u"));
-    } finally {
-      await client.close().catch(() => {});
-      const closed = new Promise<void>((resolve) =>
-        server.close(() => resolve())
-      );
-      server.closeAllConnections();
-      await closed;
     }
-  }
 );
 
-test(
-  "gateway adapter renews an expired gateway session without the client reconnecting",
-  { timeout: 15_000 },
-  async () => {
-    using root = mkdtempDisposableSync(
-      path.join(tmpdir(), "autodev-gateway-client-renew-")
-    );
+test("gateway adapter renews an expired gateway session without the client reconnecting", { timeout: 15_000 }, async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-renew-"));
     const home = realpathSync(root.path);
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(home, "project");
@@ -164,133 +137,113 @@ test(
     const initializedNotifications: string[] = [];
     const calls: Array<{ session: string; name: string }> = [];
     const server = createServer((request, response) => {
-      if (request.method !== "POST") {
-        response.writeHead(request.method === "DELETE" ? 204 : 405).end();
-        return;
-      }
-      const chunks: Buffer[] = [];
-      request.on("data", (chunk: Buffer) => {
-        chunks.push(chunk);
-      });
-      request.on("end", () => {
-        const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (message.method === "initialize") {
-          const session = `generation-${generation}-session-${initializations.length}`;
-          sessions.add(session);
-          initializations.push({ session, params: message.params });
-          response
-            .writeHead(200, {
-              "content-type": "application/json",
-              "mcp-session-id": session
-            })
-            .end(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: message.id,
-                result: {
-                  protocolVersion: message.params.protocolVersion,
-                  capabilities: { tools: {} },
-                  serverInfo: { name: "gateway-fixture", version: "1" }
+        if (request.method !== "POST") {
+            response.writeHead(request.method === "DELETE" ? 204 : 405).end();
+            return;
+        }
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+        });
+        request.on("end", () => {
+            const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (message.method === "initialize") {
+                const session = `generation-${generation}-session-${initializations.length}`;
+                sessions.add(session);
+                initializations.push({ session, params: message.params });
+                response
+                    .writeHead(200, {
+                        "content-type": "application/json",
+                        "mcp-session-id": session
+                    })
+                    .end(
+                        JSON.stringify({
+                            jsonrpc: "2.0",
+                            id: message.id,
+                            result: {
+                                protocolVersion: message.params.protocolVersion,
+                                capabilities: { tools: {} },
+                                serverInfo: { name: "gateway-fixture", version: "1" }
+                            }
+                        })
+                    );
+                return;
+            }
+            const header = request.headers["mcp-session-id"];
+            if (typeof header !== "string" || !sessions.has(header)) {
+                response.writeHead(404, { "content-type": "application/json" }).end(
+                    JSON.stringify({
+                        jsonrpc: "2.0",
+                        error: { code: -32_001, message: "Session not found" },
+                        id: null
+                    })
+                );
+                return;
+            }
+            if (message.id === undefined) {
+                if (message.method === "notifications/initialized") {
+                    initializedNotifications.push(header);
                 }
-              })
-            );
-          return;
-        }
-        const header = request.headers["mcp-session-id"];
-        if (typeof header !== "string" || !sessions.has(header)) {
-          response.writeHead(404, { "content-type": "application/json" }).end(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              error: { code: -32_001, message: "Session not found" },
-              id: null
-            })
-          );
-          return;
-        }
-        if (message.id === undefined) {
-          if (message.method === "notifications/initialized") {
-            initializedNotifications.push(header);
-          }
-          response.writeHead(202).end();
-          return;
-        }
-        calls.push({ session: header, name: message.params?.name });
-        response
-          .writeHead(200, {
-            "content-type": "application/json",
-            "mcp-session-id": header
-          })
-          .end(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: message.id,
-              result: { content: [{ type: "text", text: message.params.name }] }
-            })
-          );
-      });
+                response.writeHead(202).end();
+                return;
+            }
+            calls.push({ session: header, name: message.params?.name });
+            response
+                .writeHead(200, {
+                    "content-type": "application/json",
+                    "mcp-session-id": header
+                })
+                .end(
+                    JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: message.id,
+                        result: { content: [{ type: "text", text: message.params.name }] }
+                    })
+                );
+        });
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address !== "string");
-    writeFileSync(
-      path.join(codexHome, "mcp-gateway", "gateway.json"),
-      JSON.stringify({ mcpPort: address.port }),
-      { mode: 0o600 }
-    );
+    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
     const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [
-        path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"),
-        "commands"
-      ],
-      cwd: workspace,
-      env: {
-        HOME: home,
-        CODEX_HOME: codexHome,
-        AUTODEV_HOME: path.join(home, ".autodev")
-      },
-      stderr: "pipe"
+        command: process.execPath,
+        args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "commands"],
+        cwd: workspace,
+        env: {
+            HOME: home,
+            CODEX_HOME: codexHome,
+            AUTODEV_HOME: path.join(home, ".autodev")
+        },
+        stderr: "pipe"
     });
     const client = new Client({ name: "gateway-renewal-test", version: "1" });
     try {
-      await client.connect(transport, { timeout: 5000 });
-      const call = (name: string) => client.callTool({ name, arguments: {} });
-      assert.match(JSON.stringify(await call("before")), /before/u);
+        await client.connect(transport, { timeout: 5000 });
+        const call = (name: string) => client.callTool({ name, arguments: {} });
+        assert.match(JSON.stringify(await call("before")), /before/u);
 
-      // The gateway restarts: the client's session is gone.
-      generation = 2;
-      sessions.clear();
-      const after = await Promise.all([call("after-a"), call("after-b")]);
-      assert.match(JSON.stringify(after), /after-a[\s\S]*after-b/u);
-      assert.match(JSON.stringify(await call("later")), /later/u);
+        // The gateway restarts: the client's session is gone.
+        generation = 2;
+        sessions.clear();
+        const after = await Promise.all([call("after-a"), call("after-b")]);
+        assert.match(JSON.stringify(after), /after-a[\s\S]*after-b/u);
+        assert.match(JSON.stringify(await call("later")), /later/u);
 
-      // Concurrent refusals renewed the session once, with the client's own
-      // initialization, and each refused call ran once on the new session.
-      assert.equal(initializations.length, 2);
-      assert.deepEqual(initializations[1]!.params, initializations[0]!.params);
-      const renewed = initializations[1]!.session;
-      assert.deepEqual(initializedNotifications, [
-        initializations[0]!.session,
-        renewed
-      ]);
-      assert.equal(calls.length, 4);
-      assert.deepEqual(
-        new Set(calls.map((entry) => entry.name)),
-        new Set(["before", "after-a", "after-b", "later"])
-      );
-      assert.ok(
-        calls
-          .filter((entry) => entry.name !== "before")
-          .every((entry) => entry.session === renewed)
-      );
+        // Concurrent refusals renewed the session once, with the client's own
+        // initialization, and each refused call ran once on the new session.
+        assert.equal(initializations.length, 2);
+        assert.deepEqual(initializations[1]!.params, initializations[0]!.params);
+        const renewed = initializations[1]!.session;
+        assert.deepEqual(initializedNotifications, [initializations[0]!.session, renewed]);
+        assert.equal(calls.length, 4);
+        assert.deepEqual(new Set(calls.map((entry) => entry.name)), new Set(["before", "after-a", "after-b", "later"]));
+        assert.ok(calls.filter((entry) => entry.name !== "before").every((entry) => entry.session === renewed));
     } finally {
-      await client.close();
-      const closed = new Promise<void>((resolve) =>
-        server.close(() => resolve())
-      );
-      server.closeAllConnections();
-      await closed;
+        await client.close();
+        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+        server.closeAllConnections();
+        await closed;
     }
-  }
-);
+});

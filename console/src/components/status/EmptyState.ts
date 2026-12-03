@@ -24,8 +24,7 @@ The treatment for a region that would otherwise be a whole table. It keeps
 the table's border so the box reads as the thing standing in for it rather
 than as a stray notice floating on the page.
 */
-export const EMPTY_BOX_CLASS =
-  "bg-surface/40 text-fg-muted rounded-lg border border-border p-8 text-center";
+export const EMPTY_BOX_CLASS = "bg-surface/40 text-fg-muted rounded-lg border border-border p-8 text-center";
 
 /**
 The treatment for an empty series inside an existing region -- a chart, a
@@ -35,54 +34,49 @@ rather than replacing a surface.
 export const EMPTY_INLINE_CLASS = "py-2 text-xs italic text-fg-muted";
 
 export interface EmptyStateProperties {
-  /**
+    /**
   What was looked for and why it is absent, in the caller's own words. The
   Console never synthesizes this: "no rows" and "source not wired" are
   different facts and only the caller knows which one it is rendering.
   */
-  readonly message: string;
-  /**
+    readonly message: string;
+    /**
   `box` replaces a whole empty region; `inline` fills a slot inside one.
   */
-  readonly variant?: "box" | "inline" | undefined;
-  /**
+    readonly variant?: "box" | "inline" | undefined;
+    /**
   Marks the state for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    readonly testId?: string | undefined;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
 }
 
-export function EmptyState({
-  message,
-  variant = "box",
-  testId,
-  dataAttributes
-}: EmptyStateProperties): React.JSX.Element {
-  if (variant === "inline") {
+export function EmptyState({ message, variant = "box", testId, dataAttributes }: EmptyStateProperties): React.JSX.Element {
+    if (variant === "inline") {
+        return React.createElement(
+            "p",
+            {
+                className: EMPTY_INLINE_CLASS,
+                ...(testId !== undefined && { "data-empty-state": testId }),
+                ...dataAttributes
+            },
+            message
+        );
+    }
     return React.createElement(
-      "p",
-      {
-        className: EMPTY_INLINE_CLASS,
-        ...(testId !== undefined && { "data-empty-state": testId }),
-        ...dataAttributes
-      },
-      message
+        "div",
+        {
+            className: EMPTY_BOX_CLASS,
+            ...(testId !== undefined && { "data-empty-state": testId }),
+            ...dataAttributes
+        },
+        // Decorative: it repeats the message directly beneath it, so announcing
+        // it would just read the same sentence twice.
+        React.createElement(Icon, {
+            name: "empty",
+            size: 24,
+            className: "mx-auto mb-3"
+        }),
+        React.createElement("p", { className: "text-sm" }, message)
     );
-  }
-  return React.createElement(
-    "div",
-    {
-      className: EMPTY_BOX_CLASS,
-      ...(testId !== undefined && { "data-empty-state": testId }),
-      ...dataAttributes
-    },
-    // Decorative: it repeats the message directly beneath it, so announcing
-    // it would just read the same sentence twice.
-    React.createElement(Icon, {
-      name: "empty",
-      size: 24,
-      className: "mx-auto mb-3"
-    }),
-    React.createElement("p", { className: "text-sm" }, message)
-  );
 }

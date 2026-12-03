@@ -33,23 +33,23 @@ route gives. The rule lives in one place so no detail route can answer
 How a catalogue read turned out.
 */
 export type CatalogueObservation =
-  /**
+    /**
   The catalogue was read and holds no fault.
   */
-  | { readonly kind: "observed" }
-  /**
+    | { readonly kind: "observed" }
+    /**
   The catalogue was read and found broken.
   
   `reason` is the fault the Runtime located, when it located one.
   */
-  | { readonly kind: "invalid"; readonly reason: string | null }
-  /**
+    | { readonly kind: "invalid"; readonly reason: string | null }
+    /**
   Nothing about the catalogue was read.
   
   `reason` names the read that did not happen, when the caller knows which
   one it was.
   */
-  | { readonly kind: "not-observed"; readonly reason: string | null };
+    | { readonly kind: "not-observed"; readonly reason: string | null };
 
 /**
 The observation of a catalogue whose validity the Runtime publishes as a
@@ -58,15 +58,12 @@ flag, with the reasons it published beside it.
 `valid === null` is the "not observed" state: the source was neither read
 nor faulted, and nothing about its contents may be claimed.
 */
-export function catalogueObservation(
-  valid: boolean | null,
-  issues: readonly { readonly message: string }[] = []
-): CatalogueObservation {
-  if (valid === true) return { kind: "observed" };
-  if (valid === false) {
-    return { kind: "invalid", reason: issues[0]?.message ?? null };
-  }
-  return { kind: "not-observed", reason: null };
+export function catalogueObservation(valid: boolean | null, issues: readonly { readonly message: string }[] = []): CatalogueObservation {
+    if (valid === true) return { kind: "observed" };
+    if (valid === false) {
+        return { kind: "invalid", reason: issues[0]?.message ?? null };
+    }
+    return { kind: "not-observed", reason: null };
 }
 
 /**
@@ -76,13 +73,13 @@ The answer a detail route gives for an item its catalogue did not hold.
 title, the machine code and the message the Console renders.
 */
 export type CatalogueDetailOutcome =
-  | { readonly kind: "absent" }
-  | {
-      readonly kind: "unavailable";
-      readonly title: string;
-      readonly code: string;
-      readonly message: string;
-      /**
+    | { readonly kind: "absent" }
+    | {
+          readonly kind: "unavailable";
+          readonly title: string;
+          readonly code: string;
+          readonly message: string;
+          /**
       What the operator does about it.
       
       The shared failure shell's default advice is for a service that is not
@@ -91,8 +88,8 @@ export type CatalogueDetailOutcome =
       remedy is on the Runtime's side and not in the Console's
       configuration.
       */
-      readonly hint: string;
-    };
+          readonly hint: string;
+      };
 
 /**
 The answer for an item the catalogue did not hold.
@@ -102,32 +99,28 @@ names what was read ("the canonical hook declaration"), so the refusal says
 which thing could not be read rather than repeating the item's own name.
 */
 export function catalogueDetailOutcome(options: {
-  readonly subject: string;
-  readonly source: string;
-  readonly invalidCode: string;
-  readonly unobservedCode: string;
-  readonly observation: CatalogueObservation;
+    readonly subject: string;
+    readonly source: string;
+    readonly invalidCode: string;
+    readonly unobservedCode: string;
+    readonly observation: CatalogueObservation;
 }): CatalogueDetailOutcome {
-  if (options.observation.kind === "observed") return { kind: "absent" };
-  const title = `${options.subject} could not be read`;
-  if (options.observation.kind === "invalid") {
+    if (options.observation.kind === "observed") return { kind: "absent" };
+    const title = `${options.subject} could not be read`;
+    if (options.observation.kind === "invalid") {
+        return {
+            kind: "unavailable",
+            title,
+            code: options.invalidCode,
+            message: options.observation.reason ?? `The ${options.source} is invalid, so its contents could not be read.`,
+            hint: `The Runtime published a ${options.source} it could not apply. Fix the declaration and the Console will read it.`
+        };
+    }
     return {
-      kind: "unavailable",
-      title,
-      code: options.invalidCode,
-      message:
-        options.observation.reason ??
-        `The ${options.source} is invalid, so its contents could not be read.`,
-      hint: `The Runtime published a ${options.source} it could not apply. Fix the declaration and the Console will read it.`
+        kind: "unavailable",
+        title,
+        code: options.unobservedCode,
+        message: options.observation.reason ?? `The ${options.source} was not observed, so its contents could not be read.`,
+        hint: `Nothing was read, so nothing is known about the ${options.source}. The read has to answer before the Console can say what it holds.`
     };
-  }
-  return {
-    kind: "unavailable",
-    title,
-    code: options.unobservedCode,
-    message:
-      options.observation.reason ??
-      `The ${options.source} was not observed, so its contents could not be read.`,
-    hint: `Nothing was read, so nothing is known about the ${options.source}. The read has to answer before the Console can say what it holds.`
-  };
 }

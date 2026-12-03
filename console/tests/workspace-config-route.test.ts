@@ -25,256 +25,218 @@ const CONFIGURATION_PATH = `/api/workspaces/${WORKSPACE_OWNER}/${WORKSPACE_REPOS
 const REVISION = "a".repeat(64);
 
 function parameters(
-  owner: string = WORKSPACE_OWNER ?? "",
-  repository: string = WORKSPACE_REPOSITORY ?? ""
+    owner: string = WORKSPACE_OWNER ?? "",
+    repository: string = WORKSPACE_REPOSITORY ?? ""
 ): { params: Promise<{ owner: string; repository: string }> } {
-  return {
-    params: Promise.resolve({ owner, repository })
-  };
+    return {
+        params: Promise.resolve({ owner, repository })
+    };
 }
 
-function request(
-  fields: Record<string, string>,
-  origin: string | null = "http://console.test"
-): NextRequest {
-  const headers: Record<string, string> = {
-    accept: "*/*",
-    host: "console.test",
-    "sec-fetch-site": "same-origin",
-    "content-type": "application/x-www-form-urlencoded"
-  };
-  if (origin !== null) headers.origin = origin;
-  return new NextRequest(`https://console.test${CONFIGURATION_PATH}`, {
-    method: "POST",
-    headers,
-    body: new URLSearchParams(fields).toString()
-  });
+function request(fields: Record<string, string>, origin: string | null = "http://console.test"): NextRequest {
+    const headers: Record<string, string> = {
+        accept: "*/*",
+        host: "console.test",
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/x-www-form-urlencoded"
+    };
+    if (origin !== null) headers.origin = origin;
+    return new NextRequest(`https://console.test${CONFIGURATION_PATH}`, {
+        method: "POST",
+        headers,
+        body: new URLSearchParams(fields).toString()
+    });
 }
 
 const FIELDS = {
-  expectedRevision: REVISION,
-  returnTo: WORKSPACE_RETURN,
-  enabled: "false",
-  baseBranch: "release",
-  agentRolesMode: "scoped",
-  agentRoles: "worker, reviewer"
+    expectedRevision: REVISION,
+    returnTo: WORKSPACE_RETURN,
+    enabled: "false",
+    baseBranch: "release",
+    agentRolesMode: "scoped",
+    agentRoles: "worker, reviewer"
 } as const;
 
 interface Sent {
-  readonly url: string;
-  readonly method: string;
-  readonly body: string;
+    readonly url: string;
+    readonly method: string;
+    readonly body: string;
 }
 
 async function withMockedFetch<T>(
-  respond: () => Response | Promise<Response>,
-  run: () => Promise<T>
+    respond: () => Response | Promise<Response>,
+    run: () => Promise<T>
 ): Promise<{ readonly sent: Sent[]; readonly result: T }> {
-  const previousFetch = fetch;
-  const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-  process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
-  const sent: Sent[] = [];
-  globalThis.fetch = (async (
-    input: string | URL | Request,
-    init?: RequestInit
-  ) => {
-    sent.push({
-      url: String((input as Request).url ?? input),
-      method: init?.method ?? "GET",
-      body: String(init?.body ?? "")
-    });
-    return respond();
-  }) as typeof fetch;
-  try {
-    const result = await run();
-    return { sent, result };
-  } finally {
-    globalThis.fetch = previousFetch;
-    if (previousToken === undefined) {
-      delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    } else {
-      process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+    const previousFetch = fetch;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
+    const sent: Sent[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        sent.push({
+            url: String((input as Request).url ?? input),
+            method: init?.method ?? "GET",
+            body: String(init?.body ?? "")
+        });
+        return respond();
+    }) as typeof fetch;
+    try {
+        const result = await run();
+        return { sent, result };
+    } finally {
+        globalThis.fetch = previousFetch;
+        if (previousToken === undefined) {
+            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        } else {
+            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        }
     }
-  }
 }
 
 function okResponse(): Response {
-  return Response.json(
-    {
-      schema: "autodev-control-workspace-patch-v2",
-      id: WORKSPACE_ID,
-      revision: "b".repeat(64),
-      changed: true,
-      workspace: {
-        id: WORKSPACE_ID,
-        baseBranch: "release",
-        enabled: false,
-        agentRoles: ["worker", "reviewer"],
-        configuration: { status: "configured" },
-        runtime: { status: "not-observed" }
-      },
-      reconciliation: {
-        status: {
-          convergence: "converged",
-          desiredGeneration: "b".repeat(64),
-          observedGeneration: "b".repeat(64),
-          lastApplyAt: "2026-10-07T00:00:00Z",
-          lastObservationAt: "2026-10-07T00:00:05Z",
-          lastError: null,
-          explanation: "The canonical catalog matches the desired state."
+    return Response.json(
+        {
+            schema: "autodev-control-workspace-patch-v2",
+            id: WORKSPACE_ID,
+            revision: "b".repeat(64),
+            changed: true,
+            workspace: {
+                id: WORKSPACE_ID,
+                baseBranch: "release",
+                enabled: false,
+                agentRoles: ["worker", "reviewer"],
+                configuration: { status: "configured" },
+                runtime: { status: "not-observed" }
+            },
+            reconciliation: {
+                status: {
+                    convergence: "converged",
+                    desiredGeneration: "b".repeat(64),
+                    observedGeneration: "b".repeat(64),
+                    lastApplyAt: "2026-10-07T00:00:00Z",
+                    lastObservationAt: "2026-10-07T00:00:05Z",
+                    lastError: null,
+                    explanation: "The canonical catalog matches the desired state."
+                },
+                history: []
+            },
+            diff: {
+                summary: "Canonical workspace configuration changed: base branch.",
+                identifier: "b".repeat(64)
+            }
         },
-        history: []
-      },
-      diff: {
-        summary: "Canonical workspace configuration changed: base branch.",
-        identifier: "b".repeat(64)
-      }
-    },
-    { status: 200 }
-  );
+        { status: 200 }
+    );
 }
 
 function refusal(code: string, status: number): Response {
-  return Response.json({ error: { code, message: "refused" } }, { status });
+    return Response.json({ error: { code, message: "refused" } }, { status });
 }
 
 test("a configuration write reaches the Runtime's workspace route with the revision it was decided on", async () => {
-  const { sent, result } = await withMockedFetch(okResponse, () =>
-    route.POST(request({ ...FIELDS }), parameters())
-  );
+    const { sent, result } = await withMockedFetch(okResponse, () => route.POST(request({ ...FIELDS }), parameters()));
 
-  assert.equal(sent.length, 1, "the submission should be one request");
-  assert.equal(result.status, 303);
-  assert.match(
-    sent[0]?.url ?? "",
-    /\/control\/workspaces\/SimulatorLife\/FixtureGame$/u
-  );
-  assert.equal(sent[0]?.method, "PATCH");
-  const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
-  assert.equal(body.expectedRevision, REVISION);
-  assert.equal(body.enabled, false);
-  assert.equal(body.baseBranch, "release");
-  assert.deepEqual(body.agentRoles, ["worker", "reviewer"]);
+    assert.equal(sent.length, 1, "the submission should be one request");
+    assert.equal(result.status, 303);
+    assert.match(sent[0]?.url ?? "", /\/control\/workspaces\/SimulatorLife\/FixtureGame$/u);
+    assert.equal(sent[0]?.method, "PATCH");
+    const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
+    assert.equal(body.expectedRevision, REVISION);
+    assert.equal(body.enabled, false);
+    assert.equal(body.baseBranch, "release");
+    assert.deepEqual(body.agentRoles, ["worker", "reviewer"]);
 });
 
 test("a write answers to the surface it came from", async () => {
-  const { result } = await withMockedFetch(okResponse, () =>
-    route.POST(request({ ...FIELDS }), parameters())
-  );
-  assert.equal(result.status, 303);
-  assert.equal(result.headers.get("location"), WORKSPACE_RETURN);
+    const { result } = await withMockedFetch(okResponse, () => route.POST(request({ ...FIELDS }), parameters()));
+    assert.equal(result.status, 303);
+    assert.equal(result.headers.get("location"), WORKSPACE_RETURN);
 
-  // The list names the workspace the outcome is about, because the list
-  // presents every workspace's configuration at once.
-  const { result: listResult } = await withMockedFetch(okResponse, () =>
-    route.POST(
-      request({ ...FIELDS, returnTo: WORKSPACES_RETURN }),
-      parameters()
-    )
-  );
-  assert.equal(listResult.status, 303);
-  assert.equal(
-    listResult.headers.get("location"),
-    `${WORKSPACES_RETURN}?workspace=${encodeURIComponent(WORKSPACE_ID)}`
-  );
+    // The list names the workspace the outcome is about, because the list
+    // presents every workspace's configuration at once.
+    const { result: listResult } = await withMockedFetch(okResponse, () =>
+        route.POST(request({ ...FIELDS, returnTo: WORKSPACES_RETURN }), parameters())
+    );
+    assert.equal(listResult.status, 303);
+    assert.equal(listResult.headers.get("location"), `${WORKSPACES_RETURN}?workspace=${encodeURIComponent(WORKSPACE_ID)}`);
 });
 
 test("a revision conflict is reported as a conflict and keeps the revision the edit was written for", async () => {
-  const { result } = await withMockedFetch(
-    () => refusal("autodev_control_workspace_revision_conflict", 409),
-    () => route.POST(request({ ...FIELDS }), parameters())
-  );
-  assert.equal(result.status, 303);
-  const location = result.headers.get("location") ?? "";
-  assert.match(location, /save=conflict/u);
-  assert.match(location, /based=/u);
-  // The control stays based on the revision the edit was written against, so
-  // the operator's edit is not silently paired with a catalog it never saw.
-  assert.ok(location.includes(`based=${REVISION}`));
+    const { result } = await withMockedFetch(
+        () => refusal("autodev_control_workspace_revision_conflict", 409),
+        () => route.POST(request({ ...FIELDS }), parameters())
+    );
+    assert.equal(result.status, 303);
+    const location = result.headers.get("location") ?? "";
+    assert.match(location, /save=conflict/u);
+    assert.match(location, /based=/u);
+    // The control stays based on the revision the edit was written against, so
+    // the operator's edit is not silently paired with a catalog it never saw.
+    assert.ok(location.includes(`based=${REVISION}`));
 });
 
 test("a refused update is reported as a validation failure", async () => {
-  const { result } = await withMockedFetch(
-    () => refusal("autodev_control_workspace_invalid_update", 400),
-    () => route.POST(request({ ...FIELDS }), parameters())
-  );
-  assert.equal(result.status, 303);
-  assert.match(result.headers.get("location") ?? "", /save=validation/u);
+    const { result } = await withMockedFetch(
+        () => refusal("autodev_control_workspace_invalid_update", 400),
+        () => route.POST(request({ ...FIELDS }), parameters())
+    );
+    assert.equal(result.status, 303);
+    assert.match(result.headers.get("location") ?? "", /save=validation/u);
 });
 
 test("a write whose result could not be confirmed is reported as a failure", async () => {
-  const { result } = await withMockedFetch(
-    () => new Response("upstream is down", { status: 502 }),
-    () => route.POST(request({ ...FIELDS }), parameters())
-  );
-  assert.equal(result.status, 303);
-  assert.match(result.headers.get("location") ?? "", /save=failed/u);
+    const { result } = await withMockedFetch(
+        () => new Response("upstream is down", { status: 502 }),
+        () => route.POST(request({ ...FIELDS }), parameters())
+    );
+    assert.equal(result.status, 303);
+    assert.match(result.headers.get("location") ?? "", /save=failed/u);
 });
 
 test("a destination the browser chose is not a destination", async () => {
-  const { result } = await withMockedFetch(okResponse, () =>
-    route.POST(
-      request({ ...FIELDS, returnTo: "https://elsewhere.test/steal" }),
-      parameters()
-    )
-  );
-  assert.equal(result.status, 303);
-  const location = result.headers.get("location") ?? "";
-  assert.ok(location.startsWith(WORKSPACES_RETURN));
-  assert.equal(location.includes("elsewhere.test"), false);
+    const { result } = await withMockedFetch(okResponse, () =>
+        route.POST(request({ ...FIELDS, returnTo: "https://elsewhere.test/steal" }), parameters())
+    );
+    assert.equal(result.status, 303);
+    const location = result.headers.get("location") ?? "";
+    assert.ok(location.startsWith(WORKSPACES_RETURN));
+    assert.equal(location.includes("elsewhere.test"), false);
 });
 
 test("a submission that did not come from this Console is refused before the Runtime is asked", async () => {
-  const { sent, result } = await withMockedFetch(okResponse, () =>
-    route.POST(request({ ...FIELDS }, "https://elsewhere.test"), parameters())
-  );
-  assert.equal(
-    sent.length,
-    0,
-    "the Runtime is not asked about a foreign write"
-  );
-  assert.equal(result.status, 303);
-  assert.match(result.headers.get("location") ?? "", /save=failed/u);
+    const { sent, result } = await withMockedFetch(okResponse, () => route.POST(request({ ...FIELDS }, "https://elsewhere.test"), parameters()));
+    assert.equal(sent.length, 0, "the Runtime is not asked about a foreign write");
+    assert.equal(result.status, 303);
+    assert.match(result.headers.get("location") ?? "", /save=failed/u);
 });
 
 test("a submission that carries no revision is refused before the Runtime is asked", async () => {
-  const { sent, result } = await withMockedFetch(okResponse, () =>
-    route.POST(
-      request({
-        ...FIELDS,
-        expectedRevision: ""
-      }),
-      parameters()
-    )
-  );
-  assert.equal(
-    sent.length,
-    0,
-    "the Runtime is not asked about an unbound write"
-  );
-  assert.equal(result.status, 303);
-  assert.match(result.headers.get("location") ?? "", /save=failed/u);
+    const { sent, result } = await withMockedFetch(okResponse, () =>
+        route.POST(
+            request({
+                ...FIELDS,
+                expectedRevision: ""
+            }),
+            parameters()
+        )
+    );
+    assert.equal(sent.length, 0, "the Runtime is not asked about an unbound write");
+    assert.equal(result.status, 303);
+    assert.match(result.headers.get("location") ?? "", /save=failed/u);
 });
 
 test("a scope that is not configured is written as no scope at all", async () => {
-  const { sent, result } = await withMockedFetch(okResponse, () =>
-    route.POST(
-      request({ ...FIELDS, agentRolesMode: "unscoped", agentRoles: "" }),
-      parameters()
-    )
-  );
-  const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
-  assert.equal(body.agentRoles, null);
-  assert.equal(result.status, 303);
+    const { sent, result } = await withMockedFetch(okResponse, () =>
+        route.POST(request({ ...FIELDS, agentRolesMode: "unscoped", agentRoles: "" }), parameters())
+    );
+    const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
+    assert.equal(body.agentRoles, null);
+    assert.equal(result.status, 303);
 });
 
 test("a scope that names no role is written as an empty scope, not as an open one", async () => {
-  const { sent } = await withMockedFetch(okResponse, () =>
-    route.POST(
-      request({ ...FIELDS, agentRolesMode: "scoped", agentRoles: "" }),
-      parameters()
-    )
-  );
-  const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
-  assert.deepEqual(body.agentRoles, []);
+    const { sent } = await withMockedFetch(okResponse, () =>
+        route.POST(request({ ...FIELDS, agentRolesMode: "scoped", agentRoles: "" }), parameters())
+    );
+    const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
+    assert.deepEqual(body.agentRoles, []);
 });

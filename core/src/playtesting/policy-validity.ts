@@ -36,10 +36,8 @@ the SHA-256. `competenceReportRefs` cites the digest as
 `{ kind: "policy-validity", id }`, so a changed record changes its own
 citation instead of silently continuing to answer for it.
 */
-export function playtestPolicyValidityHashInput(
-  validity: PlayerPolicyValidity
-): string {
-  return canonicalPlaytestJson(validity);
+export function playtestPolicyValidityHashInput(validity: PlayerPolicyValidity): string {
+    return canonicalPlaytestJson(validity);
 }
 
 /**
@@ -48,37 +46,37 @@ are not a permissive default: they mean nobody registered the criteria, so
 the cohort stays synthetic.
 */
 export interface PlaytestPolicyCompetenceBounds {
-  readonly minLegalityRate: number;
-  readonly minRepeatability: number;
-  readonly minActionAgreement: number;
-  readonly maxDistributionDivergence: number;
-  readonly minCoverage: number;
+    readonly minLegalityRate: number;
+    readonly minRepeatability: number;
+    readonly minActionAgreement: number;
+    readonly maxDistributionDivergence: number;
+    readonly minCoverage: number;
 }
 
 export interface BuildPlaytestPolicyValidityInput {
-  readonly workspaceId: string;
-  readonly buildSha: string;
-  readonly cohortId: string;
-  readonly observationSchemaHash: string;
-  readonly actionSchemaHash: string;
-  readonly policyId: string;
-  readonly policyVersion: string;
-  /**
+    readonly workspaceId: string;
+    readonly buildSha: string;
+    readonly cohortId: string;
+    readonly observationSchemaHash: string;
+    readonly actionSchemaHash: string;
+    readonly policyId: string;
+    readonly policyVersion: string;
+    /**
   Held-out human decision states. Empty when no human data exists.
   */
-  readonly heldOutHumanStateIds: readonly string[];
-  /**
+    readonly heldOutHumanStateIds: readonly string[];
+    /**
   Preregistered bounds; omit when none were registered.
   */
-  readonly bounds?: PlaytestPolicyCompetenceBounds | undefined;
-  readonly legalityRate: number | null;
-  readonly repeatability: number | null;
-  readonly actionAgreement: number | null;
-  readonly distributionDivergence: number | null;
-  readonly coverage: number;
-  readonly failureModes: readonly string[];
-  readonly interval: PlaytestComparison["metrics"][number]["interval"];
-  readonly createdAt: string;
+    readonly bounds?: PlaytestPolicyCompetenceBounds | undefined;
+    readonly legalityRate: number | null;
+    readonly repeatability: number | null;
+    readonly actionAgreement: number | null;
+    readonly distributionDivergence: number | null;
+    readonly coverage: number;
+    readonly failureModes: readonly string[];
+    readonly interval: PlaytestComparison["metrics"][number]["interval"];
+    readonly createdAt: string;
 }
 
 /**
@@ -93,71 +91,55 @@ const MAX_HELD_OUT_STATES = 4096;
 Proportion in [0, 1]; a rate outside it is a data error, not an extreme.
 */
 function isRate(value: number | null): boolean {
-  return value !== null && Number.isFinite(value) && value >= 0 && value <= 1;
+    return value !== null && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
 function assertBounds(bounds: PlaytestPolicyCompetenceBounds): void {
-  for (const [name, value] of [
-    ["minLegalityRate", bounds.minLegalityRate],
-    ["minRepeatability", bounds.minRepeatability],
-    ["minActionAgreement", bounds.minActionAgreement],
-    ["maxDistributionDivergence", bounds.maxDistributionDivergence],
-    ["minCoverage", bounds.minCoverage]
-  ] as const) {
-    if (!isRate(value)) {
-      throw new TypeError(`${name} must be a proportion between 0 and 1.`);
+    for (const [name, value] of [
+        ["minLegalityRate", bounds.minLegalityRate],
+        ["minRepeatability", bounds.minRepeatability],
+        ["minActionAgreement", bounds.minActionAgreement],
+        ["maxDistributionDivergence", bounds.maxDistributionDivergence],
+        ["minCoverage", bounds.minCoverage]
+    ] as const) {
+        if (!isRate(value)) {
+            throw new TypeError(`${name} must be a proportion between 0 and 1.`);
+        }
     }
-  }
 }
 
 function assertPolicyIdentity(input: BuildPlaytestPolicyValidityInput): void {
-  if (!BUILDER_ID.test(input.workspaceId)) {
-    throw new TypeError("workspaceId must be an owner/repository pair.");
-  }
-  if (!BUILD_ID.test(input.buildSha)) {
-    throw new TypeError("buildSha must be a Git revision or content digest.");
-  }
-  for (const hash of [input.observationSchemaHash, input.actionSchemaHash]) {
-    if (!SHA256_PATTERN.test(hash)) {
-      throw new TypeError(
-        "Observation and action schema hashes must be SHA-256."
-      );
+    if (!BUILDER_ID.test(input.workspaceId)) {
+        throw new TypeError("workspaceId must be an owner/repository pair.");
     }
-  }
-  for (const id of [input.cohortId, input.policyId, input.policyVersion]) {
-    if (!BOUNDED_ID.test(id)) {
-      throw new TypeError(
-        "cohortId, policyId and policyVersion must be identifiers."
-      );
+    if (!BUILD_ID.test(input.buildSha)) {
+        throw new TypeError("buildSha must be a Git revision or content digest.");
     }
-  }
+    for (const hash of [input.observationSchemaHash, input.actionSchemaHash]) {
+        if (!SHA256_PATTERN.test(hash)) {
+            throw new TypeError("Observation and action schema hashes must be SHA-256.");
+        }
+    }
+    for (const id of [input.cohortId, input.policyId, input.policyVersion]) {
+        if (!BOUNDED_ID.test(id)) {
+            throw new TypeError("cohortId, policyId and policyVersion must be identifiers.");
+        }
+    }
 }
 
-function assertPolicyMeasurements(
-  input: BuildPlaytestPolicyValidityInput
-): void {
-  if (!isRate(input.coverage)) {
-    throw new TypeError("coverage must be a proportion between 0 and 1.");
-  }
-  if (
-    input.heldOutHumanStateIds.length > MAX_HELD_OUT_STATES ||
-    input.heldOutHumanStateIds.some((id) => !BOUNDED_ID.test(id))
-  ) {
-    throw new TypeError(
-      "Held-out human state ids must be bounded identifiers."
-    );
-  }
-  for (const metric of [
-    input.legalityRate,
-    input.repeatability,
-    input.actionAgreement,
-    input.distributionDivergence
-  ]) {
-    if (metric !== null && !isRate(metric)) {
-      throw new TypeError("Measured policy metrics must be proportions.");
+function assertPolicyMeasurements(input: BuildPlaytestPolicyValidityInput): void {
+    if (!isRate(input.coverage)) {
+        throw new TypeError("coverage must be a proportion between 0 and 1.");
     }
-  }
-  if (input.bounds !== undefined) assertBounds(input.bounds);
+    if (input.heldOutHumanStateIds.length > MAX_HELD_OUT_STATES || input.heldOutHumanStateIds.some((id) => !BOUNDED_ID.test(id))) {
+        throw new TypeError("Held-out human state ids must be bounded identifiers.");
+    }
+    for (const metric of [input.legalityRate, input.repeatability, input.actionAgreement, input.distributionDivergence]) {
+        if (metric !== null && !isRate(metric)) {
+            throw new TypeError("Measured policy metrics must be proportions.");
+        }
+    }
+    if (input.bounds !== undefined) assertBounds(input.bounds);
 }
 
 /**
@@ -173,62 +155,55 @@ unmeasured policy authorize a human-proxy claim:
 - `passed` / `failed` — every required metric was measured and applied
   against the preregistered bounds.
 */
-export function buildPlaytestPolicyValidity(
-  input: BuildPlaytestPolicyValidityInput
-): PlayerPolicyValidity {
-  assertPolicyIdentity(input);
-  assertPolicyMeasurements(input);
+export function buildPlaytestPolicyValidity(input: BuildPlaytestPolicyValidityInput): PlayerPolicyValidity {
+    assertPolicyIdentity(input);
+    assertPolicyMeasurements(input);
 
-  const hasHumanData = input.heldOutHumanStateIds.length > 0;
-  const bounds = input.bounds;
+    const hasHumanData = input.heldOutHumanStateIds.length > 0;
+    const bounds = input.bounds;
 
-  let competence: PlayerPolicyValidity["competence"];
-  if (!hasHumanData || bounds === undefined) {
-    // The contract's answer, not a judgement made here. Either leg missing
-    // means nobody can say the policy stands in for a person.
-    competence = "unvalidated-synthetic";
-  } else {
-    const measured = [
-      input.legalityRate,
-      input.repeatability,
-      input.actionAgreement,
-      input.distributionDivergence
-    ];
-    if (measured.includes(null)) {
-      // A criterion that was never measured has not been met. Reporting
-      // `passed` here is how an unmeasured metric becomes an authorization.
-      competence = "insufficient";
+    let competence: PlayerPolicyValidity["competence"];
+    if (!hasHumanData || bounds === undefined) {
+        // The contract's answer, not a judgement made here. Either leg missing
+        // means nobody can say the policy stands in for a person.
+        competence = "unvalidated-synthetic";
     } else {
-      competence =
-        input.legalityRate! >= bounds.minLegalityRate &&
-        input.repeatability! >= bounds.minRepeatability &&
-        input.actionAgreement! >= bounds.minActionAgreement &&
-        input.distributionDivergence! <= bounds.maxDistributionDivergence &&
-        input.coverage >= bounds.minCoverage
-          ? "passed"
-          : "failed";
+        const measured = [input.legalityRate, input.repeatability, input.actionAgreement, input.distributionDivergence];
+        if (measured.includes(null)) {
+            // A criterion that was never measured has not been met. Reporting
+            // `passed` here is how an unmeasured metric becomes an authorization.
+            competence = "insufficient";
+        } else {
+            competence =
+                input.legalityRate! >= bounds.minLegalityRate &&
+                input.repeatability! >= bounds.minRepeatability &&
+                input.actionAgreement! >= bounds.minActionAgreement &&
+                input.distributionDivergence! <= bounds.maxDistributionDivergence &&
+                input.coverage >= bounds.minCoverage
+                    ? "passed"
+                    : "failed";
+        }
     }
-  }
 
-  return {
-    workspaceId: input.workspaceId,
-    buildSha: input.buildSha,
-    cohortId: input.cohortId,
-    observationSchemaHash: input.observationSchemaHash,
-    actionSchemaHash: input.actionSchemaHash,
-    policyId: input.policyId,
-    policyVersion: input.policyVersion,
-    heldOutHumanStateIds: [...input.heldOutHumanStateIds],
-    competence,
-    legalityRate: input.legalityRate,
-    repeatability: input.repeatability,
-    actionAgreement: input.actionAgreement,
-    distributionDivergence: input.distributionDivergence,
-    coverage: input.coverage,
-    failureModes: [...input.failureModes],
-    interval: input.interval,
-    createdAt: input.createdAt
-  };
+    return {
+        workspaceId: input.workspaceId,
+        buildSha: input.buildSha,
+        cohortId: input.cohortId,
+        observationSchemaHash: input.observationSchemaHash,
+        actionSchemaHash: input.actionSchemaHash,
+        policyId: input.policyId,
+        policyVersion: input.policyVersion,
+        heldOutHumanStateIds: [...input.heldOutHumanStateIds],
+        competence,
+        legalityRate: input.legalityRate,
+        repeatability: input.repeatability,
+        actionAgreement: input.actionAgreement,
+        distributionDivergence: input.distributionDivergence,
+        coverage: input.coverage,
+        failureModes: [...input.failureModes],
+        interval: input.interval,
+        createdAt: input.createdAt
+    };
 }
 
 /**
@@ -239,19 +214,17 @@ generalizations to model-specific signals and disable human-proxy
 comparisons. Returning the reason keeps that downgrade from being a silent
 branch: a caller has to carry the sentence into its own output.
 */
-export function playtestHumanProxyRefusal(
-  validity: PlayerPolicyValidity
-): string | null {
-  if (validity.competence === "passed") return null;
-  const detail =
-    validity.competence === "unvalidated-synthetic"
-      ? "it was validated only against a synthetic cohort"
-      : validity.competence === "insufficient"
-        ? "a preregistered criterion was never measured"
-        : "it fell below a preregistered acceptance bound";
-  return (
-    `The ${validity.policyId} policy for cohort ${validity.cohortId} cannot ` +
-    `support a human-player claim because ${detail}. Report it as a ` +
-    "model-specific signal instead."
-  );
+export function playtestHumanProxyRefusal(validity: PlayerPolicyValidity): string | null {
+    if (validity.competence === "passed") return null;
+    const detail =
+        validity.competence === "unvalidated-synthetic"
+            ? "it was validated only against a synthetic cohort"
+            : validity.competence === "insufficient"
+              ? "a preregistered criterion was never measured"
+              : "it fell below a preregistered acceptance bound";
+    return (
+        `The ${validity.policyId} policy for cohort ${validity.cohortId} cannot ` +
+        `support a human-player claim because ${detail}. Report it as a ` +
+        "model-specific signal instead."
+    );
 }

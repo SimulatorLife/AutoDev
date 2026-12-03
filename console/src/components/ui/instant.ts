@@ -52,39 +52,37 @@ Anything that is not an ISO instant comes back whole, which is the property
 that matters: a value that cannot be cut into parts is not cut into parts.
 */
 interface InstantParts {
-  /**
+    /**
   The calendar date, `YYYY-MM-DD`, or the whole value when it is not one.
   */
-  readonly date: string;
-  /**
+    readonly date: string;
+    /**
   The clock reading, `HH:MM:SS`, when the value carries one.
   */
-  readonly clock?: string | undefined;
-  /**
+    readonly clock?: string | undefined;
+    /**
   The zone the source stated, `Z` or a signed offset.
   */
-  readonly offset?: string | undefined;
+    readonly offset?: string | undefined;
 }
 
 function splitInstant(value: string | undefined | null): InstantParts {
-  if (typeof value !== "string") return { date: "" };
-  const date = value.slice(0, 10);
-  if (!UTC_DATE.test(date) || value.length === 10) return { date: value };
-  if (value[10] !== "T") return { date: value };
-  const clock = value.slice(11, 19);
-  if (!UTC_CLOCK.test(clock)) return { date: value };
+    if (typeof value !== "string") return { date: "" };
+    const date = value.slice(0, 10);
+    if (!UTC_DATE.test(date) || value.length === 10) return { date: value };
+    if (value[10] !== "T") return { date: value };
+    const clock = value.slice(11, 19);
+    if (!UTC_CLOCK.test(clock)) return { date: value };
 
-  let offset = value.slice(19);
-  // A fractional second belongs to the instant, not to the clock reading, so it
-  // is skipped rather than rendered as a third number.
-  if (offset.startsWith(".")) {
-    const digits = offset.slice(1).match(FRACTION);
-    if (digits === null) return { date: value };
-    offset = offset.slice(1 + digits[0].length);
-  }
-  return offset === "" || UTC_OFFSET.test(offset)
-    ? { date, clock, offset }
-    : { date: value };
+    let offset = value.slice(19);
+    // A fractional second belongs to the instant, not to the clock reading, so it
+    // is skipped rather than rendered as a third number.
+    if (offset.startsWith(".")) {
+        const digits = offset.slice(1).match(FRACTION);
+        if (digits === null) return { date: value };
+        offset = offset.slice(1 + digits[0].length);
+    }
+    return offset === "" || UTC_OFFSET.test(offset) ? { date, clock, offset } : { date: value };
 }
 
 /**
@@ -103,7 +101,7 @@ holds. `Date.parse` is the test because it is the question being asked: can
 this be read back as the moment it names?
 */
 export function isReadableInstant(value: string | undefined | null): boolean {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
+    return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
 /**
@@ -114,8 +112,8 @@ Console's date-range fields say "UTC", and a reader should not have to know
 a symbol to read a moment. A numeric offset is left as the source stated it.
 */
 function instantZone(offset: string | undefined): string {
-  if (offset === undefined || offset === "") return "";
-  return offset === "Z" ? "UTC" : offset;
+    if (offset === undefined || offset === "") return "";
+    return offset === "Z" ? "UTC" : offset;
 }
 
 /**
@@ -126,30 +124,27 @@ A value that names no clock is its date alone, and a value that is not an
 instant at all is shown whole.
 */
 export function instantLabel(value: string | undefined | null): string {
-  const { date, clock, offset } = splitInstant(value);
-  if (clock === undefined) return date;
-  const zone = instantZone(offset);
-  return zone === "" ? `${date} ${clock}` : `${date} ${clock} ${zone}`;
+    const { date, clock, offset } = splitInstant(value);
+    if (clock === undefined) return date;
+    const zone = instantZone(offset);
+    return zone === "" ? `${date} ${clock}` : `${date} ${clock} ${zone}`;
 }
 
 /**
 The relative-time steps, largest first: a moment is read in the largest unit it spans.
 */
-const RELATIVE_STEPS: readonly (readonly [
-  Intl.RelativeTimeFormatUnit,
-  number
-])[] = [
-  ["year", 365 * 24 * 60 * 60 * 1000],
-  ["month", 30 * 24 * 60 * 60 * 1000],
-  ["week", 7 * 24 * 60 * 60 * 1000],
-  ["day", 24 * 60 * 60 * 1000],
-  ["hour", 60 * 60 * 1000],
-  ["minute", 60 * 1000],
-  ["second", 1000]
+const RELATIVE_STEPS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
+    ["year", 365 * 24 * 60 * 60 * 1000],
+    ["month", 30 * 24 * 60 * 60 * 1000],
+    ["week", 7 * 24 * 60 * 60 * 1000],
+    ["day", 24 * 60 * 60 * 1000],
+    ["hour", 60 * 60 * 1000],
+    ["minute", 60 * 1000],
+    ["second", 1000]
 ];
 
 const RELATIVE_FORMATTER = new Intl.RelativeTimeFormat("en-US", {
-  numeric: "always"
+    numeric: "always"
 });
 
 /**
@@ -160,18 +155,18 @@ fifty-nine minutes ago has not yet been an hour ago. Under a second reads as
 "0 seconds ago". A value that is not a readable instant comes back whole.
 */
 export function relativeInstantText(value: string, nowMs: number): string {
-  const at = Date.parse(value);
-  if (!Number.isFinite(at)) return value;
-  const delta = at - nowMs;
-  const magnitude = Math.abs(delta);
-  for (const [unit, size] of RELATIVE_STEPS) {
-    if (unit === "second" || magnitude >= size) {
-      const count = Math.trunc(magnitude / size);
-      // `-0` reads "0 seconds ago": the moment that is now has just passed.
-      return RELATIVE_FORMATTER.format(delta <= 0 ? -count : count, unit);
+    const at = Date.parse(value);
+    if (!Number.isFinite(at)) return value;
+    const delta = at - nowMs;
+    const magnitude = Math.abs(delta);
+    for (const [unit, size] of RELATIVE_STEPS) {
+        if (unit === "second" || magnitude >= size) {
+            const count = Math.trunc(magnitude / size);
+            // `-0` reads "0 seconds ago": the moment that is now has just passed.
+            return RELATIVE_FORMATTER.format(delta <= 0 ? -count : count, unit);
+        }
     }
-  }
-  return value;
+    return value;
 }
 
 /**
@@ -185,9 +180,9 @@ hydration -- and a test names the zone it means. A value that is not a
 readable instant comes back whole.
 */
 export function localInstantText(value: string, timeZone?: string): string {
-  const at = Date.parse(value);
-  if (!Number.isFinite(at)) return value;
-  return localFormatter(timeZone).format(at);
+    const at = Date.parse(value);
+    if (!Number.isFinite(at)) return value;
+    return localFormatter(timeZone).format(at);
 }
 
 /**
@@ -198,15 +193,15 @@ formatter is built once per zone rather than once per timestamp.
 const LOCAL_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
 
 function localFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
-  const key = timeZone ?? "";
-  let formatter = LOCAL_FORMATTERS.get(key);
-  if (formatter === undefined) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      dateStyle: "medium",
-      timeStyle: "short",
-      ...(timeZone !== undefined && { timeZone })
-    });
-    LOCAL_FORMATTERS.set(key, formatter);
-  }
-  return formatter;
+    const key = timeZone ?? "";
+    let formatter = LOCAL_FORMATTERS.get(key);
+    if (formatter === undefined) {
+        formatter = new Intl.DateTimeFormat("en-US", {
+            dateStyle: "medium",
+            timeStyle: "short",
+            ...(timeZone !== undefined && { timeZone })
+        });
+        LOCAL_FORMATTERS.set(key, formatter);
+    }
+    return formatter;
 }

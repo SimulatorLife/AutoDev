@@ -11,7 +11,7 @@ never produces.
 Compare two strings the way the default string sort does.
 */
 export function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
 }

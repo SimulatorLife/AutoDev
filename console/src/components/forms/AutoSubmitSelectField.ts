@@ -2,10 +2,7 @@
 
 import React from "react";
 
-import {
-  SelectField,
-  type SelectFieldProperties as SelectFieldProperties
-} from "./SelectField.ts";
+import { SelectField, type SelectFieldProperties as SelectFieldProperties } from "./SelectField.ts";
 import { SUBMIT_ON_CHANGE_ATTRIBUTE } from "./submit-on-change.ts";
 
 /**
@@ -15,10 +12,7 @@ stays unconfirmed, so auto-submitting on every change would submit a
 partial, unintended selection. Multi-selects keep the shared
 {@link SelectField} and an explicit submit action instead.
 */
-export type AutoSubmitSelectFieldProperties = Omit<
-  SelectFieldProperties,
-  "onChange" | "multiple" | "value"
->;
+export type AutoSubmitSelectFieldProperties = Omit<SelectFieldProperties, "onChange" | "multiple" | "value">;
 
 /**
 A single-choice select that submits its containing native form on change.
@@ -40,24 +34,21 @@ A re-read is a new server render, and a server render hands this client
 component new props objects even when the values in them are unchanged,
 which is how a refused write is told apart from no write at all.
 */
-export function AutoSubmitSelectField(
-  properties: AutoSubmitSelectFieldProperties
-): React.JSX.Element {
-  const { dataAttributes, defaultValue, options, ...fieldProperties } =
-    properties;
-  const confirmed = typeof defaultValue === "string" ? defaultValue : undefined;
-  const [pending, setPending] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    setPending(null);
-  }, [options, confirmed]);
-  return React.createElement(SelectField, {
-    ...fieldProperties,
-    options,
-    ...(confirmed !== undefined && { value: pending ?? confirmed }),
-    onChange: (event) => setPending(event.currentTarget.value),
-    dataAttributes: {
-      ...dataAttributes,
-      [SUBMIT_ON_CHANGE_ATTRIBUTE]: "true"
-    }
-  });
+export function AutoSubmitSelectField(properties: AutoSubmitSelectFieldProperties): React.JSX.Element {
+    const { dataAttributes, defaultValue, options, ...fieldProperties } = properties;
+    const confirmed = typeof defaultValue === "string" ? defaultValue : undefined;
+    const [pending, setPending] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        setPending(null);
+    }, [options, confirmed]);
+    return React.createElement(SelectField, {
+        ...fieldProperties,
+        options,
+        ...(confirmed !== undefined && { value: pending ?? confirmed }),
+        onChange: (event) => setPending(event.currentTarget.value),
+        dataAttributes: {
+            ...dataAttributes,
+            [SUBMIT_ON_CHANGE_ATTRIBUTE]: "true"
+        }
+    });
 }

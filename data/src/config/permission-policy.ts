@@ -1,20 +1,8 @@
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync
-} from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 
-import {
-  type ApprovalPolicy,
-  isApprovalPolicy,
-  isRecord,
-  type PermissionPolicy
-} from "@simulatorlife/autodev-core";
+import { type ApprovalPolicy, isApprovalPolicy, isRecord, type PermissionPolicy } from "@simulatorlife/autodev-core";
 import { parse as parseToml } from "smol-toml";
 
 import { parseJsoncObjectResult } from "../files/jsonc.ts";
@@ -32,9 +20,9 @@ rewrite the authority that constrains it.
 */
 
 const POLICY_KEYS = {
-  approvalPolicy: ["codexcli", "approval_policy"],
-  approvalsReviewer: ["codexcli", "approvals_reviewer"],
-  webSearch: ["codexcli", "tools", "web_search"]
+    approvalPolicy: ["codexcli", "approval_policy"],
+    approvalsReviewer: ["codexcli", "approvals_reviewer"],
+    webSearch: ["codexcli", "tools", "web_search"]
 } as const satisfies Record<string, readonly string[]>;
 
 export type PermissionPolicyKey = keyof typeof POLICY_KEYS;
@@ -45,24 +33,24 @@ const POLICY_MAX_BYTES = 1_000_000;
 What a read of a policy source found.
 */
 export type PermissionPolicyRead =
-  | {
-      readonly status: "valid";
-      readonly policy: PermissionPolicy;
-      /**
+    | {
+          readonly status: "valid";
+          readonly policy: PermissionPolicy;
+          /**
       The sha256 of the file's exact UTF-8 bytes.
       */
-      readonly revision: string;
-    }
-  | {
-      readonly status: "invalid";
-      readonly reason: string;
-      readonly revision: string | null;
-    }
-  | {
-      readonly status: "unavailable";
-      readonly reason: string;
-      readonly revision: null;
-    };
+          readonly revision: string;
+      }
+    | {
+          readonly status: "invalid";
+          readonly reason: string;
+          readonly revision: string | null;
+      }
+    | {
+          readonly status: "unavailable";
+          readonly reason: string;
+          readonly revision: null;
+      };
 
 /**
 The canonical policy source and the policy it states.
@@ -72,8 +60,8 @@ operator inspects and the values the page renders are one read rather than
 two that can straddle a change.
 */
 export interface PermissionPolicySource {
-  readonly read: PermissionPolicyRead;
-  /**
+    readonly read: PermissionPolicyRead;
+    /**
   The canonical source's exact text, or null when its text could not be
   read.
   
@@ -81,99 +69,85 @@ export interface PermissionPolicySource {
   fault can be seen where it is rather than described from outside. A
   source that was never read has none.
   */
-  readonly content: string | null;
+    readonly content: string | null;
 }
 
 export function permissionPolicyRevision(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex");
+    return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
 export function permissionPolicyGeneration(policy: PermissionPolicy): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        policy.approvalPolicy,
-        policy.approvalsReviewer,
-        policy.webSearch
-      ]),
-      "utf8"
-    )
-    .digest("hex");
+    return createHash("sha256")
+        .update(JSON.stringify([policy.approvalPolicy, policy.approvalsReviewer, policy.webSearch]), "utf8")
+        .digest("hex");
 }
 
-export function approvalPolicyFromConfig(
-  value: unknown
-): ApprovalPolicy | null {
-  return isApprovalPolicy(value) ? value : null;
+export function approvalPolicyFromConfig(value: unknown): ApprovalPolicy | null {
+    return isApprovalPolicy(value) ? value : null;
 }
 
 function emptyPolicy(): PermissionPolicy {
-  return {
-    approvalPolicy: "never",
-    approvalsReviewer: "",
-    webSearch: false
-  };
+    return {
+        approvalPolicy: "never",
+        approvalsReviewer: "",
+        webSearch: false
+    };
 }
 
 function policyFromCodexSection(section: Record<string, unknown>): {
-  readonly policy: PermissionPolicy;
-  readonly reason?: string;
+    readonly policy: PermissionPolicy;
+    readonly reason?: string;
 } {
-  const approvalPolicy = approvalPolicyFromConfig(section.approval_policy);
-  if (approvalPolicy === null) {
-    return {
-      policy: emptyPolicy(),
-      reason: "codexcli.approval_policy must be one of never or on-request"
-    };
-  }
-  const approvalsReviewer = section.approvals_reviewer;
-  if (
-    typeof approvalsReviewer !== "string" ||
-    approvalsReviewer.trim() === ""
-  ) {
-    return {
-      policy: emptyPolicy(),
-      reason: "codexcli.approvals_reviewer must be a non-empty string"
-    };
-  }
-  const tools = section.tools;
-  if (!isRecord(tools) || typeof tools.web_search !== "boolean") {
-    return {
-      policy: emptyPolicy(),
-      reason: "codexcli.tools.web_search must be a boolean"
-    };
-  }
-  return {
-    policy: {
-      approvalPolicy,
-      approvalsReviewer,
-      webSearch: tools.web_search
+    const approvalPolicy = approvalPolicyFromConfig(section.approval_policy);
+    if (approvalPolicy === null) {
+        return {
+            policy: emptyPolicy(),
+            reason: "codexcli.approval_policy must be one of never or on-request"
+        };
     }
-  };
+    const approvalsReviewer = section.approvals_reviewer;
+    if (typeof approvalsReviewer !== "string" || approvalsReviewer.trim() === "") {
+        return {
+            policy: emptyPolicy(),
+            reason: "codexcli.approvals_reviewer must be a non-empty string"
+        };
+    }
+    const tools = section.tools;
+    if (!isRecord(tools) || typeof tools.web_search !== "boolean") {
+        return {
+            policy: emptyPolicy(),
+            reason: "codexcli.tools.web_search must be a boolean"
+        };
+    }
+    return {
+        policy: {
+            approvalPolicy,
+            approvalsReviewer,
+            webSearch: tools.web_search
+        }
+    };
 }
 
 type PolicyFileRead =
-  | { readonly ok: true; readonly content: string }
-  | {
-      readonly ok: false;
-      readonly result: Exclude<PermissionPolicyRead, { status: "valid" }>;
-    };
+    | { readonly ok: true; readonly content: string }
+    | {
+          readonly ok: false;
+          readonly result: Exclude<PermissionPolicyRead, { status: "valid" }>;
+      };
 
 function unavailablePolicy(reason: string): PolicyFileRead {
-  return {
-    ok: false,
-    result: { status: "unavailable", reason, revision: null }
-  };
+    return {
+        ok: false,
+        result: { status: "unavailable", reason, revision: null }
+    };
 }
 
 function invalidPolicy(reason: string): PolicyFileRead {
-  return { ok: false, result: { status: "invalid", reason, revision: null } };
+    return { ok: false, result: { status: "invalid", reason, revision: null } };
 }
 
 function oversizedPolicy(): PolicyFileRead {
-  return invalidPolicy(
-    "The permission policy exceeds its safe size bound and was not read."
-  );
+    return invalidPolicy("The permission policy exceeds its safe size bound and was not read.");
 }
 
 /**
@@ -183,104 +157,76 @@ A configured applied-state directory may be an operator-selected alias;
 the composed file itself must still be regular and not a symlink.
 */
 function readRegularPolicyFile(file: string, canonical = true): PolicyFileRead {
-  try {
-    if (canonical && !lstatSync(path.dirname(file)).isDirectory()) {
-      return unavailablePolicy(
-        "The canonical permission policy directory is not a regular directory."
-      );
-    }
-    const descriptor = openSync(
-      file,
-      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW
-    );
     try {
-      const before = fstatSync(descriptor, { bigint: true });
-      if (!before.isFile()) {
-        return unavailablePolicy(
-          "The permission policy is not a regular file."
-        );
-      }
-      if (before.size > BigInt(POLICY_MAX_BYTES)) return oversizedPolicy();
+        if (canonical && !lstatSync(path.dirname(file)).isDirectory()) {
+            return unavailablePolicy("The canonical permission policy directory is not a regular directory.");
+        }
+        const descriptor = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+        try {
+            const before = fstatSync(descriptor, { bigint: true });
+            if (!before.isFile()) {
+                return unavailablePolicy("The permission policy is not a regular file.");
+            }
+            if (before.size > BigInt(POLICY_MAX_BYTES)) return oversizedPolicy();
 
-      // Read at most the observed size plus one byte, including when a file
-      // grows after fstat. Never allocate or hash the oversized source.
-      const buffer = Buffer.allocUnsafe(Number(before.size) + 1);
-      let bytes = 0;
-      while (bytes < buffer.length) {
-        const count = readSync(
-          descriptor,
-          buffer,
-          bytes,
-          buffer.length - bytes,
-          null
-        );
-        if (count === 0) break;
-        bytes += count;
-      }
-      if (bytes > POLICY_MAX_BYTES) return oversizedPolicy();
+            // Read at most the observed size plus one byte, including when a file
+            // grows after fstat. Never allocate or hash the oversized source.
+            const buffer = Buffer.allocUnsafe(Number(before.size) + 1);
+            let bytes = 0;
+            while (bytes < buffer.length) {
+                const count = readSync(descriptor, buffer, bytes, buffer.length - bytes, null);
+                if (count === 0) break;
+                bytes += count;
+            }
+            if (bytes > POLICY_MAX_BYTES) return oversizedPolicy();
 
-      const after = fstatSync(descriptor, { bigint: true });
-      if (
-        BigInt(bytes) !== before.size ||
-        after.size !== before.size ||
-        after.mtimeNs !== before.mtimeNs ||
-        after.ctimeNs !== before.ctimeNs
-      ) {
-        return unavailablePolicy(
-          "The permission policy changed during the read."
-        );
-      }
+            const after = fstatSync(descriptor, { bigint: true });
+            if (BigInt(bytes) !== before.size || after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
+                return unavailablePolicy("The permission policy changed during the read.");
+            }
 
-      try {
-        // Reject malformed bytes instead of hashing a replacement-character
-        // rendering. Preserve a BOM if present so revisions identify bytes.
-        const content = new TextDecoder("utf-8", {
-          fatal: true,
-          ignoreBOM: true
-        }).decode(buffer.subarray(0, bytes));
-        return { ok: true, content };
-      } catch {
-        return invalidPolicy("The permission policy is not valid UTF-8.");
-      }
-    } finally {
-      closeSync(descriptor);
+            try {
+                // Reject malformed bytes instead of hashing a replacement-character
+                // rendering. Preserve a BOM if present so revisions identify bytes.
+                const content = new TextDecoder("utf-8", {
+                    fatal: true,
+                    ignoreBOM: true
+                }).decode(buffer.subarray(0, bytes));
+                return { ok: true, content };
+            } catch {
+                return invalidPolicy("The permission policy is not valid UTF-8.");
+            }
+        } finally {
+            closeSync(descriptor);
+        }
+    } catch (error) {
+        const code = error instanceof Error && "code" in error ? ` (${String((error as NodeJS.ErrnoException).code)})` : "";
+        return unavailablePolicy(`The permission policy could not be read safely${code}.`);
     }
-  } catch (error) {
-    const code =
-      error instanceof Error && "code" in error
-        ? ` (${String((error as NodeJS.ErrnoException).code)})`
-        : "";
-    return unavailablePolicy(
-      `The permission policy could not be read safely${code}.`
-    );
-  }
 }
 
 export interface AntigravityCliPermissionDefaults {
-  readonly agentMode: string | null;
-  readonly toolPermission: string | null;
+    readonly agentMode: string | null;
+    readonly toolPermission: string | null;
 }
 
 function nonEmptyStringOrNull(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
 /**
 Read Antigravity CLI defaults declared under `antigravity-cli` in `.rulesync/permissions.jsonc`.
 */
-export function readAntigravityCliPermissionDefaults(
-  file: string
-): AntigravityCliPermissionDefaults {
-  const read = readRegularPolicyFile(file);
-  if (!read.ok) return { agentMode: null, toolPermission: null };
-  const parsed = parseJsoncObjectResult(read.content);
-  const section =
-    parsed.status === "valid" ? parsed.value["antigravity-cli"] : null;
-  if (!isRecord(section)) return { agentMode: null, toolPermission: null };
-  return {
-    agentMode: nonEmptyStringOrNull(section.agentMode),
-    toolPermission: nonEmptyStringOrNull(section.toolPermission)
-  };
+export function readAntigravityCliPermissionDefaults(file: string): AntigravityCliPermissionDefaults {
+    const read = readRegularPolicyFile(file);
+    if (!read.ok) return { agentMode: null, toolPermission: null };
+    const parsed = parseJsoncObjectResult(read.content);
+    const section = parsed.status === "valid" ? parsed.value["antigravity-cli"] : null;
+    if (!isRecord(section)) return { agentMode: null, toolPermission: null };
+    return {
+        agentMode: nonEmptyStringOrNull(section.agentMode),
+        toolPermission: nonEmptyStringOrNull(section.toolPermission)
+    };
 }
 
 /**
@@ -289,50 +235,48 @@ Read the canonical permission policy from `.rulesync/permissions.jsonc`.
 The source travels with the policy it states, so a reader that shows the
 source and a reader that shows the values describe the same bytes.
 */
-export function readPermissionPolicySource(
-  file: string
-): PermissionPolicySource {
-  const read = readRegularPolicyFile(file);
-  if (!read.ok) return { read: read.result, content: null };
-  return {
-    read: parsePermissionPolicyContent(read.content),
-    content: read.content
-  };
+export function readPermissionPolicySource(file: string): PermissionPolicySource {
+    const read = readRegularPolicyFile(file);
+    if (!read.ok) return { read: read.result, content: null };
+    return {
+        read: parsePermissionPolicyContent(read.content),
+        content: read.content
+    };
 }
 
 /**
 Read the canonical permission policy from `.rulesync/permissions.jsonc`.
 */
 export function readPermissionPolicyFile(file: string): PermissionPolicyRead {
-  return readPermissionPolicySource(file).read;
+    return readPermissionPolicySource(file).read;
 }
 
 function parsePermissionPolicyContent(content: string): PermissionPolicyRead {
-  const revision = permissionPolicyRevision(content);
-  const parsed = parseJsoncObjectResult(content);
-  if (parsed.status !== "valid") {
-    const issue = parsed.status === "invalid_syntax" ? parsed.issues[0] : null;
-    return {
-      status: "invalid",
-      reason: issue
-        ? `The permission policy is not valid JSONC: ${issue.code} at offset ${issue.offset}`
-        : "The permission policy must be a JSONC object.",
-      revision
-    };
-  }
-  const codexcli = parsed.value.codexcli;
-  if (!isRecord(codexcli)) {
-    return {
-      status: "invalid",
-      reason: "The permission policy must declare a codexcli section.",
-      revision
-    };
-  }
-  const { policy, reason } = policyFromCodexSection(codexcli);
-  if (reason !== undefined) {
-    return { status: "invalid", reason, revision };
-  }
-  return { status: "valid", policy, revision };
+    const revision = permissionPolicyRevision(content);
+    const parsed = parseJsoncObjectResult(content);
+    if (parsed.status !== "valid") {
+        const issue = parsed.status === "invalid_syntax" ? parsed.issues[0] : null;
+        return {
+            status: "invalid",
+            reason: issue
+                ? `The permission policy is not valid JSONC: ${issue.code} at offset ${issue.offset}`
+                : "The permission policy must be a JSONC object.",
+            revision
+        };
+    }
+    const codexcli = parsed.value.codexcli;
+    if (!isRecord(codexcli)) {
+        return {
+            status: "invalid",
+            reason: "The permission policy must declare a codexcli section.",
+            revision
+        };
+    }
+    const { policy, reason } = policyFromCodexSection(codexcli);
+    if (reason !== undefined) {
+        return { status: "invalid", reason, revision };
+    }
+    return { status: "valid", policy, revision };
 }
 
 /**
@@ -343,34 +287,32 @@ as text: it is the file that can hold credentials, and a browser payload has
 no place for them. The canonical source beside it is a declaration and is
 published whole.
 */
-export function readAppliedPermissionPolicyFile(
-  file: string
-): PermissionPolicyRead {
-  const read = readRegularPolicyFile(file, false);
-  if (!read.ok) return read.result;
-  const revision = permissionPolicyRevision(read.content);
-  let parsed: unknown;
-  try {
-    parsed = parseToml(read.content);
-  } catch {
-    // Parser errors can quote arbitrary source lines from the composed
-    // configuration, including credentials unrelated to this projection.
-    return {
-      status: "invalid",
-      reason: "The applied permission policy is not valid TOML.",
-      revision
-    };
-  }
-  if (!isRecord(parsed)) {
-    return {
-      status: "invalid",
-      reason: "The applied permission policy is not a TOML table.",
-      revision
-    };
-  }
-  const { policy, reason } = policyFromCodexSection(parsed);
-  if (reason !== undefined) {
-    return { status: "invalid", reason, revision };
-  }
-  return { status: "valid", policy, revision };
+export function readAppliedPermissionPolicyFile(file: string): PermissionPolicyRead {
+    const read = readRegularPolicyFile(file, false);
+    if (!read.ok) return read.result;
+    const revision = permissionPolicyRevision(read.content);
+    let parsed: unknown;
+    try {
+        parsed = parseToml(read.content);
+    } catch {
+        // Parser errors can quote arbitrary source lines from the composed
+        // configuration, including credentials unrelated to this projection.
+        return {
+            status: "invalid",
+            reason: "The applied permission policy is not valid TOML.",
+            revision
+        };
+    }
+    if (!isRecord(parsed)) {
+        return {
+            status: "invalid",
+            reason: "The applied permission policy is not a TOML table.",
+            revision
+        };
+    }
+    const { policy, reason } = policyFromCodexSection(parsed);
+    if (reason !== undefined) {
+        return { status: "invalid", reason, revision };
+    }
+    return { status: "valid", policy, revision };
 }

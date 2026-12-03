@@ -18,15 +18,8 @@ import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { autodevHome } from "../shared/autodev-home.ts";
 import { roleContract } from "../shared/execution-contract.ts";
-import {
-  assertPrivateDirectory,
-  ensurePrivateDirectory,
-  privateRead
-} from "../shared/private-service-files.ts";
-import {
-  MCP_FILESYSTEM_READ_ONLY_ENV,
-  MCP_SERVER_XACPX
-} from "../shared/tool-names.ts";
+import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
+import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
@@ -34,42 +27,30 @@ import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import { createChatgptGoalStore } from "./chatgpt-goals.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
-  readExternalWorkspaceState,
-  recordPendingExternalAdmission,
-  resolveSelectedExternalWorkspace,
-  selectExternalWorkspace
+    readExternalWorkspaceState,
+    recordPendingExternalAdmission,
+    resolveSelectedExternalWorkspace,
+    selectExternalWorkspace
 } from "./external-workspace-admission.ts";
-import {
-  admitWorkspace,
-  issueSessionGrant,
-  newGrantSession,
-  type SessionGrantClaims
-} from "./session-grant.ts";
+import { admitWorkspace, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
 
 export const MCP_GATEWAY_DIRECTORY = "mcp-gateway";
 
-export function gatewayXacpxCoordinatorSession(
-  surface: "local" | "external",
-  role: string,
-  workspace: string,
-  session: string | undefined
-): string {
-  const namespace = surface === "external" ? "chatgpt" : "local";
-  return `${namespace}:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`;
+export function gatewayXacpxCoordinatorSession(surface: "local" | "external", role: string, workspace: string, session: string | undefined): string {
+    const namespace = surface === "external" ? "chatgpt" : "local";
+    return `${namespace}:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`;
 }
 
 export function readGatewayGoalCoordinatorCheckpoint(
-  journalRoot: string,
-  binding: { readonly role: string; readonly workspace: string; readonly session: string }
+    journalRoot: string,
+    binding: { readonly role: string; readonly workspace: string; readonly session: string }
 ) {
-  const { role, workspace, session } = binding;
-  return readXacpxCoordinatorCheckpoint(
-    journalRoot, gatewayXacpxCoordinatorSession("external", role, workspace, session), workspace
-  );
+    const { role, workspace, session } = binding;
+    return readXacpxCoordinatorCheckpoint(journalRoot, gatewayXacpxCoordinatorSession("external", role, workspace, session), workspace);
 }
 
 export function mcpGatewayDirectory(codexHome: string): string {
-  return path.join(codexHome, MCP_GATEWAY_DIRECTORY);
+    return path.join(codexHome, MCP_GATEWAY_DIRECTORY);
 }
 
 /**
@@ -78,103 +59,84 @@ The gateway's local admission files: the key every local surface requires
 with.
 */
 export function localAdmissionPaths(codexHome: string): {
-  keyFile: string;
-  secretFile: string;
+    keyFile: string;
+    secretFile: string;
 } {
-  const directory = mcpGatewayDirectory(codexHome);
-  return {
-    keyFile: path.join(directory, "local.key"),
-    secretFile: path.join(directory, "admission.key")
-  };
+    const directory = mcpGatewayDirectory(codexHome);
+    return {
+        keyFile: path.join(directory, "local.key"),
+        secretFile: path.join(directory, "admission.key")
+    };
 }
 
 const ADMISSION_KEY = /^[0-9a-f]{64}$/u;
 
 function readAdmissionKey(file: string): string {
-  const value = privateRead(file);
-  if (!ADMISSION_KEY.test(value)) {
-    throw new Error("Missing or invalid private gateway admission key.");
-  }
-  return value;
+    const value = privateRead(file);
+    if (!ADMISSION_KEY.test(value)) {
+        throw new Error("Missing or invalid private gateway admission key.");
+    }
+    return value;
 }
 
 /**
 The keys are usable only in the gateway's owned private directory.
 */
-export function readLocalAdmission(
-  codexHome: string
-): { key: string; secret: string } | null {
-  try {
-    assertPrivateDirectory(mcpGatewayDirectory(codexHome));
-    const files = localAdmissionPaths(codexHome);
-    return {
-      key: readAdmissionKey(files.keyFile),
-      secret: readAdmissionKey(files.secretFile)
-    };
-  } catch {
-    return null;
-  }
+export function readLocalAdmission(codexHome: string): { key: string; secret: string } | null {
+    try {
+        assertPrivateDirectory(mcpGatewayDirectory(codexHome));
+        const files = localAdmissionPaths(codexHome);
+        return {
+            key: readAdmissionKey(files.keyFile),
+            secret: readAdmissionKey(files.secretFile)
+        };
+    } catch {
+        return null;
+    }
 }
 
 /**
 Generate missing keys exclusively; never rotate or repair an existing key silently.
 */
 export function ensureLocalAdmission(codexHome: string): void {
-  ensurePrivateDirectory(mcpGatewayDirectory(codexHome));
-  const files = localAdmissionPaths(codexHome);
-  for (const file of [files.keyFile, files.secretFile]) {
-    try {
-      lstatSync(file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      try {
-        writeFileSync(file, randomBytes(32).toString("hex") + "\n", {
-          mode: 0o600,
-          flag: "wx"
-        });
-      } catch (creationError) {
-        if ((creationError as NodeJS.ErrnoException).code !== "EEXIST") {
-          throw creationError;
+    ensurePrivateDirectory(mcpGatewayDirectory(codexHome));
+    const files = localAdmissionPaths(codexHome);
+    for (const file of [files.keyFile, files.secretFile]) {
+        try {
+            lstatSync(file);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            try {
+                writeFileSync(file, randomBytes(32).toString("hex") + "\n", {
+                    mode: 0o600,
+                    flag: "wx"
+                });
+            } catch (creationError) {
+                if ((creationError as NodeJS.ErrnoException).code !== "EEXIST") {
+                    throw creationError;
+                }
+            }
         }
-      }
+        readAdmissionKey(file);
     }
-    readAdmissionKey(file);
-  }
 }
 
 /**
 The local gateway URL of one role's server, from the installed gateway's
 state; null when no gateway is installed.
 */
-export function localSurfaceUrl(
-  codexHome: string,
-  role: string,
-  server: string
-): URL | null {
-  try {
-    if (
-      server === "." ||
-      server === ".." ||
-      !/^[a-z0-9-]+$/u.test(role) ||
-      !/^[a-zA-Z0-9_.-]+$/u.test(server)
-    )
-      return null;
-    const directory = mcpGatewayDirectory(codexHome);
-    assertPrivateDirectory(directory);
-    const { mcpPort } = JSON.parse(
-      privateRead(path.join(directory, "gateway.json"))
-    ) as { mcpPort?: unknown };
-    return typeof mcpPort === "number" &&
-      Number.isSafeInteger(mcpPort) &&
-      mcpPort > 0 &&
-      mcpPort <= 65_535
-      ? new URL(
-          `http://127.0.0.1:${String(mcpPort)}/local/${role}/${server}/mcp`
-        )
-      : null;
-  } catch {
-    return null;
-  }
+export function localSurfaceUrl(codexHome: string, role: string, server: string): URL | null {
+    try {
+        if (server === "." || server === ".." || !/^[a-z0-9-]+$/u.test(role) || !/^[a-zA-Z0-9_.-]+$/u.test(server)) return null;
+        const directory = mcpGatewayDirectory(codexHome);
+        assertPrivateDirectory(directory);
+        const { mcpPort } = JSON.parse(privateRead(path.join(directory, "gateway.json"))) as { mcpPort?: unknown };
+        return typeof mcpPort === "number" && Number.isSafeInteger(mcpPort) && mcpPort > 0 && mcpPort <= 65_535
+            ? new URL(`http://127.0.0.1:${String(mcpPort)}/local/${role}/${server}/mcp`)
+            : null;
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -183,60 +145,56 @@ directory is trusted launch context: the client's own working directory, or
 the workspace the launching Runtime resolved for its session.
 */
 export function issueLaunchGrant(options: {
-  readonly env: NodeJS.ProcessEnv;
-  readonly launchDirectory: string;
-  readonly role: string;
-  readonly session?: string;
-  readonly runtimeSession?: boolean;
-  readonly parentCoordinator?: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly launchDirectory: string;
+    readonly role: string;
+    readonly session?: string;
+    readonly runtimeSession?: boolean;
+    readonly parentCoordinator?: string;
 }): { grant: string; renew(): string } {
-  const home = options.env.HOME?.trim() || homedir();
-  const codexHome = options.env.CODEX_HOME?.trim() || path.join(home, ".codex");
-  const admission = readLocalAdmission(codexHome);
-  if (!admission)
-    throw new Error(
-      "The AutoDev MCP gateway is not installed; run `pnpm run install:autodev`."
-    );
-  const admitted = admitWorkspace(options.launchDirectory, {
-    home,
-    configuration: [codexHome, autodevHome(options.env)]
-  });
-  if ("refused" in admitted)
-    throw new Error(`AutoDev MCP is unavailable here: ${admitted.refused}`);
-  const claims = {
-    workspace: admitted.workspace,
-    role: options.role,
-    ...(options.session
-      ? {
-          session: options.session,
-          ...(options.parentCoordinator && { parentCoordinator: options.parentCoordinator }),
-          ...((options.runtimeSession ?? true) && {
-            runtimeSession: true as const
-          })
-        }
-      : { session: newGrantSession() })
-  };
-  const renew = () => issueSessionGrant(admission.secret, claims);
-  return { grant: renew(), renew };
+    const home = options.env.HOME?.trim() || homedir();
+    const codexHome = options.env.CODEX_HOME?.trim() || path.join(home, ".codex");
+    const admission = readLocalAdmission(codexHome);
+    if (!admission) throw new Error("The AutoDev MCP gateway is not installed; run `pnpm run install:autodev`.");
+    const admitted = admitWorkspace(options.launchDirectory, {
+        home,
+        configuration: [codexHome, autodevHome(options.env)]
+    });
+    if ("refused" in admitted) throw new Error(`AutoDev MCP is unavailable here: ${admitted.refused}`);
+    const claims = {
+        workspace: admitted.workspace,
+        role: options.role,
+        ...(options.session
+            ? {
+                  session: options.session,
+                  ...(options.parentCoordinator && { parentCoordinator: options.parentCoordinator }),
+                  ...((options.runtimeSession ?? true) && {
+                      runtimeSession: true as const
+                  })
+              }
+            : { session: newGrantSession() })
+    };
+    const renew = () => issueSessionGrant(admission.secret, claims);
+    return { grant: renew(), renew };
 }
 
 export interface GatewayAdmissionContext {
-  readonly repositoryRoot: string;
-  readonly node: string;
-  readonly home: string;
-  readonly codexHome: string;
-  /**
+    readonly repositoryRoot: string;
+    readonly node: string;
+    readonly home: string;
+    readonly codexHome: string;
+    /**
   The same reviewed workspace used by install-time policy discovery.
   */
-  readonly catalogueWorkspace: string;
-  /**
+    readonly catalogueWorkspace: string;
+    /**
   The installed Runtime source tree the backends run from.
   */
-  readonly runtimeSource: string;
-  /**
+    readonly runtimeSource: string;
+    /**
   Builds a server's confined launch; defaults to the macOS sandbox.
   */
-  readonly backend?: typeof externalMcpBackend;
+    readonly backend?: typeof externalMcpBackend;
 }
 
 /**
@@ -244,141 +202,129 @@ The admission the backend pool enforces. A role's server in an admitted
 workspace runs confined to that workspace under the role's contract; a
 delegation backend acts as its own coordinator for the one session it serves.
 */
-export function createGatewayAdmission(
-  context: GatewayAdmissionContext
-): GatewayAdmission {
-  const admission = readLocalAdmission(context.codexHome);
-  if (!admission)
-    throw new Error("The MCP gateway's local admission files are missing");
-  // Resolve once, not on each lazy provision. An installer can repoint
-  // the installed src symlink while this gateway is still serving traffic.
-  const runtimeSource = realpathSync(context.runtimeSource);
-  const selection = {
-    codexHome: context.codexHome,
-    home: context.home,
-    policy: createExternalProjectPolicy(context)
-  };
-  const resolveExternal = (conversationKey: string, role: string) =>
-    resolveSelectedExternalWorkspace(selection, admission.secret, {
-      conversationKey,
-      role
-    });
-  const goals = createChatgptGoalStore(
-    path.join(mcpGatewayDirectory(context.codexHome), "goals"),
-    { listBindings: () => readExternalWorkspaceState(context.codexHome).bindings }
-  );
-  const journalRoot = xacpxCoordinatorJournalDirectory(context.codexHome);
-  const resolveDelegatedGoal: NonNullable<GatewayAdmission["resolveDelegatedGoal"]> = (
-    claims: SessionGrantClaims
-  ) => {
-    const coordinator = claims.parentCoordinator;
-    if (!coordinator?.startsWith("chatgpt:") || claims.runtimeSession !== true) return null;
-    try {
-      const binding = readExternalWorkspaceState(context.codexHome).bindings.find((candidate) =>
-        gatewayXacpxCoordinatorSession(
-          "external", candidate.role, candidate.workspace, candidate.session
-        ) === coordinator
-      );
-      if (!binding || !isPathWithin(binding.workspace, claims.workspace)) return null;
-      const current = resolveExternal(binding.conversationKey, binding.role);
-      if (current?.session !== binding.session || current.workspace !== binding.workspace) return null;
-
-      const { conversationKey, role, workspace, session } = binding;
-      const scope = { conversationKey, role, workspace, session };
-      const goal = goals.get(scope).goal;
-      if (!goal || goal.status === "completed" || goal.status === "cancelled") return null;
-      const checkpoint = readXacpxCoordinatorCheckpoint(journalRoot, coordinator, workspace);
-      if (!checkpoint || checkpoint === "unavailable") return null;
-      const ownsRunningTask = checkpoint.tasks.some((task) =>
-        task.status === "running" &&
-        task.workerSession === claims.session &&
-        task.role === claims.role &&
-        task.cwd === claims.workspace &&
-        Date.parse(task.createdAt) >= Date.parse(goal.createdAt)
-      );
-      return ownsRunningTask ? { scope, goalId: goal.id } : null;
-    } catch {
-      // Missing evidence must not change a worker's normal tool admission.
-      return null;
-    }
-  };
-
-  // The separate catalogue controller cannot execute client tool calls.
-  // Reuse the reviewed policy-discovery workspace: the gateway's own
-  // private directory is explicitly inaccessible to confined backends.
-  return {
-    secret: admission.secret,
-    catalogueWorkspace: context.catalogueWorkspace,
-    resolveExternal,
-    resolveDelegatedGoal,
-    delegatedCommandWorkspaces(scope) {
-      const checkpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, scope);
-      return checkpoint === "unavailable" ? null : checkpoint?.tasks.map((task) => task.cwd) ?? [];
-    },
-    workspaceControl: {
-      list: () => selection.policy.list(),
-      resolve: (nomination) => selection.policy.resolve(nomination),
-      get: resolveExternal,
-      goals,
-      browserTabs: createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(context.codexHome), "goals")),
-      select(conversationKey, role, nomination, change, canChange) {
-        return selectExternalWorkspace(selection, {
-          conversationKey,
-          role,
-          nomination,
-          change,
-          ...(canChange && { canChange })
+export function createGatewayAdmission(context: GatewayAdmissionContext): GatewayAdmission {
+    const admission = readLocalAdmission(context.codexHome);
+    if (!admission) throw new Error("The MCP gateway's local admission files are missing");
+    // Resolve once, not on each lazy provision. An installer can repoint
+    // the installed src symlink while this gateway is still serving traffic.
+    const runtimeSource = realpathSync(context.runtimeSource);
+    const selection = {
+        codexHome: context.codexHome,
+        home: context.home,
+        policy: createExternalProjectPolicy(context)
+    };
+    const resolveExternal = (conversationKey: string, role: string) =>
+        resolveSelectedExternalWorkspace(selection, admission.secret, {
+            conversationKey,
+            role
         });
-      }
-    },
-    selectExternalForPath(conversationKey, role, paths) {
-      const workspaces = new Set(
-        paths.map((candidate) => selection.policy.resolve(candidate, true))
-      );
-      if (workspaces.size !== 1)
-        throw new Error(
-          "The supplied paths do not identify one eligible project."
-        );
-      const workspace = [...workspaces][0]!;
-      selectExternalWorkspace(selection, {
-        conversationKey,
-        role,
-        nomination: workspace
-      });
-      return resolveExternal(conversationKey, role);
-    },
-    recordPendingExternal(conversationKey, role) {
-      recordPendingExternalAdmission(context.codexHome, {
-        conversationKey,
-        role
-      });
-    },
-    provision(server, role, workspace, session, surface = "local") {
-      const isReadOnly = roleContract(role).readOnly === true;
-      const backend = (context.backend ?? externalMcpBackend)(
-        server,
-        context.repositoryRoot,
-        workspace,
-        context.node,
-        context.home,
-        context.codexHome,
-        { role, readOnly: isReadOnly, runtimeSource, surface }
-      );
-      return {
-        server,
-        command: backend.command,
-        args: backend.args,
-        cwd: workspace,
-        env: {
-          AUTODEV_AGENT_ROLE: role,
-          AUTODEV_MCP_WORKSPACE: workspace,
-          AUTODEV_XACPX_WORKSPACE: workspace,
-          ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
-          ...(server === MCP_SERVER_XACPX && {
-            AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)
-          })
+    const goals = createChatgptGoalStore(path.join(mcpGatewayDirectory(context.codexHome), "goals"), {
+        listBindings: () => readExternalWorkspaceState(context.codexHome).bindings
+    });
+    const journalRoot = xacpxCoordinatorJournalDirectory(context.codexHome);
+    const resolveDelegatedGoal: NonNullable<GatewayAdmission["resolveDelegatedGoal"]> = (claims: SessionGrantClaims) => {
+        const coordinator = claims.parentCoordinator;
+        if (!coordinator?.startsWith("chatgpt:") || claims.runtimeSession !== true) return null;
+        try {
+            const binding = readExternalWorkspaceState(context.codexHome).bindings.find(
+                (candidate) => gatewayXacpxCoordinatorSession("external", candidate.role, candidate.workspace, candidate.session) === coordinator
+            );
+            if (!binding || !isPathWithin(binding.workspace, claims.workspace)) return null;
+            const current = resolveExternal(binding.conversationKey, binding.role);
+            if (current?.session !== binding.session || current.workspace !== binding.workspace) return null;
+
+            const { conversationKey, role, workspace, session } = binding;
+            const scope = { conversationKey, role, workspace, session };
+            const goal = goals.get(scope).goal;
+            if (!goal || goal.status === "completed" || goal.status === "cancelled") return null;
+            const checkpoint = readXacpxCoordinatorCheckpoint(journalRoot, coordinator, workspace);
+            if (!checkpoint || checkpoint === "unavailable") return null;
+            const ownsRunningTask = checkpoint.tasks.some(
+                (task) =>
+                    task.status === "running" &&
+                    task.workerSession === claims.session &&
+                    task.role === claims.role &&
+                    task.cwd === claims.workspace &&
+                    Date.parse(task.createdAt) >= Date.parse(goal.createdAt)
+            );
+            return ownsRunningTask ? { scope, goalId: goal.id } : null;
+        } catch {
+            // Missing evidence must not change a worker's normal tool admission.
+            return null;
         }
-      };
-    }
-  };
+    };
+
+    // The separate catalogue controller cannot execute client tool calls.
+    // Reuse the reviewed policy-discovery workspace: the gateway's own
+    // private directory is explicitly inaccessible to confined backends.
+    return {
+        secret: admission.secret,
+        catalogueWorkspace: context.catalogueWorkspace,
+        resolveExternal,
+        resolveDelegatedGoal,
+        delegatedCommandWorkspaces(scope) {
+            const checkpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, scope);
+            return checkpoint === "unavailable" ? null : (checkpoint?.tasks.map((task) => task.cwd) ?? []);
+        },
+        workspaceControl: {
+            list: () => selection.policy.list(),
+            resolve: (nomination) => selection.policy.resolve(nomination),
+            get: resolveExternal,
+            goals,
+            browserTabs: createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(context.codexHome), "goals")),
+            select(conversationKey, role, nomination, change, canChange) {
+                return selectExternalWorkspace(selection, {
+                    conversationKey,
+                    role,
+                    nomination,
+                    change,
+                    ...(canChange && { canChange })
+                });
+            }
+        },
+        selectExternalForPath(conversationKey, role, paths) {
+            const workspaces = new Set(paths.map((candidate) => selection.policy.resolve(candidate, true)));
+            if (workspaces.size !== 1) throw new Error("The supplied paths do not identify one eligible project.");
+            const workspace = [...workspaces][0]!;
+            selectExternalWorkspace(selection, {
+                conversationKey,
+                role,
+                nomination: workspace
+            });
+            return resolveExternal(conversationKey, role);
+        },
+        recordPendingExternal(conversationKey, role) {
+            recordPendingExternalAdmission(context.codexHome, {
+                conversationKey,
+                role
+            });
+        },
+        provision(server, role, workspace, session, surface = "local") {
+            const isReadOnly = roleContract(role).readOnly === true;
+            const backend = (context.backend ?? externalMcpBackend)(
+                server,
+                context.repositoryRoot,
+                workspace,
+                context.node,
+                context.home,
+                context.codexHome,
+                { role, readOnly: isReadOnly, runtimeSource, surface }
+            );
+            return {
+                server,
+                command: backend.command,
+                args: backend.args,
+                cwd: workspace,
+                env: {
+                    AUTODEV_AGENT_ROLE: role,
+                    AUTODEV_MCP_WORKSPACE: workspace,
+                    AUTODEV_XACPX_WORKSPACE: workspace,
+                    ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
+                    ...(server === MCP_SERVER_XACPX && {
+                        AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)
+                    })
+                }
+            };
+        }
+    };
 }

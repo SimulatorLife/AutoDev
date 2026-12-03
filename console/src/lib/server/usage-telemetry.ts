@@ -75,17 +75,17 @@ export const USAGE_TELEMETRY_TTL_MS = 300_000;
 A cached read and the instant it stops being served.
 */
 interface CachedUsageTelemetry {
-  readonly result: ConsoleUsageResult;
-  readonly observedAt: string;
-  readonly expiresAt: number;
+    readonly result: ConsoleUsageResult;
+    readonly observedAt: string;
+    readonly expiresAt: number;
 }
 
 /**
 One Usage telemetry read paired with the UTC instant when OpenLIT answered.
 */
 export interface UsageTelemetrySnapshot {
-  readonly result: ConsoleUsageResult;
-  readonly observedAt: string;
+    readonly result: ConsoleUsageResult;
+    readonly observedAt: string;
 }
 
 /**
@@ -101,42 +101,37 @@ read per navigation: the callers that arrive while a read is running share
 it, because the fan-out behind it is the expensive part and running it
 twice would cost twice as much for the same answer.
 */
-const USAGE_TELEMETRY_IN_FLIGHT = new Map<
-  string,
-  Promise<UsageTelemetrySnapshot>
->();
+const USAGE_TELEMETRY_IN_FLIGHT = new Map<string, Promise<UsageTelemetrySnapshot>>();
 
 export interface UsageTelemetryOptions {
-  /**
+    /**
   How long a successful read is served from the cache.
   
   Overridable so a test can watch an entry expire without waiting five
   minutes for it.
   */
-  readonly ttlMs?: number;
-  /**
+    readonly ttlMs?: number;
+    /**
   Bypass any cached entry and perform a fresh OpenLIT read.
 
   Explicit and scheduled refreshes on `/usage` bypass the 5-minute navigation
   cache while leaving concurrent in-flight deduplication intact.
   */
-  readonly forceRefresh?: boolean;
-  /**
+    readonly forceRefresh?: boolean;
+    /**
   The clock the cache reads.
   
   Overridable for the same reason as the window: a test needs to move time
   forward, not wait for it.
   */
-  readonly now?: () => number;
-  /**
+    readonly now?: () => number;
+    /**
   The read the cache sits in front of.
   
   The production read is the OpenLIT adapter; a test passes its own so it
   can count the reads that actually happened.
   */
-  readonly load?: (
-    selection: UsageFilterSelection
-  ) => Promise<ConsoleUsageResult>;
+    readonly load?: (selection: UsageFilterSelection) => Promise<ConsoleUsageResult>;
 }
 
 /**
@@ -155,22 +150,20 @@ they are written in -- so the key sorts them. Sorting the axes themselves
 is what keeps two selections that name the same axes in a different order
 from reading as two different questions.
 */
-export function usageTelemetryCacheKey(
-  selection: UsageFilterSelection
-): string {
-  const values: Record<string, readonly string[]> = {};
-  for (const axis of Object.keys(selection.values).sort(compareStrings)) {
-    const axisValues = selection.values[axis as keyof typeof selection.values];
-    if (axisValues === undefined) continue;
-    values[axis] = [...axisValues].sort(compareStrings);
-  }
-  return JSON.stringify({
-    range: selection.range,
-    values,
-    ...(selection.customRange !== undefined && {
-      customRange: selection.customRange
-    })
-  });
+export function usageTelemetryCacheKey(selection: UsageFilterSelection): string {
+    const values: Record<string, readonly string[]> = {};
+    for (const axis of Object.keys(selection.values).sort(compareStrings)) {
+        const axisValues = selection.values[axis as keyof typeof selection.values];
+        if (axisValues === undefined) continue;
+        values[axis] = [...axisValues].sort(compareStrings);
+    }
+    return JSON.stringify({
+        range: selection.range,
+        values,
+        ...(selection.customRange !== undefined && {
+            customRange: selection.customRange
+        })
+    });
 }
 
 /**
@@ -183,72 +176,67 @@ running shares that read; a caller that arrives after either gets a read
 of its own.
 */
 export function readUsageTelemetryWithTimestamp(
-  selection: UsageFilterSelection,
-  options: UsageTelemetryOptions = {}
+    selection: UsageFilterSelection,
+    options: UsageTelemetryOptions = {}
 ): Promise<UsageTelemetrySnapshot> {
-  const key = usageTelemetryCacheKey(selection);
-  const now = options.now ?? Date.now;
-  const ttlMs = options.ttlMs ?? USAGE_TELEMETRY_TTL_MS;
-  if (options.forceRefresh !== true) {
-    const cached = USAGE_TELEMETRY_CACHE.get(key);
-    if (cached !== undefined) {
-      if (cached.expiresAt > now()) {
-        return Promise.resolve({
-          result: cached.result,
-          observedAt: cached.observedAt
-        });
-      }
-      // The entry has expired. It is dropped rather than kept: a stale answer
-      // is not an answer, and leaving it in the map would let a later caller
-      // read it as one.
-      USAGE_TELEMETRY_CACHE.delete(key);
+    const key = usageTelemetryCacheKey(selection);
+    const now = options.now ?? Date.now;
+    const ttlMs = options.ttlMs ?? USAGE_TELEMETRY_TTL_MS;
+    if (options.forceRefresh !== true) {
+        const cached = USAGE_TELEMETRY_CACHE.get(key);
+        if (cached !== undefined) {
+            if (cached.expiresAt > now()) {
+                return Promise.resolve({
+                    result: cached.result,
+                    observedAt: cached.observedAt
+                });
+            }
+            // The entry has expired. It is dropped rather than kept: a stale answer
+            // is not an answer, and leaving it in the map would let a later caller
+            // read it as one.
+            USAGE_TELEMETRY_CACHE.delete(key);
+        }
     }
-  }
-  const inFlight = USAGE_TELEMETRY_IN_FLIGHT.get(key);
-  if (inFlight !== undefined) return inFlight;
+    const inFlight = USAGE_TELEMETRY_IN_FLIGHT.get(key);
+    if (inFlight !== undefined) return inFlight;
 
-  const load = options.load ?? loadOpenLITUsage;
-  const read = load(selection).then(
-    (result) => {
-      USAGE_TELEMETRY_IN_FLIGHT.delete(key);
-      const completedAt = now();
-      const observedAt = new Date(completedAt).toISOString();
-      // Only a read that produced telemetry is cached. A source that was
-      // unreachable, refused the credential, or answered with something the
-      // Console cannot use is a fact about this moment, not a fact about the
-      // window, and caching it would keep reporting an outage that has
-      // ended -- or a "no telemetry" answer for a source that has it.
-      if (result.kind === "ok") {
-        USAGE_TELEMETRY_CACHE.set(key, {
-          result,
-          observedAt,
-          expiresAt: completedAt + ttlMs
-        });
-      }
-      return { result, observedAt };
-    },
-    (error: unknown) => {
-      // A read that threw is not cached either, but the callers waiting on
-      // it still share it: the failure they all see is one failure, not one
-      // per caller.
-      USAGE_TELEMETRY_IN_FLIGHT.delete(key);
-      throw error;
-    }
-  );
-  USAGE_TELEMETRY_IN_FLIGHT.set(key, read);
-  return read;
+    const load = options.load ?? loadOpenLITUsage;
+    const read = load(selection).then(
+        (result) => {
+            USAGE_TELEMETRY_IN_FLIGHT.delete(key);
+            const completedAt = now();
+            const observedAt = new Date(completedAt).toISOString();
+            // Only a read that produced telemetry is cached. A source that was
+            // unreachable, refused the credential, or answered with something the
+            // Console cannot use is a fact about this moment, not a fact about the
+            // window, and caching it would keep reporting an outage that has
+            // ended -- or a "no telemetry" answer for a source that has it.
+            if (result.kind === "ok") {
+                USAGE_TELEMETRY_CACHE.set(key, {
+                    result,
+                    observedAt,
+                    expiresAt: completedAt + ttlMs
+                });
+            }
+            return { result, observedAt };
+        },
+        (error: unknown) => {
+            // A read that threw is not cached either, but the callers waiting on
+            // it still share it: the failure they all see is one failure, not one
+            // per caller.
+            USAGE_TELEMETRY_IN_FLIGHT.delete(key);
+            throw error;
+        }
+    );
+    USAGE_TELEMETRY_IN_FLIGHT.set(key, read);
+    return read;
 }
 
 /**
 Read the Usage telemetry, from the cache when the cache can answer.
 */
-export function readUsageTelemetry(
-  selection: UsageFilterSelection,
-  options: UsageTelemetryOptions = {}
-): Promise<ConsoleUsageResult> {
-  return readUsageTelemetryWithTimestamp(selection, options).then(
-    (snapshot) => snapshot.result
-  );
+export function readUsageTelemetry(selection: UsageFilterSelection, options: UsageTelemetryOptions = {}): Promise<ConsoleUsageResult> {
+    return readUsageTelemetryWithTimestamp(selection, options).then((snapshot) => snapshot.result);
 }
 
 /**
@@ -260,6 +248,6 @@ see the previous test's answer. Clearing it is the same shape as
 way to reset a process-wide cache for a test, and nothing else.
 */
 export function clearUsageTelemetryCacheForTests(): void {
-  USAGE_TELEMETRY_CACHE.clear();
-  USAGE_TELEMETRY_IN_FLIGHT.clear();
+    USAGE_TELEMETRY_CACHE.clear();
+    USAGE_TELEMETRY_IN_FLIGHT.clear();
 }

@@ -18,132 +18,110 @@ export const OPENCLI_PROXY_PORT = 4004;
 const DEFAULT_TIMEOUT_MS = 5000;
 
 export interface OpencliEnsureOptions {
-  readonly host: string;
-  readonly port: number;
-  readonly label: string;
-  readonly domain: string;
-  readonly plist: string;
-  readonly launcher: string;
-  readonly available: boolean;
-  readonly readyTimeoutMs: number;
-  readonly logPath: string;
+    readonly host: string;
+    readonly port: number;
+    readonly label: string;
+    readonly domain: string;
+    readonly plist: string;
+    readonly launcher: string;
+    readonly available: boolean;
+    readonly readyTimeoutMs: number;
+    readonly logPath: string;
 }
 
 export interface OpencliEnsureDependencies {
-  readonly launchd: Pick<LaunchdClient, "isLoaded" | "kickstart" | "bootstrap">;
-  readonly probe: () => Promise<boolean>;
-  readonly sleep: (ms: number) => Promise<void>;
-  readonly startFallback: (launcher: string, logPath: string) => void;
+    readonly launchd: Pick<LaunchdClient, "isLoaded" | "kickstart" | "bootstrap">;
+    readonly probe: () => Promise<boolean>;
+    readonly sleep: (ms: number) => Promise<void>;
+    readonly startFallback: (launcher: string, logPath: string) => void;
 }
 
-export function resolveOpencliEnsureOptions(
-  environment: NodeJS.ProcessEnv = process.env
-): OpencliEnsureOptions {
-  const home = environment.HOME?.trim() || homedir();
-  const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
-  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-  return {
-    host: environment.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1",
-    port: parseNonNegativeInteger(
-      environment.CODEX_OPENCLI_PROXY_PORT,
-      OPENCLI_PROXY_PORT
-    ),
-    label: OPENCLI_PROXY_LABEL,
-    domain: `gui/${uid}`,
-    plist: path.join(
-      home,
-      "Library",
-      "LaunchAgents",
-      `${OPENCLI_PROXY_LABEL}.plist`
-    ),
-    launcher: path.join(codexHome, "hooks", "run-autodev-opencli-proxy.sh"),
-    available: findOpencliCommand(environment) !== null,
-    readyTimeoutMs: parseNonNegativeInteger(
-      environment.CODEX_OPENCLI_READY_TIMEOUT_MS,
-      DEFAULT_TIMEOUT_MS
-    ),
-    logPath: path.join(codexHome, "run", "codex-opencli-proxy.fallback.log")
-  };
+export function resolveOpencliEnsureOptions(environment: NodeJS.ProcessEnv = process.env): OpencliEnsureOptions {
+    const home = environment.HOME?.trim() || homedir();
+    const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    return {
+        host: environment.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1",
+        port: parseNonNegativeInteger(environment.CODEX_OPENCLI_PROXY_PORT, OPENCLI_PROXY_PORT),
+        label: OPENCLI_PROXY_LABEL,
+        domain: `gui/${uid}`,
+        plist: path.join(home, "Library", "LaunchAgents", `${OPENCLI_PROXY_LABEL}.plist`),
+        launcher: path.join(codexHome, "hooks", "run-autodev-opencli-proxy.sh"),
+        available: findOpencliCommand(environment) !== null,
+        readyTimeoutMs: parseNonNegativeInteger(environment.CODEX_OPENCLI_READY_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
+        logPath: path.join(codexHome, "run", "codex-opencli-proxy.fallback.log")
+    };
 }
 
-export function defaultOpencliEnsureDependencies(
-  options: Pick<OpencliEnsureOptions, "host" | "port">
-): OpencliEnsureDependencies {
-  const endpoint = `http://${options.host}:${options.port}/health/liveliness`;
-  return {
-    launchd: new LaunchdClient(),
-    probe: httpHealthProbe(endpoint),
-    sleep,
-    startFallback: (launcher, logPath) => {
-      const runDirectory = path.dirname(logPath);
-      mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-      chmodSync(runDirectory, 0o700);
-      const fd = openSync(logPath, "a", 0o600);
-      chmodSync(logPath, 0o600);
-      const child = spawn("/bin/bash", [launcher], {
-        detached: true,
-        stdio: ["ignore", fd, fd]
-      });
-      child.unref();
-    }
-  };
+export function defaultOpencliEnsureDependencies(options: Pick<OpencliEnsureOptions, "host" | "port">): OpencliEnsureDependencies {
+    const endpoint = `http://${options.host}:${options.port}/health/liveliness`;
+    return {
+        launchd: new LaunchdClient(),
+        probe: httpHealthProbe(endpoint),
+        sleep,
+        startFallback: (launcher, logPath) => {
+            const runDirectory = path.dirname(logPath);
+            mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+            chmodSync(runDirectory, 0o700);
+            const fd = openSync(logPath, "a", 0o600);
+            chmodSync(logPath, 0o600);
+            const child = spawn("/bin/bash", [launcher], {
+                detached: true,
+                stdio: ["ignore", fd, fd]
+            });
+            child.unref();
+        }
+    };
 }
 
 /**
 Best-effort: opencli serves `github-worker` web automation tasks.
 */
 export async function ensureOpencliProxy(
-  options: OpencliEnsureOptions = resolveOpencliEnsureOptions(),
-  dependencies: OpencliEnsureDependencies = defaultOpencliEnsureDependencies(
-    options
-  )
+    options: OpencliEnsureOptions = resolveOpencliEnsureOptions(),
+    dependencies: OpencliEnsureDependencies = defaultOpencliEnsureDependencies(options)
 ): Promise<boolean> {
-  if ((await dependencies.probe()) || !options.available) return true;
+    if ((await dependencies.probe()) || !options.available) return true;
 
-  if (dependencies.launchd.isLoaded(options.label)) {
-    try {
-      dependencies.launchd.kickstart(options.label);
-    } catch {
-      /*
+    if (dependencies.launchd.isLoaded(options.label)) {
+        try {
+            dependencies.launchd.kickstart(options.label);
+        } catch {
+            /*
       best effort
       */
+        }
+        return waitForProbe(dependencies, options.readyTimeoutMs);
     }
-    return waitForProbe(dependencies, options.readyTimeoutMs);
-  }
 
-  if (existsSync(options.plist)) {
-    try {
-      dependencies.launchd.bootstrap(options.plist);
-      if (await waitForProbe(dependencies, options.readyTimeoutMs)) return true;
-    } catch {
-      /*
+    if (existsSync(options.plist)) {
+        try {
+            dependencies.launchd.bootstrap(options.plist);
+            if (await waitForProbe(dependencies, options.readyTimeoutMs)) return true;
+        } catch {
+            /*
       fall through to the sandbox fallback
       */
+        }
     }
-  }
 
-  if (existsSync(options.launcher)) {
-    dependencies.startFallback(options.launcher, options.logPath);
-    return waitForProbe(dependencies, options.readyTimeoutMs);
-  }
-  return false;
+    if (existsSync(options.launcher)) {
+        dependencies.startFallback(options.launcher, options.logPath);
+        return waitForProbe(dependencies, options.readyTimeoutMs);
+    }
+    return false;
 }
 
 if (isEntryPoint(import.meta.url)) {
-  ensureOpencliProxy()
-    .then((ready) => {
-      if (!ready)
-        writeErrorLine(
-          "opencli runner did not become ready; router will route around it."
-        );
-      process.exitCode = ready ? 0 : 1;
-      return ready ? 0 : 1;
-    })
-    .catch((error) => {
-      writeErrorLine(
-        `opencli-ensure: ${error instanceof Error ? error.message : String(error)}`
-      );
-      process.exitCode = 1;
-      return 1;
-    });
+    ensureOpencliProxy()
+        .then((ready) => {
+            if (!ready) writeErrorLine("opencli runner did not become ready; router will route around it.");
+            process.exitCode = ready ? 0 : 1;
+            return ready ? 0 : 1;
+        })
+        .catch((error) => {
+            writeErrorLine(`opencli-ensure: ${error instanceof Error ? error.message : String(error)}`);
+            process.exitCode = 1;
+            return 1;
+        });
 }

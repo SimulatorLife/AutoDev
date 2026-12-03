@@ -12,5 +12,5 @@ The event is the item's name, and the path is the item's address: the same
 event named in the declaration is the event whose page this is.
 */
 export function hookEventPath(event: string): string {
-  return `${HOOKS_PATH}/${encodeURIComponent(event)}`;
+    return `${HOOKS_PATH}/${encodeURIComponent(event)}`;
 }

@@ -17,20 +17,15 @@ resolution against the working directory; canonicalising symlinks with
 path must already exist.
 */
 export function isPathWithin(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
+    const relative = path.relative(root, candidate);
+    return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 /** Equal paths or an ancestor/descendant pair overlap. Like isPathWithin,
 this is lexical; callers resolve physical paths when needed.
 */
 export function pathsOverlap(left: string, right: string): boolean {
-  return isPathWithin(left, right) || isPathWithin(right, left);
+    return isPathWithin(left, right) || isPathWithin(right, left);
 }
 
 /**
@@ -38,12 +33,12 @@ Resolve existing paths through symlinks for comparison. If realpath fails,
 keep the normalized absolute path, including the spelling of any ancestors.
 */
 export function physicalPath(target: string): string {
-  const resolved = path.resolve(target);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
+    const resolved = path.resolve(target);
+    try {
+        return realpathSync(resolved);
+    } catch {
+        return resolved;
+    }
 }
 
 /**
@@ -53,34 +48,28 @@ symlink is not evidence of a safe location. This is a snapshot, not an OS
 confinement guarantee against concurrent filesystem changes.
 */
 export function resolvePathWithExistingAncestor(target: string): string {
-  const absolute = path.resolve(target);
-  let ancestor = absolute;
-  for (;;) {
-    try {
-      return path.join(
-        realpathSync(ancestor),
-        path.relative(ancestor, absolute)
-      );
-    } catch (error) {
-      const parent = path.dirname(ancestor);
-      if (
-        parent === ancestor ||
-        (error as NodeJS.ErrnoException).code !== "ENOENT"
-      ) {
-        throw error;
-      }
-      // realpath may return ENOENT for an existing dangling symlink.
-      // Do not silently turn that redirect into a missing path component.
-      try {
-        lstatSync(ancestor);
-      } catch (statError) {
-        if ((statError as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw statError;
+    const absolute = path.resolve(target);
+    let ancestor = absolute;
+    for (;;) {
+        try {
+            return path.join(realpathSync(ancestor), path.relative(ancestor, absolute));
+        } catch (error) {
+            const parent = path.dirname(ancestor);
+            if (parent === ancestor || (error as NodeJS.ErrnoException).code !== "ENOENT") {
+                throw error;
+            }
+            // realpath may return ENOENT for an existing dangling symlink.
+            // Do not silently turn that redirect into a missing path component.
+            try {
+                lstatSync(ancestor);
+            } catch (statError) {
+                if ((statError as NodeJS.ErrnoException).code !== "ENOENT") {
+                    throw statError;
+                }
+                ancestor = parent;
+                continue;
+            }
+            throw error;
         }
-        ancestor = parent;
-        continue;
-      }
-      throw error;
     }
-  }
 }

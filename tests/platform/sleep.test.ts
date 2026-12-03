@@ -4,23 +4,16 @@ import test from "node:test";
 import { sleep } from "@simulatorlife/autodev-runtime/platform/sleep";
 
 test("sleep resolves only after the requested delay", async () => {
-  const started = Date.now();
-  await sleep(40);
-  assert.ok(
-    Date.now() - started >= 30,
-    "sleep must actually wait rather than resolve immediately"
-  );
+    const started = Date.now();
+    await sleep(40);
+    assert.ok(Date.now() - started >= 30, "sleep must actually wait rather than resolve immediately");
 });
 
 test("sleep resolves with no value, so it satisfies the deps `sleep` contract", async () => {
-  const asDependenciesMember: (ms: number) => Promise<void> = sleep;
-  assert.equal(await asDependenciesMember(1), undefined);
+    const asDependenciesMember: (ms: number) => Promise<void> = sleep;
+    assert.equal(await asDependenciesMember(1), undefined);
 });
 
-test(
-  "a zero delay still resolves rather than hanging the readiness wait",
-  { timeout: 2000 },
-  async () => {
+test("a zero delay still resolves rather than hanging the readiness wait", { timeout: 2000 }, async () => {
     await sleep(0);
-  }
-);
+});

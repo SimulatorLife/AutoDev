@@ -5,17 +5,14 @@ import React from "react";
 import { Icon } from "../icons/Icon.ts";
 import { SELECT_CONTROL_CLASS } from "../ui/field-classes.ts";
 import { MUTED_META_CLASS } from "../ui/text-classes.ts";
-import {
-  SELECT_CONTROL_WRAPPER_CLASS,
-  SelectChevron
-} from "./SelectChevron.ts";
+import { SELECT_CONTROL_WRAPPER_CLASS, SelectChevron } from "./SelectChevron.ts";
 
 /**
 One choice inside a level; choosing it submits that level's form.
 */
 interface HierarchicalSelectOption {
-  readonly value: string;
-  readonly label: string;
+    readonly value: string;
+    readonly label: string;
 }
 
 /**
@@ -24,46 +21,45 @@ own form. Choosing an option posts `name=value` with the level's hidden
 fields to the level's action.
 */
 interface HierarchicalSelectLevel {
-  readonly key: string;
-  readonly label: string;
-  /**
+    readonly key: string;
+    readonly label: string;
+    /**
   What the level is set to now, shown beside its label.
   */
-  readonly current: string;
-  /**
+    readonly current: string;
+    /**
   The option value that is selected now.
   */
-  readonly selected: string;
-  readonly action: string;
-  readonly name: string;
-  readonly hiddenFields: Readonly<Record<string, string>>;
-  readonly options: readonly HierarchicalSelectOption[];
+    readonly selected: string;
+    readonly action: string;
+    readonly name: string;
+    readonly hiddenFields: Readonly<Record<string, string>>;
+    readonly options: readonly HierarchicalSelectOption[];
 }
 
 export interface HierarchicalSelectProperties {
-  readonly id: string;
-  readonly label: string;
-  /**
+    readonly id: string;
+    readonly label: string;
+    /**
   The closed control's text.
   */
-  readonly summary: string;
-  readonly levels: readonly HierarchicalSelectLevel[];
-  /**
+    readonly summary: string;
+    readonly levels: readonly HierarchicalSelectLevel[];
+    /**
   Classes for the closed control's wrapper (its width, its grid cell).
   */
-  readonly className?: string;
-  /**
+    readonly className?: string;
+    /**
   Classes for the opened menu (where it sits in the caller's layout).
   */
-  readonly menuClassName?: string;
-  /**
+    readonly menuClassName?: string;
+    /**
   Renders the closed control only, with this reason, and no menu.
   */
-  readonly disabledReason?: string | undefined;
+    readonly disabledReason?: string | undefined;
 }
 
-const MENU_ITEM_CLASS =
-  "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left text-sm text-fg-secondary hover:bg-hover";
+const MENU_ITEM_CLASS = "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left text-sm text-fg-secondary hover:bg-hover";
 
 /**
 A select whose list has levels: each level names a target and opens to the
@@ -97,135 +93,126 @@ dropped by the parser, which would send every choice to the outer form
 instead.
 */
 export function HierarchicalSelect({
-  id,
-  label,
-  summary,
-  levels,
-  className,
-  menuClassName,
-  disabledReason
+    id,
+    label,
+    summary,
+    levels,
+    className,
+    menuClassName,
+    disabledReason
 }: HierarchicalSelectProperties): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  const wrapperClass = `${SELECT_CONTROL_WRAPPER_CLASS} ${className ?? ""}`;
-  if (disabledReason !== undefined) {
+    const [open, setOpen] = React.useState(false);
+    const wrapperClass = `${SELECT_CONTROL_WRAPPER_CLASS} ${className ?? ""}`;
+    if (disabledReason !== undefined) {
+        return React.createElement(
+            "span",
+            { className: wrapperClass, "data-hierarchical-select": id },
+            React.createElement(
+                "span",
+                {
+                    id,
+                    role: "button",
+                    "aria-disabled": "true",
+                    "aria-label": `${label}: ${summary}`,
+                    title: `${summary} — ${disabledReason}`,
+                    className: `${SELECT_CONTROL_CLASS} block aria-disabled:cursor-not-allowed truncate opacity-60`
+                },
+                summary
+            ),
+            React.createElement(SelectChevron)
+        );
+    }
+    const toggleId = `${id}-open`;
+    const menuLevels = (open ? levels : []).map((level) => {
+        const formId = levelFormId(id, level);
+        const options = level.options.map((option) =>
+            React.createElement(
+                "button",
+                {
+                    key: `option-${option.value}`,
+                    type: "submit",
+                    form: formId,
+                    name: level.name,
+                    value: option.value,
+                    "aria-pressed": option.value === level.selected ? "true" : "false",
+                    className: `${MENU_ITEM_CLASS} cursor-pointer aria-pressed:font-semibold aria-pressed:text-fg`
+                },
+                option.label
+            )
+        );
+        const heading = React.createElement(
+            "summary",
+            {
+                className: `${MENU_ITEM_CLASS} cursor-pointer list-none [&::-webkit-details-marker]:hidden`
+            },
+            React.createElement(Icon, {
+                name: "chevronDown",
+                size: 12,
+                className: "shrink-0 -rotate-90 text-fg-muted group-open/level:rotate-0"
+            }),
+            React.createElement("span", { className: "shrink-0" }, level.label),
+            React.createElement(
+                "span",
+                {
+                    className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
+                    title: level.current
+                },
+                level.current
+            )
+        );
+        const details = React.createElement(
+            "details",
+            {
+                className: "group/level",
+                "data-hierarchical-level": level.key
+            },
+            heading,
+            React.createElement("div", { className: "flex flex-col gap-0.5 pl-5" }, ...options)
+        );
+        return React.createElement("li", { key: level.key, className: "min-w-0" }, details);
+    });
     return React.createElement(
-      "span",
-      { className: wrapperClass, "data-hierarchical-select": id },
-      React.createElement(
-        "span",
-        {
-          id,
-          role: "button",
-          "aria-disabled": "true",
-          "aria-label": `${label}: ${summary}`,
-          title: `${summary} — ${disabledReason}`,
-          className: `${SELECT_CONTROL_CLASS} block aria-disabled:cursor-not-allowed truncate opacity-60`
-        },
-        summary
-      ),
-      React.createElement(SelectChevron)
+        React.Fragment,
+        null,
+        React.createElement(
+            "label",
+            {
+                htmlFor: toggleId,
+                className: `${wrapperClass} peer has-focus-visible:outline has-focus-visible:outline-2 has-focus-visible:outline-offset-2`,
+                "data-hierarchical-select": id
+            },
+            React.createElement("input", {
+                id: toggleId,
+                type: "checkbox",
+                className: "sr-only",
+                "aria-controls": `${id}-menu`,
+                "aria-expanded": open,
+                "aria-label": `Open ${label}`,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setOpen(event.currentTarget.checked)
+            }),
+            React.createElement(
+                "span",
+                {
+                    id,
+                    title: summary,
+                    className: `${SELECT_CONTROL_CLASS} block truncate`
+                },
+                summary
+            ),
+            React.createElement(SelectChevron)
+        ),
+        React.createElement(
+            "ul",
+            {
+                id: `${id}-menu`,
+                "aria-label": label,
+                className: `m-0 hidden list-none flex-col gap-0.5 rounded border border-border-strong bg-surface-raised p-1 shadow-lg peer-has-checked:flex ${menuClassName ?? ""}`
+            },
+            ...menuLevels
+        )
     );
-  }
-  const toggleId = `${id}-open`;
-  const menuLevels = (open ? levels : []).map((level) => {
-    const formId = levelFormId(id, level);
-    const options = level.options.map((option) =>
-      React.createElement(
-        "button",
-        {
-          key: `option-${option.value}`,
-          type: "submit",
-          form: formId,
-          name: level.name,
-          value: option.value,
-          "aria-pressed": option.value === level.selected ? "true" : "false",
-          className: `${MENU_ITEM_CLASS} cursor-pointer aria-pressed:font-semibold aria-pressed:text-fg`
-        },
-        option.label
-      )
-    );
-    const heading = React.createElement(
-      "summary",
-      {
-        className: `${MENU_ITEM_CLASS} cursor-pointer list-none [&::-webkit-details-marker]:hidden`
-      },
-      React.createElement(Icon, {
-        name: "chevronDown",
-        size: 12,
-        className: "shrink-0 -rotate-90 text-fg-muted group-open/level:rotate-0"
-      }),
-      React.createElement("span", { className: "shrink-0" }, level.label),
-      React.createElement(
-        "span",
-        {
-          className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
-          title: level.current
-        },
-        level.current
-      )
-    );
-    const details = React.createElement(
-      "details",
-      {
-        className: "group/level",
-        "data-hierarchical-level": level.key
-      },
-      heading,
-      React.createElement(
-        "div",
-        { className: "flex flex-col gap-0.5 pl-5" },
-        ...options
-      )
-    );
-    return React.createElement(
-      "li",
-      { key: level.key, className: "min-w-0" },
-      details
-    );
-  });
-  return React.createElement(
-    React.Fragment,
-    null,
-    React.createElement(
-      "label",
-      {
-        htmlFor: toggleId,
-        className: `${wrapperClass} peer has-focus-visible:outline has-focus-visible:outline-2 has-focus-visible:outline-offset-2`,
-        "data-hierarchical-select": id
-      },
-      React.createElement("input", {
-        id: toggleId,
-        type: "checkbox",
-        className: "sr-only",
-        "aria-controls": `${id}-menu`,
-        "aria-expanded": open,
-        "aria-label": `Open ${label}`,
-        onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-          setOpen(event.currentTarget.checked)
-      }),
-      React.createElement(
-        "span",
-        {
-          id,
-          title: summary,
-          className: `${SELECT_CONTROL_CLASS} block truncate`
-        },
-        summary
-      ),
-      React.createElement(SelectChevron)
-    ),
-    React.createElement(
-      "ul",
-      {
-        id: `${id}-menu`,
-        "aria-label": label,
-        className: `m-0 hidden list-none flex-col gap-0.5 rounded border border-border-strong bg-surface-raised p-1 shadow-lg peer-has-checked:flex ${menuClassName ?? ""}`
-      },
-      ...menuLevels
-    )
-  );
 }
 
 function levelFormId(id: string, level: HierarchicalSelectLevel): string {
-  return `${id}-${level.key}-form`;
+    return `${id}-${level.key}-form`;
 }

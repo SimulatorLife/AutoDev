@@ -19,20 +19,20 @@ import { isRecord } from "@simulatorlife/autodev-core";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
-  type PlanSessionRequest,
-  XacpxSessionManager,
-  type XacpxTurnEvent,
-  type XacpxTurnEventSink
+    type PlanSessionRequest,
+    XacpxSessionManager,
+    type XacpxTurnEvent,
+    type XacpxTurnEventSink
 } from "@simulatorlife/autodev-runtime/xacpx/manager";
 
 import { requestClientSurface } from "../router/client-surface.ts";
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
 import {
-  endAttemptSpan,
-  endLogicalRequestSpan,
-  observeRouterWorkspaceGitCommits,
-  startAttemptSpan,
-  startLogicalRequestSpan
+    endAttemptSpan,
+    endLogicalRequestSpan,
+    observeRouterWorkspaceGitCommits,
+    startAttemptSpan,
+    startLogicalRequestSpan
 } from "../router/telemetry.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 
@@ -42,142 +42,119 @@ const ACP_SESSION_PROMPT_ROUTE = /^\/v1\/acp\/sessions\/([^/]+)\/prompt$/u;
 const ACP_SESSION_CANCEL_ROUTE = /^\/v1\/acp\/sessions\/([^/]+)\/cancel$/u;
 const ACP_SESSION_ITEM_ROUTE = /^\/v1\/acp\/sessions\/([^/]+)$/u;
 
-function writeJson(
-  response: ServerResponse,
-  status: number,
-  body: unknown,
-  extraHeaders: Record<string, string> = {}
-): void {
-  const encoded = Buffer.from(JSON.stringify(body));
-  response.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": encoded.length,
-    connection: "close",
-    ...extraHeaders
-  });
-  response.end(encoded);
-}
-
-async function readJsonObject(
-  request: IncomingMessage
-): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of request) {
-    const chunkBuffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += chunkBuffer.length;
-    if (total > MAX_BODY_BYTES) {
-      throw new Error("Request body exceeds 1 MiB limit.");
-    }
-    chunks.push(chunkBuffer);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  const parsed: unknown = JSON.parse(raw);
-  if (!isRecord(parsed)) {
-    throw new Error("Request body must be a JSON object.");
-  }
-  return parsed;
-}
-
-function optionalTrimmedField(
-  body: Record<string, unknown>,
-  key: string
-): string | undefined {
-  const raw = body[key];
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-}
-
-async function handleSessionsCollection(
-  request: IncomingMessage,
-  response: ServerResponse,
-  manager: XacpxSessionManager
-): Promise<void> {
-  if (request.method === "GET") {
-    writeJson(response, 200, { sessions: manager.listPinnedSessions() });
-    return;
-  }
-  if (request.method !== "POST") {
-    writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
-    return;
-  }
-  try {
-    const body = await readJsonObject(request);
-    if (Object.hasOwn(body, "sessionId")) {
-      writeJson(response, 400, {
-        error:
-          "Use the x-autodev-session-id header for a caller-assigned ACP session ID."
-      });
-      return;
-    }
-    const rawSessionId = request.headers["x-autodev-session-id"];
-    const sessionId = (
-      Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId
-    )?.trim();
-    const role = optionalTrimmedField(body, "role") ?? "";
-    const cwd = optionalTrimmedField(body, "cwd") ?? "";
-    const promptOrTask =
-      typeof body.promptOrTask === "string"
-        ? body.promptOrTask
-        : typeof body.prompt === "string"
-          ? body.prompt
-          : "";
-    if (!role || !cwd || !promptOrTask) {
-      writeJson(response, 400, {
-        error: "Fields `role`, `cwd`, and `promptOrTask` are required."
-      });
-      return;
-    }
-    const repository = optionalTrimmedField(body, "repository");
-    const parentSessionId = optionalTrimmedField(body, "parentSessionId");
-    const planRequest: PlanSessionRequest = {
-      sessionId: sessionId || randomUUID(),
-      role,
-      cwd,
-      systemPrompt:
-        typeof body.systemPrompt === "string" ? body.systemPrompt : "",
-      promptOrTask,
-      // The client names itself in the request it opens the session with.
-      clientSurface: requestClientSurface(request),
-      ...(repository && { repository }),
-      ...(parentSessionId && { parentSessionId })
-    };
-    const result = await manager.executeTurn(planRequest);
-    writeJson(response, 200, result, {
-      "x-autodev-session-id": result.session.sessionId
+function writeJson(response: ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string> = {}): void {
+    const encoded = Buffer.from(JSON.stringify(body));
+    response.writeHead(status, {
+        "content-type": "application/json",
+        "content-length": encoded.length,
+        connection: "close",
+        ...extraHeaders
     });
-  } catch (error) {
-    writeJson(response, 400, { error: errorMessage(error) });
-  }
+    response.end(encoded);
+}
+
+async function readJsonObject(request: IncomingMessage): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of request) {
+        const chunkBuffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += chunkBuffer.length;
+        if (total > MAX_BODY_BYTES) {
+            throw new Error("Request body exceeds 1 MiB limit.");
+        }
+        chunks.push(chunkBuffer);
+    }
+    const raw = Buffer.concat(chunks).toString("utf8").trim();
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+        throw new Error("Request body must be a JSON object.");
+    }
+    return parsed;
+}
+
+function optionalTrimmedField(body: Record<string, unknown>, key: string): string | undefined {
+    const raw = body[key];
+    return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+}
+
+async function handleSessionsCollection(request: IncomingMessage, response: ServerResponse, manager: XacpxSessionManager): Promise<void> {
+    if (request.method === "GET") {
+        writeJson(response, 200, { sessions: manager.listPinnedSessions() });
+        return;
+    }
+    if (request.method !== "POST") {
+        writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
+        return;
+    }
+    try {
+        const body = await readJsonObject(request);
+        if (Object.hasOwn(body, "sessionId")) {
+            writeJson(response, 400, {
+                error: "Use the x-autodev-session-id header for a caller-assigned ACP session ID."
+            });
+            return;
+        }
+        const rawSessionId = request.headers["x-autodev-session-id"];
+        const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
+        const role = optionalTrimmedField(body, "role") ?? "";
+        const cwd = optionalTrimmedField(body, "cwd") ?? "";
+        const promptOrTask = typeof body.promptOrTask === "string" ? body.promptOrTask : typeof body.prompt === "string" ? body.prompt : "";
+        if (!role || !cwd || !promptOrTask) {
+            writeJson(response, 400, {
+                error: "Fields `role`, `cwd`, and `promptOrTask` are required."
+            });
+            return;
+        }
+        const repository = optionalTrimmedField(body, "repository");
+        const parentSessionId = optionalTrimmedField(body, "parentSessionId");
+        const planRequest: PlanSessionRequest = {
+            sessionId: sessionId || randomUUID(),
+            role,
+            cwd,
+            systemPrompt: typeof body.systemPrompt === "string" ? body.systemPrompt : "",
+            promptOrTask,
+            // The client names itself in the request it opens the session with.
+            clientSurface: requestClientSurface(request),
+            ...(repository && { repository }),
+            ...(parentSessionId && { parentSessionId })
+        };
+        const result = await manager.executeTurn(planRequest);
+        writeJson(response, 200, result, {
+            "x-autodev-session-id": result.session.sessionId
+        });
+    } catch (error) {
+        writeJson(response, 400, { error: errorMessage(error) });
+    }
 }
 
 async function handleSessionPromptRoute(
-  request: IncomingMessage,
-  response: ServerResponse,
-  sessionId: string,
-  manager: XacpxSessionManager
+    request: IncomingMessage,
+    response: ServerResponse,
+    sessionId: string,
+    manager: XacpxSessionManager
 ): Promise<void> {
-  if (request.method !== "POST") {
-    writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
-    return;
-  }
-  try {
-    const body = await readJsonObject(request);
-    const prompt = typeof body.prompt === "string" ? body.prompt : "";
-    if (!prompt) {
-      writeJson(response, 400, { error: "Field `prompt` is required." });
-      return;
+    if (request.method !== "POST") {
+        writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
+        return;
     }
-    const result = await manager.promptSession(sessionId, prompt);
-    writeJson(response, 200, result);
-  } catch (error) {
-    writeJson(response, 400, { error: errorMessage(error) });
-  }
+    try {
+        const body = await readJsonObject(request);
+        const prompt = typeof body.prompt === "string" ? body.prompt : "";
+        if (!prompt) {
+            writeJson(response, 400, { error: "Field `prompt` is required." });
+            return;
+        }
+        const result = await manager.promptSession(sessionId, prompt);
+        writeJson(response, 200, result);
+    } catch (error) {
+        writeJson(response, 400, { error: errorMessage(error) });
+    }
 }
 
 interface OpenTurnSpans {
-  readonly logical: Span;
-  readonly attempt: Span;
+    readonly logical: Span;
+    readonly attempt: Span;
 }
 
 const openTurnSpans = new Map<string, OpenTurnSpans>();
@@ -189,108 +166,96 @@ one logical request with one physical attempt; the requested model stays
 unknown because the role, not a model selector, chose the provider.
 */
 function startTurnSpans(event: XacpxTurnEvent): void {
-  const context = {
-    role: event.role,
-    workspace: { key: path.basename(event.cwd) },
-    sessionId: event.sessionId
-  };
-  const logical = startLogicalRequestSpan({
-    ...context,
-    requestId: null,
-    providerRole: event.role === "orchestrator" ? "orchestrator" : "subagent",
-    subject: "turn",
-    requestedModel: null
-  });
-  const attempt = startAttemptSpan({
-    ...context,
-    provider: event.provider,
-    model: event.model,
-    selection: "pinned",
-    attemptNumber: 1,
-    parent: logical
-  });
-  openTurnSpans.set(event.turnId, { logical, attempt });
+    const context = {
+        role: event.role,
+        workspace: { key: path.basename(event.cwd) },
+        sessionId: event.sessionId
+    };
+    const logical = startLogicalRequestSpan({
+        ...context,
+        requestId: null,
+        providerRole: event.role === "orchestrator" ? "orchestrator" : "subagent",
+        subject: "turn",
+        requestedModel: null
+    });
+    const attempt = startAttemptSpan({
+        ...context,
+        provider: event.provider,
+        model: event.model,
+        selection: "pinned",
+        attemptNumber: 1,
+        parent: logical
+    });
+    openTurnSpans.set(event.turnId, { logical, attempt });
 }
 
-function endTurnSpans(
-  event: Exclude<XacpxTurnEvent, { readonly type: "turn_started" }>
-): void {
-  const open = openTurnSpans.get(event.turnId);
-  if (!open) return;
-  openTurnSpans.delete(event.turnId);
-  if (event.type === "turn_completed") {
-    endAttemptSpan(open.attempt, {
-      status: "ok",
-      finishReason: event.stopReason,
-      usage: event.usage
-    });
+function endTurnSpans(event: Exclude<XacpxTurnEvent, { readonly type: "turn_started" }>): void {
+    const open = openTurnSpans.get(event.turnId);
+    if (!open) return;
+    openTurnSpans.delete(event.turnId);
+    if (event.type === "turn_completed") {
+        endAttemptSpan(open.attempt, {
+            status: "ok",
+            finishReason: event.stopReason,
+            usage: event.usage
+        });
+        endLogicalRequestSpan(open.logical, {
+            status: "ok",
+            provider: event.provider
+        });
+        return;
+    }
+    // The failure's own text stays out of telemetry; its kind is enough. An
+    // executor that never started is a launch failure, kept apart from a
+    // turn that failed while doing its work.
+    const errorType = event.cancelled ? "cancelled" : event.started ? "turn_failed" : "failed_before_start";
+    endAttemptSpan(open.attempt, { status: "error", errorType });
     endLogicalRequestSpan(open.logical, {
-      status: "ok",
-      provider: event.provider
+        status: "error",
+        errorMessage: errorType,
+        provider: event.provider
     });
-    return;
-  }
-  // The failure's own text stays out of telemetry; its kind is enough. An
-  // executor that never started is a launch failure, kept apart from a
-  // turn that failed while doing its work.
-  const errorType = event.cancelled
-    ? "cancelled"
-    : event.started
-      ? "turn_failed"
-      : "failed_before_start";
-  endAttemptSpan(open.attempt, { status: "error", errorType });
-  endLogicalRequestSpan(open.logical, {
-    status: "error",
-    errorMessage: errorType,
-    provider: event.provider
-  });
 }
 
 function recordTurnRouterEvent(event: XacpxTurnEvent): void {
-  const origin = event.parentSessionId
-    ? "subagent"
-    : event.role === "orchestrator"
-      ? "orchestrator"
-      : "direct";
-  const shared = {
-    requestId: event.turnId,
-    thread: event.sessionId,
-    activitySubject: event.sessionId,
-    ...(event.clientSurface !== undefined && {
-      clientSurface: event.clientSurface
-    }),
-    role: event.role,
-    origin,
-    provider: event.provider,
-    model: event.model,
-    workspace: { key: path.basename(event.cwd), cwd: event.cwd },
-    ...(event.allocation !== undefined && { allocation: event.allocation })
-  };
-  if (event.type === "turn_started") {
+    const origin = event.parentSessionId ? "subagent" : event.role === "orchestrator" ? "orchestrator" : "direct";
+    const shared = {
+        requestId: event.turnId,
+        thread: event.sessionId,
+        activitySubject: event.sessionId,
+        ...(event.clientSurface !== undefined && {
+            clientSurface: event.clientSurface
+        }),
+        role: event.role,
+        origin,
+        provider: event.provider,
+        model: event.model,
+        workspace: { key: path.basename(event.cwd), cwd: event.cwd },
+        ...(event.allocation !== undefined && { allocation: event.allocation })
+    };
+    if (event.type === "turn_started") {
+        recordRouterEvent({
+            ...shared,
+            phase: "selected",
+            selection: "pinned"
+        });
+        return;
+    }
+    if (event.type === "turn_completed") {
+        recordRouterEvent({
+            ...shared,
+            phase: "result",
+            outcome: "success",
+            status: 200
+        });
+        return;
+    }
     recordRouterEvent({
-      ...shared,
-      phase: "selected",
-      selection: "pinned"
+        ...shared,
+        phase: "result",
+        outcome: event.cancelled ? "client_aborted" : "failure",
+        failureClass: event.cancelled ? null : (event.failureClass ?? "cleanup_failure")
     });
-    return;
-  }
-  if (event.type === "turn_completed") {
-    recordRouterEvent({
-      ...shared,
-      phase: "result",
-      outcome: "success",
-      status: 200
-    });
-    return;
-  }
-  recordRouterEvent({
-    ...shared,
-    phase: "result",
-    outcome: event.cancelled ? "client_aborted" : "failure",
-    failureClass: event.cancelled
-      ? null
-      : (event.failureClass ?? "cleanup_failure")
-  });
 }
 
 /**
@@ -302,84 +267,82 @@ way XACPX labels it elsewhere (the directory's name); a commit's actor is
 read back from the commit, never from the session.
 */
 export const XACPX_TURN_OBSERVATION: XacpxTurnEventSink = {
-  emit(event) {
-    recordTurnRouterEvent(event);
-    if (event.type === "turn_started") startTurnSpans(event);
-    else endTurnSpans(event);
-    void observeRouterWorkspaceGitCommits({
-      workspaceKey: path.basename(event.cwd),
-      workspacePath: event.cwd,
-      routerInstanceId: ROUTER_INSTANCE_ID
-    });
-  }
+    emit(event) {
+        recordTurnRouterEvent(event);
+        if (event.type === "turn_started") startTurnSpans(event);
+        else endTurnSpans(event);
+        void observeRouterWorkspaceGitCommits({
+            workspaceKey: path.basename(event.cwd),
+            workspacePath: event.cwd,
+            routerInstanceId: ROUTER_INSTANCE_ID
+        });
+    }
 };
 
 export const SHARED_XACPX_SESSION_MANAGER = new XacpxSessionManager({
-  eventSink: XACPX_TURN_OBSERVATION,
-  pinLedger: new AcpPinLedgerPublisher(() => {
-    const codexHome =
-      process.env.CODEX_HOME?.trim() ||
-      path.join(process.env.HOME?.trim() || homedir(), ".codex");
-    return acpPinsFile(codexHome);
-  })
+    eventSink: XACPX_TURN_OBSERVATION,
+    pinLedger: new AcpPinLedgerPublisher(() => {
+        const codexHome = process.env.CODEX_HOME?.trim() || path.join(process.env.HOME?.trim() || homedir(), ".codex");
+        return acpPinsFile(codexHome);
+    })
 });
 
 export async function didHandleAcpRoute(
-  request: IncomingMessage,
-  response: ServerResponse,
-  pathname: string,
-  manager: XacpxSessionManager = SHARED_XACPX_SESSION_MANAGER
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string,
+    manager: XacpxSessionManager = SHARED_XACPX_SESSION_MANAGER
 ): Promise<boolean> {
-  if (pathname === "/v1/acp/sessions") {
-    await handleSessionsCollection(request, response, manager);
-    return true;
-  }
-
-  const promptMatch = ACP_SESSION_PROMPT_ROUTE.exec(pathname);
-  if (promptMatch) {
-    const sessionId = decodeURIComponent(promptMatch[1] ?? "");
-    await handleSessionPromptRoute(request, response, sessionId, manager);
-    return true;
-  }
-
-  const cancelMatch = ACP_SESSION_CANCEL_ROUTE.exec(pathname);
-  if (cancelMatch) {
-    if (request.method !== "POST") {
-      writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
-      return true;
+    if (pathname === "/v1/acp/sessions") {
+        await handleSessionsCollection(request, response, manager);
+        return true;
     }
-    const sessionId = decodeURIComponent(cancelMatch[1] ?? "");
-    const cancelled = await manager.cancelSession(sessionId);
-    writeJson(response, cancelled ? 200 : 404, { sessionId, cancelled });
-    return true;
-  }
 
-  const sessionMatch = ACP_SESSION_ITEM_ROUTE.exec(pathname);
-  if (!sessionMatch) return false;
-
-  const sessionId = decodeURIComponent(sessionMatch[1] ?? "");
-  if (request.method === "GET") {
-    const session = manager.getPinnedSession(sessionId);
-    if (!session) {
-      writeJson(response, 404, { error: `Unknown session '${sessionId}'.` });
-      return true;
+    const promptMatch = ACP_SESSION_PROMPT_ROUTE.exec(pathname);
+    if (promptMatch) {
+        const sessionId = decodeURIComponent(promptMatch[1] ?? "");
+        await handleSessionPromptRoute(request, response, sessionId, manager);
+        return true;
     }
-    writeJson(response, 200, { session });
+
+    const cancelMatch = ACP_SESSION_CANCEL_ROUTE.exec(pathname);
+    if (cancelMatch) {
+        if (request.method !== "POST") {
+            writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
+            return true;
+        }
+        const sessionId = decodeURIComponent(cancelMatch[1] ?? "");
+        const cancelled = await manager.cancelSession(sessionId);
+        writeJson(response, cancelled ? 200 : 404, { sessionId, cancelled });
+        return true;
+    }
+
+    const sessionMatch = ACP_SESSION_ITEM_ROUTE.exec(pathname);
+    if (!sessionMatch) return false;
+
+    const sessionId = decodeURIComponent(sessionMatch[1] ?? "");
+    if (request.method === "GET") {
+        const session = manager.getPinnedSession(sessionId);
+        if (!session) {
+            writeJson(response, 404, { error: `Unknown session '${sessionId}'.` });
+            return true;
+        }
+        writeJson(response, 200, { session });
+        return true;
+    }
+    if (request.method === "DELETE") {
+        const closed = await manager.closeSession(sessionId);
+        writeJson(
+            response,
+            closed ? 200 : 404,
+            { sessionId, closed },
+            {
+                "x-autodev-session-id": sessionId,
+                "x-autodev-session-ended": "1"
+            }
+        );
+        return true;
+    }
+    writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
     return true;
-  }
-  if (request.method === "DELETE") {
-    const closed = await manager.closeSession(sessionId);
-    writeJson(
-      response,
-      closed ? 200 : 404,
-      { sessionId, closed },
-      {
-        "x-autodev-session-id": sessionId,
-        "x-autodev-session-ended": "1"
-      }
-    );
-    return true;
-  }
-  writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
-  return true;
 }

@@ -14,8 +14,7 @@ import { evaluationResultSchema } from "../evaluations/types.ts";
 /**
 The contract revision the Runtime and the Console must agree on.
 */
-export const CONTROL_API_EVALUATIONS_SCHEMA_ID =
-  "autodev-control-evaluations-v1" as const;
+export const CONTROL_API_EVALUATIONS_SCHEMA_ID = "autodev-control-evaluations-v1" as const;
 
 /**
 The whole response.
@@ -35,29 +34,23 @@ the whole history. The Runtime derives the flag with exactly this comparison
 response this Runtime produced.
 */
 export const controlApiEvaluationsResponseSchema = z
-  .object({
-    schema: z.literal(CONTROL_API_EVALUATIONS_SCHEMA_ID),
-    source: z.string(),
-    readOnly: z.boolean(),
-    totalEvaluations: z.number().int().nonnegative(),
-    truncated: z.boolean(),
-    evaluations: z.array(evaluationResultSchema).readonly()
-  })
-  .readonly()
-  .refine(
-    (response) => {
-      const isWindow = response.totalEvaluations > response.evaluations.length;
-      return (
-        response.totalEvaluations >= response.evaluations.length &&
-        response.truncated === isWindow
-      );
-    },
-    {
-      message:
-        "The response's total and truncation flag must agree with its rows."
-    }
-  );
+    .object({
+        schema: z.literal(CONTROL_API_EVALUATIONS_SCHEMA_ID),
+        source: z.string(),
+        readOnly: z.boolean(),
+        totalEvaluations: z.number().int().nonnegative(),
+        truncated: z.boolean(),
+        evaluations: z.array(evaluationResultSchema).readonly()
+    })
+    .readonly()
+    .refine(
+        (response) => {
+            const isWindow = response.totalEvaluations > response.evaluations.length;
+            return response.totalEvaluations >= response.evaluations.length && response.truncated === isWindow;
+        },
+        {
+            message: "The response's total and truncation flag must agree with its rows."
+        }
+    );
 
-export type ControlApiEvaluationsResponse = z.infer<
-  typeof controlApiEvaluationsResponseSchema
->;
+export type ControlApiEvaluationsResponse = z.infer<typeof controlApiEvaluationsResponseSchema>;

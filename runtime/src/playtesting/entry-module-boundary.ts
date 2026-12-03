@@ -27,20 +27,12 @@ reporting.
 
 An absolute name is taken as it is stated and held to the same check.
 */
-export function resolveEntryModule(
-  integrationDirectory: string,
-  checkoutRoot: string,
-  entry: string
-): string {
-  const root = path.resolve(integrationDirectory);
-  const boundary = path.resolve(checkoutRoot);
-  const resolved = path.resolve(
-    path.isAbsolute(entry) ? entry : path.join(root, entry)
-  );
-  if (resolved === boundary || !isPathWithin(boundary, resolved)) {
-    throw new TypeError(
-      "The declared entry module must resolve inside the approved checkout."
-    );
-  }
-  return resolved;
+export function resolveEntryModule(integrationDirectory: string, checkoutRoot: string, entry: string): string {
+    const root = path.resolve(integrationDirectory);
+    const boundary = path.resolve(checkoutRoot);
+    const resolved = path.resolve(path.isAbsolute(entry) ? entry : path.join(root, entry));
+    if (resolved === boundary || !isPathWithin(boundary, resolved)) {
+        throw new TypeError("The declared entry module must resolve inside the approved checkout.");
+    }
+    return resolved;
 }

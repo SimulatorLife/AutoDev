@@ -23,11 +23,11 @@ string, so an argument carrying one would not reach the program the
 catalogue describes.
 */
 const argvElement = z
-  .string()
-  .max(8192)
-  .refine((value) => !value.includes("\0"), {
-    message: "An argument must not contain a NUL byte"
-  });
+    .string()
+    .max(8192)
+    .refine((value) => !value.includes("\0"), {
+        message: "An argument must not contain a NUL byte"
+    });
 /**
 A placeholder is a whole argument element naming exactly one parameter.
 */
@@ -35,39 +35,33 @@ const placeholderPattern = /^\{([a-z][a-z0-9_]{0,31})\}$/u;
 /**
 The execution classes the runtime knows how to confine.
 */
-const commandExecutionClasses = [
-  "validation",
-  "workspace_mutation",
-  "dependency_install"
-] as const;
+const commandExecutionClasses = ["validation", "workspace_mutation", "dependency_install"] as const;
 
 const commandParameterSchema = z.strictObject({
-  description: z.string().trim().min(1).max(300),
-  minLength: z.number().int().min(0).max(4096),
-  maxLength: z.number().int().min(1).max(4096)
+    description: z.string().trim().min(1).max(300),
+    minLength: z.number().int().min(0).max(4096),
+    maxLength: z.number().int().min(1).max(4096)
 });
 
 /**
 A bare executable name, never a path or a dot-directory.
 */
-export const commandExecutableNameSchema = z
-  .string()
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
+export const commandExecutableNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
 
 const commandDefinitionSchema = z
-  .strictObject({
-    description: z.string().trim().min(1).max(500),
-    executable: commandExecutableNameSchema,
-    args: z.array(argvElement).max(64),
-    parameters: z.record(parameterName, commandParameterSchema).default({}),
-    timeoutMs: z.number().int().positive().max(900_000),
-    executionClass: z.enum(commandExecutionClasses),
-    concurrency: z.enum(["exclusive", "read_only"]),
-    /**
+    .strictObject({
+        description: z.string().trim().min(1).max(500),
+        executable: commandExecutableNameSchema,
+        args: z.array(argvElement).max(64),
+        parameters: z.record(parameterName, commandParameterSchema).default({}),
+        timeoutMs: z.number().int().positive().max(900_000),
+        executionClass: z.enum(commandExecutionClasses),
+        concurrency: z.enum(["exclusive", "read_only"]),
+        /**
     Opt-in only for executions whose entire readable workspace inputs can be verified.
     */
-    coalescing: z.literal("verified_inputs").optional(),
-    /**
+        coalescing: z.literal("verified_inputs").optional(),
+        /**
     Whether the command needs the approved package-registry boundary.
 
     A command that installs or resolves packages cannot finish without it: the
@@ -76,88 +70,77 @@ const commandDefinitionSchema = z
     the execution class, because the class says what a command may *do* to the
     workspace and the registry is a separate capability.
     */
-    requiresPackageRegistry: z.boolean().optional(),
-    /**
+        requiresPackageRegistry: z.boolean().optional(),
+        /**
     The canonical workspace ids (`owner/repository`) this command may run
     in. An entry without the key runs in every workspace its role holds the
     grant in; an entry with the key runs only in the workspaces it names.
     */
-    workspaces: z.array(z.string().min(1).max(200)).max(64).optional()
-  })
-  .superRefine((definition, context) => {
-    if (
-      definition.concurrency === "read_only" &&
-      definition.executionClass !== "validation"
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["concurrency"],
-        message: "Only validation commands may use read-only confinement"
-      });
-    }
-    if (
-      definition.coalescing &&
-      (definition.executionClass !== "validation" ||
-        definition.executable === "git")
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["coalescing"],
-        message:
-          "Only explicitly qualified non-Git validation commands can share executions"
-      });
-    }
-    for (const [name, parameter] of Object.entries(definition.parameters)) {
-      if (parameter.minLength > parameter.maxLength) {
-        context.addIssue({
-          code: "custom",
-          path: ["parameters", name],
-          message: "minLength must not exceed maxLength"
-        });
-      }
-    }
-    const declared = new Set(Object.keys(definition.parameters));
-    if (declared.size > 16) {
-      context.addIssue({
-        code: "custom",
-        path: ["parameters"],
-        message: "A command may declare at most 16 parameters"
-      });
-    }
-    const referenced = new Set<string>();
-    for (const [index, element] of definition.args.entries()) {
-      const placeholder = placeholderPattern.exec(element);
-      if (!placeholder) continue;
-      const name = placeholder[1]!;
-      if (!declared.has(name)) {
-        context.addIssue({
-          code: "custom",
-          path: ["args", index],
-          message: `Argument refers to undeclared parameter "${name}"`
-        });
-        continue;
-      }
-      referenced.add(name);
-    }
-    for (const name of declared) {
-      if (!referenced.has(name)) {
-        context.addIssue({
-          code: "custom",
-          path: ["parameters", name],
-          message: `Parameter "${name}" is never used by an argument`
-        });
-      }
-    }
-  });
+        workspaces: z.array(z.string().min(1).max(200)).max(64).optional()
+    })
+    .superRefine((definition, context) => {
+        if (definition.concurrency === "read_only" && definition.executionClass !== "validation") {
+            context.addIssue({
+                code: "custom",
+                path: ["concurrency"],
+                message: "Only validation commands may use read-only confinement"
+            });
+        }
+        if (definition.coalescing && (definition.executionClass !== "validation" || definition.executable === "git")) {
+            context.addIssue({
+                code: "custom",
+                path: ["coalescing"],
+                message: "Only explicitly qualified non-Git validation commands can share executions"
+            });
+        }
+        for (const [name, parameter] of Object.entries(definition.parameters)) {
+            if (parameter.minLength > parameter.maxLength) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["parameters", name],
+                    message: "minLength must not exceed maxLength"
+                });
+            }
+        }
+        const declared = new Set(Object.keys(definition.parameters));
+        if (declared.size > 16) {
+            context.addIssue({
+                code: "custom",
+                path: ["parameters"],
+                message: "A command may declare at most 16 parameters"
+            });
+        }
+        const referenced = new Set<string>();
+        for (const [index, element] of definition.args.entries()) {
+            const placeholder = placeholderPattern.exec(element);
+            if (!placeholder) continue;
+            const name = placeholder[1]!;
+            if (!declared.has(name)) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["args", index],
+                    message: `Argument refers to undeclared parameter "${name}"`
+                });
+                continue;
+            }
+            referenced.add(name);
+        }
+        for (const name of declared) {
+            if (!referenced.has(name)) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["parameters", name],
+                    message: `Parameter "${name}" is never used by an argument`
+                });
+            }
+        }
+    });
 
 const commandCatalogueSchema = z.strictObject({
-  version: z.literal(1),
-  commands: z
-    .record(parameterName, commandDefinitionSchema)
-    .refine(
-      (commands) => Object.keys(commands).length <= 64,
-      "A catalogue may declare at most 64 commands"
-    )
+    version: z.literal(1),
+    commands: z
+        .record(parameterName, commandDefinitionSchema)
+        .refine((commands) => Object.keys(commands).length <= 64, "A catalogue may declare at most 64 commands")
 });
 
 export type CommandDefinition = z.infer<typeof commandDefinitionSchema>;
@@ -171,17 +154,12 @@ a regression suite that builds a dependency closure, for instance -- declares
 it, because a command that cannot reach the registry cannot finish, and a
 command that never finishes is a command whose result the caller never sees.
 */
-export function isPackageRegistryRequired(
-  definition: CommandDefinition
-): boolean {
-  return (
-    definition.executionClass === "dependency_install" ||
-    definition.requiresPackageRegistry === true
-  );
+export function isPackageRegistryRequired(definition: CommandDefinition): boolean {
+    return definition.executionClass === "dependency_install" || definition.requiresPackageRegistry === true;
 }
 
 export function parseCommandCatalogue(input: unknown): CommandCatalogue {
-  return commandCatalogueSchema.parse(input);
+    return commandCatalogueSchema.parse(input);
 }
 
 /**
@@ -194,30 +172,30 @@ definition than the one the operator read. The text must already be valid
 JSON; this only walks its strings and brackets.
 */
 function duplicateJsonKey(text: string): string | null {
-  const objects: Array<Set<string> | null> = [];
-  let index = 0;
-  while (index < text.length) {
-    const character = text[index]!;
-    if (character === "{") objects.push(new Set());
-    else if (character === "[") objects.push(null);
-    else if (character === "}" || character === "]") objects.pop();
-    else if (character === '"') {
-      let end = index + 1;
-      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-      const token = text.slice(index, end + 1);
-      index = end + 1;
-      while (/\s/u.test(text[index] ?? "")) index += 1;
-      const keys = objects.at(-1);
-      if (keys && text[index] === ":") {
-        const key = JSON.parse(token) as string;
-        if (keys.has(key)) return key;
-        keys.add(key);
-      }
-      continue;
+    const objects: Array<Set<string> | null> = [];
+    let index = 0;
+    while (index < text.length) {
+        const character = text[index]!;
+        if (character === "{") objects.push(new Set());
+        else if (character === "[") objects.push(null);
+        else if (character === "}" || character === "]") objects.pop();
+        else if (character === '"') {
+            let end = index + 1;
+            while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+            const token = text.slice(index, end + 1);
+            index = end + 1;
+            while (/\s/u.test(text[index] ?? "")) index += 1;
+            const keys = objects.at(-1);
+            if (keys && text[index] === ":") {
+                const key = JSON.parse(token) as string;
+                if (keys.has(key)) return key;
+                keys.add(key);
+            }
+            continue;
+        }
+        index += 1;
     }
-    index += 1;
-  }
-  return null;
+    return null;
 }
 
 /**
@@ -226,24 +204,21 @@ and a valid catalogue. This is the only reading of a catalogue file, for the
 approved copy the backend serves and for the proposal offered for approval.
 */
 export function parseCommandCatalogueText(text: string): CommandCatalogue {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new CommandCatalogueError(
-      "The command catalogue is not valid JSON.",
-      "INVALID_CATALOGUE"
-    );
-  }
-  const duplicate = duplicateJsonKey(text);
-  if (duplicate !== null) {
-    throw new CommandCatalogueError(
-      `The command catalogue declares "${duplicate.slice(0, 64)}" more than once in one object; ` +
-        "only one declaration may be the reviewed one.",
-      "DUPLICATE_CATALOGUE_KEY"
-    );
-  }
-  return parseCommandCatalogue(parsed);
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        throw new CommandCatalogueError("The command catalogue is not valid JSON.", "INVALID_CATALOGUE");
+    }
+    const duplicate = duplicateJsonKey(text);
+    if (duplicate !== null) {
+        throw new CommandCatalogueError(
+            `The command catalogue declares "${duplicate.slice(0, 64)}" more than once in one object; ` +
+                "only one declaration may be the reviewed one.",
+            "DUPLICATE_CATALOGUE_KEY"
+        );
+    }
+    return parseCommandCatalogue(parsed);
 }
 
 /**
@@ -254,13 +229,13 @@ echoes a value the caller supplied, because a rejected value may itself be
 sensitive.
 */
 export class CommandCatalogueError extends Error {
-  readonly code: string;
+    readonly code: string;
 
-  constructor(message: string, code = "INVALID_COMMAND") {
-    super(message);
-    this.name = "CommandCatalogueError";
-    this.code = code;
-  }
+    constructor(message: string, code = "INVALID_COMMAND") {
+        super(message);
+        this.name = "CommandCatalogueError";
+        this.code = code;
+    }
 }
 
 /**
@@ -272,156 +247,129 @@ describes. The input must carry exactly the declared parameters -- an
 undeclared one is rejected rather than ignored, so a caller cannot smuggle
 an argument past the schema.
 */
-export function resolveCommandArguments(
-  definition: CommandDefinition,
-  input: Readonly<Record<string, unknown>>
-): string[] {
-  const validated = commandInputSchema(definition).safeParse(input);
-  if (!validated.success) {
-    // Do not return Zod's raw messages: invalid values or undeclared
-    // parameter names can themselves contain sensitive caller content.
-    for (const name of Object.keys(input)) {
-      if (!Object.hasOwn(definition.parameters, name)) {
-        throw new CommandCatalogueError(
-          "Command received an undeclared parameter.",
-          "UNKNOWN_PARAMETER"
-        );
-      }
+export function resolveCommandArguments(definition: CommandDefinition, input: Readonly<Record<string, unknown>>): string[] {
+    const validated = commandInputSchema(definition).safeParse(input);
+    if (!validated.success) {
+        // Do not return Zod's raw messages: invalid values or undeclared
+        // parameter names can themselves contain sensitive caller content.
+        for (const name of Object.keys(input)) {
+            if (!Object.hasOwn(definition.parameters, name)) {
+                throw new CommandCatalogueError("Command received an undeclared parameter.", "UNKNOWN_PARAMETER");
+            }
+        }
+        for (const name of Object.keys(definition.parameters)) {
+            if (!Object.hasOwn(input, name) || typeof input[name] !== "string") {
+                throw new CommandCatalogueError(`Command requires the parameter "${name}".`, "MISSING_PARAMETER");
+            }
+        }
+        throw new CommandCatalogueError("Command parameter violates its declared bounds or contains a NUL byte.", "INVALID_PARAMETER");
     }
-    for (const name of Object.keys(definition.parameters)) {
-      if (!Object.hasOwn(input, name) || typeof input[name] !== "string") {
-        throw new CommandCatalogueError(
-          `Command requires the parameter "${name}".`,
-          "MISSING_PARAMETER"
-        );
-      }
-    }
-    throw new CommandCatalogueError(
-      "Command parameter violates its declared bounds or contains a NUL byte.",
-      "INVALID_PARAMETER"
-    );
-  }
-  return definition.args.map((element) => {
-    const placeholder = placeholderPattern.exec(element);
-    return placeholder ? validated.data[placeholder[1]!]! : element;
-  });
+    return definition.args.map((element) => {
+        const placeholder = placeholderPattern.exec(element);
+        return placeholder ? validated.data[placeholder[1]!]! : element;
+    });
 }
 
 /**
 One source for the MCP input schema and parameter validation.
 */
 export function commandInputSchema(definition: CommandDefinition) {
-  const shape: Record<string, z.ZodString> = {};
-  for (const [name, parameter] of Object.entries(definition.parameters)) {
-    shape[name] = z
-      .string()
-      .min(parameter.minLength)
-      .max(parameter.maxLength)
-      .refine((value) => !value.includes("\0"), {
-        message: "A parameter must not contain a NUL byte"
-      })
-      .describe(parameter.description);
-  }
-  return z.strictObject(shape);
+    const shape: Record<string, z.ZodString> = {};
+    for (const [name, parameter] of Object.entries(definition.parameters)) {
+        shape[name] = z
+            .string()
+            .min(parameter.minLength)
+            .max(parameter.maxLength)
+            .refine((value) => !value.includes("\0"), {
+                message: "A parameter must not contain a NUL byte"
+            })
+            .describe(parameter.description);
+    }
+    return z.strictObject(shape);
 }
 
 /**
 Public bounded observation failures, never a filesystem path or raw error.
 */
 export const commandInputObservationFailureSchema = z.enum([
-  "execution_identity_unavailable",
-  "execution_identity_changed",
-  "entry_limit",
-  "byte_limit",
-  "uncovered_link",
-  "unsupported_input",
-  "input_changed",
-  "filesystem_inaccessible",
-  "filesystem_error",
-  "resource_exhausted",
-  "sandbox_unavailable",
-  "observation_error",
-  "observation_timeout",
-  "observation_cancelled",
-  "observation_capacity",
-  "observation_failed"
+    "execution_identity_unavailable",
+    "execution_identity_changed",
+    "entry_limit",
+    "byte_limit",
+    "uncovered_link",
+    "unsupported_input",
+    "input_changed",
+    "filesystem_inaccessible",
+    "filesystem_error",
+    "resource_exhausted",
+    "sandbox_unavailable",
+    "observation_error",
+    "observation_timeout",
+    "observation_cancelled",
+    "observation_capacity",
+    "observation_failed"
 ]);
-export type CommandInputObservationFailure = z.infer<
-  typeof commandInputObservationFailureSchema
->;
+export type CommandInputObservationFailure = z.infer<typeof commandInputObservationFailureSchema>;
 
 export const commandInputObservationDiagnosticsSchema = z.strictObject({
-  purpose: z.enum([
-    "command_coalescing",
-    "goal_validation",
-    "command_coalescing_and_goal_validation"
-  ]),
-  stage: z.enum([
-    "execution_identity",
-    "probe_start",
-    "coverage",
-    "hash",
-    "recheck",
-    "complete",
-    "capacity"
-  ]),
-  classification: z.enum([
-    "none",
-    "filesystem_access",
-    "filesystem_race",
-    "filesystem_failure",
-    "resource_limit",
-    "sandbox_unavailable",
-    "capacity_limit",
-    "unknown"
-  ]),
-  elapsedMs: z.number().int().nonnegative().max(45_000),
-  entriesInspected: z.number().int().nonnegative().max(225_000),
-  bytesProcessed: z.number().int().nonnegative().max(16 * 1024 ** 3),
-  cacheHits: z.number().int().nonnegative().max(225_000),
-  cacheMisses: z.number().int().nonnegative().max(225_000)
+    purpose: z.enum(["command_coalescing", "goal_validation", "command_coalescing_and_goal_validation"]),
+    stage: z.enum(["execution_identity", "probe_start", "coverage", "hash", "recheck", "complete", "capacity"]),
+    classification: z.enum([
+        "none",
+        "filesystem_access",
+        "filesystem_race",
+        "filesystem_failure",
+        "resource_limit",
+        "sandbox_unavailable",
+        "capacity_limit",
+        "unknown"
+    ]),
+    elapsedMs: z.number().int().nonnegative().max(45_000),
+    entriesInspected: z.number().int().nonnegative().max(225_000),
+    bytesProcessed: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(16 * 1024 ** 3),
+    cacheHits: z.number().int().nonnegative().max(225_000),
+    cacheMisses: z.number().int().nonnegative().max(225_000)
 });
-export type CommandInputObservationDiagnostics = z.infer<
-  typeof commandInputObservationDiagnosticsSchema
->;
+export type CommandInputObservationDiagnostics = z.infer<typeof commandInputObservationDiagnosticsSchema>;
 
 export const commandResultSchema = z.strictObject({
-  commandId: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
-  status: z.enum([
-    "succeeded",
-    "failed",
-    "cancelled",
-    "timed_out",
-    "output_limit",
-    // The approved executable could not be started: no process ran, so
-    // there is no exit status to report.
-    "startup_failure",
-    "infrastructure_error"
-  ]),
-  exitCode: z.number().int().nullable(),
-  durationMs: z.number().nonnegative(),
-  stdout: z.string(),
-  stderr: z.string(),
-  outputTruncated: z.boolean(),
-  /**
+    commandId: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
+    status: z.enum([
+        "succeeded",
+        "failed",
+        "cancelled",
+        "timed_out",
+        "output_limit",
+        // The approved executable could not be started: no process ran, so
+        // there is no exit status to report.
+        "startup_failure",
+        "infrastructure_error"
+    ]),
+    exitCode: z.number().int().nullable(),
+    durationMs: z.number().nonnegative(),
+    stdout: z.string(),
+    stderr: z.string(),
+    outputTruncated: z.boolean(),
+    /**
   Process status is independent of whether its input revision stayed stable.
   */
-  inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
-  workspaceRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
-  inputObservationFailure: commandInputObservationFailureSchema.optional(),
-  inputObservationDiagnostics: z
-    .array(commandInputObservationDiagnosticsSchema)
-    .max(2)
-    .optional(),
-  cleanupVerified: z.boolean().optional(),
-  workspaceMayHaveChanged: z.boolean().optional(),
-  settledAt: z.iso.datetime().optional()
+    inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
+    workspaceRevision: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/u)
+        .optional(),
+    inputObservationFailure: commandInputObservationFailureSchema.optional(),
+    inputObservationDiagnostics: z.array(commandInputObservationDiagnosticsSchema).max(2).optional(),
+    cleanupVerified: z.boolean().optional(),
+    workspaceMayHaveChanged: z.boolean().optional(),
+    settledAt: z.iso.datetime().optional()
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;
 
-export function commandMayHaveChangedWorkspace(
-  result: CommandResult,
-  isReadOnly: boolean
-): boolean {
-  return !isReadOnly && result.status !== "startup_failure" && result.inputFreshness !== "unchanged";
+export function commandMayHaveChangedWorkspace(result: CommandResult, isReadOnly: boolean): boolean {
+    return !isReadOnly && result.status !== "startup_failure" && result.inputFreshness !== "unchanged";
 }

@@ -14,21 +14,19 @@ absence, never a count).
 The ClickHouse-backed Playtesting store could not answer a request.
 */
 export class PlaytestSourceUnavailableError extends Error {
-  constructor(reason: string, cause?: unknown) {
-    super(`Playtesting ClickHouse source is unavailable: ${reason}`);
-    this.name = "PlaytestSourceUnavailableError";
-    if (cause !== undefined) this.cause = cause;
-  }
+    constructor(reason: string, cause?: unknown) {
+        super(`Playtesting ClickHouse source is unavailable: ${reason}`);
+        this.name = "PlaytestSourceUnavailableError";
+        if (cause !== undefined) this.cause = cause;
+    }
 }
 
 /**
 A caller supplied a keyset cursor this repository did not issue.
 */
 export class PlaytestInvalidCursorError extends Error {
-  constructor() {
-    super(
-      "Playtesting pagination cursor is malformed or was not issued by this repository."
-    );
-    this.name = "PlaytestInvalidCursorError";
-  }
+    constructor() {
+        super("Playtesting pagination cursor is malformed or was not issued by this repository.");
+        this.name = "PlaytestInvalidCursorError";
+    }
 }

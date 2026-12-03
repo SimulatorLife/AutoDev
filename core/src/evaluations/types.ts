@@ -14,7 +14,7 @@ Data layer refuses a row whose id is blank, so a blank id is not one this
 Runtime produced.
 */
 const namedText = z.string().refine((value) => value.trim().length > 0, {
-  message: "An identifier must say something."
+    message: "An identifier must say something."
 });
 
 /**
@@ -29,13 +29,13 @@ number (`"12"`) is a string and is refused rather than read as a measurement.
 verdict for the metric. A missing `pass` is not one of them.
 */
 export const evaluationMetricSchema = z
-  .object({
-    name: z.string(),
-    value: z.number(),
-    threshold: z.number().optional(),
-    pass: z.boolean().nullable()
-  })
-  .readonly();
+    .object({
+        name: z.string(),
+        value: z.number(),
+        threshold: z.number().optional(),
+        pass: z.boolean().nullable()
+    })
+    .readonly();
 
 /**
 One evaluated run.
@@ -50,24 +50,22 @@ keys of one scores object, so names are unique by construction, and a
 response that repeats one is not a response this Runtime produced.
 */
 export const evaluationResultSchema = z
-  .object({
-    id: namedText,
-    spanId: z.string().optional(),
-    agentRole: z.string(),
-    promptName: z.string().optional(),
-    model: z.string(),
-    metrics: z
-      .array(evaluationMetricSchema)
-      .readonly()
-      .refine(
-        (metrics) =>
-          new Set(metrics.map((metric) => metric.name)).size === metrics.length,
-        { message: "A run may name one metric only once." }
-      ),
-    passed: z.boolean().nullable(),
-    timestamp: z.string()
-  })
-  .readonly();
+    .object({
+        id: namedText,
+        spanId: z.string().optional(),
+        agentRole: z.string(),
+        promptName: z.string().optional(),
+        model: z.string(),
+        metrics: z
+            .array(evaluationMetricSchema)
+            .readonly()
+            .refine((metrics) => new Set(metrics.map((metric) => metric.name)).size === metrics.length, {
+                message: "A run may name one metric only once."
+            }),
+        passed: z.boolean().nullable(),
+        timestamp: z.string()
+    })
+    .readonly();
 
 export type EvaluationMetric = z.infer<typeof evaluationMetricSchema>;
 export type EvaluationResult = z.infer<typeof evaluationResultSchema>;

@@ -4,18 +4,18 @@ import { expect, type Locator, type Page } from "@playwright/test";
 One canonical resource route and the resource it answers with.
 */
 export interface CanonicalRoute {
-  /**
+    /**
   The route's path.
   */
-  readonly path: string;
-  /**
+    readonly path: string;
+    /**
   The section the route belongs to, which is what the sidebar marks.
   */
-  readonly section: string;
-  /**
+    readonly section: string;
+    /**
   The heading the route answers with.
   */
-  readonly heading: string;
+    readonly heading: string;
 }
 
 /**
@@ -39,11 +39,9 @@ marker is rendered with the page's own content, so it cannot be set by the
 loading state that stands in for a page that has not arrived.
 */
 export async function waitForPageContent(page: Page): Promise<void> {
-  await expect(page.locator("[data-feature]").first()).toBeVisible();
-  await expect(page.locator("[data-console-loading]")).toHaveCount(0);
-  await expect(
-    page.locator("[data-hydration-marker][data-hydrated='true']")
-  ).toHaveCount(1);
+    await expect(page.locator("[data-feature]").first()).toBeVisible();
+    await expect(page.locator("[data-console-loading]")).toHaveCount(0);
+    await expect(page.locator("[data-hydration-marker][data-hydrated='true']")).toHaveCount(1);
 }
 
 /**
@@ -64,33 +62,27 @@ a 120-second chunk timeout, while the same server answered that chunk in
 
 So the wait fails fast and says which of the two it is.
 */
-export async function expectRouteHeading(
-  page: Page,
-  route: CanonicalRoute
-): Promise<void> {
-  try {
-    await expect(routeHeading(page, route)).toBeVisible();
-  } catch (error) {
-    let isBoundaryVisible = false;
+export async function expectRouteHeading(page: Page, route: CanonicalRoute): Promise<void> {
     try {
-      isBoundaryVisible = await page
-        .locator("text=Application error")
-        .first()
-        .isVisible();
-    } catch {
-      // Preserve the original assertion error if the fallback cannot be read.
+        await expect(routeHeading(page, route)).toBeVisible();
+    } catch (error) {
+        let isBoundaryVisible = false;
+        try {
+            isBoundaryVisible = await page.locator("text=Application error").first().isVisible();
+        } catch {
+            // Preserve the original assertion error if the fallback cannot be read.
+        }
+        if (isBoundaryVisible) {
+            throw new Error(
+                `${route.path} fell back to Next's client-side error boundary: the page's ` +
+                    "client bundle did not load. The server could not answer in time, which " +
+                    "is a machine under load rather than a page that failed. Check the load " +
+                    "average before reading this as a Console defect.",
+                { cause: error }
+            );
+        }
+        throw error;
     }
-    if (isBoundaryVisible) {
-      throw new Error(
-        `${route.path} fell back to Next's client-side error boundary: the page's ` +
-          "client bundle did not load. The server could not answer in time, which " +
-          "is a machine under load rather than a page that failed. Check the load " +
-          "average before reading this as a Console defect.",
-        { cause: error }
-      );
-    }
-    throw error;
-  }
 }
 
 /**
@@ -101,20 +93,20 @@ routes. Overview summarizes live signals without linking to them; the other rout
 their own resource rather than a shared summary surface.
 */
 export const CANONICAL_ROUTES: readonly CanonicalRoute[] = [
-  { path: "/overview", section: "overview", heading: "Overview" },
-  { path: "/agents", section: "agents", heading: "Agents" },
-  { path: "/providers", section: "providers", heading: "Providers" },
-  { path: "/mcps", section: "mcps", heading: "MCPs" },
-  { path: "/skills", section: "skills", heading: "Skills" },
-  { path: "/hooks", section: "hooks", heading: "Hooks" },
-  { path: "/prompts", section: "prompts", heading: "Prompts" },
-  { path: "/permissions", section: "permissions", heading: "Permissions" },
-  { path: "/tools", section: "tools", heading: "Tools" },
-  { path: "/usage", section: "usage", heading: "Usage" },
-  { path: "/evaluations", section: "evaluations", heading: "Evaluations" },
-  { path: "/playtesting", section: "playtesting", heading: "Playtesting" },
-  { path: "/workspaces", section: "workspaces", heading: "Workspaces" },
-  { path: "/github", section: "github", heading: "GitHub" }
+    { path: "/overview", section: "overview", heading: "Overview" },
+    { path: "/agents", section: "agents", heading: "Agents" },
+    { path: "/providers", section: "providers", heading: "Providers" },
+    { path: "/mcps", section: "mcps", heading: "MCPs" },
+    { path: "/skills", section: "skills", heading: "Skills" },
+    { path: "/hooks", section: "hooks", heading: "Hooks" },
+    { path: "/prompts", section: "prompts", heading: "Prompts" },
+    { path: "/permissions", section: "permissions", heading: "Permissions" },
+    { path: "/tools", section: "tools", heading: "Tools" },
+    { path: "/usage", section: "usage", heading: "Usage" },
+    { path: "/evaluations", section: "evaluations", heading: "Evaluations" },
+    { path: "/playtesting", section: "playtesting", heading: "Playtesting" },
+    { path: "/workspaces", section: "workspaces", heading: "Workspaces" },
+    { path: "/github", section: "github", heading: "GitHub" }
 ];
 
 /**
@@ -130,22 +122,22 @@ Playtesting, so a sweep that judged it would be answering for work that is
 not this one's to judge.
 */
 export const DETAIL_ROUTES: readonly CanonicalRoute[] = [
-  { path: "/agents/default", section: "agents", heading: "Agents" },
-  { path: "/providers/claude", section: "providers", heading: "Providers" },
-  {
-    path: "/providers/claude/models/sonnet",
-    section: "providers",
-    heading: "Providers"
-  },
-  { path: "/mcps/lsp", section: "mcps", heading: "MCPs" },
-  { path: "/prompts/review", section: "prompts", heading: "Prompts" },
-  { path: "/skills/code-review", section: "skills", heading: "Skills" },
-  { path: "/hooks/preToolUse", section: "hooks", heading: "Hooks" },
-  {
-    path: "/tools/mcp__lsp__lsp_goto_definition",
-    section: "tools",
-    heading: "Tools"
-  }
+    { path: "/agents/default", section: "agents", heading: "Agents" },
+    { path: "/providers/claude", section: "providers", heading: "Providers" },
+    {
+        path: "/providers/claude/models/sonnet",
+        section: "providers",
+        heading: "Providers"
+    },
+    { path: "/mcps/lsp", section: "mcps", heading: "MCPs" },
+    { path: "/prompts/review", section: "prompts", heading: "Prompts" },
+    { path: "/skills/code-review", section: "skills", heading: "Skills" },
+    { path: "/hooks/preToolUse", section: "hooks", heading: "Hooks" },
+    {
+        path: "/tools/mcp__lsp__lsp_goto_definition",
+        section: "tools",
+        heading: "Tools"
+    }
 ];
 
 /**
@@ -161,46 +153,46 @@ Their heading is their section's heading, because a view is a view of that
 section and says so the same way its detail pages do.
 */
 const SUBSURFACE_ROUTES: readonly CanonicalRoute[] = [
-  {
-    path: "/playtesting/sessions/episode-17?workspaceId=fixture%2Fgame",
-    section: "playtesting",
-    heading: "Playtesting"
-  },
-  {
-    path: "/playtesting/sessions/episode-visual-debrief?workspaceId=fixture%2Fgame",
-    section: "playtesting",
-    heading: "Playtesting"
-  },
-  {
-    path: "/playtesting?view=overview&workspaceId=fixture%2Fgame",
-    section: "playtesting",
-    heading: "Playtesting"
-  },
-  {
-    path: "/playtesting?view=sessions&workspaceId=fixture%2Fgame",
-    section: "playtesting",
-    heading: "Playtesting"
-  },
-  {
-    path: "/playtesting?view=findings&workspaceId=fixture%2Fgame",
-    section: "playtesting",
-    heading: "Playtesting"
-  },
-  {
-    path: "/playtesting?view=compare&workspaceId=fixture%2Fgame",
-    section: "playtesting",
-    heading: "Playtesting"
-  },
-  {
-    path: "/evaluations?tab=comparisons",
-    section: "evaluations",
-    heading: "Evaluations"
-  },
-  {
-    path: "/usage?range=ACTIVE_SESSIONS",
-    section: "usage",
-    heading: "Usage"
-  }
+    {
+        path: "/playtesting/sessions/episode-17?workspaceId=fixture%2Fgame",
+        section: "playtesting",
+        heading: "Playtesting"
+    },
+    {
+        path: "/playtesting/sessions/episode-visual-debrief?workspaceId=fixture%2Fgame",
+        section: "playtesting",
+        heading: "Playtesting"
+    },
+    {
+        path: "/playtesting?view=overview&workspaceId=fixture%2Fgame",
+        section: "playtesting",
+        heading: "Playtesting"
+    },
+    {
+        path: "/playtesting?view=sessions&workspaceId=fixture%2Fgame",
+        section: "playtesting",
+        heading: "Playtesting"
+    },
+    {
+        path: "/playtesting?view=findings&workspaceId=fixture%2Fgame",
+        section: "playtesting",
+        heading: "Playtesting"
+    },
+    {
+        path: "/playtesting?view=compare&workspaceId=fixture%2Fgame",
+        section: "playtesting",
+        heading: "Playtesting"
+    },
+    {
+        path: "/evaluations?tab=comparisons",
+        section: "evaluations",
+        heading: "Evaluations"
+    },
+    {
+        path: "/usage?range=ACTIVE_SESSIONS",
+        section: "usage",
+        heading: "Usage"
+    }
 ];
 
 /**
@@ -220,27 +212,27 @@ which waits for the page's own name before it measures anything -- take the
 routes.
 */
 export const SWEEP_SURFACES: readonly CanonicalRoute[] = [
-  ...CANONICAL_ROUTES,
-  ...DETAIL_ROUTES,
-  ...SUBSURFACE_ROUTES,
-  // The page an operator lands on after a stale link. It is a page the Console
-  // renders, with its own controls, its own heading and its own reason, and
-  // no sweep walked it -- so nothing had ever asked the browser about it.
-  {
-    path: "/no-such-resource",
-    section: "",
-    heading: "Page not found"
-  },
-  // The workspace detail page. It reads the Playtesting approval panel, and
-  // that panel belongs to the session working on Playtesting -- but a sweep
-  // that measures whether a page is legible and operable is not judging who
-  // owns the work behind it, and an operator lands on this page as surely as
-  // on any other.
-  {
-    path: "/workspaces/fixture/game",
-    section: "workspaces",
-    heading: "Workspaces"
-  }
+    ...CANONICAL_ROUTES,
+    ...DETAIL_ROUTES,
+    ...SUBSURFACE_ROUTES,
+    // The page an operator lands on after a stale link. It is a page the Console
+    // renders, with its own controls, its own heading and its own reason, and
+    // no sweep walked it -- so nothing had ever asked the browser about it.
+    {
+        path: "/no-such-resource",
+        section: "",
+        heading: "Page not found"
+    },
+    // The workspace detail page. It reads the Playtesting approval panel, and
+    // that panel belongs to the session working on Playtesting -- but a sweep
+    // that measures whether a page is legible and operable is not judging who
+    // owns the work behind it, and an operator lands on this page as surely as
+    // on any other.
+    {
+        path: "/workspaces/fixture/game",
+        section: "workspaces",
+        heading: "Workspaces"
+    }
 ];
 
 /**
@@ -264,152 +256,141 @@ WCAG 1.4.3 asks for 4.5:1 for body text and 3:1 for large text, and it
 exempts the text of an inactive control -- a disabled button's label is
 allowed to be faint, because the operator cannot act on it either way.
 */
-export function illegibleText(
-  page: Page,
-  selector: string
-): Promise<readonly string[]> {
-  return page.evaluate(
-    ({ scope, pattern }) => {
-      interface Colour {
-        r: number;
-        g: number;
-        b: number;
-        a: number;
-      }
+export function illegibleText(page: Page, selector: string): Promise<readonly string[]> {
+    return page.evaluate(
+        ({ scope, pattern }) => {
+            interface Colour {
+                r: number;
+                g: number;
+                b: number;
+                a: number;
+            }
 
-      const parse = (value: string): Colour | null => {
-        const match = value.match(pattern);
-        if (match === null) return null;
-        const parts = (match[1] ?? "")
-          .split(",")
-          .map((part) => Number(part.trim()));
-        return {
-          r: parts[0] ?? 0,
-          g: parts[1] ?? 0,
-          b: parts[2] ?? 0,
-          a: parts[3] ?? 1
-        };
-      };
+            const parse = (value: string): Colour | null => {
+                const match = value.match(pattern);
+                if (match === null) return null;
+                const parts = (match[1] ?? "").split(",").map((part) => Number(part.trim()));
+                return {
+                    r: parts[0] ?? 0,
+                    g: parts[1] ?? 0,
+                    b: parts[2] ?? 0,
+                    a: parts[3] ?? 1
+                };
+            };
 
-      function channel(value: number): number {
-        const s = value / 255;
-        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-      }
+            function channel(value: number): number {
+                const s = value / 255;
+                return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            }
 
-      const luminance = (colour: Colour): number =>
-        0.2126 * channel(colour.r) +
-        0.7152 * channel(colour.g) +
-        0.0722 * channel(colour.b);
+            const luminance = (colour: Colour): number => 0.2126 * channel(colour.r) + 0.7152 * channel(colour.g) + 0.0722 * channel(colour.b);
 
-      const over = (front: Colour, back: Colour): Colour => ({
-        r: front.r * front.a + back.r * (1 - front.a),
-        g: front.g * front.a + back.g * (1 - front.a),
-        b: front.b * front.a + back.b * (1 - front.a),
-        a: 1
-      });
+            const over = (front: Colour, back: Colour): Colour => ({
+                r: front.r * front.a + back.r * (1 - front.a),
+                g: front.g * front.a + back.g * (1 - front.a),
+                b: front.b * front.a + back.b * (1 - front.a),
+                a: 1
+            });
 
-      const ratio = (front: Colour, back: Colour): number => {
-        const light = Math.max(luminance(front), luminance(back));
-        const dark = Math.min(luminance(front), luminance(back));
-        return (light + 0.05) / (dark + 0.05);
-      };
+            const ratio = (front: Colour, back: Colour): number => {
+                const light = Math.max(luminance(front), luminance(back));
+                const dark = Math.min(luminance(front), luminance(back));
+                return (light + 0.05) / (dark + 0.05);
+            };
 
-      const backgroundOf = (element: Element): Colour => {
-        let node: Element | null = element;
-        let accumulator: Colour | null = null;
-        while (node !== null) {
-          const colour = parse(getComputedStyle(node).backgroundColor);
-          if (colour !== null && colour.a > 0) {
-            accumulator =
-              accumulator === null ? colour : over(accumulator, colour);
-            if (accumulator.a >= 1) return accumulator;
-          }
-          node = node.parentElement;
-        }
-        return accumulator ?? { r: 0, g: 0, b: 0, a: 1 };
-      };
+            const backgroundOf = (element: Element): Colour => {
+                let node: Element | null = element;
+                let accumulator: Colour | null = null;
+                while (node !== null) {
+                    const colour = parse(getComputedStyle(node).backgroundColor);
+                    if (colour !== null && colour.a > 0) {
+                        accumulator = accumulator === null ? colour : over(accumulator, colour);
+                        if (accumulator.a >= 1) return accumulator;
+                    }
+                    node = node.parentElement;
+                }
+                return accumulator ?? { r: 0, g: 0, b: 0, a: 1 };
+            };
 
-      function opacityOf(element: Element): number {
-        let node: Element | null = element;
-        let opacity = 1;
-        while (node !== null) {
-          opacity *= Number(getComputedStyle(node).opacity);
-          node = node.parentElement;
-        }
-        return opacity;
-      }
+            function opacityOf(element: Element): number {
+                let node: Element | null = element;
+                let opacity = 1;
+                while (node !== null) {
+                    opacity *= Number(getComputedStyle(node).opacity);
+                    node = node.parentElement;
+                }
+                return opacity;
+            }
 
-      /**
+            /**
       The text of an inactive control is exempt: it cannot be acted on.
       */
-      function isInactive(element: Element): boolean {
-        return element.closest("[disabled], [aria-disabled='true']") !== null;
-      }
+            function isInactive(element: Element): boolean {
+                return element.closest("[disabled], [aria-disabled='true']") !== null;
+            }
 
-      /**
+            /**
       The failure this element carries, or null when it carries none.
       */
-      const failureOf = (element: Element): string | null => {
-        if (element.children.length > 0) return null;
-        const text = (element.textContent ?? "").trim();
-        if (text.length === 0) return null;
-        const rect = element.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) return null;
-        const style = getComputedStyle(element);
-        // Text that is not painted is not too faint to read. A closed disclosure
-        // hides its content with `content-visibility`, and the hidden content
-        // still reports a box and a colour -- so a sweep that measures it is
-        // measuring something no operator can see.
-        if (
-          style.visibility === "hidden" ||
-          !element.checkVisibility() ||
-          style.webkitTextFillColor === "transparent" ||
-          isInactive(element)
-        ) {
-          return null;
-        }
-        const foreground = parse(style.color);
-        if (foreground === null) return null;
-        const opacity = opacityOf(element);
-        if (opacity <= 0) return null;
-        const background = backgroundOf(element);
-        const painted = over(
-          {
-            r: foreground.r,
-            g: foreground.g,
-            b: foreground.b,
-            a: foreground.a * opacity
-          },
-          background
-        );
-        const size = Number(style.fontSize.replace(/px$/u, ""));
-        const weight = Number(style.fontWeight) || 400;
-        const needed = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
-        const value = ratio(painted, background);
-        if (value >= needed) return null;
-        return `"${text.slice(0, 32)}" is ${String(Math.round(value * 100) / 100)}:1, needs ${String(needed)}:1`;
-      };
+            const failureOf = (element: Element): string | null => {
+                if (element.children.length > 0) return null;
+                const text = (element.textContent ?? "").trim();
+                if (text.length === 0) return null;
+                const rect = element.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) return null;
+                const style = getComputedStyle(element);
+                // Text that is not painted is not too faint to read. A closed disclosure
+                // hides its content with `content-visibility`, and the hidden content
+                // still reports a box and a colour -- so a sweep that measures it is
+                // measuring something no operator can see.
+                if (
+                    style.visibility === "hidden" ||
+                    !element.checkVisibility() ||
+                    style.webkitTextFillColor === "transparent" ||
+                    isInactive(element)
+                ) {
+                    return null;
+                }
+                const foreground = parse(style.color);
+                if (foreground === null) return null;
+                const opacity = opacityOf(element);
+                if (opacity <= 0) return null;
+                const background = backgroundOf(element);
+                const painted = over(
+                    {
+                        r: foreground.r,
+                        g: foreground.g,
+                        b: foreground.b,
+                        a: foreground.a * opacity
+                    },
+                    background
+                );
+                const size = Number(style.fontSize.replace(/px$/u, ""));
+                const weight = Number(style.fontWeight) || 400;
+                const needed = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
+                const value = ratio(painted, background);
+                if (value >= needed) return null;
+                return `"${text.slice(0, 32)}" is ${String(Math.round(value * 100) / 100)}:1, needs ${String(needed)}:1`;
+            };
 
-      const results: string[] = [];
-      for (const element of document.querySelectorAll(scope)) {
-        const failure = failureOf(element);
-        if (failure !== null) results.push(failure);
-      }
-      return results;
-    },
-    { scope: selector, pattern: RGBA_PATTERN }
-  );
+            const results: string[] = [];
+            for (const element of document.querySelectorAll(scope)) {
+                const failure = failureOf(element);
+                if (failure !== null) results.push(failure);
+            }
+            return results;
+        },
+        { scope: selector, pattern: RGBA_PATTERN }
+    );
 }
 
-export const SWEEP_ROUTES: readonly string[] = SWEEP_SURFACES.map(
-  (route) => route.path
-);
+export const SWEEP_ROUTES: readonly string[] = SWEEP_SURFACES.map((route) => route.path);
 
 /**
 The heading a route answers with.
 */
 export function routeHeading(page: Page, route: CanonicalRoute): Locator {
-  return page.getByRole("heading", { name: route.heading, level: 1 });
+    return page.getByRole("heading", { name: route.heading, level: 1 });
 }
 
 /**
@@ -420,23 +401,21 @@ to scroll to read a row, and the scrollbar at the bottom of the window is
 the only cue that there is more to the right.
 */
 export function doesDocumentFitViewport(page: Page): Promise<boolean> {
-  return page.evaluate(
-    () => document.documentElement.scrollWidth <= innerWidth
-  );
+    return page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 }
 
 /**
 The headings of a document, in the order they appear.
 */
 interface HeadingStructure {
-  /**
+    /**
   One heading, with the level it was written at.
   */
-  readonly level: number;
-  /**
+    readonly level: number;
+    /**
   The heading's text.
   */
-  readonly text: string;
+    readonly text: string;
 }
 
 /**
@@ -448,14 +427,14 @@ fragment link and a label point at the first of the two rather than the one
 the author meant.
 */
 export interface DocumentStructure {
-  /**
+    /**
   The headings, in document order.
   */
-  readonly headings: readonly HeadingStructure[];
-  /**
+    readonly headings: readonly HeadingStructure[];
+    /**
   The identifiers that appear more than once.
   */
-  readonly duplicateIds: readonly string[];
+    readonly duplicateIds: readonly string[];
 }
 
 /**
@@ -466,45 +445,40 @@ headings, and those are a separate landmark rather than part of the page's
 outline.
 */
 export function documentStructure(page: Page): Promise<DocumentStructure> {
-  return page.evaluate(() => {
-    const headings = Array.from(
-      document.querySelectorAll(
-        "main h1, main h2, main h3, main h4, main h5, main h6"
-      ),
-      (element) => ({
-        level: Number(element.tagName.slice(1)),
-        text: (element.textContent ?? "").trim()
-      })
-    );
+    return page.evaluate(() => {
+        const headings = Array.from(document.querySelectorAll("main h1, main h2, main h3, main h4, main h5, main h6"), (element) => ({
+            level: Number(element.tagName.slice(1)),
+            text: (element.textContent ?? "").trim()
+        }));
 
-    const seen = new Set<string>();
-    const duplicateIds: string[] = [];
-    const identifiedElements = document.querySelectorAll("[id]");
-    for (const element of identifiedElements) {
-      const id = element.getAttribute("id") ?? "";
-      if (id.length === 0) continue;
-      if (seen.has(id)) {
-        duplicateIds.push(id);
-      }
-      seen.add(id);
-    }
+        const seen = new Set<string>();
+        const duplicateIds: string[] = [];
+        const identifiedElements = document.querySelectorAll("[id]");
+        for (const element of identifiedElements) {
+            const id = element.getAttribute("id") ?? "";
+            if (id.length === 0) continue;
+            if (seen.has(id)) {
+                duplicateIds.push(id);
+            }
+            seen.add(id);
+        }
 
-    return { headings, duplicateIds };
-  });
+        return { headings, duplicateIds };
+    });
 }
 
 /**
 A piece of content that does not fit the box holding it.
 */
 export interface ClippedContent {
-  /**
+    /**
   What the element is, so the finding can be found in the source.
   */
-  readonly description: string;
-  /**
+    readonly description: string;
+    /**
   How much wider the content is than the box that holds it.
   */
-  readonly overflowPx: number;
+    readonly overflowPx: number;
 }
 
 /**
@@ -535,34 +509,34 @@ it, and the text is not layout that the page is hiding. A `<select>` and a
 `<textarea>` already scroll, so they never reach this check at all.
 */
 export function clippedContent(page: Page): Promise<readonly ClippedContent[]> {
-  return page.evaluate(() => {
-    const findings: Array<{ description: string; overflowPx: number }> = [];
-    const elements = document.querySelectorAll("main *");
-    for (const element of elements) {
-      const style = getComputedStyle(element);
-      if (
-        style.overflowX === "auto" ||
-        style.overflowX === "scroll" ||
-        style.textOverflow === "ellipsis" ||
-        element.clientWidth === 0 ||
-        element.tagName === "INPUT" ||
-        !element.checkVisibility()
-      )
-        continue;
-      // A visually hidden label is a 1px box; its content is wider than it by
-      // definition and always has been.
-      const box = element.getBoundingClientRect();
-      if (box.width <= 1 || box.height <= 1) continue;
-      const overflowPx = element.scrollWidth - element.clientWidth;
-      if (overflowPx <= 1) continue;
-      const classes = element.getAttribute("class") ?? "";
-      findings.push({
-        description: `${element.tagName.toLowerCase()}${classes.length === 0 ? "" : `.${classes.split(" ").filter(Boolean).slice(0, 4).join(".")}`}`,
-        overflowPx
-      });
-    }
-    return findings;
-  });
+    return page.evaluate(() => {
+        const findings: Array<{ description: string; overflowPx: number }> = [];
+        const elements = document.querySelectorAll("main *");
+        for (const element of elements) {
+            const style = getComputedStyle(element);
+            if (
+                style.overflowX === "auto" ||
+                style.overflowX === "scroll" ||
+                style.textOverflow === "ellipsis" ||
+                element.clientWidth === 0 ||
+                element.tagName === "INPUT" ||
+                !element.checkVisibility()
+            )
+                continue;
+            // A visually hidden label is a 1px box; its content is wider than it by
+            // definition and always has been.
+            const box = element.getBoundingClientRect();
+            if (box.width <= 1 || box.height <= 1) continue;
+            const overflowPx = element.scrollWidth - element.clientWidth;
+            if (overflowPx <= 1) continue;
+            const classes = element.getAttribute("class") ?? "";
+            findings.push({
+                description: `${element.tagName.toLowerCase()}${classes.length === 0 ? "" : `.${classes.split(" ").filter(Boolean).slice(0, 4).join(".")}`}`,
+                overflowPx
+            });
+        }
+        return findings;
+    });
 }
 
 /**
@@ -575,11 +549,11 @@ readable without a pointer: a phone has no hover, so a heading that only
 exists in a tooltip is a heading nobody on a phone can read.
 */
 export function headingClipping(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const heading = document.querySelector("h1");
-    if (heading === null) return 0;
-    return Math.max(0, heading.scrollWidth - heading.clientWidth);
-  });
+    return page.evaluate(() => {
+        const heading = document.querySelector("h1");
+        if (heading === null) return 0;
+        return Math.max(0, heading.scrollWidth - heading.clientWidth);
+    });
 }
 
 /**
@@ -592,7 +566,7 @@ appears in several places on a page -- a sidebar badge, a filter summary
 and a pager can all carry the same figure.
 */
 export function statCard(page: Page, title: string): Locator {
-  return page.locator("dl").filter({
-    has: page.locator("dt").filter({ hasText: title })
-  });
+    return page.locator("dl").filter({
+        has: page.locator("dt").filter({ hasText: title })
+    });
 }

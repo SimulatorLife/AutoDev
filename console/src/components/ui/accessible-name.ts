@@ -33,5 +33,5 @@ Four places needed it and they were three different shapes:
     run it was and not what it was about.
 */
 export function namedAfterVisible(visible: string, detail: string): string {
-  return `${visible}: ${detail}`;
+    return `${visible}: ${detail}`;
 }

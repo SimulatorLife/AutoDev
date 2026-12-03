@@ -1,20 +1,16 @@
 import {
-  type ControlApiProviderRecord,
-  type ProviderActiveFailure,
-  providerActiveFailure,
-  providerHealthReadiness,
-  type ProviderQuotaExhaustion,
-  SIGN_IN_REQUIRED_FAILURE_CLASS
+    type ControlApiProviderRecord,
+    type ProviderActiveFailure,
+    providerActiveFailure,
+    providerHealthReadiness,
+    type ProviderQuotaExhaustion,
+    SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
 import { Icon } from "../../components/icons/Icon.ts";
-import {
-  NOT_OBSERVED_LABEL,
-  StatusBadge,
-  type StatusBadgeVariant
-} from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 
 /**
 One provider's overall usability, as a single verdict.
@@ -30,64 +26,56 @@ optional authoritative quota verdict, so the ordering is testable without
 rendering and the column cannot drift into showing a summary by accident.
 */
 export type ProviderVerdict =
-  | "disabled"
-  | "unrouted"
-  | "missing-credential"
-  | "sign-in-required"
-  | "cooling-down"
-  | "unavailable"
-  | "quota-exhausted"
-  | "not-observed"
-  | "ready";
+    | "disabled"
+    | "unrouted"
+    | "missing-credential"
+    | "sign-in-required"
+    | "cooling-down"
+    | "unavailable"
+    | "quota-exhausted"
+    | "not-observed"
+    | "ready";
 
 export type ProviderStatus = {
-  /**
+    /**
   The typed verdict; consumers classify on this, never on `label`.
   */
-  readonly verdict: ProviderVerdict;
-  readonly tone: StatusBadgeVariant;
-  readonly label: string;
-  readonly title?: string;
+    readonly verdict: ProviderVerdict;
+    readonly tone: StatusBadgeVariant;
+    readonly label: string;
+    readonly title?: string;
 };
 
 /**
 The verdict for live failure evidence: a signed-out account is an operator
 action, a cooldown is the Runtime's own hold, and anything else is unavailable.
 */
-function activeFailureStatus(
-  activeFailure: ProviderActiveFailure
-): ProviderStatus {
-  const { failureClass } = activeFailure;
-  if (failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS) {
+function activeFailureStatus(activeFailure: ProviderActiveFailure): ProviderStatus {
+    const { failureClass } = activeFailure;
+    if (failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS) {
+        return {
+            verdict: "sign-in-required",
+            tone: "invalid",
+            label: "Sign-in required",
+            title: activeFailure.detail
+                ? `Action needed: ${activeFailure.detail}`
+                : "Action needed: the provider's account is signed out. Sign in to it in the browser it is driven through, then re-check."
+        };
+    }
+    if (activeFailure.source === "cooldown") {
+        return {
+            verdict: "cooling-down",
+            tone: "unavailable",
+            label: failureClass === null ? "Cooling down" : `Cooling down (${failureClass})`,
+            title: "This provider is in cooldown and will not serve requests until it passes."
+        };
+    }
     return {
-      verdict: "sign-in-required",
-      tone: "invalid",
-      label: "Sign-in required",
-      title: activeFailure.detail
-        ? `Action needed: ${activeFailure.detail}`
-        : "Action needed: the provider's account is signed out. Sign in to it in the browser it is driven through, then re-check."
+        verdict: "unavailable",
+        tone: "unavailable",
+        label: failureClass ? `Unavailable (${failureClass})` : "Unavailable",
+        title: activeFailure.detail ?? "The latest provider health evidence is a failure."
     };
-  }
-  if (activeFailure.source === "cooldown") {
-    return {
-      verdict: "cooling-down",
-      tone: "unavailable",
-      label:
-        failureClass === null
-          ? "Cooling down"
-          : `Cooling down (${failureClass})`,
-      title:
-        "This provider is in cooldown and will not serve requests until it passes."
-    };
-  }
-  return {
-    verdict: "unavailable",
-    tone: "unavailable",
-    label: failureClass ? `Unavailable (${failureClass})` : "Unavailable",
-    title:
-      activeFailure.detail ??
-      "The latest provider health evidence is a failure."
-  };
 }
 
 /**
@@ -109,75 +97,65 @@ site signed out in the browser it is driven through -- reads `Sign-in
 required`: it is an action for the operator, not an outage that passes by
 itself.
 */
-export function resolveProviderStatus(
-  provider: ControlApiProviderRecord,
-  quotaExhaustion?: ProviderQuotaExhaustion
-): ProviderStatus {
-  if (provider.disabled) {
+export function resolveProviderStatus(provider: ControlApiProviderRecord, quotaExhaustion?: ProviderQuotaExhaustion): ProviderStatus {
+    if (provider.disabled) {
+        return {
+            verdict: "disabled",
+            tone: "invalid",
+            label: "Disabled",
+            title: "This provider is disabled. Its priorities, models and limits are preserved and return when it is enabled again."
+        };
+    }
+    if (provider.route === null) {
+        return {
+            verdict: "unrouted",
+            tone: "invalid",
+            label: "Missing CODEX_ROUTE",
+            title: "No route is configured for this provider, so no request can reach it."
+        };
+    }
+    if (provider.credential.envKey !== null && !provider.credential.configured) {
+        return {
+            verdict: "missing-credential",
+            tone: "invalid",
+            label: `Missing ${provider.credential.envKey}`,
+            // An environment key is longer than the Status column is wide, so the
+            // badge ellipsizes; the full key stays on the hover title rather than
+            // being cut to a name that no longer identifies the missing variable.
+            title: `Missing ${provider.credential.envKey}`
+        };
+    }
+    const activeFailure = providerActiveFailure(provider.health);
+    if (activeFailure !== null) return activeFailureStatus(activeFailure);
+    const readiness = providerHealthReadiness(provider.health);
+    const runtimeModels = provider.routingQuota?.models;
+    // When Runtime publishes exact decisions, never derive an alternative
+    // allocation verdict from a raw (possibly stale/ambiguous) report.
+    const runtimeExhaustion =
+        runtimeModels?.length && runtimeModels.every((model) => model.exclusion !== null) ? (runtimeModels[0]?.exclusion ?? undefined) : undefined;
+    const exhaustion = runtimeModels === undefined ? quotaExhaustion : runtimeExhaustion;
+    if (exhaustion !== undefined) {
+        return {
+            verdict: "quota-exhausted",
+            tone: "unavailable",
+            label: "Quota exhausted",
+            title: `Quota scope ${exhaustion.scope} is exhausted (limiting window: ${exhaustion.limitingWindowId}). ${runtimeModels === undefined ? "This scoped report does not change Runtime health or routing." : "Runtime excludes all configured allocation candidates covered by this evidence."}`
+        };
+    }
+    if (readiness === "not-observed") {
+        return {
+            verdict: "not-observed",
+            tone: "not-observed",
+            label: NOT_OBSERVED_LABEL,
+            title: "No successful provider health observation is available yet."
+        };
+    }
     return {
-      verdict: "disabled",
-      tone: "invalid",
-      label: "Disabled",
-      title:
-        "This provider is disabled. Its priorities, models and limits are preserved and return when it is enabled again."
+        verdict: "ready",
+        tone: "ready",
+        label: "Ready",
+        title: "Healthy, routed and credentialed: this provider can serve requests now."
     };
-  }
-  if (provider.route === null) {
-    return {
-      verdict: "unrouted",
-      tone: "invalid",
-      label: "Missing CODEX_ROUTE",
-      title:
-        "No route is configured for this provider, so no request can reach it."
-    };
-  }
-  if (provider.credential.envKey !== null && !provider.credential.configured) {
-    return {
-      verdict: "missing-credential",
-      tone: "invalid",
-      label: `Missing ${provider.credential.envKey}`,
-      // An environment key is longer than the Status column is wide, so the
-      // badge ellipsizes; the full key stays on the hover title rather than
-      // being cut to a name that no longer identifies the missing variable.
-      title: `Missing ${provider.credential.envKey}`
-    };
-  }
-  const activeFailure = providerActiveFailure(provider.health);
-  if (activeFailure !== null) return activeFailureStatus(activeFailure);
-  const readiness = providerHealthReadiness(provider.health);
-  const runtimeModels = provider.routingQuota?.models;
-  // When Runtime publishes exact decisions, never derive an alternative
-  // allocation verdict from a raw (possibly stale/ambiguous) report.
-  const runtimeExhaustion =
-    runtimeModels?.length &&
-    runtimeModels.every((model) => model.exclusion !== null)
-      ? (runtimeModels[0]?.exclusion ?? undefined)
-      : undefined;
-  const exhaustion =
-    runtimeModels === undefined ? quotaExhaustion : runtimeExhaustion;
-  if (exhaustion !== undefined) {
-    return {
-      verdict: "quota-exhausted",
-      tone: "unavailable",
-      label: "Quota exhausted",
-      title: `Quota scope ${exhaustion.scope} is exhausted (limiting window: ${exhaustion.limitingWindowId}). ${runtimeModels === undefined ? "This scoped report does not change Runtime health or routing." : "Runtime excludes all configured allocation candidates covered by this evidence."}`
-    };
-  }
-  if (readiness === "not-observed") {
-    return {
-      verdict: "not-observed",
-      tone: "not-observed",
-      label: NOT_OBSERVED_LABEL,
-      title: "No successful provider health observation is available yet."
-    };
-  }
-  return {
-    verdict: "ready",
-    tone: "ready",
-    label: "Ready",
-    title:
-      "Healthy, routed and credentialed: this provider can serve requests now."
-  };
 }
 
 /**
@@ -195,34 +173,29 @@ form owner marks that form `aria-busy` while the check runs -- which is what
 swaps the refresh symbol for a spinning circle, with no client state of its
 own. The redirected page then carries the new verdict.
 */
-function ProviderCheckButton({
-  provider
-}: {
-  readonly provider: string;
-}): React.JSX.Element {
-  return React.createElement(
-    Button,
-    {
-      type: "submit",
-      variant: "inline",
-      size: "icon",
-      className:
-        "ml-1.5 -mr-1 shrink-0 group-aria-busy:pointer-events-none group-aria-busy:cursor-default",
-      ariaLabel: `Re-check provider ${provider}`,
-      title: "Re-check this provider now: its live probe and model listing.",
-      dataAttributes: { "data-provider-check": provider }
-    },
-    React.createElement(Icon, {
-      name: "refresh",
-      size: 12,
-      className: "group-aria-busy:hidden"
-    }),
-    React.createElement(Icon, {
-      name: "spinner",
-      size: 12,
-      className: "hidden animate-spin group-aria-busy:block"
-    })
-  );
+function ProviderCheckButton({ provider }: { readonly provider: string }): React.JSX.Element {
+    return React.createElement(
+        Button,
+        {
+            type: "submit",
+            variant: "inline",
+            size: "icon",
+            className: "ml-1.5 -mr-1 shrink-0 group-aria-busy:pointer-events-none group-aria-busy:cursor-default",
+            ariaLabel: `Re-check provider ${provider}`,
+            title: "Re-check this provider now: its live probe and model listing.",
+            dataAttributes: { "data-provider-check": provider }
+        },
+        React.createElement(Icon, {
+            name: "refresh",
+            size: 12,
+            className: "group-aria-busy:hidden"
+        }),
+        React.createElement(Icon, {
+            name: "spinner",
+            size: 12,
+            className: "hidden animate-spin group-aria-busy:block"
+        })
+    );
 }
 
 /**
@@ -241,60 +214,60 @@ submission that does not carry one, so a badge without a return path could
 only ever render a control that fails.
 */
 export function ProviderStatusBadge({
-  provider,
-  returnTo,
-  quotaExhaustion
+    provider,
+    returnTo,
+    quotaExhaustion
 }: {
-  readonly provider: ControlApiProviderRecord;
-  readonly returnTo: string;
-  readonly quotaExhaustion?: ProviderQuotaExhaustion;
+    readonly provider: ControlApiProviderRecord;
+    readonly returnTo: string;
+    readonly quotaExhaustion?: ProviderQuotaExhaustion;
 }): React.JSX.Element {
-  const status = resolveProviderStatus(provider, quotaExhaustion);
-  const badge = React.createElement(StatusBadge, {
-    status: status.tone,
-    label: status.label,
-    // The control is on every verdict, not only on the failing ones: an
-    // operator who wants a provider's status re-checked should not have to
-    // wait for it to look broken first.
-    action: React.createElement(ProviderCheckButton, { provider: provider.id }),
-    // The title carries the verdict as well as the explanation of it.
-    //
-    // A badge's title is the only way back to a label the column could not
-    // hold: the Status column gives "Unavailable (probe_unavailable)" a box
-    // narrower than the verdict, so the verdict's tail is cut and what is left
-    // is "Unavailable (probe…". A title that only explains the verdict --
-    // "The latest provider health evidence is a failure" -- leaves the part
-    // that was cut unavailable, so the verdict is named in the title and the
-    // explanation follows it.
-    ...(status.title !== undefined && {
-      title: `${status.label} — ${status.title}`
-    })
-  });
-  return React.createElement(
-    "form",
-    {
-      className: "group inline-flex max-w-full",
-      "data-provider-check-form": provider.id,
-      "data-pending-message": "Re-checking provider...",
-      "data-completed-message": "Provider re-checked.",
-      action: `/api/providers/${encodeURIComponent(provider.id)}/check`,
-      method: "POST",
-      // A per-row check button inside a table cell is a control group, not
-      // a page-level unnamed form landmark.
-      role: "group"
-    },
-    React.createElement("input", {
-      type: "hidden",
-      name: "provider",
-      value: provider.id
-    }),
-    React.createElement("input", {
-      type: "hidden",
-      name: "returnTo",
-      value: returnTo
-    }),
-    badge
-  );
+    const status = resolveProviderStatus(provider, quotaExhaustion);
+    const badge = React.createElement(StatusBadge, {
+        status: status.tone,
+        label: status.label,
+        // The control is on every verdict, not only on the failing ones: an
+        // operator who wants a provider's status re-checked should not have to
+        // wait for it to look broken first.
+        action: React.createElement(ProviderCheckButton, { provider: provider.id }),
+        // The title carries the verdict as well as the explanation of it.
+        //
+        // A badge's title is the only way back to a label the column could not
+        // hold: the Status column gives "Unavailable (probe_unavailable)" a box
+        // narrower than the verdict, so the verdict's tail is cut and what is left
+        // is "Unavailable (probe…". A title that only explains the verdict --
+        // "The latest provider health evidence is a failure" -- leaves the part
+        // that was cut unavailable, so the verdict is named in the title and the
+        // explanation follows it.
+        ...(status.title !== undefined && {
+            title: `${status.label} — ${status.title}`
+        })
+    });
+    return React.createElement(
+        "form",
+        {
+            className: "group inline-flex max-w-full",
+            "data-provider-check-form": provider.id,
+            "data-pending-message": "Re-checking provider...",
+            "data-completed-message": "Provider re-checked.",
+            action: `/api/providers/${encodeURIComponent(provider.id)}/check`,
+            method: "POST",
+            // A per-row check button inside a table cell is a control group, not
+            // a page-level unnamed form landmark.
+            role: "group"
+        },
+        React.createElement("input", {
+            type: "hidden",
+            name: "provider",
+            value: provider.id
+        }),
+        React.createElement("input", {
+            type: "hidden",
+            name: "returnTo",
+            value: returnTo
+        }),
+        badge
+    );
 }
 
 /**
@@ -305,28 +278,24 @@ folds credential into the Status verdict, but a provider's detail page lists
 what is configured as separate labelled facts, where naming the exact
 environment variable is the point. Values never reach the Console.
 */
-export function CredentialBadge({
-  credential
-}: {
-  readonly credential: ControlApiProviderRecord["credential"];
-}): React.JSX.Element {
-  if (credential.envKey === null) {
-    return React.createElement(StatusBadge, {
-      status: "valid",
-      label: "Not required"
-    });
-  }
-  return credential.configured
-    ? React.createElement(StatusBadge, {
-        status: "valid",
-        label: "Configured"
-      })
-    : React.createElement(StatusBadge, {
-        status: "invalid",
-        label: `Missing ${credential.envKey}`,
-        // An environment key is longer than most columns are wide, so the badge
-        // ellipsizes. The full key stays reachable on hover instead of being
-        // silently shortened to an identifier that no longer exists.
-        title: `Missing ${credential.envKey}`
-      });
+export function CredentialBadge({ credential }: { readonly credential: ControlApiProviderRecord["credential"] }): React.JSX.Element {
+    if (credential.envKey === null) {
+        return React.createElement(StatusBadge, {
+            status: "valid",
+            label: "Not required"
+        });
+    }
+    return credential.configured
+        ? React.createElement(StatusBadge, {
+              status: "valid",
+              label: "Configured"
+          })
+        : React.createElement(StatusBadge, {
+              status: "invalid",
+              label: `Missing ${credential.envKey}`,
+              // An environment key is longer than most columns are wide, so the badge
+              // ellipsizes. The full key stays reachable on hover instead of being
+              // silently shortened to an identifier that no longer exists.
+              title: `Missing ${credential.envKey}`
+          });
 }

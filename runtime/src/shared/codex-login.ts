@@ -17,38 +17,28 @@ export const CODEX_AUTH_FILE = "auth.json";
 /**
 The Codex home whose login isolated turns share.
 */
-export function operatorCodexHome(
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  return (
-    environment.CODEX_HOME?.trim() ||
-    path.join(environment.HOME?.trim() || homedir(), ".codex")
-  );
+export function operatorCodexHome(environment: NodeJS.ProcessEnv = process.env): string {
+    return environment.CODEX_HOME?.trim() || path.join(environment.HOME?.trim() || homedir(), ".codex");
 }
 
 /**
 Whether the operator's Codex home holds a login an isolated turn can use.
 */
 export function hasCodexLogin(sourceCodexHome: string): boolean {
-  const source = path.join(sourceCodexHome, CODEX_AUTH_FILE);
-  return existsSync(source) && lstatSync(source).isFile();
+    const source = path.join(sourceCodexHome, CODEX_AUTH_FILE);
+    return existsSync(source) && lstatSync(source).isFile();
 }
 
 /**
 Link the operator's Codex login into an isolated Codex home, replacing any
 link a previous turn left there.
 */
-export function linkCodexLogin(
-  sourceCodexHome: string,
-  isolatedCodexHome: string
-): void {
-  const source = path.join(sourceCodexHome, CODEX_AUTH_FILE);
-  if (!hasCodexLogin(sourceCodexHome)) {
-    throw new Error(
-      `The source Codex login ${source} is missing; run \`codex login\` first.`
-    );
-  }
-  const destination = path.join(isolatedCodexHome, CODEX_AUTH_FILE);
-  rmSync(destination, { force: true });
-  symlinkSync(source, destination);
+export function linkCodexLogin(sourceCodexHome: string, isolatedCodexHome: string): void {
+    const source = path.join(sourceCodexHome, CODEX_AUTH_FILE);
+    if (!hasCodexLogin(sourceCodexHome)) {
+        throw new Error(`The source Codex login ${source} is missing; run \`codex login\` first.`);
+    }
+    const destination = path.join(isolatedCodexHome, CODEX_AUTH_FILE);
+    rmSync(destination, { force: true });
+    symlinkSync(source, destination);
 }

@@ -6,12 +6,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { logPreToolUseDenial } from "./hook-log.ts";
-import {
-  extractHookContext,
-  extractHookToolCall,
-  formatPreToolUseDenyResponse,
-  parseHookPayload
-} from "./hook-payload.ts";
+import { extractHookContext, extractHookToolCall, formatPreToolUseDenyResponse, parseHookPayload } from "./hook-payload.ts";
 
 export const REDIRECTION_MESSAGE = `Direct CLI execution of 'ccc' is blocked by policy.
 Do NOT run 'ccc' commands in bash or terminal.
@@ -22,8 +17,7 @@ Instead:
 
 const CCC_TOKEN = /(?:^|[\s/;|&`('"=])ccc(?:\s|$|['";|&`)])/;
 const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=(?:[^\s"'\\]+|"[^"]*"|'[^']*')\s*/;
-const COMMAND_WRAPPER =
-  /^(?:sudo|exec|nohup|time|xargs|env|eval|command|builtin)\s+(\S.*)$/;
+const COMMAND_WRAPPER = /^(?:sudo|exec|nohup|time|xargs|env|eval|command|builtin)\s+(\S.*)$/;
 const FIRST_WORD = /^(\S+)/;
 
 /**
@@ -48,84 +42,81 @@ of the segment scan, so a body that mentions `ccc` cannot be read as an
 invocation.
 */
 export function maskHeredocBodies(command: string): string {
-  const masked = command.split("");
-  let quote: string | null = null;
-  let index = 0;
-  while (index < command.length) {
-    const ch = command[index]!;
-    if (quote) {
-      if (ch === "\\" && quote !== "'") index += 1;
-      else if (ch === quote) quote = null;
-      index += 1;
-      continue;
+    const masked = command.split("");
+    let quote: string | null = null;
+    let index = 0;
+    while (index < command.length) {
+        const ch = command[index]!;
+        if (quote) {
+            if (ch === "\\" && quote !== "'") index += 1;
+            else if (ch === quote) quote = null;
+            index += 1;
+            continue;
+        }
+        if (ch === "\\") {
+            index += 2;
+            continue;
+        }
+        if (["'", '"', "`"].includes(ch)) {
+            quote = ch;
+            index += 1;
+            continue;
+        }
+        if (ch !== "<" || command[index + 1] !== "<") {
+            index += 1;
+            continue;
+        }
+        // `<<<` is a here-string: its body is the next word, not a block.
+        if (command[index + 2] === "<") {
+            index += 3;
+            continue;
+        }
+        let cursor = index + 2;
+        if (command[cursor] === "-") cursor += 1;
+        while (command[cursor] === " " || command[cursor] === "\t") cursor += 1;
+        let delimiter = "";
+        const quoteChar = command[cursor];
+        if (quoteChar === '"' || quoteChar === "'") {
+            cursor += 1;
+            while (cursor < command.length && command[cursor] !== quoteChar) {
+                delimiter += command[cursor];
+                cursor += 1;
+            }
+            cursor += 1;
+        } else {
+            while (cursor < command.length && !/[\s;&|()]/.test(command[cursor]!)) {
+                delimiter += command[cursor];
+                cursor += 1;
+            }
+        }
+        if (!delimiter) {
+            index += 2;
+            continue;
+        }
+        // The body runs from the end of the opening line to the delimiter line.
+        const bodyStart = command.indexOf("\n", cursor);
+        if (bodyStart === -1) {
+            index = cursor;
+            continue;
+        }
+        let bodyEnd = command.length;
+        let lineStart = bodyStart + 1;
+        while (lineStart <= command.length) {
+            const lineEnd = command.indexOf("\n", lineStart);
+            const line = command.slice(lineStart, lineEnd === -1 ? command.length : lineEnd);
+            if (line.trim() === delimiter) {
+                bodyEnd = lineStart;
+                break;
+            }
+            if (lineEnd === -1) break;
+            lineStart = lineEnd + 1;
+        }
+        for (let position = bodyStart + 1; position < bodyEnd; position += 1) {
+            if (masked[position] !== "\n") masked[position] = " ";
+        }
+        index = bodyEnd;
     }
-    if (ch === "\\") {
-      index += 2;
-      continue;
-    }
-    if (["'", '"', "`"].includes(ch)) {
-      quote = ch;
-      index += 1;
-      continue;
-    }
-    if (ch !== "<" || command[index + 1] !== "<") {
-      index += 1;
-      continue;
-    }
-    // `<<<` is a here-string: its body is the next word, not a block.
-    if (command[index + 2] === "<") {
-      index += 3;
-      continue;
-    }
-    let cursor = index + 2;
-    if (command[cursor] === "-") cursor += 1;
-    while (command[cursor] === " " || command[cursor] === "\t") cursor += 1;
-    let delimiter = "";
-    const quoteChar = command[cursor];
-    if (quoteChar === '"' || quoteChar === "'") {
-      cursor += 1;
-      while (cursor < command.length && command[cursor] !== quoteChar) {
-        delimiter += command[cursor];
-        cursor += 1;
-      }
-      cursor += 1;
-    } else {
-      while (cursor < command.length && !/[\s;&|()]/.test(command[cursor]!)) {
-        delimiter += command[cursor];
-        cursor += 1;
-      }
-    }
-    if (!delimiter) {
-      index += 2;
-      continue;
-    }
-    // The body runs from the end of the opening line to the delimiter line.
-    const bodyStart = command.indexOf("\n", cursor);
-    if (bodyStart === -1) {
-      index = cursor;
-      continue;
-    }
-    let bodyEnd = command.length;
-    let lineStart = bodyStart + 1;
-    while (lineStart <= command.length) {
-      const lineEnd = command.indexOf("\n", lineStart);
-      const line = command.slice(
-        lineStart,
-        lineEnd === -1 ? command.length : lineEnd
-      );
-      if (line.trim() === delimiter) {
-        bodyEnd = lineStart;
-        break;
-      }
-      if (lineEnd === -1) break;
-      lineStart = lineEnd + 1;
-    }
-    for (let position = bodyStart + 1; position < bodyEnd; position += 1) {
-      if (masked[position] !== "\n") masked[position] = " ";
-    }
-    index = bodyEnd;
-  }
-  return masked.join("");
+    return masked.join("");
 }
 
 /**
@@ -136,197 +127,173 @@ substitutions: a `|` inside a quoted pattern is a character of the pattern,
 not a pipe between two commands.
 */
 export function splitShellSegments(command: string): string[] {
-  const masked = maskHeredocBodies(command);
-  const segments: string[] = [];
-  let current = "";
-  let quote: string | null = null;
-  let isEscaped = false;
-  let substitutionDepth = 0;
-  let index = 0;
+    const masked = maskHeredocBodies(command);
+    const segments: string[] = [];
+    let current = "";
+    let quote: string | null = null;
+    let isEscaped = false;
+    let substitutionDepth = 0;
+    let index = 0;
 
-  const push = (): void => {
-    const trimmed = current.trim();
-    if (trimmed.length > 0) segments.push(trimmed);
-    current = "";
-  };
+    const push = (): void => {
+        const trimmed = current.trim();
+        if (trimmed.length > 0) segments.push(trimmed);
+        current = "";
+    };
 
-  while (index < masked.length) {
-    const ch = masked[index]!;
-    if (isEscaped) {
-      current += ch;
-      isEscaped = false;
-      index += 1;
-      continue;
+    while (index < masked.length) {
+        const ch = masked[index]!;
+        if (isEscaped) {
+            current += ch;
+            isEscaped = false;
+            index += 1;
+            continue;
+        }
+        if (ch === "\\" && quote !== "'") {
+            current += ch;
+            isEscaped = true;
+            index += 1;
+            continue;
+        }
+        if (quote) {
+            current += ch;
+            if (ch === quote) quote = null;
+            index += 1;
+            continue;
+        }
+        if (["'", '"', "`"].includes(ch)) {
+            quote = ch;
+            current += ch;
+            index += 1;
+            continue;
+        }
+        if (ch === "$" && masked[index + 1] === "(") {
+            substitutionDepth += 1;
+            current += "$(";
+            index += 2;
+            continue;
+        }
+        if (substitutionDepth > 0) {
+            if (ch === ")") substitutionDepth -= 1;
+            current += ch;
+            index += 1;
+            continue;
+        }
+        if (SEGMENT_SEPARATORS.has(ch)) {
+            push();
+            index += 1;
+            continue;
+        }
+        current += ch;
+        index += 1;
     }
-    if (ch === "\\" && quote !== "'") {
-      current += ch;
-      isEscaped = true;
-      index += 1;
-      continue;
-    }
-    if (quote) {
-      current += ch;
-      if (ch === quote) quote = null;
-      index += 1;
-      continue;
-    }
-    if (["'", '"', "`"].includes(ch)) {
-      quote = ch;
-      current += ch;
-      index += 1;
-      continue;
-    }
-    if (ch === "$" && masked[index + 1] === "(") {
-      substitutionDepth += 1;
-      current += "$(";
-      index += 2;
-      continue;
-    }
-    if (substitutionDepth > 0) {
-      if (ch === ")") substitutionDepth -= 1;
-      current += ch;
-      index += 1;
-      continue;
-    }
-    if (SEGMENT_SEPARATORS.has(ch)) {
-      push();
-      index += 1;
-      continue;
-    }
-    current += ch;
-    index += 1;
-  }
-  push();
-  return segments;
+    push();
+    return segments;
 }
 
 /**
 Strip leading `NAME=value` environment assignments from a command segment.
 */
 function withoutEnvironmentAssignments(segment: string): string {
-  let rest = segment;
-  for (
-    let assignment = ENV_ASSIGNMENT.exec(rest);
-    assignment;
-    assignment = ENV_ASSIGNMENT.exec(rest)
-  )
-    rest = rest.slice(assignment[0].length);
-  return rest;
+    let rest = segment;
+    for (let assignment = ENV_ASSIGNMENT.exec(rest); assignment; assignment = ENV_ASSIGNMENT.exec(rest)) rest = rest.slice(assignment[0].length);
+    return rest;
 }
 
 /**
 The command word of a segment, without the quotes that may wrap it.
 */
 function commandWord(segment: string): string {
-  const match = FIRST_WORD.exec(segment);
-  if (!match) return "";
-  return match[1]!.replaceAll(/^["']|["']$/g, "");
+    const match = FIRST_WORD.exec(segment);
+    if (!match) return "";
+    return match[1]!.replaceAll(/^["']|["']$/g, "");
 }
 
 export function isCccInvocation(command: string): boolean {
-  if (!command || typeof command !== "string" || !CCC_TOKEN.test(command))
-    return false;
+    if (!command || typeof command !== "string" || !CCC_TOKEN.test(command)) return false;
 
-  for (const segment of splitShellSegments(command)) {
-    let candidate = withoutEnvironmentAssignments(segment.trim());
-    const wrapped = COMMAND_WRAPPER.exec(candidate);
-    if (wrapped) candidate = wrapped[1]!.trim();
-    const base = commandWord(candidate).split("/").pop() ?? "";
-    if (base === "ccc") return true;
-  }
-  return false;
+    for (const segment of splitShellSegments(command)) {
+        let candidate = withoutEnvironmentAssignments(segment.trim());
+        const wrapped = COMMAND_WRAPPER.exec(candidate);
+        if (wrapped) candidate = wrapped[1]!.trim();
+        const base = commandWord(candidate).split("/").pop() ?? "";
+        if (base === "ccc") return true;
+    }
+    return false;
 }
 
-type JsonValue =
-  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonObject = { [key: string]: JsonValue };
 
 function extractCommandString(payload: JsonObject): string {
-  const call = extractHookToolCall(payload);
-  const toolName = (call?.toolName ?? "")
-    .toLowerCase()
-    .replaceAll(/[\s-]+/g, "_");
-  const commandTools = new Set([
-    "exec_command",
-    "execcommand",
-    "execute_command",
-    "bash",
-    "terminal",
-    "run_command"
-  ]);
-  if (!commandTools.has(toolName)) return "";
+    const call = extractHookToolCall(payload);
+    const toolName = (call?.toolName ?? "").toLowerCase().replaceAll(/[\s-]+/g, "_");
+    const commandTools = new Set(["exec_command", "execcommand", "execute_command", "bash", "terminal", "run_command"]);
+    if (!commandTools.has(toolName)) return "";
 
-  const rawArguments = call?.toolInput;
-  if (typeof rawArguments === "string") return rawArguments;
-  if (
-    rawArguments &&
-    typeof rawArguments === "object" &&
-    !Array.isArray(rawArguments)
-  ) {
-    const object = rawArguments as JsonObject;
-    for (const key of ["cmd", "command", "exec", "input"]) {
-      const value = object[key];
-      if (typeof value === "string") return value;
-      if (value && typeof value === "object" && !Array.isArray(value)) {
-        const nested =
-          (value as JsonObject).cmd ?? (value as JsonObject).command;
-        if (typeof nested === "string") return nested;
-      }
+    const rawArguments = call?.toolInput;
+    if (typeof rawArguments === "string") return rawArguments;
+    if (rawArguments && typeof rawArguments === "object" && !Array.isArray(rawArguments)) {
+        const object = rawArguments as JsonObject;
+        for (const key of ["cmd", "command", "exec", "input"]) {
+            const value = object[key];
+            if (typeof value === "string") return value;
+            if (value && typeof value === "object" && !Array.isArray(value)) {
+                const nested = (value as JsonObject).cmd ?? (value as JsonObject).command;
+                if (typeof nested === "string") return nested;
+            }
+        }
     }
-  }
-  return "";
+    return "";
 }
 
 export function evaluatePreToolUse(rawInput: string): {
-  blocked: boolean;
-  reason?: string;
+    blocked: boolean;
+    reason?: string;
 } {
-  const parsed = parseHookPayload(rawInput) as JsonObject | null;
-  if (!parsed) return { blocked: false };
+    const parsed = parseHookPayload(rawInput) as JsonObject | null;
+    if (!parsed) return { blocked: false };
 
-  const command = extractCommandString(parsed);
-  if (command && isCccInvocation(command)) {
-    return { blocked: true, reason: REDIRECTION_MESSAGE };
-  }
-  return { blocked: false };
+    const command = extractCommandString(parsed);
+    if (command && isCccInvocation(command)) {
+        return { blocked: true, reason: REDIRECTION_MESSAGE };
+    }
+    return { blocked: false };
 }
 
-export function runBlockCccCli(
-  raw = readFileSync(0, "utf8"),
-  arguments_: readonly string[] = process.argv.slice(2)
-): number {
-  const result = evaluatePreToolUse(raw);
-  if (result.blocked) {
-    const reason = result.reason ?? REDIRECTION_MESSAGE;
-    const parsed = parseHookPayload(raw) as JsonObject | null;
-    if (parsed) {
-      const command = extractCommandString(parsed);
-      const call = extractHookToolCall(parsed);
-      const context = extractHookContext(parsed, process.env, arguments_);
-      logPreToolUseDenial({
-        hook: "block-ccc-cli",
-        policy: "block-ccc-cli",
-        origin: context.origin,
-        role: context.role,
-        model: context.model,
-        session: context.sessionId,
-        turn: context.turnId,
-        tool: call?.toolName ?? null,
-        reason,
-        toolInput: command ? { cmd: command } : undefined
-      });
+export function runBlockCccCli(raw = readFileSync(0, "utf8"), arguments_: readonly string[] = process.argv.slice(2)): number {
+    const result = evaluatePreToolUse(raw);
+    if (result.blocked) {
+        const reason = result.reason ?? REDIRECTION_MESSAGE;
+        const parsed = parseHookPayload(raw) as JsonObject | null;
+        if (parsed) {
+            const command = extractCommandString(parsed);
+            const call = extractHookToolCall(parsed);
+            const context = extractHookContext(parsed, process.env, arguments_);
+            logPreToolUseDenial({
+                hook: "block-ccc-cli",
+                policy: "block-ccc-cli",
+                origin: context.origin,
+                role: context.role,
+                model: context.model,
+                session: context.sessionId,
+                turn: context.turnId,
+                tool: call?.toolName ?? null,
+                reason,
+                toolInput: command ? { cmd: command } : undefined
+            });
+        }
+        writeErrorLine(reason);
+        process.stdout.write(`${formatPreToolUseDenyResponse(reason)}\n`);
+        return 2;
     }
-    writeErrorLine(reason);
-    process.stdout.write(`${formatPreToolUseDenyResponse(reason)}\n`);
-    return 2;
-  }
-  return 0;
+    return 0;
 }
 
 if (isEntryPoint(import.meta.url)) {
-  try {
-    process.exitCode = runBlockCccCli();
-  } catch {
-    process.exitCode = 0;
-  }
+    try {
+        process.exitCode = runBlockCccCli();
+    } catch {
+        process.exitCode = 0;
+    }
 }

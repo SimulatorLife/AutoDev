@@ -61,37 +61,26 @@ min-content width; `overflow-wrap: break-word` breaks a long token only
 without `min-w-0` a 90-character unbreakable id keeps the box at its full
 min-content width, overflows the panel, and `break-words` does nothing.
 */
-export const ENTITY_TITLE_CLASS =
-  "min-w-0 text-xl sm:text-2xl font-bold text-fg break-words";
+export const ENTITY_TITLE_CLASS = "min-w-0 text-xl sm:text-2xl font-bold text-fg break-words";
 
 export interface EntityTitleProperties {
-  readonly children?: React.ReactNode | undefined;
-  /**
+    readonly children?: React.ReactNode | undefined;
+    /**
   Render monospaced. Identifiers — canonical tool names, record ids, MCP
   server names — are set in a fixed pitch so their separators and character
   set read as an identifier rather than as a display name. Human-facing
   labels such as an agent or provider name stay proportional.
   */
-  readonly mono?: boolean | undefined;
-  readonly className?: string | undefined;
+    readonly mono?: boolean | undefined;
+    readonly className?: string | undefined;
 }
 
-export function EntityTitle({
-  children,
-  mono = false,
-  className
-}: EntityTitleProperties): React.JSX.Element {
-  return React.createElement(
-    "h2",
-    {
-      className: [
-        ENTITY_TITLE_CLASS,
-        mono === true ? "font-mono" : "",
-        className ?? ""
-      ]
-        .filter((token) => token !== "")
-        .join(" ")
-    },
-    children
-  );
+export function EntityTitle({ children, mono = false, className }: EntityTitleProperties): React.JSX.Element {
+    return React.createElement(
+        "h2",
+        {
+            className: [ENTITY_TITLE_CLASS, mono === true ? "font-mono" : "", className ?? ""].filter((token) => token !== "").join(" ")
+        },
+        children
+    );
 }

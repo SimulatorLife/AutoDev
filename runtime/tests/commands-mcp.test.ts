@@ -2,19 +2,19 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
-  chmodSync,
-  existsSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  truncateSync,
-  writeFileSync
+    chmodSync,
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    truncateSync,
+    writeFileSync
 } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -34,48 +34,39 @@ import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revisi
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
-  CommandCatalogueError,
-  type CommandDefinition,
-  commandInputSchema,
-  type CommandResult,
-  parseCommandCatalogue,
-  parseCommandCatalogueText,
-  resolveCommandArguments
+    CommandCatalogueError,
+    type CommandDefinition,
+    commandInputSchema,
+    type CommandResult,
+    parseCommandCatalogue,
+    parseCommandCatalogueText,
+    resolveCommandArguments
 } from "../src/mcp/commands-catalogue.ts";
 import {
-  type ApprovedCommandScope,
-  commandSandboxProfile,
-  commandWorkspaceKey,
-  prepareCommand,
-  resolveTrustedExecutables,
-  runApprovedCommand
+    type ApprovedCommandScope,
+    commandSandboxProfile,
+    commandWorkspaceKey,
+    prepareCommand,
+    resolveTrustedExecutables,
+    runApprovedCommand
 } from "../src/mcp/commands-execution.ts";
 import {
-  approvedCataloguePath,
-  catalogueDigest,
-  commandCacheRoot,
-  commandScratchRoot,
-  commandTaskRoot,
-  createApprovedCatalogueGrant,
-  createWorkspaceLease,
-  resolveCommandsScope
+    approvedCataloguePath,
+    catalogueDigest,
+    commandCacheRoot,
+    commandScratchRoot,
+    commandTaskRoot,
+    createApprovedCatalogueGrant,
+    createWorkspaceLease,
+    resolveCommandsScope
 } from "../src/mcp/commands-main.ts";
+import { classifyRegistryPath, rewriteRegistryUrls, startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
+import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, isCommandEligibleInWorkspace } from "../src/mcp/commands-server.ts";
 import {
-  classifyRegistryPath,
-  rewriteRegistryUrls,
-  startRegistryProxy
-} from "../src/mcp/commands-registry-proxy.ts";
-import {
-  type CommandWorkspaceLease,
-  createCommandsMcpServer,
-  effectiveCommands,
-  isCommandEligibleInWorkspace
-} from "../src/mcp/commands-server.ts";
-import {
-  configureCommandExecutionTelemetry,
-  recordCommandExecutionSpan,
-  setTestExporter,
-  shutdownTelemetryForTest
+    configureCommandExecutionTelemetry,
+    recordCommandExecutionSpan,
+    setTestExporter,
+    shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 
 /**
@@ -84,23 +75,23 @@ A lease that records no command and does nothing when it is released.
 Most tests only need the server to believe it holds the workspace.
 */
 function inertLease(onRelease: () => void = () => {}): CommandWorkspaceLease {
-  return {
-    noteCommand: () => {},
-    release: onRelease
-  };
+    return {
+        noteCommand: () => {},
+        release: onRelease
+    };
 }
 
 const PRINTF = realpathSync("/usr/bin/printf");
 const SHELL = realpathSync("/bin/sh");
 
 const fixture = {
-  description: "Harmless fixture",
-  executable: "printf",
-  args: ["%s", "literal; $HOME"],
-  parameters: {},
-  timeoutMs: 3000,
-  executionClass: "validation",
-  concurrency: "exclusive"
+    description: "Harmless fixture",
+    executable: "printf",
+    args: ["%s", "literal; $HOME"],
+    parameters: {},
+    timeoutMs: 3000,
+    executionClass: "validation",
+    concurrency: "exclusive"
 } satisfies CommandDefinition;
 
 const catalogue = { version: 1, commands: { fixture } };
@@ -109,2377 +100,1982 @@ const catalogue = { version: 1, commands: { fixture } };
 A private workspace, scratch and cache, with the system binaries trusted.
 */
 function scopeFixture(root: string): ApprovedCommandScope {
-  const base = mkdtempSync(path.join(root, "scope-"));
-  const workspace = path.join(base, "workspace");
-  const scratch = path.join(base, "scratch");
-  const cache = path.join(base, "cache");
-  for (const directory of [workspace, scratch, cache]) {
-    mkdirSync(directory, { mode: 0o700 });
-  }
-  return {
-    workspace,
-    scratch,
-    cache,
-    toolchainRoots: [path.dirname(PRINTF), path.dirname(SHELL)],
-    executables: { printf: PRINTF, sh: SHELL }
-  };
+    const base = mkdtempSync(path.join(root, "scope-"));
+    const workspace = path.join(base, "workspace");
+    const scratch = path.join(base, "scratch");
+    const cache = path.join(base, "cache");
+    for (const directory of [workspace, scratch, cache]) {
+        mkdirSync(directory, { mode: 0o700 });
+    }
+    return {
+        workspace,
+        scratch,
+        cache,
+        toolchainRoots: [path.dirname(PRINTF), path.dirname(SHELL)],
+        executables: { printf: PRINTF, sh: SHELL }
+    };
 }
 
 test("command execution spans reuse the MCP tracer without double-counting or leaking command content", async () => {
-  const exporter = new InMemorySpanExporter();
-  configureCommandExecutionTelemetry("worker", "owner/repository");
-  setTestExporter(exporter);
-  try {
-    const outcome: CommandResult = {
-      commandId: "test",
-      status: "failed",
-      exitCode: 3,
-      durationMs: 42,
-      stdout: "private-command-output",
-      stderr: "private-error-output",
-      outputTruncated: false
-    };
-    let calls = 0;
-    const result = await recordCommandExecutionSpan(
-      "test",
-      "validation",
-      async () => {
-        calls += 1;
-        return outcome;
-      },
-      { sessionId: "private-session-id" }
-    );
-    assert.equal(result, outcome);
-    const failure = new Error("private-exception-message");
-    await assert.rejects(
-      recordCommandExecutionSpan("typecheck", "validation", async () => {
-        calls += 1;
-        throw failure;
-      }),
-      (error: unknown) => error === failure
-    );
-    assert.equal(calls, 2);
-    const spans = exporter.getFinishedSpans();
-    assert.equal(spans.length, 2);
-    for (const span of spans) {
-      assert.equal(span.name, "command.execute");
-      assert.equal(span.attributes["mcp.method.name"], undefined);
-      assert.equal(span.attributes["gen_ai.operation.name"], undefined);
-      assert.equal(
-        span.resource.attributes["service.name"],
-        "autodev-commands-mcp"
-      );
-      assert.equal(span.resource.attributes["autodev.agent.role"], "worker");
-      assert.equal(
-        span.resource.attributes["autodev.workspace"],
-        "owner/repository"
-      );
-      assert.doesNotMatch(JSON.stringify(span.attributes), /private-/u);
-      assert.equal(span.events.length, 0);
+    const exporter = new InMemorySpanExporter();
+    configureCommandExecutionTelemetry("worker", "owner/repository");
+    setTestExporter(exporter);
+    try {
+        const outcome: CommandResult = {
+            commandId: "test",
+            status: "failed",
+            exitCode: 3,
+            durationMs: 42,
+            stdout: "private-command-output",
+            stderr: "private-error-output",
+            outputTruncated: false
+        };
+        let calls = 0;
+        const result = await recordCommandExecutionSpan(
+            "test",
+            "validation",
+            async () => {
+                calls += 1;
+                return outcome;
+            },
+            { sessionId: "private-session-id" }
+        );
+        assert.equal(result, outcome);
+        const failure = new Error("private-exception-message");
+        await assert.rejects(
+            recordCommandExecutionSpan("typecheck", "validation", async () => {
+                calls += 1;
+                throw failure;
+            }),
+            (error: unknown) => error === failure
+        );
+        assert.equal(calls, 2);
+        const spans = exporter.getFinishedSpans();
+        assert.equal(spans.length, 2);
+        for (const span of spans) {
+            assert.equal(span.name, "command.execute");
+            assert.equal(span.attributes["mcp.method.name"], undefined);
+            assert.equal(span.attributes["gen_ai.operation.name"], undefined);
+            assert.equal(span.resource.attributes["service.name"], "autodev-commands-mcp");
+            assert.equal(span.resource.attributes["autodev.agent.role"], "worker");
+            assert.equal(span.resource.attributes["autodev.workspace"], "owner/repository");
+            assert.doesNotMatch(JSON.stringify(span.attributes), /private-/u);
+            assert.equal(span.events.length, 0);
+        }
+        assert.equal(spans[0]?.attributes["autodev.command.outcome"], "failed");
+        assert.equal(spans[0]?.attributes["autodev.command.exit_code"], 3);
+        assert.equal(spans[0]?.attributes["autodev.command.duration_ms"], 42);
+        assert.equal(spans[1]?.attributes["autodev.command.outcome"], "infrastructure_error");
+        assert.equal(spans[1]?.attributes["autodev.command.exit_code"], undefined);
+    } finally {
+        await shutdownTelemetryForTest();
+        setTestExporter(null);
     }
-    assert.equal(spans[0]?.attributes["autodev.command.outcome"], "failed");
-    assert.equal(spans[0]?.attributes["autodev.command.exit_code"], 3);
-    assert.equal(spans[0]?.attributes["autodev.command.duration_ms"], 42);
-    assert.equal(
-      spans[1]?.attributes["autodev.command.outcome"],
-      "infrastructure_error"
-    );
-    assert.equal(spans[1]?.attributes["autodev.command.exit_code"], undefined);
-  } finally {
-    await shutdownTelemetryForTest();
-    setTestExporter(null);
-  }
 });
 
 test("a catalogue that declares one key twice is rejected, not silently resolved", () => {
-  const text = JSON.stringify(catalogue, null, 2);
-  assert.deepEqual(
-    parseCommandCatalogueText(text),
-    parseCommandCatalogue(catalogue)
-  );
-  // JSON.parse alone keeps the last of two equal keys: the reviewed first
-  // definition would not be the effective one.
-  const duplicateCommand = text.replace(
-    '"commands": {',
-    `"commands": {\n    "fixture": ${JSON.stringify({ ...fixture, args: ["first"] })},`
-  );
-  assert.equal(JSON.parse(duplicateCommand).commands.fixture.args[0], "%s");
-  const duplicateField = text.replace(
-    '"executable": "printf",',
-    '"executable": "sh", "executable": "printf",'
-  );
-  // An escaped spelling of the same key is the same key.
-  const escapedDuplicate = text.replace(
-    '"version": 1,',
-    '"version": 1, "vers\\u0069on": 1,'
-  );
-  for (const [duplicated, key] of [
-    [duplicateCommand, "fixture"],
-    [duplicateField, "executable"],
-    [escapedDuplicate, "version"]
-  ] as const) {
-    assert.throws(
-      () => parseCommandCatalogueText(duplicated),
-      (error: unknown) =>
-        error instanceof CommandCatalogueError &&
-        error.code === "DUPLICATE_CATALOGUE_KEY" &&
-        error.message.includes(`"${key}"`)
+    const text = JSON.stringify(catalogue, null, 2);
+    assert.deepEqual(parseCommandCatalogueText(text), parseCommandCatalogue(catalogue));
+    // JSON.parse alone keeps the last of two equal keys: the reviewed first
+    // definition would not be the effective one.
+    const duplicateCommand = text.replace('"commands": {', `"commands": {\n    "fixture": ${JSON.stringify({ ...fixture, args: ["first"] })},`);
+    assert.equal(JSON.parse(duplicateCommand).commands.fixture.args[0], "%s");
+    const duplicateField = text.replace('"executable": "printf",', '"executable": "sh", "executable": "printf",');
+    // An escaped spelling of the same key is the same key.
+    const escapedDuplicate = text.replace('"version": 1,', '"version": 1, "vers\\u0069on": 1,');
+    for (const [duplicated, key] of [
+        [duplicateCommand, "fixture"],
+        [duplicateField, "executable"],
+        [escapedDuplicate, "version"]
+    ] as const) {
+        assert.throws(
+            () => parseCommandCatalogueText(duplicated),
+            (error: unknown) =>
+                error instanceof CommandCatalogueError && error.code === "DUPLICATE_CATALOGUE_KEY" && error.message.includes(`"${key}"`)
+        );
+    }
+    // Equal keys in different objects, or equal strings that are values, are
+    // not duplicates.
+    assert.doesNotThrow(() =>
+        parseCommandCatalogueText(
+            JSON.stringify({
+                version: 1,
+                commands: {
+                    fixture: { ...fixture, description: "fixture" },
+                    other: {
+                        ...fixture,
+                        description: "fixture",
+                        args: ["description", "{fixture}"],
+                        parameters: {
+                            fixture: { description: "x", minLength: 1, maxLength: 2 }
+                        }
+                    }
+                }
+            })
+        )
     );
-  }
-  // Equal keys in different objects, or equal strings that are values, are
-  // not duplicates.
-  assert.doesNotThrow(() =>
-    parseCommandCatalogueText(
-      JSON.stringify({
-        version: 1,
-        commands: {
-          fixture: { ...fixture, description: "fixture" },
-          other: {
-            ...fixture,
-            description: "fixture",
-            args: ["description", "{fixture}"],
-            parameters: {
-              fixture: { description: "x", minLength: 1, maxLength: 2 }
-            }
-          }
-        }
-      })
-    )
-  );
-  assert.throws(
-    () => parseCommandCatalogueText("{"),
-    (error: unknown) =>
-      error instanceof CommandCatalogueError &&
-      error.code === "INVALID_CATALOGUE"
-  );
+    assert.throws(
+        () => parseCommandCatalogueText("{"),
+        (error: unknown) => error instanceof CommandCatalogueError && error.code === "INVALID_CATALOGUE"
+    );
 });
 
 test("the catalogue is strict, and a parameter is only ever a whole argument", () => {
-  assert.deepEqual(parseCommandCatalogue(catalogue).commands.fixture, fixture);
-  assert.throws(() =>
-    parseCommandCatalogue({
-      version: 1,
-      commands: Object.fromEntries(
-        Array.from({ length: 65 }, (_, index) => [`command_${index}`, fixture])
-      )
-    })
-  );
-  for (const definition of [
-    { ...fixture, executable: "../shell" },
-    { ...fixture, executable: "." },
-    { ...fixture, executable: ".." },
-    { ...fixture, args: ["a\0b"] },
-    { ...fixture, cwd: "/tmp" },
-    { ...fixture, env: { SECRET: "value" } },
-    { ...fixture, timeoutMs: 0 },
-    { ...fixture, concurrency: "unbounded" },
-    {
-      ...fixture,
-      executionClass: "workspace_mutation",
-      coalescing: "verified_inputs"
-    },
-    {
-      ...fixture,
-      executionClass: "dependency_install",
-      coalescing: "verified_inputs"
-    },
-    { ...fixture, executable: "git", coalescing: "verified_inputs" }
-  ]) {
+    assert.deepEqual(parseCommandCatalogue(catalogue).commands.fixture, fixture);
     assert.throws(() =>
-      parseCommandCatalogue({ version: 1, commands: { fixture: definition } })
+        parseCommandCatalogue({
+            version: 1,
+            commands: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`command_${index}`, fixture]))
+        })
     );
-  }
-  assert.throws(() =>
-    parseCommandCatalogue({ version: 1, commands: { "invalid name": fixture } })
-  );
-  // A placeholder that names no parameter, and a parameter nothing uses, are
-  // both configuration errors rather than silently ignored.
-  assert.throws(() =>
-    parseCommandCatalogue({
-      version: 1,
-      commands: {
-        broken: { ...fixture, args: ["--message", "{missing}"] }
-      }
-    })
-  );
-  assert.throws(() =>
-    parseCommandCatalogue({
-      version: 1,
-      commands: {
-        broken: {
-          ...fixture,
-          parameters: {
-            unused: { description: "unused", minLength: 1, maxLength: 10 }
-          }
-        }
-      }
-    })
-  );
-  assert.throws(() =>
-    parseCommandCatalogue({
-      version: 1,
-      commands: {
-        broken: {
-          ...fixture,
-          parameters: {
-            message: { description: "bad", minLength: 10, maxLength: 1 }
-          },
-          args: ["--message", "{message}"]
-        }
-      }
-    })
-  );
+    for (const definition of [
+        { ...fixture, executable: "../shell" },
+        { ...fixture, executable: "." },
+        { ...fixture, executable: ".." },
+        { ...fixture, args: ["a\0b"] },
+        { ...fixture, cwd: "/tmp" },
+        { ...fixture, env: { SECRET: "value" } },
+        { ...fixture, timeoutMs: 0 },
+        { ...fixture, concurrency: "unbounded" },
+        {
+            ...fixture,
+            executionClass: "workspace_mutation",
+            coalescing: "verified_inputs"
+        },
+        {
+            ...fixture,
+            executionClass: "dependency_install",
+            coalescing: "verified_inputs"
+        },
+        { ...fixture, executable: "git", coalescing: "verified_inputs" }
+    ]) {
+        assert.throws(() => parseCommandCatalogue({ version: 1, commands: { fixture: definition } }));
+    }
+    assert.throws(() => parseCommandCatalogue({ version: 1, commands: { "invalid name": fixture } }));
+    // A placeholder that names no parameter, and a parameter nothing uses, are
+    // both configuration errors rather than silently ignored.
+    assert.throws(() =>
+        parseCommandCatalogue({
+            version: 1,
+            commands: {
+                broken: { ...fixture, args: ["--message", "{missing}"] }
+            }
+        })
+    );
+    assert.throws(() =>
+        parseCommandCatalogue({
+            version: 1,
+            commands: {
+                broken: {
+                    ...fixture,
+                    parameters: {
+                        unused: { description: "unused", minLength: 1, maxLength: 10 }
+                    }
+                }
+            }
+        })
+    );
+    assert.throws(() =>
+        parseCommandCatalogue({
+            version: 1,
+            commands: {
+                broken: {
+                    ...fixture,
+                    parameters: {
+                        message: { description: "bad", minLength: 10, maxLength: 1 }
+                    },
+                    args: ["--message", "{message}"]
+                }
+            }
+        })
+    );
 });
 
 test("parameters are validated, substituted literally, and never interpolated", () => {
-  const definition = {
-    ...fixture,
-    executable: "sh",
-    args: ["-c", 'printf "%s" "$1"', "sh", "{message}"],
-    parameters: {
-      message: { description: "the message", minLength: 1, maxLength: 32 }
-    }
-  } satisfies CommandDefinition;
-  // A value that would be catastrophic in a shell is one literal argument.
-  const schema = commandInputSchema(definition);
-  assert.equal(schema.safeParse({ message: "a\0b" }).success, false);
-  assert.equal(schema.safeParse({ message: "ok", extra: "no" }).success, false);
-  const argv = resolveCommandArguments(definition, {
-    message: "; rm -rf / #$(whoami)`id`"
-  });
-  assert.equal(argv.length, 4);
-  assert.equal(argv[3], "; rm -rf / #$(whoami)`id`");
-  assert.throws(
-    () => resolveCommandArguments(definition, { message: "" }),
-    CommandCatalogueError
-  );
-  assert.throws(
-    () => resolveCommandArguments(definition, { message: "x".repeat(33) }),
-    CommandCatalogueError
-  );
-  assert.throws(
-    () => resolveCommandArguments(definition, { message: "a\0b" }),
-    CommandCatalogueError
-  );
-  assert.throws(
-    () => resolveCommandArguments(definition, {}),
-    CommandCatalogueError
-  );
-  // An undeclared parameter is rejected, not ignored.
-  assert.throws(
-    () => resolveCommandArguments(definition, { message: "ok", extra: "no" }),
-    CommandCatalogueError
-  );
+    const definition = {
+        ...fixture,
+        executable: "sh",
+        args: ["-c", 'printf "%s" "$1"', "sh", "{message}"],
+        parameters: {
+            message: { description: "the message", minLength: 1, maxLength: 32 }
+        }
+    } satisfies CommandDefinition;
+    // A value that would be catastrophic in a shell is one literal argument.
+    const schema = commandInputSchema(definition);
+    assert.equal(schema.safeParse({ message: "a\0b" }).success, false);
+    assert.equal(schema.safeParse({ message: "ok", extra: "no" }).success, false);
+    const argv = resolveCommandArguments(definition, {
+        message: "; rm -rf / #$(whoami)`id`"
+    });
+    assert.equal(argv.length, 4);
+    assert.equal(argv[3], "; rm -rf / #$(whoami)`id`");
+    assert.throws(() => resolveCommandArguments(definition, { message: "" }), CommandCatalogueError);
+    assert.throws(() => resolveCommandArguments(definition, { message: "x".repeat(33) }), CommandCatalogueError);
+    assert.throws(() => resolveCommandArguments(definition, { message: "a\0b" }), CommandCatalogueError);
+    assert.throws(() => resolveCommandArguments(definition, {}), CommandCatalogueError);
+    // An undeclared parameter is rejected, not ignored.
+    assert.throws(() => resolveCommandArguments(definition, { message: "ok", extra: "no" }), CommandCatalogueError);
 });
 
 test("a role's grant decides the effective command set, and a read-only role gets none", () => {
-  const worker = effectiveCommands({
-    role: "worker",
-    workspaceId: null,
-    catalogue: parseCommandCatalogue({
-      version: 1,
-      commands: {
-        typecheck: {
-          ...fixture,
-          description: "typecheck",
-          executable: "pnpm"
-        }
-      }
-    })
-  });
-  assert.deepEqual(worker.keys().toArray(), ["typecheck"]);
-  // A read-only role is refused outright, not merely given a smaller set.
-  assert.throws(
-    () =>
-      createCommandsMcpServer({
-        role: "explorer",
+    const worker = effectiveCommands({
+        role: "worker",
         workspaceId: null,
-        catalogue: parseCommandCatalogue(catalogue),
-        scope: scopeFixture("/tmp"),
-        taskDirectory: taskDirectoryFixture(),
-        isAuthorized: () => true,
-        tryAcquireWorkspace: () => null
-      }),
-    /not authorized/u
-  );
-  // A revoked grant is refused before anything is served.
-  assert.throws(
-    () =>
-      createCommandsMcpServer({
-        role: "orchestrator",
-        workspaceId: null,
-        catalogue: parseCommandCatalogue(catalogue),
-        scope: scopeFixture("/tmp"),
-        taskDirectory: taskDirectoryFixture(),
-        isAuthorized: () => false,
-        tryAcquireWorkspace: () => null
-      }),
-    /revoked/u
-  );
+        catalogue: parseCommandCatalogue({
+            version: 1,
+            commands: {
+                typecheck: {
+                    ...fixture,
+                    description: "typecheck",
+                    executable: "pnpm"
+                }
+            }
+        })
+    });
+    assert.deepEqual(worker.keys().toArray(), ["typecheck"]);
+    // A read-only role is refused outright, not merely given a smaller set.
+    assert.throws(
+        () =>
+            createCommandsMcpServer({
+                role: "explorer",
+                workspaceId: null,
+                catalogue: parseCommandCatalogue(catalogue),
+                scope: scopeFixture("/tmp"),
+                taskDirectory: taskDirectoryFixture(),
+                isAuthorized: () => true,
+                tryAcquireWorkspace: () => null
+            }),
+        /not authorized/u
+    );
+    // A revoked grant is refused before anything is served.
+    assert.throws(
+        () =>
+            createCommandsMcpServer({
+                role: "orchestrator",
+                workspaceId: null,
+                catalogue: parseCommandCatalogue(catalogue),
+                scope: scopeFixture("/tmp"),
+                taskDirectory: taskDirectoryFixture(),
+                isAuthorized: () => false,
+                tryAcquireWorkspace: () => null
+            }),
+        /revoked/u
+    );
 });
 
 /**
 A private directory for one scope's durable task records.
 */
 function taskDirectoryFixture(): string {
-  return mkdtempSync(path.join(tmpdir(), "autodev-command-tasks-"));
+    return mkdtempSync(path.join(tmpdir(), "autodev-command-tasks-"));
 }
 
 /**
 The augmented call's answer: the task it created.
 */
-const createdTask = z
-  .object({ task: z.object({ taskId: z.string() }).passthrough() })
-  .passthrough();
+const createdTask = z.object({ task: z.object({ taskId: z.string() }).passthrough() }).passthrough();
 
 /**
 Wait for a file the confined command creates, so a test can act on a command
 that has actually started rather than on a guess.
 */
 async function isFilePresent(file: string): Promise<boolean> {
-  for (let attempt = 0; attempt < 200 && !existsSync(file); attempt += 1) {
-    await delay(25);
-  }
-  return existsSync(file);
+    for (let attempt = 0; attempt < 200 && !existsSync(file); attempt += 1) {
+        await delay(25);
+    }
+    return existsSync(file);
 }
 
 test(
-  "an approved executable that disappeared is a startup failure, not a command that ran",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-startup-"));
-    try {
-      const scope = scopeFixture(root);
-      const tools = mkdtempSync(path.join(root, "tools-"));
-      const tool = path.join(tools, "fixture-tool");
-      writeFileSync(tool, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      const toolScope: ApprovedCommandScope = {
-        ...scope,
-        toolchainRoots: [...scope.toolchainRoots, tools],
-        executables: { ...scope.executables, "fixture-tool": tool }
-      };
-      const definition = { ...fixture, executable: "fixture-tool", args: [] };
-      // The scope admitted the executable; it is gone by the time it runs.
-      prepareCommand(toolScope, definition);
-      rmSync(tool);
-      const result = await runApprovedCommand(
-        "fixture",
-        definition,
-        [],
-        toolScope,
-        new AbortController().signal
-      );
-      assert.equal(result.status, "startup_failure");
-      // No process ran, so no exit status is claimed.
-      assert.equal(result.exitCode, null);
-      assert.doesNotMatch(result.stderr, new RegExp(tools, "u"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    "an approved executable that disappeared is a startup failure, not a command that ran",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-startup-"));
+        try {
+            const scope = scopeFixture(root);
+            const tools = mkdtempSync(path.join(root, "tools-"));
+            const tool = path.join(tools, "fixture-tool");
+            writeFileSync(tool, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+            const toolScope: ApprovedCommandScope = {
+                ...scope,
+                toolchainRoots: [...scope.toolchainRoots, tools],
+                executables: { ...scope.executables, "fixture-tool": tool }
+            };
+            const definition = { ...fixture, executable: "fixture-tool", args: [] };
+            // The scope admitted the executable; it is gone by the time it runs.
+            prepareCommand(toolScope, definition);
+            rmSync(tool);
+            const result = await runApprovedCommand("fixture", definition, [], toolScope, new AbortController().signal);
+            assert.equal(result.status, "startup_failure");
+            // No process ran, so no exit status is claimed.
+            assert.equal(result.exitCode, null);
+            assert.doesNotMatch(result.stderr, new RegExp(tools, "u"));
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     }
-  }
 );
 
 test(
-  "a command that is still running when the backend closes is failed, never completed",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async () => {
-    const root = mkdtempSync(
-      path.join(tmpdir(), "autodev-command-interrupted-")
-    );
-    const scope = scopeFixture(root);
-    const taskDirectory = taskDirectoryFixture();
-    const created = createCommandsMcpServer({
-      role: "worker",
-      workspaceId: null,
-      catalogue: parseCommandCatalogue({
-        version: 1,
-        commands: {
-          typecheck: {
-            ...fixture,
-            executable: "sh",
-            args: [
-              "-c",
-              "printf started > started; sleep 30; printf late > late"
-            ],
-            timeoutMs: 40_000
-          }
-        }
-      }),
-      scope,
-      taskDirectory,
-      isAuthorized: () => true,
-      tryAcquireWorkspace: () => inertLease()
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({
-      name: "interrupted-task-test",
-      version: "1.0.0"
-    });
-    try {
-      await created.server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const augmented = await client.request(
-        {
-          method: "tools/call",
-          params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
-        },
-        createdTask
-      );
-      const taskId = augmented.task.taskId;
-      const started = path.join(scope.workspace, "started");
-      assert.ok(await isFilePresent(started), "the command actually started");
-      // The backend goes away with the command still running.
-      await created.close();
-      assert.equal(existsSync(path.join(scope.workspace, "late")), false);
-      // A later backend reads the record the interrupted command left behind.
-      const store = new DurableCommandTaskStore({
-        directory: taskDirectory,
-        authorize: () => {}
-      });
-      const interrupted = await store.getTask(taskId);
-      assert.equal(interrupted?.status, "failed");
-      assert.match(interrupted?.statusMessage ?? "", /interrupted/u);
-      const result = await store.getTaskResult(taskId);
-      assert.equal(result.isError, true);
-      assert.match(JSON.stringify(result.content), /unknown/u);
-    } finally {
-      await client.close();
-      rmSync(root, { recursive: true, force: true });
-      rmSync(taskDirectory, { recursive: true, force: true });
-    }
-  }
-);
-
-test(
-  "a command whose grant ends mid-flight is failed, not left running",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async () => {
-    const root = mkdtempSync(
-      path.join(tmpdir(), "autodev-command-revoked-task-")
-    );
-    const scope = scopeFixture(root);
-    const taskDirectory = taskDirectoryFixture();
-    let isAuthorized = true;
-    const created = createCommandsMcpServer({
-      role: "worker",
-      workspaceId: null,
-      catalogue: parseCommandCatalogue({
-        version: 1,
-        commands: {
-          typecheck: {
-            ...fixture,
-            executable: "sh",
-            args: [
-              "-c",
-              "printf started > started; sleep 30; printf late > late"
-            ],
-            timeoutMs: 40_000
-          }
-        }
-      }),
-      scope,
-      taskDirectory,
-      isAuthorized: () => isAuthorized,
-      tryAcquireWorkspace: () => inertLease()
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "revoked-task-test", version: "1.0.0" });
-    try {
-      await created.server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const augmented = await client.request(
-        {
-          method: "tools/call",
-          params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
-        },
-        createdTask
-      );
-      const taskId = augmented.task.taskId;
-      const started = path.join(scope.workspace, "started");
-      assert.ok(await isFilePresent(started), "the command actually started");
-      isAuthorized = false;
-      for (let attempt = 0; attempt < 200; attempt += 1) {
-        const store = new DurableCommandTaskStore({
-          directory: taskDirectory,
-          authorize: () => {}
+    "a command that is still running when the backend closes is failed, never completed",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-interrupted-"));
+        const scope = scopeFixture(root);
+        const taskDirectory = taskDirectoryFixture();
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: {
+                    typecheck: {
+                        ...fixture,
+                        executable: "sh",
+                        args: ["-c", "printf started > started; sleep 30; printf late > late"],
+                        timeoutMs: 40_000
+                    }
+                }
+            }),
+            scope,
+            taskDirectory,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => inertLease()
         });
-        const observed = await store.getTask(taskId);
-        if (observed?.status === "failed") break;
-        await delay(25);
-      }
-      assert.equal(existsSync(path.join(scope.workspace, "late")), false);
-      const store = new DurableCommandTaskStore({
-        directory: taskDirectory,
-        authorize: () => {}
-      });
-      const observed = await store.getTask(taskId);
-      assert.equal(observed?.status, "failed");
-      assert.match(observed?.statusMessage ?? "", /grant ended/u);
-      const result = await store.getTaskResult(taskId);
-      assert.equal(result.isError, true);
-    } finally {
-      await created.close();
-      await client.close();
-      rmSync(root, { recursive: true, force: true });
-      rmSync(taskDirectory, { recursive: true, force: true });
-    }
-  }
-);
-
-test(
-  "registered commands match discovery, and request cancellation and revocation stop execution",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async () => {
-    const root = mkdtempSync(
-      path.join(tmpdir(), "autodev-command-revoke-active-")
-    );
-    const scope = scopeFixture(root);
-    let isAuthorized = true;
-    let isHeld = false;
-    const created = createCommandsMcpServer({
-      role: "worker",
-      workspaceId: null,
-      catalogue: parseCommandCatalogue({
-        version: 1,
-        commands: {
-          typecheck: {
-            ...fixture,
-            executable: "sh",
-            args: ["-c", "printf ready > ready; sleep 10; printf late > late"],
-            timeoutMs: 15_000
-          },
-          test: { ...fixture, executable: "unapproved" }
-        }
-      }),
-      scope,
-      taskDirectory: taskDirectoryFixture(),
-      isAuthorized: () => isAuthorized,
-      tryAcquireWorkspace: () => {
-        if (isHeld) return null;
-        isHeld = true;
-        return inertLease(() => {
-          isHeld = false;
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({
+            name: "interrupted-task-test",
+            version: "1.0.0"
         });
-      }
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "revocation-test", version: "1.0.0" });
-    try {
-      await created.server.connect(serverTransport);
-      await client.connect(clientTransport);
-      assert.deepEqual(created.commandIds, ["typecheck"]);
-      const { tools } = await client.listTools();
-      assert.deepEqual(
-        tools.map((tool) => tool.name),
-        created.commandIds
-      );
-      assert.equal(tools[0]?.annotations?.readOnlyHint, false);
-      const ready = path.join(scope.workspace, "ready");
-      const late = path.join(scope.workspace, "late");
-      async function waitUntil(
-        predicate: () => boolean,
-        message: string
-      ): Promise<void> {
-        for (let index = 0; index < 200 && !predicate(); index += 1) {
-          await delay(25);
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const augmented = await client.request(
+                {
+                    method: "tools/call",
+                    params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
+                },
+                createdTask
+            );
+            const taskId = augmented.task.taskId;
+            const started = path.join(scope.workspace, "started");
+            assert.ok(await isFilePresent(started), "the command actually started");
+            // The backend goes away with the command still running.
+            await created.close();
+            assert.equal(existsSync(path.join(scope.workspace, "late")), false);
+            // A later backend reads the record the interrupted command left behind.
+            const store = new DurableCommandTaskStore({
+                directory: taskDirectory,
+                authorize: () => {}
+            });
+            const interrupted = await store.getTask(taskId);
+            assert.equal(interrupted?.status, "failed");
+            assert.match(interrupted?.statusMessage ?? "", /interrupted/u);
+            const result = await store.getTaskResult(taskId);
+            assert.equal(result.isError, true);
+            assert.match(JSON.stringify(result.content), /unknown/u);
+        } finally {
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
         }
-        assert.ok(predicate(), message);
-      }
-
-      const controller = new AbortController();
-      const ordinary = client.callTool(
-        { name: "typecheck", arguments: {} },
-        undefined,
-        { signal: controller.signal }
-      );
-      const cancelled = assert.rejects(ordinary);
-      await waitUntil(
-        () => existsSync(ready),
-        "ordinary command actually started"
-      );
-      controller.abort();
-      await cancelled;
-      await waitUntil(
-        () => !isHeld,
-        "ordinary request cancellation stops execution"
-      );
-      assert.equal(existsSync(late), false);
-      rmSync(ready);
-
-      await client.request(
-        {
-          method: "tools/call",
-          params: { name: "typecheck", arguments: {}, task: { ttl: 30_000 } }
-        },
-        z
-          .object({ task: z.object({ taskId: z.string() }).passthrough() })
-          .passthrough()
-      );
-      await waitUntil(
-        () => existsSync(ready),
-        "native command actually started"
-      );
-      assert.equal(isHeld, true);
-      isAuthorized = false;
-      await waitUntil(
-        () => !isHeld,
-        "revocation cancels active execution before its normal completion"
-      );
-      assert.equal(existsSync(late), false);
-      isAuthorized = true;
-      const rejected = await client.callTool({
-        name: "typecheck",
-        arguments: {}
-      });
-      assert.equal(rejected.isError, true);
-      assert.match(JSON.stringify(rejected.content), /revoked/u);
-    } finally {
-      await created.close();
-      await client.close();
-      rmSync(root, { recursive: true, force: true });
     }
-  }
 );
 
 test(
-  "a command that fails is a failed task, and never a completed one",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
-    timeout: 20_000
-  },
-  async () => {
-    const root = mkdtempSync(
-      path.join(tmpdir(), "autodev-command-failed-task-")
-    );
-    const scope = scopeFixture(root);
-    const binding = {
-      conversationKey: "1234567890abcdef12345678",
-      role: "orchestrator",
-      session: "commands-goal-verification",
-      workspace: scope.workspace
-    };
-    const goalStoreRoot = path.join(root, "goals");
-    const goals = createChatgptGoalStore(goalStoreRoot, { listBindings: () => [binding] });
-    goals.set(binding, chatgptGoalSetInputSchema.parse({
-      title: "Verify workspace after build",
-      expectedRevision: 0,
-      idempotencyKey: "native-command-assigned-goal",
-      requiredChecks: ["test"]
-    }));
-    assert.equal(goals.recordObservedCheck(binding, {
-      source: "gateway_command", name: "test", outcome: "passed"
-    }), true);
-    const released = Promise.withResolvers<void>();
-    let observedBeforeRelease = false;
-    const created = createCommandsMcpServer({
-      role: "worker",
-      workspaceId: null,
-      catalogue: parseCommandCatalogue({
-        version: 1,
-        commands: {
-          typecheck: {
-            ...fixture,
-            executable: "sh",
-            args: ["-c", "printf modified > marker.txt; exit 3"],
-            timeoutMs: 15_000
-          }
+    "a command whose grant ends mid-flight is failed, not left running",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoked-task-"));
+        const scope = scopeFixture(root);
+        const taskDirectory = taskDirectoryFixture();
+        let isAuthorized = true;
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: {
+                    typecheck: {
+                        ...fixture,
+                        executable: "sh",
+                        args: ["-c", "printf started > started; sleep 30; printf late > late"],
+                        timeoutMs: 40_000
+                    }
+                }
+            }),
+            scope,
+            taskDirectory,
+            isAuthorized: () => isAuthorized,
+            tryAcquireWorkspace: () => inertLease()
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "revoked-task-test", version: "1.0.0" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const augmented = await client.request(
+                {
+                    method: "tools/call",
+                    params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
+                },
+                createdTask
+            );
+            const taskId = augmented.task.taskId;
+            const started = path.join(scope.workspace, "started");
+            assert.ok(await isFilePresent(started), "the command actually started");
+            isAuthorized = false;
+            for (let attempt = 0; attempt < 200; attempt += 1) {
+                const store = new DurableCommandTaskStore({
+                    directory: taskDirectory,
+                    authorize: () => {}
+                });
+                const observed = await store.getTask(taskId);
+                if (observed?.status === "failed") break;
+                await delay(25);
+            }
+            assert.equal(existsSync(path.join(scope.workspace, "late")), false);
+            const store = new DurableCommandTaskStore({
+                directory: taskDirectory,
+                authorize: () => {}
+            });
+            const observed = await store.getTask(taskId);
+            assert.equal(observed?.status, "failed");
+            assert.match(observed?.statusMessage ?? "", /grant ended/u);
+            const result = await store.getTaskResult(taskId);
+            assert.equal(result.isError, true);
+        } finally {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
         }
-      }),
-      scope,
-      taskDirectory: taskDirectoryFixture(),
-      isAuthorized: () => true,
-      beginWorkspaceCommand: goals.beginWorkspaceCommand,
-      tryAcquireWorkspace: () => inertLease(() => {
-        observedBeforeRelease =
-          createChatgptGoalStore(goalStoreRoot).get(binding).goal?.verifiedChecks[0]?.stale === true;
-        released.resolve();
-      })
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "failed-task-test", version: "1.0.0" });
-    try {
-      await created.server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const augmented = await client.request(
-        {
-          method: "tools/call",
-          params: { name: "typecheck", arguments: {}, task: { ttl: 30_000 } }
-        },
-        createdTask
-      );
-      const taskId = augmented.task.taskId;
-      await released.promise;
-      assert.equal(observedBeforeRelease, true);
-      const result = await client.experimental.tasks.getTaskResult(
-        taskId,
-        CallToolResultSchema
-      );
-      const payload = result.structuredContent as CommandResult;
-      const terminal = await client.experimental.tasks.getTask(taskId);
-      assert.equal(terminal.status, "failed");
-      assert.equal(payload.commandId, "typecheck");
-      assert.equal(payload.status, "failed");
-      assert.equal(payload.exitCode, 3);
-      assert.equal(readFileSync(path.join(scope.workspace, "marker.txt"), "utf8"), "modified");
-      assert.equal(payload.workspaceMayHaveChanged, true);
-      assert.equal(payload.cleanupVerified, true);
-      assert.ok(Number.isFinite(Date.parse(payload.settledAt ?? "")));
-      // The result agrees with the failed task: a tool-level error carrying
-      // the observed exit status, not a protocol error.
-      assert.equal(result.isError, true);
-    } finally {
-      await created.close();
-      await client.close();
-      rmSync(root, { recursive: true, force: true });
     }
-  }
 );
 
-test("goal-scoped builds observe freshness without sharing execution", {
-  skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
-  timeout: 20_000
-}, async () => {
-  const directory = path.join(tmpdir(), "autodev-command-goal-build-");
-  const root = realpathSync(mkdtempSync(directory));
-  const base = scopeFixture(root);
-  const node = realpathSync(process.execPath);
-  const scope = { ...base, toolchainRoots: [...base.toolchainRoots, path.dirname(node)] };
-  const scheduler = new CommandScheduler();
-  let hasGoal = false;
-  const created = createCommandsMcpServer({
-    role: "worker",
-    workspaceId: null,
-    catalogue: parseCommandCatalogue({
-      version: 1,
-      commands: {
-        build: {
-          ...fixture,
-          executable: "sh",
-          args: ["-c", "sleep 0.5; if [ -f mutate ]; then printf compiled > artifact; fi"],
-          executionClass: "workspace_mutation",
-          timeoutMs: 10_000
+test(
+    "registered commands match discovery, and request cancellation and revocation stop execution",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoke-active-"));
+        const scope = scopeFixture(root);
+        let isAuthorized = true;
+        let isHeld = false;
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: {
+                    typecheck: {
+                        ...fixture,
+                        executable: "sh",
+                        args: ["-c", "printf ready > ready; sleep 10; printf late > late"],
+                        timeoutMs: 15_000
+                    },
+                    test: { ...fixture, executable: "unapproved" }
+                }
+            }),
+            scope,
+            taskDirectory: taskDirectoryFixture(),
+            isAuthorized: () => isAuthorized,
+            tryAcquireWorkspace: () => {
+                if (isHeld) return null;
+                isHeld = true;
+                return inertLease(() => {
+                    isHeld = false;
+                });
+            }
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "revocation-test", version: "1.0.0" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            assert.deepEqual(created.commandIds, ["typecheck"]);
+            const { tools } = await client.listTools();
+            assert.deepEqual(
+                tools.map((tool) => tool.name),
+                created.commandIds
+            );
+            assert.equal(tools[0]?.annotations?.readOnlyHint, false);
+            const ready = path.join(scope.workspace, "ready");
+            const late = path.join(scope.workspace, "late");
+            async function waitUntil(predicate: () => boolean, message: string): Promise<void> {
+                for (let index = 0; index < 200 && !predicate(); index += 1) {
+                    await delay(25);
+                }
+                assert.ok(predicate(), message);
+            }
+
+            const controller = new AbortController();
+            const ordinary = client.callTool({ name: "typecheck", arguments: {} }, undefined, { signal: controller.signal });
+            const cancelled = assert.rejects(ordinary);
+            await waitUntil(() => existsSync(ready), "ordinary command actually started");
+            controller.abort();
+            await cancelled;
+            await waitUntil(() => !isHeld, "ordinary request cancellation stops execution");
+            assert.equal(existsSync(late), false);
+            rmSync(ready);
+
+            await client.request(
+                {
+                    method: "tools/call",
+                    params: { name: "typecheck", arguments: {}, task: { ttl: 30_000 } }
+                },
+                z.object({ task: z.object({ taskId: z.string() }).passthrough() }).passthrough()
+            );
+            await waitUntil(() => existsSync(ready), "native command actually started");
+            assert.equal(isHeld, true);
+            isAuthorized = false;
+            await waitUntil(() => !isHeld, "revocation cancels active execution before its normal completion");
+            assert.equal(existsSync(late), false);
+            isAuthorized = true;
+            const rejected = await client.callTool({
+                name: "typecheck",
+                arguments: {}
+            });
+            assert.equal(rejected.isError, true);
+            assert.match(JSON.stringify(rejected.content), /revoked/u);
+        } finally {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
         }
-      }
-    }),
-    scope,
-    taskDirectory: taskDirectoryFixture(),
-    scheduler,
-    allowGoalObservation: (commandId) => hasGoal && commandId === "build",
-    isAuthorized: () => true,
-    tryAcquireWorkspace: () => inertLease()
-  });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "goal-build-observation-test", version: "1.0.0" });
-  try {
-    await created.server.connect(serverTransport);
-    await client.connect(clientTransport);
-    const build = async () => {
-      const response = await client.callTool({ name: "build", arguments: {} });
-      assert.notEqual(response.isError, true, JSON.stringify(response));
-      return response.structuredContent as CommandResult;
-    };
-    const outsideGoal = await build();
-    assert.equal(outsideGoal.inputFreshness, undefined);
-
-    hasGoal = true;
-    const observations = await Promise.all([build(), build()]);
-    const { revision } = await observeCommandWorkspaceRevision(scope.workspace);
-    assert.ok(revision);
-    for (const result of observations) {
-      assert.partialDeepStrictEqual(result, {
-        status: "succeeded", inputFreshness: "unchanged", workspaceRevision: revision,
-        cleanupVerified: true, workspaceMayHaveChanged: false
-      });
     }
-    assert.equal(scheduler.snapshot().executionStarts, 3);
-    assert.equal(scheduler.snapshot().joinedRequests, 0);
-
-    writeFileSync(path.join(scope.workspace, "mutate"), "");
-    const changed = await build();
-    assert.partialDeepStrictEqual(changed, {
-      status: "succeeded", inputFreshness: "changed", workspaceMayHaveChanged: true
-    });
-    assert.equal(changed.workspaceRevision, undefined);
-  } finally {
-    await Promise.allSettled([created.close(), client.close()]);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+);
 
 test(
-  "two independently admitted MCP clients join one real confined execution",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
-    timeout: 40_000
-  },
-  async () => {
-    const root = realpathSync(
-      mkdtempSync(path.join(tmpdir(), "autodev-command-shared-"))
-    );
-    const base = scopeFixture(root);
-    const payload = path.join(base.workspace, "large-input");
-    writeFileSync(payload, "");
-    truncateSync(payload, 1024 ** 3 + 1);
-    const scope = {
-      ...base,
-      toolchainRoots: [
-        ...new Set([
-          ...base.toolchainRoots,
-          path.dirname(realpathSync(process.execPath))
-        ])
-      ]
-    };
-    const scheduler = new CommandScheduler();
-    const running = Promise.withResolvers<void>();
-    let launches = 0;
-    let acquisitions = 0;
-    const sharedCatalogue = parseCommandCatalogue({
-      version: 1,
-      commands: {
-        typecheck: {
-          ...fixture,
-          executable: "sh",
-          args: ["-c", "sleep 5; printf shared"],
-          timeoutMs: 20_000,
-          coalescing: "verified_inputs"
-        }
-      }
-    });
-    const frontends = ["first", "second"].map((name) => {
-      const taskDirectory = path.join(root, name);
-      mkdirSync(taskDirectory, { mode: 0o700 });
-      const created = createCommandsMcpServer({
-        role: "worker",
-        workspaceId: null,
-        catalogue: sharedCatalogue,
-        scope,
-        taskDirectory,
-        scheduler,
-        allowGoalObservation: (commandId) => commandId === "typecheck",
-        isAuthorized: () => true,
-        tryAcquireWorkspace: () => {
-          acquisitions++;
-          return {
-            noteCommand() {
-              launches++;
-              running.resolve();
-            },
-            release() {}
-          };
-        }
-      });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      const client = new Client({ name, version: "1.0.0" });
-      return { created, client, clientTransport, serverTransport };
-    });
-    try {
-      for (const frontend of frontends) {
-        await frontend.created.server.connect(frontend.serverTransport);
-        await frontend.client.connect(frontend.clientTransport);
-      }
-      const first = frontends[0]!.client;
-      const second = frontends[1]!.client;
-      const submit = (client: Client) =>
-        client.request(
-          {
-            method: "tools/call",
-            params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
-          },
-          createdTask
+    "a command that fails is a failed task, and never a completed one",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+        timeout: 20_000
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-failed-task-"));
+        const scope = scopeFixture(root);
+        const binding = {
+            conversationKey: "1234567890abcdef12345678",
+            role: "orchestrator",
+            session: "commands-goal-verification",
+            workspace: scope.workspace
+        };
+        const goalStoreRoot = path.join(root, "goals");
+        const goals = createChatgptGoalStore(goalStoreRoot, { listBindings: () => [binding] });
+        goals.set(
+            binding,
+            chatgptGoalSetInputSchema.parse({
+                title: "Verify workspace after build",
+                expectedRevision: 0,
+                idempotencyKey: "native-command-assigned-goal",
+                requiredChecks: ["test"]
+            })
         );
-      const one = await submit(first);
-      await running.promise;
-      const two = await submit(second);
-      assert.notEqual(one.task.taskId, two.task.taskId);
-      // The second independent store cannot retrieve the first task.
-      await assert.rejects(second.experimental.tasks.getTask(one.task.taskId));
-      const results = await Promise.all([
-        first.experimental.tasks.getTaskResult(
-          one.task.taskId,
-          CallToolResultSchema
-        ),
-        second.experimental.tasks.getTaskResult(
-          two.task.taskId,
-          CallToolResultSchema
-        )
-      ]);
-      const observedRevision = (await observeCommandWorkspaceRevision(scope.workspace, undefined, true)).revision;
-      assert.ok(observedRevision);
-      for (const response of results) {
-        const result = response.structuredContent as CommandResult;
-        assert.equal(result.status, "succeeded");
-        assert.equal(result.stdout, "shared");
-        assert.equal(result.inputFreshness, "unchanged");
-        assert.equal(result.workspaceRevision, observedRevision);
-        assert.equal(result.cleanupVerified, true);
-        assert.equal(result.workspaceMayHaveChanged, false);
-      }
-      assert.equal(launches, 1);
-      assert.equal(acquisitions, 1);
-    } finally {
-      await Promise.allSettled(
-        frontends.map(async ({ created, client }) => {
-          await created.close();
-          await client.close();
-        })
-      );
-      rmSync(root, { recursive: true, force: true });
+        assert.equal(
+            goals.recordObservedCheck(binding, {
+                source: "gateway_command",
+                name: "test",
+                outcome: "passed"
+            }),
+            true
+        );
+        const released = Promise.withResolvers<void>();
+        let observedBeforeRelease = false;
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: {
+                    typecheck: {
+                        ...fixture,
+                        executable: "sh",
+                        args: ["-c", "printf modified > marker.txt; exit 3"],
+                        timeoutMs: 15_000
+                    }
+                }
+            }),
+            scope,
+            taskDirectory: taskDirectoryFixture(),
+            isAuthorized: () => true,
+            beginWorkspaceCommand: goals.beginWorkspaceCommand,
+            tryAcquireWorkspace: () =>
+                inertLease(() => {
+                    observedBeforeRelease = createChatgptGoalStore(goalStoreRoot).get(binding).goal?.verifiedChecks[0]?.stale === true;
+                    released.resolve();
+                })
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "failed-task-test", version: "1.0.0" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const augmented = await client.request(
+                {
+                    method: "tools/call",
+                    params: { name: "typecheck", arguments: {}, task: { ttl: 30_000 } }
+                },
+                createdTask
+            );
+            const taskId = augmented.task.taskId;
+            await released.promise;
+            assert.equal(observedBeforeRelease, true);
+            const result = await client.experimental.tasks.getTaskResult(taskId, CallToolResultSchema);
+            const payload = result.structuredContent as CommandResult;
+            const terminal = await client.experimental.tasks.getTask(taskId);
+            assert.equal(terminal.status, "failed");
+            assert.equal(payload.commandId, "typecheck");
+            assert.equal(payload.status, "failed");
+            assert.equal(payload.exitCode, 3);
+            assert.equal(readFileSync(path.join(scope.workspace, "marker.txt"), "utf8"), "modified");
+            assert.equal(payload.workspaceMayHaveChanged, true);
+            assert.equal(payload.cleanupVerified, true);
+            assert.ok(Number.isFinite(Date.parse(payload.settledAt ?? "")));
+            // The result agrees with the failed task: a tool-level error carrying
+            // the observed exit status, not a protocol error.
+            assert.equal(result.isError, true);
+        } finally {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+        }
     }
-  }
+);
+
+test(
+    "goal-scoped builds observe freshness without sharing execution",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+        timeout: 20_000
+    },
+    async () => {
+        const directory = path.join(tmpdir(), "autodev-command-goal-build-");
+        const root = realpathSync(mkdtempSync(directory));
+        const base = scopeFixture(root);
+        const node = realpathSync(process.execPath);
+        const scope = { ...base, toolchainRoots: [...base.toolchainRoots, path.dirname(node)] };
+        const scheduler = new CommandScheduler();
+        let hasGoal = false;
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: {
+                    build: {
+                        ...fixture,
+                        executable: "sh",
+                        args: ["-c", "sleep 0.5; if [ -f mutate ]; then printf compiled > artifact; fi"],
+                        executionClass: "workspace_mutation",
+                        timeoutMs: 10_000
+                    }
+                }
+            }),
+            scope,
+            taskDirectory: taskDirectoryFixture(),
+            scheduler,
+            allowGoalObservation: (commandId) => hasGoal && commandId === "build",
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => inertLease()
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "goal-build-observation-test", version: "1.0.0" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const build = async () => {
+                const response = await client.callTool({ name: "build", arguments: {} });
+                assert.notEqual(response.isError, true, JSON.stringify(response));
+                return response.structuredContent as CommandResult;
+            };
+            const outsideGoal = await build();
+            assert.equal(outsideGoal.inputFreshness, undefined);
+
+            hasGoal = true;
+            const observations = await Promise.all([build(), build()]);
+            const { revision } = await observeCommandWorkspaceRevision(scope.workspace);
+            assert.ok(revision);
+            for (const result of observations) {
+                assert.partialDeepStrictEqual(result, {
+                    status: "succeeded",
+                    inputFreshness: "unchanged",
+                    workspaceRevision: revision,
+                    cleanupVerified: true,
+                    workspaceMayHaveChanged: false
+                });
+            }
+            assert.equal(scheduler.snapshot().executionStarts, 3);
+            assert.equal(scheduler.snapshot().joinedRequests, 0);
+
+            writeFileSync(path.join(scope.workspace, "mutate"), "");
+            const changed = await build();
+            assert.partialDeepStrictEqual(changed, {
+                status: "succeeded",
+                inputFreshness: "changed",
+                workspaceMayHaveChanged: true
+            });
+            assert.equal(changed.workspaceRevision, undefined);
+        } finally {
+            await Promise.allSettled([created.close(), client.close()]);
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
+
+test(
+    "two independently admitted MCP clients join one real confined execution",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+        timeout: 40_000
+    },
+    async () => {
+        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-shared-")));
+        const base = scopeFixture(root);
+        const payload = path.join(base.workspace, "large-input");
+        writeFileSync(payload, "");
+        truncateSync(payload, 1024 ** 3 + 1);
+        const scope = {
+            ...base,
+            toolchainRoots: [...new Set([...base.toolchainRoots, path.dirname(realpathSync(process.execPath))])]
+        };
+        const scheduler = new CommandScheduler();
+        const running = Promise.withResolvers<void>();
+        let launches = 0;
+        let acquisitions = 0;
+        const sharedCatalogue = parseCommandCatalogue({
+            version: 1,
+            commands: {
+                typecheck: {
+                    ...fixture,
+                    executable: "sh",
+                    args: ["-c", "sleep 5; printf shared"],
+                    timeoutMs: 20_000,
+                    coalescing: "verified_inputs"
+                }
+            }
+        });
+        const frontends = ["first", "second"].map((name) => {
+            const taskDirectory = path.join(root, name);
+            mkdirSync(taskDirectory, { mode: 0o700 });
+            const created = createCommandsMcpServer({
+                role: "worker",
+                workspaceId: null,
+                catalogue: sharedCatalogue,
+                scope,
+                taskDirectory,
+                scheduler,
+                allowGoalObservation: (commandId) => commandId === "typecheck",
+                isAuthorized: () => true,
+                tryAcquireWorkspace: () => {
+                    acquisitions++;
+                    return {
+                        noteCommand() {
+                            launches++;
+                            running.resolve();
+                        },
+                        release() {}
+                    };
+                }
+            });
+            const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+            const client = new Client({ name, version: "1.0.0" });
+            return { created, client, clientTransport, serverTransport };
+        });
+        try {
+            for (const frontend of frontends) {
+                await frontend.created.server.connect(frontend.serverTransport);
+                await frontend.client.connect(frontend.clientTransport);
+            }
+            const first = frontends[0]!.client;
+            const second = frontends[1]!.client;
+            const submit = (client: Client) =>
+                client.request(
+                    {
+                        method: "tools/call",
+                        params: { name: "typecheck", arguments: {}, task: { ttl: 60_000 } }
+                    },
+                    createdTask
+                );
+            const one = await submit(first);
+            await running.promise;
+            const two = await submit(second);
+            assert.notEqual(one.task.taskId, two.task.taskId);
+            // The second independent store cannot retrieve the first task.
+            await assert.rejects(second.experimental.tasks.getTask(one.task.taskId));
+            const results = await Promise.all([
+                first.experimental.tasks.getTaskResult(one.task.taskId, CallToolResultSchema),
+                second.experimental.tasks.getTaskResult(two.task.taskId, CallToolResultSchema)
+            ]);
+            const observedRevision = (await observeCommandWorkspaceRevision(scope.workspace, undefined, true)).revision;
+            assert.ok(observedRevision);
+            for (const response of results) {
+                const result = response.structuredContent as CommandResult;
+                assert.equal(result.status, "succeeded");
+                assert.equal(result.stdout, "shared");
+                assert.equal(result.inputFreshness, "unchanged");
+                assert.equal(result.workspaceRevision, observedRevision);
+                assert.equal(result.cleanupVerified, true);
+                assert.equal(result.workspaceMayHaveChanged, false);
+            }
+            assert.equal(launches, 1);
+            assert.equal(acquisitions, 1);
+        } finally {
+            await Promise.allSettled(
+                frontends.map(async ({ created, client }) => {
+                    await created.close();
+                    await client.close();
+                })
+            );
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
 );
 
 test("a command may be restricted to the workspaces it names", () => {
-  const definition = {
-    ...fixture,
-    workspaces: ["SimulatorLife/AutoDev"]
-  } satisfies CommandDefinition;
-  assert.equal(
-    isCommandEligibleInWorkspace(definition, "SimulatorLife/AutoDev"),
-    true
-  );
-  assert.equal(
-    isCommandEligibleInWorkspace(definition, "SimulatorLife/Other"),
-    false
-  );
-  assert.equal(isCommandEligibleInWorkspace(definition, null), false);
-  assert.equal(isCommandEligibleInWorkspace(fixture, null), true);
+    const definition = {
+        ...fixture,
+        workspaces: ["SimulatorLife/AutoDev"]
+    } satisfies CommandDefinition;
+    assert.equal(isCommandEligibleInWorkspace(definition, "SimulatorLife/AutoDev"), true);
+    assert.equal(isCommandEligibleInWorkspace(definition, "SimulatorLife/Other"), false);
+    assert.equal(isCommandEligibleInWorkspace(definition, null), false);
+    assert.equal(isCommandEligibleInWorkspace(fixture, null), true);
 });
 
 test("the approved catalogue may not live inside the workspace it authorizes", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-policy-"));
-  try {
-    const workspace = path.join(root, "workspace");
-    mkdirSync(workspace, { mode: 0o700 });
-    // The Runtime's own configuration root, outside every workspace.
-    const outside = path.join(root, "runtime-root");
-    mkdirSync(path.join(outside, "config"), { recursive: true });
-    const moduleDirectory = path.join(outside, "src", "mcp");
-    mkdirSync(moduleDirectory, { recursive: true });
-    const cataloguePath = path.join(outside, "config", "commands.json");
-    writeFileSync(cataloguePath, JSON.stringify(catalogue));
-    const resolved = approvedCataloguePath(moduleDirectory, workspace);
-    const expected = path.join(
-      realpathSync(path.join(outside, "config")),
-      "commands.json"
-    );
-    assert.equal(resolved, expected);
-    const editable = path.join(workspace, "commands.json");
-    writeFileSync(editable, JSON.stringify(catalogue));
-    rmSync(cataloguePath);
-    symlinkSync(editable, cataloguePath);
-    assert.throws(
-      () => approvedCataloguePath(moduleDirectory, workspace),
-      /inside the authorized workspace/u
-    );
-    rmSync(cataloguePath);
-    rmSync(path.join(outside, "config"), { recursive: true });
-    mkdirSync(path.join(workspace, "config"));
-    writeFileSync(
-      path.join(workspace, "config", "commands.json"),
-      JSON.stringify(catalogue)
-    );
-    symlinkSync(path.join(workspace, "config"), path.join(outside, "config"));
-    assert.throws(
-      () => approvedCataloguePath(moduleDirectory, workspace),
-      /symbolic link/u
-    );
-    // A catalogue inside the workspace is refused: an agent that can edit it
-    // would be editing its own authority.
-    const insideRoot = path.join(root, "inside-root");
-    mkdirSync(path.join(insideRoot, "config"), { recursive: true });
-    const insideModule = path.join(insideRoot, "src", "mcp");
-    mkdirSync(insideModule, { recursive: true });
-    writeFileSync(
-      path.join(insideRoot, "config", "commands.json"),
-      JSON.stringify(catalogue)
-    );
-    assert.throws(
-      () => approvedCataloguePath(insideModule, insideRoot),
-      /inside the authorized workspace/u
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-policy-"));
+    try {
+        const workspace = path.join(root, "workspace");
+        mkdirSync(workspace, { mode: 0o700 });
+        // The Runtime's own configuration root, outside every workspace.
+        const outside = path.join(root, "runtime-root");
+        mkdirSync(path.join(outside, "config"), { recursive: true });
+        const moduleDirectory = path.join(outside, "src", "mcp");
+        mkdirSync(moduleDirectory, { recursive: true });
+        const cataloguePath = path.join(outside, "config", "commands.json");
+        writeFileSync(cataloguePath, JSON.stringify(catalogue));
+        const resolved = approvedCataloguePath(moduleDirectory, workspace);
+        const expected = path.join(realpathSync(path.join(outside, "config")), "commands.json");
+        assert.equal(resolved, expected);
+        const editable = path.join(workspace, "commands.json");
+        writeFileSync(editable, JSON.stringify(catalogue));
+        rmSync(cataloguePath);
+        symlinkSync(editable, cataloguePath);
+        assert.throws(() => approvedCataloguePath(moduleDirectory, workspace), /inside the authorized workspace/u);
+        rmSync(cataloguePath);
+        rmSync(path.join(outside, "config"), { recursive: true });
+        mkdirSync(path.join(workspace, "config"));
+        writeFileSync(path.join(workspace, "config", "commands.json"), JSON.stringify(catalogue));
+        symlinkSync(path.join(workspace, "config"), path.join(outside, "config"));
+        assert.throws(() => approvedCataloguePath(moduleDirectory, workspace), /symbolic link/u);
+        // A catalogue inside the workspace is refused: an agent that can edit it
+        // would be editing its own authority.
+        const insideRoot = path.join(root, "inside-root");
+        mkdirSync(path.join(insideRoot, "config"), { recursive: true });
+        const insideModule = path.join(insideRoot, "src", "mcp");
+        mkdirSync(insideModule, { recursive: true });
+        writeFileSync(path.join(insideRoot, "config", "commands.json"), JSON.stringify(catalogue));
+        assert.throws(() => approvedCataloguePath(insideModule, insideRoot), /inside the authorized workspace/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("replacing the approved catalogue revokes the grant", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoke-"));
-  try {
-    const cataloguePath = path.join(root, "commands.json");
-    writeFileSync(cataloguePath, JSON.stringify(catalogue));
-    const grant = createApprovedCatalogueGrant(cataloguePath);
-    assert.equal(grant.isAuthorized(), true);
-    assert.equal(
-      grant.digest,
-      catalogueDigest(readFileSync(cataloguePath, "utf8"))
-    );
-    writeFileSync(
-      cataloguePath,
-      JSON.stringify({
-        version: 1,
-        commands: {
-          fixture: { ...fixture, executable: "sh" }
-        }
-      })
-    );
-    assert.equal(grant.isAuthorized(), false);
-    // A revoked revision cannot regain authority even if restored.
-    writeFileSync(cataloguePath, JSON.stringify(catalogue));
-    assert.equal(grant.isAuthorized(), false);
-    rmSync(cataloguePath);
-    assert.equal(grant.isAuthorized(), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoke-"));
+    try {
+        const cataloguePath = path.join(root, "commands.json");
+        writeFileSync(cataloguePath, JSON.stringify(catalogue));
+        const grant = createApprovedCatalogueGrant(cataloguePath);
+        assert.equal(grant.isAuthorized(), true);
+        assert.equal(grant.digest, catalogueDigest(readFileSync(cataloguePath, "utf8")));
+        writeFileSync(
+            cataloguePath,
+            JSON.stringify({
+                version: 1,
+                commands: {
+                    fixture: { ...fixture, executable: "sh" }
+                }
+            })
+        );
+        assert.equal(grant.isAuthorized(), false);
+        // A revoked revision cannot regain authority even if restored.
+        writeFileSync(cataloguePath, JSON.stringify(catalogue));
+        assert.equal(grant.isAuthorized(), false);
+        rmSync(cataloguePath);
+        assert.equal(grant.isAuthorized(), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("an approved catalogue that declares a key twice grants nothing", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-duplicate-"));
-  try {
-    const cataloguePath = path.join(root, "commands.json");
-    writeFileSync(
-      cataloguePath,
-      JSON.stringify(catalogue).replace(
-        '"commands":{',
-        `"commands":{"fixture":${JSON.stringify({ ...fixture, executable: "sh" })},`
-      ),
-      { mode: 0o600 }
-    );
-    assert.throws(
-      () => createApprovedCatalogueGrant(cataloguePath),
-      (error: unknown) =>
-        error instanceof CommandCatalogueError &&
-        error.code === "DUPLICATE_CATALOGUE_KEY"
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-duplicate-"));
+    try {
+        const cataloguePath = path.join(root, "commands.json");
+        writeFileSync(
+            cataloguePath,
+            JSON.stringify(catalogue).replace('"commands":{', `"commands":{"fixture":${JSON.stringify({ ...fixture, executable: "sh" })},`),
+            { mode: 0o600 }
+        );
+        assert.throws(
+            () => createApprovedCatalogueGrant(cataloguePath),
+            (error: unknown) => error instanceof CommandCatalogueError && error.code === "DUPLICATE_CATALOGUE_KEY"
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("approved catalogue reads reject symlinks, shared hard links and writable modes", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-file-"));
-  try {
-    const original = path.join(root, "original.json");
-    const approved = path.join(root, "commands.json");
-    writeFileSync(original, JSON.stringify(catalogue), { mode: 0o600 });
-    symlinkSync(original, approved);
-    assert.throws(() => createApprovedCatalogueGrant(approved));
-    rmSync(approved);
-    linkSync(original, approved);
-    assert.throws(
-      () => createApprovedCatalogueGrant(approved),
-      /protected regular file/u
-    );
-    rmSync(original);
-    const grant = createApprovedCatalogueGrant(approved);
-    chmodSync(approved, 0o666);
-    assert.equal(grant.isAuthorized(), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-file-"));
+    try {
+        const original = path.join(root, "original.json");
+        const approved = path.join(root, "commands.json");
+        writeFileSync(original, JSON.stringify(catalogue), { mode: 0o600 });
+        symlinkSync(original, approved);
+        assert.throws(() => createApprovedCatalogueGrant(approved));
+        rmSync(approved);
+        linkSync(original, approved);
+        assert.throws(() => createApprovedCatalogueGrant(approved), /protected regular file/u);
+        rmSync(original);
+        const grant = createApprovedCatalogueGrant(approved);
+        chmodSync(approved, 0o666);
+        assert.equal(grant.isAuthorized(), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("approved catalogue reads are bounded and private state directories cannot redirect", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
-  try {
-    const approved = path.join(root, "commands.json");
-    writeFileSync(approved, Buffer.alloc(1024 * 1024 + 1), { mode: 0o600 });
-    assert.throws(() => createApprovedCatalogueGrant(approved), /size limit/u);
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
+    try {
+        const approved = path.join(root, "commands.json");
+        writeFileSync(approved, Buffer.alloc(1024 * 1024 + 1), { mode: 0o600 });
+        assert.throws(() => createApprovedCatalogueGrant(approved), /size limit/u);
 
-    const workspaceKey = commandWorkspaceKey(root);
-    const run = path.join(root, "run");
-    const scratch = commandScratchRoot(run, workspaceKey);
-    assert.equal(
-      scratch,
-      path.join(realpathSync(run), "command-scratch", workspaceKey)
-    );
-    const redirectedRun = path.join(root, "redirected-run");
-    symlinkSync(run, redirectedRun);
-    assert.throws(
-      () => commandScratchRoot(redirectedRun, workspaceKey),
-      /must not redirect/u
-    );
-    assert.throws(
-      () => createWorkspaceLease(redirectedRun, workspaceKey),
-      /must not redirect/u
-    );
-    chmodSync(run, 0o777);
-    assert.throws(
-      () => createWorkspaceLease(run, workspaceKey),
-      /must not redirect/u
-    );
-    chmodSync(run, 0o700);
-    assert.throws(() => commandCacheRoot(run, ".."), /workspace key/u);
-    const outside = path.join(root, "outside");
-    mkdirSync(outside, { mode: 0o700 });
-    symlinkSync(outside, path.join(run, "command-cache"));
-    assert.throws(
-      () => commandCacheRoot(run, workspaceKey),
-      /must not redirect/u
-    );
-    rmSync(scratch, { recursive: true });
-    symlinkSync(outside, scratch);
-    assert.throws(
-      () => commandScratchRoot(run, workspaceKey),
-      /must not redirect/u
-    );
+        const workspaceKey = commandWorkspaceKey(root);
+        const run = path.join(root, "run");
+        const scratch = commandScratchRoot(run, workspaceKey);
+        assert.equal(scratch, path.join(realpathSync(run), "command-scratch", workspaceKey));
+        const redirectedRun = path.join(root, "redirected-run");
+        symlinkSync(run, redirectedRun);
+        assert.throws(() => commandScratchRoot(redirectedRun, workspaceKey), /must not redirect/u);
+        assert.throws(() => createWorkspaceLease(redirectedRun, workspaceKey), /must not redirect/u);
+        chmodSync(run, 0o777);
+        assert.throws(() => createWorkspaceLease(run, workspaceKey), /must not redirect/u);
+        chmodSync(run, 0o700);
+        assert.throws(() => commandCacheRoot(run, ".."), /workspace key/u);
+        const outside = path.join(root, "outside");
+        mkdirSync(outside, { mode: 0o700 });
+        symlinkSync(outside, path.join(run, "command-cache"));
+        assert.throws(() => commandCacheRoot(run, workspaceKey), /must not redirect/u);
+        rmSync(scratch, { recursive: true });
+        symlinkSync(outside, scratch);
+        assert.throws(() => commandScratchRoot(run, workspaceKey), /must not redirect/u);
 
-    // The durable task records live in their own private scope, named by the
-    // role and the workspace, so one role's records are never another's.
-    const tasks = commandTaskRoot(run, "worker", workspaceKey);
-    assert.equal(
-      tasks,
-      path.join(realpathSync(run), "command-tasks", `worker-${workspaceKey}`)
-    );
-    assert.equal(statSync(tasks).mode & 0o077, 0);
-    assert.notEqual(commandTaskRoot(run, "validator", workspaceKey), tasks);
-    assert.throws(
-      () => commandTaskRoot(run, "../escape", workspaceKey),
-      /role/u
-    );
-    assert.throws(() => commandTaskRoot(run, "worker", ".."), /workspace key/u);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+        // The durable task records live in their own private scope, named by the
+        // role and the workspace, so one role's records are never another's.
+        const tasks = commandTaskRoot(run, "worker", workspaceKey);
+        assert.equal(tasks, path.join(realpathSync(run), "command-tasks", `worker-${workspaceKey}`));
+        assert.equal(statSync(tasks).mode & 0o077, 0);
+        assert.notEqual(commandTaskRoot(run, "validator", workspaceKey), tasks);
+        assert.throws(() => commandTaskRoot(run, "../escape", workspaceKey), /role/u);
+        assert.throws(() => commandTaskRoot(run, "worker", ".."), /workspace key/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 const NOTIFYUTIL = "/usr/bin/notifyutil";
 
 test(
-  "a confined command cannot reach a host IPC service",
-  {
-    skip:
-      process.platform !== "darwin" ||
-      !existsSync("/usr/bin/sandbox-exec") ||
-      !existsSync(NOTIFYUTIL)
-  },
-  async () => {
-    // Positive control: the host's notification service answers outside the
-    // sandbox, so a refusal inside it is the profile's doing.
-    const host = spawnSync(NOTIFYUTIL, ["-g", "com.apple.system.timezone"], {
-      encoding: "utf8"
-    });
-    assert.match(host.stdout, /^com\.apple\.system\.timezone \d+$/mu);
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-ipc-"));
-    try {
-      const scope = scopeFixture(root);
-      const ipcScope: ApprovedCommandScope = {
-        ...scope,
-        executables: {
-          ...scope.executables,
-          notifyutil: realpathSync(NOTIFYUTIL)
+    "a confined command cannot reach a host IPC service",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") || !existsSync(NOTIFYUTIL)
+    },
+    async () => {
+        // Positive control: the host's notification service answers outside the
+        // sandbox, so a refusal inside it is the profile's doing.
+        const host = spawnSync(NOTIFYUTIL, ["-g", "com.apple.system.timezone"], {
+            encoding: "utf8"
+        });
+        assert.match(host.stdout, /^com\.apple\.system\.timezone \d+$/mu);
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-ipc-"));
+        try {
+            const scope = scopeFixture(root);
+            const ipcScope: ApprovedCommandScope = {
+                ...scope,
+                executables: {
+                    ...scope.executables,
+                    notifyutil: realpathSync(NOTIFYUTIL)
+                }
+            };
+            const definition = {
+                ...fixture,
+                executable: "notifyutil",
+                args: ["-g", "com.apple.system.timezone"]
+            };
+            const result = await runApprovedCommand("fixture", definition, definition.args, ipcScope, new AbortController().signal);
+            // notifyutil exits 0 either way; the Mach lookup's failure is what
+            // it reports.
+            assert.doesNotMatch(result.stdout, /^com\.apple\.system\.timezone \d+$/mu);
+            assert.match(result.stdout + result.stderr, /Failed/u);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
         }
-      };
-      const definition = {
-        ...fixture,
-        executable: "notifyutil",
-        args: ["-g", "com.apple.system.timezone"]
-      };
-      const result = await runApprovedCommand(
-        "fixture",
-        definition,
-        definition.args,
-        ipcScope,
-        new AbortController().signal
-      );
-      // notifyutil exits 0 either way; the Mach lookup's failure is what
-      // it reports.
-      assert.doesNotMatch(
-        result.stdout,
-        /^com\.apple\.system\.timezone \d+$/mu
-      );
-      assert.match(result.stdout + result.stderr, /Failed/u);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
     }
-  }
 );
 
 test("the command profile denies the network, the host and the credentials", () => {
-  const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", [
-    "/toolchain"
-  ]);
-  assert.match(profile, /\(deny default\)/u);
-  assert.match(profile, /\(subpath "\/workspace"\)/u);
-  assert.match(profile, /\(subpath "\/scratch"\)/u);
-  assert.match(profile, /\(subpath "\/cache"\)/u);
-  assert.doesNotMatch(profile, /\(allow (?:network|mach-lookup|ipc)/u);
-  assert.doesNotMatch(profile, /\(allow file-read\*\)/u);
-  assert.match(profile, /\\\.env/u);
-  assert.match(profile, /\\\.ssh/u);
-  assert.match(profile, /\\\.codex/u);
-  assert.match(profile, /\\\.autodev/u);
-  // The only writable roots are the workspace and the Runtime's own roots.
-  const writeRule = profile
-    .split("\n")
-    .find((line) => line.startsWith("(allow file-write*"))!;
-  assert.match(writeRule, /\(subpath "\/workspace"\)/u);
-  assert.match(writeRule, /\(subpath "\/scratch"\)/u);
-  assert.match(writeRule, /\(subpath "\/cache"\)/u);
+    const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"]);
+    assert.match(profile, /\(deny default\)/u);
+    assert.match(profile, /\(subpath "\/workspace"\)/u);
+    assert.match(profile, /\(subpath "\/scratch"\)/u);
+    assert.match(profile, /\(subpath "\/cache"\)/u);
+    assert.doesNotMatch(profile, /\(allow (?:network|mach-lookup|ipc)/u);
+    assert.doesNotMatch(profile, /\(allow file-read\*\)/u);
+    assert.match(profile, /\\\.env/u);
+    assert.match(profile, /\\\.ssh/u);
+    assert.match(profile, /\\\.codex/u);
+    assert.match(profile, /\\\.autodev/u);
+    // The only writable roots are the workspace and the Runtime's own roots.
+    const writeRule = profile.split("\n").find((line) => line.startsWith("(allow file-write*"))!;
+    assert.match(writeRule, /\(subpath "\/workspace"\)/u);
+    assert.match(writeRule, /\(subpath "\/scratch"\)/u);
+    assert.match(writeRule, /\(subpath "\/cache"\)/u);
 });
 
 test("only a dependency install may reach the network, and only the registry proxy", () => {
-  const profile = commandSandboxProfile(
-    "/workspace",
-    "/scratch",
-    "/cache",
-    ["/toolchain"],
-    { registryPort: 4321 }
-  );
-  // Seatbelt accepts only `*` or `localhost` as a remote host ("host must be
-  // * or localhost in network address"), so loopback is spelled `localhost`.
-  assert.match(
-    profile,
-    /\(allow network-outbound \(remote ip "localhost:4321"\)\)/u
-  );
-  assert.doesNotMatch(profile, /\(allow network-outbound \(remote ip "\*"/u);
-  assert.doesNotMatch(profile, /\(allow network\*/u);
+    const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"], { registryPort: 4321 });
+    // Seatbelt accepts only `*` or `localhost` as a remote host ("host must be
+    // * or localhost in network address"), so loopback is spelled `localhost`.
+    assert.match(profile, /\(allow network-outbound \(remote ip "localhost:4321"\)\)/u);
+    assert.doesNotMatch(profile, /\(allow network-outbound \(remote ip "\*"/u);
+    assert.doesNotMatch(profile, /\(allow network\*/u);
 });
 
 test("a command's environment carries no operator credentials and no host paths", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-env-"));
-  try {
-    const scope = scopeFixture(root);
-    const prepared = prepareCommand(scope, fixture);
-    assert.equal(prepared.cwd, realpathSync(scope.workspace));
-    const scratch = realpathSync(scope.scratch);
-    const cache = realpathSync(scope.cache);
-    assert.equal(prepared.env.HOME, scratch);
-    assert.equal(prepared.env.TMPDIR, scratch);
-    assert.equal(prepared.env.XDG_CACHE_HOME, path.join(cache, "xdg"));
-    assert.equal(prepared.env.CI, "1");
-    // No operator secret, tunnel token or provider credential is inherited.
-    for (const forbidden of [
-      "OPENAI_API_KEY",
-      "ANTHROPIC_API_KEY",
-      "CODEX_ROUTER_OPENCLI_API_KEY",
-      "SSH_AUTH_SOCK",
-      "AWS_ACCESS_KEY_ID",
-      "NPM_TOKEN"
-    ]) {
-      assert.equal(prepared.env[forbidden], undefined);
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-env-"));
+    try {
+        const scope = scopeFixture(root);
+        const prepared = prepareCommand(scope, fixture);
+        assert.equal(prepared.cwd, realpathSync(scope.workspace));
+        const scratch = realpathSync(scope.scratch);
+        const cache = realpathSync(scope.cache);
+        assert.equal(prepared.env.HOME, scratch);
+        assert.equal(prepared.env.TMPDIR, scratch);
+        assert.equal(prepared.env.XDG_CACHE_HOME, path.join(cache, "xdg"));
+        assert.equal(prepared.env.CI, "1");
+        // No operator secret, tunnel token or provider credential is inherited.
+        for (const forbidden of [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "CODEX_ROUTER_OPENCLI_API_KEY",
+            "SSH_AUTH_SOCK",
+            "AWS_ACCESS_KEY_ID",
+            "NPM_TOKEN"
+        ]) {
+            assert.equal(prepared.env[forbidden], undefined);
+        }
+        assert.equal(prepared.env.npm_config_update_notifier, "false");
+        assert.equal(prepared.env.npm_config_audit, "false");
+        // Git is configured to read no host configuration at all: the operator's
+        // global file names credential helpers and commit templates outside every
+        // workspace, and the system file is host configuration.
+        assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
+        assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
+        assert.equal(prepared.env.GIT_CONFIG_COUNT, "1");
+        assert.equal(prepared.env.GIT_CONFIG_KEY_0, "core.fsmonitor");
+        assert.equal(prepared.env.GIT_CONFIG_VALUE_0, "false");
+        assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
+        // Without an identity of its own, a confined command cannot commit.
+        assert.equal(prepared.env.GIT_AUTHOR_NAME, undefined);
+        assert.equal(prepared.env.GIT_COMMITTER_EMAIL, undefined);
+        // The workspace root is not on the PATH of the confined process; only
+        // the project's own tool directory is, so a project script can resolve
+        // the tools it declares.
+        const pathEntries = new Set(prepared.env.PATH!.split(path.delimiter));
+        const physicalWorkspace = realpathSync(scope.workspace);
+        assert.ok(!pathEntries.has(physicalWorkspace));
+        assert.ok(pathEntries.has(path.join(physicalWorkspace, "node_modules", ".bin")));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-    assert.equal(prepared.env.npm_config_update_notifier, "false");
-    assert.equal(prepared.env.npm_config_audit, "false");
-    // Git is configured to read no host configuration at all: the operator's
-    // global file names credential helpers and commit templates outside every
-    // workspace, and the system file is host configuration.
-    assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
-    assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
-    assert.equal(prepared.env.GIT_CONFIG_COUNT, "1");
-    assert.equal(prepared.env.GIT_CONFIG_KEY_0, "core.fsmonitor");
-    assert.equal(prepared.env.GIT_CONFIG_VALUE_0, "false");
-    assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
-    // Without an identity of its own, a confined command cannot commit.
-    assert.equal(prepared.env.GIT_AUTHOR_NAME, undefined);
-    assert.equal(prepared.env.GIT_COMMITTER_EMAIL, undefined);
-    // The workspace root is not on the PATH of the confined process; only
-    // the project's own tool directory is, so a project script can resolve
-    // the tools it declares.
-    const pathEntries = new Set(prepared.env.PATH!.split(path.delimiter));
-    const physicalWorkspace = realpathSync(scope.workspace);
-    assert.ok(!pathEntries.has(physicalWorkspace));
-    assert.ok(
-      pathEntries.has(path.join(physicalWorkspace, "node_modules", ".bin"))
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("only a Git workspace mutation receives the Runtime commit identity", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-identity-"));
-  try {
-    const scope = scopeFixture(root);
-    const identity = {
-      GIT_AUTHOR_NAME: "AutoDev Agent (worker)",
-      GIT_AUTHOR_EMAIL: "autodev-worker-other@agents.autodev.local",
-      GIT_COMMITTER_NAME: "AutoDev Agent (worker)",
-      GIT_COMMITTER_EMAIL: "autodev-worker-other@agents.autodev.local"
-    };
-    const git = resolveTrustedExecutables(["git"]);
-    const commitScope = {
-      ...scope,
-      commitIdentityEnv: identity,
-      executables: { ...scope.executables, ...git.executables },
-      toolchainRoots: [
-        ...new Set([...scope.toolchainRoots, ...git.toolchainRoots])
-      ]
-    };
-    const mutation = prepareCommand(commitScope, {
-      ...fixture,
-      executable: "git",
-      args: ["commit", "-m", "Fixture commit"],
-      executionClass: "workspace_mutation"
-    });
-    const inspection = prepareCommand(commitScope, {
-      ...fixture,
-      executable: "git",
-      args: ["status", "--short"],
-      concurrency: "read_only"
-    });
-    const validation = prepareCommand(commitScope, fixture);
-    for (const [name, value] of Object.entries(identity)) {
-      assert.equal(mutation.env[name], value);
-      assert.equal(inspection.env[name], undefined);
-      assert.equal(validation.env[name], undefined);
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-identity-"));
+    try {
+        const scope = scopeFixture(root);
+        const identity = {
+            GIT_AUTHOR_NAME: "AutoDev Agent (worker)",
+            GIT_AUTHOR_EMAIL: "autodev-worker-other@agents.autodev.local",
+            GIT_COMMITTER_NAME: "AutoDev Agent (worker)",
+            GIT_COMMITTER_EMAIL: "autodev-worker-other@agents.autodev.local"
+        };
+        const git = resolveTrustedExecutables(["git"]);
+        const commitScope = {
+            ...scope,
+            commitIdentityEnv: identity,
+            executables: { ...scope.executables, ...git.executables },
+            toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
+        };
+        const mutation = prepareCommand(commitScope, {
+            ...fixture,
+            executable: "git",
+            args: ["commit", "-m", "Fixture commit"],
+            executionClass: "workspace_mutation"
+        });
+        const inspection = prepareCommand(commitScope, {
+            ...fixture,
+            executable: "git",
+            args: ["status", "--short"],
+            concurrency: "read_only"
+        });
+        const validation = prepareCommand(commitScope, fixture);
+        for (const [name, value] of Object.entries(identity)) {
+            assert.equal(mutation.env[name], value);
+            assert.equal(inspection.env[name], undefined);
+            assert.equal(validation.env[name], undefined);
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test(
-  "a confined command cannot read the operator's Git configuration",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-gitconfig-"));
-    try {
-      const scope = scopeFixture(root);
-      const home = process.env.HOME ?? "";
-      const globalConfig = path.join(home, ".gitconfig");
-      assert.ok(
-        existsSync(globalConfig),
-        "the operator's Git configuration is the subject of this test"
-      );
-      const definition: CommandDefinition = {
-        ...fixture,
-        executable: "sh",
-        args: ["-c", `cat ${JSON.stringify(globalConfig)}`]
-      };
-      const result = await runApprovedCommand(
-        "probe",
-        definition,
-        definition.args,
-        scope,
-        new AbortController().signal
-      );
-      // The file is outside every admitted root, so the read is refused and
-      // the configuration never reaches the command.
-      assert.equal(result.status, "failed");
-      assert.equal(result.stdout, "");
-      assert.doesNotMatch(result.stderr, /helper\s*=/u);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    "a confined command cannot read the operator's Git configuration",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-gitconfig-"));
+        try {
+            const scope = scopeFixture(root);
+            const home = process.env.HOME ?? "";
+            const globalConfig = path.join(home, ".gitconfig");
+            assert.ok(existsSync(globalConfig), "the operator's Git configuration is the subject of this test");
+            const definition: CommandDefinition = {
+                ...fixture,
+                executable: "sh",
+                args: ["-c", `cat ${JSON.stringify(globalConfig)}`]
+            };
+            const result = await runApprovedCommand("probe", definition, definition.args, scope, new AbortController().signal);
+            // The file is outside every admitted root, so the read is refused and
+            // the configuration never reaches the command.
+            assert.equal(result.status, "failed");
+            assert.equal(result.stdout, "");
+            assert.doesNotMatch(result.stderr, /helper\s*=/u);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     }
-  }
 );
 
 test("a scope that overlaps a protected root, or an unapproved executable, is refused", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
-  try {
-    const scope = scopeFixture(root);
-    assert.throws(
-      () => prepareCommand(scope, { ...fixture, executable: "unknown" }),
-      /not been approved/u
-    );
-    // The scratch may not be the workspace, and the workspace may not be the
-    // filesystem root.
-    assert.throws(
-      () => prepareCommand({ ...scope, scratch: scope.workspace }, fixture),
-      /overlaps/u
-    );
-    assert.throws(
-      () => prepareCommand({ ...scope, workspace: "/" }, fixture),
-      /overlaps|not a directory/u
-    );
-    // Dependency installation needs an approved egress, and without one it
-    // is refused rather than silently allowed.
-    assert.throws(
-      () =>
-        prepareCommand(scope, {
-          ...fixture,
-          executionClass: "dependency_install"
-        }),
-      /egress|package-registry/u
-    );
-    const withRegistry = {
-      ...scope,
-      registryEndpoint: "http://127.0.0.1:5555"
-    };
-    const prepared = prepareCommand(withRegistry, {
-      ...fixture,
-      executionClass: "dependency_install"
-    });
-    assert.equal(prepared.env.npm_config_registry, "http://127.0.0.1:5555");
-    for (const registryEndpoint of [
-      "http://example.invalid:5555",
-      "https://127.0.0.1:5555",
-      "http://user@127.0.0.1:5555",
-      "http://127.0.0.1:5555/path",
-      "http://127.0.0.1:5555/?token=fixture"
-    ]) {
-      assert.throws(
-        () =>
-          prepareCommand(
-            { ...scope, registryEndpoint },
-            { ...fixture, executionClass: "dependency_install" }
-          ),
-        /loopback registry endpoint/u
-      );
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
+    try {
+        const scope = scopeFixture(root);
+        assert.throws(() => prepareCommand(scope, { ...fixture, executable: "unknown" }), /not been approved/u);
+        // The scratch may not be the workspace, and the workspace may not be the
+        // filesystem root.
+        assert.throws(() => prepareCommand({ ...scope, scratch: scope.workspace }, fixture), /overlaps/u);
+        assert.throws(() => prepareCommand({ ...scope, workspace: "/" }, fixture), /overlaps|not a directory/u);
+        // Dependency installation needs an approved egress, and without one it
+        // is refused rather than silently allowed.
+        assert.throws(
+            () =>
+                prepareCommand(scope, {
+                    ...fixture,
+                    executionClass: "dependency_install"
+                }),
+            /egress|package-registry/u
+        );
+        const withRegistry = {
+            ...scope,
+            registryEndpoint: "http://127.0.0.1:5555"
+        };
+        const prepared = prepareCommand(withRegistry, {
+            ...fixture,
+            executionClass: "dependency_install"
+        });
+        assert.equal(prepared.env.npm_config_registry, "http://127.0.0.1:5555");
+        for (const registryEndpoint of [
+            "http://example.invalid:5555",
+            "https://127.0.0.1:5555",
+            "http://user@127.0.0.1:5555",
+            "http://127.0.0.1:5555/path",
+            "http://127.0.0.1:5555/?token=fixture"
+        ]) {
+            assert.throws(
+                () => prepareCommand({ ...scope, registryEndpoint }, { ...fixture, executionClass: "dependency_install" }),
+                /loopback registry endpoint/u
+            );
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("trusted executables never resolve out of the workspace", () => {
-  const resolved = resolveTrustedExecutables(["git"]);
-  assert.ok(path.isAbsolute(resolved.executables.git!));
-  assert.ok(resolved.toolchainRoots.length > 0);
-  const filesystemRoot = path.parse(path.resolve("/")).root;
-  assert.ok(!resolved.toolchainRoots.includes(filesystemRoot));
-  const partial = resolveTrustedExecutables([
-    "git",
-    "definitely-not-installed-xyz",
-    ".",
-    ".."
-  ]);
-  assert.equal(partial.executables.git, resolved.executables.git);
-  assert.deepEqual(Object.keys(partial.executables), ["git"]);
-  assert.deepEqual(partial.toolchainRoots, resolved.toolchainRoots);
+    const resolved = resolveTrustedExecutables(["git"]);
+    assert.ok(path.isAbsolute(resolved.executables.git!));
+    assert.ok(resolved.toolchainRoots.length > 0);
+    const filesystemRoot = path.parse(path.resolve("/")).root;
+    assert.ok(!resolved.toolchainRoots.includes(filesystemRoot));
+    const partial = resolveTrustedExecutables(["git", "definitely-not-installed-xyz", ".", ".."]);
+    assert.equal(partial.executables.git, resolved.executables.git);
+    assert.deepEqual(Object.keys(partial.executables), ["git"]);
+    assert.deepEqual(partial.toolchainRoots, resolved.toolchainRoots);
 });
 
 test(
-  "the confined PATH prefers an admitted Runtime Node over workspace shims",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-node-path-"));
-    try {
-      const scope = scopeFixture(root);
-      const nodeDirectory = path.dirname(realpathSync(process.execPath));
-      const prepared = prepareCommand(
-        { ...scope, toolchainRoots: [...scope.toolchainRoots, nodeDirectory] },
-        fixture
-      );
-      const entries = prepared.env.PATH!.split(path.delimiter);
-      const workspaceBin = path.join(
-        realpathSync(scope.workspace),
-        "node_modules",
-        ".bin"
-      );
-      assert.equal(entries[0], nodeDirectory);
-      assert.ok(entries.indexOf(workspaceBin) > entries.indexOf("/usr/bin"));
-      assert.ok(entries.indexOf(workspaceBin) > entries.indexOf(nodeDirectory));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    "the confined PATH prefers an admitted Runtime Node over workspace shims",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-node-path-"));
+        try {
+            const scope = scopeFixture(root);
+            const nodeDirectory = path.dirname(realpathSync(process.execPath));
+            const prepared = prepareCommand({ ...scope, toolchainRoots: [...scope.toolchainRoots, nodeDirectory] }, fixture);
+            const entries = prepared.env.PATH!.split(path.delimiter);
+            const workspaceBin = path.join(realpathSync(scope.workspace), "node_modules", ".bin");
+            assert.equal(entries[0], nodeDirectory);
+            assert.ok(entries.indexOf(workspaceBin) > entries.indexOf("/usr/bin"));
+            assert.ok(entries.indexOf(workspaceBin) > entries.indexOf(nodeDirectory));
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     }
-  }
 );
 
 test("workspace keys are physical, stable and shared across symlink aliases", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-key-"));
-  try {
-    const one = path.join(root, "one");
-    const two = path.join(root, "two");
-    const alias = path.join(root, "alias");
-    mkdirSync(one);
-    mkdirSync(two);
-    symlinkSync(one, alias);
-    assert.equal(commandWorkspaceKey(one), commandWorkspaceKey(alias));
-    assert.notEqual(commandWorkspaceKey(one), commandWorkspaceKey(two));
-    assert.throws(() => commandWorkspaceKey(path.join(root, "missing")));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-key-"));
+    try {
+        const one = path.join(root, "one");
+        const two = path.join(root, "two");
+        const alias = path.join(root, "alias");
+        mkdirSync(one);
+        mkdirSync(two);
+        symlinkSync(one, alias);
+        assert.equal(commandWorkspaceKey(one), commandWorkspaceKey(alias));
+        assert.notEqual(commandWorkspaceKey(one), commandWorkspaceKey(two));
+        assert.throws(() => commandWorkspaceKey(path.join(root, "missing")));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("the admitted command workspace cannot be redirected after scope resolution", () => {
-  const root = mkdtempSync(
-    path.join(tmpdir(), "autodev-command-workspace-identity-")
-  );
-  try {
-    const workspace = path.join(root, "workspace");
-    const other = path.join(root, "other");
-    const runtimeRoot = path.join(root, "runtime");
-    const moduleDirectory = path.join(runtimeRoot, "src", "mcp");
-    mkdirSync(workspace);
-    mkdirSync(other);
-    mkdirSync(moduleDirectory, { recursive: true });
-    mkdirSync(path.join(runtimeRoot, "config"));
-    writeFileSync(
-      path.join(runtimeRoot, "config", "commands.json"),
-      JSON.stringify({
-        version: 1,
-        commands: {
-          git_status: { ...fixture, executable: "git", args: ["status"] },
-          test: { ...fixture, executable: "definitely-not-installed-xyz" }
-        }
-      })
-    );
-    const alias = path.join(root, "alias");
-    symlinkSync(workspace, alias);
-    const options = {
-      moduleDirectory,
-      env: { HOME: root, AUTODEV_HOME: runtimeRoot },
-      args: ["--role", "worker", "--workspace", alias]
-    };
-    assert.throws(
-      () =>
-        resolveCommandsScope({
-          ...options,
-          env: { HOME: root, AUTODEV_HOME: workspace }
-        }),
-      /overlaps the authorized workspace/u
-    );
-    assert.throws(
-      () =>
-        resolveCommandsScope({
-          ...options,
-          env: { HOME: root, AUTODEV_HOME: alias }
-        }),
-      /overlaps the authorized workspace/u
-    );
-    assert.equal(existsSync(path.join(workspace, "run")), false);
-    const resolved = resolveCommandsScope(options);
-    assert.equal(resolved.workspace, realpathSync(workspace));
-    assert.equal(
-      resolved.runDirectory,
-      realpathSync(path.join(runtimeRoot, "run"))
-    );
-    assert.ok(resolved.scope.executables.git);
-    assert.equal(
-      Object.hasOwn(resolved.scope.executables, "definitely-not-installed-xyz"),
-      false
-    );
-    assert.equal(resolved.isAuthorized(), true);
-    // Replacing the caller's alias does not change the pinned workspace.
-    rmSync(alias);
-    symlinkSync(other, alias);
-    assert.equal(resolved.isAuthorized(), true);
-    // Replacing private command state also invalidates admission.
-    const retiredScratch = resolved.scope.scratch + "-retired";
-    renameSync(resolved.scope.scratch, retiredScratch);
-    mkdirSync(resolved.scope.scratch, { mode: 0o700 });
-    assert.equal(resolved.isAuthorized(), false);
-    rmSync(resolved.scope.scratch, { recursive: true });
-    renameSync(retiredScratch, resolved.scope.scratch);
-    // Replacing the physical root itself revokes admission.
-    rmSync(workspace, { recursive: true });
-    symlinkSync(other, workspace);
-    assert.equal(resolved.isAuthorized(), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-workspace-identity-"));
+    try {
+        const workspace = path.join(root, "workspace");
+        const other = path.join(root, "other");
+        const runtimeRoot = path.join(root, "runtime");
+        const moduleDirectory = path.join(runtimeRoot, "src", "mcp");
+        mkdirSync(workspace);
+        mkdirSync(other);
+        mkdirSync(moduleDirectory, { recursive: true });
+        mkdirSync(path.join(runtimeRoot, "config"));
+        writeFileSync(
+            path.join(runtimeRoot, "config", "commands.json"),
+            JSON.stringify({
+                version: 1,
+                commands: {
+                    git_status: { ...fixture, executable: "git", args: ["status"] },
+                    test: { ...fixture, executable: "definitely-not-installed-xyz" }
+                }
+            })
+        );
+        const alias = path.join(root, "alias");
+        symlinkSync(workspace, alias);
+        const options = {
+            moduleDirectory,
+            env: { HOME: root, AUTODEV_HOME: runtimeRoot },
+            args: ["--role", "worker", "--workspace", alias]
+        };
+        assert.throws(
+            () =>
+                resolveCommandsScope({
+                    ...options,
+                    env: { HOME: root, AUTODEV_HOME: workspace }
+                }),
+            /overlaps the authorized workspace/u
+        );
+        assert.throws(
+            () =>
+                resolveCommandsScope({
+                    ...options,
+                    env: { HOME: root, AUTODEV_HOME: alias }
+                }),
+            /overlaps the authorized workspace/u
+        );
+        assert.equal(existsSync(path.join(workspace, "run")), false);
+        const resolved = resolveCommandsScope(options);
+        assert.equal(resolved.workspace, realpathSync(workspace));
+        assert.equal(resolved.runDirectory, realpathSync(path.join(runtimeRoot, "run")));
+        assert.ok(resolved.scope.executables.git);
+        assert.equal(Object.hasOwn(resolved.scope.executables, "definitely-not-installed-xyz"), false);
+        assert.equal(resolved.isAuthorized(), true);
+        // Replacing the caller's alias does not change the pinned workspace.
+        rmSync(alias);
+        symlinkSync(other, alias);
+        assert.equal(resolved.isAuthorized(), true);
+        // Replacing private command state also invalidates admission.
+        const retiredScratch = resolved.scope.scratch + "-retired";
+        renameSync(resolved.scope.scratch, retiredScratch);
+        mkdirSync(resolved.scope.scratch, { mode: 0o700 });
+        assert.equal(resolved.isAuthorized(), false);
+        rmSync(resolved.scope.scratch, { recursive: true });
+        renameSync(retiredScratch, resolved.scope.scratch);
+        // Replacing the physical root itself revokes admission.
+        rmSync(workspace, { recursive: true });
+        symlinkSync(other, workspace);
+        assert.equal(resolved.isAuthorized(), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("the registry proxy serves package metadata and tarballs, and nothing else", () => {
-  assert.equal(classifyRegistryPath("/pnpm"), "metadata");
-  assert.equal(classifyRegistryPath("/@scope%2fname"), "metadata");
-  assert.equal(classifyRegistryPath("/@scope%2Fname"), "metadata");
-  assert.equal(classifyRegistryPath("/@scope/name"), "metadata");
-  assert.equal(
-    classifyRegistryPath("/@scope/name/-/name-1.0.0.tgz"),
-    "tarball"
-  );
-  for (const path of [
-    "https://evil.example/pnpm",
-    "/pnpm/../secret",
-    "/pnpm/%2e%2e",
-    "/pnpm?secret=value",
-    "/pnpm/#fragment",
-    "/@scope%2f..",
-    "/@scope%2fname%2fother",
-    "/pnpm/-/foo%2fbar.tgz"
-  ]) {
-    assert.equal(classifyRegistryPath(path), null, path);
-  }
-  assert.equal(classifyRegistryPath("/pnpm/-/pnpm-1.0.0.tgz"), "tarball");
-  assert.equal(classifyRegistryPath("/-/ping"), null);
-  assert.equal(classifyRegistryPath("/-/npm/v1/security/audits"), null);
-  assert.equal(classifyRegistryPath("//evil.example/"), null);
-  const rewritten = rewriteRegistryUrls(
-    '{"dist":{"tarball":"https://registry.npmjs.org/pnpm/-/pnpm-1.0.0.tgz"}}',
-    "https://registry.npmjs.org",
-    "http://127.0.0.1:9999"
-  );
-  assert.match(
-    rewritten,
-    /http:\/\/127\.0\.0\.1:9999\/pnpm\/-\/pnpm-1\.0\.0\.tgz/u
-  );
-  assert.doesNotMatch(rewritten, /registry\.npmjs\.org/u);
-  const registry = "https://registry.npmjs.org";
-  const endpoint = "http://127.0.0.1:9999";
-  const metadata = {
-    description: registry,
-    versions: {
-      "1.0.0": { dist: { tarball: registry + "/pnpm/-/pnpm-1.0.0.tgz" } },
-      "2.0.0": {
-        dist: { tarball: registry + ".example.invalid/pnpm/-/pnpm-2.0.0.tgz" }
-      },
-      "3.0.0": {
-        dist: { tarball: registry + "/pnpm/-/pnpm-3.0.0.tgz?token=fixture" }
-      }
+    assert.equal(classifyRegistryPath("/pnpm"), "metadata");
+    assert.equal(classifyRegistryPath("/@scope%2fname"), "metadata");
+    assert.equal(classifyRegistryPath("/@scope%2Fname"), "metadata");
+    assert.equal(classifyRegistryPath("/@scope/name"), "metadata");
+    assert.equal(classifyRegistryPath("/@scope/name/-/name-1.0.0.tgz"), "tarball");
+    for (const path of [
+        "https://evil.example/pnpm",
+        "/pnpm/../secret",
+        "/pnpm/%2e%2e",
+        "/pnpm?secret=value",
+        "/pnpm/#fragment",
+        "/@scope%2f..",
+        "/@scope%2fname%2fother",
+        "/pnpm/-/foo%2fbar.tgz"
+    ]) {
+        assert.equal(classifyRegistryPath(path), null, path);
     }
-  };
-  assert.deepEqual(
-    JSON.parse(
-      rewriteRegistryUrls(JSON.stringify(metadata), registry, endpoint)
-    ),
-    {
-      ...metadata,
-      versions: {
-        ...metadata.versions,
-        "1.0.0": { dist: { tarball: endpoint + "/pnpm/-/pnpm-1.0.0.tgz" } }
-      }
-    }
-  );
+    assert.equal(classifyRegistryPath("/pnpm/-/pnpm-1.0.0.tgz"), "tarball");
+    assert.equal(classifyRegistryPath("/-/ping"), null);
+    assert.equal(classifyRegistryPath("/-/npm/v1/security/audits"), null);
+    assert.equal(classifyRegistryPath("//evil.example/"), null);
+    const rewritten = rewriteRegistryUrls(
+        '{"dist":{"tarball":"https://registry.npmjs.org/pnpm/-/pnpm-1.0.0.tgz"}}',
+        "https://registry.npmjs.org",
+        "http://127.0.0.1:9999"
+    );
+    assert.match(rewritten, /http:\/\/127\.0\.0\.1:9999\/pnpm\/-\/pnpm-1\.0\.0\.tgz/u);
+    assert.doesNotMatch(rewritten, /registry\.npmjs\.org/u);
+    const registry = "https://registry.npmjs.org";
+    const endpoint = "http://127.0.0.1:9999";
+    const metadata = {
+        description: registry,
+        versions: {
+            "1.0.0": { dist: { tarball: registry + "/pnpm/-/pnpm-1.0.0.tgz" } },
+            "2.0.0": {
+                dist: { tarball: registry + ".example.invalid/pnpm/-/pnpm-2.0.0.tgz" }
+            },
+            "3.0.0": {
+                dist: { tarball: registry + "/pnpm/-/pnpm-3.0.0.tgz?token=fixture" }
+            }
+        }
+    };
+    assert.deepEqual(JSON.parse(rewriteRegistryUrls(JSON.stringify(metadata), registry, endpoint)), {
+        ...metadata,
+        versions: {
+            ...metadata.versions,
+            "1.0.0": { dist: { tarball: endpoint + "/pnpm/-/pnpm-1.0.0.tgz" } }
+        }
+    });
 });
 
 test("registry proxy relays scoped packages and refuses unapproved request forms", async () => {
-  const requests: string[] = [];
-  const accepts: (string | undefined)[] = [];
-  let origin = "";
-  const upstream = createServer((request, response) => {
-    requests.push(request.url ?? "");
-    accepts.push(request.headers.accept);
-    if (request.url === "/invalid") {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("not json");
-      return;
-    }
-    if (request.url === "/redirect") {
-      response.writeHead(302, { location: "https://example.invalid/" });
-      response.end();
-      return;
-    }
-    if (request.url?.endsWith(".tgz")) {
-      response.writeHead(200, { "content-type": "application/octet-stream" });
-      response.end(Buffer.from([1, 2, 3]));
-      return;
-    }
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(
-      JSON.stringify({
-        dist: { tarball: origin + "/@scope/name/-/name-1.tgz" }
-      })
-    );
-  });
-  upstream.listen(0, "127.0.0.1");
-  await once(upstream, "listening");
-  origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-  try {
-    const proxy = await startRegistryProxy({ registry: origin });
+    const requests: string[] = [];
+    const accepts: (string | undefined)[] = [];
+    let origin = "";
+    const upstream = createServer((request, response) => {
+        requests.push(request.url ?? "");
+        accepts.push(request.headers.accept);
+        if (request.url === "/invalid") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end("not json");
+            return;
+        }
+        if (request.url === "/redirect") {
+            response.writeHead(302, { location: "https://example.invalid/" });
+            response.end();
+            return;
+        }
+        if (request.url?.endsWith(".tgz")) {
+            response.writeHead(200, { "content-type": "application/octet-stream" });
+            response.end(Buffer.from([1, 2, 3]));
+            return;
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+            JSON.stringify({
+                dist: { tarball: origin + "/@scope/name/-/name-1.tgz" }
+            })
+        );
+    });
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
     try {
-      const metadata = await fetch(proxy.endpoint + "/@scope%2fname", {
-        headers: { accept: "private-caller-header" }
-      });
-      assert.equal(metadata.status, 200);
-      const body = (await metadata.json()) as { dist: { tarball: string } };
-      assert.equal(
-        body.dist.tarball,
-        proxy.endpoint + "/@scope/name/-/name-1.tgz"
-      );
-      const tarball = await fetch(body.dist.tarball);
-      assert.equal(tarball.status, 200);
-      assert.deepEqual(
-        new Uint8Array(await tarball.arrayBuffer()),
-        new Uint8Array([1, 2, 3])
-      );
-      const redirect = await fetch(proxy.endpoint + "/redirect");
-      assert.equal(redirect.status, 502);
-      const forbidden = await fetch(proxy.endpoint + "/pnpm?secret=fixture");
-      assert.equal(forbidden.status, 404);
-      const invalid = await fetch(proxy.endpoint + "/invalid");
-      assert.equal(invalid.status, 502);
-      assert.deepEqual(requests, [
-        "/@scope%2fname",
-        "/@scope/name/-/name-1.tgz",
-        "/redirect",
-        "/invalid"
-      ]);
-      assert.equal(
-        accepts[0],
-        "application/vnd.npm.install-v1+json, application/json"
-      );
-      assert.equal(accepts[1], "application/octet-stream");
-      assert.ok(!accepts.includes("private-caller-header"));
+        const proxy = await startRegistryProxy({ registry: origin });
+        try {
+            const metadata = await fetch(proxy.endpoint + "/@scope%2fname", {
+                headers: { accept: "private-caller-header" }
+            });
+            assert.equal(metadata.status, 200);
+            const body = (await metadata.json()) as { dist: { tarball: string } };
+            assert.equal(body.dist.tarball, proxy.endpoint + "/@scope/name/-/name-1.tgz");
+            const tarball = await fetch(body.dist.tarball);
+            assert.equal(tarball.status, 200);
+            assert.deepEqual(new Uint8Array(await tarball.arrayBuffer()), new Uint8Array([1, 2, 3]));
+            const redirect = await fetch(proxy.endpoint + "/redirect");
+            assert.equal(redirect.status, 502);
+            const forbidden = await fetch(proxy.endpoint + "/pnpm?secret=fixture");
+            assert.equal(forbidden.status, 404);
+            const invalid = await fetch(proxy.endpoint + "/invalid");
+            assert.equal(invalid.status, 502);
+            assert.deepEqual(requests, ["/@scope%2fname", "/@scope/name/-/name-1.tgz", "/redirect", "/invalid"]);
+            assert.equal(accepts[0], "application/vnd.npm.install-v1+json, application/json");
+            assert.equal(accepts[1], "application/octet-stream");
+            assert.ok(!accepts.includes("private-caller-header"));
+        } finally {
+            await proxy.close();
+        }
     } finally {
-      await proxy.close();
+        upstream.closeAllConnections();
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
-  } finally {
-    upstream.closeAllConnections();
-    await new Promise<void>((resolve) => upstream.close(() => resolve()));
-  }
 });
 
 test(
-  "a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-fixture-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const result = await runApprovedCommand(
-      "fixture",
-      fixture,
-      fixture.args,
-      scope,
-      AbortSignal.timeout(10_000)
-    );
-    assert.equal(result.status, "succeeded", result.stderr);
-    assert.equal(result.stdout, "literal; $HOME");
-    assert.equal(result.exitCode, 0);
-    assert.equal(result.outputTruncated, false);
+    "a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-fixture-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const result = await runApprovedCommand("fixture", fixture, fixture.args, scope, AbortSignal.timeout(10_000));
+        assert.equal(result.status, "succeeded", result.stderr);
+        assert.equal(result.stdout, "literal; $HOME");
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.outputTruncated, false);
 
-    // A write outside the workspace is denied.
-    const protectedPath = path.join(root, "protected.txt");
-    writeFileSync(protectedPath, "original");
-    const mutation = {
-      ...fixture,
-      executable: "sh",
-      args: ["-c", 'printf changed > "$1"', "sh", protectedPath],
-      executionClass: "workspace_mutation"
-    } satisfies CommandDefinition;
-    const denied = await runApprovedCommand(
-      "denied",
-      mutation,
-      mutation.args,
-      scope,
-      AbortSignal.timeout(10_000)
-    );
-    assert.notEqual(denied.status, "succeeded");
-    assert.equal(readFileSync(protectedPath, "utf8"), "original");
+        // A write outside the workspace is denied.
+        const protectedPath = path.join(root, "protected.txt");
+        writeFileSync(protectedPath, "original");
+        const mutation = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", 'printf changed > "$1"', "sh", protectedPath],
+            executionClass: "workspace_mutation"
+        } satisfies CommandDefinition;
+        const denied = await runApprovedCommand("denied", mutation, mutation.args, scope, AbortSignal.timeout(10_000));
+        assert.notEqual(denied.status, "succeeded");
+        assert.equal(readFileSync(protectedPath, "utf8"), "original");
 
-    // A workspace secret file is not readable through the command either.
-    const secretPath = path.join(scope.workspace, ".env");
-    writeFileSync(secretPath, "fixture-secret");
-    const secret = await runApprovedCommand(
-      "secret",
-      { ...mutation, args: ["-c", 'cat "$1"', "sh", secretPath] },
-      ["-c", 'cat "$1"', "sh", secretPath],
-      scope,
-      AbortSignal.timeout(10_000)
-    );
-    assert.notEqual(secret.status, "succeeded");
-    assert.doesNotMatch(secret.stdout, /fixture-secret/u);
-  }
+        // A workspace secret file is not readable through the command either.
+        const secretPath = path.join(scope.workspace, ".env");
+        writeFileSync(secretPath, "fixture-secret");
+        const secret = await runApprovedCommand(
+            "secret",
+            { ...mutation, args: ["-c", 'cat "$1"', "sh", secretPath] },
+            ["-c", 'cat "$1"', "sh", secretPath],
+            scope,
+            AbortSignal.timeout(10_000)
+        );
+        assert.notEqual(secret.status, "succeeded");
+        assert.doesNotMatch(secret.stdout, /fixture-secret/u);
+    }
 );
 
 test(
-  "confined commands can use private Runtime roots without reading sibling Runtime state",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(
-      path.join(tmpdir(), "autodev-command-runtime-state-")
-    );
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const state = path.join(root, ".autodev");
-    const run = path.join(state, "run");
-    const key = commandWorkspaceKey(scope.workspace);
-    const scratch = commandScratchRoot(run, key);
-    const cache = commandCacheRoot(run, key);
-    const sibling = path.join(run, "private-token");
-    writeFileSync(sibling, "outside-private-state");
-    const approvedScope = { ...scope, scratch, cache };
-    const command = {
-      ...fixture,
-      executable: "sh",
-      args: [
-        "-c",
-        'printf ok > "$HOME/probe"; printf ok > "$1/probe"; cat "$HOME/probe" "$1/probe"',
-        "sh",
-        cache
-      ]
-    } satisfies CommandDefinition;
-    const allowed = await runApprovedCommand(
-      "fixture",
-      command,
-      command.args,
-      approvedScope,
-      AbortSignal.timeout(10_000)
-    );
-    assert.equal(allowed.status, "succeeded", allowed.stderr);
-    assert.equal(allowed.stdout, "okok");
-    const denied = await runApprovedCommand(
-      "fixture",
-      command,
-      ["-c", 'cat "$1"', "sh", sibling],
-      approvedScope,
-      AbortSignal.timeout(10_000)
-    );
-    assert.notEqual(denied.status, "succeeded");
-    assert.doesNotMatch(denied.stdout, /outside-private-state/u);
-  }
+    "confined commands can use private Runtime roots without reading sibling Runtime state",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-runtime-state-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const state = path.join(root, ".autodev");
+        const run = path.join(state, "run");
+        const key = commandWorkspaceKey(scope.workspace);
+        const scratch = commandScratchRoot(run, key);
+        const cache = commandCacheRoot(run, key);
+        const sibling = path.join(run, "private-token");
+        writeFileSync(sibling, "outside-private-state");
+        const approvedScope = { ...scope, scratch, cache };
+        const command = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", 'printf ok > "$HOME/probe"; printf ok > "$1/probe"; cat "$HOME/probe" "$1/probe"', "sh", cache]
+        } satisfies CommandDefinition;
+        const allowed = await runApprovedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(10_000));
+        assert.equal(allowed.status, "succeeded", allowed.stderr);
+        assert.equal(allowed.stdout, "okok");
+        const denied = await runApprovedCommand("fixture", command, ["-c", 'cat "$1"', "sh", sibling], approvedScope, AbortSignal.timeout(10_000));
+        assert.notEqual(denied.status, "succeeded");
+        assert.doesNotMatch(denied.stdout, /outside-private-state/u);
+    }
 );
 
 test(
-  "a command in AutoDev's own checkout cannot change the effective policy",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(
-      path.join(tmpdir(), "autodev-command-self-policy-")
-    );
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    // The checkout is the workspace, and it holds the catalogue proposal the
-    // agent is allowed to edit.
-    const workspace = path.join(root, "AutoDev");
-    mkdirSync(path.join(workspace, "config"), { recursive: true });
-    const proposal = path.join(workspace, "config", "commands.json");
-    writeFileSync(proposal, JSON.stringify(catalogue));
-    // The Runtime home holds the operator-approved revision and the installed
-    // Runtime that enforces it. Both are outside the workspace.
-    const home = path.join(root, ".autodev");
-    const approved = path.join(home, "config", "commands.json");
-    mkdirSync(path.dirname(approved), { recursive: true });
-    writeFileSync(approved, JSON.stringify(catalogue));
-    const policy = path.join(home, "src", "mcp", "commands-main.ts");
-    mkdirSync(path.dirname(policy), { recursive: true });
-    writeFileSync(policy, "installed policy\n");
-    const approvedDigest = catalogueDigest(readFileSync(approved, "utf8"));
+    "a command in AutoDev's own checkout cannot change the effective policy",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-self-policy-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        // The checkout is the workspace, and it holds the catalogue proposal the
+        // agent is allowed to edit.
+        const workspace = path.join(root, "AutoDev");
+        mkdirSync(path.join(workspace, "config"), { recursive: true });
+        const proposal = path.join(workspace, "config", "commands.json");
+        writeFileSync(proposal, JSON.stringify(catalogue));
+        // The Runtime home holds the operator-approved revision and the installed
+        // Runtime that enforces it. Both are outside the workspace.
+        const home = path.join(root, ".autodev");
+        const approved = path.join(home, "config", "commands.json");
+        mkdirSync(path.dirname(approved), { recursive: true });
+        writeFileSync(approved, JSON.stringify(catalogue));
+        const policy = path.join(home, "src", "mcp", "commands-main.ts");
+        mkdirSync(path.dirname(policy), { recursive: true });
+        writeFileSync(policy, "installed policy\n");
+        const approvedDigest = catalogueDigest(readFileSync(approved, "utf8"));
 
-    const scope = scopeFixture(root);
-    const run = path.join(home, "run");
-    const key = commandWorkspaceKey(workspace);
-    const scratch = commandScratchRoot(run, key);
-    const cache = commandCacheRoot(run, key);
-    const approvedScope = { ...scope, workspace, scratch, cache };
-    const command = {
-      ...fixture,
-      executable: "sh",
-      timeoutMs: 20_000,
-      args: [
-        "-c",
-        '{ : > "$1"; } 2>/dev/null || echo denied-write-approved; ' +
-          '{ : > "$2"; } 2>/dev/null || echo denied-write-policy; ' +
-          'cat "$1" 2>/dev/null || echo denied-read-approved; ' +
-          'printf proposal > "$3"',
-        "sh",
-        approved,
-        policy,
-        proposal
-      ]
-    } satisfies CommandDefinition;
-    const result = await runApprovedCommand(
-      "fixture",
-      command,
-      command.args,
-      approvedScope,
-      AbortSignal.timeout(20_000)
-    );
-    assert.equal(result.status, "succeeded", result.stderr);
-    assert.match(result.stdout, /denied-write-approved/u);
-    assert.match(result.stdout, /denied-write-policy/u);
-    assert.match(result.stdout, /denied-read-approved/u);
-    // The effective policy is unchanged: the approved copy and the installed
-    // Runtime that enforces it are outside the workspace and unwritable.
-    assert.equal(
-      catalogueDigest(readFileSync(approved, "utf8")),
-      approvedDigest
-    );
-    assert.equal(readFileSync(policy, "utf8"), "installed policy\n");
-    // The workspace's own proposal is the agent's to edit. Editing it is a
-    // development action, not an authority change.
-    assert.equal(readFileSync(proposal, "utf8"), "proposal");
-  }
+        const scope = scopeFixture(root);
+        const run = path.join(home, "run");
+        const key = commandWorkspaceKey(workspace);
+        const scratch = commandScratchRoot(run, key);
+        const cache = commandCacheRoot(run, key);
+        const approvedScope = { ...scope, workspace, scratch, cache };
+        const command = {
+            ...fixture,
+            executable: "sh",
+            timeoutMs: 20_000,
+            args: [
+                "-c",
+                '{ : > "$1"; } 2>/dev/null || echo denied-write-approved; ' +
+                    '{ : > "$2"; } 2>/dev/null || echo denied-write-policy; ' +
+                    'cat "$1" 2>/dev/null || echo denied-read-approved; ' +
+                    'printf proposal > "$3"',
+                "sh",
+                approved,
+                policy,
+                proposal
+            ]
+        } satisfies CommandDefinition;
+        const result = await runApprovedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(20_000));
+        assert.equal(result.status, "succeeded", result.stderr);
+        assert.match(result.stdout, /denied-write-approved/u);
+        assert.match(result.stdout, /denied-write-policy/u);
+        assert.match(result.stdout, /denied-read-approved/u);
+        // The effective policy is unchanged: the approved copy and the installed
+        // Runtime that enforces it are outside the workspace and unwritable.
+        assert.equal(catalogueDigest(readFileSync(approved, "utf8")), approvedDigest);
+        assert.equal(readFileSync(policy, "utf8"), "installed policy\n");
+        // The workspace's own proposal is the agent's to edit. Editing it is a
+        // development action, not an authority change.
+        assert.equal(readFileSync(proposal, "utf8"), "proposal");
+    }
 );
 
 test(
-  "a symlink in the workspace cannot be used to reach outside it",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-symlink-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const outside = path.join(root, "outside.txt");
-    writeFileSync(outside, "outside-secret");
-    const link = path.join(scope.workspace, "link.txt");
-    symlinkSync(outside, link);
-    const definition = {
-      ...fixture,
-      executable: "sh",
-      args: ["-c", 'cat "$1"', "sh", link],
-      executionClass: "validation"
-    } satisfies CommandDefinition;
-    const result = await runApprovedCommand(
-      "symlink",
-      definition,
-      definition.args,
-      scope,
-      AbortSignal.timeout(10_000)
-    );
-    // Reading through the symlink resolves outside the workspace, so the
-    // profile's read grant does not cover it.
-    assert.doesNotMatch(result.stdout, /outside-secret/u);
-  }
+    "a symlink in the workspace cannot be used to reach outside it",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-symlink-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const outside = path.join(root, "outside.txt");
+        writeFileSync(outside, "outside-secret");
+        const link = path.join(scope.workspace, "link.txt");
+        symlinkSync(outside, link);
+        const definition = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", 'cat "$1"', "sh", link],
+            executionClass: "validation"
+        } satisfies CommandDefinition;
+        const result = await runApprovedCommand("symlink", definition, definition.args, scope, AbortSignal.timeout(10_000));
+        // Reading through the symlink resolves outside the workspace, so the
+        // profile's read grant does not cover it.
+        assert.doesNotMatch(result.stdout, /outside-secret/u);
+    }
 );
 
 test(
-  "a command that outlives its deadline is stopped and reported as timed out",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-timeout-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const definition = {
-      ...fixture,
-      executable: "sh",
-      args: ["-c", "sleep 30"],
-      timeoutMs: 1500
-    } satisfies CommandDefinition;
-    const result = await runApprovedCommand(
-      "slow",
-      definition,
-      definition.args,
-      scope,
-      AbortSignal.timeout(20_000)
-    );
-    assert.equal(result.status, "timed_out");
-  }
+    "a command that outlives its deadline is stopped and reported as timed out",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-timeout-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const definition = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", "sleep 30"],
+            timeoutMs: 1500
+        } satisfies CommandDefinition;
+        const result = await runApprovedCommand("slow", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        assert.equal(result.status, "timed_out");
+    }
 );
 
 test(
-  "a cancelled command is stopped and reported as cancelled",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-cancel-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const definition = {
-      ...fixture,
-      executable: "sh",
-      args: ["-c", "sleep 30"],
-      timeoutMs: 30_000
-    } satisfies CommandDefinition;
-    const controller = new AbortController();
-    const pending = runApprovedCommand(
-      "cancelled",
-      definition,
-      definition.args,
-      scope,
-      controller.signal
-    );
-    setTimeout(() => controller.abort(), 500);
-    const result = await pending;
-    assert.equal(result.status, "cancelled");
-  }
+    "a cancelled command is stopped and reported as cancelled",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-cancel-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const definition = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", "sleep 30"],
+            timeoutMs: 30_000
+        } satisfies CommandDefinition;
+        const controller = new AbortController();
+        const pending = runApprovedCommand("cancelled", definition, definition.args, scope, controller.signal);
+        setTimeout(() => controller.abort(), 500);
+        const result = await pending;
+        assert.equal(result.status, "cancelled");
+    }
 );
 
 test(
-  "output beyond the bound is reported as truncated rather than buffered without limit",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-output-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const definition = {
-      ...fixture,
-      executable: "sh",
-      args: ["-c", "yes abcdefghijklmnopqrstuvwxyz"],
-      timeoutMs: 20_000
-    } satisfies CommandDefinition;
-    const result = await runApprovedCommand(
-      "noisy",
-      definition,
-      definition.args,
-      scope,
-      AbortSignal.timeout(20_000)
-    );
-    assert.equal(result.outputTruncated, true);
-    assert.equal(result.status, "output_limit");
-    assert.ok(result.stdout.length <= 256 * 1024);
-  }
+    "output beyond the bound is reported as truncated rather than buffered without limit",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-output-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const definition = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", "yes abcdefghijklmnopqrstuvwxyz"],
+            timeoutMs: 20_000
+        } satisfies CommandDefinition;
+        const result = await runApprovedCommand("noisy", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        assert.equal(result.outputTruncated, true);
+        assert.equal(result.status, "output_limit");
+        assert.ok(result.stdout.length <= 256 * 1024);
+    }
 );
 
 test(
-  "multi-hundred-KB validation output completes with its real exit status and preserves head and tail",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-head-tail-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const scope = scopeFixture(root);
-    const definition = {
-      ...fixture,
-      executable: "sh",
-      args: [
-        "-c",
-        "echo HEAD_MARKER; i=0; while [ $i -lt 12000 ]; do echo '0123456789abcdefghijklmnopqrstuvwxyz'; i=$((i+1)); done; echo TAIL_SUMMARY_PASS"
-      ],
-      timeoutMs: 20_000
-    } satisfies CommandDefinition;
-    const result = await runApprovedCommand(
-      "noisy_bounded",
-      definition,
-      definition.args,
-      scope,
-      AbortSignal.timeout(20_000)
-    );
-    assert.equal(result.status, "succeeded");
-    assert.equal(result.exitCode, 0);
-    assert.equal(result.outputTruncated, true);
-    assert.ok(result.stdout.length <= 256 * 1024);
-    assert.match(result.stdout, /HEAD_MARKER/u);
-    assert.match(result.stdout, /TAIL_SUMMARY_PASS/u);
-  }
+    "multi-hundred-KB validation output completes with its real exit status and preserves head and tail",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-head-tail-"));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const definition = {
+            ...fixture,
+            executable: "sh",
+            args: [
+                "-c",
+                "echo HEAD_MARKER; i=0; while [ $i -lt 12000 ]; do echo '0123456789abcdefghijklmnopqrstuvwxyz'; i=$((i+1)); done; echo TAIL_SUMMARY_PASS"
+            ],
+            timeoutMs: 20_000
+        } satisfies CommandDefinition;
+        const result = await runApprovedCommand("noisy_bounded", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        assert.equal(result.status, "succeeded");
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.outputTruncated, true);
+        assert.ok(result.stdout.length <= 256 * 1024);
+        assert.match(result.stdout, /HEAD_MARKER/u);
+        assert.match(result.stdout, /TAIL_SUMMARY_PASS/u);
+    }
 );
 
 test("the installed catalogue is a valid, generic catalogue", () => {
-  const cataloguePath = path.join(
-    import.meta.dirname,
-    "..",
-    "..",
-    "config",
-    "commands.json"
-  );
-  const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
-  const ids = Object.keys(parsed.commands);
-  for (const required of [
-    "install_dependencies",
-    "typecheck",
-    "test",
-    "lint_fix",
-    "git_status",
-    "git_diff",
-    "git_add",
-    "git_diff_staged",
-    "git_diff_path",
-    "git_log",
-    "git_log_path",
-    "git_show",
-    "git_branches",
-    "git_head",
-    "git_blame",
-    "git_diff_stat",
-    "git_ls_files",
-    "git_merge_base",
-    "git_unstage",
-    "lint",
-    "knip",
-    "knip_production",
-    "duplicates",
-    "duplicates_similar",
-    "format_fix",
-    "build",
-    "git_stage",
-    "git_commit"
-  ]) {
-    assert.ok(ids.includes(required), `missing ${required}`);
-  }
-  // Git inspection must use the no-write profile; mutations must never
-  // bypass the durable workspace recovery guard.
-  for (const definition of Object.values(parsed.commands)) {
-    if (definition.executable !== "git") continue;
-    assert.equal(
-      definition.concurrency,
-      definition.executionClass === "validation" ? "read_only" : "exclusive"
+    const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
+    const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
+    const ids = Object.keys(parsed.commands);
+    for (const required of [
+        "install_dependencies",
+        "typecheck",
+        "test",
+        "lint_fix",
+        "git_status",
+        "git_diff",
+        "git_add",
+        "git_diff_staged",
+        "git_diff_path",
+        "git_log",
+        "git_log_path",
+        "git_show",
+        "git_branches",
+        "git_head",
+        "git_blame",
+        "git_diff_stat",
+        "git_ls_files",
+        "git_merge_base",
+        "git_unstage",
+        "lint",
+        "knip",
+        "knip_production",
+        "duplicates",
+        "duplicates_similar",
+        "format_fix",
+        "build",
+        "git_stage",
+        "git_commit"
+    ]) {
+        assert.ok(ids.includes(required), `missing ${required}`);
+    }
+    // Git inspection must use the no-write profile; mutations must never
+    // bypass the durable workspace recovery guard.
+    for (const definition of Object.values(parsed.commands)) {
+        if (definition.executable !== "git") continue;
+        assert.equal(definition.concurrency, definition.executionClass === "validation" ? "read_only" : "exclusive");
+        assert.equal(definition.coalescing, undefined);
+    }
+    // The Git capabilities are exactly the ones the migration names: no push,
+    // no reset, no configuration change.
+    const gitArguments = new Set(
+        Object.entries(parsed.commands)
+            .filter(([, definition]) => definition.executable === "git")
+            .flatMap(([, definition]) => definition.args)
     );
-    assert.equal(definition.coalescing, undefined);
-  }
-  // The Git capabilities are exactly the ones the migration names: no push,
-  // no reset, no configuration change.
-  const gitArguments = new Set(
-    Object.entries(parsed.commands)
-      .filter(([, definition]) => definition.executable === "git")
-      .flatMap(([, definition]) => definition.args)
-  );
-  for (const forbidden of ["push", "reset", "config", "rebase", "clean"]) {
-    assert.ok(!gitArguments.has(forbidden), `git ${forbidden} is not granted`);
-  }
-  // The commit message is a validated parameter, not free-form argv.
-  assert.deepEqual(parsed.commands.git_commit!.parameters.message, {
-    description: "The commit message for the staged changes.",
-    minLength: 1,
-    maxLength: 500
-  });
-  assert.deepEqual(parsed.commands.git_commit!.args, [
-    "commit",
-    "-m",
-    "{message}"
-  ]);
-  for (const command of [
-    "git_add",
-    "git_diff_path",
-    "git_log_path",
-    "git_blame",
-    "git_unstage"
-  ]) {
-    const arguments_ = resolveCommandArguments(parsed.commands[command]!, {
-      path: ":(glob)*"
+    for (const forbidden of ["push", "reset", "config", "rebase", "clean"]) {
+        assert.ok(!gitArguments.has(forbidden), `git ${forbidden} is not granted`);
+    }
+    // The commit message is a validated parameter, not free-form argv.
+    assert.deepEqual(parsed.commands.git_commit!.parameters.message, {
+        description: "The commit message for the staged changes.",
+        minLength: 1,
+        maxLength: 500
     });
-    assert.ok(arguments_.includes("--literal-pathspecs"));
-    assert.deepEqual(arguments_.slice(-2), ["--", ":(glob)*"]);
-  }
-  assert.deepEqual(
-    resolveCommandArguments(parsed.commands.git_show!, {
-      revision: "--format=%B"
-    }).slice(-3),
-    ["--end-of-options", "--format=%B", "--"]
-  );
-  assert.deepEqual(
-    resolveCommandArguments(parsed.commands.git_merge_base!, {
-      left: "--all",
-      right: "HEAD"
-    }),
-    ["merge-base", "--", "--all", "HEAD"]
-  );
-  assert.deepEqual(parsed.commands.git_unstage!.args, [
-    "--literal-pathspecs",
-    "restore",
-    "--staged",
-    "--",
-    "{path}"
-  ]);
-  assert.equal(
-    parsed.commands.git_unstage!.executionClass,
-    "workspace_mutation"
-  );
-  assert.deepEqual(parsed.commands.lint!.args, ["run", "lint"]);
-  assert.deepEqual(parsed.commands.knip!.args, ["run", "knip"]);
-  assert.deepEqual(parsed.commands.knip_production!.args, [
-    "run",
-    "knip:production"
-  ]);
-  assert.deepEqual(parsed.commands.duplicates!.args, ["run", "duplicates"]);
-  assert.deepEqual(parsed.commands.duplicates_similar!.args, [
-    "run",
-    "duplicates:similar"
-  ]);
-  for (const id of [
-    "knip",
-    "knip_production",
-    "duplicates",
-    "duplicates_similar"
-  ]) {
-    assert.equal(parsed.commands[id]!.executionClass, "validation");
-    assert.deepEqual(parsed.commands[id]!.parameters, {});
-  }
-  assert.deepEqual(parsed.commands.format_fix!.args, ["run", "format"]);
-  assert.equal(
-    parsed.commands.format_fix!.executionClass,
-    "workspace_mutation"
-  );
-  assert.deepEqual(parsed.commands.build!.args, ["run", "build"]);
-  assert.equal(parsed.commands.build!.executionClass, "workspace_mutation");
-  assert.equal(parsed.commands.build!.concurrency, "exclusive");
-  assert.equal(parsed.commands.build!.coalescing, undefined);
-  for (const id of [
-    "typecheck",
-    "test",
-    "lint",
-    "knip",
-    "knip_production",
-    "duplicates",
-    "duplicates_similar"
-  ]) {
-    assert.equal(parsed.commands[id]!.coalescing, "verified_inputs");
-  }
-  assert.equal(Object.hasOwn(parsed.commands, "format_check"), false);
+    assert.deepEqual(parsed.commands.git_commit!.args, ["commit", "-m", "{message}"]);
+    for (const command of ["git_add", "git_diff_path", "git_log_path", "git_blame", "git_unstage"]) {
+        const arguments_ = resolveCommandArguments(parsed.commands[command]!, {
+            path: ":(glob)*"
+        });
+        assert.ok(arguments_.includes("--literal-pathspecs"));
+        assert.deepEqual(arguments_.slice(-2), ["--", ":(glob)*"]);
+    }
+    assert.deepEqual(
+        resolveCommandArguments(parsed.commands.git_show!, {
+            revision: "--format=%B"
+        }).slice(-3),
+        ["--end-of-options", "--format=%B", "--"]
+    );
+    assert.deepEqual(
+        resolveCommandArguments(parsed.commands.git_merge_base!, {
+            left: "--all",
+            right: "HEAD"
+        }),
+        ["merge-base", "--", "--all", "HEAD"]
+    );
+    assert.deepEqual(parsed.commands.git_unstage!.args, ["--literal-pathspecs", "restore", "--staged", "--", "{path}"]);
+    assert.equal(parsed.commands.git_unstage!.executionClass, "workspace_mutation");
+    assert.deepEqual(parsed.commands.lint!.args, ["run", "lint"]);
+    assert.deepEqual(parsed.commands.knip!.args, ["run", "knip"]);
+    assert.deepEqual(parsed.commands.knip_production!.args, ["run", "knip:production"]);
+    assert.deepEqual(parsed.commands.duplicates!.args, ["run", "duplicates"]);
+    assert.deepEqual(parsed.commands.duplicates_similar!.args, ["run", "duplicates:similar"]);
+    for (const id of ["knip", "knip_production", "duplicates", "duplicates_similar"]) {
+        assert.equal(parsed.commands[id]!.executionClass, "validation");
+        assert.deepEqual(parsed.commands[id]!.parameters, {});
+    }
+    assert.deepEqual(parsed.commands.format_fix!.args, ["run", "format"]);
+    assert.equal(parsed.commands.format_fix!.executionClass, "workspace_mutation");
+    assert.deepEqual(parsed.commands.build!.args, ["run", "build"]);
+    assert.equal(parsed.commands.build!.executionClass, "workspace_mutation");
+    assert.equal(parsed.commands.build!.concurrency, "exclusive");
+    assert.equal(parsed.commands.build!.coalescing, undefined);
+    for (const id of ["typecheck", "test", "lint", "knip", "knip_production", "duplicates", "duplicates_similar"]) {
+        assert.equal(parsed.commands[id]!.coalescing, "verified_inputs");
+    }
+    assert.equal(Object.hasOwn(parsed.commands, "format_check"), false);
 });
 
 test("the host's sandbox tooling really confines, so the negative tests mean something", () => {
-  // A profile that denies everything must actually stop the process; if it
-  // did not, every negative confinement test above would be vacuous.
-  const denied = spawnSync(
-    "/usr/bin/sandbox-exec",
-    ["-p", "(version 1)(deny default)", "/usr/bin/true"],
-    { stdio: "ignore" }
-  );
-  assert.notEqual(denied.status, 0);
-  const allowed = spawnSync(
-    "/usr/bin/sandbox-exec",
-    ["-p", "(version 1)(allow default)", "/usr/bin/true"],
-    { stdio: "ignore" }
-  );
-  assert.equal(allowed.status, 0);
+    // A profile that denies everything must actually stop the process; if it
+    // did not, every negative confinement test above would be vacuous.
+    const denied = spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(deny default)", "/usr/bin/true"], { stdio: "ignore" });
+    assert.notEqual(denied.status, 0);
+    const allowed = spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], { stdio: "ignore" });
+    assert.equal(allowed.status, 0);
 });
 
 test("the command scratch and cache are private", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-command-private-"));
-  try {
-    const scope = scopeFixture(root);
-    for (const directory of [scope.scratch, scope.cache]) {
-      const mode = spawnSync("/usr/bin/stat", ["-f", "%Lp", directory], {
-        encoding: "utf8"
-      }).stdout.trim();
-      assert.equal(mode, "700");
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-private-"));
+    try {
+        const scope = scopeFixture(root);
+        for (const directory of [scope.scratch, scope.cache]) {
+            const mode = spawnSync("/usr/bin/stat", ["-f", "%Lp", directory], {
+                encoding: "utf8"
+            }).stdout.trim();
+            assert.equal(mode, "700");
+        }
+        chmodSync(scope.scratch, 0o755);
+        assert.throws(() => prepareCommand(scope, fixture), /private/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-    chmodSync(scope.scratch, 0o755);
-    assert.throws(() => prepareCommand(scope, fixture), /private/u);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("two workspaces never share a writable cache", () => {
-  const root = mkdtempSync(
-    path.join(tmpdir(), "autodev-command-cache-isolation-")
-  );
-  try {
-    const one = path.join(root, "one");
-    const two = path.join(root, "two");
-    const alias = path.join(root, "alias");
-    for (const directory of [one, two]) mkdirSync(directory, { mode: 0o700 });
-    symlinkSync(one, alias);
-    const run = path.join(root, "run");
-    const first = commandCacheRoot(run, commandWorkspaceKey(one));
-    const second = commandCacheRoot(run, commandWorkspaceKey(two));
-    const aliased = commandCacheRoot(run, commandWorkspaceKey(alias));
-    // The same workspace under another spelling is the same workspace and
-    // shares its cache; a different workspace never does, so a dependency
-    // store in one cannot poison the other.
-    assert.equal(aliased, first);
-    assert.equal(path.dirname(first), path.dirname(second));
-    assert.notEqual(first, second);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-cache-isolation-"));
+    try {
+        const one = path.join(root, "one");
+        const two = path.join(root, "two");
+        const alias = path.join(root, "alias");
+        for (const directory of [one, two]) mkdirSync(directory, { mode: 0o700 });
+        symlinkSync(one, alias);
+        const run = path.join(root, "run");
+        const first = commandCacheRoot(run, commandWorkspaceKey(one));
+        const second = commandCacheRoot(run, commandWorkspaceKey(two));
+        const aliased = commandCacheRoot(run, commandWorkspaceKey(alias));
+        // The same workspace under another spelling is the same workspace and
+        // shares its cache; a different workspace never does, so a dependency
+        // store in one cannot poison the other.
+        assert.equal(aliased, first);
+        assert.equal(path.dirname(first), path.dirname(second));
+        assert.notEqual(first, second);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test(
-  "read-only Git inspection succeeds while the mutation guard is held",
-  {
-    skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
-  },
-  async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-read-only-git-"));
-    const scope = scopeFixture(root);
-    const taskDirectory = taskDirectoryFixture();
-    const git = resolveTrustedExecutables(["git"]);
-    const gitPath = git.executables.git!;
-    const preparedScope = {
-      ...scope,
-      executables: { ...scope.executables, ...git.executables },
-      toolchainRoots: [
-        ...new Set([...scope.toolchainRoots, ...git.toolchainRoots])
-      ]
-    };
-    const guard = createWorkspaceLease(path.join(root, "run"), "fixture");
-    const held = guard.tryAcquire();
-    assert.ok(held);
-    let acquisitions = 0;
-    const catalogue = parseCommandCatalogue({
-      version: 1,
-      commands: {
-        git_status: {
-          ...fixture,
-          executable: "git",
-          args: ["--no-optional-locks", "status", "--short"],
-          concurrency: "read_only"
-        },
-        typecheck: {
-          ...fixture,
-          executable: "sh",
-          args: [
-            "-c",
-            'for target in "$PWD/forbidden" "$HOME/forbidden" "$XDG_RUNTIME_DIR/forbidden"; do if (printf write > "$target") 2>/dev/null; then exit 9; fi; done'
-          ],
-          concurrency: "read_only"
+    "read-only Git inspection succeeds while the mutation guard is held",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-read-only-git-"));
+        const scope = scopeFixture(root);
+        const taskDirectory = taskDirectoryFixture();
+        const git = resolveTrustedExecutables(["git"]);
+        const gitPath = git.executables.git!;
+        const preparedScope = {
+            ...scope,
+            executables: { ...scope.executables, ...git.executables },
+            toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
+        };
+        const guard = createWorkspaceLease(path.join(root, "run"), "fixture");
+        const held = guard.tryAcquire();
+        assert.ok(held);
+        let acquisitions = 0;
+        const catalogue = parseCommandCatalogue({
+            version: 1,
+            commands: {
+                git_status: {
+                    ...fixture,
+                    executable: "git",
+                    args: ["--no-optional-locks", "status", "--short"],
+                    concurrency: "read_only"
+                },
+                typecheck: {
+                    ...fixture,
+                    executable: "sh",
+                    args: [
+                        "-c",
+                        'for target in "$PWD/forbidden" "$HOME/forbidden" "$XDG_RUNTIME_DIR/forbidden"; do if (printf write > "$target") 2>/dev/null; then exit 9; fi; done'
+                    ],
+                    concurrency: "read_only"
+                }
+            }
+        });
+        const created = createCommandsMcpServer({
+            role: "orchestrator",
+            workspaceId: null,
+            catalogue,
+            scope: preparedScope,
+            taskDirectory,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => {
+                acquisitions++;
+                return guard.tryAcquire();
+            }
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({
+            name: "read-only-inspection-test",
+            version: "1.0.0"
+        });
+        try {
+            assert.ok(gitPath, "approved Git executable is available");
+            assert.equal(
+                spawnSync(gitPath, ["init", "-q"], {
+                    cwd: scope.workspace,
+                    encoding: "utf8"
+                }).status,
+                0
+            );
+            writeFileSync(path.join(scope.workspace, "changed.txt"), "changed");
+            writeFileSync(path.join(scope.workspace, ".gitignore"), readFileSync(new URL("../../.gitignore", import.meta.url)));
+            const codexDirectory = path.join(scope.workspace, ".codex");
+            mkdirSync(codexDirectory);
+            const projectConfig = path.join(codexDirectory, "config.toml");
+            writeFileSync(projectConfig, "original");
+            assert.equal(
+                spawnSync(gitPath, ["add", "-f", ".codex/config.toml"], {
+                    cwd: scope.workspace,
+                    encoding: "utf8"
+                }).status,
+                0
+            );
+            writeFileSync(projectConfig, "modified project configuration");
+            writeFileSync(path.join(codexDirectory, "hooks.json"), "generated");
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const { tools } = await client.listTools();
+            assert.equal(tools.find((tool) => tool.name === "git_status")?.annotations?.readOnlyHint, true);
+            const [status, confinement] = await Promise.all([
+                client.callTool({ name: "git_status", arguments: {} }),
+                client.callTool({ name: "typecheck", arguments: {} })
+            ]);
+            assert.notEqual(status.isError, true, JSON.stringify(status));
+            const result = status.structuredContent as unknown as CommandResult;
+            assert.equal(result.status, "succeeded", result.stderr);
+            assert.equal(result.stderr, "");
+            assert.match(result.stdout, /changed\.txt/u);
+            assert.match(result.stdout, /AM \.codex\/config\.toml/u);
+            assert.doesNotMatch(result.stdout, /hooks\.json/u);
+            assert.notEqual(confinement.isError, true, JSON.stringify(confinement));
+            assert.equal(acquisitions, 0);
+            for (const directory of [scope.workspace, scope.scratch, scope.cache]) assert.equal(existsSync(path.join(directory, "forbidden")), false);
+            assert.equal(guard.tryAcquire(), null, "inspection released the writer's guard");
+        } finally {
+            await created.close();
+            await client.close();
+            held.release();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
         }
-      }
-    });
-    const created = createCommandsMcpServer({
-      role: "orchestrator",
-      workspaceId: null,
-      catalogue,
-      scope: preparedScope,
-      taskDirectory,
-      isAuthorized: () => true,
-      tryAcquireWorkspace: () => {
-        acquisitions++;
-        return guard.tryAcquire();
-      }
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({
-      name: "read-only-inspection-test",
-      version: "1.0.0"
-    });
-    try {
-      assert.ok(gitPath, "approved Git executable is available");
-      assert.equal(
-        spawnSync(gitPath, ["init", "-q"], {
-          cwd: scope.workspace,
-          encoding: "utf8"
-        }).status,
-        0
-      );
-      writeFileSync(path.join(scope.workspace, "changed.txt"), "changed");
-      writeFileSync(
-        path.join(scope.workspace, ".gitignore"),
-        readFileSync(new URL("../../.gitignore", import.meta.url))
-      );
-      const codexDirectory = path.join(scope.workspace, ".codex");
-      mkdirSync(codexDirectory);
-      const projectConfig = path.join(codexDirectory, "config.toml");
-      writeFileSync(projectConfig, "original");
-      assert.equal(
-        spawnSync(gitPath, ["add", "-f", ".codex/config.toml"], {
-          cwd: scope.workspace,
-          encoding: "utf8"
-        }).status,
-        0
-      );
-      writeFileSync(projectConfig, "modified project configuration");
-      writeFileSync(path.join(codexDirectory, "hooks.json"), "generated");
-      await created.server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const { tools } = await client.listTools();
-      assert.equal(
-        tools.find((tool) => tool.name === "git_status")?.annotations
-          ?.readOnlyHint,
-        true
-      );
-      const [status, confinement] = await Promise.all([
-        client.callTool({ name: "git_status", arguments: {} }),
-        client.callTool({ name: "typecheck", arguments: {} })
-      ]);
-      assert.notEqual(status.isError, true, JSON.stringify(status));
-      const result = status.structuredContent as unknown as CommandResult;
-      assert.equal(result.status, "succeeded", result.stderr);
-      assert.equal(result.stderr, "");
-      assert.match(result.stdout, /changed\.txt/u);
-      assert.match(result.stdout, /AM \.codex\/config\.toml/u);
-      assert.doesNotMatch(result.stdout, /hooks\.json/u);
-      assert.notEqual(confinement.isError, true, JSON.stringify(confinement));
-      assert.equal(acquisitions, 0);
-      for (const directory of [scope.workspace, scope.scratch, scope.cache])
-        assert.equal(existsSync(path.join(directory, "forbidden")), false);
-      assert.equal(
-        guard.tryAcquire(),
-        null,
-        "inspection released the writer's guard"
-      );
-    } finally {
-      await created.close();
-      await client.close();
-      held.release();
-      rmSync(root, { recursive: true, force: true });
-      rmSync(taskDirectory, { recursive: true, force: true });
     }
-  }
 );

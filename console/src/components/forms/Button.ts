@@ -38,22 +38,19 @@ and the next Tab starts from the top of the page. A control that is working
 is not unavailable -- it is busy -- so it wears the unavailable chrome
 without the unavailable focus behaviour.
 */
-const BUSY_AFTER_CLASS =
-  "aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
+const BUSY_AFTER_CLASS = "aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
 
 /**
 The one primary action in a group: applying, saving, confirming.
 */
-const PRIMARY_BUTTON_BEFORE_SIZE_CLASS =
-  "rounded border border-transparent bg-accent";
+const PRIMARY_BUTTON_BEFORE_SIZE_CLASS = "rounded border border-transparent bg-accent";
 const PRIMARY_BUTTON_AFTER_SIZE_CLASS = `text-fg-inverse transition-colors hover:brightness-110 ${BUTTON_POINTER_CLASS} disabled:cursor-not-allowed disabled:opacity-60 ${BUSY_AFTER_CLASS}`;
 export const PRIMARY_BUTTON_CLASS = `${PRIMARY_BUTTON_BEFORE_SIZE_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS} ${PRIMARY_BUTTON_AFTER_SIZE_CLASS}`;
 
 /**
 A supporting action: secondary filters, cancel, and inline toggles.
 */
-const SECONDARY_BUTTON_BEFORE_SIZE_CLASS =
-  "rounded border border-border-strong bg-surface-raised";
+const SECONDARY_BUTTON_BEFORE_SIZE_CLASS = "rounded border border-border-strong bg-surface-raised";
 const SECONDARY_BUTTON_AFTER_SIZE_CLASS = `text-fg transition-colors hover:bg-hover ${BUTTON_POINTER_CLASS} disabled:cursor-not-allowed disabled:opacity-60 ${BUSY_AFTER_CLASS}`;
 export const SECONDARY_BUTTON_CLASS = `${SECONDARY_BUTTON_BEFORE_SIZE_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS} ${SECONDARY_BUTTON_AFTER_SIZE_CLASS}`;
 
@@ -79,8 +76,7 @@ An irreversible action: erasing or purging. Separate from the error status
 colour so "this control is destructive" reads consistently with every other
 destructive control rather than being re-typed per feature.
 */
-const DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS =
-  "rounded border border-error/60 bg-error/15";
+const DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS = "rounded border border-error/60 bg-error/15";
 const DESTRUCTIVE_BUTTON_AFTER_SIZE_CLASS = `text-error transition-colors hover:bg-error/25 ${BUTTON_POINTER_CLASS} disabled:cursor-not-allowed disabled:opacity-60 ${BUSY_AFTER_CLASS}`;
 export const DESTRUCTIVE_BUTTON_CLASS = `${DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS} ${DESTRUCTIVE_BUTTON_AFTER_SIZE_CLASS}`;
 
@@ -108,22 +104,15 @@ const QUIET_BUTTON_AFTER_SIZE_CLASS = `transition-colors hover:bg-hover ${BUTTON
 export const QUIET_BUTTON_CLASS = `${QUIET_BUTTON_BEFORE_SIZE_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS} ${QUIET_BUTTON_AFTER_SIZE_CLASS}`;
 
 export interface ButtonProperties {
-  /**
+    /**
   Optional here so callers can pass the label as `createElement`'s child.
   */
-  readonly children?: React.ReactNode;
-  readonly type?: "submit" | "button" | "reset" | undefined;
-  readonly variant?:
-    | "primary"
-    | "secondary"
-    | "destructive"
-    | "outline"
-    | "quiet"
-    | "inline"
-    | undefined;
-  readonly size?: "default" | "compact" | "icon" | undefined;
-  readonly disabled?: boolean | undefined;
-  /**
+    readonly children?: React.ReactNode;
+    readonly type?: "submit" | "button" | "reset" | undefined;
+    readonly variant?: "primary" | "secondary" | "destructive" | "outline" | "quiet" | "inline" | undefined;
+    readonly size?: "default" | "compact" | "icon" | undefined;
+    readonly disabled?: boolean | undefined;
+    /**
   The control is working.
   
   A disabled control is dropped out of the page's focus order the moment it
@@ -139,15 +128,15 @@ export interface ButtonProperties {
   replacement for a control that used to be disabled while it worked -- the
   operator keeps their place in the page and the request happens once.
   */
-  readonly busy?: boolean | undefined;
-  readonly className?: string | undefined;
-  readonly title?: string | undefined;
-  readonly onClick?: (() => void) | undefined;
-  /**
+    readonly busy?: boolean | undefined;
+    readonly className?: string | undefined;
+    readonly title?: string | undefined;
+    readonly onClick?: (() => void) | undefined;
+    /**
   Marks the control for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
-  /**
+    readonly testId?: string | undefined;
+    /**
   The field name and value a submit button contributes to its form.
   
   A server-rendered control that expresses a choice cannot hold that choice in
@@ -158,98 +147,96 @@ export interface ButtonProperties {
   the caller's to choose -- it is the wire contract between the control and
   the route, not a detail of the button's appearance.
   */
-  readonly name?: string | undefined;
-  readonly value?: string | undefined;
-  /**
+    readonly name?: string | undefined;
+    readonly value?: string | undefined;
+    /**
   Extra attributes, for state flags and ARIA the vocabulary does not model.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
-  /**
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    /**
   Accessible name, when the visible label alone does not describe the action.
   */
-  readonly ariaLabel?: string | undefined;
-  readonly ariaControls?: string | undefined;
-  readonly ariaExpanded?: boolean | undefined;
-  readonly ariaPressed?: boolean | undefined;
+    readonly ariaLabel?: string | undefined;
+    readonly ariaControls?: string | undefined;
+    readonly ariaExpanded?: boolean | undefined;
+    readonly ariaPressed?: boolean | undefined;
 }
 
 const BUTTON_VARIANT_CLASS = {
-  primary: PRIMARY_BUTTON_CLASS,
-  secondary: SECONDARY_BUTTON_CLASS,
-  destructive: DESTRUCTIVE_BUTTON_CLASS,
-  outline: OUTLINE_BUTTON_CLASS,
-  quiet: QUIET_BUTTON_CLASS,
-  inline: `${INLINE_BUTTON_CHROME_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS}`
+    primary: PRIMARY_BUTTON_CLASS,
+    secondary: SECONDARY_BUTTON_CLASS,
+    destructive: DESTRUCTIVE_BUTTON_CLASS,
+    outline: OUTLINE_BUTTON_CLASS,
+    quiet: QUIET_BUTTON_CLASS,
+    inline: `${INLINE_BUTTON_CHROME_CLASS} ${DEFAULT_BUTTON_SIZE_CLASS}`
 } as const;
 
 const BUTTON_VARIANT_COMPACT_CLASS = {
-  primary: `${PRIMARY_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${PRIMARY_BUTTON_AFTER_SIZE_CLASS}`,
-  secondary: `${SECONDARY_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${SECONDARY_BUTTON_AFTER_SIZE_CLASS}`,
-  destructive: `${DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${DESTRUCTIVE_BUTTON_AFTER_SIZE_CLASS}`,
-  outline: `${OUTLINE_BUTTON_CLASS} ${COMPACT_BUTTON_SIZE_CLASS}`,
-  quiet: `${QUIET_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${QUIET_BUTTON_AFTER_SIZE_CLASS}`,
-  inline: `${INLINE_BUTTON_CHROME_CLASS} ${COMPACT_BUTTON_SIZE_CLASS}`
+    primary: `${PRIMARY_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${PRIMARY_BUTTON_AFTER_SIZE_CLASS}`,
+    secondary: `${SECONDARY_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${SECONDARY_BUTTON_AFTER_SIZE_CLASS}`,
+    destructive: `${DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${DESTRUCTIVE_BUTTON_AFTER_SIZE_CLASS}`,
+    outline: `${OUTLINE_BUTTON_CLASS} ${COMPACT_BUTTON_SIZE_CLASS}`,
+    quiet: `${QUIET_BUTTON_BEFORE_SIZE_CLASS} ${COMPACT_BUTTON_SIZE_CLASS} ${QUIET_BUTTON_AFTER_SIZE_CLASS}`,
+    inline: `${INLINE_BUTTON_CHROME_CLASS} ${COMPACT_BUTTON_SIZE_CLASS}`
 } as const;
 
 const BUTTON_VARIANT_ICON_CLASS = {
-  primary: `${PRIMARY_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${PRIMARY_BUTTON_AFTER_SIZE_CLASS}`,
-  secondary: `${SECONDARY_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${SECONDARY_BUTTON_AFTER_SIZE_CLASS}`,
-  destructive: `${DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${DESTRUCTIVE_BUTTON_AFTER_SIZE_CLASS}`,
-  outline: `${OUTLINE_BUTTON_CLASS} ${ICON_BUTTON_SIZE_CLASS}`,
-  quiet: `${QUIET_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${QUIET_BUTTON_AFTER_SIZE_CLASS}`,
-  inline: `${INLINE_BUTTON_CHROME_CLASS} ${INLINE_ICON_BUTTON_SIZE_CLASS}`
+    primary: `${PRIMARY_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${PRIMARY_BUTTON_AFTER_SIZE_CLASS}`,
+    secondary: `${SECONDARY_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${SECONDARY_BUTTON_AFTER_SIZE_CLASS}`,
+    destructive: `${DESTRUCTIVE_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${DESTRUCTIVE_BUTTON_AFTER_SIZE_CLASS}`,
+    outline: `${OUTLINE_BUTTON_CLASS} ${ICON_BUTTON_SIZE_CLASS}`,
+    quiet: `${QUIET_BUTTON_BEFORE_SIZE_CLASS} ${ICON_BUTTON_SIZE_CLASS} ${QUIET_BUTTON_AFTER_SIZE_CLASS}`,
+    inline: `${INLINE_BUTTON_CHROME_CLASS} ${INLINE_ICON_BUTTON_SIZE_CLASS}`
 } as const;
 
 export function Button({
-  children,
-  type = "button",
-  variant = "secondary",
-  size = "default",
-  disabled,
-  busy,
-  className,
-  title,
-  onClick,
-  testId,
-  name,
-  value,
-  dataAttributes,
-  ariaLabel,
-  ariaControls,
-  ariaExpanded,
-  ariaPressed
+    children,
+    type = "button",
+    variant = "secondary",
+    size = "default",
+    disabled,
+    busy,
+    className,
+    title,
+    onClick,
+    testId,
+    name,
+    value,
+    dataAttributes,
+    ariaLabel,
+    ariaControls,
+    ariaExpanded,
+    ariaPressed
 }: ButtonProperties): React.JSX.Element {
-  return React.createElement(
-    "button",
-    {
-      type,
-      // A busy control does not act. It is announced as unavailable and it
-      // keeps its place in the page's focus order, but the action it stands
-      // for is already happening, so a second press is swallowed here rather
-      // than reaching the caller's handler. That is what makes the busy state
-      // a safe replacement for a control that was disabled while it worked:
-      // the caller keeps the focus and loses the double action.
-      ...(busy === true
-        ? { "aria-disabled": "true", "data-submitting": "true" }
-        : { onClick }),
-      ...(disabled !== undefined && { disabled }),
-      ...(title !== undefined && { title }),
-      ...(name !== undefined && { name }),
-      ...(value !== undefined && { value }),
-      ...(ariaLabel !== undefined && { "aria-label": ariaLabel }),
-      ...(ariaControls !== undefined && { "aria-controls": ariaControls }),
-      ...(ariaExpanded !== undefined && { "aria-expanded": ariaExpanded }),
-      ...(ariaPressed !== undefined && { "aria-pressed": ariaPressed }),
-      className: `${
-        size === "default"
-          ? BUTTON_VARIANT_CLASS[variant]
-          : size === "compact"
-            ? BUTTON_VARIANT_COMPACT_CLASS[variant]
-            : BUTTON_VARIANT_ICON_CLASS[variant]
-      }${className === undefined ? "" : ` ${className}`}`,
-      ...(testId !== undefined && { "data-button": testId }),
-      ...dataAttributes
-    },
-    children
-  );
+    return React.createElement(
+        "button",
+        {
+            type,
+            // A busy control does not act. It is announced as unavailable and it
+            // keeps its place in the page's focus order, but the action it stands
+            // for is already happening, so a second press is swallowed here rather
+            // than reaching the caller's handler. That is what makes the busy state
+            // a safe replacement for a control that was disabled while it worked:
+            // the caller keeps the focus and loses the double action.
+            ...(busy === true ? { "aria-disabled": "true", "data-submitting": "true" } : { onClick }),
+            ...(disabled !== undefined && { disabled }),
+            ...(title !== undefined && { title }),
+            ...(name !== undefined && { name }),
+            ...(value !== undefined && { value }),
+            ...(ariaLabel !== undefined && { "aria-label": ariaLabel }),
+            ...(ariaControls !== undefined && { "aria-controls": ariaControls }),
+            ...(ariaExpanded !== undefined && { "aria-expanded": ariaExpanded }),
+            ...(ariaPressed !== undefined && { "aria-pressed": ariaPressed }),
+            className: `${
+                size === "default"
+                    ? BUTTON_VARIANT_CLASS[variant]
+                    : size === "compact"
+                      ? BUTTON_VARIANT_COMPACT_CLASS[variant]
+                      : BUTTON_VARIANT_ICON_CLASS[variant]
+            }${className === undefined ? "" : ` ${className}`}`,
+            ...(testId !== undefined && { "data-button": testId }),
+            ...dataAttributes
+        },
+        children
+    );
 }

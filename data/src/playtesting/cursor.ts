@@ -15,44 +15,42 @@ import { isRecord } from "@simulatorlife/autodev-core";
 import { PlaytestInvalidCursorError } from "./errors.ts";
 
 export interface PlaytestKeysetCursor {
-  /**
+    /**
   The ISO-8601 value of the row's primary ORDER BY column.
   */
-  readonly orderedAt: string;
-  /**
+    readonly orderedAt: string;
+    /**
   The row's unique id column, used to break ties within one timestamp.
   */
-  readonly tiebreakId: string;
+    readonly tiebreakId: string;
 }
 
 /**
 Encode a cursor as an opaque, URL-safe token.
 */
 export function encodePlaytestCursor(cursor: PlaytestKeysetCursor): string {
-  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+    return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
 /**
 Decode a cursor token; `undefined`/empty input means "first page".
 */
-export function decodePlaytestCursor(
-  token: string | undefined
-): PlaytestKeysetCursor | null {
-  if (token === undefined || token.length === 0) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
-  } catch {
-    throw new PlaytestInvalidCursorError();
-  }
-  if (
-    !isRecord(parsed) ||
-    typeof parsed.orderedAt !== "string" ||
-    parsed.orderedAt.length === 0 ||
-    typeof parsed.tiebreakId !== "string" ||
-    parsed.tiebreakId.length === 0
-  ) {
-    throw new PlaytestInvalidCursorError();
-  }
-  return { orderedAt: parsed.orderedAt, tiebreakId: parsed.tiebreakId };
+export function decodePlaytestCursor(token: string | undefined): PlaytestKeysetCursor | null {
+    if (token === undefined || token.length === 0) return null;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
+    } catch {
+        throw new PlaytestInvalidCursorError();
+    }
+    if (
+        !isRecord(parsed) ||
+        typeof parsed.orderedAt !== "string" ||
+        parsed.orderedAt.length === 0 ||
+        typeof parsed.tiebreakId !== "string" ||
+        parsed.tiebreakId.length === 0
+    ) {
+        throw new PlaytestInvalidCursorError();
+    }
+    return { orderedAt: parsed.orderedAt, tiebreakId: parsed.tiebreakId };
 }

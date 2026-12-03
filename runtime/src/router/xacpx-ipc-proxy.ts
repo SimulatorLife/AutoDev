@@ -1,61 +1,44 @@
 import { mkdirSync } from "node:fs";
-import {
-  connect as connectUnixSocket,
-  createServer,
-  type Socket
-} from "node:net";
+import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import {
-  isReadOnlyXacpxRpc,
-  orchestrationCoordinatorSession,
-  orchestrationPeerRequestId,
-  stableXacpxCoordinatorSession,
-  XACPX_WORKSPACE_RETIRE_METHOD
+    isReadOnlyXacpxRpc,
+    orchestrationCoordinatorSession,
+    orchestrationPeerRequestId,
+    stableXacpxCoordinatorSession,
+    XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
-import {
-  type GenerationRequestAdmission,
-  SESSION_AFFINITY_UNAVAILABLE,
-  SESSION_GENERATION_LOST,
-  type SessionAffinityFailure
-} from "./ingress.ts";
+import { type GenerationRequestAdmission, SESSION_AFFINITY_UNAVAILABLE, SESSION_GENERATION_LOST, type SessionAffinityFailure } from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
 const MAX_TRACKED_PEER_REQUESTS = 4096;
 
 type AdmitXacpxRequest = (
-  coordinatorSession: string | null,
-  isClosingSession: boolean,
-  request: {
-    readonly registrationWorkspace?: string;
-    readonly readOnly: boolean;
-  }
+    coordinatorSession: string | null,
+    isClosingSession: boolean,
+    request: {
+        readonly registrationWorkspace?: string;
+        readonly readOnly: boolean;
+    }
 ) => GenerationRequestAdmission | SessionAffinityFailure | null;
 
 interface RpcEnvelope {
-  id: string;
-  method?: string;
-  params?: Record<string, unknown>;
+    id: string;
+    method?: string;
+    params?: Record<string, unknown>;
 }
 
 function writeRpcLine(socket: Socket, line: string): void {
-  if (socket.destroyed || socket.writableEnded || !socket.writable) return;
-  socket.write(`${line}\n`);
+    if (socket.destroyed || socket.writableEnded || !socket.writable) return;
+    socket.write(`${line}\n`);
 }
 
-function writeRpcError(
-  socket: Socket,
-  id: string,
-  code: string,
-  message: string
-): void {
-  writeRpcLine(
-    socket,
-    JSON.stringify({ id, ok: false, error: { code, message } })
-  );
+function writeRpcError(socket: Socket, id: string, code: string, message: string): void {
+    writeRpcLine(socket, JSON.stringify({ id, ok: false, error: { code, message } }));
 }
 
 /**
@@ -65,314 +48,255 @@ each `coordinatorSession` to the worker generation that holds its in-memory
 coordinator/task/session state.
 */
 export class XacpxOrchestrationSocketRouter {
-  private closeSocket: (() => Promise<void>) | null = null;
-  readonly socketPath: string;
-  private readonly workerSockets = new Map<string, string>();
-  private readonly peerRequestCoordinators = new Map<string, string>();
-  private readonly upstreamSockets = new Set<Socket>();
-  private readonly admitRequest: AdmitXacpxRequest;
-  private readonly onCoordinatorClosed:
-    ((coordinatorSession: string, generationId: string) => void) | undefined;
+    private closeSocket: (() => Promise<void>) | null = null;
+    readonly socketPath: string;
+    private readonly workerSockets = new Map<string, string>();
+    private readonly peerRequestCoordinators = new Map<string, string>();
+    private readonly upstreamSockets = new Set<Socket>();
+    private readonly admitRequest: AdmitXacpxRequest;
+    private readonly onCoordinatorClosed: ((coordinatorSession: string, generationId: string) => void) | undefined;
 
-  constructor(
-    socketPath: string,
-    admitRequest: AdmitXacpxRequest,
-    onCoordinatorClosed?: (
-      coordinatorSession: string,
-      generationId: string
-    ) => void
-  ) {
-    this.socketPath = socketPath;
-    this.admitRequest = admitRequest;
-    this.onCoordinatorClosed = onCoordinatorClosed;
-  }
-
-  registerGeneration(generationId: string, workerSocketPath: string): void {
-    this.workerSockets.set(generationId, workerSocketPath);
-  }
-
-  unregisterGeneration(generationId: string): void {
-    this.workerSockets.delete(generationId);
-  }
-
-  private rememberPeerRequest(
-    requestId: string,
-    coordinatorSession: string
-  ): void {
-    const normalized = stableXacpxCoordinatorSession(coordinatorSession.trim());
-    if (!requestId || !normalized) return;
-    if (this.peerRequestCoordinators.has(requestId)) {
-      this.peerRequestCoordinators.delete(requestId);
-    } else if (this.peerRequestCoordinators.size >= MAX_TRACKED_PEER_REQUESTS) {
-      const oldest = this.peerRequestCoordinators.keys().next().value;
-      if (oldest !== undefined) this.peerRequestCoordinators.delete(oldest);
-    }
-    this.peerRequestCoordinators.set(requestId, normalized);
-  }
-
-  private recordPeerAffinityFromResult(
-    method: string | undefined,
-    result: unknown,
-    fallbackCoordinator: string | null
-  ): void {
-    const recordEntry = (entry: unknown) => {
-      if (!isRecord(entry) || typeof entry.requestId !== "string") return;
-      const coordinator =
-        typeof entry.coordinator === "string" && entry.coordinator.trim()
-          ? entry.coordinator
-          : fallbackCoordinator;
-      if (coordinator) {
-        this.rememberPeerRequest(entry.requestId.trim(), coordinator);
-      }
-    };
-    if (
-      typeof method === "string" &&
-      ["peer.delegate", "peer.approve", "peer.get"].includes(method)
+    constructor(
+        socketPath: string,
+        admitRequest: AdmitXacpxRequest,
+        onCoordinatorClosed?: (coordinatorSession: string, generationId: string) => void
     ) {
-      recordEntry(result);
-    } else if (method === "peer.list" && Array.isArray(result)) {
-      for (const entry of result) recordEntry(entry);
-    }
-  }
-
-  private forgetCoordinatorPeerRequests(coordinatorSession: string): void {
-    const normalized = stableXacpxCoordinatorSession(coordinatorSession);
-    for (const [requestId, owner] of this.peerRequestCoordinators) {
-      if (owner === normalized) {
-        this.peerRequestCoordinators.delete(requestId);
-      }
-    }
-  }
-
-  private forwardLine(line: string, clientSocket: Socket): void {
-    let parsed: RpcEnvelope;
-    try {
-      const candidate: unknown = JSON.parse(line);
-      if (
-        !candidate ||
-        typeof candidate !== "object" ||
-        typeof (candidate as { id?: unknown }).id !== "string"
-      ) {
-        return;
-      }
-      parsed = candidate as RpcEnvelope;
-    } catch {
-      return;
+        this.socketPath = socketPath;
+        this.admitRequest = admitRequest;
+        this.onCoordinatorClosed = onCoordinatorClosed;
     }
 
-    const explicitCoordinator = orchestrationCoordinatorSession(
-      parsed.method,
-      parsed.params
-    );
-    const peerRequestId = orchestrationPeerRequestId(
-      parsed.method,
-      parsed.params
-    );
-    const coordinatorSession =
-      explicitCoordinator ??
-      (peerRequestId
-        ? (this.peerRequestCoordinators.get(peerRequestId) ?? null)
-        : null);
-    const isCloseMethod =
-      typeof parsed.method === "string" &&
-      [
-        "coordinator.close",
-        "coordinator.unregister_external",
-        XACPX_WORKSPACE_RETIRE_METHOD
-      ].includes(parsed.method);
-    const isPeerAffinityResponseMethod =
-      typeof parsed.method === "string" &&
-      ["peer.delegate", "peer.approve", "peer.get", "peer.list"].includes(parsed.method);
-    const registrationWorkspace =
-      parsed.method === "coordinator.register_external" &&
-      typeof parsed.params?.workspace === "string"
-        ? parsed.params.workspace
-        : undefined;
-    const admission = this.admitRequest(coordinatorSession, isCloseMethod, {
-      ...(registrationWorkspace !== undefined && { registrationWorkspace }),
-      readOnly: isReadOnlyXacpxRpc(parsed.method)
-    });
-    if (admission === SESSION_GENERATION_LOST) {
-      writeRpcError(
-        clientSocket,
-        parsed.id,
-        "ORCHESTRATION_SESSION_GENERATION_LOST",
-        "The Router worker that owned this XACPX coordinator is gone."
-      );
-      return;
-    }
-    if (admission === SESSION_AFFINITY_UNAVAILABLE) {
-      writeRpcError(
-        clientSocket,
-        parsed.id,
-        "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
-        "The Router could not record the coordinator's session ownership."
-      );
-      return;
-    }
-    const workerSocket =
-      admission && this.workerSockets.get(admission.generationId);
-    if (!admission || !workerSocket) {
-      admission?.finish();
-      writeRpcError(
-        clientSocket,
-        parsed.id,
-        "ORCHESTRATION_UNAVAILABLE",
-        "No live router worker generation is available for XACPX orchestration."
-      );
-      return;
+    registerGeneration(generationId: string, workerSocketPath: string): void {
+        this.workerSockets.set(generationId, workerSocketPath);
     }
 
-    const upstream = connectUnixSocket(workerSocket);
-    this.upstreamSockets.add(upstream);
-    let hasSettled = false;
-    let wasForwarded = false;
-    let buffer = "";
+    unregisterGeneration(generationId: string): void {
+        this.workerSockets.delete(generationId);
+    }
 
-    const finish = () => {
-      hasSettled = true;
-      admission.signal.removeEventListener("abort", fail);
-      this.upstreamSockets.delete(upstream);
-      upstream.destroy();
-      admission.finish();
-    };
+    private rememberPeerRequest(requestId: string, coordinatorSession: string): void {
+        const normalized = stableXacpxCoordinatorSession(coordinatorSession.trim());
+        if (!requestId || !normalized) return;
+        if (this.peerRequestCoordinators.has(requestId)) {
+            this.peerRequestCoordinators.delete(requestId);
+        } else if (this.peerRequestCoordinators.size >= MAX_TRACKED_PEER_REQUESTS) {
+            const oldest = this.peerRequestCoordinators.keys().next().value;
+            if (oldest !== undefined) this.peerRequestCoordinators.delete(oldest);
+        }
+        this.peerRequestCoordinators.set(requestId, normalized);
+    }
 
-    const fail = () => {
-      if (hasSettled) return;
-      finish();
-      writeRpcError(
-        clientSocket,
-        parsed.id,
-        wasForwarded
-          ? "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN"
-          : "ORCHESTRATION_UNAVAILABLE",
-        wasForwarded
-          ? "The XACPX worker did not reply. The request may have executed."
-          : "The XACPX worker was unavailable before the request was sent."
-      );
-    };
+    private recordPeerAffinityFromResult(method: string | undefined, result: unknown, fallbackCoordinator: string | null): void {
+        const recordEntry = (entry: unknown) => {
+            if (!isRecord(entry) || typeof entry.requestId !== "string") return;
+            const coordinator = typeof entry.coordinator === "string" && entry.coordinator.trim() ? entry.coordinator : fallbackCoordinator;
+            if (coordinator) {
+                this.rememberPeerRequest(entry.requestId.trim(), coordinator);
+            }
+        };
+        if (typeof method === "string" && ["peer.delegate", "peer.approve", "peer.get"].includes(method)) {
+            recordEntry(result);
+        } else if (method === "peer.list" && Array.isArray(result)) {
+            for (const entry of result) recordEntry(entry);
+        }
+    }
 
-    admission.signal.addEventListener("abort", fail, { once: true });
-    upstream.once("connect", () => {
-      if (hasSettled) return;
-      wasForwarded = true;
-      upstream.write(`${line}\n`);
-    });
-    upstream.setEncoding("utf8");
-    upstream.on("data", (chunk: string) => {
-      if (hasSettled) return;
-      buffer += chunk;
-      const newlineIndex = buffer.indexOf("\n");
-      if (newlineIndex === -1) return;
-      const responseLine = buffer.slice(0, newlineIndex).trim();
-      if (!responseLine) {
-        fail();
-        return;
-      }
-      if (
-        isPeerAffinityResponseMethod ||
-        (isCloseMethod && coordinatorSession)
-      ) {
-        let reply: {
-          id?: unknown;
-          ok?: unknown;
-          result?: unknown;
-        } | null = null;
+    private forgetCoordinatorPeerRequests(coordinatorSession: string): void {
+        const normalized = stableXacpxCoordinatorSession(coordinatorSession);
+        for (const [requestId, owner] of this.peerRequestCoordinators) {
+            if (owner === normalized) {
+                this.peerRequestCoordinators.delete(requestId);
+            }
+        }
+    }
+
+    private forwardLine(line: string, clientSocket: Socket): void {
+        let parsed: RpcEnvelope;
         try {
-          reply = JSON.parse(responseLine) as {
-            id?: unknown;
-            ok?: unknown;
-            result?: unknown;
-          };
+            const candidate: unknown = JSON.parse(line);
+            if (!candidate || typeof candidate !== "object" || typeof (candidate as { id?: unknown }).id !== "string") {
+                return;
+            }
+            parsed = candidate as RpcEnvelope;
         } catch {
-          // Leave affinity state intact if response was malformed.
+            return;
         }
-        const isAcknowledged = reply?.id === parsed.id && reply.ok === true;
-        if (isAcknowledged && isPeerAffinityResponseMethod) {
-          this.recordPeerAffinityFromResult(
-            parsed.method,
-            reply?.result,
-            coordinatorSession
-          );
-        }
-        const retirementConfirmed =
-          parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
-          (isRecord(reply?.result) &&
-            reply.result.coordinatorSession === coordinatorSession &&
-            reply.result.closed === true);
-        if (
-          isAcknowledged &&
-          isCloseMethod &&
-          coordinatorSession &&
-          retirementConfirmed
-        ) {
-          try {
-            this.onCoordinatorClosed?.(
-              coordinatorSession,
-              admission.generationId
-            );
-          } catch {
-            finish();
+
+        const explicitCoordinator = orchestrationCoordinatorSession(parsed.method, parsed.params);
+        const peerRequestId = orchestrationPeerRequestId(parsed.method, parsed.params);
+        const coordinatorSession = explicitCoordinator ?? (peerRequestId ? (this.peerRequestCoordinators.get(peerRequestId) ?? null) : null);
+        const isCloseMethod =
+            typeof parsed.method === "string" &&
+            ["coordinator.close", "coordinator.unregister_external", XACPX_WORKSPACE_RETIRE_METHOD].includes(parsed.method);
+        const isPeerAffinityResponseMethod =
+            typeof parsed.method === "string" && ["peer.delegate", "peer.approve", "peer.get", "peer.list"].includes(parsed.method);
+        const registrationWorkspace =
+            parsed.method === "coordinator.register_external" && typeof parsed.params?.workspace === "string" ? parsed.params.workspace : undefined;
+        const admission = this.admitRequest(coordinatorSession, isCloseMethod, {
+            ...(registrationWorkspace !== undefined && { registrationWorkspace }),
+            readOnly: isReadOnlyXacpxRpc(parsed.method)
+        });
+        if (admission === SESSION_GENERATION_LOST) {
             writeRpcError(
-              clientSocket,
-              parsed.id,
-              "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
-              "The Router could not record the coordinator's close."
+                clientSocket,
+                parsed.id,
+                "ORCHESTRATION_SESSION_GENERATION_LOST",
+                "The Router worker that owned this XACPX coordinator is gone."
             );
             return;
-          }
-          this.forgetCoordinatorPeerRequests(coordinatorSession);
         }
-      }
-      writeRpcLine(clientSocket, responseLine);
-      finish();
-    });
-    // A client disconnect cannot determine whether its request ran.
-    // Retain the worker admission until the upstream settles or expires.
-    // Keep the upstream error listener attached for the socket's full lifetime
-    // so a secondary error during destroy cannot surface as unhandled.
-    upstream.on("error", fail);
-    upstream.once("close", fail);
-  }
+        if (admission === SESSION_AFFINITY_UNAVAILABLE) {
+            writeRpcError(
+                clientSocket,
+                parsed.id,
+                "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
+                "The Router could not record the coordinator's session ownership."
+            );
+            return;
+        }
+        const workerSocket = admission && this.workerSockets.get(admission.generationId);
+        if (!admission || !workerSocket) {
+            admission?.finish();
+            writeRpcError(
+                clientSocket,
+                parsed.id,
+                "ORCHESTRATION_UNAVAILABLE",
+                "No live router worker generation is available for XACPX orchestration."
+            );
+            return;
+        }
 
-  async listen(): Promise<void> {
-    if (this.closeSocket) return;
-    mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
-    const server = createServer((socket) => {
-      // A peer that disconnects or resets while a reply or error is in flight
-      // emits EPIPE/ECONNRESET on the accepted socket; absorb it so a dying
-      // client cannot crash the Router ingress supervisor.
-      socket.on("error", () => undefined);
-      let buffer = "";
-      socket.setEncoding("utf8");
-      socket.on("data", (chunk: string) => {
-        buffer += chunk;
-        if (Buffer.byteLength(buffer, "utf8") > MAX_RPC_LINE_BYTES) {
-          buffer = "";
-          socket.destroy();
-          return;
-        }
-        while (true) {
-          const newlineIndex = buffer.indexOf("\n");
-          if (newlineIndex === -1) break;
-          const line = buffer.slice(0, newlineIndex).trim();
-          buffer = buffer.slice(newlineIndex + 1);
-          if (line.length > 0) {
-            this.forwardLine(line, socket);
-          }
-        }
-      });
-    });
-    this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
-  }
+        const upstream = connectUnixSocket(workerSocket);
+        this.upstreamSockets.add(upstream);
+        let hasSettled = false;
+        let wasForwarded = false;
+        let buffer = "";
 
-  async close(): Promise<void> {
-    const closeSocket = this.closeSocket;
-    if (!closeSocket) return;
-    this.closeSocket = null;
-    this.workerSockets.clear();
-    this.peerRequestCoordinators.clear();
-    for (const upstream of this.upstreamSockets) upstream.destroy();
-    await closeSocket();
-  }
+        const finish = () => {
+            hasSettled = true;
+            admission.signal.removeEventListener("abort", fail);
+            this.upstreamSockets.delete(upstream);
+            upstream.destroy();
+            admission.finish();
+        };
+
+        const fail = () => {
+            if (hasSettled) return;
+            finish();
+            writeRpcError(
+                clientSocket,
+                parsed.id,
+                wasForwarded ? "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN" : "ORCHESTRATION_UNAVAILABLE",
+                wasForwarded
+                    ? "The XACPX worker did not reply. The request may have executed."
+                    : "The XACPX worker was unavailable before the request was sent."
+            );
+        };
+
+        admission.signal.addEventListener("abort", fail, { once: true });
+        upstream.once("connect", () => {
+            if (hasSettled) return;
+            wasForwarded = true;
+            upstream.write(`${line}\n`);
+        });
+        upstream.setEncoding("utf8");
+        upstream.on("data", (chunk: string) => {
+            if (hasSettled) return;
+            buffer += chunk;
+            const newlineIndex = buffer.indexOf("\n");
+            if (newlineIndex === -1) return;
+            const responseLine = buffer.slice(0, newlineIndex).trim();
+            if (!responseLine) {
+                fail();
+                return;
+            }
+            if (isPeerAffinityResponseMethod || (isCloseMethod && coordinatorSession)) {
+                let reply: {
+                    id?: unknown;
+                    ok?: unknown;
+                    result?: unknown;
+                } | null = null;
+                try {
+                    reply = JSON.parse(responseLine) as {
+                        id?: unknown;
+                        ok?: unknown;
+                        result?: unknown;
+                    };
+                } catch {
+                    // Leave affinity state intact if response was malformed.
+                }
+                const isAcknowledged = reply?.id === parsed.id && reply.ok === true;
+                if (isAcknowledged && isPeerAffinityResponseMethod) {
+                    this.recordPeerAffinityFromResult(parsed.method, reply?.result, coordinatorSession);
+                }
+                const retirementConfirmed =
+                    parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
+                    (isRecord(reply?.result) && reply.result.coordinatorSession === coordinatorSession && reply.result.closed === true);
+                if (isAcknowledged && isCloseMethod && coordinatorSession && retirementConfirmed) {
+                    try {
+                        this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
+                    } catch {
+                        finish();
+                        writeRpcError(
+                            clientSocket,
+                            parsed.id,
+                            "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
+                            "The Router could not record the coordinator's close."
+                        );
+                        return;
+                    }
+                    this.forgetCoordinatorPeerRequests(coordinatorSession);
+                }
+            }
+            writeRpcLine(clientSocket, responseLine);
+            finish();
+        });
+        // A client disconnect cannot determine whether its request ran.
+        // Retain the worker admission until the upstream settles or expires.
+        // Keep the upstream error listener attached for the socket's full lifetime
+        // so a secondary error during destroy cannot surface as unhandled.
+        upstream.on("error", fail);
+        upstream.once("close", fail);
+    }
+
+    async listen(): Promise<void> {
+        if (this.closeSocket) return;
+        mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
+        const server = createServer((socket) => {
+            // A peer that disconnects or resets while a reply or error is in flight
+            // emits EPIPE/ECONNRESET on the accepted socket; absorb it so a dying
+            // client cannot crash the Router ingress supervisor.
+            socket.on("error", () => undefined);
+            let buffer = "";
+            socket.setEncoding("utf8");
+            socket.on("data", (chunk: string) => {
+                buffer += chunk;
+                if (Buffer.byteLength(buffer, "utf8") > MAX_RPC_LINE_BYTES) {
+                    buffer = "";
+                    socket.destroy();
+                    return;
+                }
+                while (true) {
+                    const newlineIndex = buffer.indexOf("\n");
+                    if (newlineIndex === -1) break;
+                    const line = buffer.slice(0, newlineIndex).trim();
+                    buffer = buffer.slice(newlineIndex + 1);
+                    if (line.length > 0) {
+                        this.forwardLine(line, socket);
+                    }
+                }
+            });
+        });
+        this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
+    }
+
+    async close(): Promise<void> {
+        const closeSocket = this.closeSocket;
+        if (!closeSocket) return;
+        this.closeSocket = null;
+        this.workerSockets.clear();
+        this.peerRequestCoordinators.clear();
+        for (const upstream of this.upstreamSockets) upstream.destroy();
+        await closeSocket();
+    }
 }

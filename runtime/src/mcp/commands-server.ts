@@ -24,33 +24,20 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
-import {
-  CommandScheduler,
-  type CommandSchedulingEvent,
-  type SettleWorkspaceCommand
-} from "./command-scheduler.ts";
+import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
-  type CommandCatalogue,
-  type CommandDefinition,
-  commandMayHaveChangedWorkspace,
-  commandInputSchema,
-  type CommandResult,
-  commandResultSchema,
-  parseCommandCatalogue,
-  resolveCommandArguments
+    type CommandCatalogue,
+    type CommandDefinition,
+    commandMayHaveChangedWorkspace,
+    commandInputSchema,
+    type CommandResult,
+    commandResultSchema,
+    parseCommandCatalogue,
+    resolveCommandArguments
 } from "./commands-catalogue.ts";
-import {
-  type ApprovedCommandScope,
-  prepareCommand,
-  runApprovedCommand
-} from "./commands-execution.ts";
-import {
-  recordCommandCleanupOutcome,
-  recordCommandDenial,
-  recordCommandExecutionSpan,
-  recordCommandScheduling
-} from "./mcp-telemetry.ts";
+import { type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
+import { recordCommandCleanupOutcome, recordCommandDenial, recordCommandExecutionSpan, recordCommandScheduling } from "./mcp-telemetry.ts";
 
 /**
 How long a finished task's result is kept before the store drops it.
@@ -64,49 +51,45 @@ const REVOCATION_CHECK_MS = 250;
 /**
 Only scheduler-owned lifecycle facts; no output or other task identity.
 */
-const COMMAND_PROGRESS: Partial<
-  Record<CommandSchedulingEvent, { progress: number; message: string }>
-> = {
-  queued: { progress: 1, message: "Waiting for command admission." },
-  execute: { progress: 2, message: "Command executing." },
-  join: { progress: 2, message: "Following an equivalent in-flight command." }
+const COMMAND_PROGRESS: Partial<Record<CommandSchedulingEvent, { progress: number; message: string }>> = {
+    queued: { progress: 1, message: "Waiting for command admission." },
+    execute: { progress: 2, message: "Command executing." },
+    join: { progress: 2, message: "Following an equivalent in-flight command." }
 };
 
 interface ActiveCommand {
-  readonly controller: AbortController;
-  done: Promise<boolean>;
-  cancelling: boolean;
+    readonly controller: AbortController;
+    done: Promise<boolean>;
+    cancelling: boolean;
 }
 
 export interface CommandsServerGrant {
-  readonly role: string;
-  /**
+    readonly role: string;
+    /**
   The canonical workspace id (`owner/repository`), when the caller has one.
   */
-  readonly workspaceId: string | null;
-  readonly catalogue: CommandCatalogue;
-  readonly catalogueRevision?: string;
-  readonly scope: ApprovedCommandScope;
-  /**
+    readonly workspaceId: string | null;
+    readonly catalogue: CommandCatalogue;
+    readonly catalogueRevision?: string;
+    readonly scope: ApprovedCommandScope;
+    /**
   The private directory this scope's task records live in. It belongs to
   the Runtime's own run directory, never to the workspace.
   */
-  readonly taskDirectory: string;
-  /**
+    readonly taskDirectory: string;
+    /**
   Recheck the operator-approved revision and trusted session grant.
   */
-  readonly isAuthorized: () => boolean;
-  /**
+    readonly isAuthorized: () => boolean;
+    /**
   Existing Runtime admission owner must serialize across workspace sessions.
   */
-  readonly tryAcquireWorkspace: (
-    definition: CommandDefinition
-  ) => CommandWorkspaceLease | null;
-  readonly describeWorkspaceBlock?: () => string;
-  readonly reconcileWorkspaceLease?: () => boolean;
-  readonly scheduler?: CommandScheduler;
-  readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
-  readonly allowGoalObservation?: (commandId: string) => boolean;
+    readonly tryAcquireWorkspace: (definition: CommandDefinition) => CommandWorkspaceLease | null;
+    readonly describeWorkspaceBlock?: () => string;
+    readonly reconcileWorkspaceLease?: () => boolean;
+    readonly scheduler?: CommandScheduler;
+    readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
+    readonly allowGoalObservation?: (commandId: string) => boolean;
 }
 
 /**
@@ -121,25 +104,25 @@ lets a later server tell an abandoned lease from a live one instead of
 refusing every command in that workspace forever.
 */
 export interface CommandWorkspaceLease {
-  /**
+    /**
   Protected inherited recovery inode; never passed to workspace code.
   */
-  readonly supervisorDescriptor?: number;
-  /**
+    readonly supervisorDescriptor?: number;
+    /**
   Record the independent supervisor before the command can start.
 
   The supervisor is created before the command is launched. A missing PID
   is not proof of settlement; only verified cleanup (or a command that
   never started) permits release.
   */
-  noteCommand(pid: number): void;
-  /**
+    noteCommand(pid: number): void;
+    /**
   Release the lease after verified cleanup, or retain its durable lock
   when the executor cannot establish that the workspace is idle.
   Throw if recovery evidence cannot be recorded or the guard identity
   cannot be verified; the scheduler quarantines the affected workspace.
   */
-  release(cleanupVerified?: boolean): void;
+    release(cleanupVerified?: boolean): void;
 }
 
 /**
@@ -150,37 +133,28 @@ not runs wherever the role holds the grant. The role grant is already
 intersected before this is consulted, so an unlisted workspace can only ever
 narrow the surface further.
 */
-export function isCommandEligibleInWorkspace(
-  definition: CommandDefinition,
-  workspaceId: string | null
-): boolean {
-  if (!definition.workspaces) return true;
-  if (!workspaceId) return false;
-  return definition.workspaces.includes(workspaceId);
+export function isCommandEligibleInWorkspace(definition: CommandDefinition, workspaceId: string | null): boolean {
+    if (!definition.workspaces) return true;
+    if (!workspaceId) return false;
+    return definition.workspaces.includes(workspaceId);
 }
 
 /**
 The command ids one role may run, and the definitions behind them.
 */
-export function effectiveCommands(
-  grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "catalogue">
-): Map<string, CommandDefinition> {
-  const contract = roleContract(grant.role, grant.workspaceId);
-  if (contract.readOnly === true || !contract.mcp.includes("commands")) {
-    throw new Error("Role is not authorized for command execution.");
-  }
-  const allowed = new Set(contract.mcpTools?.commands);
-  const catalogue = parseCommandCatalogue(grant.catalogue);
-  const effective = new Map<string, CommandDefinition>();
-  for (const [commandId, definition] of Object.entries(catalogue.commands)) {
-    if (
-      !allowed.has(commandId) ||
-      !isCommandEligibleInWorkspace(definition, grant.workspaceId)
-    )
-      continue;
-    effective.set(commandId, definition);
-  }
-  return effective;
+export function effectiveCommands(grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "catalogue">): Map<string, CommandDefinition> {
+    const contract = roleContract(grant.role, grant.workspaceId);
+    if (contract.readOnly === true || !contract.mcp.includes("commands")) {
+        throw new Error("Role is not authorized for command execution.");
+    }
+    const allowed = new Set(contract.mcpTools?.commands);
+    const catalogue = parseCommandCatalogue(grant.catalogue);
+    const effective = new Map<string, CommandDefinition>();
+    for (const [commandId, definition] of Object.entries(catalogue.commands)) {
+        if (!allowed.has(commandId) || !isCommandEligibleInWorkspace(definition, grant.workspaceId)) continue;
+        effective.set(commandId, definition);
+    }
+    return effective;
 }
 
 /**
@@ -191,368 +165,308 @@ result -- the observed exit status and bounded output -- not a protocol
 error.
 */
 function resultPayload(result: CommandResult) {
-  return {
-    isError: result.status !== "succeeded",
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify(result)
-      }
-    ],
-    structuredContent: result
-  };
+    return {
+        isError: result.status !== "succeeded",
+        content: [
+            {
+                type: "text" as const,
+                text: JSON.stringify(result)
+            }
+        ],
+        structuredContent: result
+    };
 }
 
 export interface CommandsServer {
-  readonly server: McpServer;
-  /**
+    readonly server: McpServer;
+    /**
   The command ids this scope exposes, for health and diagnostics.
   */
-  readonly commandIds: readonly string[];
-  close(): Promise<void>;
+    readonly commandIds: readonly string[];
+    close(): Promise<void>;
 }
 
-export function createCommandsMcpServer(
-  grant: CommandsServerGrant
-): CommandsServer {
-  let isClosed = false;
-  let closing: Promise<void> | undefined;
-  let isRevoked = false;
-  const active = new Map<string, ActiveCommand>();
-  const scheduler = grant.scheduler ?? new CommandScheduler();
-  const catalogueRevision =
-    grant.catalogueRevision ??
-    createHash("sha256").update(JSON.stringify(grant.catalogue)).digest("hex");
-  const admittedContext = grant.scheduler
-    ? { role: grant.role, workspace: grant.workspaceId }
-    : undefined;
-  const isAuthorized = (): boolean => {
-    if (!isRevoked) {
-      try {
-        isRevoked = !grant.isAuthorized();
-      } catch {
-        isRevoked = true;
-      }
-      if (isRevoked) {
-        for (const execution of active.values()) execution.controller.abort();
-      }
-    }
-    return !isClosed && !isRevoked;
-  };
-  const authorize = (): void => {
-    if (!isAuthorized()) {
-      throw new Error("Command execution grant is unavailable or revoked.");
-    }
-  };
-  authorize();
-  const effective = effectiveCommands(grant);
-  const commandIds: string[] = [];
-  const store = new DurableCommandTaskStore({
-    directory: grant.taskDirectory,
-    authorize,
-    cancel: async (taskId: string): Promise<void> => {
-      const execution = active.get(taskId);
-      if (!execution) throw new Error("Command is not active in this backend.");
-      execution.cancelling = true;
-      execution.controller.abort();
-      // Wait for this subscription to detach, or, if it was the last one,
-      // for the subprocess and its descendants to settle. The shared
-      // scheduler keeps the execution's guard independently of this task.
-      const isCleanupVerified = await execution.done;
-      if (!isCleanupVerified)
-        throw new Error(
-          "Command cleanup is uncertain; workspace lease retained."
-        );
-    }
-  });
-  const server = new McpServer(
-    { name: "commands", version: "1.0.0" },
-    {
-      taskStore: store,
-      capabilities: {
-        tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } }
-      },
-      maxTaskQueueSize: 16,
-      maxToolInputElements: 16
-    }
-  );
-  for (const [commandId, definition] of effective) {
-    const inputSchema = commandInputSchema(definition);
-    // Do not advertise a tool the scope cannot actually launch.
-    try {
-      prepareCommand(grant.scope, definition);
-    } catch {
-      continue;
-    }
-    server.experimental.tasks.registerToolTask(
-      commandId,
-      {
-        description: definition.coalescing
-          ? definition.description +
-            " Input freshness is reported separately: changed or unverified inputs do not establish validation of newer edits."
-          : definition.description,
-        inputSchema,
-        outputSchema: commandResultSchema,
-        annotations: {
-          // Only the separately confined catalogue class is read-only.
-          // Other validation scripts may execute arbitrary project code.
-          readOnlyHint: definition.concurrency === "read_only",
-          destructiveHint: definition.concurrency !== "read_only",
-          idempotentHint: definition.concurrency === "read_only",
-          openWorldHint: definition.executionClass === "dependency_install"
-        },
-        execution: { taskSupport: "optional" }
-      },
-      {
-        createTask: async (arguments_, extra) => {
-          try {
-            authorize();
-          } catch (error) {
-            recordCommandDenial(
-              commandId,
-              definition.executionClass,
-              "authorization_revoked",
-              admittedContext
-            );
-            throw error;
-          }
-          let argv: string[];
-          try {
-            argv = resolveCommandArguments(
-              definition,
-              arguments_ as Record<string, unknown>
-            );
-          } catch (error) {
-            recordCommandDenial(
-              commandId,
-              definition.executionClass,
-              "invalid_arguments",
-              admittedContext
-            );
-            throw error;
-          }
-          let createdTaskId: string | undefined;
-          try {
-            authorize();
-            const task = await extra.taskStore.createTask({
-              ttl: definition.timeoutMs + RETENTION_MS,
-              pollInterval: 1000
-            });
-            createdTaskId = task.taskId;
-            // Closing/revocation may have interleaved with task creation.
-            // Never start an invocation after its admission has ended.
-            authorize();
-            const execution: ActiveCommand = {
-              controller: new AbortController(),
-              cancelling: false,
-              done: Promise.resolve(true)
-            };
-            active.set(task.taskId, execution);
-            // The SDK keeps the initiating request's signal alive for an
-            // ordinary call, but releases it after a native task-creation
-            // response. Cancel the former without making the latter depend
-            // on later status/result requests.
-            const abortRequest = (): void => execution.controller.abort();
-            extra.signal.addEventListener("abort", abortRequest, {
-              once: true
-            });
-            if (extra.signal.aborted) abortRequest();
-            const revocationCheck = setInterval(() => {
-              if (!isAuthorized()) execution.controller.abort();
-            }, REVOCATION_CHECK_MS);
-            revocationCheck.unref();
-            execution.done = (async () => {
-              try {
-                const inputObservation = commandInputObservation(
-                  catalogueRevision,
-                  commandId,
-                  definition,
-                  argv,
-                  grant.scope,
-                  grant.allowGoalObservation?.(commandId)
-                );
-                const outcome = await scheduler.submit({
-                  workspace: grant.scope.workspace,
-                  ...(inputObservation && { inputObservation }),
-                  ...(grant.beginWorkspaceCommand && {
-                    beginWorkspaceCommand: grant.beginWorkspaceCommand
-                  }),
-                  commandId,
-                  timeoutMs: definition.timeoutMs,
-                  readOnly: definition.concurrency === "read_only",
-                  signal: execution.controller.signal,
-                  authorize,
-                  acquire: () => grant.tryAcquireWorkspace(definition),
-                  ...(grant.describeWorkspaceBlock && {
-                    describeBlock: grant.describeWorkspaceBlock
-                  }),
-                  ...(grant.reconcileWorkspaceLease && {
-                    reconcileSettled: grant.reconcileWorkspaceLease
-                  }),
-                  run: (signal, lease, cleanupUncertain) =>
-                    recordCommandExecutionSpan(
-                      commandId,
-                      definition.executionClass,
-                      () =>
-                        runApprovedCommand(
-                          commandId,
-                          definition,
-                          argv,
-                          grant.scope,
-                          signal,
-                          (pid) => lease.noteCommand(pid),
-                          cleanupUncertain,
-                          lease.supervisorDescriptor
-                        ),
-                      extra._meta,
-                      admittedContext
-                    ),
-                  observeScheduling: (event, elapsedMs) => {
-                    recordCommandScheduling(
-                      commandId,
-                      definition.executionClass,
-                      event,
-                      elapsedMs,
-                      admittedContext
-                    );
-                    const phase = COMMAND_PROGRESS[event];
-                    if (
-                      !phase ||
-                      execution.controller.signal.aborted ||
-                      !isAuthorized()
-                    )
-                      return;
-                    // Keep native Task status useful even for clients that
-                    // did not request a progress token. The SDK owns routing
-                    // and the store independently rechecks authorization.
-                    void extra.taskStore
-                      .updateTaskStatus(task.taskId, "working", phase.message)
-                      .catch(() => {});
-                    const progressToken = extra._meta?.progressToken;
-                    if (progressToken !== undefined) {
-                      void extra
-                        .sendNotification({
-                          method: "notifications/progress",
-                          params: { progressToken, ...phase }
-                        })
-                        .catch(() => {});
-                    }
-                  },
-                  observeCleanup: (verified) =>
-                    recordCommandCleanupOutcome(
-                      commandId,
-                      definition.executionClass,
-                      verified ? "verified" : "uncertain",
-                      admittedContext
-                    )
-                });
-                const isCleanupVerified = outcome.cleanupVerified;
-                const result = outcome.result;
-                if (execution.cancelling) {
-                  if (!isCleanupVerified) {
-                    store.interrupt(
-                      task.taskId,
-                      "Command cleanup is uncertain; workspace lease retained."
-                    );
-                  } else if (!isClosed && !isAuthorized()) {
-                    store.interrupt(
-                      task.taskId,
-                      "The command was aborted when the execution grant ended."
-                    );
-                  }
-                  // Otherwise the cancellation's owner records the terminal
-                  // state after verified cleanup: a closing backend records
-                  // its own interruption, and the SDK's cancellation path
-                  // records a requested cancel.
-                } else if (isAuthorized()) {
-                  // Only a command that succeeded is a completed task. Every
-                  // other outcome keeps its own reason in the payload, and
-                  // the task itself never claims a success it did not have.
-                  await extra.taskStore.storeTaskResult(
-                    task.taskId,
-                    result.status === "succeeded" ? "completed" : "failed",
-                    resultPayload({
-                      ...result,
-                      cleanupVerified: isCleanupVerified,
-                      workspaceMayHaveChanged: commandMayHaveChangedWorkspace(
-                        result, definition.concurrency === "read_only"
-                      ),
-                      ...(isCleanupVerified && { settledAt: new Date().toISOString() })
-                    })
-                  );
-                } else {
-                  // The grant ended while the command ran. Its outcome is
-                  // unknown, so the task is failed rather than left running
-                  // or reported as completed.
-                  store.interrupt(
-                    task.taskId,
-                    "The command was aborted when the execution grant ended."
-                  );
-                }
-                return isCleanupVerified;
-              } catch {
-                // A lost or revoked task cannot be replayed or left working.
-                store.interrupt(
-                  task.taskId,
-                  "Command subscription could not be settled."
-                );
-                return true;
-              } finally {
-                clearInterval(revocationCheck);
-                extra.signal.removeEventListener("abort", abortRequest);
-                active.delete(task.taskId);
-              }
-            })();
-            return { task };
-          } catch (error) {
-            if (createdTaskId)
-              store.interrupt(
-                createdTaskId,
-                "Command admission ended before launch."
-              );
-            throw error;
-          }
-        },
-        getTask: (_arguments, extra) => {
-          authorize();
-          return extra.taskStore.getTask(extra.taskId);
-        },
-        getTaskResult: async (_arguments, extra) => {
-          authorize();
-          return CallToolResultSchema.parse(
-            await extra.taskStore.getTaskResult(extra.taskId)
-          );
+export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsServer {
+    let isClosed = false;
+    let closing: Promise<void> | undefined;
+    let isRevoked = false;
+    const active = new Map<string, ActiveCommand>();
+    const scheduler = grant.scheduler ?? new CommandScheduler();
+    const catalogueRevision = grant.catalogueRevision ?? createHash("sha256").update(JSON.stringify(grant.catalogue)).digest("hex");
+    const admittedContext = grant.scheduler ? { role: grant.role, workspace: grant.workspaceId } : undefined;
+    const isAuthorized = (): boolean => {
+        if (!isRevoked) {
+            try {
+                isRevoked = !grant.isAuthorized();
+            } catch {
+                isRevoked = true;
+            }
+            if (isRevoked) {
+                for (const execution of active.values()) execution.controller.abort();
+            }
         }
-      }
+        return !isClosed && !isRevoked;
+    };
+    const authorize = (): void => {
+        if (!isAuthorized()) {
+            throw new Error("Command execution grant is unavailable or revoked.");
+        }
+    };
+    authorize();
+    const effective = effectiveCommands(grant);
+    const commandIds: string[] = [];
+    const store = new DurableCommandTaskStore({
+        directory: grant.taskDirectory,
+        authorize,
+        cancel: async (taskId: string): Promise<void> => {
+            const execution = active.get(taskId);
+            if (!execution) throw new Error("Command is not active in this backend.");
+            execution.cancelling = true;
+            execution.controller.abort();
+            // Wait for this subscription to detach, or, if it was the last one,
+            // for the subprocess and its descendants to settle. The shared
+            // scheduler keeps the execution's guard independently of this task.
+            const isCleanupVerified = await execution.done;
+            if (!isCleanupVerified) throw new Error("Command cleanup is uncertain; workspace lease retained.");
+        }
+    });
+    const server = new McpServer(
+        { name: "commands", version: "1.0.0" },
+        {
+            taskStore: store,
+            capabilities: {
+                tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } }
+            },
+            maxTaskQueueSize: 16,
+            maxToolInputElements: 16
+        }
     );
-    commandIds.push(commandId);
-  }
-  return {
-    server,
-    commandIds,
-    close() {
-      if (closing) return closing;
-      isClosed = true;
-      const executions = [...active.values()];
-      const outstanding = [...active.keys()];
-      for (const execution of executions) {
-        execution.cancelling = true;
-        execution.controller.abort();
-      }
-      closing = Promise.allSettled(
-        executions.map((execution) => execution.done)
-      ).then(async () => {
-        // A command that was still running when the backend closed has an
-        // unknown outcome. It is recorded as failed, never as completed.
-        for (const taskId of outstanding) {
-          store.interrupt(
-            taskId,
-            "The command was interrupted when the backend closed before it produced a result."
-          );
+    for (const [commandId, definition] of effective) {
+        const inputSchema = commandInputSchema(definition);
+        // Do not advertise a tool the scope cannot actually launch.
+        try {
+            prepareCommand(grant.scope, definition);
+        } catch {
+            continue;
         }
-        await server.close();
-      });
-      return closing;
+        server.experimental.tasks.registerToolTask(
+            commandId,
+            {
+                description: definition.coalescing
+                    ? definition.description +
+                      " Input freshness is reported separately: changed or unverified inputs do not establish validation of newer edits."
+                    : definition.description,
+                inputSchema,
+                outputSchema: commandResultSchema,
+                annotations: {
+                    // Only the separately confined catalogue class is read-only.
+                    // Other validation scripts may execute arbitrary project code.
+                    readOnlyHint: definition.concurrency === "read_only",
+                    destructiveHint: definition.concurrency !== "read_only",
+                    idempotentHint: definition.concurrency === "read_only",
+                    openWorldHint: definition.executionClass === "dependency_install"
+                },
+                execution: { taskSupport: "optional" }
+            },
+            {
+                createTask: async (arguments_, extra) => {
+                    try {
+                        authorize();
+                    } catch (error) {
+                        recordCommandDenial(commandId, definition.executionClass, "authorization_revoked", admittedContext);
+                        throw error;
+                    }
+                    let argv: string[];
+                    try {
+                        argv = resolveCommandArguments(definition, arguments_ as Record<string, unknown>);
+                    } catch (error) {
+                        recordCommandDenial(commandId, definition.executionClass, "invalid_arguments", admittedContext);
+                        throw error;
+                    }
+                    let createdTaskId: string | undefined;
+                    try {
+                        authorize();
+                        const task = await extra.taskStore.createTask({
+                            ttl: definition.timeoutMs + RETENTION_MS,
+                            pollInterval: 1000
+                        });
+                        createdTaskId = task.taskId;
+                        // Closing/revocation may have interleaved with task creation.
+                        // Never start an invocation after its admission has ended.
+                        authorize();
+                        const execution: ActiveCommand = {
+                            controller: new AbortController(),
+                            cancelling: false,
+                            done: Promise.resolve(true)
+                        };
+                        active.set(task.taskId, execution);
+                        // The SDK keeps the initiating request's signal alive for an
+                        // ordinary call, but releases it after a native task-creation
+                        // response. Cancel the former without making the latter depend
+                        // on later status/result requests.
+                        const abortRequest = (): void => execution.controller.abort();
+                        extra.signal.addEventListener("abort", abortRequest, {
+                            once: true
+                        });
+                        if (extra.signal.aborted) abortRequest();
+                        const revocationCheck = setInterval(() => {
+                            if (!isAuthorized()) execution.controller.abort();
+                        }, REVOCATION_CHECK_MS);
+                        revocationCheck.unref();
+                        execution.done = (async () => {
+                            try {
+                                const inputObservation = commandInputObservation(
+                                    catalogueRevision,
+                                    commandId,
+                                    definition,
+                                    argv,
+                                    grant.scope,
+                                    grant.allowGoalObservation?.(commandId)
+                                );
+                                const outcome = await scheduler.submit({
+                                    workspace: grant.scope.workspace,
+                                    ...(inputObservation && { inputObservation }),
+                                    ...(grant.beginWorkspaceCommand && {
+                                        beginWorkspaceCommand: grant.beginWorkspaceCommand
+                                    }),
+                                    commandId,
+                                    timeoutMs: definition.timeoutMs,
+                                    readOnly: definition.concurrency === "read_only",
+                                    signal: execution.controller.signal,
+                                    authorize,
+                                    acquire: () => grant.tryAcquireWorkspace(definition),
+                                    ...(grant.describeWorkspaceBlock && {
+                                        describeBlock: grant.describeWorkspaceBlock
+                                    }),
+                                    ...(grant.reconcileWorkspaceLease && {
+                                        reconcileSettled: grant.reconcileWorkspaceLease
+                                    }),
+                                    run: (signal, lease, cleanupUncertain) =>
+                                        recordCommandExecutionSpan(
+                                            commandId,
+                                            definition.executionClass,
+                                            () =>
+                                                runApprovedCommand(
+                                                    commandId,
+                                                    definition,
+                                                    argv,
+                                                    grant.scope,
+                                                    signal,
+                                                    (pid) => lease.noteCommand(pid),
+                                                    cleanupUncertain,
+                                                    lease.supervisorDescriptor
+                                                ),
+                                            extra._meta,
+                                            admittedContext
+                                        ),
+                                    observeScheduling: (event, elapsedMs) => {
+                                        recordCommandScheduling(commandId, definition.executionClass, event, elapsedMs, admittedContext);
+                                        const phase = COMMAND_PROGRESS[event];
+                                        if (!phase || execution.controller.signal.aborted || !isAuthorized()) return;
+                                        // Keep native Task status useful even for clients that
+                                        // did not request a progress token. The SDK owns routing
+                                        // and the store independently rechecks authorization.
+                                        void extra.taskStore.updateTaskStatus(task.taskId, "working", phase.message).catch(() => {});
+                                        const progressToken = extra._meta?.progressToken;
+                                        if (progressToken !== undefined) {
+                                            void extra
+                                                .sendNotification({
+                                                    method: "notifications/progress",
+                                                    params: { progressToken, ...phase }
+                                                })
+                                                .catch(() => {});
+                                        }
+                                    },
+                                    observeCleanup: (verified) =>
+                                        recordCommandCleanupOutcome(
+                                            commandId,
+                                            definition.executionClass,
+                                            verified ? "verified" : "uncertain",
+                                            admittedContext
+                                        )
+                                });
+                                const isCleanupVerified = outcome.cleanupVerified;
+                                const result = outcome.result;
+                                if (execution.cancelling) {
+                                    if (!isCleanupVerified) {
+                                        store.interrupt(task.taskId, "Command cleanup is uncertain; workspace lease retained.");
+                                    } else if (!isClosed && !isAuthorized()) {
+                                        store.interrupt(task.taskId, "The command was aborted when the execution grant ended.");
+                                    }
+                                    // Otherwise the cancellation's owner records the terminal
+                                    // state after verified cleanup: a closing backend records
+                                    // its own interruption, and the SDK's cancellation path
+                                    // records a requested cancel.
+                                } else if (isAuthorized()) {
+                                    // Only a command that succeeded is a completed task. Every
+                                    // other outcome keeps its own reason in the payload, and
+                                    // the task itself never claims a success it did not have.
+                                    await extra.taskStore.storeTaskResult(
+                                        task.taskId,
+                                        result.status === "succeeded" ? "completed" : "failed",
+                                        resultPayload({
+                                            ...result,
+                                            cleanupVerified: isCleanupVerified,
+                                            workspaceMayHaveChanged: commandMayHaveChangedWorkspace(result, definition.concurrency === "read_only"),
+                                            ...(isCleanupVerified && { settledAt: new Date().toISOString() })
+                                        })
+                                    );
+                                } else {
+                                    // The grant ended while the command ran. Its outcome is
+                                    // unknown, so the task is failed rather than left running
+                                    // or reported as completed.
+                                    store.interrupt(task.taskId, "The command was aborted when the execution grant ended.");
+                                }
+                                return isCleanupVerified;
+                            } catch {
+                                // A lost or revoked task cannot be replayed or left working.
+                                store.interrupt(task.taskId, "Command subscription could not be settled.");
+                                return true;
+                            } finally {
+                                clearInterval(revocationCheck);
+                                extra.signal.removeEventListener("abort", abortRequest);
+                                active.delete(task.taskId);
+                            }
+                        })();
+                        return { task };
+                    } catch (error) {
+                        if (createdTaskId) store.interrupt(createdTaskId, "Command admission ended before launch.");
+                        throw error;
+                    }
+                },
+                getTask: (_arguments, extra) => {
+                    authorize();
+                    return extra.taskStore.getTask(extra.taskId);
+                },
+                getTaskResult: async (_arguments, extra) => {
+                    authorize();
+                    return CallToolResultSchema.parse(await extra.taskStore.getTaskResult(extra.taskId));
+                }
+            }
+        );
+        commandIds.push(commandId);
     }
-  };
+    return {
+        server,
+        commandIds,
+        close() {
+            if (closing) return closing;
+            isClosed = true;
+            const executions = [...active.values()];
+            const outstanding = [...active.keys()];
+            for (const execution of executions) {
+                execution.cancelling = true;
+                execution.controller.abort();
+            }
+            closing = Promise.allSettled(executions.map((execution) => execution.done)).then(async () => {
+                // A command that was still running when the backend closed has an
+                // unknown outcome. It is recorded as failed, never as completed.
+                for (const taskId of outstanding) {
+                    store.interrupt(taskId, "The command was interrupted when the backend closed before it produced a result.");
+                }
+                await server.close();
+            });
+            return closing;
+        }
+    };
 }

@@ -2,39 +2,19 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
-import {
-  BUNDLED_PLUGIN_KEY_SUFFIX,
-  listBundledPlugins
-} from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
+import { BUNDLED_PLUGIN_KEY_SUFFIX, listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import {
-  writeErrorLine,
-  writeLine
-} from "@simulatorlife/autodev-runtime/shared/output";
+import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import {
-  parseArgs as parseArguments,
-  requiredArg as requiredArgument
-} from "./cli-args.ts";
-import {
-  ConfigError,
-  parseTomlFile,
-  serializeToml,
-  type TomlTable,
-  type TomlValue
-} from "./config-files.ts";
+import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import { ConfigError, parseTomlFile, serializeToml, type TomlTable, type TomlValue } from "./config-files.ts";
 
 function table(value: TomlValue | undefined): TomlTable {
-  return value &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    !(value instanceof Date)
-    ? (value as TomlTable)
-    : {};
+    return value && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date) ? (value as TomlTable) : {};
 }
 function array(value: TomlValue | undefined): TomlValue[] {
-  return Array.isArray(value) ? value : [];
+    return Array.isArray(value) ? value : [];
 }
 
 /**
@@ -42,11 +22,7 @@ Per-server settings a role owns; launch keys stay with the MCP source. The
 root turn is the orchestrator, so its role declaration sets these for the
 root config exactly as a child role's TOML sets them for that child.
 */
-const ROLE_SERVER_KEYS = [
-  "enabled",
-  "enabled_tools",
-  "default_tools_approval_mode"
-] as const;
+const ROLE_SERVER_KEYS = ["enabled", "enabled_tools", "default_tools_approval_mode"] as const;
 
 /**
 Overlay the root role's per-server settings onto the servers the MCP source
@@ -54,105 +30,80 @@ declares. A role entry the source does not declare (the plugin-owned
 `codex_app`) is not a Codex MCP server.
 */
 function applyRootRole(mcp: TomlTable, rootRole: TomlTable): TomlTable {
-  const roleServers = table(rootRole.mcp_servers);
-  const result: TomlTable = {};
-  for (const [name, server] of Object.entries(mcp)) {
-    const role = table(roleServers[name]);
-    const merged: TomlTable = { ...table(server) };
-    for (const key of ROLE_SERVER_KEYS)
-      if (key in role) merged[key] = role[key] as TomlValue;
-    result[name] = merged;
-  }
-  return result;
+    const roleServers = table(rootRole.mcp_servers);
+    const result: TomlTable = {};
+    for (const [name, server] of Object.entries(mcp)) {
+        const role = table(roleServers[name]);
+        const merged: TomlTable = { ...table(server) };
+        for (const key of ROLE_SERVER_KEYS) if (key in role) merged[key] = role[key] as TomlValue;
+        result[name] = merged;
+    }
+    return result;
 }
 
-export function loadPortable(
-  portablePath: string,
-  mcpPath: string,
-  rootRolePath: string,
-  permissionsPath?: string
-): TomlTable {
-  const portable = parseTomlFile(portablePath, "portable source");
-  if ("mcp_servers" in portable)
-    throw new ConfigError(
-      `portable source must not declare mcp_servers: ${portablePath} (declare MCP servers in .rulesync/mcp.jsonc)`
-    );
-  for (const forbidden of ["sandbox_mode", "sandbox_workspace_write"]) {
-    if (forbidden in portable) {
-      throw new ConfigError(
-        `portable source must not declare ${forbidden}: ${portablePath}`
-      );
+export function loadPortable(portablePath: string, mcpPath: string, rootRolePath: string, permissionsPath?: string): TomlTable {
+    const portable = parseTomlFile(portablePath, "portable source");
+    if ("mcp_servers" in portable)
+        throw new ConfigError(`portable source must not declare mcp_servers: ${portablePath} (declare MCP servers in .rulesync/mcp.jsonc)`);
+    for (const forbidden of ["sandbox_mode", "sandbox_workspace_write"]) {
+        if (forbidden in portable) {
+            throw new ConfigError(`portable source must not declare ${forbidden}: ${portablePath}`);
+        }
     }
-  }
-  const permissions = permissionsPath
-    ? parseTomlFile(permissionsPath, "permissions source")
-    : {};
-  const mcp = parseTomlFile(mcpPath, "MCP source").mcp_servers;
-  if (
-    !mcp ||
-    typeof mcp !== "object" ||
-    Array.isArray(mcp) ||
-    Object.keys(mcp).length === 0
-  )
-    throw new ConfigError(`MCP source declares no mcp_servers: ${mcpPath}`);
-  const rootRole = parseTomlFile(rootRolePath, "root role");
-  return {
-    ...portable,
-    ...permissions,
-    mcp_servers: applyRootRole(mcp as TomlTable, rootRole)
-  };
+    const permissions = permissionsPath ? parseTomlFile(permissionsPath, "permissions source") : {};
+    const mcp = parseTomlFile(mcpPath, "MCP source").mcp_servers;
+    if (!mcp || typeof mcp !== "object" || Array.isArray(mcp) || Object.keys(mcp).length === 0)
+        throw new ConfigError(`MCP source declares no mcp_servers: ${mcpPath}`);
+    const rootRole = parseTomlFile(rootRolePath, "root role");
+    return {
+        ...portable,
+        ...permissions,
+        mcp_servers: applyRootRole(mcp as TomlTable, rootRole)
+    };
 }
 
 export function loadExisting(path: string): TomlTable {
-  if (lstatSafe(path) && lstatSync(path).isSymbolicLink() && !existsSync(path))
-    throw new ConfigError(
-      `existing config symlink target is missing: ${path}; restore the legacy config target before retrying migration`
-    );
-  return parseTomlFile(path, "existing config", false);
+    if (lstatSafe(path) && lstatSync(path).isSymbolicLink() && !existsSync(path))
+        throw new ConfigError(`existing config symlink target is missing: ${path}; restore the legacy config target before retrying migration`);
+    return parseTomlFile(path, "existing config", false);
 }
 
-function mergeEntries(
-  portable: TomlValue[],
-  existing: TomlValue[]
-): TomlValue[] {
-  const names = new Set<string>(),
-    result: TomlValue[] = [];
-  for (const entry of portable) {
-    const name = table(entry).name;
-    if (typeof name !== "string") {
-      continue;
-    }
+function mergeEntries(portable: TomlValue[], existing: TomlValue[]): TomlValue[] {
+    const names = new Set<string>(),
+        result: TomlValue[] = [];
+    for (const entry of portable) {
+        const name = table(entry).name;
+        if (typeof name !== "string") {
+            continue;
+        }
 
-    result.push(entry);
-    names.add(name);
-  }
-  for (const entry of existing) {
-    const name = table(entry).name;
-    if (typeof name !== "string" || names.has(name)) {
-      continue;
+        result.push(entry);
+        names.add(name);
     }
+    for (const entry of existing) {
+        const name = table(entry).name;
+        if (typeof name !== "string" || names.has(name)) {
+            continue;
+        }
 
-    result.push(entry);
-    names.add(name);
-  }
-  return result;
+        result.push(entry);
+        names.add(name);
+    }
+    return result;
 }
 function mergeTable(portable: TomlTable, existing: TomlTable): TomlTable {
-  const result: TomlTable = {};
-  for (const [key, value] of Object.entries(portable)) {
-    if (key === "config" && Array.isArray(value))
-      result[key] = mergeEntries(value, array(existing[key]));
-    else result[key] = value;
-  }
-  for (const [key, value] of Object.entries(existing))
-    if (!(key in portable)) result[key] = value;
-  return result;
+    const result: TomlTable = {};
+    for (const [key, value] of Object.entries(portable)) {
+        if (key === "config" && Array.isArray(value)) result[key] = mergeEntries(value, array(existing[key]));
+        else result[key] = value;
+    }
+    for (const [key, value] of Object.entries(existing)) if (!(key in portable)) result[key] = value;
+    return result;
 }
 function mergeServers(portable: TomlTable, existing: TomlTable): TomlTable {
-  const result: TomlTable = { ...portable };
-  for (const [key, value] of Object.entries(existing))
-    if (!(key in portable)) result[key] = value;
-  return result;
+    const result: TomlTable = { ...portable };
+    for (const [key, value] of Object.entries(existing)) if (!(key in portable)) result[key] = value;
+    return result;
 }
 
 const MERGED_TABLE_KEYS = new Set(["skills", "shell_environment_policy"]);
@@ -167,68 +118,57 @@ even when the local config turns it on. A bundled plugin Codex has
 installed but that neither the portable source nor the local config names
 is enabled by default, so the installed set is named here as well.
 */
-function mergePlugins(
-  portable: TomlTable,
-  existing: TomlTable,
-  bundledPlugins: readonly string[]
-): TomlTable {
-  const merged = mergeTable(portable, existing);
-  const allowed = new Set(
-    Object.entries(portable)
-      .filter(([, value]) => table(value).enabled === true)
-      .map(([name]) => name)
-  );
-  const disabled: Record<string, TomlValue> = {};
-  for (const [name, value] of Object.entries(merged)) {
-    if (!name.endsWith(BUNDLED_PLUGIN_KEY_SUFFIX) || allowed.has(name))
-      continue;
-    disabled[name] = { ...table(value), enabled: false };
-  }
-  for (const plugin of bundledPlugins) {
-    const name = `${plugin}${BUNDLED_PLUGIN_KEY_SUFFIX}`;
-    if (allowed.has(name) || name in disabled) continue;
-    disabled[name] = { enabled: false };
-  }
-  return { ...merged, ...disabled };
+function mergePlugins(portable: TomlTable, existing: TomlTable, bundledPlugins: readonly string[]): TomlTable {
+    const merged = mergeTable(portable, existing);
+    const allowed = new Set(
+        Object.entries(portable)
+            .filter(([, value]) => table(value).enabled === true)
+            .map(([name]) => name)
+    );
+    const disabled: Record<string, TomlValue> = {};
+    for (const [name, value] of Object.entries(merged)) {
+        if (!name.endsWith(BUNDLED_PLUGIN_KEY_SUFFIX) || allowed.has(name)) continue;
+        disabled[name] = { ...table(value), enabled: false };
+    }
+    for (const plugin of bundledPlugins) {
+        const name = `${plugin}${BUNDLED_PLUGIN_KEY_SUFFIX}`;
+        if (allowed.has(name) || name in disabled) continue;
+        disabled[name] = { enabled: false };
+    }
+    return { ...merged, ...disabled };
 }
 
 /**
 What the composer knows about the machine it composes for.
 */
 export interface ComposeOptions {
-  /**
+    /**
   The bundled OpenAI plugins Codex has installed locally, by plugin name.
   Codex enables an installed plugin unless the config names it as disabled,
   so every installed bundled plugin the portable source does not allow is
   named in the composed config, disabled.
   */
-  readonly bundledPlugins?: readonly string[];
-  /**
+    readonly bundledPlugins?: readonly string[];
+    /**
   Path to the RuleSync-projected Codex permissions TOML (`config.toml`).
   */
-  readonly permissionsSource?: string;
+    readonly permissionsSource?: string;
 }
 
 /**
 Only the user's hook trust `state` survives; hook definitions are managed.
 */
 function hooksState(value: TomlValue | undefined): TomlTable | undefined {
-  const state = table(value).state;
-  return state === undefined ? undefined : { state };
+    const state = table(value).state;
+    return state === undefined ? undefined : { state };
 }
 
-function composedPortableValue(
-  key: string,
-  value: TomlValue,
-  old: TomlValue | undefined,
-  bundledPlugins: readonly string[]
-): TomlValue | undefined {
-  if (key === "hooks") return hooksState(old);
-  if (key === "mcp_servers") return mergeServers(table(value), table(old));
-  if (key === "plugins")
-    return mergePlugins(table(value), table(old), bundledPlugins);
-  if (MERGED_TABLE_KEYS.has(key)) return mergeTable(table(value), table(old));
-  return value;
+function composedPortableValue(key: string, value: TomlValue, old: TomlValue | undefined, bundledPlugins: readonly string[]): TomlValue | undefined {
+    if (key === "hooks") return hooksState(old);
+    if (key === "mcp_servers") return mergeServers(table(value), table(old));
+    if (key === "plugins") return mergePlugins(table(value), table(old), bundledPlugins);
+    if (MERGED_TABLE_KEYS.has(key)) return mergeTable(table(value), table(old));
+    return value;
 }
 
 /**
@@ -240,12 +180,7 @@ so a profile selected outside the portable source (a `rulesync generate
 workspace-write with no network. The portable source owns the permission
 policy, so these keys are never carried over from existing state.
 */
-const REMOVED_PERMISSION_KEYS = new Set([
-  "default_permissions",
-  "permissions",
-  "sandbox_mode",
-  "sandbox_workspace_write"
-]);
+const REMOVED_PERMISSION_KEYS = new Set(["default_permissions", "permissions", "sandbox_mode", "sandbox_workspace_write"]);
 
 /**
 The values AutoDev wrote when Codex turns ran through the Router's retired
@@ -256,17 +191,11 @@ sends a turn to an endpoint that no longer exists. The composed config keeps
 every key the portable source does not declare, so each is removed by value:
 a key the operator has since set to something else is theirs and stays.
 */
-const RETIRED_ROUTER_VALUES: ReadonlyMap<
-  string,
-  (value: TomlValue) => boolean
-> = new Map([
-  [
-    "model",
-    (value) => typeof value === "string" && value.startsWith("autodev/")
-  ],
-  ["model_provider", (value) => value === RETIRED_ROUTER_PROVIDER],
-  ["openai_base_url", (value) => value === "http://127.0.0.1:4100/v1"],
-  ["model_catalog_json", (value) => value === "./codex-model-catalog.json"]
+const RETIRED_ROUTER_VALUES: ReadonlyMap<string, (value: TomlValue) => boolean> = new Map([
+    ["model", (value) => typeof value === "string" && value.startsWith("autodev/")],
+    ["model_provider", (value) => value === RETIRED_ROUTER_PROVIDER],
+    ["openai_base_url", (value) => value === "http://127.0.0.1:4100/v1"],
+    ["model_catalog_json", (value) => value === "./codex-model-catalog.json"]
 ]);
 
 const RETIRED_ROUTER_PROVIDER = "local_model_router";
@@ -279,148 +208,112 @@ only through the xacpx MCP, so the table is retired whole.
 const RETIRED_TABLE_KEYS = new Set(["agents"]);
 
 function isRetiredRouterValue(key: string, value: TomlValue): boolean {
-  return RETIRED_ROUTER_VALUES.get(key)?.(value) === true;
+    return RETIRED_ROUTER_VALUES.get(key)?.(value) === true;
 }
 
 function withoutRetiredProvider(value: TomlValue): TomlTable | null {
-  const kept = Object.fromEntries(
-    Object.entries(table(value)).filter(
-      ([name]) => name !== RETIRED_ROUTER_PROVIDER
-    )
-  );
-  return Object.keys(kept).length > 0 ? kept : null;
+    const kept = Object.fromEntries(Object.entries(table(value)).filter(([name]) => name !== RETIRED_ROUTER_PROVIDER));
+    return Object.keys(kept).length > 0 ? kept : null;
 }
 
 /**
 What an existing key the portable source does not declare keeps in the
 composed config; `null` drops it.
 */
-function carriedExistingValue(
-  key: string,
-  value: TomlValue,
-  bundledPlugins: readonly string[]
-): TomlValue | null {
-  if (
-    REMOVED_PERMISSION_KEYS.has(key) ||
-    RETIRED_TABLE_KEYS.has(key) ||
-    isRetiredRouterValue(key, value)
-  )
-    return null;
-  if (key === "model_providers") return withoutRetiredProvider(value);
-  if (key === "hooks") return hooksState(value) ?? null;
-  if (key === "plugins") {
-    // The portable source omits a plugins table only when it allows no
-    // plugin at all, and the bundled lockdown does not depend on that
-    // table: an installed bundled plugin stays disabled either way.
-    const kept = mergePlugins({}, table(value), bundledPlugins);
-    return Object.keys(kept).length > 0 ? kept : null;
-  }
-  return value;
+function carriedExistingValue(key: string, value: TomlValue, bundledPlugins: readonly string[]): TomlValue | null {
+    if (REMOVED_PERMISSION_KEYS.has(key) || RETIRED_TABLE_KEYS.has(key) || isRetiredRouterValue(key, value)) return null;
+    if (key === "model_providers") return withoutRetiredProvider(value);
+    if (key === "hooks") return hooksState(value) ?? null;
+    if (key === "plugins") {
+        // The portable source omits a plugins table only when it allows no
+        // plugin at all, and the bundled lockdown does not depend on that
+        // table: an installed bundled plugin stays disabled either way.
+        const kept = mergePlugins({}, table(value), bundledPlugins);
+        return Object.keys(kept).length > 0 ? kept : null;
+    }
+    return value;
 }
 
-export function compose(
-  portable: TomlTable,
-  existing: TomlTable,
-  options: ComposeOptions = {}
-): TomlTable {
-  const bundledPlugins = options.bundledPlugins ?? [];
-  const result: TomlTable = {};
-  for (const [key, value] of Object.entries(portable)) {
-    const composed = composedPortableValue(
-      key,
-      value,
-      existing[key],
-      bundledPlugins
-    );
-    if (composed !== undefined) result[key] = composed;
-  }
-  for (const [key, value] of Object.entries(existing)) {
-    if (value === undefined || Object.hasOwn(portable, key)) continue;
-    const carried = carriedExistingValue(key, value, bundledPlugins);
-    if (carried !== null) result[key] = carried;
-  }
-  return result;
+export function compose(portable: TomlTable, existing: TomlTable, options: ComposeOptions = {}): TomlTable {
+    const bundledPlugins = options.bundledPlugins ?? [];
+    const result: TomlTable = {};
+    for (const [key, value] of Object.entries(portable)) {
+        const composed = composedPortableValue(key, value, existing[key], bundledPlugins);
+        if (composed !== undefined) result[key] = composed;
+    }
+    for (const [key, value] of Object.entries(existing)) {
+        if (value === undefined || Object.hasOwn(portable, key)) continue;
+        const carried = carriedExistingValue(key, value, bundledPlugins);
+        if (carried !== null) result[key] = carried;
+    }
+    return result;
 }
 
 export function runCompose(
-  portable: string,
-  mcp: string,
-  rootRole: string,
-  existing: string,
-  output: string,
-  check: boolean,
-  options: ComposeOptions = {}
+    portable: string,
+    mcp: string,
+    rootRole: string,
+    existing: string,
+    output: string,
+    check: boolean,
+    options: ComposeOptions = {}
 ): number {
-  const rendered = serializeToml(
-    compose(
-      loadPortable(portable, mcp, rootRole, options.permissionsSource),
-      loadExisting(existing),
-      options
-    )
-  );
-  if (check) {
-    if (!existsSync(output)) {
-      if (lstatSafe(output)) {
-        writeErrorLine(
-          `drift detected: ${output} is a symlink, expected a composed regular file`
-        );
+    const rendered = serializeToml(compose(loadPortable(portable, mcp, rootRole, options.permissionsSource), loadExisting(existing), options));
+    if (check) {
+        if (!existsSync(output)) {
+            if (lstatSafe(output)) {
+                writeErrorLine(`drift detected: ${output} is a symlink, expected a composed regular file`);
+                return 1;
+            }
+            writeLine(`ok bootstrap target absent: ${output} (would be created with ${rendered.length} bytes)`);
+            return 0;
+        }
+        if (lstatSync(output).isSymbolicLink()) {
+            writeErrorLine(`drift detected: ${output} is a symlink, expected a composed regular file`);
+            return 1;
+        }
+        if (readFileSync(output, "utf8") === rendered) {
+            writeLine(`ok composed config matches ${output}`);
+            return 0;
+        }
+        writeErrorLine(`drift detected: ${output} does not match the composed portable source + existing state`);
         return 1;
-      }
-      writeLine(
-        `ok bootstrap target absent: ${output} (would be created with ${rendered.length} bytes)`
-      );
-      return 0;
     }
-    if (lstatSync(output).isSymbolicLink()) {
-      writeErrorLine(
-        `drift detected: ${output} is a symlink, expected a composed regular file`
-      );
-      return 1;
-    }
-    if (readFileSync(output, "utf8") === rendered) {
-      writeLine(`ok composed config matches ${output}`);
-      return 0;
-    }
-    writeErrorLine(
-      `drift detected: ${output} does not match the composed portable source + existing state`
-    );
-    return 1;
-  }
-  atomicWriteSync(output, rendered, { mode: 0o644, skipUnchanged: true });
-  writeLine(`composed user-level config into ${output}`);
-  return 0;
+    atomicWriteSync(output, rendered, { mode: 0o644, skipUnchanged: true });
+    writeLine(`composed user-level config into ${output}`);
+    return 0;
 }
 function lstatSafe(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
+    try {
+        lstatSync(path);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 if (isEntryPoint(import.meta.url)) {
-  try {
-    const { values, flags } = parseArguments(process.argv.slice(2));
-    const existingConfig = requiredArgument(values, "existing-config");
-    process.exitCode = runCompose(
-      requiredArgument(values, "portable-source"),
-      requiredArgument(values, "mcp-source"),
-      requiredArgument(values, "root-role"),
-      existingConfig,
-      requiredArgument(values, "output"),
-      flags.has("check"),
-      // The plugin cache lives beside the user config, so the bundled
-      // plugins Codex installed are the ones under that directory.
-      {
-        bundledPlugins: listBundledPlugins(path.dirname(existingConfig)),
-        ...(values["permissions-source"] && {
-          permissionsSource: values["permissions-source"]
-        })
-      }
-    );
-  } catch (error) {
-    writeErrorLine(`compose-user-config: ${errorMessage(error)}`);
-    process.exitCode = 2;
-  }
+    try {
+        const { values, flags } = parseArguments(process.argv.slice(2));
+        const existingConfig = requiredArgument(values, "existing-config");
+        process.exitCode = runCompose(
+            requiredArgument(values, "portable-source"),
+            requiredArgument(values, "mcp-source"),
+            requiredArgument(values, "root-role"),
+            existingConfig,
+            requiredArgument(values, "output"),
+            flags.has("check"),
+            // The plugin cache lives beside the user config, so the bundled
+            // plugins Codex installed are the ones under that directory.
+            {
+                bundledPlugins: listBundledPlugins(path.dirname(existingConfig)),
+                ...(values["permissions-source"] && {
+                    permissionsSource: values["permissions-source"]
+                })
+            }
+        );
+    } catch (error) {
+        writeErrorLine(`compose-user-config: ${errorMessage(error)}`);
+        process.exitCode = 2;
+    }
 }

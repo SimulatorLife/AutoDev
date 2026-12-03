@@ -27,10 +27,10 @@ lowercase the name, and collapse runs of spaces or hyphens to underscores.
 Existing underscores, including namespace separators, are preserved.
 */
 export function normalizeToolName(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[\s-]+/gu, "_");
+    return name
+        .trim()
+        .toLowerCase()
+        .replaceAll(/[\s-]+/gu, "_");
 }
 
 // ---------------------------------------------------------------------------
@@ -57,7 +57,7 @@ export const MULTI_AGENT_NAMESPACE = "multi_agent_v1" as const;
 Build a canonical multi-agent tool name from the suffix.
 */
 export function multiAgentToolName(suffix: string): string {
-  return `${MULTI_AGENT_NAMESPACE}__${suffix}`;
+    return `${MULTI_AGENT_NAMESPACE}__${suffix}`;
 }
 
 /**
@@ -100,7 +100,7 @@ export const MCP_NAMESPACE = "mcp" as const;
 Build the canonical MCP tool name from server and bare tool name.
 */
 export function mcpToolName(server: string, tool: string): string {
-  return `${MCP_NAMESPACE}__${server}__${tool}`;
+    return `${MCP_NAMESPACE}__${server}__${tool}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -114,8 +114,7 @@ export const MCP_SERVER_CODEGRAPHCONTEXT = "codegraphcontext" as const;
 export const MCP_SERVER_PLAYWRIGHT = "playwright" as const;
 export const MCP_SERVER_OPENAI_DEVELOPER_DOCS = "openaiDeveloperDocs" as const;
 export const MCP_SERVER_CONTEXT7 = "context7" as const;
-export const MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE =
-  "googleDeveloperKnowledge" as const;
+export const MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE = "googleDeveloperKnowledge" as const;
 export const MCP_SERVER_EXA = "exa" as const;
 export const MCP_SERVER_PLAYTEST = "playtest" as const;
 export const MCP_SERVER_GITHUB = "github" as const;
@@ -135,8 +134,7 @@ export const MCP_SERVER_FILESYSTEM = "filesystem" as const;
 Set to "1" in a read-only role's MCP environment to start it `--read-only`.
 */
 export const MCP_FILESYSTEM_READ_ONLY_ENV = "AUTODEV_MCP_READ_ONLY" as const;
-export const MCP_FILESYSTEM_WORKSPACE_ONLY_ENV =
-  "AUTODEV_MCP_WORKSPACE_ONLY" as const;
+export const MCP_FILESYSTEM_WORKSPACE_ONLY_ENV = "AUTODEV_MCP_WORKSPACE_ONLY" as const;
 
 /**
 Codex App tools live behind the codex-app-tools plugin and are surfaced to
@@ -162,14 +160,14 @@ Codex's hosted web fetch.
 export const WEB_FETCH_TOOL = "web_fetch" as const;
 
 const DISABLED_NATIVE_WEB_TOOLS: ReadonlySet<string> = new Set([
-  "web_search",
-  "web_fetch",
-  "websearch",
-  "webfetch",
-  "search_web",
-  "read_url_content",
-  "fetch_url",
-  "google_web_search"
+    "web_search",
+    "web_fetch",
+    "websearch",
+    "webfetch",
+    "search_web",
+    "read_url_content",
+    "fetch_url",
+    "google_web_search"
 ]);
 
 /**
@@ -177,26 +175,26 @@ Whether `toolName` is a provider-native web search or web fetch tool disabled
 in favor of the Exa MCP server (`exa`).
 */
 export function isDisabledNativeWebTool(toolName: string): boolean {
-  return DISABLED_NATIVE_WEB_TOOLS.has(normalizeToolName(toolName));
+    return DISABLED_NATIVE_WEB_TOOLS.has(normalizeToolName(toolName));
 }
 
 const DISABLED_NATIVE_DELEGATION_TOOLS: ReadonlySet<string> = new Set([
-  "task",
-  "agent",
-  "subagent",
-  "invoke_subagent",
-  "define_subagent",
-  "manage_subagents",
-  "spawn_agent",
-  "send_input",
-  "wait_agent",
-  "close_agent",
-  "dispatch_agent",
-  "run_subagent",
-  "multi_agent_v1__spawn_agent",
-  "multi_agent_v1__send_input",
-  "multi_agent_v1__wait_agent",
-  "multi_agent_v1__close_agent"
+    "task",
+    "agent",
+    "subagent",
+    "invoke_subagent",
+    "define_subagent",
+    "manage_subagents",
+    "spawn_agent",
+    "send_input",
+    "wait_agent",
+    "close_agent",
+    "dispatch_agent",
+    "run_subagent",
+    "multi_agent_v1__spawn_agent",
+    "multi_agent_v1__send_input",
+    "multi_agent_v1__wait_agent",
+    "multi_agent_v1__close_agent"
 ]);
 
 /**
@@ -204,7 +202,7 @@ Whether `toolName` is a provider-native subagent or task delegation tool
 disabled in favor of exclusive XACPX MCP delegation (`mcp__xacpx__*`).
 */
 export function isDisabledNativeDelegationTool(toolName: string): boolean {
-  return DISABLED_NATIVE_DELEGATION_TOOLS.has(normalizeToolName(toolName));
+    return DISABLED_NATIVE_DELEGATION_TOOLS.has(normalizeToolName(toolName));
 }
 
 // ---------------------------------------------------------------------------
@@ -234,19 +232,13 @@ the historical `openaiDeveloperDocs` server name. PascalCase, lowercase
 bash-style names, and unrelated mixed forms do not match; they belong in
 one of the documented CLI exception sets.
 */
-export const CANONICAL_TOOL_NAME_PATTERN =
-  /^(?:multi_agent_v1__[a-z][a-z0-9_]*|mcp__[a-z][a-zA-Z0-9_-]*__[a-z][a-z0-9_]*)$/;
+export const CANONICAL_TOOL_NAME_PATTERN = /^(?:multi_agent_v1__[a-z][a-z0-9_]*|mcp__[a-z][a-zA-Z0-9_-]*__[a-z][a-z0-9_]*)$/;
 
 // The set of single-segment snake_case names that ARE canonical. A future
 // audit may add to this; the CLI exception set stays in the documented
 // exception maps so single-segment strings like `bash` and `search_web`
 // remain unambiguously exceptions rather than canonical.
-const CANONICAL_SINGLE_SEGMENT_NAMES: ReadonlySet<string> = new Set([
-  EXEC_TOOL,
-  WEB_SEARCH_TOOL,
-  WEB_FETCH_TOOL,
-  CODEX_APP_REQUEST_USER_INPUT_TOOL
-]);
+const CANONICAL_SINGLE_SEGMENT_NAMES: ReadonlySet<string> = new Set([EXEC_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL, CODEX_APP_REQUEST_USER_INPUT_TOOL]);
 
 /**
 True if `name` matches the canonical AutoDev tool-name convention.
@@ -258,10 +250,7 @@ explicit canonical set; the regex alone would also match namespace prefixes
 like `multi_agent_v1`, so the regex is reserved for unambiguous forms.
 */
 export function isCanonicalToolName(name: string): boolean {
-  return (
-    CANONICAL_SINGLE_SEGMENT_NAMES.has(name) ||
-    CANONICAL_TOOL_NAME_PATTERN.test(name)
-  );
+    return CANONICAL_SINGLE_SEGMENT_NAMES.has(name) || CANONICAL_TOOL_NAME_PATTERN.test(name);
 }
 
 // ---------------------------------------------------------------------------
@@ -276,9 +265,9 @@ would break every recorded Claude turn. The Claude bridge keeps them and
 translates them into the canonical Codex surface on the way out.
 */
 export const CLAUDE_NATIVE_TOOL_EXCEPTIONS = {
-  webSearch: "WebSearch",
-  webFetch: "WebFetch",
-  agent: "Agent"
+    webSearch: "WebSearch",
+    webFetch: "WebFetch",
+    agent: "Agent"
 } as const;
 
 /**
@@ -292,16 +281,16 @@ for servers in Antigravity's MCP manifest; it does not flatten each server
 tool into a separate function.
 */
 export const ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS = {
-  searchWeb: "search_web",
-  readUrlContent: "read_url_content",
-  bash: "bash",
-  readFile: "read_file",
-  writeFile: "write_file",
-  editFile: "edit_file",
-  glob: "glob",
-  grep: "grep",
-  callMcpTool: "call_mcp_tool",
-  invokeSubagent: "invoke_subagent"
+    searchWeb: "search_web",
+    readUrlContent: "read_url_content",
+    bash: "bash",
+    readFile: "read_file",
+    writeFile: "write_file",
+    editFile: "edit_file",
+    glob: "glob",
+    grep: "grep",
+    callMcpTool: "call_mcp_tool",
+    invokeSubagent: "invoke_subagent"
 } as const;
 
 /**
@@ -309,9 +298,9 @@ Copilot CLI native tools. The bridge translates `bash`/`shell`/`execute`
 into Codex's `exec_command` and passes through Codex-shaped MCP tools.
 */
 export const COPILOT_NATIVE_TOOL_EXCEPTIONS = {
-  bash: "bash",
-  shell: "shell",
-  execute: "execute"
+    bash: "bash",
+    shell: "shell",
+    execute: "execute"
 } as const;
 
 /**
@@ -324,9 +313,9 @@ the canonical names, so a MiniMax Code payload is translated when the hook
 payload is normalized.
 */
 export const MCODE_NATIVE_TOOL_NAMES: Readonly<Record<string, string>> = {
-  read: "read_file",
-  write: "write_to_file",
-  edit: "replace_file_content"
+    read: "read_file",
+    write: "write_to_file",
+    edit: "replace_file_content"
 };
 
 /**
@@ -341,35 +330,35 @@ separator-tolerant spellings); a canonical tool MiniMax Code does not offer
 absent here and therefore not projected.
 */
 export const CANONICAL_TO_MCODE_TOOL_NAMES: Readonly<Record<string, string>> = {
-  apply_patch: "apply_patch",
-  bash: "bash",
-  exec_command: "bash",
-  execute_command: "bash",
-  glob: "glob",
-  grep: "grep",
-  list: "list",
-  multi_replace_file_content: "edit",
-  read: "read",
-  read_file: "read",
-  read_multiple_files: "read",
-  read_text_file: "read",
-  replace_file_content: "edit",
-  run_command: "bash",
-  sh: "bash",
-  shell: "bash",
-  unified_exec: "bash",
-  view_file: "read",
-  write_to_file: "write",
-  zsh: "bash"
+    apply_patch: "apply_patch",
+    bash: "bash",
+    exec_command: "bash",
+    execute_command: "bash",
+    glob: "glob",
+    grep: "grep",
+    list: "list",
+    multi_replace_file_content: "edit",
+    read: "read",
+    read_file: "read",
+    read_multiple_files: "read",
+    read_text_file: "read",
+    replace_file_content: "edit",
+    run_command: "bash",
+    sh: "bash",
+    shell: "bash",
+    unified_exec: "bash",
+    view_file: "read",
+    write_to_file: "write",
+    zsh: "bash"
 };
 
 /**
 Flat set of every documented CLI exception.
 */
 export const ALL_DOCUMENTED_EXCEPTIONS: ReadonlySet<string> = new Set([
-  ...Object.values(CLAUDE_NATIVE_TOOL_EXCEPTIONS),
-  ...Object.values(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS),
-  ...Object.values(COPILOT_NATIVE_TOOL_EXCEPTIONS)
+    ...Object.values(CLAUDE_NATIVE_TOOL_EXCEPTIONS),
+    ...Object.values(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS),
+    ...Object.values(COPILOT_NATIVE_TOOL_EXCEPTIONS)
 ]);
 
 // ---------------------------------------------------------------------------
@@ -377,37 +366,30 @@ export const ALL_DOCUMENTED_EXCEPTIONS: ReadonlySet<string> = new Set([
 // ---------------------------------------------------------------------------
 
 export interface ToolNameAuditReport {
-  canonical: string[];
-  exceptions: { provider: string; tool: string }[];
-  unrecognised: string[];
+    canonical: string[];
+    exceptions: { provider: string; tool: string }[];
+    unrecognised: string[];
 }
 
 export function auditToolNames(names: readonly string[]): ToolNameAuditReport {
-  const canonical: string[] = [];
-  const exceptions: { provider: string; tool: string }[] = [];
-  const unrecognised: string[] = [];
-  for (const name of names) {
-    if (ALL_DOCUMENTED_EXCEPTIONS.has(name))
-      exceptions.push({
-        provider: exceptionProvider(name),
-        tool: name
-      });
-    else if (
-      CANONICAL_SINGLE_SEGMENT_NAMES.has(name) ||
-      CANONICAL_TOOL_NAME_PATTERN.test(name)
-    )
-      canonical.push(name);
-    else unrecognised.push(name);
-  }
-  return { canonical, exceptions, unrecognised };
+    const canonical: string[] = [];
+    const exceptions: { provider: string; tool: string }[] = [];
+    const unrecognised: string[] = [];
+    for (const name of names) {
+        if (ALL_DOCUMENTED_EXCEPTIONS.has(name))
+            exceptions.push({
+                provider: exceptionProvider(name),
+                tool: name
+            });
+        else if (CANONICAL_SINGLE_SEGMENT_NAMES.has(name) || CANONICAL_TOOL_NAME_PATTERN.test(name)) canonical.push(name);
+        else unrecognised.push(name);
+    }
+    return { canonical, exceptions, unrecognised };
 }
 
 function exceptionProvider(name: string): string {
-  for (const [k, v] of Object.entries(CLAUDE_NATIVE_TOOL_EXCEPTIONS))
-    if (v === name) return `claude:${k}`;
-  for (const [k, v] of Object.entries(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS))
-    if (v === name) return `antigravity:${k}`;
-  for (const [k, v] of Object.entries(COPILOT_NATIVE_TOOL_EXCEPTIONS))
-    if (v === name) return `copilot:${k}`;
-  return "unknown";
+    for (const [k, v] of Object.entries(CLAUDE_NATIVE_TOOL_EXCEPTIONS)) if (v === name) return `claude:${k}`;
+    for (const [k, v] of Object.entries(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS)) if (v === name) return `antigravity:${k}`;
+    for (const [k, v] of Object.entries(COPILOT_NATIVE_TOOL_EXCEPTIONS)) if (v === name) return `copilot:${k}`;
+    return "unknown";
 }

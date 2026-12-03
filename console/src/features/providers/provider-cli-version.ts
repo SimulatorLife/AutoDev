@@ -16,11 +16,11 @@ arrive, and the version cell says it was not observed instead of the page
 failing over a release number.
 */
 export type ProviderCliVersionState =
-  | {
-      readonly status: "available";
-      readonly data: ControlApiProviderVersionsResponse;
-    }
-  | { readonly status: "unavailable"; readonly message: string };
+    | {
+          readonly status: "available";
+          readonly data: ControlApiProviderVersionsResponse;
+      }
+    | { readonly status: "unavailable"; readonly message: string };
 
 /**
 One provider's CLI version, in the terms the page renders.
@@ -31,23 +31,23 @@ means it is there but would not answer. They are three different
 situations, and an operator fixes them three different ways.
 */
 export type ProviderCliVersionView =
-  | {
-      readonly status: "observed";
-      readonly command: string;
-      readonly version: string;
-      readonly observedAt: string;
-    }
-  | {
-      readonly status: typeof NOT_INSTALLED_STATUS;
-      readonly command: string | null;
-      readonly reason: string;
-    }
-  | {
-      readonly status: "not-readable";
-      readonly command: string | null;
-      readonly reason: string;
-    }
-  | { readonly status: typeof NOT_OBSERVED_STATUS; readonly reason: string };
+    | {
+          readonly status: "observed";
+          readonly command: string;
+          readonly version: string;
+          readonly observedAt: string;
+      }
+    | {
+          readonly status: typeof NOT_INSTALLED_STATUS;
+          readonly command: string | null;
+          readonly reason: string;
+      }
+    | {
+          readonly status: "not-readable";
+          readonly command: string | null;
+          readonly reason: string;
+      }
+    | { readonly status: typeof NOT_OBSERVED_STATUS; readonly reason: string };
 
 /**
 The state of a caller that has not read the versions.
@@ -57,46 +57,41 @@ version nobody read is not a version of zero, and it is not a version the
 page may invent.
 */
 export const CLI_VERSIONS_NOT_OBSERVED: ProviderCliVersionState = {
-  status: "unavailable",
-  message: "Provider CLI versions were not read."
+    status: "unavailable",
+    message: "Provider CLI versions were not read."
 };
 
 /**
 The version this provider's CLI is on, as the page shows it.
 */
-export function providerCliVersionView(
-  state: ProviderCliVersionState,
-  provider: string
-): ProviderCliVersionView {
-  if (state.status === "unavailable") {
-    return { status: NOT_OBSERVED_STATUS, reason: state.message };
-  }
-  const entry = state.data.providers.find(
-    (candidate) => candidate.provider === provider
-  );
-  if (entry === undefined) {
-    return {
-      status: NOT_OBSERVED_STATUS,
-      reason: "Runtime did not report a CLI version for this provider."
-    };
-  }
-  const cli = entry.cli;
-  if (cli.status === "observed") {
-    return {
-      status: "observed",
-      command: cli.command,
-      version: cli.version,
-      observedAt: cli.observedAt
-    };
-  }
-  if (cli.kind === NOT_INSTALLED_STATUS) {
-    return {
-      status: NOT_INSTALLED_STATUS,
-      command: cli.command,
-      reason: cli.reason
-    };
-  }
-  return { status: "not-readable", command: cli.command, reason: cli.reason };
+export function providerCliVersionView(state: ProviderCliVersionState, provider: string): ProviderCliVersionView {
+    if (state.status === "unavailable") {
+        return { status: NOT_OBSERVED_STATUS, reason: state.message };
+    }
+    const entry = state.data.providers.find((candidate) => candidate.provider === provider);
+    if (entry === undefined) {
+        return {
+            status: NOT_OBSERVED_STATUS,
+            reason: "Runtime did not report a CLI version for this provider."
+        };
+    }
+    const cli = entry.cli;
+    if (cli.status === "observed") {
+        return {
+            status: "observed",
+            command: cli.command,
+            version: cli.version,
+            observedAt: cli.observedAt
+        };
+    }
+    if (cli.kind === NOT_INSTALLED_STATUS) {
+        return {
+            status: NOT_INSTALLED_STATUS,
+            command: cli.command,
+            reason: cli.reason
+        };
+    }
+    return { status: "not-readable", command: cli.command, reason: cli.reason };
 }
 
 /**
@@ -107,25 +102,23 @@ which program it belongs to, and two providers can be served by the same
 CLI.
 */
 export function providerCliVersionLabel(view: ProviderCliVersionView): string {
-  switch (view.status) {
-    case "observed": {
-      return `${view.command} ${view.version}`;
+    switch (view.status) {
+        case "observed": {
+            return `${view.command} ${view.version}`;
+        }
+        case NOT_INSTALLED_STATUS: {
+            return view.command === null ? NOT_INSTALLED : `${view.command} · Not installed`;
+        }
+        case "not-readable": {
+            return view.command === null ? "Not read" : `${view.command} · Not read`;
+        }
+        case NOT_OBSERVED_STATUS: {
+            return "Not observed";
+        }
+        default: {
+            throw new TypeError("Provider CLI version state is invalid.");
+        }
     }
-    case NOT_INSTALLED_STATUS: {
-      return view.command === null
-        ? NOT_INSTALLED
-        : `${view.command} · Not installed`;
-    }
-    case "not-readable": {
-      return view.command === null ? "Not read" : `${view.command} · Not read`;
-    }
-    case NOT_OBSERVED_STATUS: {
-      return "Not observed";
-    }
-    default: {
-      throw new TypeError("Provider CLI version state is invalid.");
-    }
-  }
 }
 
 /**
@@ -141,38 +134,34 @@ The reason a version is missing is kept in the title rather than in the
 text: "not installed" and "not read" are different problems, and the full
 sentence belongs beside the row rather than inside it.
 */
-export function ProviderCliVersionText({
-  view
-}: {
-  readonly view: ProviderCliVersionView;
-}): React.JSX.Element {
-  return React.createElement(
-    "span",
-    {
-      className: NUMERIC_VALUE_CLASS,
-      "data-provider-cli-version": view.status,
-      title: providerCliVersionTitle(view)
-    },
-    providerCliVersionLabel(view)
-  );
+export function ProviderCliVersionText({ view }: { readonly view: ProviderCliVersionView }): React.JSX.Element {
+    return React.createElement(
+        "span",
+        {
+            className: NUMERIC_VALUE_CLASS,
+            "data-provider-cli-version": view.status,
+            title: providerCliVersionTitle(view)
+        },
+        providerCliVersionLabel(view)
+    );
 }
 
 /**
 Why the version reads the way it does, in one sentence.
 */
 function providerCliVersionTitle(view: ProviderCliVersionView): string {
-  switch (view.status) {
-    case "observed": {
-      return `${view.command} ${view.version}, observed ${view.observedAt}.`;
+    switch (view.status) {
+        case "observed": {
+            return `${view.command} ${view.version}, observed ${view.observedAt}.`;
+        }
+        case NOT_INSTALLED_STATUS: {
+            return view.reason;
+        }
+        case "not-readable": {
+            return view.reason;
+        }
+        default: {
+            return view.reason;
+        }
     }
-    case NOT_INSTALLED_STATUS: {
-      return view.reason;
-    }
-    case "not-readable": {
-      return view.reason;
-    }
-    default: {
-      return view.reason;
-    }
-  }
 }

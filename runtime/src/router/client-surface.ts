@@ -9,29 +9,19 @@ answer the same question the same way.
 */
 import type { IncomingMessage } from "node:http";
 
-import {
-  type ClientSurface,
-  clientSurfaceFromOriginator,
-  clientSurfaceFromUserAgent
-} from "@simulatorlife/autodev-core";
+import { type ClientSurface, clientSurfaceFromOriginator, clientSurfaceFromUserAgent } from "@simulatorlife/autodev-core";
 
 /**
 Resolve the client surface that originated an HTTP request from Codex's
 `originator` header, falling back to the product token of `User-Agent`.
 Returns `null` when neither header carries an observable originator.
 */
-export function requestClientSurface(
-  request: IncomingMessage
-): ClientSurface | null {
-  const rawOriginator = request.headers.originator;
-  const originator = Array.isArray(rawOriginator)
-    ? rawOriginator[0]
-    : rawOriginator;
-  const fromOriginator = clientSurfaceFromOriginator(originator);
-  if (fromOriginator !== null) return fromOriginator;
-  const rawUserAgent = request.headers["user-agent"];
-  const userAgent = Array.isArray(rawUserAgent)
-    ? rawUserAgent[0]
-    : rawUserAgent;
-  return clientSurfaceFromUserAgent(userAgent);
+export function requestClientSurface(request: IncomingMessage): ClientSurface | null {
+    const rawOriginator = request.headers.originator;
+    const originator = Array.isArray(rawOriginator) ? rawOriginator[0] : rawOriginator;
+    const fromOriginator = clientSurfaceFromOriginator(originator);
+    if (fromOriginator !== null) return fromOriginator;
+    const rawUserAgent = request.headers["user-agent"];
+    const userAgent = Array.isArray(rawUserAgent) ? rawUserAgent[0] : rawUserAgent;
+    return clientSurfaceFromUserAgent(userAgent);
 }

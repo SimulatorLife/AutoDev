@@ -23,37 +23,34 @@ const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 const ROUTES = SWEEP_ROUTES;
 
 for (const path of ROUTES) {
-  test(`${path} keeps the focus order the page has`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} keeps the focus order the page has`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    const findings = await page.evaluate((focusable) => {
-      const results: string[] = [];
-      for (const element of document.querySelectorAll(focusable)) {
-        const rect = element.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) continue;
-        const style = getComputedStyle(element);
-        if (style.visibility === "hidden" || style.display === "none") continue;
+        const findings = await page.evaluate((focusable) => {
+            const results: string[] = [];
+            for (const element of document.querySelectorAll(focusable)) {
+                const rect = element.getBoundingClientRect();
+                if (rect.width === 0 && rect.height === 0) continue;
+                const style = getComputedStyle(element);
+                if (style.visibility === "hidden" || style.display === "none") continue;
 
-        // A control hidden from assistive technology that still takes focus.
-        if (element.closest('[aria-hidden="true"]') !== null) {
-          results.push(
-            `focusable inside aria-hidden: <${element.tagName.toLowerCase()}> "${(element.textContent ?? "").trim().slice(0, 24)}"`
-          );
-        }
+                // A control hidden from assistive technology that still takes focus.
+                if (element.closest('[aria-hidden="true"]') !== null) {
+                    results.push(
+                        `focusable inside aria-hidden: <${element.tagName.toLowerCase()}> "${(element.textContent ?? "").trim().slice(0, 24)}"`
+                    );
+                }
 
-        // A control taken out of the page's own order.
-        const tabIndex = element.getAttribute("tabindex");
-        if (tabIndex !== null && Number(tabIndex) > 0) {
-          results.push(`positive tabindex=${tabIndex}`);
-        }
-      }
-      return results;
-    }, FOCUSABLE);
+                // A control taken out of the page's own order.
+                const tabIndex = element.getAttribute("tabindex");
+                if (tabIndex !== null && Number(tabIndex) > 0) {
+                    results.push(`positive tabindex=${tabIndex}`);
+                }
+            }
+            return results;
+        }, FOCUSABLE);
 
-    expect(
-      findings,
-      `${path} takes the focus out of the page's order: ${findings.join("; ")}`
-    ).toEqual([]);
-  });
+        expect(findings, `${path} takes the focus out of the page's order: ${findings.join("; ")}`).toEqual([]);
+    });
 }

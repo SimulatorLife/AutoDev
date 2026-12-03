@@ -2,9 +2,9 @@ import type { AgentRole } from "../agents/types.ts";
 import type { SkillScope } from "./scope.ts";
 
 export interface SkillDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly path: string;
+    readonly name: string;
+    readonly description: string;
+    readonly path: string;
 }
 
 /**
@@ -17,39 +17,31 @@ two as the same thing is showing the operator a skill that no role can
 invoke.
 */
 export interface ScopedSkillDefinition extends SkillDefinition {
-  /**
+    /**
   Where the skill is installed, or `null` when it is not installed anywhere.
   */
-  readonly scope: SkillScope | null;
-  /**
+    readonly scope: SkillScope | null;
+    /**
   The directory the skill was found in.
   */
-  readonly scopeLocation: string | null;
-  /**
+    readonly scopeLocation: string | null;
+    /**
   The workspace a repo-scoped skill belongs to.
   
   `null` for every other scope, and for a repo-scoped skill whose
   repository is not one of the configured workspaces.
   */
-  readonly workspace: string | null;
+    readonly workspace: string | null;
 }
 
 export interface SkillEligibility {
-  readonly skill: string;
-  readonly roles: readonly AgentRole[];
-  readonly workspaces?: readonly string[];
+    readonly skill: string;
+    readonly roles: readonly AgentRole[];
+    readonly workspaces?: readonly string[];
 }
 
-export type SkillState =
-  "configured" | "eligible" | "exposed" | "used" | "unavailable" | "error";
+export type SkillState = "configured" | "eligible" | "exposed" | "used" | "unavailable" | "error";
 
-export function isSkillEligibleForRole(
-  skill: string,
-  role: string,
-  eligibilityList: readonly SkillEligibility[]
-): boolean {
-  return eligibilityList.some(
-    (entry) =>
-      entry.skill === skill && (entry.roles as readonly string[]).includes(role)
-  );
+export function isSkillEligibleForRole(skill: string, role: string, eligibilityList: readonly SkillEligibility[]): boolean {
+    return eligibilityList.some((entry) => entry.skill === skill && (entry.roles as readonly string[]).includes(role));
 }

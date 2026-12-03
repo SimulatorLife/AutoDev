@@ -7,19 +7,16 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import {
-  Button,
-  DESTRUCTIVE_BUTTON_CLASS,
-  OUTLINE_BUTTON_CLASS,
-  PRIMARY_BUTTON_CLASS,
-  SECONDARY_BUTTON_CLASS
+    Button,
+    DESTRUCTIVE_BUTTON_CLASS,
+    OUTLINE_BUTTON_CLASS,
+    PRIMARY_BUTTON_CLASS,
+    SECONDARY_BUTTON_CLASS
 } from "../src/components/forms/Button.ts";
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { AppNav } from "../src/components/navigation/AppNav.ts";
 import { namedAfterVisible } from "../src/components/ui/accessible-name.ts";
-import {
-  STATE_PILL_BUTTON_CLASS,
-  STATE_PILL_TONE_CLASS
-} from "../src/components/ui/state-pill.ts";
+import { STATE_PILL_BUTTON_CLASS, STATE_PILL_TONE_CLASS } from "../src/components/ui/state-pill.ts";
 import { mcpDetailTabs } from "../src/features/mcps/McpDetailView.ts";
 import { PromptsView } from "../src/features/prompts/PromptsView.ts";
 import { ProvidersView } from "../src/features/providers/ProvidersView.ts";
@@ -46,12 +43,7 @@ The same table header then measured 35.5px on twelve pages and 50.5px on
 those two, so the header rhythm was not the Console's rhythm.
 */
 
-const BUTTON_VARIANT_CLASSES = [
-  PRIMARY_BUTTON_CLASS,
-  SECONDARY_BUTTON_CLASS,
-  DESTRUCTIVE_BUTTON_CLASS,
-  OUTLINE_BUTTON_CLASS
-];
+const BUTTON_VARIANT_CLASSES = [PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, DESTRUCTIVE_BUTTON_CLASS, OUTLINE_BUTTON_CLASS];
 
 /**
 A provider that holds a routing slot in two capability tiers.
@@ -61,85 +53,77 @@ visible three times on the page -- once in the providers table, once per
 routing tier -- and only the name is on the surface.
 */
 const NO_CONVERGENCE = {
-  convergence: "not-observed" as const,
-  desiredGeneration: null,
-  observedGeneration: null,
-  lastApplyAt: null,
-  lastObservationAt: null,
-  lastError: null,
-  explanation: "Not observed."
+    convergence: "not-observed" as const,
+    desiredGeneration: null,
+    observedGeneration: null,
+    lastApplyAt: null,
+    lastObservationAt: null,
+    lastError: null,
+    explanation: "Not observed."
 };
 
 const PROVIDERS_FIXTURE = {
-  schema: "autodev-control-providers-v5",
-  quotaAxi: null,
-  orchestratorTier: "root",
-  tiers: [
-    { tier: "default", groups: [["provider-fixture"]] },
-    { tier: "root", groups: [["provider-fixture"]] }
-  ],
-  providers: [
-    {
-      id: "provider-fixture",
-      links: { usage: null, documentation: null },
-      route: null,
-      credential: { envKey: null, configured: false },
-      disabled: false,
-      roles: {
-        orchestrator: {
-          priority: "disabled",
-          model: null,
-          mutable: false,
-          convergence: NO_CONVERGENCE
-        },
-        subagent: {
-          priority: "disabled",
-          model: null,
-          mutable: false,
-          convergence: NO_CONVERGENCE
+    schema: "autodev-control-providers-v5",
+    quotaAxi: null,
+    orchestratorTier: "root",
+    tiers: [
+        { tier: "default", groups: [["provider-fixture"]] },
+        { tier: "root", groups: [["provider-fixture"]] }
+    ],
+    providers: [
+        {
+            id: "provider-fixture",
+            links: { usage: null, documentation: null },
+            route: null,
+            credential: { envKey: null, configured: false },
+            disabled: false,
+            roles: {
+                orchestrator: {
+                    priority: "disabled",
+                    model: null,
+                    mutable: false,
+                    convergence: NO_CONVERGENCE
+                },
+                subagent: {
+                    priority: "disabled",
+                    model: null,
+                    mutable: false,
+                    convergence: NO_CONVERGENCE
+                }
+            },
+            agentLimits: null,
+            agentModels: [],
+            models: [],
+            priorities: [],
+            orchestratorReasoningEffort: null,
+            health: {
+                cooldown: null,
+                failureStreak: 0,
+                probeFailureStreak: 0,
+                lastCheck: null,
+                inFlightRequests: 0,
+                activeAgents: 0,
+                attempts: 0,
+                successes: 0,
+                failures: 0,
+                lastSuccessAt: null,
+                lastFailure: null
+            },
+            reconciliation: { status: NO_CONVERGENCE, history: [] }
         }
-      },
-      agentLimits: null,
-      agentModels: [],
-      models: [],
-      priorities: [],
-      orchestratorReasoningEffort: null,
-      health: {
-        cooldown: null,
-        failureStreak: 0,
-        probeFailureStreak: 0,
-        lastCheck: null,
-        inFlightRequests: 0,
-        activeAgents: 0,
-        attempts: 0,
-        successes: 0,
-        failures: 0,
-        lastSuccessAt: null,
-        lastFailure: null
-      },
-      reconciliation: { status: NO_CONVERGENCE, history: [] }
-    }
-  ]
+    ]
 };
 
 test("every button variant is a pointer target", () => {
-  for (const variantClass of BUTTON_VARIANT_CLASSES) {
-    assert.match(
-      variantClass,
-      /\bcursor-pointer\b/u,
-      "a button that looks clickable must not show the default arrow"
-    );
-  }
+    for (const variantClass of BUTTON_VARIANT_CLASSES) {
+        assert.match(variantClass, /\bcursor-pointer\b/u, "a button that looks clickable must not show the default arrow");
+    }
 });
 
 test("a disabled button keeps the not-allowed cursor", () => {
-  for (const variantClass of BUTTON_VARIANT_CLASSES) {
-    assert.match(
-      variantClass,
-      /disabled:cursor-not-allowed/u,
-      "a disabled control is still a target, and says so"
-    );
-  }
+    for (const variantClass of BUTTON_VARIANT_CLASSES) {
+        assert.match(variantClass, /disabled:cursor-not-allowed/u, "a disabled control is still a target, and says so");
+    }
 });
 
 /**
@@ -155,91 +139,54 @@ The shared vocabulary says "busy" for that state, so a control that is
 working keeps its place in the page and says it is unavailable while it is.
 */
 test("a busy button is working, not unavailable", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(Button, { busy: true }, "Approving…")
-  );
+    const markup = renderToStaticMarkup(React.createElement(Button, { busy: true }, "Approving…"));
 
-  assert.doesNotMatch(
-    markup,
-    /\sdisabled(?:="|[\s>])/u,
-    "a busy control keeps its place in the page's focus order"
-  );
-  assert.match(
-    markup,
-    /aria-disabled="true"/u,
-    "the control has to say it is unavailable while it works"
-  );
-  assert.match(
-    markup,
-    /data-submitting="true"/u,
-    "the busy state is published the way the Console's own form owner publishes it"
-  );
+    assert.doesNotMatch(markup, /\sdisabled(?:="|[\s>])/u, "a busy control keeps its place in the page's focus order");
+    assert.match(markup, /aria-disabled="true"/u, "the control has to say it is unavailable while it works");
+    assert.match(markup, /data-submitting="true"/u, "the busy state is published the way the Console's own form owner publishes it");
 });
 
 test("a disabled button is still disabled", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(Button, { disabled: true }, "Approve")
-  );
+    const markup = renderToStaticMarkup(React.createElement(Button, { disabled: true }, "Approve"));
 
-  assert.match(markup, /\sdisabled(?:="|[\s>])/u);
-  assert.doesNotMatch(
-    markup,
-    /aria-disabled="true"/u,
-    "an unavailable control is not a control that is working"
-  );
+    assert.match(markup, /\sdisabled(?:="|[\s>])/u);
+    assert.doesNotMatch(markup, /aria-disabled="true"/u, "an unavailable control is not a control that is working");
 });
 
 test("a busy button does not act", () => {
-  // The action a busy button stands for is already happening, so the second
-  // press is refused by the vocabulary rather than by the caller's handler.
-  // That is what makes the busy state a safe replacement for a control that
-  // used to be disabled while it worked: the operator keeps their place in the
-  // page and the request happens once.
-  const press = (): void => {};
-  const busy = Button({ busy: true, onClick: press, children: "Approving…" });
-  assert.equal(
-    busy.props.onClick,
-    undefined,
-    "a busy control must not act on a second press"
-  );
+    // The action a busy button stands for is already happening, so the second
+    // press is refused by the vocabulary rather than by the caller's handler.
+    // That is what makes the busy state a safe replacement for a control that
+    // used to be disabled while it worked: the operator keeps their place in the
+    // page and the request happens once.
+    const press = (): void => {};
+    const busy = Button({ busy: true, onClick: press, children: "Approving…" });
+    assert.equal(busy.props.onClick, undefined, "a busy control must not act on a second press");
 
-  const idle = Button({ onClick: press, children: "Approve" });
-  assert.equal(idle.props.onClick, press, "an idle control acts");
+    const idle = Button({ onClick: press, children: "Approve" });
+    assert.equal(idle.props.onClick, press, "an idle control acts");
 });
 
 test("every button variant dims a busy control the way it dims a disabled one", () => {
-  for (const variantClass of BUTTON_VARIANT_CLASSES) {
-    assert.match(
-      variantClass,
-      /aria-disabled:opacity-60/u,
-      "a busy control wears the unavailable chrome"
-    );
-    assert.match(
-      variantClass,
-      /aria-disabled:cursor-not-allowed/u,
-      "a busy control is still a target, and says the action is not available"
-    );
-  }
+    for (const variantClass of BUTTON_VARIANT_CLASSES) {
+        assert.match(variantClass, /aria-disabled:opacity-60/u, "a busy control wears the unavailable chrome");
+        assert.match(variantClass, /aria-disabled:cursor-not-allowed/u, "a busy control is still a target, and says the action is not available");
+    }
 });
 
 test("the rendered button carries the pointer and its own variant's class", () => {
-  for (const [variant, variantClass] of [
-    ["primary", PRIMARY_BUTTON_CLASS],
-    ["secondary", SECONDARY_BUTTON_CLASS],
-    ["destructive", DESTRUCTIVE_BUTTON_CLASS],
-    ["outline", OUTLINE_BUTTON_CLASS]
-  ] as const) {
-    const markup = renderToStaticMarkup(
-      React.createElement(Button, { variant }, "Apply filters")
-    );
-    assert.match(markup, /\bcursor-pointer\b/u);
-    for (const token of variantClass.split(" ")) {
-      assert.ok(
-        markup.includes(token),
-        `the ${variant} button must carry "${token}"`
-      );
+    for (const [variant, variantClass] of [
+        ["primary", PRIMARY_BUTTON_CLASS],
+        ["secondary", SECONDARY_BUTTON_CLASS],
+        ["destructive", DESTRUCTIVE_BUTTON_CLASS],
+        ["outline", OUTLINE_BUTTON_CLASS]
+    ] as const) {
+        const markup = renderToStaticMarkup(React.createElement(Button, { variant }, "Apply filters"));
+        assert.match(markup, /\bcursor-pointer\b/u);
+        for (const token of variantClass.split(" ")) {
+            assert.ok(markup.includes(token), `the ${variant} button must carry "${token}"`);
+        }
     }
-  }
 });
 
 /**
@@ -254,84 +201,51 @@ pointer cursor, so a control that shows a state and takes a click still
 pointed at nothing.
 */
 test("the state-coloured button is one vocabulary, and it is a pointer target", () => {
-  assert.match(
-    STATE_PILL_BUTTON_CLASS,
-    /\bcursor-pointer\b/u,
-    "a pill that applies a change is a pointer target"
-  );
-  assert.match(STATE_PILL_BUTTON_CLASS, /disabled:cursor-not-allowed/u);
+    assert.match(STATE_PILL_BUTTON_CLASS, /\bcursor-pointer\b/u, "a pill that applies a change is a pointer target");
+    assert.match(STATE_PILL_BUTTON_CLASS, /disabled:cursor-not-allowed/u);
 
-  // The two features must not spell the vocabulary themselves.
-  for (const source of [
-    "../src/features/agents/AgentEnablementControl.ts",
-    "../src/features/providers/ModelToggle.ts"
-  ]) {
-    const text = readFileSync(new URL(source, import.meta.url), "utf8");
-    assert.match(
-      text,
-      /STATE_PILL_BUTTON_CLASS/u,
-      `${source} must use the shared state-pill vocabulary`
-    );
-    assert.doesNotMatch(
-      text,
-      /bg-success\/15 text-success border-success\/60/u,
-      `${source} must not spell the tones itself`
-    );
-  }
+    // The two features must not spell the vocabulary themselves.
+    for (const source of ["../src/features/agents/AgentEnablementControl.ts", "../src/features/providers/ModelToggle.ts"]) {
+        const text = readFileSync(new URL(source, import.meta.url), "utf8");
+        assert.match(text, /STATE_PILL_BUTTON_CLASS/u, `${source} must use the shared state-pill vocabulary`);
+        assert.doesNotMatch(text, /bg-success\/15 text-success border-success\/60/u, `${source} must not spell the tones itself`);
+    }
 });
 
 test("the three state tones are the ones the pill has always had", () => {
-  assert.deepEqual(Object.keys(STATE_PILL_TONE_CLASS).sort(compareStrings), [
-    "off",
-    "on",
-    "unknown"
-  ]);
-  assert.match(STATE_PILL_TONE_CLASS.on, /text-success/u);
-  assert.match(STATE_PILL_TONE_CLASS.off, /text-warning/u);
-  assert.match(STATE_PILL_TONE_CLASS.unknown, /text-fg-muted/u);
+    assert.deepEqual(Object.keys(STATE_PILL_TONE_CLASS).sort(compareStrings), ["off", "on", "unknown"]);
+    assert.match(STATE_PILL_TONE_CLASS.on, /text-success/u);
+    assert.match(STATE_PILL_TONE_CLASS.off, /text-warning/u);
+    assert.match(STATE_PILL_TONE_CLASS.unknown, /text-fg-muted/u);
 });
 
 test("a control that states its name says the word it shows", () => {
-  // A stated name replaces the control's own content for assistive
-  // technology, so whatever the name leaves out is gone from the screen
-  // reader as well as from the screen.
-  //
-  // The pill wears the item's current value and activates the opposite, so
-  // its name has to carry both. A name that carried only the action said what
-  // the control would do and nothing about the state it was in: every agent
-  // row's pill announced "Disable <role>", so a screen reader could not tell
-  // an enabled agent from a disabled one, and the name did not contain the
-  // visible word, which WCAG 2.5.3 asks for.
-  assert.equal(
-    namedAfterVisible("Enabled", "Disable orchestrator"),
-    "Enabled: Disable orchestrator"
-  );
-  assert.equal(
-    namedAfterVisible("Disabled", "Enable orchestrator"),
-    "Disabled: Enable orchestrator"
-  );
+    // A stated name replaces the control's own content for assistive
+    // technology, so whatever the name leaves out is gone from the screen
+    // reader as well as from the screen.
+    //
+    // The pill wears the item's current value and activates the opposite, so
+    // its name has to carry both. A name that carried only the action said what
+    // the control would do and nothing about the state it was in: every agent
+    // row's pill announced "Disable <role>", so a screen reader could not tell
+    // an enabled agent from a disabled one, and the name did not contain the
+    // visible word, which WCAG 2.5.3 asks for.
+    assert.equal(namedAfterVisible("Enabled", "Disable orchestrator"), "Enabled: Disable orchestrator");
+    assert.equal(namedAfterVisible("Disabled", "Enable orchestrator"), "Disabled: Enable orchestrator");
 
-  // Every feature that states a name must use the one rule, or the six
-  // versions of it drift apart.
-  for (const source of [
-    "../src/features/agents/AgentEnablementControl.ts",
-    "../src/features/providers/ModelToggle.ts",
-    "../src/features/providers/ProviderExternalLinks.ts",
-    "../src/features/workspaces/WorkspacesView.ts",
-    "../src/features/evaluations/EvaluationsView.ts"
-  ]) {
-    const text = readFileSync(new URL(source, import.meta.url), "utf8");
-    assert.match(
-      text,
-      /namedAfterVisible\(/u,
-      `${source} must use the shared accessible-name rule`
-    );
-    assert.doesNotMatch(
-      text,
-      /"aria-label":\s*`\$\{/u,
-      `${source} must not spell the name itself`
-    );
-  }
+    // Every feature that states a name must use the one rule, or the six
+    // versions of it drift apart.
+    for (const source of [
+        "../src/features/agents/AgentEnablementControl.ts",
+        "../src/features/providers/ModelToggle.ts",
+        "../src/features/providers/ProviderExternalLinks.ts",
+        "../src/features/workspaces/WorkspacesView.ts",
+        "../src/features/evaluations/EvaluationsView.ts"
+    ]) {
+        const text = readFileSync(new URL(source, import.meta.url), "utf8");
+        assert.match(text, /namedAfterVisible\(/u, `${source} must use the shared accessible-name rule`);
+        assert.doesNotMatch(text, /"aria-label":\s*`\$\{/u, `${source} must not spell the name itself`);
+    }
 });
 
 /**
@@ -343,26 +257,15 @@ onto a line of its own. A flex row keeps them together -- the label still
 wraps inside itself, and the marker stays beside it.
 */
 test("a column help marker is bound to its label rather than floating after it", () => {
-  const source = readFileSync(
-    new URL("../src/components/tables/DataTable.ts", import.meta.url),
-    "utf8"
-  );
-  assert.match(
-    source,
-    /data-column-header/u,
-    "the header label and its marker must share a group"
-  );
-  assert.match(source, /"flex items-start gap-1\.5"/u);
-  assert.doesNotMatch(
-    source,
-    /"ml-1\.5 inline-flex cursor-help/u,
-    "the marker's spacing is the group's gap now, not a margin that can separate it"
-  );
-  assert.match(
-    source,
-    /shrink-0/u,
-    "the marker must not be the part that shrinks"
-  );
+    const source = readFileSync(new URL("../src/components/tables/DataTable.ts", import.meta.url), "utf8");
+    assert.match(source, /data-column-header/u, "the header label and its marker must share a group");
+    assert.match(source, /"flex items-start gap-1\.5"/u);
+    assert.doesNotMatch(
+        source,
+        /"ml-1\.5 inline-flex cursor-help/u,
+        "the marker's spacing is the group's gap now, not a margin that can separate it"
+    );
+    assert.match(source, /shrink-0/u, "the marker must not be the part that shrinks");
 });
 
 /**
@@ -379,28 +282,18 @@ The group is still a labelled region: `aria-labelledby` names it from its
 label element, and a labelled region does not need a heading for that.
 */
 test("the navigation's group labels are labels, not headings of the page", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(AppNav, {
-      activeSection: "Agents",
-      counts: { Agents: 8, MCPs: 5 }
-    })
-  );
-  assert.doesNotMatch(
-    markup,
-    /<h[1-6][^>]*>/u,
-    "the navigation must not add headings to the page's outline"
-  );
-  for (const groupId of ["Configure", "Observe", "Operate"]) {
-    const labelId = `autodev-nav-group-${groupId.toLowerCase()}`;
-    assert.ok(
-      markup.includes(`id="${labelId}"`),
-      `the ${groupId} group must keep its label element`
+    const markup = renderToStaticMarkup(
+        React.createElement(AppNav, {
+            activeSection: "Agents",
+            counts: { Agents: 8, MCPs: 5 }
+        })
     );
-    assert.ok(
-      markup.includes(`aria-labelledby="${labelId}"`),
-      `the ${groupId} group must stay a labelled region`
-    );
-  }
+    assert.doesNotMatch(markup, /<h[1-6][^>]*>/u, "the navigation must not add headings to the page's outline");
+    for (const groupId of ["Configure", "Observe", "Operate"]) {
+        const labelId = `autodev-nav-group-${groupId.toLowerCase()}`;
+        assert.ok(markup.includes(`id="${labelId}"`), `the ${groupId} group must keep its label element`);
+        assert.ok(markup.includes(`aria-labelledby="${labelId}"`), `the ${groupId} group must stay a labelled region`);
+    }
 });
 
 /**
@@ -413,20 +306,9 @@ table whose last column was cut in half read as a rendering fault rather
 than as more content to the right.
 */
 test("the Console's scroll regions are visible", () => {
-  const css = readFileSync(
-    new URL("../app/globals.css", import.meta.url),
-    "utf8"
-  );
-  assert.match(
-    css,
-    /scrollbar-width:\s*thin/u,
-    "a scroll region must show that it scrolls"
-  );
-  assert.match(
-    css,
-    /scrollbar-color:[^;]*var\(--color-border-strong\)/u,
-    "the scrollbar must wear the Console's own token"
-  );
+    const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+    assert.match(css, /scrollbar-width:\s*thin/u, "a scroll region must show that it scrolls");
+    assert.match(css, /scrollbar-color:[^;]*var\(--color-border-strong\)/u, "the scrollbar must wear the Console's own token");
 });
 
 /**
@@ -445,50 +327,47 @@ accessible name carries the row. The name still contains the visible text,
 which is what keeps a voice-control user able to say what they see.
 */
 test("a repeated link names the row it belongs to", () => {
-  const prompts = renderToStaticMarkup(
-    React.createElement(PromptsView, {
-      commands: [
-        {
-          name: "dry",
-          path: ".rulesync/commands/dry.md",
-          description: "Dry-run command"
-        },
-        {
-          name: "wet",
-          path: ".rulesync/commands/wet.md",
-          description: "Wet-run command"
-        }
-      ],
-      validationIssues: [],
-      commandSourceValidity: true,
-      rolePromptsObserved: true
-    })
-  );
-  assert.match(prompts, /aria-label="Evaluations for dry"/u);
-  assert.match(prompts, /aria-label="Evaluations for wet"/u);
+    const prompts = renderToStaticMarkup(
+        React.createElement(PromptsView, {
+            commands: [
+                {
+                    name: "dry",
+                    path: ".rulesync/commands/dry.md",
+                    description: "Dry-run command"
+                },
+                {
+                    name: "wet",
+                    path: ".rulesync/commands/wet.md",
+                    description: "Wet-run command"
+                }
+            ],
+            validationIssues: [],
+            commandSourceValidity: true,
+            rolePromptsObserved: true
+        })
+    );
+    assert.match(prompts, /aria-label="Evaluations for dry"/u);
+    assert.match(prompts, /aria-label="Evaluations for wet"/u);
 
-  const tools = renderToStaticMarkup(
-    React.createElement(ToolsView, {
-      tools: [
-        {
-          id: "analyze_code_relationships",
-          name: "analyze_code_relationships",
-          description: "Analyze code relationships",
-          source: "mcp",
-          exposedRoles: ["smart"]
-        }
-      ],
-      coverage: { schema: "x", source: "y" } as never,
-      validity: "valid",
-      executionContractObserved: true,
-      usageLink: "/usage",
-      filters: { source: "", role: "" }
-    } as unknown as React.ComponentProps<typeof ToolsView>)
-  );
-  assert.match(
-    tools,
-    /aria-label="Filter tools exposed to smart for analyze_code_relationships"/u
-  );
+    const tools = renderToStaticMarkup(
+        React.createElement(ToolsView, {
+            tools: [
+                {
+                    id: "analyze_code_relationships",
+                    name: "analyze_code_relationships",
+                    description: "Analyze code relationships",
+                    source: "mcp",
+                    exposedRoles: ["smart"]
+                }
+            ],
+            coverage: { schema: "x", source: "y" } as never,
+            validity: "valid",
+            executionContractObserved: true,
+            usageLink: "/usage",
+            filters: { source: "", role: "" }
+        } as unknown as React.ComponentProps<typeof ToolsView>)
+    );
+    assert.match(tools, /aria-label="Filter tools exposed to smart for analyze_code_relationships"/u);
 });
 
 /**
@@ -507,19 +386,9 @@ covered by the navigation acceptance; this pins the affordance the handoff
 depends on.
 */
 test("the page heading is focusable and out of the tab order", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(AppShell, { activeSection: "Agents" })
-  );
-  assert.match(
-    markup,
-    /<h1[^>]*tabindex="-1"/u,
-    "the heading must be able to receive the focus a navigation hands it"
-  );
-  assert.match(
-    markup,
-    /<main[^>]*id="main-content"/u,
-    "the page's content region is what the focus lands inside"
-  );
+    const markup = renderToStaticMarkup(React.createElement(AppShell, { activeSection: "Agents" }));
+    assert.match(markup, /<h1[^>]*tabindex="-1"/u, "the heading must be able to receive the focus a navigation hands it");
+    assert.match(markup, /<main[^>]*id="main-content"/u, "the page's content region is what the focus lands inside");
 });
 
 /**
@@ -535,36 +404,24 @@ see the "3" and a screen reader hears nothing, which is exactly the gap
 recognition-over-recall is about.
 */
 test("a navigation link names the count it shows", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(AppNav, {
-      activeSection: "Agents",
-      counts: { Agents: 8, MCPs: 5 }
-    })
-  );
-  const agents = markup.match(/<a\b[^>]*data-nav-item="agents"[^>]*>/u)?.[0];
-  assert.ok(agents, "the agents link must be rendered");
-  assert.match(
-    agents,
-    /aria-label="Agents \(8\)"/u,
-    "the count the badge shows must be in the link's accessible name"
-  );
-  assert.match(
-    agents,
-    /title="Agents \(8\)"/u,
-    "the name and the tooltip must say the same thing"
-  );
+    const markup = renderToStaticMarkup(
+        React.createElement(AppNav, {
+            activeSection: "Agents",
+            counts: { Agents: 8, MCPs: 5 }
+        })
+    );
+    const agents = markup.match(/<a\b[^>]*data-nav-item="agents"[^>]*>/u)?.[0];
+    assert.ok(agents, "the agents link must be rendered");
+    assert.match(agents, /aria-label="Agents \(8\)"/u, "the count the badge shows must be in the link's accessible name");
+    assert.match(agents, /title="Agents \(8\)"/u, "the name and the tooltip must say the same thing");
 
-  const mcps = markup.match(/<a\b[^>]*data-nav-item="mcps"[^>]*>/u)?.[0];
-  assert.ok(mcps, "the MCPs link must be rendered");
-  assert.match(mcps, /aria-label="MCPs \(5\)"/u);
+    const mcps = markup.match(/<a\b[^>]*data-nav-item="mcps"[^>]*>/u)?.[0];
+    assert.ok(mcps, "the MCPs link must be rendered");
+    assert.match(mcps, /aria-label="MCPs \(5\)"/u);
 
-  const skills = markup.match(/<a\b[^>]*data-nav-item="skills"[^>]*>/u)?.[0];
-  assert.ok(skills, "the skills link must be rendered");
-  assert.match(
-    skills,
-    /aria-label="Skills"/u,
-    "a section with no count keeps the plain name"
-  );
+    const skills = markup.match(/<a\b[^>]*data-nav-item="skills"[^>]*>/u)?.[0];
+    assert.ok(skills, "the skills link must be rendered");
+    assert.match(skills, /aria-label="Skills"/u, "a section with no count keeps the plain name");
 });
 
 /**
@@ -577,18 +434,14 @@ says which server's tools it opens. The visible label does not change, and
 the name still contains it.
 */
 test("a tab that shares a label with a page says which page it belongs to", () => {
-  const tabs = mcpDetailTabs("cocoindex-code");
-  const tools = tabs.find((tab) => tab.id === "tools");
-  const prompts = tabs.find((tab) => tab.id === "prompts");
-  const overview = tabs.find((tab) => tab.id === "overview");
-  assert.equal(tools?.label, "Tools", "the visible label does not change");
-  assert.equal(tools?.ariaLabel, "Tools for cocoindex-code");
-  assert.equal(prompts?.ariaLabel, "Prompts for cocoindex-code");
-  assert.equal(
-    overview?.ariaLabel,
-    undefined,
-    "a tab that shares no label with a page needs no name of its own"
-  );
+    const tabs = mcpDetailTabs("cocoindex-code");
+    const tools = tabs.find((tab) => tab.id === "tools");
+    const prompts = tabs.find((tab) => tab.id === "prompts");
+    const overview = tabs.find((tab) => tab.id === "overview");
+    assert.equal(tools?.label, "Tools", "the visible label does not change");
+    assert.equal(tools?.ariaLabel, "Tools for cocoindex-code");
+    assert.equal(prompts?.ariaLabel, "Prompts for cocoindex-code");
+    assert.equal(overview?.ariaLabel, undefined, "a tab that shares no label with a page needs no name of its own");
 });
 
 /**
@@ -606,53 +459,33 @@ with no heading at all, so scanning the outline found nothing between the
 page title and the table.
 */
 test("a section heading names the section rather than repeating the page", () => {
-  const providers = renderToStaticMarkup(
-    React.createElement(ProvidersView, {
-      providers: PROVIDERS_FIXTURE,
-      models: { status: "unavailable", message: "Fixture not observed." },
-      modelDiscovery: {
-        status: "unavailable",
-        message: "Fixture not observed."
-      }
-    } as unknown as React.ComponentProps<typeof ProvidersView>)
-  );
+    const providers = renderToStaticMarkup(
+        React.createElement(ProvidersView, {
+            providers: PROVIDERS_FIXTURE,
+            models: { status: "unavailable", message: "Fixture not observed." },
+            modelDiscovery: {
+                status: "unavailable",
+                message: "Fixture not observed."
+            }
+        } as unknown as React.ComponentProps<typeof ProvidersView>)
+    );
 
-  const headings = new Set(
-    Array.from(
-      providers.matchAll(/<h2[^>]*>([^<]*)</gu),
-      (match) => match[1] ?? ""
-    )
-  );
-  assert.ok(
-    headings.has("Configured Providers"),
-    "the providers section has to say which providers it lists"
-  );
-  assert.ok(
-    !headings.has("Providers"),
-    "a section heading that repeats the page's own title says nothing"
-  );
+    const headings = new Set(Array.from(providers.matchAll(/<h2[^>]*>([^<]*)</gu), (match) => match[1] ?? ""));
+    assert.ok(headings.has("Configured Providers"), "the providers section has to say which providers it lists");
+    assert.ok(!headings.has("Providers"), "a section heading that repeats the page's own title says nothing");
 
-  const tools = renderToStaticMarkup(
-    React.createElement(ToolsView, {
-      tools: [],
-      coverage: "partial",
-      validity: "valid",
-      usageLink: "/usage",
-      filters: { source: "", role: "" }
-    } as unknown as React.ComponentProps<typeof ToolsView>)
-  );
-  const toolHeadings = Array.from(
-    tools.matchAll(/<h2[^>]*>([^<]*)</gu),
-    (match) => match[1] ?? ""
-  );
-  assert.ok(
-    toolHeadings.length > 0,
-    "every catalog page names the section its table belongs to"
-  );
-  assert.ok(
-    !toolHeadings.includes("Tools"),
-    "a section heading that repeats the page's own title says nothing"
-  );
+    const tools = renderToStaticMarkup(
+        React.createElement(ToolsView, {
+            tools: [],
+            coverage: "partial",
+            validity: "valid",
+            usageLink: "/usage",
+            filters: { source: "", role: "" }
+        } as unknown as React.ComponentProps<typeof ToolsView>)
+    );
+    const toolHeadings = Array.from(tools.matchAll(/<h2[^>]*>([^<]*)</gu), (match) => match[1] ?? "");
+    assert.ok(toolHeadings.length > 0, "every catalog page names the section its table belongs to");
+    assert.ok(!toolHeadings.includes("Tools"), "a section heading that repeats the page's own title says nothing");
 });
 
 /**
@@ -666,32 +499,25 @@ reader user scans the page, showed "Open provider claude" three times with
 nothing to tell the entries apart.
 */
 test("a provider link names the routing slot it points at", () => {
-  const providers = renderToStaticMarkup(
-    React.createElement(ProvidersView, {
-      providers: PROVIDERS_FIXTURE,
-      models: { status: "unavailable", message: "Fixture not observed." },
-      modelDiscovery: {
-        status: "unavailable",
-        message: "Fixture not observed."
-      }
-    } as unknown as React.ComponentProps<typeof ProvidersView>)
-  );
+    const providers = renderToStaticMarkup(
+        React.createElement(ProvidersView, {
+            providers: PROVIDERS_FIXTURE,
+            models: { status: "unavailable", message: "Fixture not observed." },
+            modelDiscovery: {
+                status: "unavailable",
+                message: "Fixture not observed."
+            }
+        } as unknown as React.ComponentProps<typeof ProvidersView>)
+    );
 
-  const names = Array.from(
-    providers.matchAll(/aria-label="(Open provider [^"]*)"/gu),
-    (match) => match[1] ?? ""
-  );
-  assert.equal(
-    new Set(names).size,
-    names.length,
-    "two links with the same name are two links the operator cannot tell apart"
-  );
-  assert.ok(
-    names.some((name) => name.includes("tier")),
-    "the routing-priority links name the slot they point at"
-  );
-  assert.ok(
-    names.every((name) => name.includes("provider-fixture")),
-    "the name still contains the provider's visible name, so voice control works"
-  );
+    const names = Array.from(providers.matchAll(/aria-label="(Open provider [^"]*)"/gu), (match) => match[1] ?? "");
+    assert.equal(new Set(names).size, names.length, "two links with the same name are two links the operator cannot tell apart");
+    assert.ok(
+        names.some((name) => name.includes("tier")),
+        "the routing-priority links name the slot they point at"
+    );
+    assert.ok(
+        names.every((name) => name.includes("provider-fixture")),
+        "the name still contains the provider's visible name, so voice control works"
+    );
 });

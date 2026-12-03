@@ -21,21 +21,17 @@ import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 /**
 The headers JSON for the OpenLIT receiver, or null when no key is available.
 */
-export function renderOtlpHeaders(
-  environment: NodeJS.ProcessEnv = process.env
-): string | null {
-  const key = readRuntimeSecret("OPENLIT_OTLP_API_KEY", environment);
-  return key ? JSON.stringify({ Authorization: `Bearer ${key}` }) : null;
+export function renderOtlpHeaders(environment: NodeJS.ProcessEnv = process.env): string | null {
+    const key = readRuntimeSecret("OPENLIT_OTLP_API_KEY", environment);
+    return key ? JSON.stringify({ Authorization: `Bearer ${key}` }) : null;
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const headers = renderOtlpHeaders();
-  if (headers === null) {
-    process.stderr.write(
-      "autodev otel-headers-helper: the OpenLIT OTLP key is not available\n"
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${headers}\n`);
-  }
+    const headers = renderOtlpHeaders();
+    if (headers === null) {
+        process.stderr.write("autodev otel-headers-helper: the OpenLIT OTLP key is not available\n");
+        process.exitCode = 1;
+    } else {
+        process.stdout.write(`${headers}\n`);
+    }
 }

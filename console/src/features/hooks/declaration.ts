@@ -18,7 +18,5 @@ that reaches one, so the page says which an event is rather than leaving
 the operator to find out.
 */
 export function hookOriginLabel(origin: HookDefinition["origin"]): string {
-  return origin === "target"
-    ? "Declared for Codex only"
-    : "Declared for every target";
+    return origin === "target" ? "Declared for Codex only" : "Declared for every target";
 }

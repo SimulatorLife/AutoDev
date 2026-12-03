@@ -174,18 +174,16 @@ publishes its ChatGPT surface for, so a session that surface started carries
 the client it was started from instead of reading as an unrecognised one.
 */
 export const CONTROL_API_CONTRACT = {
-  path: "/control/contracts",
-  schema: "autodev-control-api-contract-v1",
-  version: 47
+    path: "/control/contracts",
+    schema: "autodev-control-api-contract-v1",
+    version: 47
 } as const;
 
 export const controlApiContractResponseSchema = z
-  .object({
-    schema: z.literal(CONTROL_API_CONTRACT.schema),
-    version: z.literal(CONTROL_API_CONTRACT.version)
-  })
-  .readonly();
+    .object({
+        schema: z.literal(CONTROL_API_CONTRACT.schema),
+        version: z.literal(CONTROL_API_CONTRACT.version)
+    })
+    .readonly();
 
-export type ControlApiContractResponse = z.infer<
-  typeof controlApiContractResponseSchema
->;
+export type ControlApiContractResponse = z.infer<typeof controlApiContractResponseSchema>;

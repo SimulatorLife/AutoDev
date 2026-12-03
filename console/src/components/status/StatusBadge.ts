@@ -1,23 +1,8 @@
 import React from "react";
 
-import {
-  ACCENT_TONE_CLASS,
-  ERROR_TONE_CLASS,
-  NEUTRAL_TONE_CLASS,
-  SUCCESS_TONE_CLASS,
-  WARNING_TONE_CLASS
-} from "../ui/tones.ts";
+import { ACCENT_TONE_CLASS, ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS, WARNING_TONE_CLASS } from "../ui/tones.ts";
 
-export type StatusBadgeVariant =
-  | "configured"
-  | "valid"
-  | "invalid"
-  | "ready"
-  | "unavailable"
-  | "converged"
-  | "pending"
-  | "error"
-  | "not-observed";
+export type StatusBadgeVariant = "configured" | "valid" | "invalid" | "ready" | "unavailable" | "converged" | "pending" | "error" | "not-observed";
 
 /**
 A status the badge can be handed.
@@ -35,13 +20,13 @@ already uses for an open union (`AgentRole`).
 export type StatusBadgeStatus = StatusBadgeVariant | (string & {});
 
 export interface StatusBadgeProperties {
-  readonly status: StatusBadgeStatus;
-  readonly label?: string;
-  /**
+    readonly status: StatusBadgeStatus;
+    readonly label?: string;
+    /**
   Extra explanation revealed on hover, for a verbose state behind a short label.
   */
-  readonly title?: string | undefined;
-  /**
+    readonly title?: string | undefined;
+    /**
   A control that belongs to this status -- such as re-checking a provider's
   live verdict -- drawn inside the badge after the word, so the action reads
   as part of the verdict it acts on.
@@ -50,7 +35,7 @@ export interface StatusBadgeProperties {
   word truncates, the control does not, so a badge that cannot show its
   whole label still offers its action in full.
   */
-  readonly action?: React.ReactNode;
+    readonly action?: React.ReactNode;
 }
 
 /**
@@ -67,15 +52,15 @@ defined in app/globals.css. No raw Tailwind palette utility is used here:
 - not-observed: neutral (missing evidence; never implied as success).
 */
 const BADGE_STYLES: Record<StatusBadgeVariant, string> = {
-  configured: ACCENT_TONE_CLASS,
-  valid: SUCCESS_TONE_CLASS,
-  invalid: ERROR_TONE_CLASS,
-  ready: SUCCESS_TONE_CLASS,
-  unavailable: WARNING_TONE_CLASS,
-  converged: SUCCESS_TONE_CLASS,
-  pending: ACCENT_TONE_CLASS,
-  error: ERROR_TONE_CLASS,
-  "not-observed": NEUTRAL_TONE_CLASS
+    configured: ACCENT_TONE_CLASS,
+    valid: SUCCESS_TONE_CLASS,
+    invalid: ERROR_TONE_CLASS,
+    ready: SUCCESS_TONE_CLASS,
+    unavailable: WARNING_TONE_CLASS,
+    converged: SUCCESS_TONE_CLASS,
+    pending: ACCENT_TONE_CLASS,
+    error: ERROR_TONE_CLASS,
+    "not-observed": NEUTRAL_TONE_CLASS
 };
 
 const DEFAULT_STYLE = NEUTRAL_TONE_CLASS;
@@ -140,15 +125,15 @@ variant without deciding its word is a typecheck failure rather than a
 surprise on a page.
 */
 const VARIANT_LABEL: Record<StatusBadgeVariant, string> = {
-  configured: "Configured",
-  valid: "Valid",
-  invalid: "Invalid",
-  ready: "Ready",
-  unavailable: "Unavailable",
-  converged: "Converged",
-  pending: "Pending",
-  error: "Error",
-  "not-observed": NOT_OBSERVED_LABEL
+    configured: "Configured",
+    valid: "Valid",
+    invalid: "Invalid",
+    ready: "Ready",
+    unavailable: "Unavailable",
+    converged: "Converged",
+    pending: "Pending",
+    error: "Error",
+    "not-observed": NOT_OBSERVED_LABEL
 };
 
 /**
@@ -165,12 +150,10 @@ claim the Console cannot make. But it can say what the service said, and a
 service that names a state is evidence of that state.
 */
 function spokenStatus(status: string): string {
-  const words = status
-    .split(STATUS_WORD_SEPARATOR)
-    .filter((word) => word.length > 0);
-  const [first, ...rest] = words;
-  if (first === undefined) return "";
-  return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
+    const words = status.split(STATUS_WORD_SEPARATOR).filter((word) => word.length > 0);
+    const [first, ...rest] = words;
+    if (first === undefined) return "";
+    return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
 }
 
 /**
@@ -186,10 +169,10 @@ that names nothing at all is the Console's own word for evidence it does not
 have.
 */
 export function statusBadgeLabel(status: StatusBadgeStatus): string {
-  const known = VARIANT_LABEL[status as StatusBadgeVariant];
-  if (known !== undefined) return known;
-  const spoken = spokenStatus(status);
-  return spoken === "" ? NOT_OBSERVED_LABEL : spoken;
+    const known = VARIANT_LABEL[status as StatusBadgeVariant];
+    if (known !== undefined) return known;
+    const spoken = spokenStatus(status);
+    return spoken === "" ? NOT_OBSERVED_LABEL : spoken;
 }
 
 /**
@@ -198,23 +181,23 @@ mark rather than a word (a dot beside a compact chip). Keeps one vocabulary:
 a status never renders green in one component and success-green in another.
 */
 const STATUS_DOT_CLASS: Record<StatusBadgeVariant, string> = {
-  configured: "bg-accent",
-  valid: "bg-success",
-  invalid: "bg-error",
-  ready: "bg-success",
-  unavailable: "bg-warning",
-  converged: "bg-success",
-  pending: "bg-accent",
-  error: "bg-error",
-  "not-observed": "bg-neutral"
+    configured: "bg-accent",
+    valid: "bg-success",
+    invalid: "bg-error",
+    ready: "bg-success",
+    unavailable: "bg-warning",
+    converged: "bg-success",
+    pending: "bg-accent",
+    error: "bg-error",
+    "not-observed": "bg-neutral"
 };
 
 export interface StatusDotProperties {
-  readonly status: StatusBadgeStatus;
-  /**
+    readonly status: StatusBadgeStatus;
+    /**
   Accessible description of what the dot means, e.g. "Enabled".
   */
-  readonly label: string;
+    readonly label: string;
 }
 
 /**
@@ -223,24 +206,19 @@ repeating "Enabled" beside every item triples the row height. The label stays
 available to assistive technology and as a hover title, so compactness never
 costs the state.
 */
-export function StatusDot({
-  status,
-  label
-}: StatusDotProperties): React.JSX.Element {
-  const dot =
-    STATUS_DOT_CLASS[status as StatusBadgeVariant] ??
-    STATUS_DOT_CLASS["not-observed"];
-  return React.createElement("span", {
-    className: `${dot} inline-block h-1.5 w-1.5 shrink-0 rounded-full`,
-    title: label,
-    role: "img",
-    "aria-label": label,
-    "data-status": status
-  });
+export function StatusDot({ status, label }: StatusDotProperties): React.JSX.Element {
+    const dot = STATUS_DOT_CLASS[status as StatusBadgeVariant] ?? STATUS_DOT_CLASS["not-observed"];
+    return React.createElement("span", {
+        className: `${dot} inline-block h-1.5 w-1.5 shrink-0 rounded-full`,
+        title: label,
+        role: "img",
+        "aria-label": label,
+        "data-status": status
+    });
 }
 
 export interface LiveDotProperties {
-  readonly className?: string | undefined;
+    readonly className?: string | undefined;
 }
 
 /**
@@ -254,56 +232,44 @@ beside a word that already says what it means ("Following live"), so naming
 it would only repeat it.
 */
 export function LiveDot({ className }: LiveDotProperties): React.JSX.Element {
-  return React.createElement("span", {
-    className: `inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-accent${
-      className === undefined ? "" : ` ${className}`
-    }`,
-    "aria-hidden": "true"
-  });
+    return React.createElement("span", {
+        className: `inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-accent${className === undefined ? "" : ` ${className}`}`,
+        "aria-hidden": "true"
+    });
 }
 
-export function StatusBadge({
-  status,
-  label,
-  title,
-  action
-}: StatusBadgeProperties): React.JSX.Element {
-  const style = BADGE_STYLES[status as StatusBadgeVariant] ?? DEFAULT_STYLE;
-  const displayLabel = label ?? statusBadgeLabel(status);
+export function StatusBadge({ status, label, title, action }: StatusBadgeProperties): React.JSX.Element {
+    const style = BADGE_STYLES[status as StatusBadgeVariant] ?? DEFAULT_STYLE;
+    const displayLabel = label ?? statusBadgeLabel(status);
 
-  return React.createElement(
-    "span",
-    {
-      // A badge is an atomic status word: it never wraps. A column that cannot
-      // fit a badge is a column-width problem, and the word should stay legible
-      // rather than becoming "Not-observed…".
-      //
-      // It cannot always, though, and this is why the truncation lives here
-      // rather than at each call site's `weight`. A weight is a share of the
-      // table, and the table's width is whatever the container gives it, so one
-      // number cannot be right for a box whose pixel width is fixed: three
-      // columns here had been widened by hand, each with a comment recording
-      // that the badge had been cut, and each still cut it at 390px because
-      // the next narrower viewport moved the ground.
-      className: `inline-flex w-fit max-w-full items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium border ${style}`,
-      "data-status": status,
-      // A caller may pass a longer explanation than the word; otherwise the
-      // word itself is what the reader needs back when it is cut.
-      title: title ?? displayLabel
-    },
-    React.createElement("span", {
-      className:
-        "w-1.5 h-1.5 shrink-0 rounded-full bg-current mr-1.5 opacity-80"
-    }),
-    // The ellipsis has to live on the label rather than on the badge. The badge
-    // is a flex container, and `text-overflow` does not apply to one — which is
-    // why the cut was invisible: the box simply ran out. `min-w-0` is what lets
-    // this item shrink below its `white-space: nowrap` min-content at all.
-    React.createElement(
-      "span",
-      { className: "min-w-0 truncate" },
-      displayLabel
-    ),
-    ...(action === undefined ? [] : [action])
-  );
+    return React.createElement(
+        "span",
+        {
+            // A badge is an atomic status word: it never wraps. A column that cannot
+            // fit a badge is a column-width problem, and the word should stay legible
+            // rather than becoming "Not-observed…".
+            //
+            // It cannot always, though, and this is why the truncation lives here
+            // rather than at each call site's `weight`. A weight is a share of the
+            // table, and the table's width is whatever the container gives it, so one
+            // number cannot be right for a box whose pixel width is fixed: three
+            // columns here had been widened by hand, each with a comment recording
+            // that the badge had been cut, and each still cut it at 390px because
+            // the next narrower viewport moved the ground.
+            className: `inline-flex w-fit max-w-full items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium border ${style}`,
+            "data-status": status,
+            // A caller may pass a longer explanation than the word; otherwise the
+            // word itself is what the reader needs back when it is cut.
+            title: title ?? displayLabel
+        },
+        React.createElement("span", {
+            className: "w-1.5 h-1.5 shrink-0 rounded-full bg-current mr-1.5 opacity-80"
+        }),
+        // The ellipsis has to live on the label rather than on the badge. The badge
+        // is a flex container, and `text-overflow` does not apply to one — which is
+        // why the cut was invisible: the box simply ran out. `min-w-0` is what lets
+        // this item shrink below its `white-space: nowrap` min-content at all.
+        React.createElement("span", { className: "min-w-0 truncate" }, displayLabel),
+        ...(action === undefined ? [] : [action])
+    );
 }

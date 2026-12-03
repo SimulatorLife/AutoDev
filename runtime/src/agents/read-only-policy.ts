@@ -33,14 +33,14 @@ import { normalizeToolName } from "../shared/tool-names.ts";
 What the policy decided about one tool call.
 */
 export interface ReadOnlyDecision {
-  /**
+    /**
   Whether the call may run.
   */
-  readonly allowed: boolean;
-  /**
+    readonly allowed: boolean;
+    /**
   Why the call was refused, and what to do instead.
   */
-  readonly reason: string | null;
+    readonly reason: string | null;
 }
 
 const ALLOWED: ReadOnlyDecision = { allowed: true, reason: null };
@@ -51,10 +51,10 @@ when a provider launches a shared global `filesystem` MCP server without
 per-role `AUTODEV_MCP_READ_ONLY=1` isolation.
 */
 const READ_ONLY_FILESYSTEM_MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  "mcp__filesystem__write_file",
-  "mcp__filesystem__edit_file",
-  "mcp__filesystem__create_directory",
-  "mcp__filesystem__move_file"
+    "mcp__filesystem__write_file",
+    "mcp__filesystem__edit_file",
+    "mcp__filesystem__create_directory",
+    "mcp__filesystem__move_file"
 ]);
 
 /**
@@ -66,32 +66,32 @@ names are matched after normalizing separators and case, so `apply_patch`,
 `applyPatch` and `apply-patch` are one tool.
 */
 const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "apply_patch",
-  "applypatch",
-  "patch",
-  "write",
-  "write_file",
-  "writefile",
-  "create_file",
-  "createfile",
-  "edit",
-  "edit_file",
-  "editfile",
-  "multi_edit",
-  "multiedit",
-  "notebook_edit",
-  "notebookedit",
-  "delete_file",
-  "deletefile",
-  "remove_file",
-  "move_file",
-  "movefile",
-  "copy_file",
-  "copyfile",
-  "str_replace",
-  "str_replace_editor",
-  "str_replace_based_edit_tool",
-  "write_stdin_file"
+    "apply_patch",
+    "applypatch",
+    "patch",
+    "write",
+    "write_file",
+    "writefile",
+    "create_file",
+    "createfile",
+    "edit",
+    "edit_file",
+    "editfile",
+    "multi_edit",
+    "multiedit",
+    "notebook_edit",
+    "notebookedit",
+    "delete_file",
+    "deletefile",
+    "remove_file",
+    "move_file",
+    "movefile",
+    "copy_file",
+    "copyfile",
+    "str_replace",
+    "str_replace_editor",
+    "str_replace_based_edit_tool",
+    "write_stdin_file"
 ]);
 
 /**
@@ -103,21 +103,21 @@ it may let through. The names are matched as tokens, so `write_report` and
 `fileWrite` are one shape.
 */
 const WRITE_TOOL_TOKENS: ReadonlySet<string> = new Set([
-  "write",
-  "edit",
-  "patch",
-  "create",
-  "delete",
-  "remove",
-  "move",
-  "copy",
-  "replace",
-  "insert",
-  "append",
-  "rename",
-  "mkdir",
-  "touch",
-  "chmod"
+    "write",
+    "edit",
+    "patch",
+    "create",
+    "delete",
+    "remove",
+    "move",
+    "copy",
+    "replace",
+    "insert",
+    "append",
+    "rename",
+    "mkdir",
+    "touch",
+    "chmod"
 ]);
 
 /**
@@ -128,19 +128,19 @@ Codex's own shell tool is `exec_command`; `shell` is the plain-shell form
 and `unified_exec` the session-scoped one.
 */
 const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "exec_command",
-  "execcommand",
-  "execute_command",
-  "unified_exec",
-  "unifiedexec",
-  "run_command",
-  "runcommand",
-  "shell",
-  "bash",
-  "sh",
-  "zsh",
-  "write_stdin",
-  "writestdin"
+    "exec_command",
+    "execcommand",
+    "execute_command",
+    "unified_exec",
+    "unifiedexec",
+    "run_command",
+    "runcommand",
+    "shell",
+    "bash",
+    "sh",
+    "zsh",
+    "write_stdin",
+    "writestdin"
 ]);
 
 /**
@@ -152,88 +152,88 @@ behaviour is a property of the command rather than of the arguments it was
 given.
 */
 const READ_ONLY_COMMANDS: ReadonlySet<string> = new Set([
-  "apropos",
-  "basename",
-  "b2sum",
-  "cat",
-  "cd",
-  "cksum",
-  "cmp",
-  "column",
-  "comm",
-  "cut",
-  "date",
-  "df",
-  "diff",
-  "dirname",
-  "du",
-  "echo",
-  "egrep",
-  "expn",
-  "false",
-  "fgrep",
-  "file",
-  "find",
-  "fd",
-  "fold",
-  "grep",
-  "head",
-  "help",
-  "hostname",
-  "id",
-  "info",
-  "ioreg",
-  "jq",
-  "join",
-  "less",
-  "ls",
-  "man",
-  "md5",
-  "md5sum",
-  "mdfind",
-  "more",
-  "nl",
-  "od",
-  "paste",
-  "printenv",
-  "printf",
-  "ps",
-  "pwd",
-  "readlink",
-  "realpath",
-  "rev",
-  "rg",
-  "ripgrep",
-  "seq",
-  "sha1",
-  "sha1sum",
-  "sha256",
-  "sha256sum",
-  "sha512sum",
-  "shasum",
-  "sleep",
-  "sort",
-  "stat",
-  "strings",
-  "sw_vers",
-  "tail",
-  "test",
-  "tree",
-  "true",
-  "tr",
-  "tsort",
-  "type",
-  "uname",
-  "uniq",
-  "uptime",
-  "vm_stat",
-  "wc",
-  "w",
-  "which",
-  "who",
-  "whoami",
-  "xxd",
-  "yq"
+    "apropos",
+    "basename",
+    "b2sum",
+    "cat",
+    "cd",
+    "cksum",
+    "cmp",
+    "column",
+    "comm",
+    "cut",
+    "date",
+    "df",
+    "diff",
+    "dirname",
+    "du",
+    "echo",
+    "egrep",
+    "expn",
+    "false",
+    "fgrep",
+    "file",
+    "find",
+    "fd",
+    "fold",
+    "grep",
+    "head",
+    "help",
+    "hostname",
+    "id",
+    "info",
+    "ioreg",
+    "jq",
+    "join",
+    "less",
+    "ls",
+    "man",
+    "md5",
+    "md5sum",
+    "mdfind",
+    "more",
+    "nl",
+    "od",
+    "paste",
+    "printenv",
+    "printf",
+    "ps",
+    "pwd",
+    "readlink",
+    "realpath",
+    "rev",
+    "rg",
+    "ripgrep",
+    "seq",
+    "sha1",
+    "sha1sum",
+    "sha256",
+    "sha256sum",
+    "sha512sum",
+    "shasum",
+    "sleep",
+    "sort",
+    "stat",
+    "strings",
+    "sw_vers",
+    "tail",
+    "test",
+    "tree",
+    "true",
+    "tr",
+    "tsort",
+    "type",
+    "uname",
+    "uniq",
+    "uptime",
+    "vm_stat",
+    "wc",
+    "w",
+    "which",
+    "who",
+    "whoami",
+    "xxd",
+    "yq"
 ]);
 
 /**
@@ -243,44 +243,31 @@ The command is allowed only when none of the listed flags is present. Each
 flag names the write the command can perform, so the list is the reason the
 command is not simply read-only.
 */
-const FLAGGED_COMMANDS: Readonly<
-  Record<string, { readonly flags: readonly string[]; readonly why: string }>
-> = {
-  find: {
-    flags: [
-      "-delete",
-      "-exec",
-      "-execdir",
-      "-ok",
-      "-okdir",
-      "-fprint",
-      "-fprint0",
-      "-fprintf",
-      "-fprintf0",
-      "-fls"
-    ],
-    why: "it deletes, runs another command, or writes a file list"
-  },
-  sort: {
-    flags: ["-o", "--output"],
-    why: "it writes its output to a file"
-  },
-  fd: {
-    flags: ["-x", "--exec", "-X", "--exec-batch"],
-    why: "it runs another command for every match"
-  },
-  rg: {
-    flags: ["--pre"],
-    why: "it runs a preprocessor command for every file it reads"
-  },
-  man: {
-    flags: ["-P", "--pager"],
-    why: "it runs the pager it is told to run"
-  },
-  yq: {
-    flags: ["-i", "--inplace"],
-    why: "it rewrites the file in place"
-  }
+const FLAGGED_COMMANDS: Readonly<Record<string, { readonly flags: readonly string[]; readonly why: string }>> = {
+    find: {
+        flags: ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fprintf0", "-fls"],
+        why: "it deletes, runs another command, or writes a file list"
+    },
+    sort: {
+        flags: ["-o", "--output"],
+        why: "it writes its output to a file"
+    },
+    fd: {
+        flags: ["-x", "--exec", "-X", "--exec-batch"],
+        why: "it runs another command for every match"
+    },
+    rg: {
+        flags: ["--pre"],
+        why: "it runs a preprocessor command for every file it reads"
+    },
+    man: {
+        flags: ["-P", "--pager"],
+        why: "it runs the pager it is told to run"
+    },
+    yq: {
+        flags: ["-i", "--inplace"],
+        why: "it rewrites the file in place"
+    }
 };
 
 /**
@@ -291,35 +278,35 @@ remote: `git commit` writes the object store, `git push` writes the remote,
 and `git config` writes the configuration that other `git` commands read.
 */
 const READ_ONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "annotate",
-  "blame",
-  "cat-file",
-  "check-attr",
-  "check-ignore",
-  "cherry",
-  "count-objects",
-  "describe",
-  "diff",
-  "diff-files",
-  "diff-index",
-  "diff-tree",
-  "for-each-ref",
-  "grep",
-  "log",
-  "ls-files",
-  "ls-tree",
-  "merge-base",
-  "name-rev",
-  "range-diff",
-  "rev-list",
-  "rev-parse",
-  "shortlog",
-  "show",
-  "show-ref",
-  "status",
-  "verify-commit",
-  "verify-tag",
-  "whatchanged"
+    "annotate",
+    "blame",
+    "cat-file",
+    "check-attr",
+    "check-ignore",
+    "cherry",
+    "count-objects",
+    "describe",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "for-each-ref",
+    "grep",
+    "log",
+    "ls-files",
+    "ls-tree",
+    "merge-base",
+    "name-rev",
+    "range-diff",
+    "rev-list",
+    "rev-parse",
+    "shortlog",
+    "show",
+    "show-ref",
+    "status",
+    "verify-commit",
+    "verify-tag",
+    "whatchanged"
 ]);
 
 /**
@@ -339,99 +326,99 @@ positional argument is an argument; `git remote show <name>` reads, so its
 positional argument is a verb.
 */
 interface GitSubcommandRule {
-  /**
+    /**
   The verbs that make the subcommand read.
   */
-  readonly allowedVerbs: readonly string[];
-  /**
+    readonly allowedVerbs: readonly string[];
+    /**
   How many positional arguments may follow the verb.
   */
-  readonly maxArguments: number;
-  /**
+    readonly maxArguments: number;
+    /**
   Whether the subcommand with no argument at all reads.
   */
-  readonly bareAllowed: boolean;
-  /**
+    readonly bareAllowed: boolean;
+    /**
   Whether the first positional argument is an argument rather than a verb.
   */
-  readonly verbsAreArguments: boolean;
-  /**
+    readonly verbsAreArguments: boolean;
+    /**
   Why the subcommand is not simply read-only.
   */
-  readonly why: string;
+    readonly why: string;
 }
 
 const LIST_ONLY_GIT_SUBCOMMANDS: Readonly<Record<string, GitSubcommandRule>> = {
-  branch: {
-    allowedVerbs: [],
-    maxArguments: 0,
-    bareAllowed: true,
-    verbsAreArguments: true,
-    why: "it creates, renames or deletes a branch"
-  },
-  tag: {
-    allowedVerbs: [],
-    maxArguments: 0,
-    bareAllowed: true,
-    verbsAreArguments: true,
-    why: "it creates or deletes a tag"
-  },
-  config: {
-    allowedVerbs: [],
-    maxArguments: 1,
-    bareAllowed: true,
-    verbsAreArguments: true,
-    why: "it writes the configuration"
-  },
-  remote: {
-    allowedVerbs: ["show", "get-url"],
-    maxArguments: 1,
-    bareAllowed: true,
-    verbsAreArguments: false,
-    why: "it writes the remote configuration"
-  },
-  stash: {
-    allowedVerbs: ["list", "show"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it writes a stash"
-  },
-  notes: {
-    allowedVerbs: ["list", "show"],
-    maxArguments: 1,
-    bareAllowed: true,
-    verbsAreArguments: false,
-    why: "it writes a note"
-  },
-  worktree: {
-    allowedVerbs: ["list"],
-    maxArguments: 0,
-    bareAllowed: true,
-    verbsAreArguments: false,
-    why: "it writes the worktree configuration"
-  },
-  submodule: {
-    allowedVerbs: ["status"],
-    maxArguments: 0,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it writes the submodule configuration"
-  },
-  reflog: {
-    allowedVerbs: ["show"],
-    maxArguments: 1,
-    bareAllowed: true,
-    verbsAreArguments: false,
-    why: "it expires or deletes reflog entries"
-  },
-  "symbolic-ref": {
-    allowedVerbs: [],
-    maxArguments: 1,
-    bareAllowed: true,
-    verbsAreArguments: true,
-    why: "it points a ref at another ref"
-  }
+    branch: {
+        allowedVerbs: [],
+        maxArguments: 0,
+        bareAllowed: true,
+        verbsAreArguments: true,
+        why: "it creates, renames or deletes a branch"
+    },
+    tag: {
+        allowedVerbs: [],
+        maxArguments: 0,
+        bareAllowed: true,
+        verbsAreArguments: true,
+        why: "it creates or deletes a tag"
+    },
+    config: {
+        allowedVerbs: [],
+        maxArguments: 1,
+        bareAllowed: true,
+        verbsAreArguments: true,
+        why: "it writes the configuration"
+    },
+    remote: {
+        allowedVerbs: ["show", "get-url"],
+        maxArguments: 1,
+        bareAllowed: true,
+        verbsAreArguments: false,
+        why: "it writes the remote configuration"
+    },
+    stash: {
+        allowedVerbs: ["list", "show"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it writes a stash"
+    },
+    notes: {
+        allowedVerbs: ["list", "show"],
+        maxArguments: 1,
+        bareAllowed: true,
+        verbsAreArguments: false,
+        why: "it writes a note"
+    },
+    worktree: {
+        allowedVerbs: ["list"],
+        maxArguments: 0,
+        bareAllowed: true,
+        verbsAreArguments: false,
+        why: "it writes the worktree configuration"
+    },
+    submodule: {
+        allowedVerbs: ["status"],
+        maxArguments: 0,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it writes the submodule configuration"
+    },
+    reflog: {
+        allowedVerbs: ["show"],
+        maxArguments: 1,
+        bareAllowed: true,
+        verbsAreArguments: false,
+        why: "it expires or deletes reflog entries"
+    },
+    "symbolic-ref": {
+        allowedVerbs: [],
+        maxArguments: 1,
+        bareAllowed: true,
+        verbsAreArguments: true,
+        why: "it points a ref at another ref"
+    }
 };
 
 /**
@@ -442,11 +429,7 @@ configuration can name a program to run (`core.pager`, `diff.external`).
 `--exec-path` says where git looks for its subcommands, which is a
 directory the agent can write to. All three are refused.
 */
-const GIT_UNSAFE_OPTIONS: ReadonlySet<string> = new Set([
-  "-c",
-  "--config-env",
-  "--exec-path"
-]);
+const GIT_UNSAFE_OPTIONS: ReadonlySet<string> = new Set(["-c", "--config-env", "--exec-path"]);
 
 /**
 The `git` options that take a value.
@@ -455,14 +438,14 @@ The value is the option's argument, so it is not a positional argument of
 the subcommand.
 */
 const GIT_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--exec-path",
-  "--config-env",
-  "--super-prefix"
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--exec-path",
+    "--config-env",
+    "--super-prefix"
 ]);
 
 /**
@@ -471,10 +454,7 @@ The `git` options that run another program.
 `--ext-diff` runs the configured diff driver and `--textconv` runs the
 configured filter; both execute a program the agent may control.
 */
-const GIT_EXECUTING_OPTIONS: ReadonlySet<string> = new Set([
-  "--ext-diff",
-  "--textconv"
-]);
+const GIT_EXECUTING_OPTIONS: ReadonlySet<string> = new Set(["--ext-diff", "--textconv"]);
 
 /**
 The `git` options that write the diff or the log to a file.
@@ -490,106 +470,106 @@ only in the verbs that read: `gh pr list` reads and `gh pr create` writes,
 writes an artifact to disk.
 */
 interface GhSubcommandRule {
-  /**
+    /**
   The verbs that make the subcommand read.
   */
-  readonly allowedVerbs: readonly string[];
-  /**
+    readonly allowedVerbs: readonly string[];
+    /**
   How many positional arguments may follow the verb.
   */
-  readonly maxArguments: number;
-  /**
+    readonly maxArguments: number;
+    /**
   Whether the subcommand with no argument at all reads.
   */
-  readonly bareAllowed: boolean;
-  /**
+    readonly bareAllowed: boolean;
+    /**
   Whether the first positional argument is an argument rather than a verb.
   */
-  readonly verbsAreArguments: boolean;
-  /**
+    readonly verbsAreArguments: boolean;
+    /**
   Why the subcommand is not simply read-only.
   */
-  readonly why: string;
+    readonly why: string;
 }
 
 const GH_SUBCOMMANDS: Readonly<Record<string, GhSubcommandRule>> = {
-  api: {
-    allowedVerbs: [],
-    maxArguments: 2,
-    bareAllowed: true,
-    verbsAreArguments: true,
-    why: "it writes to the API when it is given a method or a field"
-  },
-  auth: {
-    allowedVerbs: ["status"],
-    maxArguments: 0,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it changes the account it is authenticated as"
-  },
-  issue: {
-    allowedVerbs: ["list", "view", "status"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it creates, closes or edits an issue"
-  },
-  label: {
-    allowedVerbs: ["list"],
-    maxArguments: 0,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it creates, edits or deletes a label"
-  },
-  pr: {
-    allowedVerbs: ["list", "view", "status", "diff", "checks"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it creates, merges or edits a pull request"
-  },
-  release: {
-    allowedVerbs: ["list", "view"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it creates, edits or uploads a release"
-  },
-  repo: {
-    allowedVerbs: ["list", "view"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it creates, edits, forks or clones a repository"
-  },
-  run: {
-    allowedVerbs: ["list", "view"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it reruns, cancels or downloads a workflow run"
-  },
-  search: {
-    allowedVerbs: [],
-    maxArguments: 2,
-    bareAllowed: true,
-    verbsAreArguments: true,
-    why: "it does not write"
-  },
-  secret: {
-    allowedVerbs: ["list"],
-    maxArguments: 0,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it sets or deletes a secret"
-  },
-  workflow: {
-    allowedVerbs: ["list", "view"],
-    maxArguments: 1,
-    bareAllowed: false,
-    verbsAreArguments: false,
-    why: "it runs, enables or disables a workflow"
-  }
+    api: {
+        allowedVerbs: [],
+        maxArguments: 2,
+        bareAllowed: true,
+        verbsAreArguments: true,
+        why: "it writes to the API when it is given a method or a field"
+    },
+    auth: {
+        allowedVerbs: ["status"],
+        maxArguments: 0,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it changes the account it is authenticated as"
+    },
+    issue: {
+        allowedVerbs: ["list", "view", "status"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it creates, closes or edits an issue"
+    },
+    label: {
+        allowedVerbs: ["list"],
+        maxArguments: 0,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it creates, edits or deletes a label"
+    },
+    pr: {
+        allowedVerbs: ["list", "view", "status", "diff", "checks"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it creates, merges or edits a pull request"
+    },
+    release: {
+        allowedVerbs: ["list", "view"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it creates, edits or uploads a release"
+    },
+    repo: {
+        allowedVerbs: ["list", "view"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it creates, edits, forks or clones a repository"
+    },
+    run: {
+        allowedVerbs: ["list", "view"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it reruns, cancels or downloads a workflow run"
+    },
+    search: {
+        allowedVerbs: [],
+        maxArguments: 2,
+        bareAllowed: true,
+        verbsAreArguments: true,
+        why: "it does not write"
+    },
+    secret: {
+        allowedVerbs: ["list"],
+        maxArguments: 0,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it sets or deletes a secret"
+    },
+    workflow: {
+        allowedVerbs: ["list", "view"],
+        maxArguments: 1,
+        bareAllowed: false,
+        verbsAreArguments: false,
+        why: "it runs, enables or disables a workflow"
+    }
 };
 
 /**
@@ -598,38 +578,30 @@ The `gh` flags that write.
 `-X`/`--method` choose the HTTP method and `-f`/`-F`/`--input` send a body,
 so `gh api` with any of them writes to the API.
 */
-const GH_WRITE_FLAGS: readonly string[] = [
-  "-X",
-  "--method",
-  "-f",
-  "--field",
-  "-F",
-  "--raw-field",
-  "--input"
-];
+const GH_WRITE_FLAGS: readonly string[] = ["-X", "--method", "-f", "--field", "-F", "--raw-field", "--input"];
 
 /**
 The `curl` flags that write the response to a file.
 */
 const CURL_OUTPUT_FLAGS: readonly string[] = [
-  "-o",
-  "--output",
-  "-O",
-  "--remote-name",
-  "-T",
-  "--upload-file",
-  "-D",
-  "--dump-header",
-  "--output-dir",
-  "--create-dirs",
-  "--trace",
-  "--trace-ascii",
-  "-c",
-  "--cookie-jar",
-  "-K",
-  "--config",
-  "--dump-ca-cert",
-  "--egd-file"
+    "-o",
+    "--output",
+    "-O",
+    "--remote-name",
+    "-T",
+    "--upload-file",
+    "-D",
+    "--dump-header",
+    "--output-dir",
+    "--create-dirs",
+    "--trace",
+    "--trace-ascii",
+    "-c",
+    "--cookie-jar",
+    "-K",
+    "--config",
+    "--dump-ca-cert",
+    "--egd-file"
 ];
 
 /**
@@ -639,26 +611,22 @@ The `curl` flags that send a body or choose a method that writes.
 implies a POST. The read-only tier refuses both.
 */
 const CURL_WRITE_FLAGS: readonly string[] = [
-  "--data",
-  "--data-raw",
-  "--data-binary",
-  "--data-urlencode",
-  "-d",
-  "--form",
-  "-F",
-  "--json",
-  "--upload-file",
-  "-T"
+    "--data",
+    "--data-raw",
+    "--data-binary",
+    "--data-urlencode",
+    "-d",
+    "--form",
+    "-F",
+    "--json",
+    "--upload-file",
+    "-T"
 ];
 
 /**
 The HTTP methods that do not write.
 */
-const READ_ONLY_HTTP_METHODS: ReadonlySet<string> = new Set([
-  "GET",
-  "HEAD",
-  "OPTIONS"
-]);
+const READ_ONLY_HTTP_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
 The paths a command may be run from.
@@ -669,16 +637,16 @@ temporary directory, so a script it drops there and runs by path would be
 its own code running with the agent's authority.
 */
 const TRUSTED_COMMAND_PREFIXES: readonly string[] = [
-  "/bin/",
-  "/sbin/",
-  "/usr/bin/",
-  "/usr/sbin/",
-  "/usr/local/bin/",
-  "/usr/local/sbin/",
-  "/opt/homebrew/bin/",
-  "/opt/homebrew/sbin/",
-  "/opt/local/bin/",
-  "/opt/local/sbin/"
+    "/bin/",
+    "/sbin/",
+    "/usr/bin/",
+    "/usr/sbin/",
+    "/usr/local/bin/",
+    "/usr/local/sbin/",
+    "/opt/homebrew/bin/",
+    "/opt/homebrew/sbin/",
+    "/opt/local/bin/",
+    "/opt/local/sbin/"
 ];
 
 /**
@@ -713,14 +681,7 @@ Codex runs a command through `/bin/zsh -lc <script>`, and a model that
 reaches for a shell directly does the same with `bash -c`. The script is
 what runs, so the script is what is judged.
 */
-const SHELL_INTERPRETERS: ReadonlySet<string> = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
-  "fish"
-]);
+const SHELL_INTERPRETERS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 
 /**
 Split a shell command into the segments it runs.
@@ -730,64 +691,57 @@ commands is read-only, so each segment is judged on its own. The splitting
 respects quotes, so a separator inside a quoted argument does not split.
 */
 export function splitSegments(command: string): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  for (let index = 0; index < command.length; index += 1) {
-    const character = command[index]!;
-    if (quote !== null) {
-      if (quote === '"' && character === "\\" && index + 1 < command.length) {
-        current += character + command[index + 1]!;
-        index += 1;
-        continue;
-      }
-      current += character;
-      if (character === quote) quote = null;
-      continue;
+    const segments: string[] = [];
+    let current = "";
+    let quote: '"' | "'" | null = null;
+    for (let index = 0; index < command.length; index += 1) {
+        const character = command[index]!;
+        if (quote !== null) {
+            if (quote === '"' && character === "\\" && index + 1 < command.length) {
+                current += character + command[index + 1]!;
+                index += 1;
+                continue;
+            }
+            current += character;
+            if (character === quote) quote = null;
+            continue;
+        }
+        if (character === "\\" && index + 1 < command.length) {
+            current += character + command[index + 1]!;
+            index += 1;
+            continue;
+        }
+        if (character === '"' || character === "'") {
+            quote = character;
+            current += character;
+            continue;
+        }
+        if (";|&\n".includes(character)) {
+            segments.push(current);
+            current = "";
+            continue;
+        }
+        current += character;
     }
-    if (character === "\\" && index + 1 < command.length) {
-      current += character + command[index + 1]!;
-      index += 1;
-      continue;
-    }
-    if (character === '"' || character === "'") {
-      quote = character;
-      current += character;
-      continue;
-    }
-    if (";|&\n".includes(character)) {
-      segments.push(current);
-      current = "";
-      continue;
-    }
-    current += character;
-  }
-  segments.push(current);
-  return segments
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0);
+    segments.push(current);
+    return segments.map((segment) => segment.trim()).filter((segment) => segment.length > 0);
 }
 
 /**
 Whether a tool, by its normalized name, runs a shell command.
 */
 export function isShellToolName(normalizedName: string): boolean {
-  return SHELL_TOOL_NAMES.has(normalizedName);
+    return SHELL_TOOL_NAMES.has(normalizedName);
 }
 
 /**
 The script a shell interpreter segment runs, when the segment is one:
 `bash -c "git log"` runs `git log`. Null for any other command.
 */
-export function shellInterpreterScript(
-  name: string,
-  arguments_: readonly string[]
-): string | null {
-  if (!SHELL_INTERPRETERS.has(name)) return null;
-  const flagIndex = arguments_.findIndex((argument) =>
-    SHELL_COMMAND_FLAG.test(argument)
-  );
-  return flagIndex === -1 ? null : (arguments_[flagIndex + 1] ?? null);
+export function shellInterpreterScript(name: string, arguments_: readonly string[]): string | null {
+    if (!SHELL_INTERPRETERS.has(name)) return null;
+    const flagIndex = arguments_.findIndex((argument) => SHELL_COMMAND_FLAG.test(argument));
+    return flagIndex === -1 ? null : (arguments_[flagIndex + 1] ?? null);
 }
 
 /**
@@ -803,20 +757,17 @@ tool uses, and its first element may be the shell itself: `["/bin/zsh",
 "-lc", "ls"]` runs `ls`, so the script is what is judged.
 */
 export function shellCommandFromToolInput(toolInput: unknown): string | null {
-  if (typeof toolInput === "string") return toolInput;
-  if (toolInput === null || typeof toolInput !== "object") return null;
-  const record = toolInput as Record<string, unknown>;
-  for (const key of ["cmd", "command", "input", "text", "chars"]) {
-    const value = record[key];
-    if (typeof value === "string") return value;
-    if (
-      Array.isArray(value) &&
-      value.every((entry) => typeof entry === "string")
-    ) {
-      return shellScriptFromArgumentVector(value as string[]);
+    if (typeof toolInput === "string") return toolInput;
+    if (toolInput === null || typeof toolInput !== "object") return null;
+    const record = toolInput as Record<string, unknown>;
+    for (const key of ["cmd", "command", "input", "text", "chars"]) {
+        const value = record[key];
+        if (typeof value === "string") return value;
+        if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+            return shellScriptFromArgumentVector(value as string[]);
+        }
     }
-  }
-  return null;
+    return null;
 }
 
 /**
@@ -826,20 +777,18 @@ A vector that names a shell and a `-c` flag runs the script that follows
 it; any other vector is the command itself, joined back into one line.
 */
 function shellScriptFromArgumentVector(vector: readonly string[]): string {
-  const [command, ...rest] = vector;
-  if (command !== undefined) {
-    const name = command.slice(command.lastIndexOf("/") + 1);
-    if (SHELL_INTERPRETERS.has(name)) {
-      const flagIndex = rest.findIndex((argument) =>
-        SHELL_COMMAND_FLAG.test(argument)
-      );
-      if (flagIndex !== -1) {
-        const script = rest[flagIndex + 1];
-        if (script !== undefined) return script;
-      }
+    const [command, ...rest] = vector;
+    if (command !== undefined) {
+        const name = command.slice(command.lastIndexOf("/") + 1);
+        if (SHELL_INTERPRETERS.has(name)) {
+            const flagIndex = rest.findIndex((argument) => SHELL_COMMAND_FLAG.test(argument));
+            if (flagIndex !== -1) {
+                const script = rest[flagIndex + 1];
+                if (script !== undefined) return script;
+            }
+        }
     }
-  }
-  return vector.join(" ");
+    return vector.join(" ");
 }
 
 /**
@@ -850,8 +799,8 @@ its own shell -- an environment override is refused separately -- and a path
 has to be in a system directory the agent cannot write to.
 */
 function commandPathIsTrusted(command: string): boolean {
-  if (!command.includes("/")) return true;
-  return TRUSTED_COMMAND_PREFIXES.some((prefix) => command.startsWith(prefix));
+    if (!command.includes("/")) return true;
+    return TRUSTED_COMMAND_PREFIXES.some((prefix) => command.startsWith(prefix));
 }
 
 /**
@@ -860,16 +809,9 @@ Whether any of the command's arguments is one of the listed flags.
 A flag may carry its value attached (`--output=file`), so the flag name is
 matched as a prefix of the argument up to the `=`.
 */
-function hasFlag(
-  arguments_: readonly string[],
-  flags: readonly string[] | ReadonlySet<string>
-): boolean {
-  const names = Array.isArray(flags) ? flags : [...flags];
-  return arguments_.some(
-    (argument) =>
-      names.includes(argument) ||
-      names.some((flag) => argument.startsWith(`${flag}=`))
-  );
+function hasFlag(arguments_: readonly string[], flags: readonly string[] | ReadonlySet<string>): boolean {
+    const names = Array.isArray(flags) ? flags : [...flags];
+    return arguments_.some((argument) => names.includes(argument) || names.some((flag) => argument.startsWith(`${flag}=`)));
 }
 
 /**
@@ -877,20 +819,14 @@ Whether a positional argument list matches a subcommand's reading rule.
 
 The list is the arguments after the subcommand, with the flags removed.
 */
-function positionalArgumentsMatch(
-  positionals: readonly string[],
-  rule: GitSubcommandRule | GhSubcommandRule
-): boolean {
-  if (rule.verbsAreArguments) {
-    return (
-      positionals.length <= rule.maxArguments &&
-      (positionals.length > 0 || rule.bareAllowed)
-    );
-  }
-  if (positionals.length === 0) return rule.bareAllowed;
-  const verb = positionals[0];
-  if (verb === undefined || !rule.allowedVerbs.includes(verb)) return false;
-  return positionals.length - 1 <= rule.maxArguments;
+function positionalArgumentsMatch(positionals: readonly string[], rule: GitSubcommandRule | GhSubcommandRule): boolean {
+    if (rule.verbsAreArguments) {
+        return positionals.length <= rule.maxArguments && (positionals.length > 0 || rule.bareAllowed);
+    }
+    if (positionals.length === 0) return rule.bareAllowed;
+    const verb = positionals[0];
+    if (verb === undefined || !rule.allowedVerbs.includes(verb)) return false;
+    return positionals.length - 1 <= rule.maxArguments;
 }
 
 /**
@@ -900,26 +836,9 @@ The value of such a flag is not a positional argument: `git branch --sort
 refname` lists branches, and `refname` is the sort order rather than a
 branch to create.
 */
-const GIT_SUBCOMMAND_VALUE_FLAGS: Readonly<Record<string, readonly string[]>> =
-  {
-    branch: [
-      "--sort",
-      "--format",
-      "--contains",
-      "--no-contains",
-      "--merged",
-      "--no-merged",
-      "--points-at"
-    ],
-    tag: [
-      "--sort",
-      "--format",
-      "--contains",
-      "--no-contains",
-      "--merged",
-      "--no-merged",
-      "--points-at"
-    ],
+const GIT_SUBCOMMAND_VALUE_FLAGS: Readonly<Record<string, readonly string[]>> = {
+    branch: ["--sort", "--format", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"],
+    tag: ["--sort", "--format", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"],
     config: ["--file", "--type"],
     remote: ["--push", "--fetch"],
     stash: ["--message", "--include-untracked", "--keep-index", "--index"],
@@ -928,7 +847,7 @@ const GIT_SUBCOMMAND_VALUE_FLAGS: Readonly<Record<string, readonly string[]>> =
     submodule: [],
     reflog: ["--date", "--format"],
     "symbolic-ref": []
-  };
+};
 
 /**
 The `gh` flags that take a value.
@@ -938,34 +857,34 @@ the pull requests of one repository, and `owner/repo` names the repository
 rather than the pull request.
 */
 const GH_VALUE_FLAGS: readonly string[] = [
-  "-R",
-  "--repo",
-  "-L",
-  "--limit",
-  "--json",
-  "--jq",
-  "--template",
-  "-t",
-  "--title",
-  "-b",
-  "--body",
-  "-B",
-  "-m",
-  "--milestone",
-  "-a",
-  "--assignee",
-  "--author",
-  "-l",
-  "--label",
-  "--reviewer",
-  "--team",
-  "-p",
-  "--project",
-  "--notes",
-  "--discussion",
-  "--search",
-  "-S",
-  "--source"
+    "-R",
+    "--repo",
+    "-L",
+    "--limit",
+    "--json",
+    "--jq",
+    "--template",
+    "-t",
+    "--title",
+    "-b",
+    "--body",
+    "-B",
+    "-m",
+    "--milestone",
+    "-a",
+    "--assignee",
+    "--author",
+    "-l",
+    "--label",
+    "--reviewer",
+    "--team",
+    "-p",
+    "--project",
+    "--notes",
+    "--discussion",
+    "--search",
+    "-S",
+    "--source"
 ];
 
 /**
@@ -974,21 +893,18 @@ The positional arguments of a command, with the flags removed.
 A flag that takes a value consumes the next argument, so the value is not
 a positional one.
 */
-function positionalArguments(
-  arguments_: readonly string[],
-  valueFlags: readonly string[] = []
-): string[] {
-  const positionals: string[] = [];
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index];
-    if (argument === undefined) continue;
-    if (argument.startsWith("-")) {
-      if (valueFlags.includes(argument)) index += 1;
-      continue;
+function positionalArguments(arguments_: readonly string[], valueFlags: readonly string[] = []): string[] {
+    const positionals: string[] = [];
+    for (let index = 0; index < arguments_.length; index += 1) {
+        const argument = arguments_[index];
+        if (argument === undefined) continue;
+        if (argument.startsWith("-")) {
+            if (valueFlags.includes(argument)) index += 1;
+            continue;
+        }
+        positionals.push(argument);
     }
-    positionals.push(argument);
-  }
-  return positionals;
+    return positionals;
 }
 
 /**
@@ -1000,21 +916,21 @@ option can change what git runs, which is a different question from what
 the subcommand reads.
 */
 function splitGitGlobalOptions(arguments_: readonly string[]): {
-  readonly globals: readonly string[];
-  readonly rest: readonly string[];
+    readonly globals: readonly string[];
+    readonly rest: readonly string[];
 } {
-  const globals: string[] = [];
-  let index = 0;
-  while (index < arguments_.length) {
-    const argument = arguments_[index];
-    if (argument === undefined || !argument.startsWith("-")) break;
-    globals.push(argument);
-    const separator = argument.indexOf("=");
-    const name = separator === -1 ? argument : argument.slice(0, separator);
-    const isTakesValue = GIT_VALUE_OPTIONS.has(name) && !argument.includes("=");
-    index += isTakesValue ? 2 : 1;
-  }
-  return { globals, rest: arguments_.slice(index) };
+    const globals: string[] = [];
+    let index = 0;
+    while (index < arguments_.length) {
+        const argument = arguments_[index];
+        if (argument === undefined || !argument.startsWith("-")) break;
+        globals.push(argument);
+        const separator = argument.indexOf("=");
+        const name = separator === -1 ? argument : argument.slice(0, separator);
+        const isTakesValue = GIT_VALUE_OPTIONS.has(name) && !argument.includes("=");
+        index += isTakesValue ? 2 : 1;
+    }
+    return { globals, rest: arguments_.slice(index) };
 }
 
 /**
@@ -1028,53 +944,44 @@ the invocation is that form.
 The subcommand a `git` invocation runs: the first argument after the global
 options that is not a flag. Undefined for a bare `git`.
 */
-export function gitSubcommand(
-  arguments_: readonly string[]
-): string | undefined {
-  return positionalArguments(splitGitGlobalOptions(arguments_).rest)[0];
+export function gitSubcommand(arguments_: readonly string[]): string | undefined {
+    return positionalArguments(splitGitGlobalOptions(arguments_).rest)[0];
 }
 
 export function gitCommandIsReadOnly(arguments_: readonly string[]): boolean {
-  const { globals, rest } = splitGitGlobalOptions(arguments_);
-  for (const option of globals) {
-    // An option may carry its value attached (`--exec-path=/tmp`), so the
-    // option name is what is judged.
-    const separator = option.indexOf("=");
-    const name = separator === -1 ? option : option.slice(0, separator);
-    if (GIT_UNSAFE_OPTIONS.has(name)) return false;
-    // `-cname=value` sets configuration with the value attached.
-    if (name.startsWith("-c") && name.length > 2) return false;
-  }
-  if (
-    hasFlag(arguments_, GIT_EXECUTING_OPTIONS) ||
-    hasFlag(arguments_, GIT_OUTPUT_OPTIONS)
-  )
-    return false;
-  const positionals = positionalArguments(rest);
-  const subcommand = positionals[0];
-  if (subcommand === undefined) return false;
-  const listOnly = LIST_ONLY_GIT_SUBCOMMANDS[subcommand];
-  if (listOnly) {
-    const valueFlags = GIT_SUBCOMMAND_VALUE_FLAGS[subcommand] ?? [];
-    return positionalArgumentsMatch(
-      positionalArguments(positionals.slice(1), valueFlags),
-      listOnly
-    );
-  }
-  return READ_ONLY_GIT_SUBCOMMANDS.has(subcommand);
+    const { globals, rest } = splitGitGlobalOptions(arguments_);
+    for (const option of globals) {
+        // An option may carry its value attached (`--exec-path=/tmp`), so the
+        // option name is what is judged.
+        const separator = option.indexOf("=");
+        const name = separator === -1 ? option : option.slice(0, separator);
+        if (GIT_UNSAFE_OPTIONS.has(name)) return false;
+        // `-cname=value` sets configuration with the value attached.
+        if (name.startsWith("-c") && name.length > 2) return false;
+    }
+    if (hasFlag(arguments_, GIT_EXECUTING_OPTIONS) || hasFlag(arguments_, GIT_OUTPUT_OPTIONS)) return false;
+    const positionals = positionalArguments(rest);
+    const subcommand = positionals[0];
+    if (subcommand === undefined) return false;
+    const listOnly = LIST_ONLY_GIT_SUBCOMMANDS[subcommand];
+    if (listOnly) {
+        const valueFlags = GIT_SUBCOMMAND_VALUE_FLAGS[subcommand] ?? [];
+        return positionalArgumentsMatch(positionalArguments(positionals.slice(1), valueFlags), listOnly);
+    }
+    return READ_ONLY_GIT_SUBCOMMANDS.has(subcommand);
 }
 
 /**
 Whether a `gh` invocation only reads.
 */
 export function ghCommandIsReadOnly(arguments_: readonly string[]): boolean {
-  if (hasFlag(arguments_, GH_WRITE_FLAGS)) return false;
-  const positionals = positionalArguments(arguments_, GH_VALUE_FLAGS);
-  const subcommand = positionals[0];
-  if (subcommand === undefined) return false;
-  const rule = GH_SUBCOMMANDS[subcommand];
-  if (!rule) return false;
-  return positionalArgumentsMatch(positionals.slice(1), rule);
+    if (hasFlag(arguments_, GH_WRITE_FLAGS)) return false;
+    const positionals = positionalArguments(arguments_, GH_VALUE_FLAGS);
+    const subcommand = positionals[0];
+    if (subcommand === undefined) return false;
+    const rule = GH_SUBCOMMANDS[subcommand];
+    if (!rule) return false;
+    return positionalArgumentsMatch(positionals.slice(1), rule);
 }
 
 /**
@@ -1084,62 +991,37 @@ The request method decides whether it writes: a GET or a HEAD reads, and
 anything else writes to the remote. A body flag implies a POST.
 */
 export function curlCommandIsReadOnly(arguments_: readonly string[]): boolean {
-  if (
-    hasFlag(arguments_, CURL_OUTPUT_FLAGS) ||
-    hasFlag(arguments_, CURL_WRITE_FLAGS)
-  )
-    return false;
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index];
-    if (argument === "-X" || argument === "--method") {
-      const method = arguments_[index + 1];
-      if (
-        method === undefined ||
-        !READ_ONLY_HTTP_METHODS.has(method.toUpperCase())
-      )
-        return false;
-      index += 1;
+    if (hasFlag(arguments_, CURL_OUTPUT_FLAGS) || hasFlag(arguments_, CURL_WRITE_FLAGS)) return false;
+    for (let index = 0; index < arguments_.length; index += 1) {
+        const argument = arguments_[index];
+        if (argument === "-X" || argument === "--method") {
+            const method = arguments_[index + 1];
+            if (method === undefined || !READ_ONLY_HTTP_METHODS.has(method.toUpperCase())) return false;
+            index += 1;
+        }
     }
-  }
-  return true;
+    return true;
 }
 
 const SAFE_SED_SINGLE = /^\d+[pq=]$/u;
 const SAFE_SED_RANGE = /^\d+,(?:\d+|\$)[pq=]$/u;
 const SAFE_SED_SHORT_FLAGS = /^-[nEru]+$/u;
-const SAFE_SED_SIMPLE_FLAGS = new Set([
-  "-n",
-  "--quiet",
-  "--silent",
-  "-E",
-  "-r",
-  "--regexp-extended",
-  "-u",
-  "--unbuffered"
-]);
+const SAFE_SED_SIMPLE_FLAGS = new Set(["-n", "--quiet", "--silent", "-E", "-r", "--regexp-extended", "-u", "--unbuffered"]);
 
-const READ_ONLY_NPM_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "explain",
-  "info",
-  "list",
-  "ls",
-  "show",
-  "view",
-  "why"
-]);
+const READ_ONLY_NPM_SUBCOMMANDS: ReadonlySet<string> = new Set(["explain", "info", "list", "ls", "show", "view", "why"]);
 
 const SAFE_NPM_FLAGS: ReadonlySet<string> = new Set([
-  "--all",
-  "--depth",
-  "--json",
-  "--long",
-  "--parseable",
-  "-- silent",
-  "--silent",
-  "-a",
-  "-l",
-  "-p",
-  "-s"
+    "--all",
+    "--depth",
+    "--json",
+    "--long",
+    "--parseable",
+    "-- silent",
+    "--silent",
+    "-a",
+    "-l",
+    "-p",
+    "-s"
 ]);
 
 /**
@@ -1147,55 +1029,44 @@ Whether an `npm` invocation strictly inspects package metadata or dependency
 trees without writing files or overriding config/prefix paths.
 */
 export function npmCommandIsReadOnly(arguments_: readonly string[]): boolean {
-  const subcommand = arguments_[0];
-  if (subcommand === undefined || !READ_ONLY_NPM_SUBCOMMANDS.has(subcommand))
-    return false;
-  let hasTarget = subcommand === "list" || subcommand === "ls";
-  for (let index = 1; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (argument === "--depth") {
-      if (arguments_[index + 1] === undefined) return false;
-      index += 1;
-      continue;
+    const subcommand = arguments_[0];
+    if (subcommand === undefined || !READ_ONLY_NPM_SUBCOMMANDS.has(subcommand)) return false;
+    let hasTarget = subcommand === "list" || subcommand === "ls";
+    for (let index = 1; index < arguments_.length; index += 1) {
+        const argument = arguments_[index]!;
+        if (argument === "--depth") {
+            if (arguments_[index + 1] === undefined) return false;
+            index += 1;
+            continue;
+        }
+        if (argument.startsWith("--depth=")) continue;
+        if (argument.startsWith("-")) {
+            if (!SAFE_NPM_FLAGS.has(argument)) return false;
+            continue;
+        }
+        hasTarget = true;
     }
-    if (argument.startsWith("--depth=")) continue;
-    if (argument.startsWith("-")) {
-      if (!SAFE_NPM_FLAGS.has(argument)) return false;
-      continue;
-    }
-    hasTarget = true;
-  }
-  return hasTarget;
+    return hasTarget;
 }
 
 function isSafeSedScript(script: string): boolean {
-  const clauses = script
-    .split(";")
-    .map((clause) => clause.trim())
-    .filter((clause) => clause.length > 0);
-  return (
-    clauses.length > 0 &&
-    clauses.every(
-      (clause) => SAFE_SED_SINGLE.test(clause) || SAFE_SED_RANGE.test(clause)
-    )
-  );
+    const clauses = script
+        .split(";")
+        .map((clause) => clause.trim())
+        .filter((clause) => clause.length > 0);
+    return clauses.length > 0 && clauses.every((clause) => SAFE_SED_SINGLE.test(clause) || SAFE_SED_RANGE.test(clause));
 }
 
-function consumeSedExpressionFlag(
-  arguments_: readonly string[],
-  index: number
-): { expr: string; nextIndex: number } | null {
-  const argument = arguments_[index]!;
-  if (argument === "-e" || argument === "--expression") {
-    const expression = arguments_[index + 1];
-    return expression === undefined
-      ? null
-      : { expr: expression, nextIndex: index + 1 };
-  }
-  if (argument.startsWith("--expression=")) {
-    return { expr: argument.slice("--expression=".length), nextIndex: index };
-  }
-  return null;
+function consumeSedExpressionFlag(arguments_: readonly string[], index: number): { expr: string; nextIndex: number } | null {
+    const argument = arguments_[index]!;
+    if (argument === "-e" || argument === "--expression") {
+        const expression = arguments_[index + 1];
+        return expression === undefined ? null : { expr: expression, nextIndex: index + 1 };
+    }
+    if (argument.startsWith("--expression=")) {
+        return { expr: argument.slice("--expression=".length), nextIndex: index };
+    }
+    return null;
 }
 
 /**
@@ -1205,373 +1076,328 @@ Rejects `-i`/`--in-place`, `-f`/`--file`, unknown flags, and any script that
 goes beyond printing (`p`), quitting (`q`), or printing line numbers (`=`).
 */
 export function sedCommandIsReadOnly(arguments_: readonly string[]): boolean {
-  let script: string | null = null;
-  let isEndOfFlags = false;
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (!isEndOfFlags && argument === "--") {
-      isEndOfFlags = true;
-      continue;
-    }
-    if (!isEndOfFlags && argument.startsWith("-") && argument.length > 1) {
-      if (
-        SAFE_SED_SIMPLE_FLAGS.has(argument) ||
-        SAFE_SED_SHORT_FLAGS.test(argument)
-      )
-        continue;
-      const expressionFlag = consumeSedExpressionFlag(arguments_, index);
-      if (!expressionFlag || !isSafeSedScript(expressionFlag.expr))
-        return false;
-      script = expressionFlag.expr;
-      index = expressionFlag.nextIndex;
-      continue;
-    }
-    if (script !== null) {
-      continue;
-    }
+    let script: string | null = null;
+    let isEndOfFlags = false;
+    for (let index = 0; index < arguments_.length; index += 1) {
+        const argument = arguments_[index]!;
+        if (!isEndOfFlags && argument === "--") {
+            isEndOfFlags = true;
+            continue;
+        }
+        if (!isEndOfFlags && argument.startsWith("-") && argument.length > 1) {
+            if (SAFE_SED_SIMPLE_FLAGS.has(argument) || SAFE_SED_SHORT_FLAGS.test(argument)) continue;
+            const expressionFlag = consumeSedExpressionFlag(arguments_, index);
+            if (!expressionFlag || !isSafeSedScript(expressionFlag.expr)) return false;
+            script = expressionFlag.expr;
+            index = expressionFlag.nextIndex;
+            continue;
+        }
+        if (script !== null) {
+            continue;
+        }
 
-    if (!isSafeSedScript(argument)) return false;
-    script = argument;
-  }
-  return script !== null;
+        if (!isSafeSedScript(argument)) return false;
+        script = argument;
+    }
+    return script !== null;
 }
 
-const XARGS_SAFE_BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
-  "-0",
-  "--null",
-  "-r",
-  "--no-run-if-empty",
-  "-t",
-  "--verbose",
-  "-x",
-  "--exit"
-]);
+const XARGS_SAFE_BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["-0", "--null", "-r", "--no-run-if-empty", "-t", "--verbose", "-x", "--exit"]);
 
 const XARGS_SAFE_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "-n",
-  "--max-args",
-  "-L",
-  "--max-lines",
-  "-P",
-  "--max-procs",
-  "-d",
-  "--delimiter",
-  "-s",
-  "--max-chars"
+    "-n",
+    "--max-args",
+    "-L",
+    "--max-lines",
+    "-P",
+    "--max-procs",
+    "-d",
+    "--delimiter",
+    "-s",
+    "--max-chars"
 ]);
 
 // Commands safe as xargs targets: strictly read-only inspection utilities with
 // no write, execution, or output-file flags regardless of stdin arguments.
 const XARGS_SAFE_TARGET_COMMANDS: ReadonlySet<string> = new Set([
-  "basename",
-  "b2sum",
-  "cat",
-  "cksum",
-  "cut",
-  "dirname",
-  "du",
-  "echo",
-  "egrep",
-  "fgrep",
-  "file",
-  "fold",
-  "grep",
-  "head",
-  "ls",
-  "md5",
-  "md5sum",
-  "nl",
-  "od",
-  "printf",
-  "readlink",
-  "realpath",
-  "rev",
-  "sha1",
-  "sha1sum",
-  "sha256",
-  "sha256sum",
-  "sha512sum",
-  "shasum",
-  "stat",
-  "strings",
-  "tail",
-  "tr",
-  "uniq",
-  "wc",
-  "xxd"
+    "basename",
+    "b2sum",
+    "cat",
+    "cksum",
+    "cut",
+    "dirname",
+    "du",
+    "echo",
+    "egrep",
+    "fgrep",
+    "file",
+    "fold",
+    "grep",
+    "head",
+    "ls",
+    "md5",
+    "md5sum",
+    "nl",
+    "od",
+    "printf",
+    "readlink",
+    "realpath",
+    "rev",
+    "sha1",
+    "sha1sum",
+    "sha256",
+    "sha256sum",
+    "sha512sum",
+    "shasum",
+    "stat",
+    "strings",
+    "tail",
+    "tr",
+    "uniq",
+    "wc",
+    "xxd"
 ]);
 
 type CommandEvaluator = (arguments_: readonly string[]) => {
-  ok: boolean;
-  why: string;
+    ok: boolean;
+    why: string;
 };
 
-function consumeXargsFlag(
-  arguments_: readonly string[],
-  index: number
-): { nextIndex: number; error: string | null; done: boolean } {
-  const argument = arguments_[index]!;
-  if (argument === "--")
-    return { nextIndex: index + 1, error: null, done: true };
-  if (!argument.startsWith("-") || argument.length === 1) {
-    return { nextIndex: index, error: null, done: true };
-  }
-  if (XARGS_SAFE_BOOLEAN_FLAGS.has(argument)) {
-    return { nextIndex: index + 1, error: null, done: false };
-  }
-  const eqIndex = argument.indexOf("=");
-  const flagName = eqIndex === -1 ? argument : argument.slice(0, eqIndex);
-  if (!XARGS_SAFE_VALUE_FLAGS.has(flagName)) {
+function consumeXargsFlag(arguments_: readonly string[], index: number): { nextIndex: number; error: string | null; done: boolean } {
+    const argument = arguments_[index]!;
+    if (argument === "--") return { nextIndex: index + 1, error: null, done: true };
+    if (!argument.startsWith("-") || argument.length === 1) {
+        return { nextIndex: index, error: null, done: true };
+    }
+    if (XARGS_SAFE_BOOLEAN_FLAGS.has(argument)) {
+        return { nextIndex: index + 1, error: null, done: false };
+    }
+    const eqIndex = argument.indexOf("=");
+    const flagName = eqIndex === -1 ? argument : argument.slice(0, eqIndex);
+    if (!XARGS_SAFE_VALUE_FLAGS.has(flagName)) {
+        return {
+            nextIndex: index,
+            error: `\`xargs\` option \`${argument}\` is not allowed in a read-only role`,
+            done: true
+        };
+    }
+    if (eqIndex === -1 && arguments_[index + 1] === undefined) {
+        return {
+            nextIndex: index,
+            error: "`xargs` was given a flag without its value",
+            done: true
+        };
+    }
     return {
-      nextIndex: index,
-      error: `\`xargs\` option \`${argument}\` is not allowed in a read-only role`,
-      done: true
+        nextIndex: index + (eqIndex === -1 ? 2 : 1),
+        error: null,
+        done: false
     };
-  }
-  if (eqIndex === -1 && arguments_[index + 1] === undefined) {
-    return {
-      nextIndex: index,
-      error: "`xargs` was given a flag without its value",
-      done: true
-    };
-  }
-  return {
-    nextIndex: index + (eqIndex === -1 ? 2 : 1),
-    error: null,
-    done: false
-  };
 }
 
 function xargsTargetIsReadOnly(target: string | undefined): {
-  ok: boolean;
-  why: string;
+    ok: boolean;
+    why: string;
 } {
-  if (target === undefined) return { ok: true, why: "" };
-  if (ENVIRONMENT_ASSIGNMENT.test(target)) {
-    return {
-      ok: false,
-      why: "it sets an environment variable, which can change what `xargs` runs"
-    };
-  }
-  if (!commandPathIsTrusted(target)) {
-    return { ok: false, why: "it runs a program by path from `xargs`" };
-  }
-  const targetName = target.slice(target.lastIndexOf("/") + 1);
-  if (!XARGS_SAFE_TARGET_COMMANDS.has(targetName)) {
-    return {
-      ok: false,
-      why: `\`xargs ${targetName}\` is not allowed in a read-only role`
-    };
-  }
-  return { ok: true, why: "" };
+    if (target === undefined) return { ok: true, why: "" };
+    if (ENVIRONMENT_ASSIGNMENT.test(target)) {
+        return {
+            ok: false,
+            why: "it sets an environment variable, which can change what `xargs` runs"
+        };
+    }
+    if (!commandPathIsTrusted(target)) {
+        return { ok: false, why: "it runs a program by path from `xargs`" };
+    }
+    const targetName = target.slice(target.lastIndexOf("/") + 1);
+    if (!XARGS_SAFE_TARGET_COMMANDS.has(targetName)) {
+        return {
+            ok: false,
+            why: `\`xargs ${targetName}\` is not allowed in a read-only role`
+        };
+    }
+    return { ok: true, why: "" };
 }
 
 function xargsCommandIsReadOnly(arguments_: readonly string[]): {
-  ok: boolean;
-  why: string;
+    ok: boolean;
+    why: string;
 } {
-  let index = 0;
-  while (index < arguments_.length) {
-    const step = consumeXargsFlag(arguments_, index);
-    if (step.error !== null) return { ok: false, why: step.error };
-    index = step.nextIndex;
-    if (step.done) break;
-  }
-  return xargsTargetIsReadOnly(arguments_[index]);
+    let index = 0;
+    while (index < arguments_.length) {
+        const step = consumeXargsFlag(arguments_, index);
+        if (step.error !== null) return { ok: false, why: step.error };
+        index = step.nextIndex;
+        if (step.done) break;
+    }
+    return xargsTargetIsReadOnly(arguments_[index]);
 }
 
-const SPECIALIZED_COMMAND_EVALUATORS: Readonly<
-  Record<string, CommandEvaluator>
-> = {
-  git: (arguments_) => ({
-    ok: gitCommandIsReadOnly(arguments_),
-    why: "git writes"
-  }),
-  gh: (arguments_) => ({
-    ok: ghCommandIsReadOnly(arguments_),
-    why: "gh writes"
-  }),
-  curl: (arguments_) => ({
-    ok: curlCommandIsReadOnly(arguments_),
-    why: "curl writes"
-  }),
-  sed: (arguments_) => ({
-    ok: sedCommandIsReadOnly(arguments_),
-    why: "sed can write or execute commands unless restricted to line-range printing"
-  }),
-  npm: (arguments_) => ({
-    ok: npmCommandIsReadOnly(arguments_),
-    why: "npm writes or executes scripts unless restricted to read-only package inspection"
-  }),
-  xargs: xargsCommandIsReadOnly
+const SPECIALIZED_COMMAND_EVALUATORS: Readonly<Record<string, CommandEvaluator>> = {
+    git: (arguments_) => ({
+        ok: gitCommandIsReadOnly(arguments_),
+        why: "git writes"
+    }),
+    gh: (arguments_) => ({
+        ok: ghCommandIsReadOnly(arguments_),
+        why: "gh writes"
+    }),
+    curl: (arguments_) => ({
+        ok: curlCommandIsReadOnly(arguments_),
+        why: "curl writes"
+    }),
+    sed: (arguments_) => ({
+        ok: sedCommandIsReadOnly(arguments_),
+        why: "sed can write or execute commands unless restricted to line-range printing"
+    }),
+    npm: (arguments_) => ({
+        ok: npmCommandIsReadOnly(arguments_),
+        why: "npm writes or executes scripts unless restricted to read-only package inspection"
+    }),
+    xargs: xargsCommandIsReadOnly
 };
 
 /**
 Whether one shell segment is read-only.
 */
-function segmentIsReadOnly(
-  segment: string,
-  depth: number
-): { ok: boolean; why: string } {
-  const tokens = tokenize(segment);
-  const command = tokens[0];
-  if (command === undefined) return { ok: true, why: "" };
-  const arguments_ = tokens.slice(1);
+function segmentIsReadOnly(segment: string, depth: number): { ok: boolean; why: string } {
+    const tokens = tokenize(segment);
+    const command = tokens[0];
+    if (command === undefined) return { ok: true, why: "" };
+    const arguments_ = tokens.slice(1);
 
-  // An environment override changes what the command resolves to or how it
-  // runs -- `PATH` selects the binary, `GIT_PAGER` selects the program git
-  // executes, `LD_PRELOAD` changes the process itself. A read-only role is
-  // refused both.
-  if (ENVIRONMENT_ASSIGNMENT.test(command))
-    return {
-      ok: false,
-      why: "it sets an environment variable, which can change what the command runs"
-    };
+    // An environment override changes what the command resolves to or how it
+    // runs -- `PATH` selects the binary, `GIT_PAGER` selects the program git
+    // executes, `LD_PRELOAD` changes the process itself. A read-only role is
+    // refused both.
+    if (ENVIRONMENT_ASSIGNMENT.test(command))
+        return {
+            ok: false,
+            why: "it sets an environment variable, which can change what the command runs"
+        };
 
-  if (!commandPathIsTrusted(command))
-    return {
-      ok: false,
-      why: "it runs a program by path, and the agent can write the directories it may run from"
-    };
+    if (!commandPathIsTrusted(command))
+        return {
+            ok: false,
+            why: "it runs a program by path, and the agent can write the directories it may run from"
+        };
 
-  const name = command.slice(command.lastIndexOf("/") + 1);
+    const name = command.slice(command.lastIndexOf("/") + 1);
 
-  // A shell runs the script it is given, so the script is what runs.
-  if (SHELL_INTERPRETERS.has(name)) {
-    const script = shellInterpreterScript(name, arguments_);
-    if (script === null) {
-      return {
-        ok: false,
-        why: `\`${name}\` was given no script to run`
-      };
+    // A shell runs the script it is given, so the script is what runs.
+    if (SHELL_INTERPRETERS.has(name)) {
+        const script = shellInterpreterScript(name, arguments_);
+        if (script === null) {
+            return {
+                ok: false,
+                why: `\`${name}\` was given no script to run`
+            };
+        }
+        if (depth >= 2) {
+            return {
+                ok: false,
+                why: "it nests shells more deeply than a read-only role may run"
+            };
+        }
+        return evaluateCommandSegments(script, depth + 1);
     }
-    if (depth >= 2) {
-      return {
-        ok: false,
-        why: "it nests shells more deeply than a read-only role may run"
-      };
+
+    const evaluator = SPECIALIZED_COMMAND_EVALUATORS[name];
+    if (evaluator) return evaluator(arguments_);
+
+    const flagged = FLAGGED_COMMANDS[name];
+    if (flagged) {
+        if (hasFlag(arguments_, flagged.flags)) return { ok: false, why: flagged.why };
+        return { ok: true, why: "" };
     }
-    return evaluateCommandSegments(script, depth + 1);
-  }
 
-  const evaluator = SPECIALIZED_COMMAND_EVALUATORS[name];
-  if (evaluator) return evaluator(arguments_);
+    if (READ_ONLY_COMMANDS.has(name)) {
+        // `less` runs a command when it is given one: `less +'!rm file'` is a
+        // shell escape, and the escape is an argument.
+        if (name === "less" && arguments_.some((argument) => argument.startsWith("+")))
+            return { ok: false, why: "it runs a command the pager is given" };
+        return { ok: true, why: "" };
+    }
 
-  const flagged = FLAGGED_COMMANDS[name];
-  if (flagged) {
-    if (hasFlag(arguments_, flagged.flags))
-      return { ok: false, why: flagged.why };
-    return { ok: true, why: "" };
-  }
-
-  if (READ_ONLY_COMMANDS.has(name)) {
-    // `less` runs a command when it is given one: `less +'!rm file'` is a
-    // shell escape, and the escape is an argument.
-    if (
-      name === "less" &&
-      arguments_.some((argument) => argument.startsWith("+"))
-    )
-      return { ok: false, why: "it runs a command the pager is given" };
-    return { ok: true, why: "" };
-  }
-
-  return {
-    ok: false,
-    why: `\`${name}\` is not a command a read-only role may run`
-  };
+    return {
+        ok: false,
+        why: `\`${name}\` is not a command a read-only role may run`
+    };
 }
 
 const SAFE_NULL_REDIRECT = /^>(?:\s*\/dev\/null|&[12-])(?=$|[\s;|&])/u;
 const SAFE_REDIRECT_BOUNDARY = /[\s;|&]/u;
 
 function isCommandSubstitutionStart(command: string, index: number): boolean {
-  const ch = command[index]!;
-  return ch === "`" || (ch === "$" && command[index + 1] === "(");
+    const ch = command[index]!;
+    return ch === "`" || (ch === "$" && command[index + 1] === "(");
 }
 
-function consumeSafeRedirect(
-  command: string,
-  index: number,
-  cleaned: string
-): { cleaned: string; nextIndex: number } | null {
-  const match = SAFE_NULL_REDIRECT.exec(command.slice(index));
-  if (!match) return null;
-  const previous = cleaned.at(-1) ?? "";
-  const beforePrevious = cleaned.at(-2) ?? "";
-  const redirectsToNull = match[0].trimEnd().endsWith("/dev/null");
-  const hasFdPrefix =
-    previous === "1" ||
-    previous === "2" ||
-    (previous === "&" && redirectsToNull);
-  const isAtBoundary =
-    cleaned.length === 1 || SAFE_REDIRECT_BOUNDARY.test(beforePrevious);
-  const nextCleaned =
-    hasFdPrefix && isAtBoundary ? `${cleaned.slice(0, -1)} ` : `${cleaned} `;
-  return { cleaned: nextCleaned, nextIndex: index + match[0].length - 1 };
+function consumeSafeRedirect(command: string, index: number, cleaned: string): { cleaned: string; nextIndex: number } | null {
+    const match = SAFE_NULL_REDIRECT.exec(command.slice(index));
+    if (!match) return null;
+    const previous = cleaned.at(-1) ?? "";
+    const beforePrevious = cleaned.at(-2) ?? "";
+    const redirectsToNull = match[0].trimEnd().endsWith("/dev/null");
+    const hasFdPrefix = previous === "1" || previous === "2" || (previous === "&" && redirectsToNull);
+    const isAtBoundary = cleaned.length === 1 || SAFE_REDIRECT_BOUNDARY.test(beforePrevious);
+    const nextCleaned = hasFdPrefix && isAtBoundary ? `${cleaned.slice(0, -1)} ` : `${cleaned} `;
+    return { cleaned: nextCleaned, nextIndex: index + match[0].length - 1 };
 }
 
-function consumeRedirectEscape(
-  command: string,
-  index: number,
-  quote: '"' | "'" | null
-): { text: string; nextIndex: number } | null {
-  if (quote === "'" || command[index] !== "\\" || index + 1 >= command.length)
-    return null;
-  return {
-    text: `${command[index]}${command[index + 1]}`,
-    nextIndex: index + 1
-  };
+function consumeRedirectEscape(command: string, index: number, quote: '"' | "'" | null): { text: string; nextIndex: number } | null {
+    if (quote === "'" || command[index] !== "\\" || index + 1 >= command.length) return null;
+    return {
+        text: `${command[index]}${command[index + 1]}`,
+        nextIndex: index + 1
+    };
 }
 
 interface RedirectScanState {
-  quote: '"' | "'" | null;
-  cleaned: string;
+    quote: '"' | "'" | null;
+    cleaned: string;
 }
 
 interface RedirectScanResult {
-  why: string | null;
-  cleaned: string;
-  hasHeredoc: boolean;
+    why: string | null;
+    cleaned: string;
+    hasHeredoc: boolean;
 }
 
-function advanceUnquotedRedirectChar(
-  command: string,
-  index: number,
-  state: RedirectScanState
-): { nextIndex: number; stop?: RedirectScanResult } {
-  const ch = command[index]!;
-  if (ch === '"' || ch === "'") {
-    state.quote = ch;
+function advanceUnquotedRedirectChar(command: string, index: number, state: RedirectScanState): { nextIndex: number; stop?: RedirectScanResult } {
+    const ch = command[index]!;
+    if (ch === '"' || ch === "'") {
+        state.quote = ch;
+        state.cleaned += ch;
+        return { nextIndex: index };
+    }
+    if (ch === "<" && command[index + 1] === "<") {
+        return {
+            nextIndex: index,
+            stop: {
+                why: "it uses a heredoc redirection",
+                cleaned: state.cleaned,
+                hasHeredoc: true
+            }
+        };
+    }
+    if (ch === ">") {
+        const consumed = consumeSafeRedirect(command, index, state.cleaned);
+        if (!consumed) {
+            return {
+                nextIndex: index,
+                stop: {
+                    why: "it redirects output into a file",
+                    cleaned: state.cleaned,
+                    hasHeredoc: false
+                }
+            };
+        }
+        state.cleaned = consumed.cleaned;
+        return { nextIndex: consumed.nextIndex };
+    }
     state.cleaned += ch;
     return { nextIndex: index };
-  }
-  if (ch === "<" && command[index + 1] === "<") {
-    return {
-      nextIndex: index,
-      stop: {
-        why: "it uses a heredoc redirection",
-        cleaned: state.cleaned,
-        hasHeredoc: true
-      }
-    };
-  }
-  if (ch === ">") {
-    const consumed = consumeSafeRedirect(command, index, state.cleaned);
-    if (!consumed) {
-      return {
-        nextIndex: index,
-        stop: {
-          why: "it redirects output into a file",
-          cleaned: state.cleaned,
-          hasHeredoc: false
-        }
-      };
-    }
-    state.cleaned = consumed.cleaned;
-    return { nextIndex: consumed.nextIndex };
-  }
-  state.cleaned += ch;
-  return { nextIndex: index };
 }
 
 /**
@@ -1581,53 +1407,50 @@ substitutions, while stripping benign null/fd redirections (`2>/dev/null`,
 `splitSegments` does not split on `&`.
 */
 function inspectAndCleanRedirects(command: string): RedirectScanResult {
-  const state: RedirectScanState = { quote: null, cleaned: "" };
-  for (let index = 0; index < command.length; index += 1) {
-    const escaped = consumeRedirectEscape(command, index, state.quote);
-    if (escaped) {
-      state.cleaned += escaped.text;
-      index = escaped.nextIndex;
-      continue;
+    const state: RedirectScanState = { quote: null, cleaned: "" };
+    for (let index = 0; index < command.length; index += 1) {
+        const escaped = consumeRedirectEscape(command, index, state.quote);
+        if (escaped) {
+            state.cleaned += escaped.text;
+            index = escaped.nextIndex;
+            continue;
+        }
+        const ch = command[index]!;
+        if (state.quote !== "'" && isCommandSubstitutionStart(command, index)) {
+            return {
+                why: "it substitutes the output of another command",
+                cleaned: state.cleaned,
+                hasHeredoc: false
+            };
+        }
+        if (state.quote !== null) {
+            state.cleaned += ch;
+            if (ch === state.quote) state.quote = null;
+            continue;
+        }
+        const step = advanceUnquotedRedirectChar(command, index, state);
+        if (step.stop) return step.stop;
+        index = step.nextIndex;
     }
-    const ch = command[index]!;
-    if (state.quote !== "'" && isCommandSubstitutionStart(command, index)) {
-      return {
-        why: "it substitutes the output of another command",
-        cleaned: state.cleaned,
-        hasHeredoc: false
-      };
-    }
-    if (state.quote !== null) {
-      state.cleaned += ch;
-      if (ch === state.quote) state.quote = null;
-      continue;
-    }
-    const step = advanceUnquotedRedirectChar(command, index, state);
-    if (step.stop) return step.stop;
-    index = step.nextIndex;
-  }
-  return { why: null, cleaned: state.cleaned, hasHeredoc: false };
+    return { why: null, cleaned: state.cleaned, hasHeredoc: false };
 }
 
-function evaluateCommandSegments(
-  command: string,
-  depth: number
-): { ok: boolean; why: string } {
-  const { why, cleaned, hasHeredoc } = inspectAndCleanRedirects(command);
-  if (hasHeredoc) {
-    for (const segment of splitSegments(cleaned)) {
-      const verdict = segmentIsReadOnly(segment, depth);
-      if (!verdict.ok) return verdict;
+function evaluateCommandSegments(command: string, depth: number): { ok: boolean; why: string } {
+    const { why, cleaned, hasHeredoc } = inspectAndCleanRedirects(command);
+    if (hasHeredoc) {
+        for (const segment of splitSegments(cleaned)) {
+            const verdict = segmentIsReadOnly(segment, depth);
+            if (!verdict.ok) return verdict;
+        }
+        return { ok: false, why: why ?? "it uses a heredoc redirection" };
     }
-    return { ok: false, why: why ?? "it uses a heredoc redirection" };
-  }
-  if (why !== null) return { ok: false, why };
+    if (why !== null) return { ok: false, why };
 
-  for (const segment of splitSegments(cleaned)) {
-    const verdict = segmentIsReadOnly(segment, depth);
-    if (!verdict.ok) return verdict;
-  }
-  return { ok: true, why: "" };
+    for (const segment of splitSegments(cleaned)) {
+        const verdict = segmentIsReadOnly(segment, depth);
+        if (!verdict.ok) return verdict;
+    }
+    return { ok: true, why: "" };
 }
 
 /**
@@ -1637,20 +1460,18 @@ The command is allowed when it contains no write-capable construct and every
 command it runs is one that cannot write.
 */
 export function evaluateReadOnlyCommand(command: string): ReadOnlyDecision {
-  const trimmed = command.trim();
-  if (trimmed.length === 0) return ALLOWED;
+    const trimmed = command.trim();
+    if (trimmed.length === 0) return ALLOWED;
 
-  const verdict = evaluateCommandSegments(trimmed, 0);
-  if (!verdict.ok) {
-    const reasonClause = verdict.why.startsWith("it ")
-      ? verdict.why.slice(3)
-      : verdict.why;
-    return {
-      allowed: false,
-      reason: `This role runs in a read-only sandbox, and the command ${reasonClause}. Use allowlisted read-only commands (\`rg\`, \`find\`, \`cat\`, \`head\`, \`tail\`, \`nl\`, \`sed -n\`, \`wc\`, \`jq\`, \`git\`) or do loops, JSON parsing, and filtering in the \`exec\` JavaScript runtime, or report what you needed instead of running it.`
-    };
-  }
-  return ALLOWED;
+    const verdict = evaluateCommandSegments(trimmed, 0);
+    if (!verdict.ok) {
+        const reasonClause = verdict.why.startsWith("it ") ? verdict.why.slice(3) : verdict.why;
+        return {
+            allowed: false,
+            reason: `This role runs in a read-only sandbox, and the command ${reasonClause}. Use allowlisted read-only commands (\`rg\`, \`find\`, \`cat\`, \`head\`, \`tail\`, \`nl\`, \`sed -n\`, \`wc\`, \`jq\`, \`git\`) or do loops, JSON parsing, and filtering in the \`exec\` JavaScript runtime, or report what you needed instead of running it.`
+        };
+    }
+    return ALLOWED;
 }
 
 /**
@@ -1660,11 +1481,11 @@ A camel-cased name and a separated one are the same name, so the name is
 split on both: `replaceInFile` and `replace_in_file` are one shape.
 */
 function toolNameTokens(name: string): string[] {
-  return name
-    .replaceAll(CAMEL_CASE_BOUNDARY, "$1_$2")
-    .split(NON_WORD_BOUNDARY)
-    .filter((token) => token.length > 0)
-    .map((token) => token.toLowerCase());
+    return name
+        .replaceAll(CAMEL_CASE_BOUNDARY, "$1_$2")
+        .split(NON_WORD_BOUNDARY)
+        .filter((token) => token.length > 0)
+        .map((token) => token.toLowerCase());
 }
 
 /**
@@ -1676,50 +1497,43 @@ role's own contract, which is where the servers a role may reach are
 decided. Every other tool -- reading a resource, searching the web, looking
 at an image -- is left alone.
 */
-export function evaluateReadOnlyToolCall(input: {
-  readonly toolName: string;
-  readonly toolInput: unknown;
-}): ReadOnlyDecision {
-  const toolName = normalizeToolName(input.toolName);
-  if (READ_ONLY_FILESYSTEM_MCP_WRITE_TOOLS.has(toolName)) {
-    return {
-      allowed: false,
-      reason:
-        "This role runs in a read-only sandbox and may not change files through the filesystem MCP server. Report what you found instead of editing."
-    };
-  }
-  // Other MCP server tools are governed by the role's execution contract and
-  // the server's own capabilities.
-  if (toolName.startsWith("mcp__")) return ALLOWED;
-  if (WRITE_TOOL_NAMES.has(toolName)) {
-    return {
-      allowed: false,
-      reason:
-        "This role runs in a read-only sandbox and may not change files. Report what you found instead of editing."
-    };
-  }
-  if (isShellToolName(toolName)) {
-    const command = shellCommandFromToolInput(input.toolInput);
-    if (command === null) {
-      return {
-        allowed: false,
-        reason:
-          "This role runs in a read-only sandbox, and the command it asked to run could not be read."
-      };
+export function evaluateReadOnlyToolCall(input: { readonly toolName: string; readonly toolInput: unknown }): ReadOnlyDecision {
+    const toolName = normalizeToolName(input.toolName);
+    if (READ_ONLY_FILESYSTEM_MCP_WRITE_TOOLS.has(toolName)) {
+        return {
+            allowed: false,
+            reason: "This role runs in a read-only sandbox and may not change files through the filesystem MCP server. Report what you found instead of editing."
+        };
     }
-    return evaluateReadOnlyCommand(command);
-  }
-  // A native tool the policy does not know, whose name says it writes, is
-  // refused: an unknown tool is not a tool the policy may let through. The
-  // words are read from the name as it was written, because the camel case
-  // carries the boundary between them.
-  const nameTokens = toolNameTokens(input.toolName);
-  if (nameTokens.some((token) => WRITE_TOOL_TOKENS.has(token))) {
-    return {
-      allowed: false,
-      reason:
-        "This role runs in a read-only sandbox and may not change files. Report what you found instead of editing."
-    };
-  }
-  return ALLOWED;
+    // Other MCP server tools are governed by the role's execution contract and
+    // the server's own capabilities.
+    if (toolName.startsWith("mcp__")) return ALLOWED;
+    if (WRITE_TOOL_NAMES.has(toolName)) {
+        return {
+            allowed: false,
+            reason: "This role runs in a read-only sandbox and may not change files. Report what you found instead of editing."
+        };
+    }
+    if (isShellToolName(toolName)) {
+        const command = shellCommandFromToolInput(input.toolInput);
+        if (command === null) {
+            return {
+                allowed: false,
+                reason: "This role runs in a read-only sandbox, and the command it asked to run could not be read."
+            };
+        }
+        return evaluateReadOnlyCommand(command);
+    }
+    // A native tool the policy does not know, whose name says it writes, is
+    // refused: an unknown tool is not a tool the policy may let through. The
+    // words are read from the name as it was written, because the camel case
+    // carries the boundary between them.
+    const nameTokens = toolNameTokens(input.toolName);
+    if (nameTokens.some((token) => WRITE_TOOL_TOKENS.has(token))) {
+        return {
+            allowed: false,
+            reason: "This role runs in a read-only sandbox and may not change files. Report what you found instead of editing."
+        };
+    }
+    return ALLOWED;
 }

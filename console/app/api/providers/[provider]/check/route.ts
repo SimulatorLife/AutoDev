@@ -16,23 +16,10 @@ request: the redirected page shows that verdict.
 
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import {
-  isProvidersReturnPath,
-  providersPath
-} from "../../../../../src/lib/provider-paths.ts";
-import {
-  checkProvider,
-  readControlApiConfig
-} from "../../../../../src/lib/server/control-api.ts";
-import {
-  isSameOriginMutation,
-  readStrictUrlEncodedFormBody
-} from "../../../../../src/lib/server/form-mutation.ts";
-import {
-  mutationFailure,
-  redirectTo,
-  runtimeRejection
-} from "../../../../../src/lib/server/mutation-rejection.ts";
+import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/provider-paths.ts";
+import { checkProvider, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
+import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
+import { mutationFailure, redirectTo, runtimeRejection } from "../../../../../src/lib/server/mutation-rejection.ts";
 
 const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const MAX_FORM_BODY_BYTES = 4096;
@@ -42,33 +29,27 @@ const ROUTE = "/api/providers/[provider]/check";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ provider: string }> }
-): Promise<NextResponse> {
-  const failed = mutationFailure(ROUTE, providersPath());
-  if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
+export async function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
+    const failed = mutationFailure(ROUTE, providersPath());
+    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
 
-  const { provider } = await context.params;
-  if (!PROVIDER_ID_PATTERN.test(provider))
-    return failed({ cause: "invalid_target" });
-  const resource = `providers/${provider}/check`;
+    const { provider } = await context.params;
+    if (!PROVIDER_ID_PATTERN.test(provider)) return failed({ cause: "invalid_target" });
+    const resource = `providers/${provider}/check`;
 
-  const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-  if (!form) return failed({ cause: "invalid_body" });
+    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
+    if (!form) return failed({ cause: "invalid_body" });
 
-  const returnTo = form.get("returnTo");
-  if (!isProvidersReturnPath(returnTo))
-    return failed({ cause: "invalid_return_path" });
-  if (form.get("provider") !== provider || form.size !== 2) {
-    return failed({ cause: "invalid_fields", resource }, returnTo);
-  }
+    const returnTo = form.get("returnTo");
+    if (!isProvidersReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
+    if (form.get("provider") !== provider || form.size !== 2) {
+        return failed({ cause: "invalid_fields", resource }, returnTo);
+    }
 
-  const config = readControlApiConfig();
-  if (!config)
-    return failed({ cause: "control_api_unconfigured", resource }, returnTo);
+    const config = readControlApiConfig();
+    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-  const result = await checkProvider(provider, config);
-  if (result.kind === "ok") return redirectTo(returnTo);
-  return failed({ ...runtimeRejection(result), resource }, returnTo);
+    const result = await checkProvider(provider, config);
+    if (result.kind === "ok") return redirectTo(returnTo);
+    return failed({ ...runtimeRejection(result), resource }, returnTo);
 }

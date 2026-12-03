@@ -6,309 +6,244 @@ import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 import {
-  ALL_DOCUMENTED_EXCEPTIONS,
-  ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS,
-  auditToolNames,
-  CANONICAL_TOOL_NAME_PATTERN,
-  CLAUDE_NATIVE_TOOL_EXCEPTIONS,
-  CODEX_APP_REQUEST_USER_INPUT_TOOL,
-  COPILOT_NATIVE_TOOL_EXCEPTIONS,
-  EXEC_TOOL,
-  isCanonicalToolName,
-  isDisabledNativeDelegationTool,
-  isDisabledNativeWebTool,
-  MCP_NAMESPACE,
-  MCP_SERVER_COCOINDEX,
-  MCP_SERVER_CODEGRAPHCONTEXT,
-  MCP_SERVER_CODEX_APP,
-  MCP_SERVER_CONTEXT7,
-  MCP_SERVER_EXA,
-  MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE,
-  MCP_SERVER_LSP,
-  MCP_SERVER_OPENAI_DEVELOPER_DOCS,
-  MCP_SERVER_PLAYTEST,
-  MCP_SERVER_PLAYWRIGHT,
-  mcpToolName,
-  MULTI_AGENT_CLOSE_TOOL,
-  MULTI_AGENT_RESUME_TOOL,
-  MULTI_AGENT_SEND_INPUT_TOOL,
-  MULTI_AGENT_SPAWN_TOOL,
-  MULTI_AGENT_WAIT_TOOL,
-  multiAgentToolName,
-  WEB_FETCH_TOOL,
-  WEB_SEARCH_TOOL
+    ALL_DOCUMENTED_EXCEPTIONS,
+    ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS,
+    auditToolNames,
+    CANONICAL_TOOL_NAME_PATTERN,
+    CLAUDE_NATIVE_TOOL_EXCEPTIONS,
+    CODEX_APP_REQUEST_USER_INPUT_TOOL,
+    COPILOT_NATIVE_TOOL_EXCEPTIONS,
+    EXEC_TOOL,
+    isCanonicalToolName,
+    isDisabledNativeDelegationTool,
+    isDisabledNativeWebTool,
+    MCP_NAMESPACE,
+    MCP_SERVER_COCOINDEX,
+    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODEX_APP,
+    MCP_SERVER_CONTEXT7,
+    MCP_SERVER_EXA,
+    MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE,
+    MCP_SERVER_LSP,
+    MCP_SERVER_OPENAI_DEVELOPER_DOCS,
+    MCP_SERVER_PLAYTEST,
+    MCP_SERVER_PLAYWRIGHT,
+    mcpToolName,
+    MULTI_AGENT_CLOSE_TOOL,
+    MULTI_AGENT_RESUME_TOOL,
+    MULTI_AGENT_SEND_INPUT_TOOL,
+    MULTI_AGENT_SPAWN_TOOL,
+    MULTI_AGENT_WAIT_TOOL,
+    multiAgentToolName,
+    WEB_FETCH_TOOL,
+    WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-
 test("canonical Codex code-mode tool names are pinned", () => {
-  assert.equal(EXEC_TOOL, "exec");
-  assert.equal(MULTI_AGENT_SPAWN_TOOL, "multi_agent_v1__spawn_agent");
-  assert.equal(MULTI_AGENT_WAIT_TOOL, "multi_agent_v1__wait_agent");
-  assert.equal(MULTI_AGENT_CLOSE_TOOL, "multi_agent_v1__close_agent");
-  assert.equal(MULTI_AGENT_RESUME_TOOL, "multi_agent_v1__resume_agent");
-  assert.equal(MULTI_AGENT_SEND_INPUT_TOOL, "multi_agent_v1__send_input");
-  assert.equal(WEB_SEARCH_TOOL, "web_search");
-  assert.equal(WEB_FETCH_TOOL, "web_fetch");
-  assert.equal(CODEX_APP_REQUEST_USER_INPUT_TOOL, "request_user_input");
+    assert.equal(EXEC_TOOL, "exec");
+    assert.equal(MULTI_AGENT_SPAWN_TOOL, "multi_agent_v1__spawn_agent");
+    assert.equal(MULTI_AGENT_WAIT_TOOL, "multi_agent_v1__wait_agent");
+    assert.equal(MULTI_AGENT_CLOSE_TOOL, "multi_agent_v1__close_agent");
+    assert.equal(MULTI_AGENT_RESUME_TOOL, "multi_agent_v1__resume_agent");
+    assert.equal(MULTI_AGENT_SEND_INPUT_TOOL, "multi_agent_v1__send_input");
+    assert.equal(WEB_SEARCH_TOOL, "web_search");
+    assert.equal(WEB_FETCH_TOOL, "web_fetch");
+    assert.equal(CODEX_APP_REQUEST_USER_INPUT_TOOL, "request_user_input");
 });
 
 test("MCP server names are pinned", () => {
-  assert.equal(MCP_NAMESPACE, "mcp");
-  assert.equal(MCP_SERVER_LSP, "lsp");
-  assert.equal(MCP_SERVER_COCOINDEX, "cocoindex-code");
-  assert.equal(MCP_SERVER_CODEGRAPHCONTEXT, "codegraphcontext");
-  assert.equal(MCP_SERVER_PLAYWRIGHT, "playwright");
-  assert.equal(MCP_SERVER_PLAYTEST, "playtest");
-  assert.equal(MCP_SERVER_OPENAI_DEVELOPER_DOCS, "openaiDeveloperDocs");
-  assert.equal(MCP_SERVER_CONTEXT7, "context7");
-  assert.equal(
-    MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE,
-    "googleDeveloperKnowledge"
-  );
-  assert.equal(MCP_SERVER_EXA, "exa");
-  assert.equal(MCP_SERVER_CODEX_APP, "codex_app");
+    assert.equal(MCP_NAMESPACE, "mcp");
+    assert.equal(MCP_SERVER_LSP, "lsp");
+    assert.equal(MCP_SERVER_COCOINDEX, "cocoindex-code");
+    assert.equal(MCP_SERVER_CODEGRAPHCONTEXT, "codegraphcontext");
+    assert.equal(MCP_SERVER_PLAYWRIGHT, "playwright");
+    assert.equal(MCP_SERVER_PLAYTEST, "playtest");
+    assert.equal(MCP_SERVER_OPENAI_DEVELOPER_DOCS, "openaiDeveloperDocs");
+    assert.equal(MCP_SERVER_CONTEXT7, "context7");
+    assert.equal(MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE, "googleDeveloperKnowledge");
+    assert.equal(MCP_SERVER_EXA, "exa");
+    assert.equal(MCP_SERVER_CODEX_APP, "codex_app");
 });
 
 test("isDisabledNativeWebTool catches provider-native web search and fetch tools", () => {
-  for (const name of [
-    "web_search",
-    "web_fetch",
-    "WebSearch",
-    "WebFetch",
-    "search_web",
-    "read_url_content",
-    "fetch_url",
-    "google_web_search"
-  ]) {
-    assert.equal(isDisabledNativeWebTool(name), true, name);
-  }
-  for (const allowed of [
-    "mcp__exa__web_search_exa",
-    "mcp__exa__web_fetch_exa",
-    "mcp__context7__query-docs",
-    "exec"
-  ]) {
-    assert.equal(isDisabledNativeWebTool(allowed), false, allowed);
-  }
+    for (const name of ["web_search", "web_fetch", "WebSearch", "WebFetch", "search_web", "read_url_content", "fetch_url", "google_web_search"]) {
+        assert.equal(isDisabledNativeWebTool(name), true, name);
+    }
+    for (const allowed of ["mcp__exa__web_search_exa", "mcp__exa__web_fetch_exa", "mcp__context7__query-docs", "exec"]) {
+        assert.equal(isDisabledNativeWebTool(allowed), false, allowed);
+    }
 });
 
 test("native-tool checks normalize case and separators while preserving MCP namespaces", () => {
-  assert.equal(isDisabledNativeWebTool("  WEB- Search\t"), true);
-  assert.equal(isDisabledNativeDelegationTool("  SPAWN- Agent\t"), true);
-  assert.equal(
-    isDisabledNativeDelegationTool(" MULTI_AGENT_V1__SPAWN- Agent "),
-    true
-  );
-  assert.equal(isDisabledNativeWebTool(" mcp__exa__WEB- Search "), false);
-  assert.equal(
-    isDisabledNativeDelegationTool(" mcp__xacpx__SPAWN- Agent "),
-    false
-  );
+    assert.equal(isDisabledNativeWebTool("  WEB- Search\t"), true);
+    assert.equal(isDisabledNativeDelegationTool("  SPAWN- Agent\t"), true);
+    assert.equal(isDisabledNativeDelegationTool(" MULTI_AGENT_V1__SPAWN- Agent "), true);
+    assert.equal(isDisabledNativeWebTool(" mcp__exa__WEB- Search "), false);
+    assert.equal(isDisabledNativeDelegationTool(" mcp__xacpx__SPAWN- Agent "), false);
 });
 
 test("multiAgentToolName and mcpToolName produce the documented form", () => {
-  assert.equal(
-    multiAgentToolName("spawn_agent"),
-    "multi_agent_v1__spawn_agent"
-  );
-  assert.equal(
-    mcpToolName("lsp", "lsp_goto_definition"),
-    "mcp__lsp__lsp_goto_definition"
-  );
+    assert.equal(multiAgentToolName("spawn_agent"), "multi_agent_v1__spawn_agent");
+    assert.equal(mcpToolName("lsp", "lsp_goto_definition"), "mcp__lsp__lsp_goto_definition");
 });
 
 test("every canonical name passes the membership check", () => {
-  for (const name of [
-    EXEC_TOOL,
-    MULTI_AGENT_SPAWN_TOOL,
-    MULTI_AGENT_WAIT_TOOL,
-    MULTI_AGENT_CLOSE_TOOL,
-    MULTI_AGENT_RESUME_TOOL,
-    MULTI_AGENT_SEND_INPUT_TOOL,
-    WEB_SEARCH_TOOL,
-    WEB_FETCH_TOOL,
-    CODEX_APP_REQUEST_USER_INPUT_TOOL,
-    "mcp__lsp__lsp_goto_definition",
-    "mcp__cocoindex-code__search",
-    "mcp__playwright__browser_navigate",
-    "mcp__openaiDeveloperDocs__search_docs",
-    "mcp__context7__resolve_library",
-    "mcp__googleDeveloperKnowledge__search_documents"
-  ]) {
-    assert.ok(
-      isCanonicalToolName(name),
-      `${name} should be a canonical tool name`
-    );
-  }
+    for (const name of [
+        EXEC_TOOL,
+        MULTI_AGENT_SPAWN_TOOL,
+        MULTI_AGENT_WAIT_TOOL,
+        MULTI_AGENT_CLOSE_TOOL,
+        MULTI_AGENT_RESUME_TOOL,
+        MULTI_AGENT_SEND_INPUT_TOOL,
+        WEB_SEARCH_TOOL,
+        WEB_FETCH_TOOL,
+        CODEX_APP_REQUEST_USER_INPUT_TOOL,
+        "mcp__lsp__lsp_goto_definition",
+        "mcp__cocoindex-code__search",
+        "mcp__playwright__browser_navigate",
+        "mcp__openaiDeveloperDocs__search_docs",
+        "mcp__context7__resolve_library",
+        "mcp__googleDeveloperKnowledge__search_documents"
+    ]) {
+        assert.ok(isCanonicalToolName(name), `${name} should be a canonical tool name`);
+    }
 });
 
 test("the regex matches every multi-segment canonical name", () => {
-  for (const name of [
-    MULTI_AGENT_SPAWN_TOOL,
-    MULTI_AGENT_WAIT_TOOL,
-    MULTI_AGENT_CLOSE_TOOL,
-    MULTI_AGENT_RESUME_TOOL,
-    MULTI_AGENT_SEND_INPUT_TOOL,
-    "mcp__lsp__lsp_goto_definition",
-    "mcp__cocoindex-code__search",
-    "mcp__playwright__browser_navigate",
-    "mcp__openaiDeveloperDocs__search_docs",
-    "mcp__context7__resolve_library",
-    "mcp__googleDeveloperKnowledge__search_documents"
-  ]) {
-    assert.match(name, CANONICAL_TOOL_NAME_PATTERN);
-  }
+    for (const name of [
+        MULTI_AGENT_SPAWN_TOOL,
+        MULTI_AGENT_WAIT_TOOL,
+        MULTI_AGENT_CLOSE_TOOL,
+        MULTI_AGENT_RESUME_TOOL,
+        MULTI_AGENT_SEND_INPUT_TOOL,
+        "mcp__lsp__lsp_goto_definition",
+        "mcp__cocoindex-code__search",
+        "mcp__playwright__browser_navigate",
+        "mcp__openaiDeveloperDocs__search_docs",
+        "mcp__context7__resolve_library",
+        "mcp__googleDeveloperKnowledge__search_documents"
+    ]) {
+        assert.match(name, CANONICAL_TOOL_NAME_PATTERN);
+    }
 });
 
 test("the regex rejects PascalCase, lowercase, and mixed case", () => {
-  for (const bad of [
-    "WebSearch",
-    "WebFetch",
-    "Agent",
-    "Bash",
-    "Read",
-    "Write",
-    "Edit",
-    "Glob",
-    "Grep",
-    "MultiAgent",
-    "spawnAgent",
-    "MULTI_AGENT_SPAWN_AGENT",
-    "multi_agent_v1",
-    "mcp__LSP__lsp_goto_definition",
-    "Mcp__lsp__lsp_goto_definition",
-    "mcp__lsp__LspGotoDefinition"
-  ]) {
-    assert.ok(
-      !isCanonicalToolName(bad),
-      `${bad} must not match the canonical pattern`
-    );
-  }
+    for (const bad of [
+        "WebSearch",
+        "WebFetch",
+        "Agent",
+        "Bash",
+        "Read",
+        "Write",
+        "Edit",
+        "Glob",
+        "Grep",
+        "MultiAgent",
+        "spawnAgent",
+        "MULTI_AGENT_SPAWN_AGENT",
+        "multi_agent_v1",
+        "mcp__LSP__lsp_goto_definition",
+        "Mcp__lsp__lsp_goto_definition",
+        "mcp__lsp__LspGotoDefinition"
+    ]) {
+        assert.ok(!isCanonicalToolName(bad), `${bad} must not match the canonical pattern`);
+    }
 });
 
 test("every CLI exception is documented and lives in the right family", () => {
-  for (const v of Object.values(CLAUDE_NATIVE_TOOL_EXCEPTIONS)) {
-    assert.ok(!isCanonicalToolName(v), `${v} should NOT match canonical`);
-    assert.ok(ALL_DOCUMENTED_EXCEPTIONS.has(v), `${v} must be documented`);
-  }
-  for (const v of Object.values(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS)) {
-    assert.ok(!isCanonicalToolName(v), `${v} should NOT match canonical`);
-    assert.ok(ALL_DOCUMENTED_EXCEPTIONS.has(v), `${v} must be documented`);
-  }
-  for (const v of Object.values(COPILOT_NATIVE_TOOL_EXCEPTIONS)) {
-    assert.ok(!isCanonicalToolName(v), `${v} should NOT match canonical`);
-    assert.ok(ALL_DOCUMENTED_EXCEPTIONS.has(v), `${v} must be documented`);
-  }
+    for (const v of Object.values(CLAUDE_NATIVE_TOOL_EXCEPTIONS)) {
+        assert.ok(!isCanonicalToolName(v), `${v} should NOT match canonical`);
+        assert.ok(ALL_DOCUMENTED_EXCEPTIONS.has(v), `${v} must be documented`);
+    }
+    for (const v of Object.values(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS)) {
+        assert.ok(!isCanonicalToolName(v), `${v} should NOT match canonical`);
+        assert.ok(ALL_DOCUMENTED_EXCEPTIONS.has(v), `${v} must be documented`);
+    }
+    for (const v of Object.values(COPILOT_NATIVE_TOOL_EXCEPTIONS)) {
+        assert.ok(!isCanonicalToolName(v), `${v} should NOT match canonical`);
+        assert.ok(ALL_DOCUMENTED_EXCEPTIONS.has(v), `${v} must be documented`);
+    }
 });
 
 test("Antigravity's lazy MCP dispatcher is a documented native exception", () => {
-  assert.equal(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.callMcpTool, "call_mcp_tool");
-  assert.deepEqual(
-    auditToolNames([ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.callMcpTool]),
-    {
-      canonical: [],
-      exceptions: [
-        { provider: "antigravity:callMcpTool", tool: "call_mcp_tool" }
-      ],
-      unrecognised: []
-    }
-  );
+    assert.equal(ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.callMcpTool, "call_mcp_tool");
+    assert.deepEqual(auditToolNames([ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.callMcpTool]), {
+        canonical: [],
+        exceptions: [{ provider: "antigravity:callMcpTool", tool: "call_mcp_tool" }],
+        unrecognised: []
+    });
 });
 
 test("the audit classifier routes names to the right bucket", () => {
-  const audit = auditToolNames([
-    EXEC_TOOL,
-    MULTI_AGENT_SPAWN_TOOL,
-    WEB_SEARCH_TOOL,
-    CLAUDE_NATIVE_TOOL_EXCEPTIONS.webSearch,
-    ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.searchWeb,
-    COPILOT_NATIVE_TOOL_EXCEPTIONS.bash,
-    "NotAToolName"
-  ]);
-  assert.deepEqual(
-    audit.canonical.sort(compareStrings),
-    [EXEC_TOOL, MULTI_AGENT_SPAWN_TOOL, WEB_SEARCH_TOOL].sort(compareStrings)
-  );
-  assert.equal(audit.exceptions.length, 3);
-  assert.ok(
-    audit.exceptions.some(
-      (e) => e.tool === "WebSearch" && e.provider.startsWith("claude")
-    )
-  );
-  assert.ok(
-    audit.exceptions.some(
-      (e) => e.tool === "search_web" && e.provider.startsWith("antigravity")
-    )
-  );
-  assert.ok(
-    audit.exceptions.some(
-      (e) =>
-        e.tool === "bash" &&
-        (e.provider.startsWith("copilot") ||
-          e.provider.startsWith("antigravity"))
-    )
-  );
-  assert.deepEqual(audit.unrecognised, ["NotAToolName"]);
+    const audit = auditToolNames([
+        EXEC_TOOL,
+        MULTI_AGENT_SPAWN_TOOL,
+        WEB_SEARCH_TOOL,
+        CLAUDE_NATIVE_TOOL_EXCEPTIONS.webSearch,
+        ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.searchWeb,
+        COPILOT_NATIVE_TOOL_EXCEPTIONS.bash,
+        "NotAToolName"
+    ]);
+    assert.deepEqual(audit.canonical.sort(compareStrings), [EXEC_TOOL, MULTI_AGENT_SPAWN_TOOL, WEB_SEARCH_TOOL].sort(compareStrings));
+    assert.equal(audit.exceptions.length, 3);
+    assert.ok(audit.exceptions.some((e) => e.tool === "WebSearch" && e.provider.startsWith("claude")));
+    assert.ok(audit.exceptions.some((e) => e.tool === "search_web" && e.provider.startsWith("antigravity")));
+    assert.ok(audit.exceptions.some((e) => e.tool === "bash" && (e.provider.startsWith("copilot") || e.provider.startsWith("antigravity"))));
+    assert.deepEqual(audit.unrecognised, ["NotAToolName"]);
 });
 
 // Guard rail: runtime source must not hard-code a multi_agent_v1__* literal outside
 // the canonical constants module. If someone re-introduces one, this test
 // names the offender so the next reader can fix it at the source.
 const SOURCE_ROOTS = [
-  fileURLToPath(new URL("../../console/src/", import.meta.url)),
-  fileURLToPath(new URL("../../core/src/", import.meta.url)),
-  fileURLToPath(new URL("../../data/src/", import.meta.url)),
-  fileURLToPath(new URL("../../runtime/src/", import.meta.url))
+    fileURLToPath(new URL("../../console/src/", import.meta.url)),
+    fileURLToPath(new URL("../../core/src/", import.meta.url)),
+    fileURLToPath(new URL("../../data/src/", import.meta.url)),
+    fileURLToPath(new URL("../../runtime/src/", import.meta.url))
 ];
-const CANONICAL_TOOL_NAMES = fileURLToPath(
-  new URL("../../runtime/src/shared/tool-names.ts", import.meta.url)
-);
+const CANONICAL_TOOL_NAMES = fileURLToPath(new URL("../../runtime/src/shared/tool-names.ts", import.meta.url));
 
 function listTypeScriptFiles(dir: string): string[] {
-  const out: string[] = [];
-  const stack = [dir];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const full = join(current, entry.name);
-      if (entry.isDirectory()) stack.push(full);
-      else if (
-        entry.isFile() &&
-        (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))
-      )
-        out.push(full);
+    const out: string[] = [];
+    const stack = [dir];
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        for (const entry of readdirSync(current, { withFileTypes: true })) {
+            const full = join(current, entry.name);
+            if (entry.isDirectory()) stack.push(full);
+            else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))) out.push(full);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 test("source folders never hard-code a multi_agent_v1__* tool name outside Runtime", () => {
-  const forbidden = [
-    "multi_agent_v1__spawn_agent",
-    "multi_agent_v1__wait_agent",
-    "multi_agent_v1__close_agent",
-    "multi_agent_v1__resume_agent",
-    "multi_agent_v1__send_input"
-  ];
-  const offenders: { file: string; line: number; literal: string }[] = [];
-  for (const file of SOURCE_ROOTS.flatMap(listTypeScriptFiles)) {
-    if (file === CANONICAL_TOOL_NAMES) continue;
-    const text = readFileSync(file, "utf8");
-    for (const literal of forbidden) {
-      const re = new RegExp(`["']${literal}["']`, "g");
-      let match: RegExpExecArray | null;
-      while ((match = re.exec(text)) !== null) {
-        const upto = text.slice(0, match.index);
-        const line = upto.split("\n").length;
-        offenders.push({ file, line, literal });
-      }
+    const forbidden = [
+        "multi_agent_v1__spawn_agent",
+        "multi_agent_v1__wait_agent",
+        "multi_agent_v1__close_agent",
+        "multi_agent_v1__resume_agent",
+        "multi_agent_v1__send_input"
+    ];
+    const offenders: { file: string; line: number; literal: string }[] = [];
+    for (const file of SOURCE_ROOTS.flatMap(listTypeScriptFiles)) {
+        if (file === CANONICAL_TOOL_NAMES) continue;
+        const text = readFileSync(file, "utf8");
+        for (const literal of forbidden) {
+            const re = new RegExp(`["']${literal}["']`, "g");
+            let match: RegExpExecArray | null;
+            while ((match = re.exec(text)) !== null) {
+                const upto = text.slice(0, match.index);
+                const line = upto.split("\n").length;
+                offenders.push({ file, line, literal });
+            }
+        }
     }
-  }
-  assert.deepEqual(
-    offenders,
-    [],
-    `hard-coded multi_agent_v1__* literals must come from @simulatorlife/autodev-runtime/shared/tool-names; offenders:\n${offenders
-      .map((o) => `  ${o.file}:${o.line}  ${o.literal}`)
-      .join("\n")}`
-  );
+    assert.deepEqual(
+        offenders,
+        [],
+        `hard-coded multi_agent_v1__* literals must come from @simulatorlife/autodev-runtime/shared/tool-names; offenders:\n${offenders
+            .map((o) => `  ${o.file}:${o.line}  ${o.literal}`)
+            .join("\n")}`
+    );
 });

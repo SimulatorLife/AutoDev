@@ -11,29 +11,23 @@ A fixed command allowlist is not a sandbox. `pnpm test` runs repository
 code and `pnpm install` runs package lifecycle scripts, so every descendant
 is constrained independently of the command's own text.
 */
-import { execFileSync, fork } from "node:child_process";
+import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  isPathWithin,
-  pathsOverlap,
-  resolvePathWithExistingAncestor
-} from "@simulatorlife/autodev-data/files";
-import {
-  findExecutable,
-  findPnpmGlobalBinary
-} from "@simulatorlife/autodev-runtime/shared/executables";
+import { isPathWithin, pathsOverlap, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { findExecutable, findPnpmGlobalBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import type { SupervisedCommandStart } from "./command-supervisor.ts";
 import {
-  type CommandDefinition,
-  commandExecutableNameSchema,
-  type CommandResult,
-  commandResultSchema,
-  isPackageRegistryRequired
+    type CommandDefinition,
+    commandExecutableNameSchema,
+    type CommandResult,
+    commandResultSchema,
+    isPackageRegistryRequired
 } from "./commands-catalogue.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
@@ -50,53 +44,45 @@ serves that workspace -- the launcher, the gateway backend, the session's
 server -- agrees on the same scratch root, cache root and lease without
 exchanging any identity.
 */
-export function commandWorkspaceKey(
-  workspace: string,
-  options: { readonly allowMissing?: boolean } = {}
-): string {
-  const physical = options.allowMissing
-    ? resolvePathWithExistingAncestor(workspace)
-    : directory(workspace);
-  return createHash("sha256")
-    .update(physical)
-    .digest("hex")
-    .slice(0, 16);
+export function commandWorkspaceKey(workspace: string, options: { readonly allowMissing?: boolean } = {}): string {
+    const physical = options.allowMissing ? resolvePathWithExistingAncestor(workspace) : directory(workspace);
+    return createHash("sha256").update(physical).digest("hex").slice(0, 16);
 }
 
 export interface ApprovedCommandScope {
-  /**
+    /**
   Canonical, independently authorized workspace.
   */
-  readonly workspace: string;
-  /**
+    readonly workspace: string;
+    /**
   Private scratch root provisioned by the trusted Runtime, not a caller.
   */
-  readonly scratch: string;
-  /**
+    readonly scratch: string;
+    /**
   A private, per-workspace cache root (the package store, the tool caches).
   It lives outside the workspace so a command cannot poison another
   workspace's cache, and it is writable only by this workspace's commands.
   */
-  readonly cache: string;
-  /**
+    readonly cache: string;
+    /**
   Runtime-private cache root exposed only to the trusted input observer.
   Workspace commands never receive this path.
   */
-  readonly inputRevisionCacheRoot?: string;
-  /**
+    readonly inputRevisionCacheRoot?: string;
+    /**
   Only reviewed, protected toolchain roots, never agent-writable paths.
   */
-  readonly toolchainRoots: readonly string[];
-  /**
+    readonly toolchainRoots: readonly string[];
+    /**
   Executable name to reviewed absolute executable, resolved by the operator.
   */
-  readonly executables: Readonly<Record<string, string>>;
-  /**
+    readonly executables: Readonly<Record<string, string>>;
+    /**
   The loopback registry proxy endpoint dependency installation is pointed
   at. Absent means dependency installation is not available at all.
   */
-  readonly registryEndpoint?: string;
-  /**
+    readonly registryEndpoint?: string;
+    /**
   The environment a command's Git commits are attributed through.
 
   A confined command runs with a private HOME, so Git finds no identity of
@@ -107,7 +93,7 @@ export interface ApprovedCommandScope {
   the command read access to the operator's Git configuration, which also
   names credential helpers no confined command may reach.
   */
-  readonly commitIdentityEnv?: Readonly<Record<string, string>>;
+    readonly commitIdentityEnv?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -117,22 +103,17 @@ The workspace is deliberately absent: an executable resolved out of the
 workspace is a file the agent controls, and a command that runs it runs
 whatever the agent last wrote there.
 */
-const TRUSTED_EXECUTABLE_PATH = [
-  "/usr/bin",
-  "/bin",
-  "/usr/local/bin",
-  "/opt/homebrew/bin"
-].join(path.delimiter);
+const TRUSTED_EXECUTABLE_PATH = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].join(path.delimiter);
 
 export interface TrustedExecutables {
-  /**
+    /**
   Executable name to the absolute path it was resolved at.
   */
-  readonly executables: Readonly<Record<string, string>>;
-  /**
+    readonly executables: Readonly<Record<string, string>>;
+    /**
   The directories the resolved executables and their runtime live in.
   */
-  readonly toolchainRoots: readonly string[];
+    readonly toolchainRoots: readonly string[];
 }
 
 /**
@@ -148,24 +129,18 @@ stub's `/usr/bin`. A name `xcrun` does not resolve inside the selected
 developer directory is not a stub and stays as resolved.
 */
 function developerToolBinary(name: string, resolved: string): string {
-  if (process.platform !== "darwin" || path.dirname(resolved) !== "/usr/bin")
-    return resolved;
-  try {
-    const options = {
-      encoding: "utf8" as const,
-      stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"],
-      timeout: 5000
-    };
-    const developer = realpathSync(
-      execFileSync("/usr/bin/xcode-select", ["-p"], options).trim()
-    );
-    const found = realpathSync(
-      execFileSync("/usr/bin/xcrun", ["--find", name], options).trim()
-    );
-    return isPathWithin(developer, found) ? found : resolved;
-  } catch {
-    return resolved;
-  }
+    if (process.platform !== "darwin" || path.dirname(resolved) !== "/usr/bin") return resolved;
+    try {
+        const options = {
+            stdio: ["ignore", "pipe", "ignore"] as const,
+            timeoutMs: 5000
+        };
+        const developer = realpathSync(runCheckedCommandSync("/usr/bin/xcode-select", ["-p"], options).trim());
+        const found = realpathSync(runCheckedCommandSync("/usr/bin/xcrun", ["--find", name], options).trim());
+        return isPathWithin(developer, found) ? found : resolved;
+    } catch {
+        return resolved;
+    }
 }
 
 /**
@@ -178,60 +153,56 @@ independent commands from being discovered. Never substitute a different
 executable for an unavailable definition.
 */
 export function resolveTrustedExecutables(
-  names: readonly string[],
-  environment: NodeJS.ProcessEnv = process.env,
-  home: string = environment.HOME?.trim() || ""
+    names: readonly string[],
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || ""
 ): TrustedExecutables {
-  const entries: Array<[string, string]> = [];
-  const roots = new Set<string>();
-  const uniqueNames = new Set(names);
-  for (const name of uniqueNames) {
-    try {
-      if (!commandExecutableNameSchema.safeParse(name).success) continue;
-      const resolved =
-        findPnpmGlobalBinary(name, home, environment) ??
-        findExecutable(name, TRUSTED_EXECUTABLE_PATH);
-      if (!resolved || !path.isAbsolute(resolved)) {
-        throw new Error("Executable is unavailable.");
-      }
-      const executable = developerToolBinary(name, realpathSync(resolved));
-      if (!statSync(executable).isFile()) {
-        throw new Error("Executable is not a regular file.");
-      }
-      accessSync(executable, constants.X_OK);
-      entries.push([name, executable]);
-    } catch {
-      // Omit an unavailable executable, not the entire role's command surface.
+    const entries: Array<[string, string]> = [];
+    const roots = new Set<string>();
+    const uniqueNames = new Set(names);
+    for (const name of uniqueNames) {
+        try {
+            if (!commandExecutableNameSchema.safeParse(name).success) continue;
+            const resolved = findPnpmGlobalBinary(name, home, environment) ?? findExecutable(name, TRUSTED_EXECUTABLE_PATH);
+            if (!resolved || !path.isAbsolute(resolved)) {
+                throw new Error("Executable is unavailable.");
+            }
+            const executable = developerToolBinary(name, realpathSync(resolved));
+            if (!statSync(executable).isFile()) {
+                throw new Error("Executable is not a regular file.");
+            }
+            accessSync(executable, constants.X_OK);
+            entries.push([name, executable]);
+        } catch {
+            // Omit an unavailable executable, not the entire role's command surface.
+        }
     }
-  }
-  const executables = Object.fromEntries(entries);
-  for (const entry of Object.values(executables)) {
-    roots.add(path.dirname(entry));
-    const parent = path.dirname(path.dirname(entry));
-    // The filesystem root is never a toolchain root: a profile that grants
-    // it would grant the whole disk.
-    if (parent !== path.parse(parent).root) roots.add(parent);
-  }
-  // A package manager is a script that runs the Node binary, and the Node
-  // binary a version manager installed is reached through a shim that re-execs
-  // the real one. The real binary's directory has to be readable and
-  // executable, or the confined command cannot start at all.
-  try {
-    roots.add(path.dirname(realpathSync(process.execPath)));
-  } catch {
-    // The running Node binary is always resolvable; a failure here only means
-    // the extra root is missing.
-  }
-  return { executables, toolchainRoots: [...roots] };
+    const executables = Object.fromEntries(entries);
+    for (const entry of Object.values(executables)) {
+        roots.add(path.dirname(entry));
+        const parent = path.dirname(path.dirname(entry));
+        // The filesystem root is never a toolchain root: a profile that grants
+        // it would grant the whole disk.
+        if (parent !== path.parse(parent).root) roots.add(parent);
+    }
+    // A package manager is a script that runs the Node binary, and the Node
+    // binary a version manager installed is reached through a shim that re-execs
+    // the real one. The real binary's directory has to be readable and
+    // executable, or the confined command cannot start at all.
+    try {
+        roots.add(path.dirname(realpathSync(process.execPath)));
+    } catch {
+        // The running Node binary is always resolvable; a failure here only means
+        // the extra root is missing.
+    }
+    return { executables, toolchainRoots: [...roots] };
 }
 
 function directory(value: string): string {
-  if (!path.isAbsolute(value))
-    throw new Error("Command scope requires absolute paths.");
-  const resolved = realpathSync(value);
-  if (!statSync(resolved).isDirectory())
-    throw new Error("Command scope root is not a directory.");
-  return resolved;
+    if (!path.isAbsolute(value)) throw new Error("Command scope requires absolute paths.");
+    const resolved = realpathSync(value);
+    if (!statSync(resolved).isDirectory()) throw new Error("Command scope root is not a directory.");
+    return resolved;
 }
 
 /**
@@ -243,44 +214,22 @@ useless, and it is not a usable lock directory for the package manager
 either, which insists on owning a directory it can create files in.
 */
 function assertPrivateCommandRoot(root: string): void {
-  const stat = statSync(root);
-  if (
-    (stat.mode & 0o077) !== 0 ||
-    (stat.mode & 0o300) !== 0o300 ||
-    (process.getuid && stat.uid !== process.getuid())
-  ) {
-    throw new Error(
-      "Command scratch and cache must be private and owned by the Runtime user."
-    );
-  }
+    const stat = statSync(root);
+    if ((stat.mode & 0o077) !== 0 || (stat.mode & 0o300) !== 0o300 || (process.getuid && stat.uid !== process.getuid())) {
+        throw new Error("Command scratch and cache must be private and owned by the Runtime user.");
+    }
 }
 
 function subtree(value: string): string {
-  return "(subpath " + JSON.stringify(value) + ")";
+    return "(subpath " + JSON.stringify(value) + ")";
 }
 
 function literal(value: string): string {
-  return "(literal " + JSON.stringify(value) + ")";
+    return "(literal " + JSON.stringify(value) + ")";
 }
 
-export function commandSandboxReadRoots(
-  workspace: string,
-  scratch: string,
-  cache: string,
-  toolchainRoots: readonly string[]
-): readonly string[] {
-  return [
-    workspace,
-    scratch,
-    cache,
-    ...toolchainRoots,
-    "/System",
-    "/usr/lib",
-    "/usr/share",
-    "/usr/bin",
-    "/bin",
-    "/Library/Apple/System"
-  ];
+export function commandSandboxReadRoots(workspace: string, scratch: string, cache: string, toolchainRoots: readonly string[]): readonly string[] {
+    return [workspace, scratch, cache, ...toolchainRoots, "/System", "/usr/lib", "/usr/share", "/usr/bin", "/bin", "/Library/Apple/System"];
 }
 
 /**
@@ -293,81 +242,70 @@ it. The only network entitlement is a single loopback port -- the registry
 proxy -- and only for the execution class that needs it.
 */
 export function commandSandboxProfile(
-  workspace: string,
-  scratch: string,
-  cache: string,
-  toolchainRoots: readonly string[],
-  options: {
-    readonly registryPort?: number;
-    readonly readOnly?: boolean;
-    readonly observationCacheRoot?: string;
-  } = {}
+    workspace: string,
+    scratch: string,
+    cache: string,
+    toolchainRoots: readonly string[],
+    options: {
+        readonly registryPort?: number;
+        readonly readOnly?: boolean;
+        readonly observationCacheRoot?: string;
+    } = {}
 ): string {
-  const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
-  const observationCacheRoot = options.observationCacheRoot
-    ? directory(options.observationCacheRoot)
-    : undefined;
-  if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
-  const rules = [
-    "(version 1)",
-    "(deny default)",
-    '(import "dyld-support.sb")',
-    "(allow file-read-metadata)",
-    "(allow sysctl-read)",
-    "(allow process-fork)",
-    "(allow process-exec " + readRoots.map(subtree).join(" ") + ")",
-    "(allow signal (target same-sandbox))",
-    "(allow file-read* " +
-      [
-        ...readRoots.map(subtree),
-        ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
-        ...[
-          "/dev/null",
-          "/dev/random",
-          "/dev/urandom",
-          "/private/etc/localtime"
-        ].map(literal)
-      ].join(" ") +
-      ")",
-    "(allow file-write* " +
-      [
-        ...(options.readOnly
-          ? []
-          : [subtree(workspace), subtree(scratch), subtree(cache)]),
-        ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
-        literal("/dev/null")
-      ].join(" ") +
-      ")",
-    // Workspace files can contain secrets too. Never grant dotenv/registry
-    // credentials or agent-private auth directories by virtue of the cwd.
-    String.raw`(deny file-read-data file-write* (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)"))`,
-    String.raw`(deny file-read-data file-write* (regex #"/(\.ssh|\.aws|\.gnupg|\.config/gh)(/|$)"))`,
-    // Runtime state is denied except for the two precisely admitted,
-    // private writable roots. The credential rules above still apply there.
-    String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.codex|\.autodev)(/|$)") ` +
-      "(require-not (require-any " +
-      subtree(scratch) +
-      " " +
-      subtree(cache) +
-      (observationCacheRoot ? " " + subtree(observationCacheRoot) : "") +
-      "))))",
-    "(allow file-read-data (require-all " +
-      subtree(workspace) +
-      String.raw` (regex #"/\.env\.example$")))`
-  ];
-  if (options.registryPort !== undefined) {
-    // The only reachable network peer is the trusted registry proxy, on one
-    // known loopback port. Seatbelt cannot express "this host", so the
-    // restriction is expressed as "this port", and the proxy is what
-    // restricts the host. Seatbelt's `remote ip` filter accepts only `*` or
-    // `localhost` as the host, so the loopback name is the only spelling
-    // that parses.
-    rules.push(
-      `(allow network-outbound (remote ip "localhost:${options.registryPort}"))`,
-      `(allow network-inbound (remote ip "localhost:${options.registryPort}"))`
-    );
-  }
-  return rules.join("\n");
+    const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
+    const observationCacheRoot = options.observationCacheRoot ? directory(options.observationCacheRoot) : undefined;
+    if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
+    const rules = [
+        "(version 1)",
+        "(deny default)",
+        '(import "dyld-support.sb")',
+        "(allow file-read-metadata)",
+        "(allow sysctl-read)",
+        "(allow process-fork)",
+        "(allow process-exec " + readRoots.map(subtree).join(" ") + ")",
+        "(allow signal (target same-sandbox))",
+        "(allow file-read* " +
+            [
+                ...readRoots.map(subtree),
+                ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
+                ...["/dev/null", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal)
+            ].join(" ") +
+            ")",
+        "(allow file-write* " +
+            [
+                ...(options.readOnly ? [] : [subtree(workspace), subtree(scratch), subtree(cache)]),
+                ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
+                literal("/dev/null")
+            ].join(" ") +
+            ")",
+        // Workspace files can contain secrets too. Never grant dotenv/registry
+        // credentials or agent-private auth directories by virtue of the cwd.
+        String.raw`(deny file-read-data file-write* (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)"))`,
+        String.raw`(deny file-read-data file-write* (regex #"/(\.ssh|\.aws|\.gnupg|\.config/gh)(/|$)"))`,
+        // Runtime state is denied except for the two precisely admitted,
+        // private writable roots. The credential rules above still apply there.
+        String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.codex|\.autodev)(/|$)") ` +
+            "(require-not (require-any " +
+            subtree(scratch) +
+            " " +
+            subtree(cache) +
+            (observationCacheRoot ? " " + subtree(observationCacheRoot) : "") +
+            "))))",
+        "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`
+    ];
+    if (options.registryPort !== undefined) {
+        // The only reachable network peer is the trusted registry proxy, on one
+        // known loopback port. Seatbelt cannot express "this host", so the
+        // restriction is expressed as "this port", and the proxy is what
+        // restricts the host. Seatbelt's `remote ip` filter accepts only `*` or
+        // `localhost` as the host, so the loopback name is the only spelling
+        // that parses.
+        rules.push(
+            `(allow network-outbound (remote ip "localhost:${options.registryPort}"))`,
+            `(allow network-inbound (remote ip "localhost:${options.registryPort}"))`
+        );
+    }
+    return rules.join("\n");
 }
 
 /**
@@ -377,17 +315,17 @@ no exit status, and the caller reports a startup failure rather than an
 infrastructure fault or a command that ran and failed.
 */
 class CommandExecutableUnavailableError extends Error {
-  constructor() {
-    super("The command's approved executable is unavailable.");
-    this.name = "CommandExecutableUnavailableError";
-  }
+    constructor() {
+        super("The command's approved executable is unavailable.");
+        this.name = "CommandExecutableUnavailableError";
+    }
 }
 
 export interface PreparedCommand {
-  readonly executable: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string>>;
+    readonly executable: string;
+    readonly args: readonly string[];
+    readonly cwd: string;
+    readonly env: Readonly<Record<string, string>>;
 }
 
 /**
@@ -398,123 +336,97 @@ workspace, the executables and the toolchain all come from the scope the
 Runtime established.
 */
 export function prepareCommand(
-  scope: ApprovedCommandScope,
-  definition: CommandDefinition,
-  arguments_: readonly string[] = definition.args
+    scope: ApprovedCommandScope,
+    definition: CommandDefinition,
+    arguments_: readonly string[] = definition.args
 ): PreparedCommand {
-  if (process.platform !== "darwin") {
-    throw new Error(
-      "Commands MCP requires qualified macOS process confinement."
-    );
-  }
-  accessSync(SANDBOX, constants.X_OK);
-  if (isPackageRegistryRequired(definition) && !scope.registryEndpoint) {
-    throw new Error(
-      "Dependency installation requires an approved package-registry boundary."
-    );
-  }
-  const workspace = directory(scope.workspace);
-  const scratch = directory(scope.scratch);
-  const cache = directory(scope.cache);
-  const roots = scope.toolchainRoots.map(directory);
-  for (const root of [scratch, cache]) {
-    assertPrivateCommandRoot(root);
-  }
-  if (
-    workspace === path.parse(workspace).root ||
-    scratch === path.parse(scratch).root ||
-    cache === path.parse(cache).root ||
-    pathsOverlap(workspace, scratch) ||
-    pathsOverlap(workspace, cache) ||
-    pathsOverlap(scratch, cache) ||
-    roots.length === 0 ||
-    roots.some(
-      (root) =>
-        root === path.parse(root).root ||
-        pathsOverlap(root, workspace) ||
-        pathsOverlap(root, scratch) ||
-        pathsOverlap(root, cache)
-    )
-  ) {
-    throw new Error(
-      "Command scope overlaps a protected toolchain or scratch root."
-    );
-  }
-  const configured = Object.hasOwn(scope.executables, definition.executable)
-    ? scope.executables[definition.executable]
-    : undefined;
-  if (!configured || !path.isAbsolute(configured)) {
-    throw new Error("Command executable has not been approved.");
-  }
-  let executable: string;
-  try {
-    executable = realpathSync(configured);
-    if (!statSync(executable).isFile())
-      throw new Error("Command executable is not a file.");
-    accessSync(executable, constants.X_OK);
-  } catch {
-    throw new CommandExecutableUnavailableError();
-  }
-  if (roots.every((root) => !isPathWithin(root, executable))) {
-    throw new Error("Command executable is outside the approved toolchain.");
-  }
-  // PATH holds only approved executable directories, OS binaries and the
-  // workspace's own tool directory. Everything else a child resolves is
-  // confined by the profile.
-  const binDirectories = Object.values(scope.executables).map((entry) => {
-    if (!path.isAbsolute(entry))
-      throw new Error("Invalid approved executable path.");
-    const resolved = realpathSync(entry);
-    if (roots.every((root) => !isPathWithin(root, resolved))) {
-      throw new Error("Approved executable lies outside its toolchain.");
+    if (process.platform !== "darwin") {
+        throw new Error("Commands MCP requires qualified macOS process confinement.");
     }
-    return path.dirname(resolved);
-  });
-  let registryPort: number | undefined;
-  if (isPackageRegistryRequired(definition) && scope.registryEndpoint) {
-    const endpoint = new URL(scope.registryEndpoint);
+    accessSync(SANDBOX, constants.X_OK);
+    if (isPackageRegistryRequired(definition) && !scope.registryEndpoint) {
+        throw new Error("Dependency installation requires an approved package-registry boundary.");
+    }
+    const workspace = directory(scope.workspace);
+    const scratch = directory(scope.scratch);
+    const cache = directory(scope.cache);
+    const roots = scope.toolchainRoots.map(directory);
+    for (const root of [scratch, cache]) {
+        assertPrivateCommandRoot(root);
+    }
     if (
-      endpoint.protocol !== "http:" ||
-      endpoint.hostname !== "127.0.0.1" ||
-      endpoint.username ||
-      endpoint.password ||
-      endpoint.pathname !== "/" ||
-      endpoint.search ||
-      endpoint.hash ||
-      !endpoint.port
+        workspace === path.parse(workspace).root ||
+        scratch === path.parse(scratch).root ||
+        cache === path.parse(cache).root ||
+        pathsOverlap(workspace, scratch) ||
+        pathsOverlap(workspace, cache) ||
+        pathsOverlap(scratch, cache) ||
+        roots.length === 0 ||
+        roots.some(
+            (root) => root === path.parse(root).root || pathsOverlap(root, workspace) || pathsOverlap(root, scratch) || pathsOverlap(root, cache)
+        )
     ) {
-      throw new Error(
-        "Dependency installation requires a dedicated loopback registry endpoint."
-      );
+        throw new Error("Command scope overlaps a protected toolchain or scratch root.");
     }
-    registryPort = Number(endpoint.port);
-  }
-  if (!registryPort && isPackageRegistryRequired(definition)) {
-    throw new Error(
-      "Dependency installation requires an approved package-registry boundary."
-    );
-  }
-  // pnpm and other installed scripts may use /usr/bin/env node. Include
-  // the running Runtime's Node directory when it is already admitted,
-  // before workspace shims. Do not broaden the profile to discover Node.
-  const nodeDirectory = path.dirname(realpathSync(process.execPath));
-  const runtimeNode = roots.some((root) => isPathWithin(root, nodeDirectory))
-    ? [nodeDirectory]
-    : [];
-  const environment: Record<string, string> = {
-    PATH: [
-      ...new Set([
-        ...runtimeNode,
-        ...binDirectories,
-        "/usr/bin",
-        "/bin",
-        path.join(workspace, "node_modules", ".bin")
-      ])
-    ].join(path.delimiter),
-    HOME: scratch,
-    TMPDIR: scratch,
-    XDG_CACHE_HOME: path.join(cache, "xdg"),
-    /**
+    const configured = Object.hasOwn(scope.executables, definition.executable) ? scope.executables[definition.executable] : undefined;
+    if (!configured || !path.isAbsolute(configured)) {
+        throw new Error("Command executable has not been approved.");
+    }
+    let executable: string;
+    try {
+        executable = realpathSync(configured);
+        if (!statSync(executable).isFile()) throw new Error("Command executable is not a file.");
+        accessSync(executable, constants.X_OK);
+    } catch {
+        throw new CommandExecutableUnavailableError();
+    }
+    if (roots.every((root) => !isPathWithin(root, executable))) {
+        throw new Error("Command executable is outside the approved toolchain.");
+    }
+    // PATH holds only approved executable directories, OS binaries and the
+    // workspace's own tool directory. Everything else a child resolves is
+    // confined by the profile.
+    const binDirectories = Object.values(scope.executables).map((entry) => {
+        if (!path.isAbsolute(entry)) throw new Error("Invalid approved executable path.");
+        const resolved = realpathSync(entry);
+        if (roots.every((root) => !isPathWithin(root, resolved))) {
+            throw new Error("Approved executable lies outside its toolchain.");
+        }
+        return path.dirname(resolved);
+    });
+    let registryPort: number | undefined;
+    if (isPackageRegistryRequired(definition) && scope.registryEndpoint) {
+        const endpoint = new URL(scope.registryEndpoint);
+        if (
+            endpoint.protocol !== "http:" ||
+            endpoint.hostname !== "127.0.0.1" ||
+            endpoint.username ||
+            endpoint.password ||
+            endpoint.pathname !== "/" ||
+            endpoint.search ||
+            endpoint.hash ||
+            !endpoint.port
+        ) {
+            throw new Error("Dependency installation requires a dedicated loopback registry endpoint.");
+        }
+        registryPort = Number(endpoint.port);
+    }
+    if (!registryPort && isPackageRegistryRequired(definition)) {
+        throw new Error("Dependency installation requires an approved package-registry boundary.");
+    }
+    // pnpm and other installed scripts may use /usr/bin/env node. Include
+    // the running Runtime's Node directory when it is already admitted,
+    // before workspace shims. Do not broaden the profile to discover Node.
+    const nodeDirectory = path.dirname(realpathSync(process.execPath));
+    const runtimeNode = roots.some((root) => isPathWithin(root, nodeDirectory)) ? [nodeDirectory] : [];
+    const environment: Record<string, string> = {
+        PATH: [...new Set([...runtimeNode, ...binDirectories, "/usr/bin", "/bin", path.join(workspace, "node_modules", ".bin")])].join(
+            path.delimiter
+        ),
+        HOME: scratch,
+        TMPDIR: scratch,
+        XDG_CACHE_HOME: path.join(cache, "xdg"),
+        /**
     Where the package manager keeps the locks that coordinate the processes
     sharing a store.
 
@@ -529,58 +441,52 @@ export function prepareCommand(
     conditions exactly, and it is the same directory that holds the store the
     lock coordinates.
     */
-    XDG_RUNTIME_DIR: cache,
-    LANG: "C",
-    LC_ALL: "C",
-    CI: "1",
-    // The package manager's own settings are written separately, in the
-    // namespace the package manager actually reads.
-    // Git must never read the host's configuration. The operator's global
-    // file names credential helpers, commit templates and aliases that point
-    // outside the workspace, and the system file is host configuration. An
-    // empty global configuration leaves Git with no identity of its own, so
-    // the Runtime's own identity is the only one a commit can carry.
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    // A host fsmonitor daemon is outside the command sandbox. Use Git's
-    // ordinary index/worktree scan instead of attempting its IPC or hook.
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "core.fsmonitor",
-    GIT_CONFIG_VALUE_0: "false",
-    // A confined command has no terminal to answer a credential prompt on.
-    GIT_TERMINAL_PROMPT: "0",
-    // Inspection must not attempt optional index refreshes or other locks.
-    ...(definition.concurrency === "read_only" && { GIT_OPTIONAL_LOCKS: "0" }),
-    // The Runtime's own commit identity, and nothing else from the operator's
-    // Git configuration.
-    ...(definition.executable === "git" &&
-      definition.executionClass === "workspace_mutation" &&
-      scope.commitIdentityEnv)
-  };
-  return {
-    executable: SANDBOX,
-    args: [
-      "-p",
-      commandSandboxProfile(workspace, scratch, cache, roots, {
-        ...(registryPort && { registryPort }),
-        ...(definition.concurrency === "read_only" && { readOnly: true }),
-        ...(scope.inputRevisionCacheRoot && {
-          observationCacheRoot: scope.inputRevisionCacheRoot
-        })
-      }),
-      executable,
-      ...arguments_
-    ],
-    cwd: workspace,
-    env: {
-      ...environment,
-      ...packageManagerEnvironment(
-        definition.executable,
-        cache,
-        registryPort ? scope.registryEndpoint : undefined
-      )
-    }
-  };
+        XDG_RUNTIME_DIR: cache,
+        LANG: "C",
+        LC_ALL: "C",
+        CI: "1",
+        // The package manager's own settings are written separately, in the
+        // namespace the package manager actually reads.
+        // Git must never read the host's configuration. The operator's global
+        // file names credential helpers, commit templates and aliases that point
+        // outside the workspace, and the system file is host configuration. An
+        // empty global configuration leaves Git with no identity of its own, so
+        // the Runtime's own identity is the only one a commit can carry.
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        // A host fsmonitor daemon is outside the command sandbox. Use Git's
+        // ordinary index/worktree scan instead of attempting its IPC or hook.
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.fsmonitor",
+        GIT_CONFIG_VALUE_0: "false",
+        // A confined command has no terminal to answer a credential prompt on.
+        GIT_TERMINAL_PROMPT: "0",
+        // Inspection must not attempt optional index refreshes or other locks.
+        ...(definition.concurrency === "read_only" && { GIT_OPTIONAL_LOCKS: "0" }),
+        // The Runtime's own commit identity, and nothing else from the operator's
+        // Git configuration.
+        ...(definition.executable === "git" && definition.executionClass === "workspace_mutation" && scope.commitIdentityEnv)
+    };
+    return {
+        executable: SANDBOX,
+        args: [
+            "-p",
+            commandSandboxProfile(workspace, scratch, cache, roots, {
+                ...(registryPort && { registryPort }),
+                ...(definition.concurrency === "read_only" && { readOnly: true }),
+                ...(scope.inputRevisionCacheRoot && {
+                    observationCacheRoot: scope.inputRevisionCacheRoot
+                })
+            }),
+            executable,
+            ...arguments_
+        ],
+        cwd: workspace,
+        env: {
+            ...environment,
+            ...packageManagerEnvironment(definition.executable, cache, registryPort ? scope.registryEndpoint : undefined)
+        }
+    };
 }
 
 /**
@@ -602,30 +508,25 @@ install download that version and run it instead, because the operator
 approved an executable, not whatever it fetches at install time. That is
 pnpm's own setting, so it is written in the executable's namespace alone.
 */
-function packageManagerEnvironment(
-  executable: string,
-  cache: string,
-  registry: string | undefined
-): Record<string, string> {
-  const namespaces = [...new Set(["npm_config_", `${executable}_config_`])];
-  const settings: Record<string, string> = {
-    update_notifier: "false",
-    fund: "false",
-    audit: "false",
-    store_dir: path.join(cache, "pnpm-store")
-  };
-  if (registry) settings.registry = registry;
-  const environment: Record<string, string> = {};
-  for (const [setting, value] of Object.entries(settings)) {
-    for (const namespace of namespaces) {
-      environment[`${namespace}${setting}`] = value;
+function packageManagerEnvironment(executable: string, cache: string, registry: string | undefined): Record<string, string> {
+    const namespaces = [...new Set(["npm_config_", `${executable}_config_`])];
+    const settings: Record<string, string> = {
+        update_notifier: "false",
+        fund: "false",
+        audit: "false",
+        store_dir: path.join(cache, "pnpm-store")
+    };
+    if (registry) settings.registry = registry;
+    const environment: Record<string, string> = {};
+    for (const [setting, value] of Object.entries(settings)) {
+        for (const namespace of namespaces) {
+            environment[`${namespace}${setting}`] = value;
+        }
     }
-  }
-  if (executable !== "npm") {
-    environment[`${executable}_config_manage_package_manager_versions`] =
-      "false";
-  }
-  return environment;
+    if (executable !== "npm") {
+        environment[`${executable}_config_manage_package_manager_versions`] = "false";
+    }
+    return environment;
 }
 
 /**
@@ -646,221 +547,200 @@ descriptor is the original protected recovery inode. `onCleanupUncertain`
 tells admission to retain the guard rather than claim the workspace is idle.
 */
 export async function runApprovedCommand(
-  commandId: string,
-  definition: CommandDefinition,
-  arguments_: readonly string[],
-  scope: ApprovedCommandScope,
-  signal: AbortSignal,
-  onStarted?: (pid: number) => void,
-  onCleanupUncertain?: () => void,
-  recoveryDescriptor?: number
+    commandId: string,
+    definition: CommandDefinition,
+    arguments_: readonly string[],
+    scope: ApprovedCommandScope,
+    signal: AbortSignal,
+    onStarted?: (pid: number) => void,
+    onCleanupUncertain?: () => void,
+    recoveryDescriptor?: number
 ): Promise<CommandResult> {
-  const started = performance.now();
-  // A recovery-enabled supervisor may never launch without the durable
-  // PID registration callback. Otherwise a prepared-only guard could be
-  // misinterpreted as proof that no mutation ran.
-  if (recoveryDescriptor !== undefined && !onStarted)
-    throw new Error("Command recovery requires supervisor registration.");
-  if (signal.aborted) {
-    return {
-      commandId,
-      status: "cancelled",
-      exitCode: null,
-      durationMs: 0,
-      stdout: "",
-      stderr: "",
-      outputTruncated: false
-    };
-  }
-  let prepared: PreparedCommand;
-  try {
-    prepared = prepareCommand(scope, definition, arguments_);
-  } catch (error) {
-    if (!(error instanceof CommandExecutableUnavailableError)) throw error;
-    return {
-      commandId,
-      status: "startup_failure",
-      exitCode: null,
-      durationMs: Math.round(performance.now() - started),
-      stdout: "",
-      stderr: error.message,
-      outputTruncated: false
-    };
-  }
-  if (recoveryDescriptor !== undefined && !onStarted)
-    throw new Error("Recovery descriptor requires supervisor registration.");
-  // The supervisor has a separate session and only private IPC; no agent
-  // credentials, Node preload options, or workspace-controlled entrypoint.
-  // Its command cannot inherit the recovery descriptor or IPC channel.
-  const supervisor = fork(
-    fileURLToPath(new URL("command-supervisor.ts", import.meta.url)),
-    recoveryDescriptor === undefined ? [] : ["--recovery"],
-    {
-      detached: true,
-      execArgv: [],
-      cwd: path.dirname(fileURLToPath(import.meta.url)),
-      env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
-      stdio: [
-        "ignore",
-        "ignore",
-        "ignore",
-        "ipc",
-        recoveryDescriptor ?? "ignore"
-      ]
+    const started = performance.now();
+    // A recovery-enabled supervisor may never launch without the durable
+    // PID registration callback. Otherwise a prepared-only guard could be
+    // misinterpreted as proof that no mutation ran.
+    if (recoveryDescriptor !== undefined && !onStarted) throw new Error("Command recovery requires supervisor registration.");
+    if (signal.aborted) {
+        return {
+            commandId,
+            status: "cancelled",
+            exitCode: null,
+            durationMs: 0,
+            stdout: "",
+            stderr: "",
+            outputTruncated: false
+        };
     }
-  );
-  return new Promise<CommandResult>((resolve) => {
-    let isFinished = false;
-    let isStartedCommand = false;
-    let isRecordingFailed = false;
-    let reply: { result: CommandResult; cleanupVerified: boolean } | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const failure = (stderr: string): CommandResult => ({
-      commandId,
-      status: "infrastructure_error",
-      exitCode: null,
-      durationMs: Math.round(performance.now() - started),
-      stdout: "",
-      stderr,
-      outputTruncated: false
-    });
-    const finish = (result: CommandResult, verified: boolean): void => {
-      if (isFinished) return;
-      isFinished = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", cancel);
-      if (!verified) onCleanupUncertain?.();
-      resolve(result);
-    };
-    const disconnect = (): void => {
-      if (supervisor.connected) {
-        try {
-          supervisor.disconnect();
-        } catch {
-          /*
+    let prepared: PreparedCommand;
+    try {
+        prepared = prepareCommand(scope, definition, arguments_);
+    } catch (error) {
+        if (!(error instanceof CommandExecutableUnavailableError)) throw error;
+        return {
+            commandId,
+            status: "startup_failure",
+            exitCode: null,
+            durationMs: Math.round(performance.now() - started),
+            stdout: "",
+            stderr: error.message,
+            outputTruncated: false
+        };
+    }
+    if (recoveryDescriptor !== undefined && !onStarted) throw new Error("Recovery descriptor requires supervisor registration.");
+    // The supervisor has a separate session and only private IPC; no agent
+    // credentials, Node preload options, or workspace-controlled entrypoint.
+    // Its command cannot inherit the recovery descriptor or IPC channel.
+    const supervisor = fork(
+        fileURLToPath(new URL("command-supervisor.ts", import.meta.url)),
+        recoveryDescriptor === undefined ? [] : ["--recovery"],
+        {
+            detached: true,
+            execArgv: [],
+            cwd: path.dirname(fileURLToPath(import.meta.url)),
+            env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
+            stdio: ["ignore", "ignore", "ignore", "ipc", recoveryDescriptor ?? "ignore"]
+        }
+    );
+    return new Promise<CommandResult>((resolve) => {
+        let isFinished = false;
+        let isStartedCommand = false;
+        let isRecordingFailed = false;
+        let reply: { result: CommandResult; cleanupVerified: boolean } | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const failure = (stderr: string): CommandResult => ({
+            commandId,
+            status: "infrastructure_error",
+            exitCode: null,
+            durationMs: Math.round(performance.now() - started),
+            stdout: "",
+            stderr,
+            outputTruncated: false
+        });
+        const finish = (result: CommandResult, verified: boolean): void => {
+            if (isFinished) return;
+            isFinished = true;
+            clearTimeout(timer);
+            signal.removeEventListener("abort", cancel);
+            if (!verified) onCleanupUncertain?.();
+            resolve(result);
+        };
+        const disconnect = (): void => {
+            if (supervisor.connected) {
+                try {
+                    supervisor.disconnect();
+                } catch {
+                    /*
           exit handler settles
           */
-        }
-      }
-    };
-    const arm = (milliseconds: number): void => {
-      if (isFinished) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        disconnect();
-        // Never kill a supervisor that may still be settling descendants.
-        supervisor.unref();
-        finish(
-          failure("Independent command supervision did not settle."),
-          !isStartedCommand
-        );
-      }, milliseconds);
-    };
-    const cancel = (): void => {
-      // A live broker needs the supervisor's actual cancellation result.
-      // Disconnect only if delivery fails (or no command was submitted).
-      if (isStartedCommand && supervisor.connected) {
-        try {
-          supervisor.send({ type: "cancel" }, (error) => {
-            if (error) disconnect();
-          });
-        } catch {
-          disconnect();
-        }
-      } else {
-        disconnect();
-      }
-      arm(SUPERVISOR_GRACE_MS);
-    };
-    supervisor.on("error", () => {
-      disconnect();
-      if (isStartedCommand) {
-        arm(SUPERVISOR_GRACE_MS);
-      } else {
-        finish(
-          failure("Independent command supervisor failed to start."),
-          true
-        );
-      }
-    });
-    supervisor.on("message", (message: unknown) => {
-      if (
-        reply ||
-        typeof message !== "object" ||
-        message === null ||
-        !("type" in message) ||
-        message.type !== "result" ||
-        !("result" in message) ||
-        !("cleanupVerified" in message) ||
-        typeof message.cleanupVerified !== "boolean"
-      )
-        return;
-      const parsed = commandResultSchema.safeParse(message.result);
-      if (parsed.success && parsed.data.commandId === commandId)
-        reply = {
-          result: parsed.data,
-          cleanupVerified: message.cleanupVerified
+                }
+            }
         };
-    });
-    supervisor.once("exit", (code) => {
-      if (code === 0 && reply) {
-        finish(reply.result, reply.cleanupVerified);
-      } else if (isStartedCommand) {
-        finish(
-          failure(
-            "Independent command supervisor exited without verified settlement."
-          ),
-          false
-        );
-      } else {
-        finish(
-          isRecordingFailed
-            ? failure(
-                "Command supervisor could not be recorded in the workspace lease."
-              )
-            : signal.aborted
-              ? { ...failure(""), status: "cancelled" }
-              : failure("Independent command supervisor failed before launch."),
-          true
-        );
-      }
-    });
-    signal.addEventListener("abort", cancel, { once: true });
-    arm(definition.timeoutMs + SUPERVISOR_GRACE_MS);
-    try {
-      if (supervisor.pid === undefined) return;
-      // No start message can be sent until the recovery record is durable.
-      onStarted?.(supervisor.pid);
-    } catch {
-      isRecordingFailed = true;
-      disconnect();
-      arm(SUPERVISOR_GRACE_MS);
-      return;
-    }
-    if (signal.aborted) {
-      cancel();
-      return;
-    }
-    const message: SupervisedCommandStart = {
-      type: "start",
-      commandId,
-      prepared,
-      timeoutMs: definition.timeoutMs,
-      recovery: recoveryDescriptor !== undefined
-    };
-    isStartedCommand = true;
-    try {
-      supervisor.send(message, (error) => {
-        if (!error) {
-          return;
+        const arm = (milliseconds: number): void => {
+            if (isFinished) return;
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                disconnect();
+                // Never kill a supervisor that may still be settling descendants.
+                supervisor.unref();
+                finish(failure("Independent command supervision did not settle."), !isStartedCommand);
+            }, milliseconds);
+        };
+        const cancel = (): void => {
+            // A live broker needs the supervisor's actual cancellation result.
+            // Disconnect only if delivery fails (or no command was submitted).
+            if (isStartedCommand && supervisor.connected) {
+                try {
+                    supervisor.send({ type: "cancel" }, (error) => {
+                        if (error) disconnect();
+                    });
+                } catch {
+                    disconnect();
+                }
+            } else {
+                disconnect();
+            }
+            arm(SUPERVISOR_GRACE_MS);
+        };
+        supervisor.on("error", () => {
+            disconnect();
+            if (isStartedCommand) {
+                arm(SUPERVISOR_GRACE_MS);
+            } else {
+                finish(failure("Independent command supervisor failed to start."), true);
+            }
+        });
+        supervisor.on("message", (message: unknown) => {
+            if (
+                reply ||
+                typeof message !== "object" ||
+                message === null ||
+                !("type" in message) ||
+                message.type !== "result" ||
+                !("result" in message) ||
+                !("cleanupVerified" in message) ||
+                typeof message.cleanupVerified !== "boolean"
+            )
+                return;
+            const parsed = commandResultSchema.safeParse(message.result);
+            if (parsed.success && parsed.data.commandId === commandId)
+                reply = {
+                    result: parsed.data,
+                    cleanupVerified: message.cleanupVerified
+                };
+        });
+        supervisor.once("exit", (code) => {
+            if (code === 0 && reply) {
+                finish(reply.result, reply.cleanupVerified);
+            } else if (isStartedCommand) {
+                finish(failure("Independent command supervisor exited without verified settlement."), false);
+            } else {
+                finish(
+                    isRecordingFailed
+                        ? failure("Command supervisor could not be recorded in the workspace lease.")
+                        : signal.aborted
+                          ? { ...failure(""), status: "cancelled" }
+                          : failure("Independent command supervisor failed before launch."),
+                    true
+                );
+            }
+        });
+        signal.addEventListener("abort", cancel, { once: true });
+        arm(definition.timeoutMs + SUPERVISOR_GRACE_MS);
+        try {
+            if (supervisor.pid === undefined) return;
+            // No start message can be sent until the recovery record is durable.
+            onStarted?.(supervisor.pid);
+        } catch {
+            isRecordingFailed = true;
+            disconnect();
+            arm(SUPERVISOR_GRACE_MS);
+            return;
         }
+        if (signal.aborted) {
+            cancel();
+            return;
+        }
+        const message: SupervisedCommandStart = {
+            type: "start",
+            commandId,
+            prepared,
+            timeoutMs: definition.timeoutMs,
+            recovery: recoveryDescriptor !== undefined
+        };
+        isStartedCommand = true;
+        try {
+            supervisor.send(message, (error) => {
+                if (!error) {
+                    return;
+                }
 
-        disconnect();
-        arm(SUPERVISOR_GRACE_MS);
-      });
-    } catch {
-      disconnect();
-      arm(SUPERVISOR_GRACE_MS);
-    }
-  });
+                disconnect();
+                arm(SUPERVISOR_GRACE_MS);
+            });
+        } catch {
+            disconnect();
+            arm(SUPERVISOR_GRACE_MS);
+        }
+    });
 }

@@ -1,10 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import {
-  isRuleSyncTargetList,
-  parseRuleSyncFrontmatter
-} from "@simulatorlife/autodev-data/rulesync-parser";
+import { isRuleSyncTargetList, parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -23,31 +20,25 @@ local tools from the user level.
 const CURATED_SKILLS_DIR = ".curated";
 
 export function userLevelSkills(skillsRoot: string): string[] {
-  return readdirSync(skillsRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== CURATED_SKILLS_DIR)
-    .map((entry) => entry.name)
-    .filter((name) =>
-      declaresTargets(
-        readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8")
-      )
-    )
-    .sort(compareStrings);
+    return readdirSync(skillsRoot, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && entry.name !== CURATED_SKILLS_DIR)
+        .map((entry) => entry.name)
+        .filter((name) => declaresTargets(readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8")))
+        .sort(compareStrings);
 }
 
 /**
 Whether a `SKILL.md`'s frontmatter declares a top-level `targets` key.
 */
 function declaresTargets(document: string): boolean {
-  const frontmatter = parseRuleSyncFrontmatter(document);
-  if (frontmatter.kind !== "valid") {
-    throw new Error(
-      "invalid-skill-document: expected YAML frontmatter mapping"
-    );
-  }
-  const { metadata } = frontmatter;
-  if (!Object.hasOwn(metadata, "targets")) return false;
-  if (!isRuleSyncTargetList(metadata.targets)) {
-    throw new Error("invalid-skill-document: targets must be a string array");
-  }
-  return true;
+    const frontmatter = parseRuleSyncFrontmatter(document);
+    if (frontmatter.kind !== "valid") {
+        throw new Error("invalid-skill-document: expected YAML frontmatter mapping");
+    }
+    const { metadata } = frontmatter;
+    if (!Object.hasOwn(metadata, "targets")) return false;
+    if (!isRuleSyncTargetList(metadata.targets)) {
+        throw new Error("invalid-skill-document: targets must be a string array");
+    }
+    return true;
 }

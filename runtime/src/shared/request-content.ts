@@ -23,54 +23,50 @@ export const MAX_INLINE_IMAGE_CHAR_ESTIMATE = 4000;
 An image the request carries.
 */
 export type RequestImage =
-  /**
+    /**
   The request carries the image's bytes, inline.
   */
-  | {
-      readonly kind: "bytes";
-      readonly mediaType: string;
-      readonly data: string;
-    }
-  /**
+    | {
+          readonly kind: "bytes";
+          readonly mediaType: string;
+          readonly data: string;
+      }
+    /**
   The request named the image and carries none of its bytes. A bridge cannot
   hand this to its model: it has nothing to hand over.
   */
-  | { readonly kind: "reference"; readonly url: string };
+    | { readonly kind: "reference"; readonly url: string };
 
 /**
 One part of a message's content, in the order the request carried it.
 */
-export type RequestContentPart =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "image"; readonly image: RequestImage };
+export type RequestContentPart = { readonly kind: "text"; readonly text: string } | { readonly kind: "image"; readonly image: RequestImage };
 
 /**
 The image a content part carries, or null when the part carries no image.
 */
 function imageOf(part: Record<string, unknown>): RequestImage | null {
-  const isTyped = part.type === "input_image" || part.type === "image";
-  const isNamed = part.image_url !== undefined && part.image_url !== null;
-  if (!isTyped && !isNamed) return null;
-  const url = typeof part.image_url === "string" ? part.image_url : null;
-  if (url) {
-    const match = DATA_URL_PATTERN.exec(url);
-    const mediaType = match?.[1];
-    const data = match?.[2];
-    if (mediaType !== undefined && data !== undefined)
-      return { kind: "bytes", mediaType, data };
-    return { kind: "reference", url };
-  }
-  // An Anthropic-shaped part carries its bytes under `source` instead.
-  const source = isRecord(part.source) ? part.source : null;
-  if (source && source.type === "base64" && typeof source.data === "string") {
-    return {
-      kind: "bytes",
-      mediaType:
-        typeof source.media_type === "string" ? source.media_type : "image/png",
-      data: source.data
-    };
-  }
-  return { kind: "reference", url: "" };
+    const isTyped = part.type === "input_image" || part.type === "image";
+    const isNamed = part.image_url !== undefined && part.image_url !== null;
+    if (!isTyped && !isNamed) return null;
+    const url = typeof part.image_url === "string" ? part.image_url : null;
+    if (url) {
+        const match = DATA_URL_PATTERN.exec(url);
+        const mediaType = match?.[1];
+        const data = match?.[2];
+        if (mediaType !== undefined && data !== undefined) return { kind: "bytes", mediaType, data };
+        return { kind: "reference", url };
+    }
+    // An Anthropic-shaped part carries its bytes under `source` instead.
+    const source = isRecord(part.source) ? part.source : null;
+    if (source && source.type === "base64" && typeof source.data === "string") {
+        return {
+            kind: "bytes",
+            mediaType: typeof source.media_type === "string" ? source.media_type : "image/png",
+            data: source.data
+        };
+    }
+    return { kind: "reference", url: "" };
 }
 
 /**
@@ -81,24 +77,23 @@ travels the bridges' image-aware tool path, and must not make the turn that
 carries it unservable.
 */
 export function requestContentParts(content: unknown): RequestContentPart[] {
-  if (typeof content === "string") return [{ kind: "text", text: content }];
-  if (!Array.isArray(content)) return [];
-  const parts: RequestContentPart[] = [];
-  for (const part of content) {
-    if (typeof part === "string") {
-      parts.push({ kind: "text", text: part });
-      continue;
+    if (typeof content === "string") return [{ kind: "text", text: content }];
+    if (!Array.isArray(content)) return [];
+    const parts: RequestContentPart[] = [];
+    for (const part of content) {
+        if (typeof part === "string") {
+            parts.push({ kind: "text", text: part });
+            continue;
+        }
+        if (!isRecord(part)) continue;
+        const image = imageOf(part);
+        if (image) {
+            parts.push({ kind: "image", image });
+            continue;
+        }
+        if (typeof part.text === "string") parts.push({ kind: "text", text: part.text });
     }
-    if (!isRecord(part)) continue;
-    const image = imageOf(part);
-    if (image) {
-      parts.push({ kind: "image", image });
-      continue;
-    }
-    if (typeof part.text === "string")
-      parts.push({ kind: "text", text: part.text });
-  }
-  return parts;
+    return parts;
 }
 
 /**
@@ -109,15 +104,15 @@ travels the bridges' image-aware tool path, and must not make the turn that
 carries it unservable.
 */
 export function requestImages(input: unknown): RequestImage[] {
-  if (!Array.isArray(input)) return [];
-  const images: RequestImage[] = [];
-  for (const item of input) {
-    if (!isRecord(item) || !Array.isArray(item.content)) continue;
-    for (const part of requestContentParts(item.content)) {
-      if (part.kind === "image") images.push(part.image);
+    if (!Array.isArray(input)) return [];
+    const images: RequestImage[] = [];
+    for (const item of input) {
+        if (!isRecord(item) || !Array.isArray(item.content)) continue;
+        for (const part of requestContentParts(item.content)) {
+            if (part.kind === "image") images.push(part.image);
+        }
     }
-  }
-  return images;
+    return images;
 }
 
 /**
@@ -128,5 +123,5 @@ travels the bridges' image-aware tool path, and must not refuse the turn
 that carries it.
 */
 export function requestCarriesImageContent(input: unknown): boolean {
-  return requestImages(input).length > 0;
+    return requestImages(input).length > 0;
 }

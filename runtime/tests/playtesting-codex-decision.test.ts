@@ -1,23 +1,10 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-  CodexDecisionError,
-  type CodexDecisionRequest,
-  parseCodexDecisionEvents,
-  runCodexDecision
-} from "../src/playtesting/codex-decision.ts";
+import { CodexDecisionError, type CodexDecisionRequest, parseCodexDecisionEvents, runCodexDecision } from "../src/playtesting/codex-decision.ts";
 
 const NAME_ORDER = new Intl.Collator("en");
 
@@ -29,11 +16,11 @@ passes the binary almost no environment, so the record path is written into
 the script itself.
 */
 function fakeCodex(root: string, mode: FakeMode): string {
-  const record = path.join(root, "record.json");
-  const script = path.join(root, `codex-${mode}`);
-  writeFileSync(
-    script,
-    String.raw`#!/usr/bin/env node
+    const record = path.join(root, "record.json");
+    const script = path.join(root, `codex-${mode}`);
+    writeFileSync(
+        script,
+        String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
 const arguments_ = process.argv.slice(2);
@@ -69,239 +56,208 @@ process.stdin.on("end", () => {
   process.stdout.write(events.map((event) => JSON.stringify(event)).join("\n") + "\n");
 });
 `,
-    { mode: 0o755 }
-  );
-  return script;
+        { mode: 0o755 }
+    );
+    return script;
 }
 
 interface Fixture {
-  readonly root: string;
-  readonly codexHome: string;
-  readonly workspace: string;
-  readonly record: () => Record<string, unknown>;
-  readonly restore: () => void;
+    readonly root: string;
+    readonly codexHome: string;
+    readonly workspace: string;
+    readonly record: () => Record<string, unknown>;
+    readonly restore: () => void;
 }
 
 function fixture(options: { readonly login?: boolean } = {}): Fixture {
-  const root = mkdtempSync(path.join(tmpdir(), "autodev-codex-decision-"));
-  const codexHome = path.join(root, ".codex");
-  const workspace = path.join(root, "workspace");
-  mkdirSync(codexHome);
-  mkdirSync(workspace);
-  if (options.login !== false) {
-    writeFileSync(path.join(codexHome, "auth.json"), "{}\n", { mode: 0o600 });
-  }
-  const ambient = {
-    CODEX_HOME: process.env.CODEX_HOME,
-    CODEX_BIN: process.env.CODEX_BIN,
-    AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN
-  };
-  process.env.CODEX_HOME = codexHome;
-  // Runtime credentials present in the Runtime's own environment.
-  process.env.AUTODEV_CONTROL_API_TOKEN = "control-secret";
-  return {
-    root,
-    codexHome,
-    workspace,
-    record: () =>
-      JSON.parse(
-        readFileSync(path.join(root, "record.json"), "utf8")
-      ) as Record<string, unknown>,
-    restore: () => {
-      for (const [name, value] of Object.entries(ambient)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-      rmSync(root, { recursive: true, force: true });
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-codex-decision-"));
+    const codexHome = path.join(root, ".codex");
+    const workspace = path.join(root, "workspace");
+    mkdirSync(codexHome);
+    mkdirSync(workspace);
+    if (options.login !== false) {
+        writeFileSync(path.join(codexHome, "auth.json"), "{}\n", { mode: 0o600 });
     }
-  };
+    const ambient = {
+        CODEX_HOME: process.env.CODEX_HOME,
+        CODEX_BIN: process.env.CODEX_BIN,
+        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN
+    };
+    process.env.CODEX_HOME = codexHome;
+    // Runtime credentials present in the Runtime's own environment.
+    process.env.AUTODEV_CONTROL_API_TOKEN = "control-secret";
+    return {
+        root,
+        codexHome,
+        workspace,
+        record: () => JSON.parse(readFileSync(path.join(root, "record.json"), "utf8")) as Record<string, unknown>,
+        restore: () => {
+            for (const [name, value] of Object.entries(ambient)) {
+                if (value === undefined) delete process.env[name];
+                else process.env[name] = value;
+            }
+            rmSync(root, { recursive: true, force: true });
+        }
+    };
 }
 
-function request(
-  f: Fixture,
-  overrides: Partial<CodexDecisionRequest> = {}
-): CodexDecisionRequest {
-  return {
-    model: "gpt-fixture",
-    reasoningEffort: "medium",
-    instructions: "Choose one action.",
-    prompt: '{"controls":[]}',
-    image: new Uint8Array([137, 80, 78, 71]),
-    outputSchema: { type: "object", properties: {}, required: [] },
-    workspacePath: f.workspace,
-    maxOutputBytes: 64 * 1024,
-    signal: AbortSignal.timeout(30_000),
-    ...overrides
-  };
+function request(f: Fixture, overrides: Partial<CodexDecisionRequest> = {}): CodexDecisionRequest {
+    return {
+        model: "gpt-fixture",
+        reasoningEffort: "medium",
+        instructions: "Choose one action.",
+        prompt: '{"controls":[]}',
+        image: new Uint8Array([137, 80, 78, 71]),
+        outputSchema: { type: "object", properties: {}, required: [] },
+        workspacePath: f.workspace,
+        maxOutputBytes: 64 * 1024,
+        signal: AbortSignal.timeout(30_000),
+        ...overrides
+    };
 }
 
 test("a decision turn runs tool-less on the operator's linked Codex login with no Runtime credential", async () => {
-  const f = fixture();
-  try {
-    process.env.CODEX_BIN = fakeCodex(f.root, "answer");
-    const result = await runCodexDecision(request(f));
-    assert.deepEqual(result, {
-      text: '{"ok":true}',
-      usage: { inputTokens: 1200, outputTokens: 80 }
-    });
+    const f = fixture();
+    try {
+        process.env.CODEX_BIN = fakeCodex(f.root, "answer");
+        const result = await runCodexDecision(request(f));
+        assert.deepEqual(result, {
+            text: '{"ok":true}',
+            usage: { inputTokens: 1200, outputTokens: 80 }
+        });
 
-    const record = f.record();
-    const arguments_ = record.arguments_ as string[];
-    for (const flag of [
-      "exec",
-      "--ephemeral",
-      "--json",
-      "--ignore-user-config",
-      "--ignore-rules"
-    ]) {
-      assert.ok(arguments_.includes(flag), flag);
+        const record = f.record();
+        const arguments_ = record.arguments_ as string[];
+        for (const flag of ["exec", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules"]) {
+            assert.ok(arguments_.includes(flag), flag);
+        }
+        assert.equal(arguments_[arguments_.indexOf("--sandbox") + 1], "read-only");
+        assert.equal(arguments_[arguments_.indexOf("--model") + 1], "gpt-fixture");
+        assert.ok(arguments_.includes("features.shell_tool=false"));
+        assert.ok(arguments_.includes("features.multi_agent=false"));
+        assert.equal(arguments_.at(-1), "-", "the prompt is read from stdin");
+        assert.equal(record.stdin, '{"controls":[]}');
+        assert.equal(record.cwd, realpathSync(f.workspace));
+        assert.equal(record.image, Buffer.from([137, 80, 78, 71]).toString("base64"));
+
+        // The turn's system prompt is the caller's, and it offers no shell.
+        const catalog = record.catalog as {
+            readonly models: readonly Record<string, unknown>[];
+        };
+        assert.equal(catalog.models.length, 1);
+        assert.equal(catalog.models[0]?.slug, "gpt-fixture");
+        assert.equal(catalog.models[0]?.base_instructions, "Choose one action.");
+        assert.equal(catalog.models[0]?.shell_type, "disabled");
+
+        // A private home that links the operator's login and holds nothing else
+        // of theirs; no Runtime credential reaches the process.
+        const environment = record.env as Record<string, string>;
+        assert.notEqual(environment.CODEX_HOME, f.codexHome);
+        assert.equal(record.authLink, path.join(f.codexHome, "auth.json"));
+        assert.equal(environment.AUTODEV_CONTROL_API_TOKEN, undefined);
+        assert.deepEqual(
+            Object.keys(environment)
+                .filter((name) => !["PATH", "LANG", "LC_ALL", "TMPDIR"].includes(name))
+                .filter((name) => !name.startsWith("__CF") && name !== "PWD" && name !== "SHLVL" && name !== "_")
+                .sort(NAME_ORDER.compare),
+            ["CODEX_HOME", "HOME"]
+        );
+
+        // The scratch home, frame and schema are gone once the turn ends.
+        assert.equal(existsSync(String(record.scratch)), false);
+    } finally {
+        f.restore();
     }
-    assert.equal(arguments_[arguments_.indexOf("--sandbox") + 1], "read-only");
-    assert.equal(arguments_[arguments_.indexOf("--model") + 1], "gpt-fixture");
-    assert.ok(arguments_.includes("features.shell_tool=false"));
-    assert.ok(arguments_.includes("features.multi_agent=false"));
-    assert.equal(arguments_.at(-1), "-", "the prompt is read from stdin");
-    assert.equal(record.stdin, '{"controls":[]}');
-    assert.equal(record.cwd, realpathSync(f.workspace));
-    assert.equal(
-      record.image,
-      Buffer.from([137, 80, 78, 71]).toString("base64")
-    );
-
-    // The turn's system prompt is the caller's, and it offers no shell.
-    const catalog = record.catalog as {
-      readonly models: readonly Record<string, unknown>[];
-    };
-    assert.equal(catalog.models.length, 1);
-    assert.equal(catalog.models[0]?.slug, "gpt-fixture");
-    assert.equal(catalog.models[0]?.base_instructions, "Choose one action.");
-    assert.equal(catalog.models[0]?.shell_type, "disabled");
-
-    // A private home that links the operator's login and holds nothing else
-    // of theirs; no Runtime credential reaches the process.
-    const environment = record.env as Record<string, string>;
-    assert.notEqual(environment.CODEX_HOME, f.codexHome);
-    assert.equal(record.authLink, path.join(f.codexHome, "auth.json"));
-    assert.equal(environment.AUTODEV_CONTROL_API_TOKEN, undefined);
-    assert.deepEqual(
-      Object.keys(environment)
-        .filter((name) => !["PATH", "LANG", "LC_ALL", "TMPDIR"].includes(name))
-        .filter(
-          (name) =>
-            !name.startsWith("__CF") &&
-            name !== "PWD" &&
-            name !== "SHLVL" &&
-            name !== "_"
-        )
-        .sort(NAME_ORDER.compare),
-      ["CODEX_HOME", "HOME"]
-    );
-
-    // The scratch home, frame and schema are gone once the turn ends.
-    assert.equal(existsSync(String(record.scratch)), false);
-  } finally {
-    f.restore();
-  }
 });
 
 test("an unspecified reasoning effort leaves the model's own default alone", async () => {
-  const f = fixture();
-  try {
-    process.env.CODEX_BIN = fakeCodex(f.root, "answer");
-    await runCodexDecision(request(f, { reasoningEffort: null }));
-    const arguments_ = f.record().arguments_ as string[];
-    // The Router declined to name an effort, so the executor names none:
-    // an effort chosen here would be a decision made outside the policy.
-    assert.equal(
-      arguments_.some((argument) =>
-        argument.startsWith("model_reasoning_effort")
-      ),
-      false
-    );
-    // A named effort is still passed through.
-    await runCodexDecision(request(f, { reasoningEffort: "high" }));
-    const named = f.record().arguments_ as string[];
-    assert.ok(named.includes('model_reasoning_effort="high"'), named.join(" "));
-  } finally {
-    f.restore();
-  }
+    const f = fixture();
+    try {
+        process.env.CODEX_BIN = fakeCodex(f.root, "answer");
+        await runCodexDecision(request(f, { reasoningEffort: null }));
+        const arguments_ = f.record().arguments_ as string[];
+        // The Router declined to name an effort, so the executor names none:
+        // an effort chosen here would be a decision made outside the policy.
+        assert.equal(
+            arguments_.some((argument) => argument.startsWith("model_reasoning_effort")),
+            false
+        );
+        // A named effort is still passed through.
+        await runCodexDecision(request(f, { reasoningEffort: "high" }));
+        const named = f.record().arguments_ as string[];
+        assert.ok(named.includes('model_reasoning_effort="high"'), named.join(" "));
+    } finally {
+        f.restore();
+    }
 });
 
 test("a decision turn reports each way it can fail", async () => {
-  const cases: ReadonlyArray<
-    readonly [
-      FakeMode,
-      CodexDecisionError["failure"],
-      Partial<CodexDecisionRequest>
-    ]
-  > = [
-    ["turn-failed", "failed", {}],
-    ["exit-1", "failed", {}],
-    ["flood", "too-large", { maxOutputBytes: 1024 }],
-    ["hang", "aborted", { signal: AbortSignal.timeout(300) }]
-  ];
-  for (const [mode, failure, overrides] of cases) {
-    const f = fixture();
-    try {
-      process.env.CODEX_BIN = fakeCodex(f.root, mode);
-      await assert.rejects(
-        runCodexDecision(request(f, overrides)),
-        (error: unknown) =>
-          error instanceof CodexDecisionError && error.failure === failure,
-        mode
-      );
-    } finally {
-      f.restore();
+    const cases: ReadonlyArray<readonly [FakeMode, CodexDecisionError["failure"], Partial<CodexDecisionRequest>]> = [
+        ["turn-failed", "failed", {}],
+        ["exit-1", "failed", {}],
+        ["flood", "too-large", { maxOutputBytes: 1024 }],
+        ["hang", "aborted", { signal: AbortSignal.timeout(300) }]
+    ];
+    for (const [mode, failure, overrides] of cases) {
+        const f = fixture();
+        try {
+            process.env.CODEX_BIN = fakeCodex(f.root, mode);
+            await assert.rejects(
+                runCodexDecision(request(f, overrides)),
+                (error: unknown) => error instanceof CodexDecisionError && error.failure === failure,
+                mode
+            );
+        } finally {
+            f.restore();
+        }
     }
-  }
 });
 
 test("a decision turn does not start without the operator's Codex login", async () => {
-  const f = fixture({ login: false });
-  try {
-    process.env.CODEX_BIN = fakeCodex(f.root, "answer");
-    await assert.rejects(
-      runCodexDecision(request(f)),
-      (error: unknown) =>
-        error instanceof CodexDecisionError && error.failure === "unavailable"
-    );
-    assert.equal(existsSync(path.join(f.root, "record.json")), false);
-  } finally {
-    f.restore();
-  }
+    const f = fixture({ login: false });
+    try {
+        process.env.CODEX_BIN = fakeCodex(f.root, "answer");
+        await assert.rejects(
+            runCodexDecision(request(f)),
+            (error: unknown) => error instanceof CodexDecisionError && error.failure === "unavailable"
+        );
+        assert.equal(existsSync(path.join(f.root, "record.json")), false);
+    } finally {
+        f.restore();
+    }
 });
 
 test("the event stream yields the final answer and usage, ignoring noise", () => {
-  const stream = [
-    "Reading additional input from stdin...",
-    JSON.stringify({
-      type: "item.completed",
-      item: { type: "error", message: "warning" }
-    }),
-    JSON.stringify({
-      type: "item.completed",
-      item: { type: "agent_message", text: "first" }
-    }),
-    JSON.stringify({
-      type: "item.completed",
-      item: { type: "agent_message", text: "final" }
-    }),
-    JSON.stringify({
-      type: "turn.completed",
-      usage: { input_tokens: 5, output_tokens: 2 }
-    })
-  ].join("\n");
-  assert.deepEqual(parseCodexDecisionEvents(stream), {
-    text: "final",
-    usage: { inputTokens: 5, outputTokens: 2 }
-  });
-  assert.deepEqual(
-    parseCodexDecisionEvents(
-      JSON.stringify({
-        type: "turn.completed",
-        usage: { input_tokens: -1, output_tokens: 2 }
-      })
-    ),
-    { text: null, usage: null }
-  );
+    const stream = [
+        "Reading additional input from stdin...",
+        JSON.stringify({
+            type: "item.completed",
+            item: { type: "error", message: "warning" }
+        }),
+        JSON.stringify({
+            type: "item.completed",
+            item: { type: "agent_message", text: "first" }
+        }),
+        JSON.stringify({
+            type: "item.completed",
+            item: { type: "agent_message", text: "final" }
+        }),
+        JSON.stringify({
+            type: "turn.completed",
+            usage: { input_tokens: 5, output_tokens: 2 }
+        })
+    ].join("\n");
+    assert.deepEqual(parseCodexDecisionEvents(stream), {
+        text: "final",
+        usage: { inputTokens: 5, outputTokens: 2 }
+    });
+    assert.deepEqual(
+        parseCodexDecisionEvents(
+            JSON.stringify({
+                type: "turn.completed",
+                usage: { input_tokens: -1, output_tokens: 2 }
+            })
+        ),
+        { text: null, usage: null }
+    );
 });

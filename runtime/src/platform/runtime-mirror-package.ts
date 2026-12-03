@@ -23,49 +23,40 @@ The workspace manifest's export targets are relative to the package root.
 const RUNTIME_SOURCE_PREFIX = "./src/";
 
 export interface RuntimeMirrorPackageInput {
-  /**
+    /**
   The parsed `runtime/package.json` manifest.
   */
-  readonly runtimePackage: unknown;
-  /**
+    readonly runtimePackage: unknown;
+    /**
   Repository-relative paths that are materialized into the installed tree.
   */
-  readonly materialized: ReadonlySet<string>;
+    readonly materialized: ReadonlySet<string>;
 }
 
 function runtimePackageManifest(runtimePackage: unknown): {
-  readonly name: string;
-  readonly version: string | null;
-  readonly exports: Readonly<Record<string, string>>;
+    readonly name: string;
+    readonly version: string | null;
+    readonly exports: Readonly<Record<string, string>>;
 } {
-  const manifest = runtimePackage as {
-    readonly name?: unknown;
-    readonly version?: unknown;
-    readonly exports?: unknown;
-  } | null;
-  if (manifest === null || typeof manifest !== "object")
-    throw new Error("runtime-package-manifest-unreadable");
-  if (typeof manifest.name !== "string" || manifest.name.length === 0)
-    throw new Error("runtime-package-manifest-missing-name");
-  if (
-    typeof manifest.exports !== "object" ||
-    manifest.exports === null ||
-    Array.isArray(manifest.exports)
-  )
-    throw new Error("runtime-package-manifest-missing-exports");
-  const exports: Record<string, string> = {};
-  for (const [subpath, target] of Object.entries(
-    manifest.exports as Record<string, unknown>
-  )) {
-    if (typeof target !== "string")
-      throw new TypeError(`runtime-package-export-unsupported ${subpath}`);
-    exports[subpath] = target;
-  }
-  return {
-    name: manifest.name,
-    version: typeof manifest.version === "string" ? manifest.version : null,
-    exports
-  };
+    const manifest = runtimePackage as {
+        readonly name?: unknown;
+        readonly version?: unknown;
+        readonly exports?: unknown;
+    } | null;
+    if (manifest === null || typeof manifest !== "object") throw new Error("runtime-package-manifest-unreadable");
+    if (typeof manifest.name !== "string" || manifest.name.length === 0) throw new Error("runtime-package-manifest-missing-name");
+    if (typeof manifest.exports !== "object" || manifest.exports === null || Array.isArray(manifest.exports))
+        throw new Error("runtime-package-manifest-missing-exports");
+    const exports: Record<string, string> = {};
+    for (const [subpath, target] of Object.entries(manifest.exports as Record<string, unknown>)) {
+        if (typeof target !== "string") throw new TypeError(`runtime-package-export-unsupported ${subpath}`);
+        exports[subpath] = target;
+    }
+    return {
+        name: manifest.name,
+        version: typeof manifest.version === "string" ? manifest.version : null,
+        exports
+    };
 }
 
 /**
@@ -74,35 +65,30 @@ Render the installed tree's package manifest.
 The installed root is `runtime/src`, so an export target such as
 `./src/router/routing.ts` becomes `./router/routing.ts` there.
 */
-export function renderRuntimeMirrorPackage(
-  input: RuntimeMirrorPackageInput
-): string {
-  const manifest = runtimePackageManifest(input.runtimePackage);
-  const exports: Record<string, string> = {};
-  for (const [subpath, target] of Object.entries(manifest.exports)) {
-    if (!target.startsWith(RUNTIME_SOURCE_PREFIX))
-      throw new Error(`runtime-package-export-outside-source ${subpath}`);
-    const repositoryPath = path.join("runtime", target.slice(2));
-    if (!input.materialized.has(repositoryPath)) continue;
-    exports[subpath] = `./${target.slice(RUNTIME_SOURCE_PREFIX.length)}`;
-  }
-  return `${JSON.stringify(
-    {
-      name: manifest.name,
-      ...(manifest.version !== null && { version: manifest.version }),
-      type: "module",
-      exports
-    },
-    null,
-    2
-  )}\n`;
+export function renderRuntimeMirrorPackage(input: RuntimeMirrorPackageInput): string {
+    const manifest = runtimePackageManifest(input.runtimePackage);
+    const exports: Record<string, string> = {};
+    for (const [subpath, target] of Object.entries(manifest.exports)) {
+        if (!target.startsWith(RUNTIME_SOURCE_PREFIX)) throw new Error(`runtime-package-export-outside-source ${subpath}`);
+        const repositoryPath = path.join("runtime", target.slice(2));
+        if (!input.materialized.has(repositoryPath)) continue;
+        exports[subpath] = `./${target.slice(RUNTIME_SOURCE_PREFIX.length)}`;
+    }
+    return `${JSON.stringify(
+        {
+            name: manifest.name,
+            ...(manifest.version !== null && { version: manifest.version }),
+            type: "module",
+            exports
+        },
+        null,
+        2
+    )}\n`;
 }
 
 /**
 Read the workspace package manifest that the installed tree mirrors.
 */
 export function readRuntimePackageManifest(repositoryRoot: string): unknown {
-  return JSON.parse(
-    readFileSync(path.join(repositoryRoot, "runtime/package.json"), "utf8")
-  );
+    return JSON.parse(readFileSync(path.join(repositoryRoot, "runtime/package.json"), "utf8"));
 }

@@ -8,12 +8,6 @@ export * as platform from "./platform/index.ts";
 export * as playtesting from "./playtesting/index.ts";
 export * as providers from "./providers/index.ts";
 export * as router from "./router/index.ts";
-export {
-  getDefaultConcurrencyManager,
-  getDefaultPersistenceManager,
-  getDefaultRouterLifecycle,
-  ROUTES,
-  ROUTING_POLICY
-} from "./router/index.ts";
+export { getDefaultConcurrencyManager, getDefaultPersistenceManager, getDefaultRouterLifecycle, ROUTES, ROUTING_POLICY } from "./router/index.ts";
 export { getDefaultExecutionContract } from "./shared/execution-contract.ts";
 export * as telemetry from "./telemetry/index.ts";

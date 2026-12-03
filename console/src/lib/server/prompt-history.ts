@@ -31,50 +31,40 @@ const WHOLE_OFFSET_PATTERN = /^\d+$/u;
 /**
 The page of the committed history a URL names.
 */
-export function historyOffsetFromQuery(
-  value: string | readonly string[] | undefined
-): number {
-  const offset = typeof value === "string" ? value : value?.[0];
-  // A query value that is not a whole offset of zero or more is not an
-  // offset. The URL is the operator's to edit, and a page it cannot answer is
-  // not an error in the prompt.
-  if (offset === undefined || !WHOLE_OFFSET_PATTERN.test(offset)) return 0;
-  return Number(offset);
+export function historyOffsetFromQuery(value: string | readonly string[] | undefined): number {
+    const offset = typeof value === "string" ? value : value?.[0];
+    // A query value that is not a whole offset of zero or more is not an
+    // offset. The URL is the operator's to edit, and a page it cannot answer is
+    // not an error in the prompt.
+    if (offset === undefined || !WHOLE_OFFSET_PATTERN.test(offset)) return 0;
+    return Number(offset);
 }
 
 /**
 The committed revision a URL asks to open, and what to say when it cannot.
 */
 export function promptVersionSelection(
-  name: string,
-  requestedRevision: string | readonly string[] | undefined,
-  versionResult: ControlApiResult<ControlApiPromptVersionResponse> | null
+    name: string,
+    requestedRevision: string | readonly string[] | undefined,
+    versionResult: ControlApiResult<ControlApiPromptVersionResponse> | null
 ): {
-  readonly selectedVersion?: ControlApiPromptVersionResponse;
-  readonly error?: string;
+    readonly selectedVersion?: ControlApiPromptVersionResponse;
+    readonly error?: string;
 } {
-  if (requestedRevision === undefined) return {};
-  if (
-    typeof requestedRevision !== "string" ||
-    !GIT_REVISION_PATTERN.test(requestedRevision)
-  ) {
-    return { error: "Select one valid committed prompt revision." };
-  }
+    if (requestedRevision === undefined) return {};
+    if (typeof requestedRevision !== "string" || !GIT_REVISION_PATTERN.test(requestedRevision)) {
+        return { error: "Select one valid committed prompt revision." };
+    }
 
-  if (
-    versionResult?.kind === "ok" &&
-    versionResult.data.name === name &&
-    versionResult.data.versionHash === requestedRevision
-  ) {
-    return { selectedVersion: versionResult.data };
-  }
-  if (versionResult?.kind === "http-error" && versionResult.status === 404) {
+    if (versionResult?.kind === "ok" && versionResult.data.name === name && versionResult.data.versionHash === requestedRevision) {
+        return { selectedVersion: versionResult.data };
+    }
+    if (versionResult?.kind === "http-error" && versionResult.status === 404) {
+        return {
+            error: "That revision is not a committed version of this command."
+        };
+    }
     return {
-      error: "That revision is not a committed version of this command."
+        error: "The selected committed version could not be loaded; the current source is unchanged."
     };
-  }
-  return {
-    error:
-      "The selected committed version could not be loaded; the current source is unchanged."
-  };
 }

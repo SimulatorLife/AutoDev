@@ -22,41 +22,41 @@ instead of inventing the missing one.
 A filter this page was asked to apply and could not.
 */
 export interface UnappliedFilter {
-  /**
+    /**
   The query key, as it appears in the URL: `source`, `kind`.
   */
-  readonly name: string;
-  /**
+    readonly name: string;
+    /**
   What the URL carried, shortened so it cannot reflow the page.
   */
-  readonly value: string;
+    readonly value: string;
 }
 
 export interface ResolvedFilter {
-  /**
+    /**
   The value to apply. The fallback whenever nothing was applied.
   */
-  readonly value: string;
-  /**
+    readonly value: string;
+    /**
   Set only when the URL named a value outside `allowed`.
   */
-  readonly unapplied: UnappliedFilter | null;
+    readonly unapplied: UnappliedFilter | null;
 }
 
 export interface FilterSpec {
-  /**
+    /**
   The query key, as it appears in the URL.
   */
-  readonly name: string;
-  /**
+    readonly name: string;
+    /**
   Every value this page accepts. Must contain `fallback`: "all" is a real
   answer to `?source=all`, not a request for an unknown source.
   */
-  readonly allowed: readonly string[];
-  /**
+    readonly allowed: readonly string[];
+    /**
   What to apply when the URL is silent, and when it names nothing accepted.
   */
-  readonly fallback: string;
+    readonly fallback: string;
 }
 
 /**
@@ -66,24 +66,19 @@ cannot push the rest of the row off the page.
 const MAX_REPORTED_LENGTH = 40;
 
 function shorten(value: string): string {
-  return value.length > MAX_REPORTED_LENGTH
-    ? `${value.slice(0, MAX_REPORTED_LENGTH - 1)}…`
-    : value;
+    return value.length > MAX_REPORTED_LENGTH ? `${value.slice(0, MAX_REPORTED_LENGTH - 1)}…` : value;
 }
 
-export function resolveFilter(
-  raw: string | undefined,
-  spec: FilterSpec
-): ResolvedFilter {
-  const requested = (raw ?? "").trim();
-  if (requested === "") {
-    return { value: spec.fallback, unapplied: null };
-  }
-  if (spec.allowed.includes(requested)) {
-    return { value: requested, unapplied: null };
-  }
-  return {
-    value: spec.fallback,
-    unapplied: { name: spec.name, value: shorten(requested) }
-  };
+export function resolveFilter(raw: string | undefined, spec: FilterSpec): ResolvedFilter {
+    const requested = (raw ?? "").trim();
+    if (requested === "") {
+        return { value: spec.fallback, unapplied: null };
+    }
+    if (spec.allowed.includes(requested)) {
+        return { value: requested, unapplied: null };
+    }
+    return {
+        value: spec.fallback,
+        unapplied: { name: spec.name, value: shorten(requested) }
+    };
 }

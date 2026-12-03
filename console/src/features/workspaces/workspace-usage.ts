@@ -1,10 +1,7 @@
 import React from "react";
 
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
-import {
-  MUTED_META_CLASS,
-  NUMERIC_VALUE_CLASS
-} from "../../components/ui/text-classes.ts";
+import { MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 import type { UsageWorkspaceRequestSource } from "../usage/usage-api.ts";
 
 /**
@@ -29,18 +26,15 @@ way: a zero is a measurement, and a number that has not arrived is not a
 measurement of anything.
 */
 export type WorkspaceRequestReading =
-  | { readonly kind: "observed"; readonly count: number }
-  | { readonly kind: "not-observed" }
-  | { readonly kind: "unavailable" }
-  | { readonly kind: "pending" };
+    | { readonly kind: "observed"; readonly count: number }
+    | { readonly kind: "not-observed" }
+    | { readonly kind: "unavailable" }
+    | { readonly kind: "pending" };
 
 /**
 Each workspace's request reading, keyed by workspace id.
 */
-export type WorkspaceRequestLookup = ReadonlyMap<
-  string,
-  WorkspaceRequestReading
->;
+export type WorkspaceRequestLookup = ReadonlyMap<string, WorkspaceRequestReading>;
 
 /**
 Resolve one workspace's logical-request count from the Usage breakdown.
@@ -53,23 +47,16 @@ unobserved -- the truncation is why the two cases are distinguished at all.
 Requests that carried no workspace attribution belong to no workspace and
 are not counted in any of them.
 */
-function workspaceRequestReading(
-  source: UsageWorkspaceRequestSource,
-  workspaceId: string
-): WorkspaceRequestReading {
-  if (source.kind !== "observed") return { kind: source.kind };
-  const matching = source.breakdown.rows.filter(
-    (row) => row.workspace === workspaceId
-  );
-  if (matching.length > 0) {
-    return {
-      kind: "observed",
-      count: matching.reduce((total, row) => total + row.count, 0)
-    };
-  }
-  return source.breakdown.partial
-    ? { kind: "not-observed" }
-    : { kind: "observed", count: 0 };
+function workspaceRequestReading(source: UsageWorkspaceRequestSource, workspaceId: string): WorkspaceRequestReading {
+    if (source.kind !== "observed") return { kind: source.kind };
+    const matching = source.breakdown.rows.filter((row) => row.workspace === workspaceId);
+    if (matching.length > 0) {
+        return {
+            kind: "observed",
+            count: matching.reduce((total, row) => total + row.count, 0)
+        };
+    }
+    return source.breakdown.partial ? { kind: "not-observed" } : { kind: "observed", count: 0 };
 }
 
 /**
@@ -79,15 +66,12 @@ The breakdown is the whole-product one, read once for the page rather than
 per workspace: one query answers every workspace, which is what keeps this
 surface affordable.
 */
-export function workspaceRequestLookup(
-  source: UsageWorkspaceRequestSource,
-  workspaceIds: readonly string[]
-): WorkspaceRequestLookup {
-  const readings = new Map<string, WorkspaceRequestReading>();
-  for (const workspaceId of workspaceIds) {
-    readings.set(workspaceId, workspaceRequestReading(source, workspaceId));
-  }
-  return readings;
+export function workspaceRequestLookup(source: UsageWorkspaceRequestSource, workspaceIds: readonly string[]): WorkspaceRequestLookup {
+    const readings = new Map<string, WorkspaceRequestReading>();
+    for (const workspaceId of workspaceIds) {
+        readings.set(workspaceId, workspaceRequestReading(source, workspaceId));
+    }
+    return readings;
 }
 
 /**
@@ -104,46 +88,44 @@ that the cell is still being filled in. That is the difference between a
 number that is on its way and a number that will never arrive, and it is
 the difference the reader would otherwise have to guess at.
 */
-export function workspaceRequestValue(
-  reading: WorkspaceRequestReading | undefined
-): React.JSX.Element {
-  if (reading === undefined || reading.kind === "not-observed") {
+export function workspaceRequestValue(reading: WorkspaceRequestReading | undefined): React.JSX.Element {
+    if (reading === undefined || reading.kind === "not-observed") {
+        return React.createElement(
+            "span",
+            {
+                className: MUTED_META_CLASS,
+                "data-workspace-requests": "not-observed"
+            },
+            NOT_OBSERVED_LABEL
+        );
+    }
+    if (reading.kind === "unavailable") {
+        return React.createElement(
+            "span",
+            {
+                className: MUTED_META_CLASS,
+                "data-workspace-requests": "unavailable"
+            },
+            "Unavailable"
+        );
+    }
+    if (reading.kind === "pending") {
+        return React.createElement(
+            "span",
+            {
+                className: MUTED_META_CLASS,
+                "data-workspace-requests": "pending",
+                "aria-busy": "true"
+            },
+            "Pending"
+        );
+    }
     return React.createElement(
-      "span",
-      {
-        className: MUTED_META_CLASS,
-        "data-workspace-requests": "not-observed"
-      },
-      NOT_OBSERVED_LABEL
+        "span",
+        {
+            className: NUMERIC_VALUE_CLASS,
+            "data-workspace-requests": "observed"
+        },
+        String(reading.count)
     );
-  }
-  if (reading.kind === "unavailable") {
-    return React.createElement(
-      "span",
-      {
-        className: MUTED_META_CLASS,
-        "data-workspace-requests": "unavailable"
-      },
-      "Unavailable"
-    );
-  }
-  if (reading.kind === "pending") {
-    return React.createElement(
-      "span",
-      {
-        className: MUTED_META_CLASS,
-        "data-workspace-requests": "pending",
-        "aria-busy": "true"
-      },
-      "Pending"
-    );
-  }
-  return React.createElement(
-    "span",
-    {
-      className: NUMERIC_VALUE_CLASS,
-      "data-workspace-requests": "observed"
-    },
-    String(reading.count)
-  );
 }

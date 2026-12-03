@@ -7,13 +7,9 @@ Core, Runtime, and Console.
 Hard limit failure classes: the provider is completely out of quota
 or session allowance until its declared window resets.
 */
-export const PROVIDER_HARD_LIMIT_CLASSES = Object.freeze([
-  "quota_exhausted",
-  "session_limit"
-] as const);
+export const PROVIDER_HARD_LIMIT_CLASSES = Object.freeze(["quota_exhausted", "session_limit"] as const);
 
-export type ProviderHardLimitClass =
-  (typeof PROVIDER_HARD_LIMIT_CLASSES)[number];
+export type ProviderHardLimitClass = (typeof PROVIDER_HARD_LIMIT_CLASSES)[number];
 
 /**
 The failure classes that describe a condition which passes with time or cooldown.
@@ -27,40 +23,27 @@ Deliberately absent are standing facts: `authentication` (requires credential fi
 and request refusals (`invalid_model`, `unsupported_request`, `request_error`).
 */
 export const PROVIDER_TRANSIENT_FAILURE_CLASSES = Object.freeze([
-  "capacity",
-  "cooldown",
-  "overloaded",
-  "quota_exhausted",
-  "rate_limit",
-  "session_limit",
-  "throttled",
-  "timeout",
-  "tool_channel_unavailable",
-  "transient",
-  "transport",
-  "unavailable",
-  "upstream_error"
+    "capacity",
+    "cooldown",
+    "overloaded",
+    "quota_exhausted",
+    "rate_limit",
+    "session_limit",
+    "throttled",
+    "timeout",
+    "tool_channel_unavailable",
+    "transient",
+    "transport",
+    "unavailable",
+    "upstream_error"
 ] as const);
 
-export type ProviderTransientFailureClass =
-  (typeof PROVIDER_TRANSIENT_FAILURE_CLASSES)[number];
+export type ProviderTransientFailureClass = (typeof PROVIDER_TRANSIENT_FAILURE_CLASSES)[number];
 
-export function isHardLimitClass(
-  failureClass: string | null | undefined
-): boolean {
-  return (
-    typeof failureClass === "string" &&
-    (PROVIDER_HARD_LIMIT_CLASSES as readonly string[]).includes(failureClass)
-  );
+export function isHardLimitClass(failureClass: string | null | undefined): boolean {
+    return typeof failureClass === "string" && (PROVIDER_HARD_LIMIT_CLASSES as readonly string[]).includes(failureClass);
 }
 
-export function isTransientFailureClass(
-  failureClass: string | null | undefined
-): boolean {
-  return (
-    typeof failureClass === "string" &&
-    (PROVIDER_TRANSIENT_FAILURE_CLASSES as readonly string[]).includes(
-      failureClass
-    )
-  );
+export function isTransientFailureClass(failureClass: string | null | undefined): boolean {
+    return typeof failureClass === "string" && (PROVIDER_TRANSIENT_FAILURE_CLASSES as readonly string[]).includes(failureClass);
 }

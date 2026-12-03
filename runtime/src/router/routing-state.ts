@@ -18,16 +18,13 @@ import { loadRoutingConfig, RoutingPolicy } from "./routing.ts";
 const loadedRouting = loadRoutingConfig();
 
 export const ROUTING_CONFIG_FILE = loadedRouting.file;
-export const ROUTING_POLICY = new RoutingPolicy(
-  loadedRouting.config,
-  loadedRouting.file
-);
+export const ROUTING_POLICY = new RoutingPolicy(loadedRouting.config, loadedRouting.file);
 export const ROUTING_CONFIG = ROUTING_POLICY.config;
 export const ROUTES = ROUTING_POLICY.routes;
 export const ORCHESTRATOR_ALIAS = ROUTING_CONFIG.orchestrator.alias.trim();
 export const ORCHESTRATOR_TIER = ROUTING_CONFIG.orchestrator.tier;
 export const ORCHESTRATOR_REASONING_EFFORT = Object.freeze({
-  ...ROUTING_CONFIG.orchestrator.reasoningEffort
+    ...ROUTING_CONFIG.orchestrator.reasoningEffort
 });
 export const CONFIGURED_ORCHESTRATOR_MODEL = ROUTING_POLICY.orchestratorModel;
 export const CONFIGURED_SMART_MODEL = ROUTING_POLICY.smartModel;

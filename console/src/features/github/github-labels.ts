@@ -23,25 +23,20 @@ is "not observed": GitHub reported the conclusion, and a badge that said
 otherwise would be claiming the Console did not hear back when it did.
 */
 
-import {
-  NOT_OBSERVED_LABEL,
-  NOT_OBSERVED_STATUS,
-  statusBadgeLabel,
-  type StatusBadgeVariant
-} from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, statusBadgeLabel, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 
 /**
 What the Console shows for a run's outcome.
 */
 export interface GithubRunOutcome {
-  /**
+    /**
   The word on the badge.
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   The tone the badge is painted with.
   */
-  readonly variant: StatusBadgeVariant;
+    readonly variant: StatusBadgeVariant;
 }
 
 /**
@@ -53,20 +48,20 @@ and painted as a gap, which is honest, where a half-present one would be a
 claim.
 */
 const GITHUB_RUN_OUTCOME: Readonly<Record<string, GithubRunOutcome>> = {
-  success: { label: "Succeeded", variant: "ready" },
-  failure: { label: "Failed", variant: "error" },
-  timed_out: { label: "Timed out", variant: "error" },
-  cancelled: { label: "Cancelled", variant: "unavailable" },
-  skipped: { label: "Skipped", variant: "unavailable" },
-  neutral: { label: "Neutral", variant: "unavailable" },
-  stale: { label: "Stale", variant: "unavailable" },
-  action_required: { label: "Action required", variant: "unavailable" },
-  in_progress: { label: "In progress", variant: "pending" },
-  queued: { label: "Queued", variant: "pending" },
-  waiting: { label: "Waiting", variant: "pending" },
-  requested: { label: "Requested", variant: "pending" },
-  pending: { label: "Pending", variant: "pending" },
-  completed: { label: "Completed", variant: "configured" }
+    success: { label: "Succeeded", variant: "ready" },
+    failure: { label: "Failed", variant: "error" },
+    timed_out: { label: "Timed out", variant: "error" },
+    cancelled: { label: "Cancelled", variant: "unavailable" },
+    skipped: { label: "Skipped", variant: "unavailable" },
+    neutral: { label: "Neutral", variant: "unavailable" },
+    stale: { label: "Stale", variant: "unavailable" },
+    action_required: { label: "Action required", variant: "unavailable" },
+    in_progress: { label: "In progress", variant: "pending" },
+    queued: { label: "Queued", variant: "pending" },
+    waiting: { label: "Waiting", variant: "pending" },
+    requested: { label: "Requested", variant: "pending" },
+    pending: { label: "Pending", variant: "pending" },
+    completed: { label: "Completed", variant: "configured" }
 };
 
 /**
@@ -77,19 +72,16 @@ that has only a status is described by the status, because a run that is
 still going has no conclusion yet. A run with neither has reported
 nothing, which is the Console's one word for it.
 */
-export function githubRunOutcome(
-  conclusion: string | null | undefined,
-  status: string | null | undefined
-): GithubRunOutcome {
-  const code = conclusion ?? status ?? null;
-  if (code === null) {
-    return { label: NOT_OBSERVED_LABEL, variant: NOT_OBSERVED_STATUS };
-  }
-  const known = GITHUB_RUN_OUTCOME[code];
-  if (known !== undefined) return known;
-  // A conclusion the Console has no word for is spoken from its own key --
-  // "action_required" reads "Action required" -- and is painted as a gap
-  // rather than as a result. The Console cannot claim a pass or a fail for a
-  // state it has not been taught, and it cannot claim it did not hear either.
-  return { label: statusBadgeLabel(code), variant: "unavailable" };
+export function githubRunOutcome(conclusion: string | null | undefined, status: string | null | undefined): GithubRunOutcome {
+    const code = conclusion ?? status ?? null;
+    if (code === null) {
+        return { label: NOT_OBSERVED_LABEL, variant: NOT_OBSERVED_STATUS };
+    }
+    const known = GITHUB_RUN_OUTCOME[code];
+    if (known !== undefined) return known;
+    // A conclusion the Console has no word for is spoken from its own key --
+    // "action_required" reads "Action required" -- and is painted as a gap
+    // rather than as a result. The Console cannot claim a pass or a fail for a
+    // state it has not been taught, and it cannot claim it did not hear either.
+    return { label: statusBadgeLabel(code), variant: "unavailable" };
 }

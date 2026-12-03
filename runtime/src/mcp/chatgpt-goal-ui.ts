@@ -3,19 +3,19 @@ import { randomUUID } from "node:crypto";
 import type { ChatgptGoalProbeAmbiguity } from "@simulatorlife/autodev-core";
 
 import {
-  CONTINUATION_PERMIT_TTL_MS,
-  GOAL_PROBE_PERMIT_TTL_MS,
-  type GoalProbeBridgeOutcome,
-  goalProbeReceiptEvidence,
-  type GoalProbeReceiptStore,
-  type GoalProbeScope
+    CONTINUATION_PERMIT_TTL_MS,
+    GOAL_PROBE_PERMIT_TTL_MS,
+    type GoalProbeBridgeOutcome,
+    goalProbeReceiptEvidence,
+    type GoalProbeReceiptStore,
+    type GoalProbeScope
 } from "./chatgpt-goals.ts";
 
 export interface GoalContinuationPermitScope {
-  readonly conversationKey: string;
-  readonly role: string;
-  readonly workspace: string;
-  readonly session: string;
+    readonly conversationKey: string;
+    readonly role: string;
+    readonly workspace: string;
+    readonly session: string;
 }
 
 /**
@@ -30,11 +30,11 @@ export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
 export const GOAL_CONTINUE_BRIDGE_TOOL = "goal_continuation_bridge";
 
 export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
-  return tools.has(GOAL_CONTINUE_TOOL) && tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
+    return tools.has(GOAL_CONTINUE_TOOL) && tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
 }
 
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
-  return tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
+    return tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
 }
 const GOAL_UI_VERSION = "4.3.10";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
@@ -44,88 +44,84 @@ export const GOAL_UI_NAME = "AutoDev goal transport probe";
 const MAX_CONTINUATION_PERMITS = 256;
 export const GOAL_CONTINUATION_PERMIT_LIMIT = "The goal continuation permit limit is reached.";
 
-const scopeKey = (scope: GoalProbeScope) =>
-  JSON.stringify([scope.role, scope.workspace, scope.session]);
+const scopeKey = (scope: GoalProbeScope) => JSON.stringify([scope.role, scope.workspace, scope.session]);
 
-function pruneExpiredPermits(
-  permits: Map<string, { expiresAt: number }>,
-  time: number
-): void {
-  for (const [key, permit] of permits) {
-    if (permit.expiresAt <= time) permits.delete(key);
-  }
+function pruneExpiredPermits(permits: Map<string, { expiresAt: number }>, time: number): void {
+    for (const [key, permit] of permits) {
+        if (permit.expiresAt <= time) permits.delete(key);
+    }
 }
 
 /**
 A gateway generation owns the claim permit. The receipt authorizes only
 the claimed widget's report and cannot authorize a new claim.
 */
-export function createGoalProbePermits(
-  receipts: GoalProbeReceiptStore,
-  now: () => number = Date.now
-) {
-  const permits = new Map<
-    string,
-    {
-      token: string;
-      receiptId: string;
-      scope: string;
-      revision: number | null;
-      expiresAt: number;
-    }
-  >();
-  return {
-    issue(scope: GoalProbeScope, revision: number | null): string {
-      const time = now();
-      pruneExpiredPermits(permits, time);
-      const token = randomUUID();
-      const receiptId = randomUUID();
-      receipts.issue(scope.conversationKey, scope.role, receiptId, time);
-      permits.set(scope.conversationKey, {
-        token,
-        receiptId,
-        scope: scopeKey(scope),
-        revision,
-        expiresAt: time + GOAL_PROBE_PERMIT_TTL_MS
-      });
-      return token;
-    },
-    claim(scope: GoalProbeScope, token: string, revision: number | null) {
-      const time = now();
-      pruneExpiredPermits(permits, time);
-      const permit = permits.get(scope.conversationKey);
-      if (!permit || permit.token !== token ||
-        permit.scope !== scopeKey(scope) || permit.revision !== revision) return null;
-      const settlementToken = receipts.claim(scope, permit.receiptId, revision, GOAL_UI_URI, time);
-      permits.delete(scope.conversationKey);
-      return settlementToken ? { probeId: permit.receiptId, settlementToken } : null;
-    },
-    report(
-      scope: GoalProbeScope, token: string, revision: number | null, outcome: GoalProbeBridgeOutcome,
-      ambiguity?: ChatgptGoalProbeAmbiguity
-    ): boolean {
-      return receipts.report(scope, token, revision, outcome, now(), ambiguity);
-    },
-    status(conversationKey: string, role: string) {
-      const time = now();
-      pruneExpiredPermits(permits, time);
-      const receipt = receipts.get(conversationKey, role, time);
-      if (!receipt) return {
-        status: "not_observed" as const,
-        hostDelivery: "not_observed" as const,
-        widgetBridgeOutcome: "not_observed" as const
-      };
+export function createGoalProbePermits(receipts: GoalProbeReceiptStore, now: () => number = Date.now) {
+    const permits = new Map<
+        string,
+        {
+            token: string;
+            receiptId: string;
+            scope: string;
+            revision: number | null;
+            expiresAt: number;
+        }
+    >();
+    return {
+        issue(scope: GoalProbeScope, revision: number | null): string {
+            const time = now();
+            pruneExpiredPermits(permits, time);
+            const token = randomUUID();
+            const receiptId = randomUUID();
+            receipts.issue(scope.conversationKey, scope.role, receiptId, time);
+            permits.set(scope.conversationKey, {
+                token,
+                receiptId,
+                scope: scopeKey(scope),
+                revision,
+                expiresAt: time + GOAL_PROBE_PERMIT_TTL_MS
+            });
+            return token;
+        },
+        claim(scope: GoalProbeScope, token: string, revision: number | null) {
+            const time = now();
+            pruneExpiredPermits(permits, time);
+            const permit = permits.get(scope.conversationKey);
+            if (!permit || permit.token !== token || permit.scope !== scopeKey(scope) || permit.revision !== revision) return null;
+            const settlementToken = receipts.claim(scope, permit.receiptId, revision, GOAL_UI_URI, time);
+            permits.delete(scope.conversationKey);
+            return settlementToken ? { probeId: permit.receiptId, settlementToken } : null;
+        },
+        report(
+            scope: GoalProbeScope,
+            token: string,
+            revision: number | null,
+            outcome: GoalProbeBridgeOutcome,
+            ambiguity?: ChatgptGoalProbeAmbiguity
+        ): boolean {
+            return receipts.report(scope, token, revision, outcome, now(), ambiguity);
+        },
+        status(conversationKey: string, role: string) {
+            const time = now();
+            pruneExpiredPermits(permits, time);
+            const receipt = receipts.get(conversationKey, role, time);
+            if (!receipt)
+                return {
+                    status: "not_observed" as const,
+                    hostDelivery: "not_observed" as const,
+                    widgetBridgeOutcome: "not_observed" as const
+                };
 
-      const expiresAt = receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS;
-      let status: "claimed" | "issued" | "expired" | "invalidated";
-      if (receipt.claimedAt !== null) status = "claimed";
-      else if (expiresAt <= time) status = "expired";
-      else if (permits.get(conversationKey)?.receiptId === receipt.receiptId) status = "issued";
-      else status = "invalidated";
+            const expiresAt = receipt.issuedAt + GOAL_PROBE_PERMIT_TTL_MS;
+            let status: "claimed" | "issued" | "expired" | "invalidated";
+            if (receipt.claimedAt !== null) status = "claimed";
+            else if (expiresAt <= time) status = "expired";
+            else if (permits.get(conversationKey)?.receiptId === receipt.receiptId) status = "issued";
+            else status = "invalidated";
 
-      return { status, ...goalProbeReceiptEvidence(receipt) };
-    }
-  };
+            return { status, ...goalProbeReceiptEvidence(receipt) };
+        }
+    };
 }
 
 /**
@@ -134,81 +130,70 @@ dispatchId, conversation, role, workspace, session, and exact revision.
 The durable store fences replacement of a reservation when its permit is unavailable.
 */
 export function createGoalContinuationPermits(now: () => number = Date.now) {
-  const permits = new Map<
-    string,
-    {
-      dispatchId: string;
-      token: string;
-      scope: string;
-      revision: number;
-      prompt: string;
-      expiresAt: number;
-    }
-  >();
-  const hasCapacity = (scope: GoalContinuationPermitScope): boolean => {
-    pruneExpiredPermits(permits, now());
-    return permits.has(scope.conversationKey) || permits.size < MAX_CONTINUATION_PERMITS;
-  };
-  const getUnclaimedPermit = (scope: GoalContinuationPermitScope, dispatchId: string, revision: number) => {
-    const permit = permits.get(scope.conversationKey);
-    if (
-      !permit || permit.expiresAt <= now() ||
-      permit.dispatchId !== dispatchId || permit.revision !== revision || permit.scope !== scopeKey(scope)
-    ) return null;
-    return permit;
-  };
-  return {
-    hasCapacity,
-    hasUnclaimed(scope: GoalContinuationPermitScope, dispatchId: string, revision: number): boolean {
-      return getUnclaimedPermit(scope, dispatchId, revision) !== null;
-    },
-    issue(
-      scope: GoalContinuationPermitScope,
-      dispatchId: string,
-      revision: number,
-      prompt: string
-    ): string {
-      if (!hasCapacity(scope)) {
-        throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
-      }
-      const time = now();
-      const token = randomUUID();
-      permits.set(scope.conversationKey, {
-        dispatchId,
-        token,
-        scope: scopeKey(scope),
-        revision,
-        prompt,
-        expiresAt: time + CONTINUATION_PERMIT_TTL_MS
-      });
-      return token;
-    },
-    claim(
-      scope: GoalContinuationPermitScope,
-      dispatchId: string,
-      token: string,
-      revision: number
-    ): { readonly prompt: string } | null {
-      const permit = getUnclaimedPermit(scope, dispatchId, revision);
-      if (!permit || permit.token !== token) return null;
-      permits.delete(scope.conversationKey);
-      return { prompt: permit.prompt };
-    },
-    invalidate(
-      scope: GoalContinuationPermitScope,
-      attempt: { dispatchId: string } | { revision: number }
-    ): void {
-      const permit = permits.get(scope.conversationKey);
-      if (
-        permit?.scope === scopeKey(scope) &&
-        ("dispatchId" in attempt
-          ? permit.dispatchId === attempt.dispatchId
-          : permit.revision === attempt.revision)
-      ) {
-        permits.delete(scope.conversationKey);
-      }
-    }
-  };
+    const permits = new Map<
+        string,
+        {
+            dispatchId: string;
+            token: string;
+            scope: string;
+            revision: number;
+            prompt: string;
+            expiresAt: number;
+        }
+    >();
+    const hasCapacity = (scope: GoalContinuationPermitScope): boolean => {
+        pruneExpiredPermits(permits, now());
+        return permits.has(scope.conversationKey) || permits.size < MAX_CONTINUATION_PERMITS;
+    };
+    const getUnclaimedPermit = (scope: GoalContinuationPermitScope, dispatchId: string, revision: number) => {
+        const permit = permits.get(scope.conversationKey);
+        if (
+            !permit ||
+            permit.expiresAt <= now() ||
+            permit.dispatchId !== dispatchId ||
+            permit.revision !== revision ||
+            permit.scope !== scopeKey(scope)
+        )
+            return null;
+        return permit;
+    };
+    return {
+        hasCapacity,
+        hasUnclaimed(scope: GoalContinuationPermitScope, dispatchId: string, revision: number): boolean {
+            return getUnclaimedPermit(scope, dispatchId, revision) !== null;
+        },
+        issue(scope: GoalContinuationPermitScope, dispatchId: string, revision: number, prompt: string): string {
+            if (!hasCapacity(scope)) {
+                throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
+            }
+            const time = now();
+            const token = randomUUID();
+            permits.set(scope.conversationKey, {
+                dispatchId,
+                token,
+                scope: scopeKey(scope),
+                revision,
+                prompt,
+                expiresAt: time + CONTINUATION_PERMIT_TTL_MS
+            });
+            return token;
+        },
+        claim(scope: GoalContinuationPermitScope, dispatchId: string, token: string, revision: number): { readonly prompt: string } | null {
+            const permit = getUnclaimedPermit(scope, dispatchId, revision);
+            if (!permit || permit.token !== token) return null;
+            permits.delete(scope.conversationKey);
+            return { prompt: permit.prompt };
+        },
+        invalidate(scope: GoalContinuationPermitScope, attempt: { dispatchId: string } | { revision: number }): void {
+            const permit = permits.get(scope.conversationKey);
+            if (
+                permit?.scope === scopeKey(scope) &&
+                ("dispatchId" in attempt ? permit.dispatchId === attempt.dispatchId : permit.revision === attempt.revision)
+            ) {
+                permits.delete(scope.conversationKey);
+            }
+        }
+    };
 }
 
 export const GOAL_UI_HTML = `<!doctype html>

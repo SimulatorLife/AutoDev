@@ -38,7 +38,7 @@ button acts. One shared string could only ever spell one of those, and
 spelling it for the most common case gave the other two the wrong one.
 */
 export const FIELD_CONTROL_CLASS =
-  "appearance-none rounded border border-border-strong bg-input pl-3 pr-8 py-1.5 text-sm text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60 max-w-full min-w-0";
+    "appearance-none rounded border border-border-strong bg-input pl-3 pr-8 py-1.5 text-sm text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60 max-w-full min-w-0";
 
 /**
 A select is a target: clicking it opens a list of choices.
@@ -83,7 +83,7 @@ The clickable region is the whole label, which `CheckboxField` gives a 24px
 minimum so the target meets the same floor the link chips meet.
 */
 export const CHECKBOX_CONTROL_CLASS =
-  "size-4 shrink-0 cursor-pointer rounded border border-border-strong bg-input accent-accent transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60";
+    "size-4 shrink-0 cursor-pointer rounded border border-border-strong bg-input accent-accent transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60";
 
 /**
 The destructive accent, for a box that confirms an irreversible action.
@@ -104,5 +104,4 @@ range and on `/evaluations`' run-time window. Without it those two each
 spelled the grouping themselves, and a third surface would have picked
 whichever it had copied.
 */
-export const FIELD_GROUP_CLASS =
-  "flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-fg-muted";
+export const FIELD_GROUP_CLASS = "flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-fg-muted";

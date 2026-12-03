@@ -11,36 +11,18 @@ to enable these two assertions; they skip otherwise.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  deadPathLiterals,
-  hasClientTree,
-  pagesOutsideMiddleware
-} from "./openlit-path-literal-scan.ts";
+import { deadPathLiterals, hasClientTree, pagesOutsideMiddleware } from "./openlit-path-literal-scan.ts";
 
 const CLIENT = process.env.OPENLIT_CLIENT_DIR ?? "";
 const available = hasClientTree(CLIENT);
-const skip = available
-  ? false
-  : "no OpenLIT client tree (set OPENLIT_CLIENT_DIR)";
+const skip = available ? false : "no OpenLIT client tree (set OPENLIT_CLIENT_DIR)";
 
-test(
-  "every absolute path literal in the OpenLIT client resolves",
-  { skip },
-  () => {
+test("every absolute path literal in the OpenLIT client resolves", { skip }, () => {
     const dead = deadPathLiterals(CLIENT);
-    assert.deepEqual(
-      dead,
-      [],
-      `these path literals resolve to no OpenLIT route:\n${dead.join("\n")}`
-    );
-  }
-);
+    assert.deepEqual(dead, [], `these path literals resolve to no OpenLIT route:\n${dead.join("\n")}`);
+});
 
 test("every OpenLIT page runs through the middleware matcher", { skip }, () => {
-  const uncovered = pagesOutsideMiddleware(CLIENT);
-  assert.deepEqual(
-    uncovered,
-    [],
-    `these pages are not in src/middleware.ts config.matcher:\n${uncovered.join("\n")}`
-  );
+    const uncovered = pagesOutsideMiddleware(CLIENT);
+    assert.deepEqual(uncovered, [], `these pages are not in src/middleware.ts config.matcher:\n${uncovered.join("\n")}`);
 });

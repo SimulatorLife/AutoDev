@@ -29,61 +29,25 @@ autodev.agent.role are attached only after value validation (non-empty,
 non-"unattributed", trimmed, bounded length).
 */
 
-import {
-  type Context,
-  context,
-  type Meter,
-  metrics,
-  propagation,
-  type Span,
-  SpanKind,
-  SpanStatusCode,
-  trace,
-  type Tracer
-} from "@opentelemetry/api";
-import {
-  AggregationTemporalityPreference,
-  OTLPMetricExporter
-} from "@opentelemetry/exporter-metrics-otlp-http";
+import { type Context, context, type Meter, metrics, propagation, type Span, SpanKind, SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
+import { AggregationTemporalityPreference, OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
-import {
-  type InMemoryMetricExporter,
-  MeterProvider,
-  type MetricReader,
-  PeriodicExportingMetricReader
-} from "@opentelemetry/sdk-metrics";
-import type {
-  ReadableSpan,
-  SpanExporter,
-  TracerProvider
-} from "@opentelemetry/sdk-trace";
+import { type InMemoryMetricExporter, MeterProvider, type MetricReader, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
+import type { ReadableSpan, SpanExporter, TracerProvider } from "@opentelemetry/sdk-trace";
 // Stable attribute keys come from the semantic-conventions index.
+import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions";
 import {
-  ATTR_SERVICE_NAME,
-  ATTR_SERVICE_VERSION
-} from "@opentelemetry/semantic-conventions";
-import {
-  ATTR_AUTODEV_CLIENT_SURFACE,
-  type ClientSurface,
-  isClientSurface,
-  type RouterAllocationOutcome,
-  type RouterAllocationReason,
-  safeAutoDevSessionId
+    ATTR_AUTODEV_CLIENT_SURFACE,
+    type ClientSurface,
+    isClientSurface,
+    type RouterAllocationOutcome,
+    type RouterAllocationReason,
+    safeAutoDevSessionId
 } from "@simulatorlife/autodev-core";
-import {
-  readOtlpHeaders,
-  readOtlpMetricEndpoint,
-  readOtlpTraceEndpoint
-} from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
+import { readOtlpHeaders, readOtlpMetricEndpoint, readOtlpTraceEndpoint } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
 import type { ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
-import {
-  safeAutoDevAgentRole,
-  safeAutoDevWorkspaceKey
-} from "@simulatorlife/autodev-runtime/telemetry/resource-context";
-import {
-  buildOtlpSpanProcessors,
-  registerTracerProvider
-} from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
+import { safeAutoDevAgentRole, safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import { SKILL_READ_SOURCE } from "../shared/skill-read-observation.ts";
 import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
@@ -98,10 +62,8 @@ const ATTR_GEN_AI_OPERATION_NAME = "gen_ai.operation.name" as const;
 const ATTR_GEN_AI_PROVIDER_NAME = "gen_ai.provider.name" as const;
 const ATTR_GEN_AI_REQUEST_MODEL = "gen_ai.request.model" as const;
 const ATTR_GEN_AI_RESPONSE_MODEL = "gen_ai.response.model" as const;
-const ATTR_GEN_AI_RESPONSE_FINISH_REASONS =
-  "gen_ai.response.finish_reasons" as const;
-const ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS =
-  "gen_ai.usage.cache_read.input_tokens" as const;
+const ATTR_GEN_AI_RESPONSE_FINISH_REASONS = "gen_ai.response.finish_reasons" as const;
+const ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS = "gen_ai.usage.cache_read.input_tokens" as const;
 const ATTR_GEN_AI_USAGE_INPUT_TOKENS = "gen_ai.usage.input_tokens" as const;
 const ATTR_GEN_AI_USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens" as const;
 const ATTR_HTTP_RESPONSE_STATUS_CODE = "http.response.status_code" as const;
@@ -140,10 +102,7 @@ identity existed. Both are facts worth querying; a downstream breakdown must
 be able to exclude the unattributed ones rather than average over them.
 */
 export const ATTR_AUTODEV_GIT_ATTRIBUTION = "autodev.git.attribution" as const;
-export const GIT_ATTRIBUTION_VALUES = Object.freeze([
-  "commit_identity",
-  "unattributed"
-] as const);
+export const GIT_ATTRIBUTION_VALUES = Object.freeze(["commit_identity", "unattributed"] as const);
 /**
 Process-local commit-idempotency bound. A commit observed by two producers
 (a session and a later reconciliation pass) must still be counted once.
@@ -152,28 +111,26 @@ const MAX_TRACKED_GIT_COMMITS = 1000;
 const trackedGitCommits = new Set<string>();
 
 function claimGitCommit(commit: string): boolean {
-  if (trackedGitCommits.has(commit)) return false;
-  trackedGitCommits.add(commit);
-  if (trackedGitCommits.size > MAX_TRACKED_GIT_COMMITS) {
-    const oldest = trackedGitCommits.values().next().value;
-    if (oldest !== undefined) trackedGitCommits.delete(oldest);
-  }
-  return true;
+    if (trackedGitCommits.has(commit)) return false;
+    trackedGitCommits.add(commit);
+    if (trackedGitCommits.size > MAX_TRACKED_GIT_COMMITS) {
+        const oldest = trackedGitCommits.values().next().value;
+        if (oldest !== undefined) trackedGitCommits.delete(oldest);
+    }
+    return true;
 }
 
 /**
 Test seam: the commit dedup set is process-wide and must be resettable.
 */
 export function resetTrackedGitCommitsForTest(): void {
-  trackedGitCommits.clear();
+    trackedGitCommits.clear();
 }
 
 const METRIC_GEN_AI_CLIENT_TOKEN_USAGE = "gen_ai.client.token.usage";
-const METRIC_GEN_AI_CLIENT_OPERATION_DURATION =
-  "gen_ai.client.operation.duration";
+const METRIC_GEN_AI_CLIENT_OPERATION_DURATION = "gen_ai.client.operation.duration";
 const METRIC_LOGICAL_REQUEST_COUNT = "autodev.router.logical_requests";
-const METRIC_LOGICAL_REQUEST_DURATION =
-  "autodev.router.logical_request.duration";
+const METRIC_LOGICAL_REQUEST_DURATION = "autodev.router.logical_request.duration";
 const METRIC_CACHE_READ_TOKENS = "autodev.gen_ai.cache_read.input_tokens";
 const METRIC_SKILL_EVENTS = "autodev.skill.events";
 /**
@@ -194,115 +151,110 @@ export const ATTR_AUTODEV_PROVIDER_PHASE = "autodev.provider.phase" as const;
 /**
 Seconds the attempt waited before the provider took it.
 */
-export const ATTR_AUTODEV_PROVIDER_QUEUE_DURATION =
-  "autodev.provider.queue.duration" as const;
+export const ATTR_AUTODEV_PROVIDER_QUEUE_DURATION = "autodev.provider.queue.duration" as const;
 /**
 Seconds the provider spent on the attempt once it had it.
 */
-export const ATTR_AUTODEV_PROVIDER_SITE_DURATION =
-  "autodev.provider.site.duration" as const;
+export const ATTR_AUTODEV_PROVIDER_SITE_DURATION = "autodev.provider.site.duration" as const;
 
 const TRACER_NAME = "autodev.router";
 const TRACER_VERSION = "1.0.0";
 const SERVICE_NAME = "autodev-router";
 const ATTR_VALUE_MAX_LENGTH = 64;
 const METRIC_AGENT_ROLES = new Set([
-  "orchestrator",
-  "subagent",
-  "worker",
-  "explorer",
-  "docs-researcher",
-  "validator",
-  "default",
-  "smart",
-  "browser-tester",
-  "playtester",
-  "playtest-analyst"
+    "orchestrator",
+    "subagent",
+    "worker",
+    "explorer",
+    "docs-researcher",
+    "validator",
+    "default",
+    "smart",
+    "browser-tester",
+    "playtester",
+    "playtest-analyst"
 ]);
 
 interface RouterTelemetryState {
-  tracer: Tracer;
-  provider: TracerProvider | null;
-  meterProvider: MeterProvider | null;
-  meter: Meter | null;
-  metricReaderForTest: MetricReader | null;
-  testExporter: SpanExporter | null;
-  initialized: boolean;
-  metricsInitialized: boolean;
-  otlpExporterInstalled: boolean;
+    tracer: Tracer;
+    provider: TracerProvider | null;
+    meterProvider: MeterProvider | null;
+    meter: Meter | null;
+    metricReaderForTest: MetricReader | null;
+    testExporter: SpanExporter | null;
+    initialized: boolean;
+    metricsInitialized: boolean;
+    otlpExporterInstalled: boolean;
 }
 
 const state: RouterTelemetryState = {
-  tracer: trace.getTracer(TRACER_NAME, TRACER_VERSION),
-  provider: null,
-  meterProvider: null,
-  meter: null,
-  metricReaderForTest: null,
-  testExporter: null,
-  initialized: false,
-  metricsInitialized: false,
-  otlpExporterInstalled: false
+    tracer: trace.getTracer(TRACER_NAME, TRACER_VERSION),
+    provider: null,
+    meterProvider: null,
+    meter: null,
+    metricReaderForTest: null,
+    testExporter: null,
+    initialized: false,
+    metricsInitialized: false,
+    otlpExporterInstalled: false
 };
 
 interface AttemptMetricContext {
-  attributes: Record<string, string>;
-  startedAt: number;
+    attributes: Record<string, string>;
+    startedAt: number;
 }
 
 interface LogicalMetricContext {
-  attributes: Record<string, string>;
-  startedAt: number;
-  requestId: string | null;
+    attributes: Record<string, string>;
+    startedAt: number;
+    requestId: string | null;
 }
 
 const attemptMetricContexts = new WeakMap<Span, AttemptMetricContext>();
 const logicalMetricContexts = new WeakMap<Span, LogicalMetricContext>();
 
 interface RouterMetricInstruments {
-  logicalRequests: ReturnType<Meter["createCounter"]>;
-  logicalRequestDuration: ReturnType<Meter["createHistogram"]>;
-  genAiOperationDuration: ReturnType<Meter["createHistogram"]>;
-  providerPhaseDuration: ReturnType<Meter["createHistogram"]>;
-  genAiTokenUsage: ReturnType<Meter["createHistogram"]>;
-  cacheReadTokens: ReturnType<Meter["createHistogram"]>;
-  skillEvents: ReturnType<Meter["createCounter"]>;
-  agentLaunches: ReturnType<Meter["createCounter"]>;
-  gitCommits: ReturnType<Meter["createCounter"]>;
-  gitFilesChanged: ReturnType<Meter["createCounter"]>;
-  gitFilesAdded: ReturnType<Meter["createCounter"]>;
-  gitFilesDeleted: ReturnType<Meter["createCounter"]>;
-  gitLinesAdded: ReturnType<Meter["createCounter"]>;
-  gitLinesRemoved: ReturnType<Meter["createCounter"]>;
+    logicalRequests: ReturnType<Meter["createCounter"]>;
+    logicalRequestDuration: ReturnType<Meter["createHistogram"]>;
+    genAiOperationDuration: ReturnType<Meter["createHistogram"]>;
+    providerPhaseDuration: ReturnType<Meter["createHistogram"]>;
+    genAiTokenUsage: ReturnType<Meter["createHistogram"]>;
+    cacheReadTokens: ReturnType<Meter["createHistogram"]>;
+    skillEvents: ReturnType<Meter["createCounter"]>;
+    agentLaunches: ReturnType<Meter["createCounter"]>;
+    gitCommits: ReturnType<Meter["createCounter"]>;
+    gitFilesChanged: ReturnType<Meter["createCounter"]>;
+    gitFilesAdded: ReturnType<Meter["createCounter"]>;
+    gitFilesDeleted: ReturnType<Meter["createCounter"]>;
+    gitLinesAdded: ReturnType<Meter["createCounter"]>;
+    gitLinesRemoved: ReturnType<Meter["createCounter"]>;
 }
 
 let instruments: RouterMetricInstruments | null = null;
 
 function safeTrim(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > ATTR_VALUE_MAX_LENGTH)
-    return null;
-  return trimmed;
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || trimmed.length > ATTR_VALUE_MAX_LENGTH) return null;
+    return trimmed;
 }
 
-export function safeProviderName(
-  provider: string | null | undefined
-): string | null {
-  return safeTrim(provider);
+export function safeProviderName(provider: string | null | undefined): string | null {
+    return safeTrim(provider);
 }
 
 export function safeModelName(model: string | null | undefined): string | null {
-  return safeTrim(model);
+    return safeTrim(model);
 }
 
 function logTelemetryError(message: string): void {
-  try {
-    process.stderr.write(`[autodev-telemetry] ${message}\n`);
-  } catch {
-    /*
+    try {
+        process.stderr.write(`[autodev-telemetry] ${message}\n`);
+    } catch {
+        /*
     ignore
     */
-  }
+    }
 }
 
 /**
@@ -311,211 +263,184 @@ readings. Keep the Router's OTLP stream cumulative even if a process-wide
 temporality preference requests delta data, which has different window
 boundary semantics.
 */
-export function createOtlpMetricExporter(
-  endpoint: string,
-  headers: Record<string, string>
-): OTLPMetricExporter {
-  return new OTLPMetricExporter({
-    url: endpoint,
-    headers,
-    temporalityPreference: AggregationTemporalityPreference.CUMULATIVE
-  });
+export function createOtlpMetricExporter(endpoint: string, headers: Record<string, string>): OTLPMetricExporter {
+    return new OTLPMetricExporter({
+        url: endpoint,
+        headers,
+        temporalityPreference: AggregationTemporalityPreference.CUMULATIVE
+    });
 }
 
 function createOtlpMetricReader(): MetricReader | null {
-  const endpoint = readOtlpMetricEndpoint();
-  if (!endpoint) return null;
-  try {
-    return new PeriodicExportingMetricReader({
-      exporter: createOtlpMetricExporter(endpoint, readOtlpHeaders("metrics")),
-      exportIntervalMillis: 60_000,
-      exportTimeoutMillis: 10_000,
-      cardinalityLimits: { default: 500 }
-    });
-  } catch {
-    logTelemetryError("otlp_metric_exporter_configuration_failed");
-    return null;
-  }
+    const endpoint = readOtlpMetricEndpoint();
+    if (!endpoint) return null;
+    try {
+        return new PeriodicExportingMetricReader({
+            exporter: createOtlpMetricExporter(endpoint, readOtlpHeaders("metrics")),
+            exportIntervalMillis: 60_000,
+            exportTimeoutMillis: 10_000,
+            cardinalityLimits: { default: 500 }
+        });
+    } catch {
+        logTelemetryError("otlp_metric_exporter_configuration_failed");
+        return null;
+    }
 }
 
 function initializeMetrics(): void {
-  if (state.metricsInitialized) return;
-  state.metricsInitialized = true;
-  // A test reader replaces the OTLP reader, as the test span exporter does.
-  const reader = state.metricReaderForTest ?? createOtlpMetricReader();
-  const readers = reader === null ? [] : [reader];
-  try {
-    if (readers.length === 0) {
-      state.meter = metrics.getMeter(TRACER_NAME, TRACER_VERSION);
-    } else {
-      state.meterProvider = new MeterProvider({
-        resource: resourceFromAttributes({
-          [ATTR_SERVICE_NAME]: SERVICE_NAME,
-          [ATTR_SERVICE_VERSION]: TRACER_VERSION
-        }),
-        readers
-      });
-      if (!metrics.setGlobalMeterProvider(state.meterProvider)) {
-        logTelemetryError("global_meter_provider_already_registered");
-      }
-      state.meter = state.meterProvider.getMeter(TRACER_NAME, TRACER_VERSION);
+    if (state.metricsInitialized) return;
+    state.metricsInitialized = true;
+    // A test reader replaces the OTLP reader, as the test span exporter does.
+    const reader = state.metricReaderForTest ?? createOtlpMetricReader();
+    const readers = reader === null ? [] : [reader];
+    try {
+        if (readers.length === 0) {
+            state.meter = metrics.getMeter(TRACER_NAME, TRACER_VERSION);
+        } else {
+            state.meterProvider = new MeterProvider({
+                resource: resourceFromAttributes({
+                    [ATTR_SERVICE_NAME]: SERVICE_NAME,
+                    [ATTR_SERVICE_VERSION]: TRACER_VERSION
+                }),
+                readers
+            });
+            if (!metrics.setGlobalMeterProvider(state.meterProvider)) {
+                logTelemetryError("global_meter_provider_already_registered");
+            }
+            state.meter = state.meterProvider.getMeter(TRACER_NAME, TRACER_VERSION);
+        }
+        instruments = createMetricInstruments(state.meter);
+    } catch {
+        state.meterProvider = null;
+        state.meter = metrics.getMeter(TRACER_NAME, TRACER_VERSION);
+        instruments = createMetricInstruments(state.meter);
+        logTelemetryError("metric_provider_initialization_failed");
     }
-    instruments = createMetricInstruments(state.meter);
-  } catch {
-    state.meterProvider = null;
-    state.meter = metrics.getMeter(TRACER_NAME, TRACER_VERSION);
-    instruments = createMetricInstruments(state.meter);
-    logTelemetryError("metric_provider_initialization_failed");
-  }
 }
 
 function createMetricInstruments(meter: Meter): RouterMetricInstruments {
-  return {
-    logicalRequests: meter.createCounter(METRIC_LOGICAL_REQUEST_COUNT, {
-      description: "Logical routed requests completed by the AutoDev router.",
-      unit: "{request}"
-    }),
-    logicalRequestDuration: meter.createHistogram(
-      METRIC_LOGICAL_REQUEST_DURATION,
-      {
-        description:
-          "End-to-end duration of one AutoDev logical routed request.",
-        unit: "s"
-      }
-    ),
-    genAiOperationDuration: meter.createHistogram(
-      METRIC_GEN_AI_CLIENT_OPERATION_DURATION,
-      {
-        description: "Duration of one physical GenAI provider/model operation.",
-        unit: "s"
-      }
-    ),
-    providerPhaseDuration: meter.createHistogram(
-      METRIC_PROVIDER_PHASE_DURATION,
-      {
-        description:
-          "Time one provider attempt spent in each phase a bridge reports: queued for the provider, then on it.",
-        unit: "s"
-      }
-    ),
-    genAiTokenUsage: meter.createHistogram(METRIC_GEN_AI_CLIENT_TOKEN_USAGE, {
-      description:
-        "Number of input or output tokens used by one GenAI operation.",
-      unit: "token"
-    }),
-    cacheReadTokens: meter.createHistogram(METRIC_CACHE_READ_TOKENS, {
-      description: "Reported cached input tokens, a subset of input tokens.",
-      unit: "token"
-    }),
-    skillEvents: meter.createCounter(METRIC_SKILL_EVENTS, {
-      description:
-        "Accepted AutoDev skill lifecycle observations; skill names are intentionally excluded from metric dimensions.",
-      unit: "{event}"
-    }),
-    agentLaunches: meter.createCounter(METRIC_AGENT_LAUNCHES, {
-      description:
-        "Root and child agent launch attempts by stage; each attempt reaches each stage at most once.",
-      unit: "{attempt}"
-    }),
-    gitCommits: meter.createCounter(METRIC_GIT_COMMITS, {
-      description: "Commits created by AutoDev-managed agent work.",
-      unit: "{commit}"
-    }),
-    gitFilesChanged: meter.createCounter(METRIC_GIT_FILES_CHANGED, {
-      description:
-        "Distinct paths touched by a commit (added, deleted, modified, or renamed).",
-      unit: "{file}"
-    }),
-    gitFilesAdded: meter.createCounter(METRIC_GIT_FILES_ADDED, {
-      description: "Paths added by a commit; a subset of files changed.",
-      unit: "{file}"
-    }),
-    gitFilesDeleted: meter.createCounter(METRIC_GIT_FILES_DELETED, {
-      description: "Paths deleted by a commit; a subset of files changed.",
-      unit: "{file}"
-    }),
-    gitLinesAdded: meter.createCounter(METRIC_GIT_LINES_ADDED, {
-      description: "Lines inserted by a commit, as reported by git numstat.",
-      unit: "{line}"
-    }),
-    gitLinesRemoved: meter.createCounter(METRIC_GIT_LINES_REMOVED, {
-      description: "Lines deleted by a commit, as reported by git numstat.",
-      unit: "{line}"
-    })
-  };
+    return {
+        logicalRequests: meter.createCounter(METRIC_LOGICAL_REQUEST_COUNT, {
+            description: "Logical routed requests completed by the AutoDev router.",
+            unit: "{request}"
+        }),
+        logicalRequestDuration: meter.createHistogram(METRIC_LOGICAL_REQUEST_DURATION, {
+            description: "End-to-end duration of one AutoDev logical routed request.",
+            unit: "s"
+        }),
+        genAiOperationDuration: meter.createHistogram(METRIC_GEN_AI_CLIENT_OPERATION_DURATION, {
+            description: "Duration of one physical GenAI provider/model operation.",
+            unit: "s"
+        }),
+        providerPhaseDuration: meter.createHistogram(METRIC_PROVIDER_PHASE_DURATION, {
+            description: "Time one provider attempt spent in each phase a bridge reports: queued for the provider, then on it.",
+            unit: "s"
+        }),
+        genAiTokenUsage: meter.createHistogram(METRIC_GEN_AI_CLIENT_TOKEN_USAGE, {
+            description: "Number of input or output tokens used by one GenAI operation.",
+            unit: "token"
+        }),
+        cacheReadTokens: meter.createHistogram(METRIC_CACHE_READ_TOKENS, {
+            description: "Reported cached input tokens, a subset of input tokens.",
+            unit: "token"
+        }),
+        skillEvents: meter.createCounter(METRIC_SKILL_EVENTS, {
+            description: "Accepted AutoDev skill lifecycle observations; skill names are intentionally excluded from metric dimensions.",
+            unit: "{event}"
+        }),
+        agentLaunches: meter.createCounter(METRIC_AGENT_LAUNCHES, {
+            description: "Root and child agent launch attempts by stage; each attempt reaches each stage at most once.",
+            unit: "{attempt}"
+        }),
+        gitCommits: meter.createCounter(METRIC_GIT_COMMITS, {
+            description: "Commits created by AutoDev-managed agent work.",
+            unit: "{commit}"
+        }),
+        gitFilesChanged: meter.createCounter(METRIC_GIT_FILES_CHANGED, {
+            description: "Distinct paths touched by a commit (added, deleted, modified, or renamed).",
+            unit: "{file}"
+        }),
+        gitFilesAdded: meter.createCounter(METRIC_GIT_FILES_ADDED, {
+            description: "Paths added by a commit; a subset of files changed.",
+            unit: "{file}"
+        }),
+        gitFilesDeleted: meter.createCounter(METRIC_GIT_FILES_DELETED, {
+            description: "Paths deleted by a commit; a subset of files changed.",
+            unit: "{file}"
+        }),
+        gitLinesAdded: meter.createCounter(METRIC_GIT_LINES_ADDED, {
+            description: "Lines inserted by a commit, as reported by git numstat.",
+            unit: "{line}"
+        }),
+        gitLinesRemoved: meter.createCounter(METRIC_GIT_LINES_REMOVED, {
+            description: "Lines deleted by a commit, as reported by git numstat.",
+            unit: "{line}"
+        })
+    };
 }
 
 function elapsedSeconds(startedAt: number): number {
-  return Math.max(0, (performance.now() - startedAt) / 1000);
+    return Math.max(0, (performance.now() - startedAt) / 1000);
 }
 
 function metricRole(role: string | null | undefined): string | null {
-  const safeRole = safeAutoDevAgentRole(role);
-  return safeRole && METRIC_AGENT_ROLES.has(safeRole) ? safeRole : null;
+    const safeRole = safeAutoDevAgentRole(role);
+    return safeRole && METRIC_AGENT_ROLES.has(safeRole) ? safeRole : null;
 }
 
 function metricAttributes(options: {
-  provider?: string | null | undefined;
-  model?: string | null | undefined;
-  workspace?: { key?: string | null | undefined } | null | undefined;
-  role?: string | null | undefined;
-  providerRole?: string | null | undefined;
-  clientSurface?: ClientSurface | null | undefined;
+    provider?: string | null | undefined;
+    model?: string | null | undefined;
+    workspace?: { key?: string | null | undefined } | null | undefined;
+    role?: string | null | undefined;
+    providerRole?: string | null | undefined;
+    clientSurface?: ClientSurface | null | undefined;
 }): Record<string, string> {
-  const attributes: Record<string, string> = {};
-  const provider = safeProviderName(options.provider);
-  const model = safeModelName(options.model);
-  const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
-  const role = metricRole(options.role);
-  if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
-  if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
-  if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-  if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-  if (
-    options.providerRole === "orchestrator" ||
-    options.providerRole === "subagent"
-  ) {
-    attributes["autodev.router.provider_role"] = options.providerRole;
-  }
-  if (options.clientSurface !== undefined) {
-    attributes[ATTR_AUTODEV_CLIENT_SURFACE] = safeMetricLabel(
-      isClientSurface(options.clientSurface) ? options.clientSurface : null,
-      "unknown"
-    );
-  }
-  return attributes;
+    const attributes: Record<string, string> = {};
+    const provider = safeProviderName(options.provider);
+    const model = safeModelName(options.model);
+    const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
+    const role = metricRole(options.role);
+    if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
+    if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
+    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+    if (options.providerRole === "orchestrator" || options.providerRole === "subagent") {
+        attributes["autodev.router.provider_role"] = options.providerRole;
+    }
+    if (options.clientSurface !== undefined) {
+        attributes[ATTR_AUTODEV_CLIENT_SURFACE] = safeMetricLabel(isClientSurface(options.clientSurface) ? options.clientSurface : null, "unknown");
+    }
+    return attributes;
 }
 
-function recordTokenMetrics(
-  attributes: Record<string, string>,
-  usage: AttemptUsage | null | undefined
-): void {
-  if (!instruments || !usage) return;
-  const input = finiteTokenCount(usage.input);
-  const output = finiteTokenCount(usage.output);
-  const cacheRead = finiteTokenCount(usage.cacheRead);
-  if (input !== null) {
-    instruments.genAiTokenUsage.record(input, {
-      ...attributes,
-      [ATTR_GEN_AI_TOKEN_TYPE]: "input"
-    });
-  }
-  if (output !== null) {
-    instruments.genAiTokenUsage.record(output, {
-      ...attributes,
-      [ATTR_GEN_AI_TOKEN_TYPE]: "output"
-    });
-  }
-  if (cacheRead !== null && input !== null && cacheRead <= input) {
-    instruments.cacheReadTokens.record(cacheRead, attributes);
-  }
+function recordTokenMetrics(attributes: Record<string, string>, usage: AttemptUsage | null | undefined): void {
+    if (!instruments || !usage) return;
+    const input = finiteTokenCount(usage.input);
+    const output = finiteTokenCount(usage.output);
+    const cacheRead = finiteTokenCount(usage.cacheRead);
+    if (input !== null) {
+        instruments.genAiTokenUsage.record(input, {
+            ...attributes,
+            [ATTR_GEN_AI_TOKEN_TYPE]: "input"
+        });
+    }
+    if (output !== null) {
+        instruments.genAiTokenUsage.record(output, {
+            ...attributes,
+            [ATTR_GEN_AI_TOKEN_TYPE]: "output"
+        });
+    }
+    if (cacheRead !== null && input !== null && cacheRead <= input) {
+        instruments.cacheReadTokens.record(cacheRead, attributes);
+    }
 }
 
 /**
 Exported for deterministic tests and runtime diagnostics; contains no secret.
 */
 export function isOtlpExporterInstalled(): boolean {
-  return state.otlpExporterInstalled;
+    return state.otlpExporterInstalled;
 }
 
 /**
@@ -524,37 +449,31 @@ Production does not call this; the test suite uses one in-memory exporter
 and resets its contents between cases rather than replacing the global SDK.
 */
 export function setTelemetryExporter(exporter: SpanExporter | null): void {
-  if (state.initialized) {
-    throw new Error(
-      "The telemetry test exporter must be set before the first span."
-    );
-  }
-  state.testExporter = exporter;
+    if (state.initialized) {
+        throw new Error("The telemetry test exporter must be set before the first span.");
+    }
+    state.testExporter = exporter;
 }
 
 /**
 Configure one in-memory metrics exporter before the first telemetry event.
 */
-export function setTelemetryMetricExporterForTest(
-  exporter: InMemoryMetricExporter
-): void {
-  if (state.metricsInitialized) {
-    throw new Error(
-      "The telemetry test metric exporter must be set before the first telemetry event."
-    );
-  }
-  state.metricReaderForTest = new PeriodicExportingMetricReader({
-    exporter,
-    exportIntervalMillis: 60_000
-  });
+export function setTelemetryMetricExporterForTest(exporter: InMemoryMetricExporter): void {
+    if (state.metricsInitialized) {
+        throw new Error("The telemetry test metric exporter must be set before the first telemetry event.");
+    }
+    state.metricReaderForTest = new PeriodicExportingMetricReader({
+        exporter,
+        exportIntervalMillis: 60_000
+    });
 }
 
 export async function flushTelemetryMetrics(): Promise<void> {
-  try {
-    await state.meterProvider?.forceFlush();
-  } catch {
-    logTelemetryError("metric_export_flush_failed");
-  }
+    try {
+        await state.meterProvider?.forceFlush();
+    } catch {
+        logTelemetryError("metric_export_flush_failed");
+    }
 }
 
 /**
@@ -564,83 +483,75 @@ remains in place. Exporter initialization is non-blocking with respect to
 provider requests; BatchSpanProcessor sends spans asynchronously.
 */
 export function ensureOtelInitialized(): Tracer {
-  if (state.initialized) return state.tracer;
-  state.initialized = true;
-  initializeMetrics();
-  try {
-    const built = buildOtlpSpanProcessors({
-      endpoint: readOtlpTraceEndpoint(),
-      headers: readOtlpHeaders("traces"),
-      testExporter: state.testExporter,
-      onExporterError: () =>
-        logTelemetryError("otlp_exporter_configuration_failed")
-    });
-    state.otlpExporterInstalled = built.hasOtlpExporter;
-    const spanProcessors = built.processors;
-    if (spanProcessors.length === 0) return state.tracer;
-    const provider = registerTracerProvider({
-      resource: resourceFromAttributes({
-        [ATTR_SERVICE_NAME]: SERVICE_NAME,
-        [ATTR_SERVICE_VERSION]: TRACER_VERSION
-      }),
-      spanProcessors
-    });
-    state.provider = provider;
-    state.tracer = trace.getTracer(TRACER_NAME, TRACER_VERSION);
-  } catch {
-    state.provider = null;
-    state.otlpExporterInstalled = false;
-    logTelemetryError("tracer_provider_initialization_failed");
-  }
-  return state.tracer;
+    if (state.initialized) return state.tracer;
+    state.initialized = true;
+    initializeMetrics();
+    try {
+        const built = buildOtlpSpanProcessors({
+            endpoint: readOtlpTraceEndpoint(),
+            headers: readOtlpHeaders("traces"),
+            testExporter: state.testExporter,
+            onExporterError: () => logTelemetryError("otlp_exporter_configuration_failed")
+        });
+        state.otlpExporterInstalled = built.hasOtlpExporter;
+        const spanProcessors = built.processors;
+        if (spanProcessors.length === 0) return state.tracer;
+        const provider = registerTracerProvider({
+            resource: resourceFromAttributes({
+                [ATTR_SERVICE_NAME]: SERVICE_NAME,
+                [ATTR_SERVICE_VERSION]: TRACER_VERSION
+            }),
+            spanProcessors
+        });
+        state.provider = provider;
+        state.tracer = trace.getTracer(TRACER_NAME, TRACER_VERSION);
+    } catch {
+        state.provider = null;
+        state.otlpExporterInstalled = false;
+        logTelemetryError("tracer_provider_initialization_failed");
+    }
+    return state.tracer;
 }
 
 export function getFinishedSpans(): ReadableSpan[] {
-  const exporter = state.testExporter as
-    (SpanExporter & { getFinishedSpans?: () => ReadableSpan[] }) | null;
-  try {
-    return typeof exporter?.getFinishedSpans === "function"
-      ? [...exporter.getFinishedSpans()]
-      : [];
-  } catch {
-    return [];
-  }
+    const exporter = state.testExporter as (SpanExporter & { getFinishedSpans?: () => ReadableSpan[] }) | null;
+    try {
+        return typeof exporter?.getFinishedSpans === "function" ? [...exporter.getFinishedSpans()] : [];
+    } catch {
+        return [];
+    }
 }
 
 export function resetTelemetryExporter(): void {
-  const exporter = state.testExporter as
-    (SpanExporter & { reset?: () => void }) | null;
-  try {
-    exporter?.reset?.();
-  } catch {
-    /*
+    const exporter = state.testExporter as (SpanExporter & { reset?: () => void }) | null;
+    try {
+        exporter?.reset?.();
+    } catch {
+        /*
     ignore test exporter cleanup failures
     */
-  }
+    }
 }
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PROHIBITED_ID_PREFIX_PATTERN =
-  /^(?:(?:sess(?:ion)?|thread|turn|conversation|conv|request|req|user|usr)[_.-]|win(?:dow)?[_.-]?(?:id)?[_.-])/i;
-const PROHIBITED_RAW_ID_PATTERN =
-  /^(?:sess(?:ion)?|thread|turn|window|win|request|req|conversation|conv|user|usr)[_.-]id(?:[_.-]|$)/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PROHIBITED_ID_PREFIX_PATTERN = /^(?:(?:sess(?:ion)?|thread|turn|conversation|conv|request|req|user|usr)[_.-]|win(?:dow)?[_.-]?(?:id)?[_.-])/i;
+const PROHIBITED_RAW_ID_PATTERN = /^(?:sess(?:ion)?|thread|turn|window|win|request|req|conversation|conv|user|usr)[_.-]id(?:[_.-]|$)/i;
 const SAFE_CATEGORICAL_LABEL_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const HEX_HASH_PATTERN = /^[0-9a-f]{32,64}$/i;
 
 function hasProhibitedIdPrefixWithDigit(value: string): boolean {
-  const prefix = PROHIBITED_ID_PREFIX_PATTERN.exec(value)?.[0];
-  if (!prefix) return false;
+    const prefix = PROHIBITED_ID_PREFIX_PATTERN.exec(value)?.[0];
+    if (!prefix) return false;
 
-  let isContainsDigit = false;
-  for (const character of value.slice(prefix.length).toLowerCase()) {
-    const code = character.charCodeAt(0);
-    if ((code < 48 || code > 57) && (code < 97 || code > 122)) {
-      return false;
+    let isContainsDigit = false;
+    for (const character of value.slice(prefix.length).toLowerCase()) {
+        const code = character.charCodeAt(0);
+        if ((code < 48 || code > 57) && (code < 97 || code > 122)) {
+            return false;
+        }
+        if (code >= 48 && code <= 57) isContainsDigit = true;
     }
-    if (code >= 48 && code <= 57) isContainsDigit = true;
-  }
-  return isContainsDigit;
+    return isContainsDigit;
 }
 
 /**
@@ -658,21 +569,21 @@ To add a new value, extend the matching allowlist explicitly. Hidden
 aliasing or a competing source of truth is intentionally avoided.
 */
 export function sanitizeCategoricalLabel(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (
-    trimmed === "unattributed" ||
-    !trimmed ||
-    trimmed.length > ATTR_VALUE_MAX_LENGTH ||
-    trimmed.toLowerCase() === "unknown" ||
-    !SAFE_CATEGORICAL_LABEL_PATTERN.test(trimmed) ||
-    UUID_PATTERN.test(trimmed) ||
-    hasProhibitedIdPrefixWithDigit(trimmed) ||
-    PROHIBITED_RAW_ID_PATTERN.test(trimmed) ||
-    HEX_HASH_PATTERN.test(trimmed)
-  )
-    return null;
-  return trimmed;
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (
+        trimmed === "unattributed" ||
+        !trimmed ||
+        trimmed.length > ATTR_VALUE_MAX_LENGTH ||
+        trimmed.toLowerCase() === "unknown" ||
+        !SAFE_CATEGORICAL_LABEL_PATTERN.test(trimmed) ||
+        UUID_PATTERN.test(trimmed) ||
+        hasProhibitedIdPrefixWithDigit(trimmed) ||
+        PROHIBITED_RAW_ID_PATTERN.test(trimmed) ||
+        HEX_HASH_PATTERN.test(trimmed)
+    )
+        return null;
+    return trimmed;
 }
 
 /**
@@ -680,39 +591,26 @@ The stages of one agent launch attempt, in order: received; the
 routing/permission decision; the executor result; then the work's outcome
 after start. An attempt that never started has no outcome stage.
 */
-export type AgentLaunchStage =
-  | "attempted"
-  | "admitted"
-  | "rejected"
-  | "started"
-  | "failed_before_start"
-  | "succeeded"
-  | "failed"
-  | "cancelled";
+export type AgentLaunchStage = "attempted" | "admitted" | "rejected" | "started" | "failed_before_start" | "succeeded" | "failed" | "cancelled";
 
 /**
 Why an attempt was rejected, as a bounded category; the refusal's own
 message never reaches telemetry.
 */
 export type AgentLaunchRejection =
-  | "invalid_request"
-  | "invalid_role"
-  | "workspace_denied"
-  | "unknown_group"
-  | "concurrency_limit"
-  | "dispatch_refused";
+    "invalid_request" | "invalid_role" | "workspace_denied" | "unknown_group" | "concurrency_limit" | "dispatch_refused";
 
 export interface RecordAgentLaunchStageOptions {
-  /**
+    /**
   A root launch has no parent session; a child is delegated by one.
   */
-  readonly kind: "root" | "child";
-  readonly stage: AgentLaunchStage;
-  readonly role?: string | null | undefined;
-  readonly workspace?: string | null | undefined;
-  readonly provider?: string | null | undefined;
-  readonly model?: string | null | undefined;
-  readonly reason?: AgentLaunchRejection | undefined;
+    readonly kind: "root" | "child";
+    readonly stage: AgentLaunchStage;
+    readonly role?: string | null | undefined;
+    readonly workspace?: string | null | undefined;
+    readonly provider?: string | null | undefined;
+    readonly model?: string | null | undefined;
+    readonly reason?: AgentLaunchRejection | undefined;
 }
 
 /**
@@ -720,25 +618,23 @@ Record that one launch attempt reached `stage`. Launch success is
 started / (started + rejected + failed_before_start); attempts that have
 not resolved are the attempted count less those three.
 */
-export function recordAgentLaunchStage(
-  options: RecordAgentLaunchStageOptions
-): void {
-  ensureOtelInitialized();
-  if (!instruments) return;
-  const attributes = metricAttributes({
-    provider: options.provider,
-    model: options.model,
-    workspace: options.workspace ? { key: options.workspace } : null,
-    role: options.role
-  });
-  attributes[ATTR_AUTODEV_LAUNCH_KIND] = options.kind;
-  attributes[ATTR_AUTODEV_LAUNCH_STAGE] = options.stage;
-  if (options.reason) attributes[ATTR_AUTODEV_LAUNCH_REASON] = options.reason;
-  try {
-    instruments.agentLaunches.add(1, attributes);
-  } catch {
-    logTelemetryError("agent_launch_recording_failed");
-  }
+export function recordAgentLaunchStage(options: RecordAgentLaunchStageOptions): void {
+    ensureOtelInitialized();
+    if (!instruments) return;
+    const attributes = metricAttributes({
+        provider: options.provider,
+        model: options.model,
+        workspace: options.workspace ? { key: options.workspace } : null,
+        role: options.role
+    });
+    attributes[ATTR_AUTODEV_LAUNCH_KIND] = options.kind;
+    attributes[ATTR_AUTODEV_LAUNCH_STAGE] = options.stage;
+    if (options.reason) attributes[ATTR_AUTODEV_LAUNCH_REASON] = options.reason;
+    try {
+        instruments.agentLaunches.add(1, attributes);
+    } catch {
+        logTelemetryError("agent_launch_recording_failed");
+    }
 }
 
 /**
@@ -754,59 +650,50 @@ Returns false when the commit was already recorded, was not measurable, or
 telemetry is unavailable -- so a caller can tell "not counted" from "counted".
 */
 export function recordGitCommit(options: RecordGitCommitOptions): boolean {
-  if (!options.commit) return false;
-  const counters = [
-    options.filesChanged,
-    options.filesAdded,
-    options.filesDeleted,
-    options.linesAdded,
-    options.linesRemoved
-  ];
-  if (counters.some((value) => !Number.isFinite(value) || value < 0)) {
-    return false;
-  }
+    if (!options.commit) return false;
+    const counters = [options.filesChanged, options.filesAdded, options.filesDeleted, options.linesAdded, options.linesRemoved];
+    if (counters.some((value) => !Number.isFinite(value) || value < 0)) {
+        return false;
+    }
 
-  ensureOtelInitialized();
-  if (!instruments) return false;
+    ensureOtelInitialized();
+    if (!instruments) return false;
 
-  // Claim only after the measurement and telemetry sink are usable. A failed
-  // or unavailable observation must not consume the commit's one idempotency
-  // slot before any counters were emitted.
-  if (!claimGitCommit(options.commit)) return false;
+    // Claim only after the measurement and telemetry sink are usable. A failed
+    // or unavailable observation must not consume the commit's one idempotency
+    // slot before any counters were emitted.
+    if (!claimGitCommit(options.commit)) return false;
 
-  const attributes: Record<string, string> = metricAttributes({
-    // Actor dimensions are only carried when the commit itself established
-    // them. `metricAttributes` already drops anything that fails its bounded
-    // allowlist, so an unknown role contributes no dimension at all.
-    provider: options.actorFromCommitIdentity ? options.provider : null,
-    model: options.model,
-    workspace: options.workspace,
-    role: options.actorFromCommitIdentity ? options.role : null
-  });
-  attributes[ATTR_AUTODEV_GIT_ATTRIBUTION] = options.actorFromCommitIdentity
-    ? "commit_identity"
-    : "unattributed";
-  if (options.partial) attributes[ATTR_AUTODEV_GIT_PARTIAL] = "true";
+    const attributes: Record<string, string> = metricAttributes({
+        // Actor dimensions are only carried when the commit itself established
+        // them. `metricAttributes` already drops anything that fails its bounded
+        // allowlist, so an unknown role contributes no dimension at all.
+        provider: options.actorFromCommitIdentity ? options.provider : null,
+        model: options.model,
+        workspace: options.workspace,
+        role: options.actorFromCommitIdentity ? options.role : null
+    });
+    attributes[ATTR_AUTODEV_GIT_ATTRIBUTION] = options.actorFromCommitIdentity ? "commit_identity" : "unattributed";
+    if (options.partial) attributes[ATTR_AUTODEV_GIT_PARTIAL] = "true";
 
-  try {
-    instruments.gitCommits.add(1, attributes);
-    instruments.gitFilesChanged.add(options.filesChanged, attributes);
-    instruments.gitFilesAdded.add(options.filesAdded, attributes);
-    instruments.gitFilesDeleted.add(options.filesDeleted, attributes);
-    instruments.gitLinesAdded.add(options.linesAdded, attributes);
-    instruments.gitLinesRemoved.add(options.linesRemoved, attributes);
-    return true;
-  } catch {
-    logTelemetryError("git_commit_recording_failed");
-    return false;
-  }
+    try {
+        instruments.gitCommits.add(1, attributes);
+        instruments.gitFilesChanged.add(options.filesChanged, attributes);
+        instruments.gitFilesAdded.add(options.filesAdded, attributes);
+        instruments.gitFilesDeleted.add(options.filesDeleted, attributes);
+        instruments.gitLinesAdded.add(options.linesAdded, attributes);
+        instruments.gitLinesRemoved.add(options.linesRemoved, attributes);
+        return true;
+    } catch {
+        logTelemetryError("git_commit_recording_failed");
+        return false;
+    }
 }
 
 /**
 Router event listener for commit observations; this module owns the metric emitter.
 */
-export const observeRouterWorkspaceGitCommits =
-  createRouterWorkspaceGitCommitObserver(recordGitCommit);
+export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(recordGitCommit);
 
 /**
 Publish one provider hop on the request's own span.
@@ -820,27 +707,27 @@ A hop whose providers cannot be named is not published: a hop from
 unnamed provider cannot be explained or filtered.
 */
 export interface LogicalRequestSpanOptions {
-  requestId: string | null;
-  role: string | null;
-  providerRole: "orchestrator" | "subagent";
-  workspace: { key: string; cwd?: string | null | undefined } | null;
-  subject: string;
-  requestedModel: string | null;
-  memoryMode?: "jit" | "retrieval-only" | "disabled" | "invalid" | undefined;
-  turnMetadataHeader?: string | null | undefined;
-  /**
+    requestId: string | null;
+    role: string | null;
+    providerRole: "orchestrator" | "subagent";
+    workspace: { key: string; cwd?: string | null | undefined } | null;
+    subject: string;
+    requestedModel: string | null;
+    memoryMode?: "jit" | "retrieval-only" | "disabled" | "invalid" | undefined;
+    turnMetadataHeader?: string | null | undefined;
+    /**
   The source-confirmed session the request belongs to.
   
   The Router resolves it from the request's own session identity. The
   process-wide anonymous bucket is not a session and is not published, so
   an unrelated set of requests is never attributed to one conversation.
   */
-  sessionId?: string | null | undefined;
-  /**
+    sessionId?: string | null | undefined;
+    /**
   The observed client surface that originated the request (from the
   `originator` header or `User-Agent`), or null when absent.
   */
-  clientSurface?: ClientSurface | null | undefined;
+    clientSurface?: ClientSurface | null | undefined;
 }
 
 type LogicalSpanAttributes = Record<string, string | number | boolean>;
@@ -853,72 +740,68 @@ can honor those filters without joining across spans or widening metric
 dimensions.
 */
 function addAutoDevelopmentSpanContext(
-  attributes: LogicalSpanAttributes,
-  requestContext: {
-    readonly workspace?: { readonly key?: string | null } | null | undefined;
-    readonly role?: string | null | undefined;
-    readonly sessionId?: string | null | undefined;
-    readonly clientSurface?: ClientSurface | null | undefined;
-  }
+    attributes: LogicalSpanAttributes,
+    requestContext: {
+        readonly workspace?: { readonly key?: string | null } | null | undefined;
+        readonly role?: string | null | undefined;
+        readonly sessionId?: string | null | undefined;
+        readonly clientSurface?: ClientSurface | null | undefined;
+    }
 ): void {
-  const workspace = safeAutoDevWorkspaceKey(requestContext.workspace?.key);
-  if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-  const role = safeAutoDevAgentRole(requestContext.role);
-  if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-  const sessionId = safeAutoDevSessionId(requestContext.sessionId);
-  if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
-  const clientSurface = isClientSurface(requestContext.clientSurface)
-    ? requestContext.clientSurface
-    : null;
-  if (clientSurface) attributes[ATTR_AUTODEV_CLIENT_SURFACE] = clientSurface;
+    const workspace = safeAutoDevWorkspaceKey(requestContext.workspace?.key);
+    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    const role = safeAutoDevAgentRole(requestContext.role);
+    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+    const sessionId = safeAutoDevSessionId(requestContext.sessionId);
+    if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+    const clientSurface = isClientSurface(requestContext.clientSurface) ? requestContext.clientSurface : null;
+    if (clientSurface) attributes[ATTR_AUTODEV_CLIENT_SURFACE] = clientSurface;
 }
 
 function logicalRequestSpanData(options: LogicalRequestSpanOptions): {
-  attributes: LogicalSpanAttributes;
-  model: string | null;
+    attributes: LogicalSpanAttributes;
+    model: string | null;
 } {
-  const attributes: LogicalSpanAttributes = {
-    "autodev.router.subject": safeTrim(options.subject) ?? "request",
-    "autodev.router.provider_role": options.providerRole
-  };
-  addAutoDevelopmentSpanContext(attributes, options);
-  const model = safeModelName(options.requestedModel);
-  if (model) attributes["autodev.requested_model"] = model;
-  if (options.memoryMode) {
-    attributes["autodev.memory.mode"] = options.memoryMode;
-  }
+    const attributes: LogicalSpanAttributes = {
+        "autodev.router.subject": safeTrim(options.subject) ?? "request",
+        "autodev.router.provider_role": options.providerRole
+    };
+    addAutoDevelopmentSpanContext(attributes, options);
+    const model = safeModelName(options.requestedModel);
+    if (model) attributes["autodev.requested_model"] = model;
+    if (options.memoryMode) {
+        attributes["autodev.memory.mode"] = options.memoryMode;
+    }
 
-  return { attributes, model };
+    return { attributes, model };
 }
 
-export function startLogicalRequestSpan(
-  options: LogicalRequestSpanOptions
-): Span {
-  ensureOtelInitialized();
-  const { attributes, model } = logicalRequestSpanData(options);
+export function startLogicalRequestSpan(options: LogicalRequestSpanOptions): Span {
+    ensureOtelInitialized();
+    const { attributes, model } = logicalRequestSpanData(options);
 
-  const span = state.tracer.startSpan("autodev.routed_request", {
-    kind: SpanKind.INTERNAL,
-    attributes
-  });
-  logicalMetricContexts.set(span, {
-    attributes: metricAttributes({
-      model,
-      workspace: options.workspace,
-      role: options.role,
-      providerRole: options.providerRole,
-      clientSurface: options.clientSurface ?? null
-    }),
-    startedAt: performance.now(),
-    requestId: options.requestId
-  });
-  return span;
+    const span = state.tracer.startSpan("autodev.routed_request", {
+        kind: SpanKind.INTERNAL,
+        attributes
+    });
+    logicalMetricContexts.set(span, {
+        attributes: metricAttributes({
+            model,
+            workspace: options.workspace,
+            role: options.role,
+            providerRole: options.providerRole,
+            clientSurface: options.clientSurface ?? null
+        }),
+        startedAt: performance.now(),
+        requestId: options.requestId
+    });
+    return span;
 }
 
 export interface EndLogicalRequestSpanOptions {
-  status: "ok" | "error";
-  errorMessage?: string | null | undefined;
-  provider?: string | null | undefined;
+    status: "ok" | "error";
+    errorMessage?: string | null | undefined;
+    provider?: string | null | undefined;
 }
 
 /**
@@ -927,68 +810,59 @@ Candidate decisions are span-only: they explain why an attempt did or did not
 start without adding request, session, or model identifiers to metric labels.
 */
 export function recordRouterAllocationDecision(options: {
-  provider: string;
-  model: string | null;
-  role: string;
-  outcome: RouterAllocationOutcome;
-  reason: RouterAllocationReason;
+    provider: string;
+    model: string | null;
+    role: string;
+    outcome: RouterAllocationOutcome;
+    reason: RouterAllocationReason;
 }): void {
-  const provider = sanitizeCategoricalLabel(options.provider);
-  const role = safeAutoDevAgentRole(options.role);
-  if (!provider || !role) return;
+    const provider = sanitizeCategoricalLabel(options.provider);
+    const role = safeAutoDevAgentRole(options.role);
+    if (!provider || !role) return;
 
-  const attributes: Record<string, string> = {
-    "autodev.router.allocation.outcome": options.outcome,
-    "autodev.router.allocation.reason": options.reason,
-    [ATTR_GEN_AI_PROVIDER_NAME]: provider,
-    [ATTR_AUTODEV_AGENT_ROLE]: role
-  };
-  const model = sanitizeCategoricalLabel(options.model);
-  if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
+    const attributes: Record<string, string> = {
+        "autodev.router.allocation.outcome": options.outcome,
+        "autodev.router.allocation.reason": options.reason,
+        [ATTR_GEN_AI_PROVIDER_NAME]: provider,
+        [ATTR_AUTODEV_AGENT_ROLE]: role
+    };
+    const model = sanitizeCategoricalLabel(options.model);
+    if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
 
-  try {
-    const span = ensureOtelInitialized().startSpan(
-      "autodev.router.allocation",
-      { kind: SpanKind.INTERNAL, attributes }
-    );
-    span.setStatus({ code: SpanStatusCode.OK });
-    span.end();
-  } catch {
-    logTelemetryError("allocation_decision_failed");
-  }
+    try {
+        const span = ensureOtelInitialized().startSpan("autodev.router.allocation", { kind: SpanKind.INTERNAL, attributes });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
+    } catch {
+        logTelemetryError("allocation_decision_failed");
+    }
 }
 
-export function endLogicalRequestSpan(
-  span: Span,
-  options: EndLogicalRequestSpanOptions
-): void {
-  try {
-    if (options.status === "error") {
-      span.setStatus({
-        code: SpanStatusCode.ERROR,
-        message: safeTrim(options.errorMessage) ?? "routing failure"
-      });
-    } else {
-      span.setStatus({ code: SpanStatusCode.OK });
+export function endLogicalRequestSpan(span: Span, options: EndLogicalRequestSpanOptions): void {
+    try {
+        if (options.status === "error") {
+            span.setStatus({
+                code: SpanStatusCode.ERROR,
+                message: safeTrim(options.errorMessage) ?? "routing failure"
+            });
+        } else {
+            span.setStatus({ code: SpanStatusCode.OK });
+        }
+        const metricContext = logicalMetricContexts.get(span);
+        if (metricContext && instruments) {
+            const outcome = options.status === "error" ? "error" : "success";
+            const attributes = {
+                ...metricContext.attributes,
+                "autodev.router.outcome": outcome
+            };
+            instruments.logicalRequests.add(1, attributes);
+            instruments.logicalRequestDuration.record(elapsedSeconds(metricContext.startedAt), attributes);
+            logicalMetricContexts.delete(span);
+        }
+        span.end();
+    } catch {
+        logTelemetryError("logical_span_finalization_failed");
     }
-    const metricContext = logicalMetricContexts.get(span);
-    if (metricContext && instruments) {
-      const outcome = options.status === "error" ? "error" : "success";
-      const attributes = {
-        ...metricContext.attributes,
-        "autodev.router.outcome": outcome
-      };
-      instruments.logicalRequests.add(1, attributes);
-      instruments.logicalRequestDuration.record(
-        elapsedSeconds(metricContext.startedAt),
-        attributes
-      );
-      logicalMetricContexts.delete(span);
-    }
-    span.end();
-  } catch {
-    logTelemetryError("logical_span_finalization_failed");
-  }
 }
 
 const SAFE_SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
@@ -999,74 +873,69 @@ The skill name is span-only; metric dimensions are the bounded event,
 workspace, and allowlisted agent role. Never attach paths, request IDs,
 read identities, or skill content.
 */
-export function recordSkillReadTelemetry(options: {
-  skill: string;
-  role: string | null;
-  workspace: string | null;
-}): boolean {
-  const name = safeTrim(options.skill);
-  if (!name || !SAFE_SKILL_NAME_PATTERN.test(name)) return false;
+export function recordSkillReadTelemetry(options: { skill: string; role: string | null; workspace: string | null }): boolean {
+    const name = safeTrim(options.skill);
+    if (!name || !SAFE_SKILL_NAME_PATTERN.test(name)) return false;
 
-  ensureOtelInitialized();
-  const attributes: Record<string, string> = {
-    "autodev.skill.event": "used",
-    "autodev.skill.name": name,
-    "autodev.skill.source": SKILL_READ_SOURCE
-  };
-  const role = safeAutoDevAgentRole(options.role);
-  if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-  const workspace = safeAutoDevWorkspaceKey(options.workspace);
-  if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    ensureOtelInitialized();
+    const attributes: Record<string, string> = {
+        "autodev.skill.event": "used",
+        "autodev.skill.name": name,
+        "autodev.skill.source": SKILL_READ_SOURCE
+    };
+    const role = safeAutoDevAgentRole(options.role);
+    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+    const workspace = safeAutoDevWorkspaceKey(options.workspace);
+    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
 
-  try {
-    const span = state.tracer.startSpan("autodev.skill", {
-      kind: SpanKind.INTERNAL,
-      attributes
-    });
-    span.setStatus({ code: SpanStatusCode.OK });
-    span.end();
+    try {
+        const span = state.tracer.startSpan("autodev.skill", {
+            kind: SpanKind.INTERNAL,
+            attributes
+        });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
 
-    instruments?.skillEvents.add(1, {
-      "autodev.skill.event": "used",
-      ...(role &&
-        METRIC_AGENT_ROLES.has(role) && { [ATTR_AUTODEV_AGENT_ROLE]: role }),
-      ...(workspace && { [ATTR_AUTODEV_WORKSPACE]: workspace })
-    });
-    return true;
-  } catch {
-    logTelemetryError("skill_observation_failed");
-    return false;
-  }
+        instruments?.skillEvents.add(1, {
+            "autodev.skill.event": "used",
+            ...(role && METRIC_AGENT_ROLES.has(role) && { [ATTR_AUTODEV_AGENT_ROLE]: role }),
+            ...(workspace && { [ATTR_AUTODEV_WORKSPACE]: workspace })
+        });
+        return true;
+    } catch {
+        logTelemetryError("skill_observation_failed");
+        return false;
+    }
 }
 
 export interface AttemptSpanOptions {
-  provider: string | null;
-  model: string | null;
-  /**
+    provider: string | null;
+    model: string | null;
+    /**
   AutoDev logical model selector, which may differ from the provider target.
   */
-  requestedModel?: string | null;
-  selection: string;
-  attemptNumber: number;
-  role?: string | null;
-  workspace?: { key: string; cwd?: string | null } | null;
-  /**
+    requestedModel?: string | null;
+    selection: string;
+    attemptNumber: number;
+    role?: string | null;
+    workspace?: { key: string; cwd?: string | null } | null;
+    /**
   The source-confirmed session this attempt serves.
   */
-  sessionId?: string | null | undefined;
-  /**
+    sessionId?: string | null | undefined;
+    /**
   Source-confirmed Codex thread served by this physical attempt.
   */
-  threadId?: string | null | undefined;
-  /**
+    threadId?: string | null | undefined;
+    /**
   The observed client surface that originated this attempt, or null.
   */
-  clientSurface?: ClientSurface | null | undefined;
-  /**
+    clientSurface?: ClientSurface | null | undefined;
+    /**
   The logical request this attempt serves. Without one the span is
   parented to whatever span is active in the OTel context.
   */
-  parent?: Span | null | undefined;
+    parent?: Span | null | undefined;
 }
 
 /**
@@ -1075,161 +944,136 @@ attempt, under its logical AutoDev routed request: the explicit `parent`,
 or else the span active in the OTel context.
 */
 export function startAttemptSpan(options: AttemptSpanOptions): Span {
-  ensureOtelInitialized();
-  const attributes: Record<string, string | number | boolean> = {
-    [ATTR_GEN_AI_OPERATION_NAME]: "chat",
-    "autodev.router.selection": safeTrim(options.selection) ?? "primary",
-    "autodev.router.attempt_number": options.attemptNumber
-  };
-  addAutoDevelopmentSpanContext(attributes, options);
-  const provider = safeProviderName(options.provider);
-  if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
-  const model = safeModelName(options.model);
-  if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
-  const requestedModel = safeModelName(options.requestedModel);
-  if (requestedModel) attributes["autodev.requested_model"] = requestedModel;
-  const threadId = safeTrim(options.threadId);
-  if (threadId) attributes["gen_ai.conversation.id"] = threadId;
-  const span = state.tracer.startSpan(
-    "gen_ai.client_operation",
-    { kind: SpanKind.CLIENT, attributes },
-    options.parent
-      ? trace.setSpan(context.active(), options.parent)
-      : context.active()
-  );
-  attemptMetricContexts.set(span, {
-    attributes: {
-      ...metricAttributes({
-        provider: options.provider,
-        model: options.model,
-        ...(options.workspace && { workspace: options.workspace }),
-        ...(options.role && { role: options.role }),
-        clientSurface: options.clientSurface ?? null
-      }),
-      [ATTR_GEN_AI_OPERATION_NAME]: "chat"
-    },
-    startedAt: performance.now()
-  });
-  return span;
+    ensureOtelInitialized();
+    const attributes: Record<string, string | number | boolean> = {
+        [ATTR_GEN_AI_OPERATION_NAME]: "chat",
+        "autodev.router.selection": safeTrim(options.selection) ?? "primary",
+        "autodev.router.attempt_number": options.attemptNumber
+    };
+    addAutoDevelopmentSpanContext(attributes, options);
+    const provider = safeProviderName(options.provider);
+    if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
+    const model = safeModelName(options.model);
+    if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
+    const requestedModel = safeModelName(options.requestedModel);
+    if (requestedModel) attributes["autodev.requested_model"] = requestedModel;
+    const threadId = safeTrim(options.threadId);
+    if (threadId) attributes["gen_ai.conversation.id"] = threadId;
+    const span = state.tracer.startSpan(
+        "gen_ai.client_operation",
+        { kind: SpanKind.CLIENT, attributes },
+        options.parent ? trace.setSpan(context.active(), options.parent) : context.active()
+    );
+    attemptMetricContexts.set(span, {
+        attributes: {
+            ...metricAttributes({
+                provider: options.provider,
+                model: options.model,
+                ...(options.workspace && { workspace: options.workspace }),
+                ...(options.role && { role: options.role }),
+                clientSurface: options.clientSurface ?? null
+            }),
+            [ATTR_GEN_AI_OPERATION_NAME]: "chat"
+        },
+        startedAt: performance.now()
+    });
+    return span;
 }
 
 export interface AttemptUsage {
-  input?: number | null;
-  output?: number | null;
-  cacheRead?: number | null;
+    input?: number | null;
+    output?: number | null;
+    cacheRead?: number | null;
 }
 
 export interface EndAttemptSpanOptions {
-  status: "ok" | "error";
-  statusCode?: number | null;
-  errorType?: string | null;
-  errorMessage?: string | null;
-  finishReason?: string | null;
-  usage?: AttemptUsage | null;
-  responseModel?: string | null;
-  /**
+    status: "ok" | "error";
+    statusCode?: number | null;
+    errorType?: string | null;
+    errorMessage?: string | null;
+    finishReason?: string | null;
+    usage?: AttemptUsage | null;
+    responseModel?: string | null;
+    /**
   Where a bridge says the attempt's time went; absent when it does not.
   */
-  phases?: ProviderPhaseTiming | null;
+    phases?: ProviderPhaseTiming | null;
 }
 
 function finiteTokenCount(value: number | null | undefined): number | null {
-  if (typeof value !== "number") return null;
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+    if (typeof value !== "number") return null;
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-function attachAttemptSpanAttributes(
-  span: Span,
-  options: EndAttemptSpanOptions
-): void {
-  if (
-    typeof options.statusCode === "number" &&
-    Number.isFinite(options.statusCode)
-  ) {
-    span.setAttribute(ATTR_HTTP_RESPONSE_STATUS_CODE, options.statusCode);
-  }
-  const responseModel = safeModelName(options.responseModel);
-  if (responseModel)
-    span.setAttribute(ATTR_GEN_AI_RESPONSE_MODEL, responseModel);
-  const finishReason = safeTrim(options.finishReason);
-  if (finishReason) {
-    span.setAttribute(ATTR_GEN_AI_RESPONSE_FINISH_REASONS, [finishReason]);
-  }
-  if (options.usage) attachUsageAttributes(span, options.usage);
-  if (options.phases) {
-    span.setAttribute(
-      ATTR_AUTODEV_PROVIDER_QUEUE_DURATION,
-      options.phases.queuedMs / 1000
-    );
-    span.setAttribute(
-      ATTR_AUTODEV_PROVIDER_SITE_DURATION,
-      options.phases.onSiteMs / 1000
-    );
-  }
-  if (options.status === "error") {
-    const errorType = safeTrim(options.errorType);
-    if (errorType) span.setAttribute(ATTR_GEN_AI_ERROR_TYPE, errorType);
-    span.setStatus({
-      code: SpanStatusCode.ERROR,
-      message: safeTrim(options.errorMessage) ?? "transport/upstream failure"
-    });
-  } else {
-    span.setStatus({ code: SpanStatusCode.OK });
-  }
+function attachAttemptSpanAttributes(span: Span, options: EndAttemptSpanOptions): void {
+    if (typeof options.statusCode === "number" && Number.isFinite(options.statusCode)) {
+        span.setAttribute(ATTR_HTTP_RESPONSE_STATUS_CODE, options.statusCode);
+    }
+    const responseModel = safeModelName(options.responseModel);
+    if (responseModel) span.setAttribute(ATTR_GEN_AI_RESPONSE_MODEL, responseModel);
+    const finishReason = safeTrim(options.finishReason);
+    if (finishReason) {
+        span.setAttribute(ATTR_GEN_AI_RESPONSE_FINISH_REASONS, [finishReason]);
+    }
+    if (options.usage) attachUsageAttributes(span, options.usage);
+    if (options.phases) {
+        span.setAttribute(ATTR_AUTODEV_PROVIDER_QUEUE_DURATION, options.phases.queuedMs / 1000);
+        span.setAttribute(ATTR_AUTODEV_PROVIDER_SITE_DURATION, options.phases.onSiteMs / 1000);
+    }
+    if (options.status === "error") {
+        const errorType = safeTrim(options.errorType);
+        if (errorType) span.setAttribute(ATTR_GEN_AI_ERROR_TYPE, errorType);
+        span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: safeTrim(options.errorMessage) ?? "transport/upstream failure"
+        });
+    } else {
+        span.setStatus({ code: SpanStatusCode.OK });
+    }
 }
 
 function attachUsageAttributes(span: Span, usage: AttemptUsage): void {
-  const input = finiteTokenCount(usage.input);
-  const output = finiteTokenCount(usage.output);
-  const cacheRead = finiteTokenCount(usage.cacheRead);
-  if (input !== null) span.setAttribute(ATTR_GEN_AI_USAGE_INPUT_TOKENS, input);
-  if (output !== null)
-    span.setAttribute(ATTR_GEN_AI_USAGE_OUTPUT_TOKENS, output);
-  if (cacheRead !== null && input !== null && cacheRead <= input) {
-    span.setAttribute(ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, cacheRead);
-  }
+    const input = finiteTokenCount(usage.input);
+    const output = finiteTokenCount(usage.output);
+    const cacheRead = finiteTokenCount(usage.cacheRead);
+    if (input !== null) span.setAttribute(ATTR_GEN_AI_USAGE_INPUT_TOKENS, input);
+    if (output !== null) span.setAttribute(ATTR_GEN_AI_USAGE_OUTPUT_TOKENS, output);
+    if (cacheRead !== null && input !== null && cacheRead <= input) {
+        span.setAttribute(ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, cacheRead);
+    }
 }
 
-function recordAttemptMetrics(
-  span: Span,
-  options: EndAttemptSpanOptions
-): void {
-  const metricContext = attemptMetricContexts.get(span);
-  if (!metricContext || !instruments) return;
-  const attributes = { ...metricContext.attributes };
-  const responseModel = safeModelName(options.responseModel);
-  const errorType = safeTrim(options.errorType);
-  if (responseModel) attributes[ATTR_GEN_AI_RESPONSE_MODEL] = responseModel;
-  if (errorType) attributes[ATTR_GEN_AI_ERROR_TYPE] = errorType;
-  instruments.genAiOperationDuration.record(
-    elapsedSeconds(metricContext.startedAt),
-    attributes
-  );
-  recordTokenMetrics(attributes, options.usage);
-  if (options.phases) {
-    instruments.providerPhaseDuration.record(options.phases.queuedMs / 1000, {
-      ...attributes,
-      [ATTR_AUTODEV_PROVIDER_PHASE]: "queued"
-    });
-    instruments.providerPhaseDuration.record(options.phases.onSiteMs / 1000, {
-      ...attributes,
-      [ATTR_AUTODEV_PROVIDER_PHASE]: "on_site"
-    });
-  }
-  attemptMetricContexts.delete(span);
+function recordAttemptMetrics(span: Span, options: EndAttemptSpanOptions): void {
+    const metricContext = attemptMetricContexts.get(span);
+    if (!metricContext || !instruments) return;
+    const attributes = { ...metricContext.attributes };
+    const responseModel = safeModelName(options.responseModel);
+    const errorType = safeTrim(options.errorType);
+    if (responseModel) attributes[ATTR_GEN_AI_RESPONSE_MODEL] = responseModel;
+    if (errorType) attributes[ATTR_GEN_AI_ERROR_TYPE] = errorType;
+    instruments.genAiOperationDuration.record(elapsedSeconds(metricContext.startedAt), attributes);
+    recordTokenMetrics(attributes, options.usage);
+    if (options.phases) {
+        instruments.providerPhaseDuration.record(options.phases.queuedMs / 1000, {
+            ...attributes,
+            [ATTR_AUTODEV_PROVIDER_PHASE]: "queued"
+        });
+        instruments.providerPhaseDuration.record(options.phases.onSiteMs / 1000, {
+            ...attributes,
+            [ATTR_AUTODEV_PROVIDER_PHASE]: "on_site"
+        });
+    }
+    attemptMetricContexts.delete(span);
 }
 
-export function endAttemptSpan(
-  span: Span,
-  options: EndAttemptSpanOptions
-): void {
-  try {
-    attachAttemptSpanAttributes(span, options);
-    recordAttemptMetrics(span, options);
-    span.end();
-  } catch {
-    logTelemetryError("attempt_span_finalization_failed");
-  }
+export function endAttemptSpan(span: Span, options: EndAttemptSpanOptions): void {
+    try {
+        attachAttemptSpanAttributes(span, options);
+        recordAttemptMetrics(span, options);
+        span.end();
+    } catch {
+        logTelemetryError("attempt_span_finalization_failed");
+    }
 }
 
 /**
@@ -1238,40 +1082,33 @@ callback, and restore the previous context. Used by proxy entry points
 to make the logical AutoDev routed-request span the active context for
 any attempt spans that follow.
 */
-export function withLogicalSpan<T>(
-  span: Span,
-  callback: () => Promise<T>
-): Promise<T> {
-  ensureOtelInitialized();
-  const contextWithSpan: Context = trace.setSpan(context.active(), span);
-  return context.with(contextWithSpan, callback);
+export function withLogicalSpan<T>(span: Span, callback: () => Promise<T>): Promise<T> {
+    ensureOtelInitialized();
+    const contextWithSpan: Context = trace.setSpan(context.active(), span);
+    return context.with(contextWithSpan, callback);
 }
 
-export function withExtractedTraceContext<T>(
-  carrier: Record<string, string | string[] | undefined>,
-  callback: () => T
-): T {
-  try {
-    const remoteContext = propagation.extract(context.active(), carrier);
-    return context.with(remoteContext, callback);
-  } catch {
-    // Trace propagation is observational and must not affect the routed task.
-    return callback();
-  }
+export function withExtractedTraceContext<T>(carrier: Record<string, string | string[] | undefined>, callback: () => T): T {
+    try {
+        const remoteContext = propagation.extract(context.active(), carrier);
+        return context.with(remoteContext, callback);
+    } catch {
+        // Trace propagation is observational and must not affect the routed task.
+        return callback();
+    }
 }
 
 export function routerTelemetryTracer(): Tracer {
-  return ensureOtelInitialized();
+    return ensureOtelInitialized();
 }
 
-const ROUTER_INGRESS_FAILURE_PHASES: ReadonlySet<RouterIngressEvent["phase"]> =
-  new Set([
+const ROUTER_INGRESS_FAILURE_PHASES: ReadonlySet<RouterIngressEvent["phase"]> = new Set([
     "successor_readiness_failed",
     "generation_worker_exited",
     "generation_restart_exhausted",
     "generation_drain_deadline_expired",
     "backend_connection_failed"
-  ]);
+]);
 
 /**
 One span per ingress generation transition (activation, readiness failure,
@@ -1282,117 +1119,87 @@ supervisor's 128-character pattern; request IDs are not attached, because a
 transition is about the generation, not about one request's identity.
 */
 export function recordRouterIngressEvent(event: RouterIngressEvent): void {
-  const attributes: Record<string, string | number> = {
-    "autodev.router.ingress.phase": event.phase,
-    "autodev.router.generation.id": event.generationId
-  };
-  if ("inFlight" in event)
-    attributes["autodev.router.generation.in_flight"] = event.inFlight;
-  if ("activeExecutions" in event)
-    attributes["autodev.router.generation.active_executions"] =
-      event.activeExecutions;
-  if ("sourceGenerationId" in event)
-    attributes["autodev.router.generation.source_id"] =
-      event.sourceGenerationId;
-  if ("exitCode" in event && event.exitCode !== null)
-    attributes["process.exit.code"] = event.exitCode;
-  if ("signal" in event && event.signal !== null)
-    attributes["autodev.router.worker.signal"] = event.signal;
-  const isFailure = ROUTER_INGRESS_FAILURE_PHASES.has(event.phase);
-  try {
-    const span = ensureOtelInitialized().startSpan("autodev.router.ingress", {
-      kind: SpanKind.INTERNAL,
-      attributes
-    });
-    span.setStatus(
-      isFailure
-        ? { code: SpanStatusCode.ERROR, message: event.phase }
-        : { code: SpanStatusCode.OK }
-    );
-    span.end();
-  } catch {
-    logTelemetryError("router_ingress_event_failed");
-  }
+    const attributes: Record<string, string | number> = {
+        "autodev.router.ingress.phase": event.phase,
+        "autodev.router.generation.id": event.generationId
+    };
+    if ("inFlight" in event) attributes["autodev.router.generation.in_flight"] = event.inFlight;
+    if ("activeExecutions" in event) attributes["autodev.router.generation.active_executions"] = event.activeExecutions;
+    if ("sourceGenerationId" in event) attributes["autodev.router.generation.source_id"] = event.sourceGenerationId;
+    if ("exitCode" in event && event.exitCode !== null) attributes["process.exit.code"] = event.exitCode;
+    if ("signal" in event && event.signal !== null) attributes["autodev.router.worker.signal"] = event.signal;
+    const isFailure = ROUTER_INGRESS_FAILURE_PHASES.has(event.phase);
+    try {
+        const span = ensureOtelInitialized().startSpan("autodev.router.ingress", {
+            kind: SpanKind.INTERNAL,
+            attributes
+        });
+        span.setStatus(isFailure ? { code: SpanStatusCode.ERROR, message: event.phase } : { code: SpanStatusCode.OK });
+        span.end();
+    } catch {
+        logTelemetryError("router_ingress_event_failed");
+    }
 }
 
 export interface XacpxRecoveryTelemetryEvent {
-  readonly phase:
-    | "blocked"
-    | "recheck_scheduled"
-    | "opencli_reconciled"
-    | "auto_recovered";
-  readonly scope?: "coordinator" | "delegate" | "worker" | "peer";
-  readonly transport?: "acp" | "opencli";
-  readonly state?: string;
-  readonly attempts?: number;
+    readonly phase: "blocked" | "recheck_scheduled" | "opencli_reconciled" | "auto_recovered";
+    readonly scope?: "coordinator" | "delegate" | "worker" | "peer";
+    readonly transport?: "acp" | "opencli";
+    readonly state?: string;
+    readonly attempts?: number;
 }
 
 /**
 Emit a categorical telemetry span for XACPX delegation recovery transitions.
 Never records prompts, workspace paths, or secrets.
 */
-export function recordXacpxRecoveryEvent(
-  event: XacpxRecoveryTelemetryEvent
-): void {
-  const attributes: Record<string, string | number> = {
-    "autodev.xacpx.recovery.phase": event.phase
-  };
-  if (event.scope) attributes["autodev.xacpx.recovery.scope"] = event.scope;
-  if (event.transport)
-    attributes["autodev.xacpx.recovery.transport"] = event.transport;
-  if (event.state) attributes["autodev.xacpx.recovery.state"] = event.state;
-  if (event.attempts !== undefined)
-    attributes["autodev.xacpx.recovery.attempts"] = event.attempts;
-  try {
-    const span = ensureOtelInitialized().startSpan("autodev.xacpx.recovery", {
-      kind: SpanKind.INTERNAL,
-      attributes
-    });
-    span.setStatus(
-      event.phase === "blocked"
-        ? { code: SpanStatusCode.ERROR, message: event.state ?? "blocked" }
-        : { code: SpanStatusCode.OK }
-    );
-    span.end();
-  } catch {
-    logTelemetryError("xacpx_recovery_event_failed");
-  }
+export function recordXacpxRecoveryEvent(event: XacpxRecoveryTelemetryEvent): void {
+    const attributes: Record<string, string | number> = {
+        "autodev.xacpx.recovery.phase": event.phase
+    };
+    if (event.scope) attributes["autodev.xacpx.recovery.scope"] = event.scope;
+    if (event.transport) attributes["autodev.xacpx.recovery.transport"] = event.transport;
+    if (event.state) attributes["autodev.xacpx.recovery.state"] = event.state;
+    if (event.attempts !== undefined) attributes["autodev.xacpx.recovery.attempts"] = event.attempts;
+    try {
+        const span = ensureOtelInitialized().startSpan("autodev.xacpx.recovery", {
+            kind: SpanKind.INTERNAL,
+            attributes
+        });
+        span.setStatus(event.phase === "blocked" ? { code: SpanStatusCode.ERROR, message: event.state ?? "blocked" } : { code: SpanStatusCode.OK });
+        span.end();
+    } catch {
+        logTelemetryError("xacpx_recovery_event_failed");
+    }
 }
 
-function boundedXacpxStartupFailureClass(
-  value: string | null | undefined
-): string {
-  switch (value) {
-    case "authentication":
-    case "invalid_model":
-    case "quota_exhausted":
-    case "session_limit":
-    case "throttled":
-    case "timeout":
-    case "unavailable":
-    case "upstream_error":
-    case "request_error":
-    case "cleanup_failed":
-    case "cancelled":
-      return value;
-    default:
-      return "unknown";
-  }
+function boundedXacpxStartupFailureClass(value: string | null | undefined): string {
+    switch (value) {
+        case "authentication":
+        case "invalid_model":
+        case "quota_exhausted":
+        case "session_limit":
+        case "throttled":
+        case "timeout":
+        case "unavailable":
+        case "upstream_error":
+        case "request_error":
+        case "cleanup_failed":
+        case "cancelled":
+            return value;
+        default:
+            return "unknown";
+    }
 }
 
 export interface XacpxStartupAttemptEvent {
-  readonly provider: string;
-  readonly model: string;
-  readonly sessionId?: string;
-  readonly stage:
-    | "transport"
-    | "initialize"
-    | "auth_status"
-    | "session_new"
-    | "configuration";
-  readonly failureClass?: string | null;
-  readonly cleanup: "verified" | "failed";
-  readonly fallback: "eligible" | "not_eligible";
+    readonly provider: string;
+    readonly model: string;
+    readonly sessionId?: string;
+    readonly stage: "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
+    readonly failureClass?: string | null;
+    readonly cleanup: "verified" | "failed";
+    readonly fallback: "eligible" | "not_eligible";
 }
 
 /**
@@ -1401,34 +1208,27 @@ validated provider/model names, session trace identity and bounded categories
 reach the span; provider messages, paths and prompts are omitted. Fallback
 eligibility is local pre-work evidence, not a Router allocation decision.
 */
-export function recordXacpxStartupAttempt(
-  event: XacpxStartupAttemptEvent
-): void {
-  const provider = safeProviderName(event.provider);
-  const model = safeModelName(event.model);
-  const attributes: Record<string, string> = {
-    "autodev.xacpx.startup.stage": event.stage,
-    "autodev.xacpx.startup.failure_class": boundedXacpxStartupFailureClass(
-      event.failureClass
-    ),
-    "autodev.xacpx.startup.cleanup": event.cleanup,
-    "autodev.xacpx.startup.fallback": event.fallback
-  };
-  if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
-  if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
-  const sessionId = safeAutoDevSessionId(event.sessionId);
-  if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
-  try {
-    const span = ensureOtelInitialized().startSpan(
-      "autodev.xacpx.startup_attempt",
-      { kind: SpanKind.INTERNAL, attributes }
-    );
-    span.setStatus({
-      code: SpanStatusCode.ERROR,
-      message: boundedXacpxStartupFailureClass(event.failureClass)
-    });
-    span.end();
-  } catch {
-    logTelemetryError("xacpx_startup_attempt_failed");
-  }
+export function recordXacpxStartupAttempt(event: XacpxStartupAttemptEvent): void {
+    const provider = safeProviderName(event.provider);
+    const model = safeModelName(event.model);
+    const attributes: Record<string, string> = {
+        "autodev.xacpx.startup.stage": event.stage,
+        "autodev.xacpx.startup.failure_class": boundedXacpxStartupFailureClass(event.failureClass),
+        "autodev.xacpx.startup.cleanup": event.cleanup,
+        "autodev.xacpx.startup.fallback": event.fallback
+    };
+    if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
+    if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
+    const sessionId = safeAutoDevSessionId(event.sessionId);
+    if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+    try {
+        const span = ensureOtelInitialized().startSpan("autodev.xacpx.startup_attempt", { kind: SpanKind.INTERNAL, attributes });
+        span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: boundedXacpxStartupFailureClass(event.failureClass)
+        });
+        span.end();
+    } catch {
+        logTelemetryError("xacpx_startup_attempt_failed");
+    }
 }

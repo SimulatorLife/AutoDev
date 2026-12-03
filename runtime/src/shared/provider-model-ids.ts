@@ -26,58 +26,46 @@ quota-axi reports the service as `agy`; the Console shows that shared usage
 beneath each matching route while leaving the report identity unchanged.
 */
 
-import {
-  ANTIGRAVITY_PROVIDERS,
-  type AntigravityProvider
-} from "@simulatorlife/autodev-core";
+import { ANTIGRAVITY_PROVIDERS, type AntigravityProvider } from "@simulatorlife/autodev-core";
 
 /**
 agy's Gemini ids other than Argon (`gemini-3.8-flash-medium`).
 */
-export const ANTIGRAVITY_GEMINI_MODEL_PATTERN =
-  /^gemini-(?![0-9][0-9.]*-argon(?:-|$))[A-Za-z0-9][A-Za-z0-9.-]*$/;
+export const ANTIGRAVITY_GEMINI_MODEL_PATTERN = /^gemini-(?![0-9][0-9.]*-argon(?:-|$))[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
 /**
 agy's Argon ids (`gemini-4-argon-high`).
 */
-export const ANTIGRAVITY_ARGON_MODEL_PATTERN =
-  /^gemini-[0-9][0-9.]*-argon-(?:low|medium|high)$/;
+export const ANTIGRAVITY_ARGON_MODEL_PATTERN = /^gemini-[0-9][0-9.]*-argon-(?:low|medium|high)$/;
 
 /**
 agy's effort-suffixed Claude and GPT-OSS ids.
 */
-export const ANTIGRAVITY_CLAUDE_GPT_MODEL_PATTERN =
-  /^(?:claude-[a-z0-9-]*[a-z0-9]|gpt-oss-[a-z0-9-]*[a-z0-9])-(?:low|medium|high)$/;
+export const ANTIGRAVITY_CLAUDE_GPT_MODEL_PATTERN = /^(?:claude-[a-z0-9-]*[a-z0-9]|gpt-oss-[a-z0-9-]*[a-z0-9])-(?:low|medium|high)$/;
 
 /**
 The model ids each Antigravity provider serves. Core owns the provider ids
 (`ANTIGRAVITY_PROVIDERS`), because the Console shares them.
 */
-export const ANTIGRAVITY_PROVIDER_PATTERNS: Readonly<
-  Record<AntigravityProvider, RegExp>
-> = Object.freeze({
-  "antigravity-gemini": ANTIGRAVITY_GEMINI_MODEL_PATTERN,
-  "antigravity-argon": ANTIGRAVITY_ARGON_MODEL_PATTERN,
-  "antigravity-claude-gpt": ANTIGRAVITY_CLAUDE_GPT_MODEL_PATTERN
+export const ANTIGRAVITY_PROVIDER_PATTERNS: Readonly<Record<AntigravityProvider, RegExp>> = Object.freeze({
+    "antigravity-gemini": ANTIGRAVITY_GEMINI_MODEL_PATTERN,
+    "antigravity-argon": ANTIGRAVITY_ARGON_MODEL_PATTERN,
+    "antigravity-claude-gpt": ANTIGRAVITY_CLAUDE_GPT_MODEL_PATTERN
 });
 
 /**
 The Antigravity provider that owns an agy model id, or null.
 */
-export function antigravityProvider(
-  model: unknown
-): AntigravityProvider | null {
-  if (typeof model !== "string") return null;
-  for (const provider of ANTIGRAVITY_PROVIDERS)
-    if (ANTIGRAVITY_PROVIDER_PATTERNS[provider].test(model)) return provider;
-  return null;
+export function antigravityProvider(model: unknown): AntigravityProvider | null {
+    if (typeof model !== "string") return null;
+    for (const provider of ANTIGRAVITY_PROVIDERS) if (ANTIGRAVITY_PROVIDER_PATTERNS[provider].test(model)) return provider;
+    return null;
 }
 
 /**
 Codex's own ids. `gpt-oss-` ids belong to Antigravity.
 */
-export const CODEX_MODEL_PATTERN =
-  /^(gpt-(?!oss-)[A-Za-z0-9][A-Za-z0-9.-]*|o[1-9][A-Za-z0-9.-]*|codex-[A-Za-z0-9][A-Za-z0-9.-]*)$/;
+export const CODEX_MODEL_PATTERN = /^(gpt-(?!oss-)[A-Za-z0-9][A-Za-z0-9.-]*|o[1-9][A-Za-z0-9.-]*|codex-[A-Za-z0-9][A-Za-z0-9.-]*)$/;
 
 /**
 AutoDev's route alias for Copilot's native default selection.
@@ -88,31 +76,30 @@ export const COPILOT_DEFAULT_MODEL = "copilot";
 GitHub's documented --model IDs, excluding the automatic selector.
 */
 export const COPILOT_MODEL_DECLARATION_SOURCE =
-  "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models";
+    "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models";
 export const COPILOT_DECLARED_MODEL_IDS: ReadonlySet<string> = new Set([
-  "claude-sonnet-5.5",
-  "gpt-5.4",
-  "gpt-6.2-sol",
-  "gpt-6.1-sol",
-  "gpt-6.1-terra",
-  "gpt-6.2-astra",
-  "gpt-6-astra",
-  "gpt-6-luna",
-  "claude-opus-5.5",
-  "claude-haiku-5.5",
-  "claude-haiku-4.5",
-  "gpt-5.3-codex",
-  "gemini-3.7-flash",
-  "gemini-3.8-flash",
-  "gemini-4-hydrogen"
+    "claude-sonnet-5.5",
+    "gpt-5.4",
+    "gpt-6.2-sol",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-astra",
+    "gpt-6-astra",
+    "gpt-6-luna",
+    "claude-opus-5.5",
+    "claude-haiku-5.5",
+    "claude-haiku-4.5",
+    "gpt-5.3-codex",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen"
 ]);
 
 /**
 Claude family aliases and Anthropic's lowercase, hyphen-separated ids --
 never `claude-opus-5.5`, and never an agy effort-suffixed id.
 */
-export const CLAUDE_MODEL_PATTERN =
-  /^(sonnet|opus|haiku|claude-(?![a-z0-9-]*-(?:low|medium|high)$)[a-z0-9-]*[a-z0-9])$/;
+export const CLAUDE_MODEL_PATTERN = /^(sonnet|opus|haiku|claude-(?![a-z0-9-]*-(?:low|medium|high)$)[a-z0-9-]*[a-z0-9])$/;
 
 /**
 Every MiniMax model id, in MiniMax's own casing (`MiniMax-M3`, `MiniMax-M3.1-Flash-Preview`).
@@ -123,24 +110,19 @@ export const MINIMAX_MODEL_PATTERN = /^MiniMax-[A-Za-z0-9][A-Za-z0-9.-]*$/;
 Whether a lifecycle request names a model served by the given provider.
 Preserve each provider's request normalization independently of routing.
 */
-export function isProviderRequestModel(
-  input: string,
-  provider: "antigravity" | "claude" | "minimax"
-): boolean {
-  try {
-    const request: unknown = JSON.parse(input);
-    if (!request || typeof request !== "object" || Array.isArray(request))
-      return false;
-    const model = (request as Record<string, unknown>).model;
-    if (typeof model !== "string") return false;
+export function isProviderRequestModel(input: string, provider: "antigravity" | "claude" | "minimax"): boolean {
+    try {
+        const request: unknown = JSON.parse(input);
+        if (!request || typeof request !== "object" || Array.isArray(request)) return false;
+        const model = (request as Record<string, unknown>).model;
+        if (typeof model !== "string") return false;
 
-    if (provider === "antigravity")
-      return antigravityProvider(model.trim().toLowerCase()) !== null;
-    if (provider === "claude") return CLAUDE_MODEL_PATTERN.test(model.trim());
-    return MINIMAX_MODEL_PATTERN.test(model);
-  } catch {
-    return false;
-  }
+        if (provider === "antigravity") return antigravityProvider(model.trim().toLowerCase()) !== null;
+        if (provider === "claude") return CLAUDE_MODEL_PATTERN.test(model.trim());
+        return MINIMAX_MODEL_PATTERN.test(model);
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -157,20 +139,16 @@ Both providers are served by the one bridge (`runtime/src/providers/
 opencli.ts`), whose site registry must cover each site.
 */
 export const OPENCLI_PROVIDER_SITES = Object.freeze({
-  "opencli-chatgpt": "chatgpt",
-  "opencli-gemini": "gemini"
+    "opencli-chatgpt": "chatgpt",
+    "opencli-gemini": "gemini"
 } as const);
 
 export type OpencliProvider = keyof typeof OPENCLI_PROVIDER_SITES;
 export type OpencliSite = (typeof OPENCLI_PROVIDER_SITES)[OpencliProvider];
 
-export const OPENCLI_PROVIDERS = Object.keys(
-  OPENCLI_PROVIDER_SITES
-) as OpencliProvider[];
+export const OPENCLI_PROVIDERS = Object.keys(OPENCLI_PROVIDER_SITES) as OpencliProvider[];
 
-export const OPENCLI_SITES = Object.values(
-  OPENCLI_PROVIDER_SITES
-) as OpencliSite[];
+export const OPENCLI_SITES = Object.values(OPENCLI_PROVIDER_SITES) as OpencliSite[];
 
 /**
 An opencli site's own model name: lowercase, digits, dots and dashes.
@@ -180,52 +158,42 @@ const SITE_MODEL = "[a-z0-9][a-z0-9.-]*";
 /**
 `opencli-chatgpt-<level>`: a ChatGPT model or intelligence level.
 */
-export const OPENCLI_CHATGPT_MODEL_PATTERN = new RegExp(
-  `^opencli-chatgpt-${SITE_MODEL}$`
-);
+export const OPENCLI_CHATGPT_MODEL_PATTERN = new RegExp(`^opencli-chatgpt-${SITE_MODEL}$`);
 
 /**
 `opencli-gemini-<model>`: a model `opencli gemini models` lists.
 */
-export const OPENCLI_GEMINI_MODEL_PATTERN = new RegExp(
-  `^opencli-gemini-${SITE_MODEL}$`
-);
+export const OPENCLI_GEMINI_MODEL_PATTERN = new RegExp(`^opencli-gemini-${SITE_MODEL}$`);
 
 export interface OpencliModel {
-  readonly provider: OpencliProvider;
-  readonly site: OpencliSite;
-  /**
+    readonly provider: OpencliProvider;
+    readonly site: OpencliSite;
+    /**
   The site's own model name, as opencli takes it (`3.1-pro`, `advanced`).
   */
-  readonly siteModel: string;
+    readonly siteModel: string;
 }
 
 /**
 The provider, site and site model an opencli model id names, or null.
 */
 export function opencliModel(model: unknown): OpencliModel | null {
-  if (typeof model !== "string") return null;
-  for (const provider of OPENCLI_PROVIDERS) {
-    const prefix = `${provider}-`;
-    if (
-      model.startsWith(prefix) &&
-      new RegExp(`^${SITE_MODEL}$`).test(model.slice(prefix.length))
-    )
-      return {
-        provider,
-        site: OPENCLI_PROVIDER_SITES[provider],
-        siteModel: model.slice(prefix.length)
-      };
-  }
-  return null;
+    if (typeof model !== "string") return null;
+    for (const provider of OPENCLI_PROVIDERS) {
+        const prefix = `${provider}-`;
+        if (model.startsWith(prefix) && new RegExp(`^${SITE_MODEL}$`).test(model.slice(prefix.length)))
+            return {
+                provider,
+                site: OPENCLI_PROVIDER_SITES[provider],
+                siteModel: model.slice(prefix.length)
+            };
+    }
+    return null;
 }
 
 /**
 The model id for a site model of an opencli provider.
 */
-export function opencliModelId(
-  provider: OpencliProvider,
-  siteModel: string
-): string {
-  return `${provider}-${siteModel}`;
+export function opencliModelId(provider: OpencliProvider, siteModel: string): string {
+    return `${provider}-${siteModel}`;
 }

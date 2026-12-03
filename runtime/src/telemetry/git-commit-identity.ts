@@ -32,42 +32,39 @@ The same bounded provider vocabulary the rest of the telemetry uses.
 A provider outside it is not written into a commit; it becomes `other`.
 */
 const KNOWN_PROVIDERS = new Set([
-  ...ANTIGRAVITY_PROVIDERS,
-  "claude",
-  "claude-code",
-  "codex",
-  "copilot",
-  "gemini",
-  "minimax",
-  "openai",
-  "qwen",
-  OTHER_LABEL
+    ...ANTIGRAVITY_PROVIDERS,
+    "claude",
+    "claude-code",
+    "codex",
+    "copilot",
+    "gemini",
+    "minimax",
+    "openai",
+    "qwen",
+    OTHER_LABEL
 ]);
 const IDENTITY_EMAIL_PREFIX = "autodev-";
 const IDENTITY_EMAIL_SUFFIX = `@${IDENTITY_DOMAIN}`;
-const IDENTITY_EMAIL_PROVIDERS = [...KNOWN_PROVIDERS].sort(
-  (left, right) => right.length - left.length
-);
-const MAX_IDENTITY_EMAIL_LENGTH =
-  IDENTITY_EMAIL_PREFIX.length + 32 + 1 + 32 + IDENTITY_EMAIL_SUFFIX.length;
+const IDENTITY_EMAIL_PROVIDERS = [...KNOWN_PROVIDERS].sort((left, right) => right.length - left.length);
+const MAX_IDENTITY_EMAIL_LENGTH = IDENTITY_EMAIL_PREFIX.length + 32 + 1 + 32 + IDENTITY_EMAIL_SUFFIX.length;
 
 export interface GitCommitActor {
-  readonly role: string;
-  readonly provider: string;
+    readonly role: string;
+    readonly provider: string;
 }
 
 function boundedRole(value: unknown): string | null {
-  const role = safeAutoDevelopmentAgentRole(value);
-  if (!role) return null;
-  const normalized = role.toLowerCase();
-  return AGENT_ROLE_PATTERN.test(normalized) ? normalized : null;
+    const role = safeAutoDevelopmentAgentRole(value);
+    if (!role) return null;
+    const normalized = role.toLowerCase();
+    return AGENT_ROLE_PATTERN.test(normalized) ? normalized : null;
 }
 
 function boundedProvider(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toLowerCase();
-  if (!PROVIDER_PATTERN.test(normalized)) return null;
-  return KNOWN_PROVIDERS.has(normalized) ? normalized : OTHER_LABEL;
+    if (typeof value !== "string") return null;
+    const normalized = value.trim().toLowerCase();
+    if (!PROVIDER_PATTERN.test(normalized)) return null;
+    return KNOWN_PROVIDERS.has(normalized) ? normalized : OTHER_LABEL;
 }
 
 /**
@@ -79,16 +76,16 @@ all, which is the correct outcome: it stays the user's commit rather than
 becoming a fabricated agent commit attributed to nobody in particular.
 */
 export function gitCommitIdentity(options: {
-  readonly role?: unknown;
-  readonly provider?: unknown;
+    readonly role?: unknown;
+    readonly provider?: unknown;
 }): { readonly name: string; readonly email: string } | null {
-  const role = boundedRole(options.role);
-  if (!role) return null;
-  const provider = boundedProvider(options.provider) ?? OTHER_LABEL;
-  return {
-    name: `${IDENTITY_NAME_PREFIX} (${role})`,
-    email: `autodev-${role}-${provider}@${IDENTITY_DOMAIN}`
-  };
+    const role = boundedRole(options.role);
+    if (!role) return null;
+    const provider = boundedProvider(options.provider) ?? OTHER_LABEL;
+    return {
+        name: `${IDENTITY_NAME_PREFIX} (${role})`,
+        email: `autodev-${role}-${provider}@${IDENTITY_DOMAIN}`
+    };
 }
 
 /**
@@ -98,21 +95,18 @@ Set rather than written into repo config, so nothing is persisted to the
 workspace and the operator's own commits are unaffected: git only uses
 these for a process whose environment carries them.
 */
-export function gitCommitIdentityEnv(options: {
-  readonly role?: unknown;
-  readonly provider?: unknown;
-}): Record<string, string> {
-  const identity = gitCommitIdentity(options);
-  if (!identity) return {};
-  return {
-    GIT_COMMITTER_NAME: identity.name,
-    GIT_COMMITTER_EMAIL: identity.email,
-    // The agent writes the code it commits, so it is also the author. Setting
-    // only the committer would leave the author as the human operating the
-    // console, which would misattribute authorship of the same work.
-    GIT_AUTHOR_NAME: identity.name,
-    GIT_AUTHOR_EMAIL: identity.email
-  };
+export function gitCommitIdentityEnv(options: { readonly role?: unknown; readonly provider?: unknown }): Record<string, string> {
+    const identity = gitCommitIdentity(options);
+    if (!identity) return {};
+    return {
+        GIT_COMMITTER_NAME: identity.name,
+        GIT_COMMITTER_EMAIL: identity.email,
+        // The agent writes the code it commits, so it is also the author. Setting
+        // only the committer would leave the author as the human operating the
+        // console, which would misattribute authorship of the same work.
+        GIT_AUTHOR_NAME: identity.name,
+        GIT_AUTHOR_EMAIL: identity.email
+    };
 }
 
 /**
@@ -122,37 +116,30 @@ Returns `null` for a commit made by a human or by a tool that is not
 AutoDev: those commits are not agent output, and treating them as
 unattributed agent work would be the same mistake as guessing an actor.
 */
-export function gitCommitActorFromEmail(
-  email: string | null | undefined
-): GitCommitActor | null {
-  if (typeof email !== "string") return null;
-  const normalized = email.trim().toLowerCase();
-  if (
-    normalized.length > MAX_IDENTITY_EMAIL_LENGTH ||
-    !normalized.startsWith(IDENTITY_EMAIL_PREFIX) ||
-    !normalized.endsWith(IDENTITY_EMAIL_SUFFIX)
-  ) {
-    return null;
-  }
+export function gitCommitActorFromEmail(email: string | null | undefined): GitCommitActor | null {
+    if (typeof email !== "string") return null;
+    const normalized = email.trim().toLowerCase();
+    if (
+        normalized.length > MAX_IDENTITY_EMAIL_LENGTH ||
+        !normalized.startsWith(IDENTITY_EMAIL_PREFIX) ||
+        !normalized.endsWith(IDENTITY_EMAIL_SUFFIX)
+    ) {
+        return null;
+    }
 
-  const identity = normalized.slice(
-    IDENTITY_EMAIL_PREFIX.length,
-    -IDENTITY_EMAIL_SUFFIX.length
-  );
-  for (const provider of IDENTITY_EMAIL_PROVIDERS) {
-    const providerSuffix = `-${provider}`;
-    if (!identity.endsWith(providerSuffix)) continue;
-    const role = boundedRole(identity.slice(0, -providerSuffix.length));
-    if (role) return { role, provider };
-  }
-  return null;
+    const identity = normalized.slice(IDENTITY_EMAIL_PREFIX.length, -IDENTITY_EMAIL_SUFFIX.length);
+    for (const provider of IDENTITY_EMAIL_PROVIDERS) {
+        const providerSuffix = `-${provider}`;
+        if (!identity.endsWith(providerSuffix)) continue;
+        const role = boundedRole(identity.slice(0, -providerSuffix.length));
+        if (role) return { role, provider };
+    }
+    return null;
 }
 
 /**
 Whether a committer identity belongs to an AutoDev agent.
 */
-export function isAutoDevGitIdentity(
-  email: string | null | undefined
-): boolean {
-  return gitCommitActorFromEmail(email) !== null;
+export function isAutoDevGitIdentity(email: string | null | undefined): boolean {
+    return gitCommitActorFromEmail(email) !== null;
 }

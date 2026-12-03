@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type {
-  ControlApiConcurrencyStatus,
-  ReconciliationView
-} from "@simulatorlife/autodev-core";
+import type { ControlApiConcurrencyStatus, ReconciliationView } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -23,522 +20,493 @@ words are what the Console has to be able to read without inventing a
 verdict of its own.
 */
 function mockReconciliation(
-  convergence: ReconciliationView["status"]["convergence"],
-  desiredGeneration: string | null,
-  observedGeneration: string | null
+    convergence: ReconciliationView["status"]["convergence"],
+    desiredGeneration: string | null,
+    observedGeneration: string | null
 ): ReconciliationView {
-  return {
-    status: {
-      convergence,
-      desiredGeneration,
-      observedGeneration,
-      lastApplyAt: "2026-10-29T12:00:00.000Z",
-      lastObservationAt:
-        observedGeneration === null ? null : "2026-10-29T12:00:00.000Z",
-      lastError: null,
-      explanation: "The runtime has observed the latest desired generation."
-    },
-    history: []
-  };
+    return {
+        status: {
+            convergence,
+            desiredGeneration,
+            observedGeneration,
+            lastApplyAt: "2026-10-29T12:00:00.000Z",
+            lastObservationAt: observedGeneration === null ? null : "2026-10-29T12:00:00.000Z",
+            lastError: null,
+            explanation: "The runtime has observed the latest desired generation."
+        },
+        history: []
+    };
 }
 
 const mockUnlimitedConcurrency: ControlApiConcurrencyStatus = {
-  scope: "router-admitted-child-requests",
-  configSource: "default",
-  configFileExists: true,
-  maxConcurrentThreadsPerSession: null,
-  effectivePerSessionLimit: null,
-  activeSubagentThreads: 0,
-  activeSessions: 1,
-  denials: 0,
-  revision: 1
+    scope: "router-admitted-child-requests",
+    configSource: "default",
+    configFileExists: true,
+    maxConcurrentThreadsPerSession: null,
+    effectivePerSessionLimit: null,
+    activeSubagentThreads: 0,
+    activeSessions: 1,
+    denials: 0,
+    revision: 1
 };
 
 const mockBoundedConcurrency: ControlApiConcurrencyStatus = {
-  scope: "router-admitted-child-requests",
-  configSource: "config_file",
-  configFileExists: true,
-  maxConcurrentThreadsPerSession: 8,
-  effectivePerSessionLimit: 8,
-  activeSubagentThreads: 2,
-  activeSessions: 1,
-  denials: 0,
-  revision: 2
-};
-
-const mockStoredOverrideConcurrency: ControlApiConcurrencyStatus = {
-  scope: "router-admitted-child-requests",
-  configSource: "stored_override",
-  configFileExists: true,
-  maxConcurrentThreadsPerSession: 8,
-  effectivePerSessionLimit: 4,
-  activeSubagentThreads: 1,
-  activeSessions: 1,
-  denials: 1,
-  revision: 3
-};
-
-test("ConcurrencyLimitControl renders not-observed when concurrency is undefined", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: undefined,
-      returnTo: "/agents"
-    })
-  );
-  assert.match(markup, /data-status="not-observed"/);
-  assert.match(markup, />Not observed</);
-});
-
-test("ConcurrencyLimitControl renders stepper and checked Unlimited button when limit is null", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: mockUnlimitedConcurrency,
-      returnTo: "/agents"
-    })
-  );
-  assert.match(markup, /action="\/api\/agents\/concurrency"/);
-  assert.match(markup, /name="returnTo" value="\/agents"/);
-  assert.match(markup, /name="revision" value="1"/);
-  assert.match(markup, /data-concurrency-stepper="true"/);
-  assert.match(markup, />∞<\/span>/);
-  assert.match(markup, /data-concurrency-unlimited="true"/);
-  assert.match(markup, /data-checked="true"/);
-  // Nothing declared a limit, so the limit in force is the router's default.
-  // It is not the config file's limit, and saying so is the point: the
-  // Runtime publishes the source rather than the Console inferring it.
-  assert.match(markup, /Default configuration/);
-  assert.doesNotMatch(markup, /From config file/);
-  assert.match(markup, /• rev 1/);
-});
-
-test("ConcurrencyLimitControl renders numeric value and unchecked Unlimited button when limit is set", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: mockBoundedConcurrency,
-      returnTo: "/agents/orchestrator"
-    })
-  );
-  assert.match(markup, /action="\/api\/agents\/concurrency"/);
-  assert.match(markup, /name="returnTo" value="\/agents\/orchestrator"/);
-  assert.match(markup, /name="revision" value="2"/);
-  assert.match(markup, />8<\/span>/);
-  assert.match(markup, /data-checked="false"/);
-  // The limit in force is the config file's own limit, and the page says so.
-  // The Runtime used to publish the config file's *location* under this field,
-  // so this branch was unreachable and every configured limit was labelled a
-  // default -- a claim about a cap the operator had set themselves.
-  assert.match(markup, /From config file/);
-  assert.doesNotMatch(markup, /Default configuration/);
-  assert.match(markup, /• rev 2/);
-  // Should step down to 7 and step up to 9
-  assert.match(markup, /name="setLimit"/);
-  assert.match(markup, /value="7"/);
-  assert.match(markup, /value="9"/);
-});
-
-test("ConcurrencyLimitControl renders stored override warning and reset button", () => {
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: mockStoredOverrideConcurrency,
-      returnTo: "/agents"
-    })
-  );
-  assert.match(markup, /Stored override active/);
-  assert.match(markup, /\(config file: 8\)/);
-  assert.match(markup, /data-concurrency-reset="true"/);
-  assert.match(markup, /name="resetToConfigFile"/);
-  assert.match(markup, /value="true"/);
-  assert.match(markup, /Reset to config/);
-});
-
-test("ConcurrencyLimitControl says the source of the limit is not observed when the Runtime did not publish one", () => {
-  // The Runtime publishes where the limit in force came from. A response that
-  // carries the limit but no source has not told the Console where the cap
-  // came from, and "Default configuration" would be a claim it cannot make.
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: {
-        scope: "router-admitted-child-requests",
-        configFileExists: true,
-        maxConcurrentThreadsPerSession: 8,
-        effectivePerSessionLimit: 8,
-        activeSubagentThreads: 0,
-        activeSessions: 0,
-        denials: 0,
-        revision: 4
-      },
-      returnTo: "/agents"
-    })
-  );
-
-  assert.match(markup, /Not observed/);
-  assert.doesNotMatch(markup, /From config file/);
-  assert.doesNotMatch(markup, /Default configuration/);
-  assert.match(markup, /data-concurrency-source="not-observed"/);
-});
-
-test("ConcurrencyLimitControl says the config file was not read rather than naming its contents", () => {
-  // The Runtime publishes the config file's limit only when it read the file.
-  // An absent limit is a file that was there and could not be read -- so the
-  // cap the operator configured is not the cap in force, and the page must
-  // not claim the file's contents.
-  const unreadConfigFile: ControlApiConcurrencyStatus = {
     scope: "router-admitted-child-requests",
     configSource: "config_file",
     configFileExists: true,
-    effectivePerSessionLimit: null,
-    activeSubagentThreads: 0,
-    activeSessions: 0,
+    maxConcurrentThreadsPerSession: 8,
+    effectivePerSessionLimit: 8,
+    activeSubagentThreads: 2,
+    activeSessions: 1,
     denials: 0,
-    revision: 1
-  };
-
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: unreadConfigFile,
-      returnTo: "/agents"
-    })
-  );
-
-  assert.match(markup, /Config file not read/);
-  assert.doesNotMatch(markup, /From config file/);
-  assert.doesNotMatch(markup, /Unlimited<\/span>/);
-  // The limit in force is still the router's default, and that is a fact.
-  assert.match(markup, />∞<\/span>/);
-});
-
-test("ConcurrencyLimitControl says the config file was not read beside a stored override", () => {
-  // The stored override is in force, and the file's own limit is unknown.
-  // "Unlimited" there would be a claim about a file nobody read.
-  const markup = renderToStaticMarkup(
-    React.createElement(ConcurrencyLimitControl, {
-      concurrency: {
-        scope: "router-admitted-child-requests",
-        configSource: "stored_override",
-        configFileExists: true,
-        effectivePerSessionLimit: 4,
-        activeSubagentThreads: 0,
-        activeSessions: 0,
-        denials: 0,
-        revision: 7
-      },
-      returnTo: "/agents"
-    })
-  );
-
-  assert.match(markup, /Stored override active/);
-  assert.match(markup, /\(config file: not read\)/);
-  assert.doesNotMatch(markup, /config file: Unlimited/);
-});
-
-test("patchConcurrencyLimit fetcher PATCHes /control/runtime/concurrency", async () => {
-  let captured: { url: string; init: RequestInit } | undefined;
-  const result = await patchConcurrencyLimit(
-    { maxConcurrentThreadsPerSession: 12, revision: 2 },
-    { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
-    {
-      fetchImpl: async (input, init) => {
-        captured = { url: String(input), init: init ?? {} };
-        return Response.json({
-          schema: "autodev-control-concurrency-v2",
-          concurrency: {
-            scope: "router-admitted-child-requests",
-            configSource: "stored_override",
-            configFileExists: true,
-            maxConcurrentThreadsPerSession: 8,
-            effectivePerSessionLimit: 12,
-            activeSubagentThreads: 0,
-            activeSessions: 0,
-            denials: 0,
-            revision: 3
-          },
-          reconciliation: mockReconciliation(
-            "converged",
-            "limit:12",
-            "limit:12"
-          )
-        });
-      }
-    }
-  );
-
-  assert.equal(result.kind, "ok");
-  assert.equal(
-    captured?.url,
-    "http://runtime.test/control/runtime/concurrency"
-  );
-  assert.equal(captured?.init.method, "PATCH");
-  const headers = new Headers(captured?.init.headers);
-  assert.equal(headers.get("authorization"), "Bearer server-secret");
-  assert.deepEqual(JSON.parse(String(captured?.init.body)), {
-    maxConcurrentThreadsPerSession: 12,
     revision: 2
-  });
-});
+};
 
-test("POST /api/agents/concurrency rejects non-same-origin requests", async () => {
-  const request = new NextRequest(
-    "http://console.test/api/agents/concurrency",
-    {
-      method: "POST",
-      headers: {
-        origin: "http://attacker.test",
-        host: "console.test",
-        "sec-fetch-site": "cross-site",
-        "content-type": "application/x-www-form-urlencoded"
-      },
-      body: "returnTo=/agents&setLimit=10"
-    }
-  );
+const mockStoredOverrideConcurrency: ControlApiConcurrencyStatus = {
+    scope: "router-admitted-child-requests",
+    configSource: "stored_override",
+    configFileExists: true,
+    maxConcurrentThreadsPerSession: 8,
+    effectivePerSessionLimit: 4,
+    activeSubagentThreads: 1,
+    activeSessions: 1,
+    denials: 1,
+    revision: 3
+};
 
-  const response = await POST(request);
-  assert.equal(response.status, 303);
-  assert.equal(response.headers.get("location"), "/agents?control=failed");
-});
-
-test("POST /api/agents/concurrency sets numeric limit and redirects to returnTo", async () => {
-  const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-  process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-  const originalFetch = fetch;
-
-  let requestBody: unknown;
-  globalThis.fetch = async (_input, init) => {
-    requestBody = JSON.parse(String(init?.body));
-    return Response.json({
-      schema: "autodev-control-concurrency-v2",
-      concurrency: {
-        scope: "router-admitted-child-requests",
-        configSource: "stored_override",
-        configFileExists: true,
-        maxConcurrentThreadsPerSession: 8,
-        effectivePerSessionLimit: 10,
-        activeSubagentThreads: 0,
-        activeSessions: 0,
-        denials: 0,
-        revision: 2
-      },
-      reconciliation: mockReconciliation("converged", "limit:10", "limit:10")
-    });
-  };
-
-  try {
-    const request = new NextRequest(
-      "http://console.test/api/agents/concurrency",
-      {
-        method: "POST",
-        headers: {
-          origin: "http://console.test",
-          host: "console.test",
-          "sec-fetch-site": "same-origin",
-          "content-type": "application/x-www-form-urlencoded"
-        },
-        body: "returnTo=/agents&setLimit=10&revision=1"
-      }
-    );
-
-    const response = await POST(request);
-    assert.equal(response.status, 303);
-    assert.equal(response.headers.get("location"), "/agents");
-    assert.deepEqual(requestBody, {
-      maxConcurrentThreadsPerSession: 10,
-      revision: 1
-    });
-  } finally {
-    globalThis.fetch = originalFetch;
-    if (previousToken === undefined) {
-      delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    } else {
-      process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-    }
-  }
-});
-
-test("POST /api/agents/concurrency says the write was not observed rather than claiming the limit", async () => {
-  // The write was accepted, but the Runtime has not observed the limit it is
-  // enforcing. Redirecting as if it had would tell the operator that the limit
-  // they asked for is the one in force, which is the claim the Runtime did not
-  // make.
-  const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-  process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-  const originalFetch = fetch;
-
-  globalThis.fetch = async () => {
-    return Response.json({
-      schema: "autodev-control-concurrency-v2",
-      concurrency: {
-        scope: "router-admitted-child-requests",
-        configSource: "stored_override",
-        configFileExists: true,
-        maxConcurrentThreadsPerSession: 8,
-        effectivePerSessionLimit: 8,
-        activeSubagentThreads: 0,
-        activeSessions: 0,
-        denials: 0,
-        revision: 2
-      },
-      reconciliation: mockReconciliation("pending", "limit:10", null)
-    });
-  };
-
-  try {
-    const request = new NextRequest(
-      "http://console.test/api/agents/concurrency",
-      {
-        method: "POST",
-        headers: {
-          origin: "http://console.test",
-          host: "console.test",
-          "sec-fetch-site": "same-origin",
-          "content-type": "application/x-www-form-urlencoded"
-        },
-        body: "returnTo=/agents&setLimit=10&revision=1"
-      }
-    );
-
-    const response = await POST(request);
-    assert.equal(response.status, 303);
-    assert.equal(
-      response.headers.get("location"),
-      "/agents?control=failed&refusal=not_observed"
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    if (previousToken === undefined) {
-      delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    } else {
-      process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-    }
-  }
-});
-
-test("a concurrency write without a reconciliation view is not an answer the Console can use", async () => {
-  // The old response published the applied limit alone. Without the view there
-  // is nothing that says the limit is the one that was asked for, so the
-  // Console refuses the response rather than reading the limit as a verdict.
-  const result = await patchConcurrencyLimit(
-    { maxConcurrentThreadsPerSession: 12 },
-    { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
-    {
-      fetchImpl: async () =>
-        Response.json({
-          schema: "autodev-control-concurrency-v1",
-          concurrency: {
-            scope: "router-admitted-child-requests",
-            configSource: "stored_override",
-            configFileExists: true,
-            maxConcurrentThreadsPerSession: 8,
-            effectivePerSessionLimit: 12,
-            activeSubagentThreads: 0,
-            activeSessions: 0,
-            denials: 0,
-            revision: 3
-          }
+test("ConcurrencyLimitControl renders not-observed when concurrency is undefined", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: undefined,
+            returnTo: "/agents"
         })
-    }
-  );
-
-  assert.notEqual(result.kind, "ok");
+    );
+    assert.match(markup, /data-status="not-observed"/);
+    assert.match(markup, />Not observed</);
 });
 
-test("POST /api/agents/concurrency handles conflict (409) with refusal=conflicted", async () => {
-  const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-  process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-  const originalFetch = fetch;
-
-  globalThis.fetch = async () => {
-    return Response.json(
-      {
-        code: "autodev_control_api_conflict",
-        message: "Revision conflict"
-      },
-      { status: 409 }
+test("ConcurrencyLimitControl renders stepper and checked Unlimited button when limit is null", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: mockUnlimitedConcurrency,
+            returnTo: "/agents"
+        })
     );
-  };
-
-  try {
-    const request = new NextRequest(
-      "http://console.test/api/agents/concurrency",
-      {
-        method: "POST",
-        headers: {
-          origin: "http://console.test",
-          host: "console.test",
-          "sec-fetch-site": "same-origin",
-          "content-type": "application/x-www-form-urlencoded"
-        },
-        body: "returnTo=/agents&setLimit=10&revision=1"
-      }
-    );
-
-    const response = await POST(request);
-    assert.equal(response.status, 303);
-    assert.equal(
-      response.headers.get("location"),
-      "/agents?control=failed&refusal=conflicted"
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    if (previousToken === undefined) {
-      delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    } else {
-      process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-    }
-  }
+    assert.match(markup, /action="\/api\/agents\/concurrency"/);
+    assert.match(markup, /name="returnTo" value="\/agents"/);
+    assert.match(markup, /name="revision" value="1"/);
+    assert.match(markup, /data-concurrency-stepper="true"/);
+    assert.match(markup, />∞<\/span>/);
+    assert.match(markup, /data-concurrency-unlimited="true"/);
+    assert.match(markup, /data-checked="true"/);
+    // Nothing declared a limit, so the limit in force is the router's default.
+    // It is not the config file's limit, and saying so is the point: the
+    // Runtime publishes the source rather than the Console inferring it.
+    assert.match(markup, /Default configuration/);
+    assert.doesNotMatch(markup, /From config file/);
+    assert.match(markup, /• rev 1/);
 });
 
-test("POST /api/agents/concurrency resets to config file and redirects", async () => {
-  const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-  process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-  const originalFetch = fetch;
+test("ConcurrencyLimitControl renders numeric value and unchecked Unlimited button when limit is set", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: mockBoundedConcurrency,
+            returnTo: "/agents/orchestrator"
+        })
+    );
+    assert.match(markup, /action="\/api\/agents\/concurrency"/);
+    assert.match(markup, /name="returnTo" value="\/agents\/orchestrator"/);
+    assert.match(markup, /name="revision" value="2"/);
+    assert.match(markup, />8<\/span>/);
+    assert.match(markup, /data-checked="false"/);
+    // The limit in force is the config file's own limit, and the page says so.
+    // The Runtime used to publish the config file's *location* under this field,
+    // so this branch was unreachable and every configured limit was labelled a
+    // default -- a claim about a cap the operator had set themselves.
+    assert.match(markup, /From config file/);
+    assert.doesNotMatch(markup, /Default configuration/);
+    assert.match(markup, /• rev 2/);
+    // Should step down to 7 and step up to 9
+    assert.match(markup, /name="setLimit"/);
+    assert.match(markup, /value="7"/);
+    assert.match(markup, /value="9"/);
+});
 
-  let requestBody: unknown;
-  globalThis.fetch = async (_input, init) => {
-    requestBody = JSON.parse(String(init?.body));
-    return Response.json({
-      schema: "autodev-control-concurrency-v2",
-      concurrency: {
+test("ConcurrencyLimitControl renders stored override warning and reset button", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: mockStoredOverrideConcurrency,
+            returnTo: "/agents"
+        })
+    );
+    assert.match(markup, /Stored override active/);
+    assert.match(markup, /\(config file: 8\)/);
+    assert.match(markup, /data-concurrency-reset="true"/);
+    assert.match(markup, /name="resetToConfigFile"/);
+    assert.match(markup, /value="true"/);
+    assert.match(markup, /Reset to config/);
+});
+
+test("ConcurrencyLimitControl says the source of the limit is not observed when the Runtime did not publish one", () => {
+    // The Runtime publishes where the limit in force came from. A response that
+    // carries the limit but no source has not told the Console where the cap
+    // came from, and "Default configuration" would be a claim it cannot make.
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: {
+                scope: "router-admitted-child-requests",
+                configFileExists: true,
+                maxConcurrentThreadsPerSession: 8,
+                effectivePerSessionLimit: 8,
+                activeSubagentThreads: 0,
+                activeSessions: 0,
+                denials: 0,
+                revision: 4
+            },
+            returnTo: "/agents"
+        })
+    );
+
+    assert.match(markup, /Not observed/);
+    assert.doesNotMatch(markup, /From config file/);
+    assert.doesNotMatch(markup, /Default configuration/);
+    assert.match(markup, /data-concurrency-source="not-observed"/);
+});
+
+test("ConcurrencyLimitControl says the config file was not read rather than naming its contents", () => {
+    // The Runtime publishes the config file's limit only when it read the file.
+    // An absent limit is a file that was there and could not be read -- so the
+    // cap the operator configured is not the cap in force, and the page must
+    // not claim the file's contents.
+    const unreadConfigFile: ControlApiConcurrencyStatus = {
         scope: "router-admitted-child-requests",
         configSource: "config_file",
         configFileExists: true,
-        maxConcurrentThreadsPerSession: 8,
-        effectivePerSessionLimit: 8,
+        effectivePerSessionLimit: null,
         activeSubagentThreads: 0,
         activeSessions: 0,
         denials: 0,
-        revision: 4
-      },
-      reconciliation: mockReconciliation("converged", "limit:8", "limit:8")
-    });
-  };
+        revision: 1
+    };
 
-  try {
-    const request = new NextRequest(
-      "http://console.test/api/agents/concurrency",
-      {
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: unreadConfigFile,
+            returnTo: "/agents"
+        })
+    );
+
+    assert.match(markup, /Config file not read/);
+    assert.doesNotMatch(markup, /From config file/);
+    assert.doesNotMatch(markup, /Unlimited<\/span>/);
+    // The limit in force is still the router's default, and that is a fact.
+    assert.match(markup, />∞<\/span>/);
+});
+
+test("ConcurrencyLimitControl says the config file was not read beside a stored override", () => {
+    // The stored override is in force, and the file's own limit is unknown.
+    // "Unlimited" there would be a claim about a file nobody read.
+    const markup = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: {
+                scope: "router-admitted-child-requests",
+                configSource: "stored_override",
+                configFileExists: true,
+                effectivePerSessionLimit: 4,
+                activeSubagentThreads: 0,
+                activeSessions: 0,
+                denials: 0,
+                revision: 7
+            },
+            returnTo: "/agents"
+        })
+    );
+
+    assert.match(markup, /Stored override active/);
+    assert.match(markup, /\(config file: not read\)/);
+    assert.doesNotMatch(markup, /config file: Unlimited/);
+});
+
+test("patchConcurrencyLimit fetcher PATCHes /control/runtime/concurrency", async () => {
+    let captured: { url: string; init: RequestInit } | undefined;
+    const result = await patchConcurrencyLimit(
+        { maxConcurrentThreadsPerSession: 12, revision: 2 },
+        { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
+        {
+            fetchImpl: async (input, init) => {
+                captured = { url: String(input), init: init ?? {} };
+                return Response.json({
+                    schema: "autodev-control-concurrency-v2",
+                    concurrency: {
+                        scope: "router-admitted-child-requests",
+                        configSource: "stored_override",
+                        configFileExists: true,
+                        maxConcurrentThreadsPerSession: 8,
+                        effectivePerSessionLimit: 12,
+                        activeSubagentThreads: 0,
+                        activeSessions: 0,
+                        denials: 0,
+                        revision: 3
+                    },
+                    reconciliation: mockReconciliation("converged", "limit:12", "limit:12")
+                });
+            }
+        }
+    );
+
+    assert.equal(result.kind, "ok");
+    assert.equal(captured?.url, "http://runtime.test/control/runtime/concurrency");
+    assert.equal(captured?.init.method, "PATCH");
+    const headers = new Headers(captured?.init.headers);
+    assert.equal(headers.get("authorization"), "Bearer server-secret");
+    assert.deepEqual(JSON.parse(String(captured?.init.body)), {
+        maxConcurrentThreadsPerSession: 12,
+        revision: 2
+    });
+});
+
+test("POST /api/agents/concurrency rejects non-same-origin requests", async () => {
+    const request = new NextRequest("http://console.test/api/agents/concurrency", {
         method: "POST",
         headers: {
-          origin: "http://console.test",
-          host: "console.test",
-          "sec-fetch-site": "same-origin",
-          "content-type": "application/x-www-form-urlencoded"
+            origin: "http://attacker.test",
+            host: "console.test",
+            "sec-fetch-site": "cross-site",
+            "content-type": "application/x-www-form-urlencoded"
         },
-        body: "returnTo=/agents/orchestrator&resetToConfigFile=true&revision=3"
-      }
-    );
+        body: "returnTo=/agents&setLimit=10"
+    });
 
     const response = await POST(request);
     assert.equal(response.status, 303);
-    assert.equal(response.headers.get("location"), "/agents/orchestrator");
-    assert.deepEqual(requestBody, {
-      resetToConfigFile: true,
-      revision: 3
-    });
-  } finally {
-    globalThis.fetch = originalFetch;
-    if (previousToken === undefined) {
-      delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    } else {
-      process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+    assert.equal(response.headers.get("location"), "/agents?control=failed");
+});
+
+test("POST /api/agents/concurrency sets numeric limit and redirects to returnTo", async () => {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
+    const originalFetch = fetch;
+
+    let requestBody: unknown;
+    globalThis.fetch = async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body));
+        return Response.json({
+            schema: "autodev-control-concurrency-v2",
+            concurrency: {
+                scope: "router-admitted-child-requests",
+                configSource: "stored_override",
+                configFileExists: true,
+                maxConcurrentThreadsPerSession: 8,
+                effectivePerSessionLimit: 10,
+                activeSubagentThreads: 0,
+                activeSessions: 0,
+                denials: 0,
+                revision: 2
+            },
+            reconciliation: mockReconciliation("converged", "limit:10", "limit:10")
+        });
+    };
+
+    try {
+        const request = new NextRequest("http://console.test/api/agents/concurrency", {
+            method: "POST",
+            headers: {
+                origin: "http://console.test",
+                host: "console.test",
+                "sec-fetch-site": "same-origin",
+                "content-type": "application/x-www-form-urlencoded"
+            },
+            body: "returnTo=/agents&setLimit=10&revision=1"
+        });
+
+        const response = await POST(request);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/agents");
+        assert.deepEqual(requestBody, {
+            maxConcurrentThreadsPerSession: 10,
+            revision: 1
+        });
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (previousToken === undefined) {
+            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        } else {
+            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        }
     }
-  }
+});
+
+test("POST /api/agents/concurrency says the write was not observed rather than claiming the limit", async () => {
+    // The write was accepted, but the Runtime has not observed the limit it is
+    // enforcing. Redirecting as if it had would tell the operator that the limit
+    // they asked for is the one in force, which is the claim the Runtime did not
+    // make.
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
+    const originalFetch = fetch;
+
+    globalThis.fetch = async () => {
+        return Response.json({
+            schema: "autodev-control-concurrency-v2",
+            concurrency: {
+                scope: "router-admitted-child-requests",
+                configSource: "stored_override",
+                configFileExists: true,
+                maxConcurrentThreadsPerSession: 8,
+                effectivePerSessionLimit: 8,
+                activeSubagentThreads: 0,
+                activeSessions: 0,
+                denials: 0,
+                revision: 2
+            },
+            reconciliation: mockReconciliation("pending", "limit:10", null)
+        });
+    };
+
+    try {
+        const request = new NextRequest("http://console.test/api/agents/concurrency", {
+            method: "POST",
+            headers: {
+                origin: "http://console.test",
+                host: "console.test",
+                "sec-fetch-site": "same-origin",
+                "content-type": "application/x-www-form-urlencoded"
+            },
+            body: "returnTo=/agents&setLimit=10&revision=1"
+        });
+
+        const response = await POST(request);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/agents?control=failed&refusal=not_observed");
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (previousToken === undefined) {
+            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        } else {
+            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        }
+    }
+});
+
+test("a concurrency write without a reconciliation view is not an answer the Console can use", async () => {
+    // The old response published the applied limit alone. Without the view there
+    // is nothing that says the limit is the one that was asked for, so the
+    // Console refuses the response rather than reading the limit as a verdict.
+    const result = await patchConcurrencyLimit(
+        { maxConcurrentThreadsPerSession: 12 },
+        { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
+        {
+            fetchImpl: async () =>
+                Response.json({
+                    schema: "autodev-control-concurrency-v1",
+                    concurrency: {
+                        scope: "router-admitted-child-requests",
+                        configSource: "stored_override",
+                        configFileExists: true,
+                        maxConcurrentThreadsPerSession: 8,
+                        effectivePerSessionLimit: 12,
+                        activeSubagentThreads: 0,
+                        activeSessions: 0,
+                        denials: 0,
+                        revision: 3
+                    }
+                })
+        }
+    );
+
+    assert.notEqual(result.kind, "ok");
+});
+
+test("POST /api/agents/concurrency handles conflict (409) with refusal=conflicted", async () => {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
+    const originalFetch = fetch;
+
+    globalThis.fetch = async () => {
+        return Response.json(
+            {
+                code: "autodev_control_api_conflict",
+                message: "Revision conflict"
+            },
+            { status: 409 }
+        );
+    };
+
+    try {
+        const request = new NextRequest("http://console.test/api/agents/concurrency", {
+            method: "POST",
+            headers: {
+                origin: "http://console.test",
+                host: "console.test",
+                "sec-fetch-site": "same-origin",
+                "content-type": "application/x-www-form-urlencoded"
+            },
+            body: "returnTo=/agents&setLimit=10&revision=1"
+        });
+
+        const response = await POST(request);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/agents?control=failed&refusal=conflicted");
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (previousToken === undefined) {
+            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        } else {
+            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        }
+    }
+});
+
+test("POST /api/agents/concurrency resets to config file and redirects", async () => {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
+    const originalFetch = fetch;
+
+    let requestBody: unknown;
+    globalThis.fetch = async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body));
+        return Response.json({
+            schema: "autodev-control-concurrency-v2",
+            concurrency: {
+                scope: "router-admitted-child-requests",
+                configSource: "config_file",
+                configFileExists: true,
+                maxConcurrentThreadsPerSession: 8,
+                effectivePerSessionLimit: 8,
+                activeSubagentThreads: 0,
+                activeSessions: 0,
+                denials: 0,
+                revision: 4
+            },
+            reconciliation: mockReconciliation("converged", "limit:8", "limit:8")
+        });
+    };
+
+    try {
+        const request = new NextRequest("http://console.test/api/agents/concurrency", {
+            method: "POST",
+            headers: {
+                origin: "http://console.test",
+                host: "console.test",
+                "sec-fetch-site": "same-origin",
+                "content-type": "application/x-www-form-urlencoded"
+            },
+            body: "returnTo=/agents/orchestrator&resetToConfigFile=true&revision=3"
+        });
+
+        const response = await POST(request);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/agents/orchestrator");
+        assert.deepEqual(requestBody, {
+            resetToConfigFile: true,
+            revision: 3
+        });
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (previousToken === undefined) {
+            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        } else {
+            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        }
+    }
 });

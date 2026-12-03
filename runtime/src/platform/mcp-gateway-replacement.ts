@@ -50,38 +50,36 @@ quiescent (subscribers being answered, join checks finishing).
 const DEFAULT_IDLE_SETTLEMENT_MS = 30_000;
 
 const replacementStatusSchema = z.strictObject({
-  version: z.literal(1),
-  pid: z.number().int().positive(),
-  state: z.enum(["serving", "draining", "drained"]),
-  activeExecutions: z.number().int().nonnegative(),
-  /**
+    version: z.literal(1),
+    pid: z.number().int().positive(),
+    state: z.enum(["serving", "draining", "drained"]),
+    activeExecutions: z.number().int().nonnegative(),
+    /**
   Wall-clock milliseconds by which every running execution's own deadline
   has passed, or null when none runs.
   */
-  settlesBy: z.number().nullable()
+    settlesBy: z.number().nullable()
 });
 
 export type GatewayReplacementStatus = z.infer<typeof replacementStatusSchema>;
 
 export function gatewayReplacementStatusFile(codexHome: string): string {
-  return path.join(mcpGatewayDirectory(codexHome), "replacement.json");
+    return path.join(mcpGatewayDirectory(codexHome), "replacement.json");
 }
 
-export function readGatewayReplacementStatus(
-  file: string
-): GatewayReplacementStatus | null {
-  try {
-    const raw = privateRead(file);
-    return raw ? replacementStatusSchema.parse(JSON.parse(raw)) : null;
-  } catch {
-    return null;
-  }
+export function readGatewayReplacementStatus(file: string): GatewayReplacementStatus | null {
+    try {
+        const raw = privateRead(file);
+        return raw ? replacementStatusSchema.parse(JSON.parse(raw)) : null;
+    } catch {
+        return null;
+    }
 }
 
 interface DrainableScheduler {
-  quiesce(): void;
-  resume(): void;
-  quiescence(): CommandSchedulerQuiescence;
+    quiesce(): void;
+    resume(): void;
+    quiescence(): CommandSchedulerQuiescence;
 }
 
 /**
@@ -89,121 +87,113 @@ Gateway side: answer the installer's drain lease for as long as the gateway
 serves. `close` withdraws the advertisement.
 */
 export function serveGatewayReplacementDrain(options: {
-  readonly file: string;
-  readonly scheduler: DrainableScheduler;
-  readonly leaseMs?: number;
-  readonly process?: Pick<NodeJS.Process, "on" | "off" | "pid">;
+    readonly file: string;
+    readonly scheduler: DrainableScheduler;
+    readonly leaseMs?: number;
+    readonly process?: Pick<NodeJS.Process, "on" | "off" | "pid">;
 }): { close(): void } {
-  const { file, scheduler } = options;
-  const host = options.process ?? process;
-  const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  let lease: ReturnType<typeof setTimeout> | undefined;
-  let isClosed = false;
-  const publish = (): void => {
-    const { quiescent, activeExecutions, latestDeadline } =
-      scheduler.quiescence();
-    const status: GatewayReplacementStatus = {
-      version: 1,
-      pid: host.pid,
-      state:
-        lease === undefined ? "serving" : quiescent ? "drained" : "draining",
-      activeExecutions,
-      settlesBy:
-        latestDeadline === null
-          ? null
-          : Date.now() + Math.max(0, latestDeadline - performance.now())
+    const { file, scheduler } = options;
+    const host = options.process ?? process;
+    const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
+    let lease: ReturnType<typeof setTimeout> | undefined;
+    let isClosed = false;
+    const publish = (): void => {
+        const { quiescent, activeExecutions, latestDeadline } = scheduler.quiescence();
+        const status: GatewayReplacementStatus = {
+            version: 1,
+            pid: host.pid,
+            state: lease === undefined ? "serving" : quiescent ? "drained" : "draining",
+            activeExecutions,
+            settlesBy: latestDeadline === null ? null : Date.now() + Math.max(0, latestDeadline - performance.now())
+        };
+        try {
+            privateWrite(file, JSON.stringify(status) + "\n");
+        } catch {
+            // Without a status the installer cannot see a drain, and refuses to
+            // stop a gateway that is still running commands.
+        }
     };
-    try {
-      privateWrite(file, JSON.stringify(status) + "\n");
-    } catch {
-      // Without a status the installer cannot see a drain, and refuses to
-      // stop a gateway that is still running commands.
-    }
-  };
-  const expire = (): void => {
-    lease = undefined;
-    scheduler.resume();
+    const expire = (): void => {
+        lease = undefined;
+        scheduler.resume();
+        publish();
+    };
+    const renew = (): void => {
+        if (isClosed) return;
+        if (lease === undefined) scheduler.quiesce();
+        clearTimeout(lease);
+        lease = setTimeout(expire, leaseMs);
+        lease.unref();
+        publish();
+    };
+    host.on(REPLACEMENT_DRAIN_SIGNAL, renew);
     publish();
-  };
-  const renew = (): void => {
-    if (isClosed) return;
-    if (lease === undefined) scheduler.quiesce();
-    clearTimeout(lease);
-    lease = setTimeout(expire, leaseMs);
-    lease.unref();
-    publish();
-  };
-  host.on(REPLACEMENT_DRAIN_SIGNAL, renew);
-  publish();
-  return {
-    close(): void {
-      if (isClosed) return;
-      isClosed = true;
-      host.off(REPLACEMENT_DRAIN_SIGNAL, renew);
-      clearTimeout(lease);
-      lease = undefined;
-      try {
-        // Only this gateway's own advertisement is withdrawn.
-        if (readGatewayReplacementStatus(file)?.pid === host.pid)
-          rmSync(file, { force: true });
-      } catch {
-        // A stale advertisement names a PID that is gone or not a gateway;
-        // the installer only signals the PID launchd reports.
-      }
-    }
-  };
+    return {
+        close(): void {
+            if (isClosed) return;
+            isClosed = true;
+            host.off(REPLACEMENT_DRAIN_SIGNAL, renew);
+            clearTimeout(lease);
+            lease = undefined;
+            try {
+                // Only this gateway's own advertisement is withdrawn.
+                if (readGatewayReplacementStatus(file)?.pid === host.pid) rmSync(file, { force: true });
+            } catch {
+                // A stale advertisement names a PID that is gone or not a gateway;
+                // the installer only signals the PID launchd reports.
+            }
+        }
+    };
 }
 
 export type GatewayReplacementDrainOutcome =
-  /**
+    /**
   The gateway runs no command; stopping it cancels nothing.
   */
-  | "drained"
-  /**
+    | "drained"
+    /**
   The running gateway predates the handshake. Stopping it cancels any
   command it runs, as before.
   */
-  | "unsupported"
-  /**
+    | "unsupported"
+    /**
   The gateway process ended while draining.
   */
-  | "exited";
+    | "exited";
 
 export interface GatewayReplacementDrainDependencies {
-  /**
+    /**
   Deliver the drain signal; false when the process no longer exists.
   */
-  signal(pid: number): boolean;
-  sleep(ms: number): Promise<void>;
-  now(): number;
-  log(line: string): void;
+    signal(pid: number): boolean;
+    sleep(ms: number): Promise<void>;
+    now(): number;
+    log(line: string): void;
 }
 
-export function defaultGatewayReplacementDrainDependencies(
-  log: (line: string) => void
-): GatewayReplacementDrainDependencies {
-  return {
-    signal: (pid) => {
-      try {
-        process.kill(pid, REPLACEMENT_DRAIN_SIGNAL);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-        throw error;
-      }
-    },
-    sleep: (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      }),
-    now: Date.now,
-    log
-  };
+export function defaultGatewayReplacementDrainDependencies(log: (line: string) => void): GatewayReplacementDrainDependencies {
+    return {
+        signal: (pid) => {
+            try {
+                process.kill(pid, REPLACEMENT_DRAIN_SIGNAL);
+                return true;
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+                throw error;
+            }
+        },
+        sleep: (ms) =>
+            new Promise((resolve) => {
+                setTimeout(resolve, ms);
+            }),
+        now: Date.now,
+        log
+    };
 }
 
 interface DrainProgress {
-  reported: number | undefined;
-  idleSince: number | undefined;
+    reported: number | undefined;
+    idleSince: number | undefined;
 }
 
 /**
@@ -211,40 +201,33 @@ Whether one status read proves the drain complete; throws when the gateway
 can no longer be trusted to settle on its own.
 */
 function isDrained(
-  status: GatewayReplacementStatus,
-  now: number,
-  progress: DrainProgress,
-  dependencies: GatewayReplacementDrainDependencies,
-  limits: {
-    readonly settlementMarginMs: number;
-    readonly idleSettlementMs: number;
-  }
+    status: GatewayReplacementStatus,
+    now: number,
+    progress: DrainProgress,
+    dependencies: GatewayReplacementDrainDependencies,
+    limits: {
+        readonly settlementMarginMs: number;
+        readonly idleSettlementMs: number;
+    }
 ): boolean {
-  if (status.state === "drained") return true;
-  if (
-    status.state === "draining" &&
-    status.activeExecutions !== progress.reported
-  ) {
-    progress.reported = status.activeExecutions;
-    if (progress.reported > 0)
-      dependencies.log(
-        `Waiting for ${progress.reported} running MCP gateway command${progress.reported === 1 ? "" : "s"} to finish before replacing the gateway`
-      );
-  }
-  if (status.settlesBy !== null) {
-    progress.idleSince = undefined;
-    if (now > status.settlesBy + limits.settlementMarginMs)
-      throw new Error(
-        "MCP gateway commands did not settle by their deadlines; the gateway was left running"
-      );
+    if (status.state === "drained") return true;
+    if (status.state === "draining" && status.activeExecutions !== progress.reported) {
+        progress.reported = status.activeExecutions;
+        if (progress.reported > 0)
+            dependencies.log(
+                `Waiting for ${progress.reported} running MCP gateway command${progress.reported === 1 ? "" : "s"} to finish before replacing the gateway`
+            );
+    }
+    if (status.settlesBy !== null) {
+        progress.idleSince = undefined;
+        if (now > status.settlesBy + limits.settlementMarginMs)
+            throw new Error("MCP gateway commands did not settle by their deadlines; the gateway was left running");
+        return false;
+    }
+    progress.idleSince ??= now;
+    if (now - progress.idleSince > limits.idleSettlementMs)
+        throw new Error("MCP gateway did not finish draining its commands; the gateway was left running");
     return false;
-  }
-  progress.idleSince ??= now;
-  if (now - progress.idleSince > limits.idleSettlementMs)
-    throw new Error(
-      "MCP gateway did not finish draining its commands; the gateway was left running"
-    );
-  return false;
 }
 
 /**
@@ -254,37 +237,35 @@ not settle by its own deadline (plus cleanup margin) or the gateway stops
 answering; never stops a gateway that may still be running a command.
 */
 export async function drainGatewayForReplacement(
-  pid: number,
-  file: string,
-  dependencies: GatewayReplacementDrainDependencies,
-  options: {
-    readonly renewIntervalMs?: number;
-    readonly settlementMarginMs?: number;
-    readonly idleSettlementMs?: number;
-  } = {}
+    pid: number,
+    file: string,
+    dependencies: GatewayReplacementDrainDependencies,
+    options: {
+        readonly renewIntervalMs?: number;
+        readonly settlementMarginMs?: number;
+        readonly idleSettlementMs?: number;
+    } = {}
 ): Promise<GatewayReplacementDrainOutcome> {
-  if (readGatewayReplacementStatus(file)?.pid !== pid) return "unsupported";
-  const renewIntervalMs = options.renewIntervalMs ?? DEFAULT_RENEW_INTERVAL_MS;
-  const limits = {
-    settlementMarginMs:
-      options.settlementMarginMs ?? DEFAULT_SETTLEMENT_MARGIN_MS,
-    idleSettlementMs: options.idleSettlementMs ?? DEFAULT_IDLE_SETTLEMENT_MS
-  };
-  const progress: DrainProgress = {
-    reported: undefined,
-    idleSince: undefined
-  };
-  for (;;) {
-    if (!dependencies.signal(pid)) return "exited";
-    // eslint-disable-next-line no-await-in-loop -- each renewal must land before the next status read.
-    await dependencies.sleep(renewIntervalMs);
-    const status = readGatewayReplacementStatus(file);
-    if (status?.pid !== pid) {
-      // The status names the gateway until it exits and withdraws it.
-      if (!dependencies.signal(pid)) return "exited";
-      throw new Error("MCP gateway stopped reporting its command drain");
+    if (readGatewayReplacementStatus(file)?.pid !== pid) return "unsupported";
+    const renewIntervalMs = options.renewIntervalMs ?? DEFAULT_RENEW_INTERVAL_MS;
+    const limits = {
+        settlementMarginMs: options.settlementMarginMs ?? DEFAULT_SETTLEMENT_MARGIN_MS,
+        idleSettlementMs: options.idleSettlementMs ?? DEFAULT_IDLE_SETTLEMENT_MS
+    };
+    const progress: DrainProgress = {
+        reported: undefined,
+        idleSince: undefined
+    };
+    for (;;) {
+        if (!dependencies.signal(pid)) return "exited";
+        // eslint-disable-next-line no-await-in-loop -- each renewal must land before the next status read.
+        await dependencies.sleep(renewIntervalMs);
+        const status = readGatewayReplacementStatus(file);
+        if (status?.pid !== pid) {
+            // The status names the gateway until it exits and withdraws it.
+            if (!dependencies.signal(pid)) return "exited";
+            throw new Error("MCP gateway stopped reporting its command drain");
+        }
+        if (isDrained(status, dependencies.now(), progress, dependencies, limits)) return "drained";
     }
-    if (isDrained(status, dependencies.now(), progress, dependencies, limits))
-      return "drained";
-  }
 }

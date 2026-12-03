@@ -9,26 +9,23 @@ export const PROVIDERS_TABS = ["providers", "models"] as const;
 export type ProvidersTab = (typeof PROVIDERS_TABS)[number];
 
 const SEGMENT = "[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
-const RETURN_PATH_PATTERN = new RegExp(
-  String.raw`^/providers(?:\?tab=(?:providers|models)|/${SEGMENT}(?:/models/${SEGMENT})?)?$`,
-  "u"
-);
+const RETURN_PATH_PATTERN = new RegExp(String.raw`^/providers(?:\?tab=(?:providers|models)|/${SEGMENT}(?:/models/${SEGMENT})?)?$`, "u");
 
 export function providersPath(tab: ProvidersTab = "providers"): string {
-  return tab === "providers" ? PROVIDERS_PATH : `${PROVIDERS_PATH}?tab=${tab}`;
+    return tab === "providers" ? PROVIDERS_PATH : `${PROVIDERS_PATH}?tab=${tab}`;
 }
 
 export function providerPath(provider: string): string {
-  return `${PROVIDERS_PATH}/${encodeURIComponent(provider)}`;
+    return `${PROVIDERS_PATH}/${encodeURIComponent(provider)}`;
 }
 
 export function modelPath(provider: string, model: string): string {
-  return `${providerPath(provider)}/models/${encodeURIComponent(model)}`;
+    return `${providerPath(provider)}/models/${encodeURIComponent(model)}`;
 }
 
 /**
 Only Providers pages may be a toggle's return destination.
 */
 export function isProvidersReturnPath(value: string | null): value is string {
-  return value !== null && RETURN_PATH_PATTERN.test(value);
+    return value !== null && RETURN_PATH_PATTERN.test(value);
 }

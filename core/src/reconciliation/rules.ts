@@ -8,13 +8,7 @@ Runtime uses `buildReconciliationView` to derive the shared contract from
 evidence; Console consumes that status and history instead of re-deriving it.
 */
 
-import type {
-  ConvergenceStatus,
-  OperationHistoryEntry,
-  ReconciliationEvidence,
-  ReconciliationStatus,
-  ReconciliationView
-} from "./types.ts";
+import type { ConvergenceStatus, OperationHistoryEntry, ReconciliationEvidence, ReconciliationStatus, ReconciliationView } from "./types.ts";
 
 /**
 Stable, human-readable message that Console can render alongside the
@@ -22,23 +16,20 @@ convergence badge. The strings are intentional copy so the same wording
 appears in tests, Console, and the migration tracker.
 */
 const CONVERGENCE_EXPLANATION = {
-  converged:
-    "The runtime has observed the latest desired generation; convergence is recorded.",
-  pending:
-    "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh.",
-  error:
-    "The last apply or observation failed; the recorded error explains the gap.",
-  "not-observed":
-    "The runtime has not yet reported observed state for this resource; convergence is unknown."
+    converged: "The runtime has observed the latest desired generation; convergence is recorded.",
+    pending:
+        "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh.",
+    error: "The last apply or observation failed; the recorded error explains the gap.",
+    "not-observed": "The runtime has not yet reported observed state for this resource; convergence is unknown."
 } as const satisfies Record<ConvergenceStatus, string>;
 
 function explanationFor(status: ConvergenceStatus): string {
-  return CONVERGENCE_EXPLANATION[status];
+    return CONVERGENCE_EXPLANATION[status];
 }
 
 interface Generations {
-  readonly desired: string | null;
-  readonly observed: string | null;
+    readonly desired: string | null;
+    readonly observed: string | null;
 }
 
 /**
@@ -59,24 +50,24 @@ required the runtime cannot have observed the new generation yet, so
 the derivation falls through to `pending`.
 */
 export function deriveConvergence(
-  generations: Generations,
-  options: {
-    readonly hasObservation?: boolean;
-    readonly lastError?: string | null;
-    readonly restartRequired?: boolean;
-  } = {}
+    generations: Generations,
+    options: {
+        readonly hasObservation?: boolean;
+        readonly lastError?: string | null;
+        readonly restartRequired?: boolean;
+    } = {}
 ): ConvergenceStatus {
-  if (options.lastError && options.lastError.trim().length > 0) return "error";
-  if (!options.hasObservation) return "not-observed";
-  if (options.restartRequired === true) return "pending";
-  if (generations.desired === null || generations.desired.length === 0) {
-    return "not-observed";
-  }
-  if (generations.observed === null || generations.observed.length === 0) {
+    if (options.lastError && options.lastError.trim().length > 0) return "error";
+    if (!options.hasObservation) return "not-observed";
+    if (options.restartRequired === true) return "pending";
+    if (generations.desired === null || generations.desired.length === 0) {
+        return "not-observed";
+    }
+    if (generations.observed === null || generations.observed.length === 0) {
+        return "pending";
+    }
+    if (generations.desired === generations.observed) return "converged";
     return "pending";
-  }
-  if (generations.desired === generations.observed) return "converged";
-  return "pending";
 }
 
 /**
@@ -84,36 +75,36 @@ Derive a full reconciliation status from raw evidence. The result is the
 canonical shape Runtime and Data return to Console.
 */
 export function deriveReconciliationStatus(
-  evidence: ReconciliationEvidence,
-  options: {
-    readonly hasObservation?: boolean;
-    readonly restartRequired?: boolean;
-  } = {}
+    evidence: ReconciliationEvidence,
+    options: {
+        readonly hasObservation?: boolean;
+        readonly restartRequired?: boolean;
+    } = {}
 ): ReconciliationStatus {
-  const convergence = deriveConvergence(
-    {
-      desired: evidence.desiredGeneration,
-      observed: evidence.observedGeneration
-    },
-    {
-      ...(options.hasObservation !== undefined && {
-        hasObservation: options.hasObservation
-      }),
-      ...(options.restartRequired !== undefined && {
-        restartRequired: options.restartRequired
-      }),
-      lastError: evidence.lastError
-    }
-  );
-  return {
-    convergence,
-    desiredGeneration: evidence.desiredGeneration,
-    observedGeneration: evidence.observedGeneration,
-    lastApplyAt: evidence.lastApplyAt,
-    lastObservationAt: evidence.lastObservationAt,
-    lastError: evidence.lastError,
-    explanation: explanationFor(convergence)
-  };
+    const convergence = deriveConvergence(
+        {
+            desired: evidence.desiredGeneration,
+            observed: evidence.observedGeneration
+        },
+        {
+            ...(options.hasObservation !== undefined && {
+                hasObservation: options.hasObservation
+            }),
+            ...(options.restartRequired !== undefined && {
+                restartRequired: options.restartRequired
+            }),
+            lastError: evidence.lastError
+        }
+    );
+    return {
+        convergence,
+        desiredGeneration: evidence.desiredGeneration,
+        observedGeneration: evidence.observedGeneration,
+        lastApplyAt: evidence.lastApplyAt,
+        lastObservationAt: evidence.lastObservationAt,
+        lastError: evidence.lastError,
+        explanation: explanationFor(convergence)
+    };
 }
 
 /**
@@ -121,10 +112,8 @@ Trim a history to the bounded limit the Console renders. Newest entries
 come first so the surface is forward-looking; older history stays in the
 audit sink rather than in the response.
 */
-export function trimOperationHistory(
-  entries: readonly OperationHistoryEntry[]
-): readonly OperationHistoryEntry[] {
-  return entries.slice(0, 10);
+export function trimOperationHistory(entries: readonly OperationHistoryEntry[]): readonly OperationHistoryEntry[] {
+    return entries.slice(0, 10);
 }
 
 /**
@@ -134,20 +123,20 @@ response envelopes so the Console, tests, and audit sink share the
 exact same shape.
 */
 export function buildReconciliationView(arguments_: {
-  readonly evidence: ReconciliationEvidence;
-  readonly history: readonly OperationHistoryEntry[];
-  readonly hasObservation?: boolean;
-  readonly restartRequired?: boolean;
+    readonly evidence: ReconciliationEvidence;
+    readonly history: readonly OperationHistoryEntry[];
+    readonly hasObservation?: boolean;
+    readonly restartRequired?: boolean;
 }): ReconciliationView {
-  return {
-    status: deriveReconciliationStatus(arguments_.evidence, {
-      ...(arguments_.hasObservation !== undefined && {
-        hasObservation: arguments_.hasObservation
-      }),
-      ...(arguments_.restartRequired !== undefined && {
-        restartRequired: arguments_.restartRequired
-      })
-    }),
-    history: trimOperationHistory(arguments_.history)
-  };
+    return {
+        status: deriveReconciliationStatus(arguments_.evidence, {
+            ...(arguments_.hasObservation !== undefined && {
+                hasObservation: arguments_.hasObservation
+            }),
+            ...(arguments_.restartRequired !== undefined && {
+                restartRequired: arguments_.restartRequired
+            })
+        }),
+        history: trimOperationHistory(arguments_.history)
+    };
 }

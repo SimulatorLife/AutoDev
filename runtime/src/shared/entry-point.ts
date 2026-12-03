@@ -11,15 +11,12 @@ macOS temp paths sit behind `/var` -> `/private/var`. Node sets
 unresolved, so comparing raw strings evaluates to `false` under launchd and
 causes supervised services to exit 0 in a crash loop.
 */
-export function isEntryPoint(
-  moduleUrl: string | URL,
-  entryArgument: string | undefined = process.argv[1]
-): boolean {
-  if (!entryArgument) return false;
-  const modulePath = fileURLToPath(moduleUrl);
-  try {
-    return realpathSync(entryArgument) === realpathSync(modulePath);
-  } catch {
-    return path.resolve(entryArgument) === path.resolve(modulePath);
-  }
+export function isEntryPoint(moduleUrl: string | URL, entryArgument: string | undefined = process.argv[1]): boolean {
+    if (!entryArgument) return false;
+    const modulePath = fileURLToPath(moduleUrl);
+    try {
+        return realpathSync(entryArgument) === realpathSync(modulePath);
+    } catch {
+        return path.resolve(entryArgument) === path.resolve(modulePath);
+    }
 }

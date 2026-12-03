@@ -7,51 +7,48 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
-  ListResourcesRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  type Tool,
-  ToolSchema
+    ListResourcesRequestSchema,
+    ListResourceTemplatesRequestSchema,
+    ListToolsRequestSchema,
+    ReadResourceRequestSchema,
+    type Tool,
+    ToolSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { z } from "zod";
 
 import {
-  GOAL_CONTINUE_BRIDGE_TOOL,
-  GOAL_CONTINUE_TOOL,
-  GOAL_UI_CLAIM_TOOL,
-  GOAL_UI_HTML,
-  GOAL_UI_MIME,
-  GOAL_UI_NAME,
-  GOAL_UI_STATUS_TOOL,
-  GOAL_UI_TOOL,
-  GOAL_UI_URI
+    GOAL_CONTINUE_BRIDGE_TOOL,
+    GOAL_CONTINUE_TOOL,
+    GOAL_UI_CLAIM_TOOL,
+    GOAL_UI_HTML,
+    GOAL_UI_MIME,
+    GOAL_UI_NAME,
+    GOAL_UI_STATUS_TOOL,
+    GOAL_UI_TOOL,
+    GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
 import {
-  chatgptGoalClearToolInputSchema,
-  chatgptGoalLookupInputSchema,
-  chatgptGoalLookupOutputSchema,
-  chatgptGoalMutationOutputSchema,
-  chatgptGoalStartToolInputSchema,
-  chatgptGoalUpdateToolInputSchema
+    chatgptGoalClearToolInputSchema,
+    chatgptGoalLookupInputSchema,
+    chatgptGoalLookupOutputSchema,
+    chatgptGoalMutationOutputSchema,
+    chatgptGoalStartToolInputSchema,
+    chatgptGoalUpdateToolInputSchema
 } from "../src/mcp/chatgpt-goals.ts";
+import { inspectLiveMcpInventory, verifyApprovedMcpInventory } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import {
-  inspectLiveMcpInventory,
-  verifyApprovedMcpInventory
-} from "../src/mcp/chatgpt-supergateway-probe.ts";
-import {
-  continuationBridgeInputSchema,
-  continuationBridgeOutputSchema,
-  goalProbeStatusInputSchema,
-  goalProbeStatusOutputSchema,
-  probeBridgeInputSchema,
-  probeBridgeOutputSchema,
-  renderGoalProbeInputSchema,
-  renderGoalProbeOutputSchema,
-  requestContinuationInputSchema,
-  requestContinuationOutputSchema
+    continuationBridgeInputSchema,
+    continuationBridgeOutputSchema,
+    goalProbeStatusInputSchema,
+    goalProbeStatusOutputSchema,
+    probeBridgeInputSchema,
+    probeBridgeOutputSchema,
+    renderGoalProbeInputSchema,
+    renderGoalProbeOutputSchema,
+    requestContinuationInputSchema,
+    requestContinuationOutputSchema
 } from "../src/mcp/workspace-control.ts";
 
 const workspacePrefix = "workspace__";
@@ -61,471 +58,440 @@ const probeInput = advertisedInput(probeBridgeInputSchema);
 const continuationInput = advertisedInput(continuationBridgeInputSchema);
 
 function advertisedInput(schema: z.ZodObject) {
-  return ToolSchema.shape.inputSchema.parse(z.toJSONSchema(schema, { target: "draft-7", io: "input" }));
+    return ToolSchema.shape.inputSchema.parse(z.toJSONSchema(schema, { target: "draft-7", io: "input" }));
 }
 
 function outputSchema(schema: z.ZodObject) {
-  return ToolSchema.shape.outputSchema.unwrap().parse(z.toJSONSchema(schema, { target: "draft-7", io: "output" }));
+    return ToolSchema.shape.outputSchema.unwrap().parse(z.toJSONSchema(schema, { target: "draft-7", io: "output" }));
 }
 
-function fixture(
-  overrides: Partial<Parameters<typeof verifyApprovedMcpInventory>[0]> = {}
-): Parameters<typeof verifyApprovedMcpInventory>[0] {
-  return {
-    getServerCapabilities: () => ({ tools: {}, resources: {} }),
-    listTools: async () => ({
-      tools: [
-        { name: expectedTools[0]!, inputSchema: { type: "object" } },
-        {
-          name: toolName,
-          inputSchema: advertisedInput(renderGoalProbeInputSchema),
-          outputSchema: outputSchema(renderGoalProbeOutputSchema),
-          _meta: { ui: { resourceUri: GOAL_UI_URI } }
-        }
-      ]
-    }),
-    listResources: async () => ({
-      resources: [
-        {
-          name: GOAL_UI_NAME,
-          uri: GOAL_UI_URI,
-          mimeType: GOAL_UI_MIME
-        }
-      ]
-    }),
-    listResourceTemplates: async () => ({ resourceTemplates: [] }),
-    readResource: async (parameters) => {
-      assert.equal(parameters.uri, GOAL_UI_URI);
-      return {
-        contents: [
-          {
-            uri: GOAL_UI_URI,
-            mimeType: GOAL_UI_MIME,
-            text: GOAL_UI_HTML,
-            _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
-          }
-        ]
-      };
-    },
-    ...overrides
-  };
+function fixture(overrides: Partial<Parameters<typeof verifyApprovedMcpInventory>[0]> = {}): Parameters<typeof verifyApprovedMcpInventory>[0] {
+    return {
+        getServerCapabilities: () => ({ tools: {}, resources: {} }),
+        listTools: async () => ({
+            tools: [
+                { name: expectedTools[0]!, inputSchema: { type: "object" } },
+                {
+                    name: toolName,
+                    inputSchema: advertisedInput(renderGoalProbeInputSchema),
+                    outputSchema: outputSchema(renderGoalProbeOutputSchema),
+                    _meta: { ui: { resourceUri: GOAL_UI_URI } }
+                }
+            ]
+        }),
+        listResources: async () => ({
+            resources: [
+                {
+                    name: GOAL_UI_NAME,
+                    uri: GOAL_UI_URI,
+                    mimeType: GOAL_UI_MIME
+                }
+            ]
+        }),
+        listResourceTemplates: async () => ({ resourceTemplates: [] }),
+        readResource: async (parameters) => {
+            assert.equal(parameters.uri, GOAL_UI_URI);
+            return {
+                contents: [
+                    {
+                        uri: GOAL_UI_URI,
+                        mimeType: GOAL_UI_MIME,
+                        text: GOAL_UI_HTML,
+                        _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
+                    }
+                ]
+            };
+        },
+        ...overrides
+    };
 }
 
 test("installer inventory accepts exactly the approved static goal UI", async () => {
-  await verifyApprovedMcpInventory(fixture(), expectedTools, workspacePrefix);
+    await verifyApprovedMcpInventory(fixture(), expectedTools, workspacePrefix);
 });
 
 test("the live inventory probe rejects stale widget bytes and tool schemas", async () => {
-  const approved = fixture();
-  const listed = await approved.listTools();
-  let advertisedTools = listed.tools;
-  let html = GOAL_UI_HTML;
-  const gateway = createServer(async (request, response) => {
-    if (request.headers.authorization !== "Bearer fixture-inventory-key") {
-      response.writeHead(401).end();
-      return;
-    }
-    const server = new Server({ name: "fixture-gateway", version: "1.0.0" }, {
-      capabilities: { tools: {}, resources: {} }
+    const approved = fixture();
+    const listed = await approved.listTools();
+    let advertisedTools = listed.tools;
+    let html = GOAL_UI_HTML;
+    const gateway = createServer(async (request, response) => {
+        if (request.headers.authorization !== "Bearer fixture-inventory-key") {
+            response.writeHead(401).end();
+            return;
+        }
+        const server = new Server(
+            { name: "fixture-gateway", version: "1.0.0" },
+            {
+                capabilities: { tools: {}, resources: {} }
+            }
+        );
+        server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: advertisedTools }));
+        server.setRequestHandler(ListResourcesRequestSchema, () => approved.listResources());
+        server.setRequestHandler(ListResourceTemplatesRequestSchema, () => approved.listResourceTemplates());
+        server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
+            const resource = await approved.readResource(params);
+            return { contents: [{ ...resource.contents[0]!, text: html }] };
+        });
+        const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+        await server.connect(transport);
+        try {
+            await transport.handleRequest(request, response);
+        } finally {
+            await server.close();
+        }
     });
-    server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: advertisedTools }));
-    server.setRequestHandler(ListResourcesRequestSchema, () => approved.listResources());
-    server.setRequestHandler(ListResourceTemplatesRequestSchema, () => approved.listResourceTemplates());
-    server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
-      const resource = await approved.readResource(params);
-      return { contents: [{ ...resource.contents[0]!, text: html }] };
-    });
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-    await server.connect(transport);
+    gateway.listen(0, "127.0.0.1");
+    await once(gateway, "listening");
     try {
-      await transport.handleRequest(request, response);
+        const address = gateway.address();
+        assert.ok(address && typeof address !== "string");
+        const endpoint = new URL(`http://127.0.0.1:${address.port}/mcp`);
+        const inspect = () => inspectLiveMcpInventory(endpoint, "fixture-inventory-key", expectedTools, workspacePrefix);
+        assert.deepEqual(await inspect(), { status: "ok", tools: expectedTools });
+        html = "<html>stale widget</html>";
+        assert.deepEqual(await inspect(), {
+            status: "contract-mismatch",
+            tools: expectedTools,
+            reason: "MCP resource content does not match the approved static UI"
+        });
+        html = GOAL_UI_HTML;
+        advertisedTools = listed.tools.map((tool) =>
+            tool.name === toolName ? { ...tool, inputSchema: { type: "object", properties: { mode: { const: "manual" } } } } : tool
+        );
+        assert.deepEqual(await inspect(), {
+            status: "contract-mismatch",
+            tools: expectedTools,
+            reason: `Approved goal input schema is missing or invalid for ${toolName}`
+        });
+        advertisedTools = listed.tools.map((tool) => (tool.name === toolName ? { ...tool, outputSchema: { type: "object" } } : tool));
+        assert.deepEqual(await inspect(), {
+            status: "contract-mismatch",
+            tools: expectedTools,
+            reason: `Approved goal output schema is missing or invalid for ${toolName}`
+        });
     } finally {
-      await server.close();
+        await new Promise<void>((resolve) => gateway.close(() => resolve()));
     }
-  });
-  gateway.listen(0, "127.0.0.1");
-  await once(gateway, "listening");
-  try {
-    const address = gateway.address();
-    assert.ok(address && typeof address !== "string");
-    const endpoint = new URL(`http://127.0.0.1:${address.port}/mcp`);
-    const inspect = () => inspectLiveMcpInventory(endpoint, "fixture-inventory-key", expectedTools, workspacePrefix);
-    assert.deepEqual(await inspect(), { status: "ok", tools: expectedTools });
-    html = "<html>stale widget</html>";
-    assert.deepEqual(await inspect(), {
-      status: "contract-mismatch",
-      tools: expectedTools,
-      reason: "MCP resource content does not match the approved static UI"
-    });
-    html = GOAL_UI_HTML;
-    advertisedTools = listed.tools.map((tool) => tool.name === toolName
-      ? { ...tool, inputSchema: { type: "object", properties: { mode: { const: "manual" } } } }
-      : tool);
-    assert.deepEqual(await inspect(), {
-      status: "contract-mismatch",
-      tools: expectedTools,
-      reason: `Approved goal input schema is missing or invalid for ${toolName}`
-    });
-    advertisedTools = listed.tools.map((tool) => tool.name === toolName
-      ? { ...tool, outputSchema: { type: "object" } }
-      : tool);
-    assert.deepEqual(await inspect(), {
-      status: "contract-mismatch",
-      tools: expectedTools,
-      reason: `Approved goal output schema is missing or invalid for ${toolName}`
-    });
-  } finally {
-    await new Promise<void>((resolve) => gateway.close(() => resolve()));
-  }
 });
 
 test("advertised bridge schemas require the fields of exactly one action", () => {
-  const validator = new AjvJsonSchemaValidator();
-  const probe = validator.getValidator(probeInput as JsonSchemaType);
-  const continuation = validator.getValidator(continuationInput as JsonSchemaType);
-  const permit = "b023c238-acdf-4729-bff1-c3ddd59544ff";
-  const dispatchId = "698858a9-1821-4557-adb2-28d311392c6a";
-  const settlementToken = "ac163741-3c70-4bcb-9d76-d57b1cb5ed6a";
-  const probeClaim = { permit, widgetResourceUri: GOAL_UI_URI };
-  const probeReport = { settlementToken, outcome: "acknowledged" };
-  const claim = { action: "claim", dispatchId, expectedRevision: 0, permit };
-  const settle = { action: "settle", dispatchId, settlementToken, outcome: "acknowledged" };
+    const validator = new AjvJsonSchemaValidator();
+    const probe = validator.getValidator(probeInput as JsonSchemaType);
+    const continuation = validator.getValidator(continuationInput as JsonSchemaType);
+    const permit = "b023c238-acdf-4729-bff1-c3ddd59544ff";
+    const dispatchId = "698858a9-1821-4557-adb2-28d311392c6a";
+    const settlementToken = "ac163741-3c70-4bcb-9d76-d57b1cb5ed6a";
+    const probeClaim = { permit, widgetResourceUri: GOAL_UI_URI };
+    const probeReport = { settlementToken, outcome: "acknowledged" };
+    const claim = { action: "claim", dispatchId, expectedRevision: 0, permit };
+    const settle = { action: "settle", dispatchId, settlementToken, outcome: "acknowledged" };
 
-  const ambiguity = { reason: "rpc_error", rpcErrorCode: -32_001 };
-  const ambiguousReport = { settlementToken, outcome: "ambiguous", ambiguity };
-  for (const input of [probeClaim, probeReport, ambiguousReport]) assert.equal(probe(input).valid, true);
-  for (const input of [
-    {}, { permit }, { ...probeClaim, ...probeReport }, { settlementToken, outcome: "ambiguous" },
-    { ...probeReport, ambiguity },
-    { ...ambiguousReport, ambiguity: { ...ambiguity, message: "Private host error" } },
-    { ...ambiguousReport, ambiguity: { ...ambiguity, rpcErrorCode: 2_147_483_648 } }
-  ]) {
-    assert.equal(probe(input).valid, false);
-  }
-  for (const input of [claim, settle]) assert.equal(continuation(input).valid, true);
-  for (const input of [{ action: "claim", dispatchId, permit }, { ...settle, permit }, { ...claim, settlementToken }]) {
-    assert.equal(continuation(input).valid, false);
-  }
+    const ambiguity = { reason: "rpc_error", rpcErrorCode: -32_001 };
+    const ambiguousReport = { settlementToken, outcome: "ambiguous", ambiguity };
+    for (const input of [probeClaim, probeReport, ambiguousReport]) assert.equal(probe(input).valid, true);
+    for (const input of [
+        {},
+        { permit },
+        { ...probeClaim, ...probeReport },
+        { settlementToken, outcome: "ambiguous" },
+        { ...probeReport, ambiguity },
+        { ...ambiguousReport, ambiguity: { ...ambiguity, message: "Private host error" } },
+        { ...ambiguousReport, ambiguity: { ...ambiguity, rpcErrorCode: 2_147_483_648 } }
+    ]) {
+        assert.equal(probe(input).valid, false);
+    }
+    for (const input of [claim, settle]) assert.equal(continuation(input).valid, true);
+    for (const input of [
+        { action: "claim", dispatchId, permit },
+        { ...settle, permit },
+        { ...claim, settlementToken }
+    ]) {
+        assert.equal(continuation(input).valid, false);
+    }
 });
 
 test("installer inventory verifies the advertised lifecycle schemas", async () => {
-  const { tools } = await fixture().listTools();
-  for (const [shortName, input] of [
-    ["get_goal", chatgptGoalLookupInputSchema],
-    ["set_goal", chatgptGoalStartToolInputSchema],
-    ["update_goal", chatgptGoalUpdateToolInputSchema],
-    ["clear_goal", chatgptGoalClearToolInputSchema]
-  ] as const) {
-    const name = workspacePrefix + shortName;
-    const output = shortName === "get_goal" ? chatgptGoalLookupOutputSchema : chatgptGoalMutationOutputSchema;
-    const descriptor: Tool = {
-      name,
-      inputSchema: advertisedInput(input),
-      outputSchema: outputSchema(output)
-    };
-    const verify = (tool: Tool) => verifyApprovedMcpInventory(
-      fixture({ listTools: async () => ({ tools: [...tools, tool] }) }),
-      [...expectedTools, name],
-      workspacePrefix
-    );
-    await verify(descriptor);
-    const { rawCommand: _rawCommand, ...oldProperties } = descriptor.inputSchema.properties ?? {};
-    const properties = shortName === "get_goal" ? {} : oldProperties;
-    await assert.rejects(verify({
-      ...descriptor, inputSchema: { ...descriptor.inputSchema, properties }
-    }), /goal input schema/u);
-    await assert.rejects(verify({ name, inputSchema: descriptor.inputSchema }), /goal output schema/u);
-  }
+    const { tools } = await fixture().listTools();
+    for (const [shortName, input] of [
+        ["get_goal", chatgptGoalLookupInputSchema],
+        ["set_goal", chatgptGoalStartToolInputSchema],
+        ["update_goal", chatgptGoalUpdateToolInputSchema],
+        ["clear_goal", chatgptGoalClearToolInputSchema]
+    ] as const) {
+        const name = workspacePrefix + shortName;
+        const output = shortName === "get_goal" ? chatgptGoalLookupOutputSchema : chatgptGoalMutationOutputSchema;
+        const descriptor: Tool = {
+            name,
+            inputSchema: advertisedInput(input),
+            outputSchema: outputSchema(output)
+        };
+        const verify = (tool: Tool) =>
+            verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [...tools, tool] }) }), [...expectedTools, name], workspacePrefix);
+        await verify(descriptor);
+        const { rawCommand: _rawCommand, ...oldProperties } = descriptor.inputSchema.properties ?? {};
+        const properties = shortName === "get_goal" ? {} : oldProperties;
+        await assert.rejects(
+            verify({
+                ...descriptor,
+                inputSchema: { ...descriptor.inputSchema, properties }
+            }),
+            /goal input schema/u
+        );
+        await assert.rejects(verify({ name, inputSchema: descriptor.inputSchema }), /goal output schema/u);
+    }
 });
 
 test("installer inventory preserves the app-only diagnostic claim metadata", async () => {
-  const claimName = "workspace__" + GOAL_UI_CLAIM_TOOL;
-  const baseline = fixture();
-  const { tools } = await baseline.listTools();
-  const claim = {
-    name: claimName,
-    inputSchema: probeInput,
-    outputSchema: outputSchema(probeBridgeOutputSchema),
-    _meta: { ui: { visibility: ["app"] } }
-  };
-  const expected = [...expectedTools, claimName];
-  await verifyApprovedMcpInventory(
-    fixture({ listTools: async () => ({ tools: [...tools, claim] }) }),
-    expected,
-    workspacePrefix
-  );
-  const { oneOf: _alternatives, ...flatInput } = probeInput;
-  for (const inputSchema of [{ type: "object" as const, properties: {} }, flatInput]) {
-    await assert.rejects(verifyApprovedMcpInventory(
-      fixture({ listTools: async () => ({ tools: [...tools, { ...claim, inputSchema }] }) }),
-      expected,
-      workspacePrefix
-    ), /goal input schema/u);
-  }
-  for (const ui of [{}, { visibility: ["model", "app"] }]) {
-    await assert.rejects(
-      verifyApprovedMcpInventory(
-        fixture({
-          listTools: async () => ({
-            tools: [...tools, { ...claim, _meta: { ui } }]
-          })
-        }),
-        expected,
-        workspacePrefix
-      ),
-      /claim metadata/u
-    );
-  }
+    const claimName = "workspace__" + GOAL_UI_CLAIM_TOOL;
+    const baseline = fixture();
+    const { tools } = await baseline.listTools();
+    const claim = {
+        name: claimName,
+        inputSchema: probeInput,
+        outputSchema: outputSchema(probeBridgeOutputSchema),
+        _meta: { ui: { visibility: ["app"] } }
+    };
+    const expected = [...expectedTools, claimName];
+    await verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [...tools, claim] }) }), expected, workspacePrefix);
+    const { oneOf: _alternatives, ...flatInput } = probeInput;
+    for (const inputSchema of [{ type: "object" as const, properties: {} }, flatInput]) {
+        await assert.rejects(
+            verifyApprovedMcpInventory(
+                fixture({ listTools: async () => ({ tools: [...tools, { ...claim, inputSchema }] }) }),
+                expected,
+                workspacePrefix
+            ),
+            /goal input schema/u
+        );
+    }
+    for (const ui of [{}, { visibility: ["model", "app"] }]) {
+        await assert.rejects(
+            verifyApprovedMcpInventory(
+                fixture({
+                    listTools: async () => ({
+                        tools: [...tools, { ...claim, _meta: { ui } }]
+                    })
+                }),
+                expected,
+                workspacePrefix
+            ),
+            /claim metadata/u
+        );
+    }
 });
 
 test("installer inventory preserves the model-only read-only diagnostic status contract", async () => {
-  const name = "workspace__" + GOAL_UI_STATUS_TOOL;
-  const { tools } = await fixture().listTools();
-  const descriptor = {
-    name,
-    inputSchema: advertisedInput(goalProbeStatusInputSchema),
-    outputSchema: outputSchema(goalProbeStatusOutputSchema),
-    annotations: { readOnlyHint: true },
-    _meta: { ui: { visibility: ["model"] } }
-  };
-  const verify = (statusTool: typeof descriptor) =>
-    verifyApprovedMcpInventory(
-      fixture({ listTools: async () => ({ tools: [...tools, statusTool] }) }),
-      [...expectedTools, name],
-      workspacePrefix
+    const name = "workspace__" + GOAL_UI_STATUS_TOOL;
+    const { tools } = await fixture().listTools();
+    const descriptor = {
+        name,
+        inputSchema: advertisedInput(goalProbeStatusInputSchema),
+        outputSchema: outputSchema(goalProbeStatusOutputSchema),
+        annotations: { readOnlyHint: true },
+        _meta: { ui: { visibility: ["model"] } }
+    };
+    const verify = (statusTool: typeof descriptor) =>
+        verifyApprovedMcpInventory(
+            fixture({ listTools: async () => ({ tools: [...tools, statusTool] }) }),
+            [...expectedTools, name],
+            workspacePrefix
+        );
+    await verify(descriptor);
+    await assert.rejects(
+        verify({ ...descriptor, inputSchema: { type: "object", properties: { permit: { type: "string" } } } }),
+        /goal input schema/u
     );
-  await verify(descriptor);
-  await assert.rejects(
-    verify({ ...descriptor, inputSchema: { type: "object", properties: { permit: { type: "string" } } } }),
-    /goal input schema/u
-  );
-  await assert.rejects(
-    verify({ ...descriptor, outputSchema: { type: "object" } }),
-    /goal output schema/u
-  );
-  await assert.rejects(verify({
-    ...descriptor,
-    outputSchema: {
-      ...descriptor.outputSchema,
-      properties: { ...descriptor.outputSchema.properties, hostDelivery: { const: "observed" } }
-    }
-  }), /goal output schema/u);
-  await assert.rejects(
-    verify({ ...descriptor, _meta: { ui: { visibility: ["app"] } } }),
-    /status contract/u
-  );
-  await assert.rejects(
-    verify({ ...descriptor, annotations: { readOnlyHint: false } }),
-    /status contract/u
-  );
+    await assert.rejects(verify({ ...descriptor, outputSchema: { type: "object" } }), /goal output schema/u);
+    await assert.rejects(
+        verify({
+            ...descriptor,
+            outputSchema: {
+                ...descriptor.outputSchema,
+                properties: { ...descriptor.outputSchema.properties, hostDelivery: { const: "observed" } }
+            }
+        }),
+        /goal output schema/u
+    );
+    await assert.rejects(verify({ ...descriptor, _meta: { ui: { visibility: ["app"] } } }), /status contract/u);
+    await assert.rejects(verify({ ...descriptor, annotations: { readOnlyHint: false } }), /status contract/u);
 });
 
 test("installer inventory requires the reviewed continuation widget and app-only bridge", async () => {
-  const { tools } = await fixture().listTools();
-  const request = {
-    name: "workspace__" + GOAL_CONTINUE_TOOL,
-    inputSchema: advertisedInput(requestContinuationInputSchema),
-    outputSchema: outputSchema(requestContinuationOutputSchema),
-    _meta: { ui: { resourceUri: GOAL_UI_URI } }
-  };
-  const bridge = {
-    name: "workspace__" + GOAL_CONTINUE_BRIDGE_TOOL,
-    inputSchema: continuationInput,
-    outputSchema: outputSchema(continuationBridgeOutputSchema),
-    _meta: { ui: { visibility: ["app"] } }
-  };
-  const verify = (toolsUnderTest: typeof tools) =>
-    verifyApprovedMcpInventory(
-      fixture({ listTools: async () => ({ tools: [...tools, ...toolsUnderTest] }) }),
-      [...expectedTools, request.name, bridge.name],
-      workspacePrefix
-    );
-  await verify([request, bridge]);
-  await assert.rejects(
-    verify([{ ...request, inputSchema: { ...request.inputSchema, required: [] } }, bridge]),
-    /goal input schema/u
-  );
-  const { oneOf: _alternatives, ...flatInput } = continuationInput;
-  for (const inputSchema of [{ type: "object" as const, properties: {} }, flatInput]) {
-    await assert.rejects(verify([request, { ...bridge, inputSchema }]), /goal input schema/u);
-  }
-  await assert.rejects(
-    verify([{ ...request, _meta: { ui: { resourceUri: "ui://other" } } }, bridge]),
-    /goal UI tool metadata/u
-  );
-  await assert.rejects(
-    verify([request, { ...bridge, _meta: { ui: { visibility: ["model", "app"] } } }]),
-    /claim metadata/u
-  );
+    const { tools } = await fixture().listTools();
+    const request = {
+        name: "workspace__" + GOAL_CONTINUE_TOOL,
+        inputSchema: advertisedInput(requestContinuationInputSchema),
+        outputSchema: outputSchema(requestContinuationOutputSchema),
+        _meta: { ui: { resourceUri: GOAL_UI_URI } }
+    };
+    const bridge = {
+        name: "workspace__" + GOAL_CONTINUE_BRIDGE_TOOL,
+        inputSchema: continuationInput,
+        outputSchema: outputSchema(continuationBridgeOutputSchema),
+        _meta: { ui: { visibility: ["app"] } }
+    };
+    const verify = (toolsUnderTest: typeof tools) =>
+        verifyApprovedMcpInventory(
+            fixture({ listTools: async () => ({ tools: [...tools, ...toolsUnderTest] }) }),
+            [...expectedTools, request.name, bridge.name],
+            workspacePrefix
+        );
+    await verify([request, bridge]);
+    await assert.rejects(verify([{ ...request, inputSchema: { ...request.inputSchema, required: [] } }, bridge]), /goal input schema/u);
+    const { oneOf: _alternatives, ...flatInput } = continuationInput;
+    for (const inputSchema of [{ type: "object" as const, properties: {} }, flatInput]) {
+        await assert.rejects(verify([request, { ...bridge, inputSchema }]), /goal input schema/u);
+    }
+    await assert.rejects(verify([{ ...request, _meta: { ui: { resourceUri: "ui://other" } } }, bridge]), /goal UI tool metadata/u);
+    await assert.rejects(verify([request, { ...bridge, _meta: { ui: { visibility: ["model", "app"] } } }]), /claim metadata/u);
 });
 
 test("installer inventory accepts a continuation-only role and rejects a widget for a missing bridge", async () => {
-  const request = {
-    name: workspacePrefix + GOAL_CONTINUE_TOOL,
-    inputSchema: advertisedInput(requestContinuationInputSchema),
-    outputSchema: outputSchema(requestContinuationOutputSchema),
-    _meta: { ui: { resourceUri: GOAL_UI_URI } }
-  };
-  const bridge = {
-    name: workspacePrefix + GOAL_CONTINUE_BRIDGE_TOOL,
-    inputSchema: continuationInput,
-    outputSchema: outputSchema(continuationBridgeOutputSchema),
-    _meta: { ui: { visibility: ["app"] } }
-  };
-  await verifyApprovedMcpInventory(
-    fixture({ listTools: async () => ({ tools: [request, bridge] }) }),
-    [request.name, bridge.name],
-    workspacePrefix
-  );
-  const requestWithoutBridge = fixture({
-    getServerCapabilities: () => ({ tools: {} }),
-    listTools: async () => ({ tools: [request] })
-  });
-  await assert.rejects(
-    verifyApprovedMcpInventory(requestWithoutBridge, [request.name], workspacePrefix),
-    /goal UI tool metadata/u
-  );
-  await verifyApprovedMcpInventory(
-    fixture({
-      ...requestWithoutBridge,
-      listTools: async () => ({ tools: [{
-        name: request.name, inputSchema: request.inputSchema, outputSchema: request.outputSchema
-      }] })
-    }),
-    [request.name],
-    workspacePrefix
-  );
+    const request = {
+        name: workspacePrefix + GOAL_CONTINUE_TOOL,
+        inputSchema: advertisedInput(requestContinuationInputSchema),
+        outputSchema: outputSchema(requestContinuationOutputSchema),
+        _meta: { ui: { resourceUri: GOAL_UI_URI } }
+    };
+    const bridge = {
+        name: workspacePrefix + GOAL_CONTINUE_BRIDGE_TOOL,
+        inputSchema: continuationInput,
+        outputSchema: outputSchema(continuationBridgeOutputSchema),
+        _meta: { ui: { visibility: ["app"] } }
+    };
+    await verifyApprovedMcpInventory(
+        fixture({ listTools: async () => ({ tools: [request, bridge] }) }),
+        [request.name, bridge.name],
+        workspacePrefix
+    );
+    const requestWithoutBridge = fixture({
+        getServerCapabilities: () => ({ tools: {} }),
+        listTools: async () => ({ tools: [request] })
+    });
+    await assert.rejects(verifyApprovedMcpInventory(requestWithoutBridge, [request.name], workspacePrefix), /goal UI tool metadata/u);
+    await verifyApprovedMcpInventory(
+        fixture({
+            ...requestWithoutBridge,
+            listTools: async () => ({
+                tools: [
+                    {
+                        name: request.name,
+                        inputSchema: request.inputSchema,
+                        outputSchema: request.outputSchema
+                    }
+                ]
+            })
+        }),
+        [request.name],
+        workspacePrefix
+    );
 });
 
 test("installer inventory rejects resources on unapproved and local surfaces", async () => {
-  await assert.rejects(
-    verifyApprovedMcpInventory(fixture(), expectedTools),
-    /Unreviewed MCP resource capability/u
-  );
-  await verifyApprovedMcpInventory(
-    fixture({
-      getServerCapabilities: () => ({ tools: {} }),
-      listTools: async () => ({
-        tools: [{ name: "read_text_file", inputSchema: { type: "object" } }]
-      }),
-      listResources: async () => assert.fail("unapproved resource listing"),
-      listResourceTemplates: async () =>
-        assert.fail("unapproved template listing"),
-      readResource: async () => assert.fail("unapproved resource read")
-    }),
-    ["read_text_file"]
-  );
+    await assert.rejects(verifyApprovedMcpInventory(fixture(), expectedTools), /Unreviewed MCP resource capability/u);
+    await verifyApprovedMcpInventory(
+        fixture({
+            getServerCapabilities: () => ({ tools: {} }),
+            listTools: async () => ({
+                tools: [{ name: "read_text_file", inputSchema: { type: "object" } }]
+            }),
+            listResources: async () => assert.fail("unapproved resource listing"),
+            listResourceTemplates: async () => assert.fail("unapproved template listing"),
+            readResource: async () => assert.fail("unapproved resource read")
+        }),
+        ["read_text_file"]
+    );
 });
 
 test("installer inventory rejects missing or expanded resource capabilities", async () => {
-  for (const capabilities of [
-    { tools: {} },
-    { tools: {}, resources: { subscribe: true } },
-    { tools: {}, resources: { listChanged: true } },
-    { tools: {}, resources: {}, prompts: {} },
-    { tools: {}, resources: {}, logging: {} },
-    { tools: {}, resources: {}, completions: {} }
-  ] satisfies NonNullable<ReturnType<Client["getServerCapabilities"]>>[]) {
-    await assert.rejects(
-      verifyApprovedMcpInventory(
-        fixture({ getServerCapabilities: () => capabilities }),
-        expectedTools,
-        workspacePrefix
-      ),
-      /capability/u
-    );
-  }
+    for (const capabilities of [
+        { tools: {} },
+        { tools: {}, resources: { subscribe: true } },
+        { tools: {}, resources: { listChanged: true } },
+        { tools: {}, resources: {}, prompts: {} },
+        { tools: {}, resources: {}, logging: {} },
+        { tools: {}, resources: {}, completions: {} }
+    ] satisfies NonNullable<ReturnType<Client["getServerCapabilities"]>>[]) {
+        await assert.rejects(
+            verifyApprovedMcpInventory(fixture({ getServerCapabilities: () => capabilities }), expectedTools, workspacePrefix),
+            /capability/u
+        );
+    }
 });
 
 test("installer inventory rejects missing metadata, extra tools and duplicate tools", async () => {
-  const catalogue = await fixture().listTools();
-  const [fileTool, approvedTool] = catalogue.tools;
-  assert.ok(fileTool && approvedTool);
-  const inputSchema = fileTool.inputSchema;
-  for (const tools of [
-    [fileTool, { ...approvedTool, _meta: {} }],
-    [
-      fileTool,
-      { ...approvedTool, _meta: { ui: { resourceUri: "ui://other" } } }
-    ],
-    [fileTool, approvedTool, fileTool],
-    [fileTool, approvedTool, { name: "unapproved", inputSchema }]
-  ]) {
-    await assert.rejects(
-      verifyApprovedMcpInventory(
-        fixture({ listTools: async () => ({ tools }) }),
-        expectedTools,
-        workspacePrefix
-      ),
-      /metadata|reviewed grants/u
-    );
-  }
+    const catalogue = await fixture().listTools();
+    const [fileTool, approvedTool] = catalogue.tools;
+    assert.ok(fileTool && approvedTool);
+    const inputSchema = fileTool.inputSchema;
+    for (const tools of [
+        [fileTool, { ...approvedTool, _meta: {} }],
+        [fileTool, { ...approvedTool, _meta: { ui: { resourceUri: "ui://other" } } }],
+        [fileTool, approvedTool, fileTool],
+        [fileTool, approvedTool, { name: "unapproved", inputSchema }]
+    ]) {
+        await assert.rejects(
+            verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools }) }), expectedTools, workspacePrefix),
+            /metadata|reviewed grants/u
+        );
+    }
 });
 
 test("installer inventory rejects extra resources, incomplete catalogues, and templates", async () => {
-  const descriptor = {
-    name: GOAL_UI_NAME,
-    uri: GOAL_UI_URI,
-    mimeType: GOAL_UI_MIME
-  };
-  for (const result of [
-    { resources: [] },
-    { resources: [descriptor, { name: "other", uri: "ui://other" }] },
-    { resources: [{ ...descriptor, mimeType: "text/plain" }] },
-    { resources: [descriptor], nextCursor: "more" }
-  ]) {
+    const descriptor = {
+        name: GOAL_UI_NAME,
+        uri: GOAL_UI_URI,
+        mimeType: GOAL_UI_MIME
+    };
+    for (const result of [
+        { resources: [] },
+        { resources: [descriptor, { name: "other", uri: "ui://other" }] },
+        { resources: [{ ...descriptor, mimeType: "text/plain" }] },
+        { resources: [descriptor], nextCursor: "more" }
+    ]) {
+        await assert.rejects(
+            verifyApprovedMcpInventory(fixture({ listResources: async () => result }), expectedTools, workspacePrefix),
+            /catalogue/u
+        );
+    }
     await assert.rejects(
-      verifyApprovedMcpInventory(
-        fixture({ listResources: async () => result }),
-        expectedTools,
-        workspacePrefix
-      ),
-      /catalogue/u
+        verifyApprovedMcpInventory(
+            fixture({
+                listResourceTemplates: async () => ({
+                    resourceTemplates: [{ name: "dynamic", uriTemplate: "file:///{path}" }]
+                })
+            }),
+            expectedTools,
+            workspacePrefix
+        ),
+        /catalogue/u
     );
-  }
-  await assert.rejects(
-    verifyApprovedMcpInventory(
-      fixture({
-        listResourceTemplates: async () => ({
-          resourceTemplates: [
-            { name: "dynamic", uriTemplate: "file:///{path}" }
-          ]
-        })
-      }),
-      expectedTools,
-      workspacePrefix
-    ),
-    /catalogue/u
-  );
 });
 
 test("installer inventory rejects modified resource content or CSP", async () => {
-  const content = {
-    uri: GOAL_UI_URI,
-    mimeType: GOAL_UI_MIME,
-    text: GOAL_UI_HTML,
-    _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
-  };
-  for (const item of [
-    { ...content, text: "<html>unexpected</html>" },
-    { ...content, uri: "ui://other" },
-    { ...content, _meta: {} },
-    {
-      ...content,
-      _meta: {
-        ui: {
-          csp: { connectDomains: ["https://example.com"], resourceDomains: [] }
+    const content = {
+        uri: GOAL_UI_URI,
+        mimeType: GOAL_UI_MIME,
+        text: GOAL_UI_HTML,
+        _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
+    };
+    for (const item of [
+        { ...content, text: "<html>unexpected</html>" },
+        { ...content, uri: "ui://other" },
+        { ...content, _meta: {} },
+        {
+            ...content,
+            _meta: {
+                ui: {
+                    csp: { connectDomains: ["https://example.com"], resourceDomains: [] }
+                }
+            }
         }
-      }
+    ]) {
+        await assert.rejects(
+            verifyApprovedMcpInventory(fixture({ readResource: async () => ({ contents: [item] }) }), expectedTools, workspacePrefix),
+            /resource content/u
+        );
     }
-  ]) {
-    await assert.rejects(
-      verifyApprovedMcpInventory(
-        fixture({ readResource: async () => ({ contents: [item] }) }),
-        expectedTools,
-        workspacePrefix
-      ),
-      /resource content/u
-    );
-  }
 });

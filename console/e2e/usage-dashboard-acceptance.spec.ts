@@ -1,24 +1,11 @@
-import {
-  type APIRequestContext,
-  expect,
-  type Locator,
-  type Page,
-  test
-} from "@playwright/test";
+import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
 const NOT_OBSERVED = "Not observed";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const USAGE_FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT ?? "4312"}`;
 const SCOPE_LABEL = "Usage scope";
 const TIME_RANGE_LABEL = "Time range";
-const SCOPE_OPTIONS = [
-  "Active sessions",
-  "Last 24 hours",
-  "Last 7 days",
-  "Last 30 days",
-  "Last 90 days",
-  "Custom range"
-];
+const SCOPE_OPTIONS = ["Active sessions", "Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days", "Custom range"];
 const OBSERVED_WORKSPACE = "fixture/game";
 const LOGICAL_REQUESTS = "12";
 const UNOBSERVED_DIMENSIONS = ["provider", "model", "agent", "skill"];
@@ -43,9 +30,7 @@ title in its own row, above the value -- so the value is reached through
 the card rather than through the term.
 */
 function statValue(page: Page, title: string): Locator {
-  return page
-    .locator(`dt:text-is("${title}")`)
-    .locator("xpath=ancestor::dl[1]//dd/div/span[1]");
+    return page.locator(`dt:text-is("${title}")`).locator("xpath=ancestor::dl[1]//dd/div/span[1]");
 }
 
 /**
@@ -55,13 +40,10 @@ The absence of a measurement is not a measurement, so the card has to say
 which of the two it is rather than showing a number the source never
 produced.
 */
-async function assertStatIsUnobserved(
-  page: Page,
-  title: string
-): Promise<void> {
-  const value = statValue(page, title);
-  await expect(value).toHaveText(NOT_OBSERVED);
-  await expect(value).toHaveAttribute("data-stat-unobserved", "true");
+async function assertStatIsUnobserved(page: Page, title: string): Promise<void> {
+    const value = statValue(page, title);
+    await expect(value).toHaveText(NOT_OBSERVED);
+    await expect(value).toHaveAttribute("data-stat-unobserved", "true");
 }
 
 /**
@@ -71,34 +53,21 @@ The control has to say that the dimension was not observed and cannot be
 used, rather than offering an empty list that reads as a filter which found
 nothing.
 */
-async function assertDimensionIsUnobserved(
-  page: Page,
-  dimension: string
-): Promise<void> {
-  const select = page.locator(`select[name="${dimension}-unobserved"]`);
-  await expect(select).toHaveAttribute("data-filter-options-observed", "false");
-  await expect(select).toBeDisabled();
-  await expect(select.locator("option")).toHaveText([NOT_OBSERVED]);
+async function assertDimensionIsUnobserved(page: Page, dimension: string): Promise<void> {
+    const select = page.locator(`select[name="${dimension}-unobserved"]`);
+    await expect(select).toHaveAttribute("data-filter-options-observed", "false");
+    await expect(select).toBeDisabled();
+    await expect(select.locator("option")).toHaveText([NOT_OBSERVED]);
 }
 
-async function setMcpRuntimeState(
-  request: APIRequestContext,
-  state: "ready" | "stale"
-): Promise<void> {
-  const response = await request.post(
-    `${FIXTURE_BASE_URL}/fixture/mcp-runtime/state?state=${state}`
-  );
-  expect(response.ok()).toBe(true);
+async function setMcpRuntimeState(request: APIRequestContext, state: "ready" | "stale"): Promise<void> {
+    const response = await request.post(`${FIXTURE_BASE_URL}/fixture/mcp-runtime/state?state=${state}`);
+    expect(response.ok()).toBe(true);
 }
 
-async function setUsageFixtureMode(
-  request: APIRequestContext,
-  mode: "normal" | "http_503"
-): Promise<void> {
-  const response = await request.post(
-    `${USAGE_FIXTURE_BASE_URL}/fixture/usage/state?mode=${mode}`
-  );
-  expect(response.ok()).toBe(true);
+async function setUsageFixtureMode(request: APIRequestContext, mode: "normal" | "http_503"): Promise<void> {
+    const response = await request.post(`${USAGE_FIXTURE_BASE_URL}/fixture/usage/state?mode=${mode}`);
+    expect(response.ok()).toBe(true);
 }
 
 /**
@@ -108,423 +77,308 @@ The live scope has to be able to show what a failed read looks like, and the
 only way to reach that state is for the Runtime to stop answering. The
 fixture is told directly, because the Console has no handle on it.
 */
-async function setRuntimeAvailable(
-  request: APIRequestContext,
-  isAvailable: boolean
-): Promise<void> {
-  const response = await request.post(
-    `${FIXTURE_BASE_URL}/fixture/runtime/state?state=${isAvailable ? "observed" : "unavailable"}`
-  );
-  expect(response.ok()).toBe(true);
+async function setRuntimeAvailable(request: APIRequestContext, isAvailable: boolean): Promise<void> {
+    const response = await request.post(`${FIXTURE_BASE_URL}/fixture/runtime/state?state=${isAvailable ? "observed" : "unavailable"}`);
+    expect(response.ok()).toBe(true);
 }
 
 test("the scope control names both kinds of selection", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  // The control holds a live-session scope as well as a time range, so a
-  // label that promised only a window would misdescribe one of its options.
-  const scope = page.getByLabel(SCOPE_LABEL);
-  await expect(scope).toBeVisible();
-  await expect(scope.locator("option")).toHaveText(SCOPE_OPTIONS);
-  await expect(page.getByLabel(TIME_RANGE_LABEL)).toHaveCount(0);
+    // The control holds a live-session scope as well as a time range, so a
+    // label that promised only a window would misdescribe one of its options.
+    const scope = page.getByLabel(SCOPE_LABEL);
+    await expect(scope).toBeVisible();
+    await expect(scope.locator("option")).toHaveText(SCOPE_OPTIONS);
+    await expect(page.getByLabel(TIME_RANGE_LABEL)).toHaveCount(0);
 });
 
-test("a partial snapshot shows the measured metric beside the unobserved ones", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("a partial snapshot shows the measured metric beside the unobserved ones", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  // The source reported one signal, so the page is observed -- but only for
-  // that signal.
-  await expect(page.locator("[data-usage-observed]")).toHaveAttribute(
-    "data-usage-observed",
-    "true"
-  );
-  await expect(statValue(page, "Logical Routed Requests")).toHaveText(
-    LOGICAL_REQUESTS
-  );
+    // The source reported one signal, so the page is observed -- but only for
+    // that signal.
+    await expect(page.locator("[data-usage-observed]")).toHaveAttribute("data-usage-observed", "true");
+    await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
 
-  // The signals the source did not report are absent, not zero. A cost of
-  // nothing is not a measured cost of zero, so it reads as not observed.
-  await Promise.all(
-    ["Estimated Cost", "P95 Latency", "Cache-read Rate"].map((title) =>
-      assertStatIsUnobserved(page, title)
-    )
-  );
-  await expect(statValue(page, "Input / Output Tokens")).toHaveText(
-    `${NOT_OBSERVED} / ${NOT_OBSERVED}`
-  );
-  await expect(page.locator(STAT_GRID).getByText("$0.00")).toHaveCount(0);
+    // The signals the source did not report are absent, not zero. A cost of
+    // nothing is not a measured cost of zero, so it reads as not observed.
+    await Promise.all(["Estimated Cost", "P95 Latency", "Cache-read Rate"].map((title) => assertStatIsUnobserved(page, title)));
+    await expect(statValue(page, "Input / Output Tokens")).toHaveText(`${NOT_OBSERVED} / ${NOT_OBSERVED}`);
+    await expect(page.locator(STAT_GRID).getByText("$0.00")).toHaveCount(0);
 });
 
-test("the breakdown chart draws the measured breakdown, and agrees with the count", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("the breakdown chart draws the measured breakdown, and agrees with the count", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  // The charts were never drawn in the acceptance: every chart widget answered
-  // as unobserved, so a chart that drew the wrong bar, the wrong label or the
-  // wrong number would have gone unnoticed. The role breakdown is observed
-  // now, and it is read the way a reader reads it.
-  const chart = page.getByRole("list", {
-    name: "Logical routed requests by agent role"
-  });
-  await expect(chart).toBeVisible();
-  await expect(chart.getByText("orchestrator")).toBeVisible();
-  await expect(chart.getByText("worker")).toBeVisible();
-  await expect(chart.getByText("7")).toBeVisible();
-  await expect(chart.getByText("5")).toBeVisible();
+    // The charts were never drawn in the acceptance: every chart widget answered
+    // as unobserved, so a chart that drew the wrong bar, the wrong label or the
+    // wrong number would have gone unnoticed. The role breakdown is observed
+    // now, and it is read the way a reader reads it.
+    const chart = page.getByRole("list", {
+        name: "Logical routed requests by agent role"
+    });
+    await expect(chart).toBeVisible();
+    await expect(chart.getByText("orchestrator")).toBeVisible();
+    await expect(chart.getByText("worker")).toBeVisible();
+    await expect(chart.getByText("7")).toBeVisible();
+    await expect(chart.getByText("5")).toBeVisible();
 
-  // And the breakdown adds up to the count beside it. A chart that disagrees
-  // with the total it breaks down is two claims, and the reader cannot tell
-  // which one is wrong.
-  const total = await chart.locator("li").evaluateAll((items) =>
-    items.reduce((sum, item) => {
-      // The row's own value is its last span; the label and the bar carry no
-      // number, and the spans are adjacent, so the row's text runs together.
-      const spans = Array.from(item.querySelectorAll("span"));
-      const value = spans.at(-1)?.textContent ?? "";
-      return sum + Number(value.replaceAll(/[^0-9.]/gu, ""));
-    }, 0)
-  );
-  expect(total).toBe(Number(LOGICAL_REQUESTS));
+    // And the breakdown adds up to the count beside it. A chart that disagrees
+    // with the total it breaks down is two claims, and the reader cannot tell
+    // which one is wrong.
+    const total = await chart.locator("li").evaluateAll((items) =>
+        items.reduce((sum, item) => {
+            // The row's own value is its last span; the label and the bar carry no
+            // number, and the spans are adjacent, so the row's text runs together.
+            const spans = Array.from(item.querySelectorAll("span"));
+            const value = spans.at(-1)?.textContent ?? "";
+            return sum + Number(value.replaceAll(/[^0-9.]/gu, ""));
+        }, 0)
+    );
+    expect(total).toBe(Number(LOGICAL_REQUESTS));
 });
 
-test("the provider hop evidence names both providers, the reason and the place", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("the provider hop evidence names both providers, the reason and the place", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  // The hop count and the breakdowns beside it describe the same three hops:
-  // two away from Claude and one that nothing observed explains. A card that
-  // disagreed with its own breakdown would be two claims, and the reader
-  // could not tell which one was wrong.
-  await expect(statValue(page, "Provider Hops")).toHaveText("3");
-  const route = page.getByRole("list", {
-    name: "Provider hops by the provider pair the agent moved between"
-  });
-  await expect(route).toBeVisible();
-  await expect(route.getByText("claude → minimax")).toBeVisible();
-  await expect(route.getByText("claude → antigravity-gemini")).toBeVisible();
+    // The hop count and the breakdowns beside it describe the same three hops:
+    // two away from Claude and one that nothing observed explains. A card that
+    // disagreed with its own breakdown would be two claims, and the reader
+    // could not tell which one was wrong.
+    await expect(statValue(page, "Provider Hops")).toHaveText("3");
+    const route = page.getByRole("list", {
+        name: "Provider hops by the provider pair the agent moved between"
+    });
+    await expect(route).toBeVisible();
+    await expect(route.getByText("claude → minimax")).toBeVisible();
+    await expect(route.getByText("claude → antigravity-gemini")).toBeVisible();
 
-  // The reason is what makes the count actionable, so it is shown next to it.
-  const reason = page.getByRole("list", {
-    name: "Provider hops by why the provider changed"
-  });
-  await expect(reason).toBeVisible();
-  await expect(reason.getByText("fallback")).toBeVisible();
-  await expect(reason.getByText("reselection")).toBeVisible();
+    // The reason is what makes the count actionable, so it is shown next to it.
+    const reason = page.getByRole("list", {
+        name: "Provider hops by why the provider changed"
+    });
+    await expect(reason).toBeVisible();
+    await expect(reason.getByText("fallback")).toBeVisible();
+    await expect(reason.getByText("reselection")).toBeVisible();
 });
 
-test("the agent launch counters render root and child admission metrics and breakdowns", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("the agent launch counters render root and child admission metrics and breakdowns", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  await expect(
-    page.getByRole("heading", { name: "Agent launches", exact: true })
-  ).toBeVisible();
-  const rootLaunches = page.locator('[data-agent-launches-kind="root"]');
-  const childLaunches = page.locator('[data-agent-launches-kind="child"]');
-  await expect(
-    rootLaunches.getByRole("heading", { name: "Root agent launches" })
-  ).toBeVisible();
-  await expect(
-    childLaunches.getByRole("heading", { name: "Child agent delegations" })
-  ).toBeVisible();
-  await expect(
-    rootLaunches
-      .locator('dt:text-is("Attempted")')
-      .locator("xpath=ancestor::dl[1]//dd/div/span[1]")
-  ).toHaveText("6");
-  await expect(
-    childLaunches
-      .locator('dt:text-is("Attempted")')
-      .locator("xpath=ancestor::dl[1]//dd/div/span[1]")
-  ).toHaveText("4");
-  await expect(page.getByText("dispatch_refused").first()).toBeVisible();
-  await expect(page.getByText("concurrency_limit").first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Agent launches", exact: true })).toBeVisible();
+    const rootLaunches = page.locator('[data-agent-launches-kind="root"]');
+    const childLaunches = page.locator('[data-agent-launches-kind="child"]');
+    await expect(rootLaunches.getByRole("heading", { name: "Root agent launches" })).toBeVisible();
+    await expect(childLaunches.getByRole("heading", { name: "Child agent delegations" })).toBeVisible();
+    await expect(rootLaunches.locator('dt:text-is("Attempted")').locator("xpath=ancestor::dl[1]//dd/div/span[1]")).toHaveText("6");
+    await expect(childLaunches.locator('dt:text-is("Attempted")').locator("xpath=ancestor::dl[1]//dd/div/span[1]")).toHaveText("4");
+    await expect(page.getByText("dispatch_refused").first()).toBeVisible();
+    await expect(page.getByText("concurrency_limit").first()).toBeVisible();
 
-  const launchesByRole = page.getByRole("list", {
-    name: "Agent launch attempts by role"
-  });
-  await expect(launchesByRole).toBeVisible();
-  await expect(launchesByRole.getByText("orchestrator")).toBeVisible();
-  await expect(launchesByRole.getByText("worker")).toBeVisible();
+    const launchesByRole = page.getByRole("list", {
+        name: "Agent launch attempts by role"
+    });
+    await expect(launchesByRole).toBeVisible();
+    await expect(launchesByRole.getByText("orchestrator")).toBeVisible();
+    await expect(launchesByRole.getByText("worker")).toBeVisible();
 });
 
-test("the filters tell an observed dimension from an unobserved one", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("the filters tell an observed dimension from an unobserved one", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  // The workspace dimension was reported, so the control offers the value it
-  // observed and is usable.
-  const workspace = page.locator('select[name="workspace"]');
-  await expect(workspace).toHaveAttribute(
-    "data-filter-options-observed",
-    "true"
-  );
-  await expect(workspace.locator("option")).toHaveText([
-    "All",
-    OBSERVED_WORKSPACE
-  ]);
+    // The workspace dimension was reported, so the control offers the value it
+    // observed and is usable.
+    const workspace = page.locator('select[name="workspace"]');
+    await expect(workspace).toHaveAttribute("data-filter-options-observed", "true");
+    await expect(workspace.locator("option")).toHaveText(["All", OBSERVED_WORKSPACE]);
 
-  // The other dimensions were not reported. Their controls say which of the
-  // two they are and cannot be used, instead of offering an empty list that
-  // reads as a filter that found nothing.
-  await Promise.all(
-    UNOBSERVED_DIMENSIONS.map((dimension) =>
-      assertDimensionIsUnobserved(page, dimension)
-    )
-  );
+    // The other dimensions were not reported. Their controls say which of the
+    // two they are and cannot be used, instead of offering an empty list that
+    // reads as a filter that found nothing.
+    await Promise.all(UNOBSERVED_DIMENSIONS.map((dimension) => assertDimensionIsUnobserved(page, dimension)));
 });
 
 test("the recent-attempt list says it was not observed", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  const attempts = page.locator(ATTEMPTS_PANEL);
-  await expect(attempts).toHaveAttribute(
-    "data-trace-list-state",
-    "unavailable"
-  );
-  await expect(attempts).toContainText(
-    "Recent provider attempts were not observed."
-  );
-  // No empty table: an empty table reads as a scope with no attempts in it.
-  await expect(attempts.locator("table")).toHaveCount(0);
+    const attempts = page.locator(ATTEMPTS_PANEL);
+    await expect(attempts).toHaveAttribute("data-trace-list-state", "unavailable");
+    await expect(attempts).toContainText("Recent provider attempts were not observed.");
+    // No empty table: an empty table reads as a scope with no attempts in it.
+    await expect(attempts.locator("table")).toHaveCount(0);
 });
 
-test("a response that does not validate leaves no metric cards behind", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage?range=7D");
+test("a response that does not validate leaves no metric cards behind", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage?range=7D");
 
-  const failure = page.locator(FAILURE_PANEL);
-  await expect(failure).toHaveAttribute(
-    ERROR_CODE_ATTRIBUTE,
-    INVALID_RESPONSE_CODE
-  );
-  await expect(failure).toHaveAttribute("data-status", "unavailable");
-  // The scope control stays, because an operator still has to be able to
-  // change the scope and read again.
-  await expect(page.getByLabel(SCOPE_LABEL)).toBeVisible();
-  // Nothing is drawn as if a snapshot had been read.
-  await expect(page.locator(STAT_GRID)).toHaveCount(0);
-  await expect(page.locator("[data-usage-observed]")).toHaveAttribute(
-    "data-usage-observed",
-    "false"
-  );
+    const failure = page.locator(FAILURE_PANEL);
+    await expect(failure).toHaveAttribute(ERROR_CODE_ATTRIBUTE, INVALID_RESPONSE_CODE);
+    await expect(failure).toHaveAttribute("data-status", "unavailable");
+    // The scope control stays, because an operator still has to be able to
+    // change the scope and read again.
+    await expect(page.getByLabel(SCOPE_LABEL)).toBeVisible();
+    // Nothing is drawn as if a snapshot had been read.
+    await expect(page.locator(STAT_GRID)).toHaveCount(0);
+    await expect(page.locator("[data-usage-observed]")).toHaveAttribute("data-usage-observed", "false");
 });
 
 test("the four failure kinds are four different failures", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1280, height: 800 });
 
-  // The source answered and the answer is unusable.
-  await page.goto("/usage?range=7D");
-  await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(
-    ERROR_CODE_ATTRIBUTE,
-    INVALID_RESPONSE_CODE
-  );
+    // The source answered and the answer is unusable.
+    await page.goto("/usage?range=7D");
+    await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(ERROR_CODE_ATTRIBUTE, INVALID_RESPONSE_CODE);
 
-  // The source answered with a status of its own.
-  await page.goto("/usage?range=3M");
-  await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(
-    ERROR_CODE_ATTRIBUTE,
-    HTTP_ERROR_CODE
-  );
+    // The source answered with a status of its own.
+    await page.goto("/usage?range=3M");
+    await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(ERROR_CODE_ATTRIBUTE, HTTP_ERROR_CODE);
 
-  // The connection died before the source answered, so there is no status to
-  // report and the read failed in transport rather than in the payload.
-  await page.goto("/usage?range=1M");
-  await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(
-    ERROR_CODE_ATTRIBUTE,
-    UNREACHABLE_CODE
-  );
+    // The connection died before the source answered, so there is no status to
+    // report and the read failed in transport rather than in the payload.
+    await page.goto("/usage?range=1M");
+    await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(ERROR_CODE_ATTRIBUTE, UNREACHABLE_CODE);
 
-  // The source refused the server-side credential.
-  await page.goto("/usage?range=CUSTOM");
-  await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(
-    ERROR_CODE_ATTRIBUTE,
-    UNAUTHORIZED_CODE
-  );
+    // The source refused the server-side credential.
+    await page.goto("/usage?range=CUSTOM");
+    await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(ERROR_CODE_ATTRIBUTE, UNAUTHORIZED_CODE);
 });
 
-test("the Active Sessions scope is its own scope, not a time range", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage?range=ACTIVE_SESSIONS");
-
-  // The live scope has its own heading and its own counters, taken from the
-  // Runtime rather than from a telemetry window.
-  await expect(
-    page.getByRole("heading", { name: "Active Sessions" })
-  ).toBeVisible();
-  await expect(statValue(page, "Active Sessions")).toHaveText("3");
-  await expect(statValue(page, "Active Subagent Threads")).toHaveText("2");
-  await expect(statValue(page, "In-flight Requests")).toHaveText("4");
-  await expect(statValue(page, "Router Lifecycle")).toHaveText("Ready");
-
-  // The historical widgets are not on this scope. A live scope that also
-  // carried the last window's numbers would be a time range with a different
-  // label.
-  await expect(page.getByText("Logical Routed Requests")).toHaveCount(0);
-  await expect(page.getByText("Recent provider attempts")).toHaveCount(0);
-
-  // The Runtime publishes a count but no per-session identity, so the page
-  // says why there is no list instead of drawing an empty one.
-  await expect(
-    page.getByText(
-      "The Runtime did not report per-session identity; no session list is shown.",
-      { exact: false }
-    )
-  ).toBeVisible();
-});
-
-test("a Runtime that does not answer is not an idle Runtime", async ({
-  page,
-  request
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await setRuntimeAvailable(request, false);
-  try {
+test("the Active Sessions scope is its own scope, not a time range", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/usage?range=ACTIVE_SESSIONS");
 
-    // The read failed, and the page says so with the reason.
-    await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(
-      ERROR_CODE_ATTRIBUTE,
-      RUNTIME_UNAVAILABLE_CODE
-    );
-    await expect(
-      page.getByText(
-        "Live session state is unavailable. The Runtime did not report session evidence, so no count is shown; an unavailable read is not an idle Runtime.",
-        { exact: false }
-      )
-    ).toBeVisible();
+    // The live scope has its own heading and its own counters, taken from the
+    // Runtime rather than from a telemetry window.
+    await expect(page.getByRole("heading", { name: "Active Sessions" })).toBeVisible();
+    await expect(statValue(page, "Active Sessions")).toHaveText("3");
+    await expect(statValue(page, "Active Subagent Threads")).toHaveText("2");
+    await expect(statValue(page, "In-flight Requests")).toHaveText("4");
+    await expect(statValue(page, "Router Lifecycle")).toHaveText("Ready");
 
-    // No counter at all: a count of zero would report an idle Runtime that
-    // was never observed.
-    await expect(page.locator(STAT_GRID)).toHaveCount(0);
-    await expect(page.locator('dt:text-is("Active Sessions")')).toHaveCount(0);
+    // The historical widgets are not on this scope. A live scope that also
+    // carried the last window's numbers would be a time range with a different
+    // label.
+    await expect(page.getByText("Logical Routed Requests")).toHaveCount(0);
+    await expect(page.getByText("Recent provider attempts")).toHaveCount(0);
 
-    // The scope control stays, so the operator can read a scope that works.
-    await expect(page.getByLabel(SCOPE_LABEL)).toBeVisible();
-  } finally {
-    await setRuntimeAvailable(request, true);
-  }
+    // The Runtime publishes a count but no per-session identity, so the page
+    // says why there is no list instead of drawing an empty one.
+    await expect(page.getByText("The Runtime did not report per-session identity; no session list is shown.", { exact: false })).toBeVisible();
 });
 
-test("context compactions show the provider breakdown and mark provider filters not applicable", async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("a Runtime that does not answer is not an idle Runtime", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setRuntimeAvailable(request, false);
+    try {
+        await page.goto("/usage?range=ACTIVE_SESSIONS");
 
-  await expect(statValue(page, "Context Compactions")).toHaveText("3");
-  const chart = page.getByRole("list", {
-    name: "Source-confirmed context compactions by the provider that served them"
-  });
-  await expect(chart).toBeVisible();
-  await expect(chart.getByText("claude")).toBeVisible();
-  await expect(chart.getByText("codex")).toBeVisible();
+        // The read failed, and the page says so with the reason.
+        await expect(page.locator(FAILURE_PANEL)).toHaveAttribute(ERROR_CODE_ATTRIBUTE, RUNTIME_UNAVAILABLE_CODE);
+        await expect(
+            page.getByText(
+                "Live session state is unavailable. The Runtime did not report session evidence, so no count is shown; an unavailable read is not an idle Runtime.",
+                { exact: false }
+            )
+        ).toBeVisible();
 
-  const total = await chart.locator("li").evaluateAll((items) =>
-    items.reduce((sum, item) => {
-      const spans = Array.from(item.querySelectorAll("span"));
-      const value = spans.at(-1)?.textContent ?? "";
-      return sum + Number(value.replaceAll(/[^0-9.]/gu, ""));
-    }, 0)
-  );
-  expect(total).toBe(3);
+        // No counter at all: a count of zero would report an idle Runtime that
+        // was never observed.
+        await expect(page.locator(STAT_GRID)).toHaveCount(0);
+        await expect(page.locator('dt:text-is("Active Sessions")')).toHaveCount(0);
 
-  await page.goto("/usage?range=24H&provider=claude");
-  const scopeWarning = page.locator("[data-context-compaction-scope]");
-  await expect(scopeWarning).toHaveAttribute(
-    "data-context-compaction-scope",
-    "not-applicable"
-  );
-  await expect(statValue(page, "Context Compactions")).toHaveText(
-    "Not applicable"
-  );
+        // The scope control stays, so the operator can read a scope that works.
+        await expect(page.getByLabel(SCOPE_LABEL)).toBeVisible();
+    } finally {
+        await setRuntimeAvailable(request, true);
+    }
 });
 
-test("MCP servers distinguish live use, exposed-never-used, and stale gateway observations", async ({
-  page,
-  request
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("context compactions show the provider breakdown and mark provider filters not applicable", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  const table = page
-    .getByRole("region", { name: "MCP servers" })
-    .getByRole("table");
-  await expect(table).toBeVisible();
-  await expect(table.locator('[data-mcp-usage-state="used"]')).toHaveCount(1);
-  await expect(
-    table.locator('[data-mcp-usage-state="exposed-never-used"]')
-  ).toHaveCount(1);
-  await expect(page.locator("[data-mcp-runtime-stale]")).toHaveCount(0);
+    await expect(statValue(page, "Context Compactions")).toHaveText("3");
+    const chart = page.getByRole("list", {
+        name: "Source-confirmed context compactions by the provider that served them"
+    });
+    await expect(chart).toBeVisible();
+    await expect(chart.getByText("claude")).toBeVisible();
+    await expect(chart.getByText("codex")).toBeVisible();
 
-  await setMcpRuntimeState(request, "stale");
-  try {
-    await page.reload();
-    await expect(page.locator('[data-mcp-runtime-stale="true"]')).toBeVisible();
-    await expect(table.locator('[data-mcp-usage-state="stale"]')).toHaveCount(
-      1
+    const total = await chart.locator("li").evaluateAll((items) =>
+        items.reduce((sum, item) => {
+            const spans = Array.from(item.querySelectorAll("span"));
+            const value = spans.at(-1)?.textContent ?? "";
+            return sum + Number(value.replaceAll(/[^0-9.]/gu, ""));
+        }, 0)
     );
-  } finally {
-    await setMcpRuntimeState(request, "ready");
-  }
+    expect(total).toBe(3);
+
+    await page.goto("/usage?range=24H&provider=claude");
+    const scopeWarning = page.locator("[data-context-compaction-scope]");
+    await expect(scopeWarning).toHaveAttribute("data-context-compaction-scope", "not-applicable");
+    await expect(statValue(page, "Context Compactions")).toHaveText("Not applicable");
 });
 
-test("Usage freshness controls retain a stale snapshot on refresh failure and recover on retry", async ({
-  page,
-  request
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/usage");
+test("MCP servers distinguish live use, exposed-never-used, and stale gateway observations", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-  const bar = page.locator("[data-usage-freshness]");
-  await expect(bar).toHaveAttribute("data-usage-freshness", "current");
-  await expect(bar.getByText("Observed")).toBeVisible();
-  await expect(bar.getByText("Last success")).toBeVisible();
+    const table = page.getByRole("region", { name: "MCP servers" }).getByRole("table");
+    await expect(table).toBeVisible();
+    await expect(table.locator('[data-mcp-usage-state="used"]')).toHaveCount(1);
+    await expect(table.locator('[data-mcp-usage-state="exposed-never-used"]')).toHaveCount(1);
+    await expect(page.locator("[data-mcp-runtime-stale]")).toHaveCount(0);
 
-  const toggleButton = bar.locator('[data-button="usage-refresh-toggle"]');
-  await toggleButton.click();
-  await expect(bar).toHaveAttribute("data-usage-refresh-paused", "true");
-  await expect(toggleButton).toHaveText("Resume auto-refresh");
-  await toggleButton.click();
-  await expect(bar).toHaveAttribute("data-usage-refresh-paused", "false");
+    await setMcpRuntimeState(request, "stale");
+    try {
+        await page.reload();
+        await expect(page.locator('[data-mcp-runtime-stale="true"]')).toBeVisible();
+        await expect(table.locator('[data-mcp-usage-state="stale"]')).toHaveCount(1);
+    } finally {
+        await setMcpRuntimeState(request, "ready");
+    }
+});
 
-  const refreshButton = bar.locator('[data-button="usage-refresh-now"]');
-  await setUsageFixtureMode(request, "http_503");
-  try {
-    await refreshButton.click();
-    await expect(bar).toHaveAttribute("data-usage-freshness", "stale");
-    await expect(
-      bar.locator(
-        '[data-usage-freshness-error="autodev_openlit_usage_http_503"]'
-      )
-    ).toBeVisible();
-    // Retained last-known metrics must remain visible while labeled stale.
-    await expect(statValue(page, "Logical Routed Requests")).toHaveText(
-      LOGICAL_REQUESTS
-    );
+test("Usage freshness controls retain a stale snapshot on refresh failure and recover on retry", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/usage");
 
-    await setUsageFixtureMode(request, "normal");
-    await refreshButton.click();
+    const bar = page.locator("[data-usage-freshness]");
     await expect(bar).toHaveAttribute("data-usage-freshness", "current");
-    await expect(bar.locator("[data-usage-freshness-error]")).toHaveCount(0);
-  } finally {
-    await setUsageFixtureMode(request, "normal");
-  }
+    await expect(bar.getByText("Observed")).toBeVisible();
+    await expect(bar.getByText("Last success")).toBeVisible();
+
+    const toggleButton = bar.locator('[data-button="usage-refresh-toggle"]');
+    await toggleButton.click();
+    await expect(bar).toHaveAttribute("data-usage-refresh-paused", "true");
+    await expect(toggleButton).toHaveText("Resume auto-refresh");
+    await toggleButton.click();
+    await expect(bar).toHaveAttribute("data-usage-refresh-paused", "false");
+
+    const refreshButton = bar.locator('[data-button="usage-refresh-now"]');
+    await setUsageFixtureMode(request, "http_503");
+    try {
+        await refreshButton.click();
+        await expect(bar).toHaveAttribute("data-usage-freshness", "stale");
+        await expect(bar.locator('[data-usage-freshness-error="autodev_openlit_usage_http_503"]')).toBeVisible();
+        // Retained last-known metrics must remain visible while labeled stale.
+        await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
+
+        await setUsageFixtureMode(request, "normal");
+        await refreshButton.click();
+        await expect(bar).toHaveAttribute("data-usage-freshness", "current");
+        await expect(bar.locator("[data-usage-freshness-error]")).toHaveCount(0);
+    } finally {
+        await setUsageFixtureMode(request, "normal");
+    }
 });

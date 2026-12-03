@@ -2,12 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import {
-  parseUsageApiPayload,
-  type UsageApiPayload,
-  type UsageApiScope,
-  usageApiUrl
-} from "./usage-api.ts";
+import { parseUsageApiPayload, type UsageApiPayload, type UsageApiScope, usageApiUrl } from "./usage-api.ts";
 
 /**
 What the browser knows about a scoped telemetry read.
@@ -20,9 +15,7 @@ because a telemetry panel that has not been told anything yet is not a
 panel that has been told there was nothing.
 */
 export type UsageTelemetryState =
-  | { readonly status: "pending" }
-  | { readonly status: "ready"; readonly payload: UsageApiPayload }
-  | { readonly status: "unavailable" };
+    { readonly status: "pending" } | { readonly status: "ready"; readonly payload: UsageApiPayload } | { readonly status: "unavailable" };
 
 /**
 Read one scoped Usage telemetry answer.
@@ -37,46 +30,39 @@ A read that fails -- a refused request, a body the Console cannot read, a
 connection that died -- is reported as unavailable. It is never reported
 as an empty answer, because an empty answer is a measurement.
 */
-export function useUsageTelemetry(
-  scope: UsageApiScope,
-  parameters: Readonly<Record<string, string>> = {}
-): UsageTelemetryState {
-  const url = usageApiUrl(scope, parameters);
-  const [state, setState] = useState<UsageTelemetryState>({
-    status: "pending"
-  });
-  useEffect(() => {
-    let isCancelled = false;
-    const controller = new AbortController();
-    const read = async (): Promise<void> => {
-      try {
-        const response = await fetch(url, {
-          signal: controller.signal,
-          headers: { accept: "application/json" }
-        });
-        if (!response.ok) {
-          if (!isCancelled) setState({ status: "unavailable" });
-          return;
-        }
-        const payload = parseUsageApiPayload(await response.json());
-        if (isCancelled) return;
-        setState(
-          payload === null
-            ? { status: "unavailable" }
-            : { status: "ready", payload }
-        );
-      } catch {
-        // The read failed in transport, or the panel was unmounted before it
-        // answered. Either way there is no answer to render, and an answer
-        // that does not exist is not a zero.
-        if (!isCancelled) setState({ status: "unavailable" });
-      }
-    };
-    void read();
-    return () => {
-      isCancelled = true;
-      controller.abort();
-    };
-  }, [url]);
-  return state;
+export function useUsageTelemetry(scope: UsageApiScope, parameters: Readonly<Record<string, string>> = {}): UsageTelemetryState {
+    const url = usageApiUrl(scope, parameters);
+    const [state, setState] = useState<UsageTelemetryState>({
+        status: "pending"
+    });
+    useEffect(() => {
+        let isCancelled = false;
+        const controller = new AbortController();
+        const read = async (): Promise<void> => {
+            try {
+                const response = await fetch(url, {
+                    signal: controller.signal,
+                    headers: { accept: "application/json" }
+                });
+                if (!response.ok) {
+                    if (!isCancelled) setState({ status: "unavailable" });
+                    return;
+                }
+                const payload = parseUsageApiPayload(await response.json());
+                if (isCancelled) return;
+                setState(payload === null ? { status: "unavailable" } : { status: "ready", payload });
+            } catch {
+                // The read failed in transport, or the panel was unmounted before it
+                // answered. Either way there is no answer to render, and an answer
+                // that does not exist is not a zero.
+                if (!isCancelled) setState({ status: "unavailable" });
+            }
+        };
+        void read();
+        return () => {
+            isCancelled = true;
+            controller.abort();
+        };
+    }, [url]);
+    return state;
 }

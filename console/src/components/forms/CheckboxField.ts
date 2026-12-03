@@ -1,9 +1,6 @@
 import React from "react";
 
-import {
-  CHECKBOX_CONTROL_CLASS,
-  CHECKBOX_DESTRUCTIVE_CLASS
-} from "../ui/field-classes.ts";
+import { CHECKBOX_CONTROL_CLASS, CHECKBOX_DESTRUCTIVE_CLASS } from "../ui/field-classes.ts";
 
 /**
 The Console's one checkbox.
@@ -32,12 +29,12 @@ The accessible name is the visible label. A checkbox whose name is only in an
 rule is recognition over recall in both directions.
 */
 export interface CheckboxFieldProperties {
-  readonly name: string;
-  /**
+    readonly name: string;
+    /**
   The visible label, which is also the control's accessible name.
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   DOM id for the control.
   
   It is optional and the caller supplies it only when a control needs to be
@@ -47,34 +44,33 @@ export interface CheckboxFieldProperties {
   several times over, and a duplicated id makes the label's `for` point at
   the first control rather than the one it names.
   */
-  readonly id?: string | undefined;
-  /**
+    readonly id?: string | undefined;
+    /**
   The value the control submits.
   */
-  readonly value?: string | undefined;
-  readonly defaultChecked?: boolean | undefined;
-  readonly checked?: boolean | undefined;
-  readonly onChange?:
-    ((event: React.ChangeEvent<HTMLInputElement>) => void) | undefined;
-  readonly disabled?: boolean | undefined;
-  /**
+    readonly value?: string | undefined;
+    readonly defaultChecked?: boolean | undefined;
+    readonly checked?: boolean | undefined;
+    readonly onChange?: ((event: React.ChangeEvent<HTMLInputElement>) => void) | undefined;
+    readonly disabled?: boolean | undefined;
+    /**
   The control must be checked before the form submits.
   */
-  readonly required?: boolean | undefined;
-  /**
+    readonly required?: boolean | undefined;
+    /**
   The box confirms an irreversible action, so it wears the destructive
   accent.
   */
-  readonly tone?: "destructive" | undefined;
-  /**
+    readonly tone?: "destructive" | undefined;
+    /**
   How the box sits against a label that may wrap.
   
   A one-line label reads best with the box centred on it. A label that can
   wrap over two lines reads best with the box on the first line, aligned to
   its text, rather than floating between the two.
   */
-  readonly align?: "center" | "start" | undefined;
-  /**
+    readonly align?: "center" | "start" | undefined;
+    /**
   Extra classes for the label row.
   
   The label owns the size, the gap and the spacing of the target, so a
@@ -84,8 +80,8 @@ export interface CheckboxFieldProperties {
   stylesheet order rather than by intent, so the row's spacing belongs to
   this component and only to it.
   */
-  readonly labelClassName?: string | undefined;
-  /**
+    readonly labelClassName?: string | undefined;
+    /**
   Attributes for the label rather than the control.
   
   A marker that a test or a browser script selects *around* the checkbox --
@@ -93,63 +89,59 @@ export interface CheckboxFieldProperties {
   stay on the wrapper. Moving it onto the input would change what the
   selector matches without changing what the operator sees.
   */
-  readonly labelAttributes?: Readonly<Record<string, string>> | undefined;
-  /**
+    readonly labelAttributes?: Readonly<Record<string, string>> | undefined;
+    /**
   Marks the control for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
-  /**
+    readonly testId?: string | undefined;
+    /**
   Extra data-* state flags on the control.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
 }
 
 export function CheckboxField({
-  name,
-  label,
-  id,
-  value,
-  defaultChecked,
-  checked,
-  onChange,
-  disabled,
-  required,
-  tone,
-  align = "center",
-  labelClassName,
-  labelAttributes,
-  testId,
-  dataAttributes
+    name,
+    label,
+    id,
+    value,
+    defaultChecked,
+    checked,
+    onChange,
+    disabled,
+    required,
+    tone,
+    align = "center",
+    labelClassName,
+    labelAttributes,
+    testId,
+    dataAttributes
 }: CheckboxFieldProperties): React.JSX.Element {
-  const isStarted = align === "start";
-  return React.createElement(
-    "label",
-    {
-      // The input is nested, so the label already names it. `for` is only
-      // added when the control has an id of its own, because a `for` that
-      // points at a duplicated id names the wrong control.
-      ...(id !== undefined && { htmlFor: id }),
-      className: `flex min-h-6 gap-2 text-fg-secondary ${
-        isStarted ? "items-start" : "items-center"
-      } ${labelClassName ?? ""}`.trim(),
-      ...labelAttributes
-    },
-    React.createElement("input", {
-      ...(id !== undefined && { id }),
-      type: "checkbox",
-      name,
-      ...(value !== undefined && { value }),
-      ...(defaultChecked !== undefined && { defaultChecked }),
-      ...(checked !== undefined && { checked }),
-      ...(onChange !== undefined && { onChange }),
-      ...(disabled !== undefined && { disabled }),
-      ...(required !== undefined && { required }),
-      className: `${CHECKBOX_CONTROL_CLASS}${isStarted ? " mt-0.5" : ""}${
-        tone === "destructive" ? ` ${CHECKBOX_DESTRUCTIVE_CLASS}` : ""
-      }`,
-      ...(testId !== undefined && { "data-checkbox": testId }),
-      ...dataAttributes
-    }),
-    React.createElement("span", { className: "min-w-0" }, label)
-  );
+    const isStarted = align === "start";
+    return React.createElement(
+        "label",
+        {
+            // The input is nested, so the label already names it. `for` is only
+            // added when the control has an id of its own, because a `for` that
+            // points at a duplicated id names the wrong control.
+            ...(id !== undefined && { htmlFor: id }),
+            className: `flex min-h-6 gap-2 text-fg-secondary ${isStarted ? "items-start" : "items-center"} ${labelClassName ?? ""}`.trim(),
+            ...labelAttributes
+        },
+        React.createElement("input", {
+            ...(id !== undefined && { id }),
+            type: "checkbox",
+            name,
+            ...(value !== undefined && { value }),
+            ...(defaultChecked !== undefined && { defaultChecked }),
+            ...(checked !== undefined && { checked }),
+            ...(onChange !== undefined && { onChange }),
+            ...(disabled !== undefined && { disabled }),
+            ...(required !== undefined && { required }),
+            className: `${CHECKBOX_CONTROL_CLASS}${isStarted ? " mt-0.5" : ""}${tone === "destructive" ? ` ${CHECKBOX_DESTRUCTIVE_CLASS}` : ""}`,
+            ...(testId !== undefined && { "data-checkbox": testId }),
+            ...dataAttributes
+        }),
+        React.createElement("span", { className: "min-w-0" }, label)
+    );
 }

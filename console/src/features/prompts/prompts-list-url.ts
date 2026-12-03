@@ -27,12 +27,10 @@ The query the address carries, if any.
 A repeated parameter takes its first value, which is what the browser's own
 form submission produces and what the other list surfaces read.
 */
-export function readPromptsQuery(
-  parameters: Readonly<Record<string, string | readonly string[] | undefined>>
-): string {
-  const raw = parameters.q;
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  return typeof value === "string" ? value.trim() : "";
+export function readPromptsQuery(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): string {
+    const raw = parameters.q;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return typeof value === "string" ? value.trim() : "";
 }
 
 /**
@@ -46,16 +44,11 @@ Matching is on substrings rather than whole words, so "review" finds
 "code-review" and "review-notes" alike, and the comparison ignores case
 because a command name is typed in lower case and a path is not.
 */
-export function filterPrompts(
-  commands: readonly PromptAsset[],
-  query: string
-): readonly PromptAsset[] {
-  const trimmed = query.trim();
-  if (trimmed.length === 0) return commands;
-  const needle = trimmed.toLowerCase();
-  return commands.filter((command) =>
-    [command.name, command.description ?? "", command.path].some((field) =>
-      field.toLowerCase().includes(needle)
-    )
-  );
+export function filterPrompts(commands: readonly PromptAsset[], query: string): readonly PromptAsset[] {
+    const trimmed = query.trim();
+    if (trimmed.length === 0) return commands;
+    const needle = trimmed.toLowerCase();
+    return commands.filter((command) =>
+        [command.name, command.description ?? "", command.path].some((field) => field.toLowerCase().includes(needle))
+    );
 }

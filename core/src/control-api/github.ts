@@ -14,8 +14,7 @@ import { z } from "zod";
 /**
 The contract revision the Runtime and the Console must agree on.
 */
-export const CONTROL_API_GITHUB_SCHEMA_ID =
-  "autodev-control-github-v1" as const;
+export const CONTROL_API_GITHUB_SCHEMA_ID = "autodev-control-github-v1" as const;
 
 /**
 Aggregated statistics computed strictly over the returned bounded/time-filtered
@@ -28,15 +27,15 @@ drifted projection fails closed instead of publishing arithmetic on
 `undefined`.
 */
 export const controlApiGithubRunStatsSchema = z
-  .object({
-    totalRuns: z.number(),
-    successfulRuns: z.number(),
-    failedRuns: z.number(),
-    inProgressRuns: z.number(),
-    cancelledRuns: z.number(),
-    successRate: z.number().nullable()
-  })
-  .readonly();
+    .object({
+        totalRuns: z.number(),
+        successfulRuns: z.number(),
+        failedRuns: z.number(),
+        inProgressRuns: z.number(),
+        cancelledRuns: z.number(),
+        successRate: z.number().nullable()
+    })
+    .readonly();
 
 /**
 One workflow definition row, with its optional observed Actions state.
@@ -47,71 +46,62 @@ and `schedules`, so a row without them is not a row the view can render --
 fail closed.
 */
 export const controlApiGithubWorkflowRowSchema = z
-  .object({
-    /**
+    .object({
+        /**
     Stable identifier: the workflow file name, e.g. "_scheduler.yml".
     */
-    id: z.string(),
-    /**
+        id: z.string(),
+        /**
     Declared `name:` field; null when the workflow has no explicit name.
     */
-    name: z.string().nullable(),
-    /**
+        name: z.string().nullable(),
+        /**
     Repository-relative path, e.g. ".github/workflows/_scheduler.yml".
     */
-    path: z.string(),
-    /**
+        path: z.string(),
+        /**
     Sorted, de-duplicated trigger event keys observed under `on:`.
     */
-    events: z.array(z.string()).readonly(),
-    /**
+        events: z.array(z.string()).readonly(),
+        /**
     Sorted, de-duplicated cron expressions observed under `on.schedule`.
     */
-    schedules: z.array(z.string()).readonly(),
-    /**
+        schedules: z.array(z.string()).readonly(),
+        /**
     Observed GitHub Actions workflow state; "unavailable" when runtime facts
     could not be loaded.
     */
-    actionsState: z
-      .enum([
-        "active",
-        "disabled_manually",
-        "disabled_inactivity",
-        "deleted",
-        "unknown",
-        "unavailable"
-      ])
-      .exactOptional(),
-    actionsWorkflowId: z.number().nullable().exactOptional(),
-    actionsHtmlUrl: z.string().nullable().exactOptional(),
-    recentRunsCount: z.number().nullable().exactOptional(),
-    lastRunStatus: z.string().nullable().exactOptional(),
-    lastRunConclusion: z.string().nullable().exactOptional(),
-    lastRunCreatedAt: z.string().nullable().exactOptional(),
-    lastRunHtmlUrl: z.string().nullable().exactOptional()
-  })
-  .readonly();
+        actionsState: z.enum(["active", "disabled_manually", "disabled_inactivity", "deleted", "unknown", "unavailable"]).exactOptional(),
+        actionsWorkflowId: z.number().nullable().exactOptional(),
+        actionsHtmlUrl: z.string().nullable().exactOptional(),
+        recentRunsCount: z.number().nullable().exactOptional(),
+        lastRunStatus: z.string().nullable().exactOptional(),
+        lastRunConclusion: z.string().nullable().exactOptional(),
+        lastRunCreatedAt: z.string().nullable().exactOptional(),
+        lastRunHtmlUrl: z.string().nullable().exactOptional()
+    })
+    .readonly();
 
 /**
 One observed GitHub Actions workflow run from the bounded recent sample.
 */
 export const controlApiGithubWorkflowRunSchema = z
-  .object({
-    id: z.number(),
-    name: z.string().nullable(),
-    workflowId: z.number(),
-    workflowPath: z.string(),
-    headBranch: z.string().nullable(),
-    headSha: z.string(),
-    event: z.string(),
-    status: z.string(),
-    conclusion: z.string().nullable(),
-    htmlUrl: z.string(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-    runAttempt: z.number()
-  })
-  .readonly();
+    .object({
+        id: z.number(),
+        name: z.string().nullable(),
+        workflowId: z.number(),
+        workflowPath: z.string(),
+        headBranch: z.string().nullable(),
+        headSha: z.string(),
+        event: z.string(),
+        status: z.string(),
+        conclusion: z.string().nullable(),
+        htmlUrl: z.string(),
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        runAttempt: z.number()
+    })
+    .readonly();
 
 /**
 The whole response.
@@ -121,19 +111,19 @@ read reports that through `catalogStatus` rather than presenting an empty
 workflow list as "this repository has no workflows".
 */
 export const controlApiGithubResponseSchema = z
-  .object({
-    schema: z.literal(CONTROL_API_GITHUB_SCHEMA_ID),
-    source: z.string(),
-    readOnly: z.boolean(),
-    catalogStatus: z.enum(["valid", "invalid", "unavailable"]),
-    totalWorkflows: z.number().nullable(),
-    workflows: z.array(controlApiGithubWorkflowRowSchema).readonly(),
-    runtimeFactsAvailable: z.boolean(),
-    runtimeStatus: z.enum(["available", "unavailable", "invalid"]),
-    runtimeMessage: z.string().nullable(),
-    repository: z.string().nullable(),
-    stats: controlApiGithubRunStatsSchema.nullable(),
-    /**
+    .object({
+        schema: z.literal(CONTROL_API_GITHUB_SCHEMA_ID),
+        source: z.string(),
+        readOnly: z.boolean(),
+        catalogStatus: z.enum(["valid", "invalid", "unavailable"]),
+        totalWorkflows: z.number().nullable(),
+        workflows: z.array(controlApiGithubWorkflowRowSchema).readonly(),
+        runtimeFactsAvailable: z.boolean(),
+        runtimeStatus: z.enum(["available", "unavailable", "invalid"]),
+        runtimeMessage: z.string().nullable(),
+        repository: z.string().nullable(),
+        stats: controlApiGithubRunStatsSchema.nullable(),
+        /**
     The runs the Actions API returned for the workflows on this page.
 
     Null when the Actions read did not happen -- the token was missing, the
@@ -145,19 +135,11 @@ export const controlApiGithubResponseSchema = z
     An empty list beside an available read is a measured zero and stays a
     list: the workflows were asked and none had run.
     */
-    recentRuns: z.array(controlApiGithubWorkflowRunSchema).readonly().nullable()
-  })
-  .readonly();
+        recentRuns: z.array(controlApiGithubWorkflowRunSchema).readonly().nullable()
+    })
+    .readonly();
 
-export type ControlApiGithubRunStats = z.infer<
-  typeof controlApiGithubRunStatsSchema
->;
-export type ControlApiGithubWorkflowRow = z.infer<
-  typeof controlApiGithubWorkflowRowSchema
->;
-export type ControlApiGithubWorkflowRun = z.infer<
-  typeof controlApiGithubWorkflowRunSchema
->;
-export type ControlApiGithubResponse = z.infer<
-  typeof controlApiGithubResponseSchema
->;
+export type ControlApiGithubRunStats = z.infer<typeof controlApiGithubRunStatsSchema>;
+export type ControlApiGithubWorkflowRow = z.infer<typeof controlApiGithubWorkflowRowSchema>;
+export type ControlApiGithubWorkflowRun = z.infer<typeof controlApiGithubWorkflowRunSchema>;
+export type ControlApiGithubResponse = z.infer<typeof controlApiGithubResponseSchema>;

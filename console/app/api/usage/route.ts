@@ -26,27 +26,24 @@ import { isHistoricalUsageSelection } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import {
-  ACTIVE_SESSIONS_REFRESH_SCOPE,
-  DASHBOARD_REFRESH_SCOPE,
-  isUsageProviderId,
-  USAGE_API_SCHEMA,
-  type UsageApiPayload,
-  type UsageProviderAttemptSource,
-  type UsageRefreshPayload,
-  type UsageToolCallSource,
-  type UsageWorkspaceRequestSource
+    ACTIVE_SESSIONS_REFRESH_SCOPE,
+    DASHBOARD_REFRESH_SCOPE,
+    isUsageProviderId,
+    USAGE_API_SCHEMA,
+    type UsageApiPayload,
+    type UsageProviderAttemptSource,
+    type UsageRefreshPayload,
+    type UsageToolCallSource,
+    type UsageWorkspaceRequestSource
 } from "../../../src/features/usage/usage-api.ts";
 import { readControlApiConfig } from "../../../src/lib/server/control-api.ts";
 import {
-  describeUsageEndpointFailure,
-  type UsageSearchParameters,
-  usageSelectionFromSearchParameters
+    describeUsageEndpointFailure,
+    type UsageSearchParameters,
+    usageSelectionFromSearchParameters
 } from "../../../src/lib/server/openlit-usage.ts";
 import { loadUsageActiveSessions } from "../../../src/lib/server/usage-active-sessions.ts";
-import {
-  readUsageTelemetry,
-  readUsageTelemetryWithTimestamp
-} from "../../../src/lib/server/usage-telemetry.ts";
+import { readUsageTelemetry, readUsageTelemetryWithTimestamp } from "../../../src/lib/server/usage-telemetry.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -84,17 +81,14 @@ untrusted input and the route's answer to untrusted input is not a
 channel for reflecting it.
 */
 function refuse(message: string): NextResponse {
-  return NextResponse.json(
-    { error: message },
-    { status: 400, headers: NO_STORE_HEADERS }
-  );
+    return NextResponse.json({ error: message }, { status: 400, headers: NO_STORE_HEADERS });
 }
 
 function ok(body: UsageApiPayload | UsageRefreshPayload): NextResponse {
-  return NextResponse.json(body, {
-    status: 200,
-    headers: NO_STORE_HEADERS
-  });
+    return NextResponse.json(body, {
+        status: 200,
+        headers: NO_STORE_HEADERS
+    });
 }
 
 /**
@@ -107,11 +101,11 @@ reported no breakdown, and a workspace missing from the second is a
 measurement of nothing rather than an absence of measurement.
 */
 async function workspaceRequestSource(): Promise<UsageWorkspaceRequestSource> {
-  const result = await readUsageTelemetry({ range: "24H", values: {} });
-  if (result.kind !== "ok") return UNAVAILABLE;
-  const breakdown = result.data.metrics.requestsByWorkspace;
-  if (breakdown === null) return { kind: "not-observed" };
-  return { kind: "observed", breakdown };
+    const result = await readUsageTelemetry({ range: "24H", values: {} });
+    if (result.kind !== "ok") return UNAVAILABLE;
+    const breakdown = result.data.metrics.requestsByWorkspace;
+    if (breakdown === null) return { kind: "not-observed" };
+    return { kind: "observed", breakdown };
 }
 
 /**
@@ -122,20 +116,18 @@ can span several providers, so their totals belong to the shared Usage
 view rather than to this provider, and a panel that showed them here
 would attribute a request to a provider that never served it.
 */
-async function providerAttemptSource(
-  provider: string
-): Promise<UsageProviderAttemptSource> {
-  const result = await readUsageTelemetry({
-    range: "7D",
-    values: { provider: [provider] }
-  });
-  if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
-  if (result.kind !== "ok") return UNAVAILABLE;
-  return {
-    kind: "available",
-    attemptsByProvider: result.data.metrics.attemptsByProvider,
-    attemptErrorsByProvider: result.data.metrics.attemptErrorsByProvider
-  };
+async function providerAttemptSource(provider: string): Promise<UsageProviderAttemptSource> {
+    const result = await readUsageTelemetry({
+        range: "7D",
+        values: { provider: [provider] }
+    });
+    if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
+    if (result.kind !== "ok") return UNAVAILABLE;
+    return {
+        kind: "available",
+        attemptsByProvider: result.data.metrics.attemptsByProvider,
+        attemptErrorsByProvider: result.data.metrics.attemptErrorsByProvider
+    };
 }
 
 /**
@@ -145,143 +137,128 @@ The rows are the whole breakdown: which of them are this tool's calls is
 a question about the catalogue's identity for the tool, and the
 catalogue owns that identity rather than the telemetry store.
 */
-async function toolCallSource(
-  startDate: string,
-  endDate: string
-): Promise<UsageToolCallSource> {
-  const result = await readUsageTelemetry({
-    range: "24H",
-    values: {},
-    customRange: { startDate, endDate }
-  });
-  if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
-  if (result.kind !== "ok") return UNAVAILABLE;
-  return { kind: "available", callsByTool: result.data.metrics.callsByTool };
-}
-
-function usageSearchParameters(
-  searchParameters: URLSearchParams
-): UsageSearchParameters {
-  const collected: Record<string, string | readonly string[]> = {};
-  const uniqueKeys = new Set(searchParameters.keys());
-  for (const key of uniqueKeys) {
-    const values = searchParameters.getAll(key);
-    collected[key] = values.length === 1 ? (values[0] ?? "") : values;
-  }
-  return collected;
-}
-
-async function dashboardRefreshResponse(
-  searchParameters: URLSearchParams
-): Promise<NextResponse> {
-  const selection = usageSelectionFromSearchParameters(
-    usageSearchParameters(searchParameters)
-  );
-  if (!isHistoricalUsageSelection(selection)) {
-    return refuse("Dashboard refresh requires a historical Usage selection.");
-  }
-  const { result, observedAt } = await readUsageTelemetryWithTimestamp(
-    selection,
-    { forceRefresh: true }
-  );
-  if (result.kind === "ok") {
-    return ok({
-      schema: USAGE_API_SCHEMA,
-      scope: DASHBOARD_REFRESH_SCOPE,
-      status: "ok",
-      observedAt
+async function toolCallSource(startDate: string, endDate: string): Promise<UsageToolCallSource> {
+    const result = await readUsageTelemetry({
+        range: "24H",
+        values: {},
+        customRange: { startDate, endDate }
     });
-  }
-  const failure = describeUsageEndpointFailure(result);
-  return ok({
-    schema: USAGE_API_SCHEMA,
-    scope: DASHBOARD_REFRESH_SCOPE,
-    status: "error",
-    observedAt,
-    failureCode: failure.code,
-    failureMessage: failure.message,
-    httpStatus: failure.httpStatus
-  });
+    if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
+    if (result.kind !== "ok") return UNAVAILABLE;
+    return { kind: "available", callsByTool: result.data.metrics.callsByTool };
+}
+
+function usageSearchParameters(searchParameters: URLSearchParams): UsageSearchParameters {
+    const collected: Record<string, string | readonly string[]> = {};
+    const uniqueKeys = new Set(searchParameters.keys());
+    for (const key of uniqueKeys) {
+        const values = searchParameters.getAll(key);
+        collected[key] = values.length === 1 ? (values[0] ?? "") : values;
+    }
+    return collected;
+}
+
+async function dashboardRefreshResponse(searchParameters: URLSearchParams): Promise<NextResponse> {
+    const selection = usageSelectionFromSearchParameters(usageSearchParameters(searchParameters));
+    if (!isHistoricalUsageSelection(selection)) {
+        return refuse("Dashboard refresh requires a historical Usage selection.");
+    }
+    const { result, observedAt } = await readUsageTelemetryWithTimestamp(selection, { forceRefresh: true });
+    if (result.kind === "ok") {
+        return ok({
+            schema: USAGE_API_SCHEMA,
+            scope: DASHBOARD_REFRESH_SCOPE,
+            status: "ok",
+            observedAt
+        });
+    }
+    const failure = describeUsageEndpointFailure(result);
+    return ok({
+        schema: USAGE_API_SCHEMA,
+        scope: DASHBOARD_REFRESH_SCOPE,
+        status: "error",
+        observedAt,
+        failureCode: failure.code,
+        failureMessage: failure.message,
+        httpStatus: failure.httpStatus
+    });
 }
 
 async function activeSessionsRefreshResponse(): Promise<NextResponse> {
-  const live = await loadUsageActiveSessions(readControlApiConfig());
-  const observedAt = new Date().toISOString();
-  if (live.kind === "ok") {
+    const live = await loadUsageActiveSessions(readControlApiConfig());
+    const observedAt = new Date().toISOString();
+    if (live.kind === "ok") {
+        return ok({
+            schema: USAGE_API_SCHEMA,
+            scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
+            status: "ok",
+            observedAt
+        });
+    }
     return ok({
-      schema: USAGE_API_SCHEMA,
-      scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-      status: "ok",
-      observedAt
+        schema: USAGE_API_SCHEMA,
+        scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
+        status: "error",
+        observedAt,
+        failureCode: live.code,
+        failureMessage:
+            live.kind === NOT_CONFIGURED.kind
+                ? "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state."
+                : live.message,
+        httpStatus: null
     });
-  }
-  return ok({
-    schema: USAGE_API_SCHEMA,
-    scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-    status: "error",
-    observedAt,
-    failureCode: live.code,
-    failureMessage:
-      live.kind === NOT_CONFIGURED.kind
-        ? "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state."
-        : live.message,
-    httpStatus: null
-  });
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const parameters = request.nextUrl.searchParams;
-  const scope = parameters.get("scope");
+    const parameters = request.nextUrl.searchParams;
+    const scope = parameters.get("scope");
 
-  if (scope === DASHBOARD_REFRESH_SCOPE) {
-    return dashboardRefreshResponse(parameters);
-  }
-
-  if (scope === ACTIVE_SESSIONS_REFRESH_SCOPE) {
-    return activeSessionsRefreshResponse();
-  }
-
-  if (scope === "workspace-requests") {
-    return ok({
-      schema: USAGE_API_SCHEMA,
-      scope: "workspace-requests",
-      source: await workspaceRequestSource()
-    });
-  }
-
-  if (scope === "provider-usage") {
-    const provider = parameters.get("provider") ?? "";
-    // The provider id names the scope of the read, so an id that is empty,
-    // oversized, or not shaped like an identifier is refused rather than
-    // answered: the telemetry store would answer a scope it does not know
-    // with an empty breakdown, and the panel would read that as a measured
-    // zero.
-    if (!isUsageProviderId(provider)) {
-      return refuse("A provider scope is required and must name a provider.");
+    if (scope === DASHBOARD_REFRESH_SCOPE) {
+        return dashboardRefreshResponse(parameters);
     }
-    return ok({
-      schema: USAGE_API_SCHEMA,
-      scope: "provider-usage",
-      provider,
-      source: await providerAttemptSource(provider)
-    });
-  }
 
-  if (scope === "tool-usage") {
-    const startDate = parameters.get("startDate") ?? "";
-    const endDate = parameters.get("endDate") ?? "";
-    if (
-      (startDate !== "" && !USAGE_DATE_PATTERN.test(startDate)) ||
-      (endDate !== "" && !USAGE_DATE_PATTERN.test(endDate))
-    ) {
-      return refuse("A window must name its bounds as YYYY-MM-DD.");
+    if (scope === ACTIVE_SESSIONS_REFRESH_SCOPE) {
+        return activeSessionsRefreshResponse();
     }
-    return ok({
-      schema: USAGE_API_SCHEMA,
-      scope: "tool-usage",
-      source: await toolCallSource(startDate, endDate)
-    });
-  }
 
-  return refuse("An unknown usage scope was requested.");
+    if (scope === "workspace-requests") {
+        return ok({
+            schema: USAGE_API_SCHEMA,
+            scope: "workspace-requests",
+            source: await workspaceRequestSource()
+        });
+    }
+
+    if (scope === "provider-usage") {
+        const provider = parameters.get("provider") ?? "";
+        // The provider id names the scope of the read, so an id that is empty,
+        // oversized, or not shaped like an identifier is refused rather than
+        // answered: the telemetry store would answer a scope it does not know
+        // with an empty breakdown, and the panel would read that as a measured
+        // zero.
+        if (!isUsageProviderId(provider)) {
+            return refuse("A provider scope is required and must name a provider.");
+        }
+        return ok({
+            schema: USAGE_API_SCHEMA,
+            scope: "provider-usage",
+            provider,
+            source: await providerAttemptSource(provider)
+        });
+    }
+
+    if (scope === "tool-usage") {
+        const startDate = parameters.get("startDate") ?? "";
+        const endDate = parameters.get("endDate") ?? "";
+        if ((startDate !== "" && !USAGE_DATE_PATTERN.test(startDate)) || (endDate !== "" && !USAGE_DATE_PATTERN.test(endDate))) {
+            return refuse("A window must name its bounds as YYYY-MM-DD.");
+        }
+        return ok({
+            schema: USAGE_API_SCHEMA,
+            scope: "tool-usage",
+            source: await toolCallSource(startDate, endDate)
+        });
+    }
+
+    return refuse("An unknown usage scope was requested.");
 }

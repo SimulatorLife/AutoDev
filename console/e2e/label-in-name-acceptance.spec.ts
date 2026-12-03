@@ -36,68 +36,56 @@ const ROUTES = SWEEP_ROUTES;
 const CONTROLS = "a[href], button, [role='button'], [role='link']";
 
 for (const path of ROUTES) {
-  test(`${path} names every control after what it shows`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} names every control after what it shows`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    const controls = page.locator(CONTROLS);
-    // The rendered text, which is what an operator reads: the DOM's own text
-    // content would also carry the screen-reader-only text and would run two
-    // inline elements together.
-    const shown = await controls.allInnerTexts();
-    const stated = await controls.evaluateAll((elements) =>
-      elements.map((element) => {
-        if (
-          element.getAttribute("aria-hidden") === "true" ||
-          element.closest("[aria-hidden='true']") !== null
-        ) {
-          return null;
-        }
-        const aria = element.getAttribute("aria-label");
-        if (aria !== null) return aria;
-        const labelledBy = element.getAttribute("aria-labelledby");
-        if (labelledBy === null) return "";
-        return labelledBy
-          .split(/\s+/)
-          .map(
-            (id) =>
-              document.querySelector(`[id="${CSS.escape(id)}"]`)?.textContent ??
-              ""
-          )
-          .join(" ")
-          .replaceAll(/\s+/g, " ")
-          .trim();
-      })
-    );
-
-    const normalize = (value: string): string =>
-      value
-        .toLowerCase()
-        .replaceAll(/[^a-z0-9]+/g, " ")
-        .trim();
-
-    const problems: string[] = [];
-    for (const [index, visible] of shown.entries()) {
-      const name = stated[index];
-      // No stated name: the control's name is its own content, so it contains
-      // it by definition.
-      if (name === null || name === undefined || name.trim().length === 0)
-        continue;
-      const words = visible.replaceAll(/\s+/g, " ").trim();
-      if (words.length === 0) continue;
-      const spoken = normalize(name);
-      const missing = normalize(words)
-        .split(" ")
-        .filter((word) => word.length > 1 && !spoken.includes(word));
-      if (missing.length > 0) {
-        problems.push(
-          `"${words}" names itself "${name}", which does not say ${missing.join(", ")}`
+        const controls = page.locator(CONTROLS);
+        // The rendered text, which is what an operator reads: the DOM's own text
+        // content would also carry the screen-reader-only text and would run two
+        // inline elements together.
+        const shown = await controls.allInnerTexts();
+        const stated = await controls.evaluateAll((elements) =>
+            elements.map((element) => {
+                if (element.getAttribute("aria-hidden") === "true" || element.closest("[aria-hidden='true']") !== null) {
+                    return null;
+                }
+                const aria = element.getAttribute("aria-label");
+                if (aria !== null) return aria;
+                const labelledBy = element.getAttribute("aria-labelledby");
+                if (labelledBy === null) return "";
+                return labelledBy
+                    .split(/\s+/)
+                    .map((id) => document.querySelector(`[id="${CSS.escape(id)}"]`)?.textContent ?? "")
+                    .join(" ")
+                    .replaceAll(/\s+/g, " ")
+                    .trim();
+            })
         );
-      }
-    }
 
-    expect(problems, `${path} states a name that drops what it shows`).toEqual(
-      []
-    );
-  });
+        const normalize = (value: string): string =>
+            value
+                .toLowerCase()
+                .replaceAll(/[^a-z0-9]+/g, " ")
+                .trim();
+
+        const problems: string[] = [];
+        for (const [index, visible] of shown.entries()) {
+            const name = stated[index];
+            // No stated name: the control's name is its own content, so it contains
+            // it by definition.
+            if (name === null || name === undefined || name.trim().length === 0) continue;
+            const words = visible.replaceAll(/\s+/g, " ").trim();
+            if (words.length === 0) continue;
+            const spoken = normalize(name);
+            const missing = normalize(words)
+                .split(" ")
+                .filter((word) => word.length > 1 && !spoken.includes(word));
+            if (missing.length > 0) {
+                problems.push(`"${words}" names itself "${name}", which does not say ${missing.join(", ")}`);
+            }
+        }
+
+        expect(problems, `${path} states a name that drops what it shows`).toEqual([]);
+    });
 }

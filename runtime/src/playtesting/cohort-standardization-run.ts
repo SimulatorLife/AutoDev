@@ -41,44 +41,42 @@ batches of the same build measured across separate runs is ordinary
 operation, not a malformed input.
 */
 import {
-  assertPlaytestAdapterEpisode,
-  compareStrings,
-  type PlaytestAdapterBatch,
-  type PlaytestBenchmark,
-  type PlaytestBuildCohortObservations,
-  type PlaytestCohortObservation,
-  type PlaytestCohortStandardizationResult,
-  type PlaytestEpisode,
-  standardizePlaytestCohortRates
+    assertPlaytestAdapterEpisode,
+    compareStrings,
+    type PlaytestAdapterBatch,
+    type PlaytestBenchmark,
+    type PlaytestBuildCohortObservations,
+    type PlaytestCohortObservation,
+    type PlaytestCohortStandardizationResult,
+    type PlaytestEpisode,
+    standardizePlaytestCohortRates
 } from "@simulatorlife/autodev-core";
 
 interface DerivePlaytestCohortObservationsInput {
-  readonly episodes: readonly PlaytestEpisode[];
-  readonly metricId: string;
-  /**
+    readonly episodes: readonly PlaytestEpisode[];
+    readonly metricId: string;
+    /**
   Metric version the rows must match, so a renamed metric cannot mix.
   */
-  readonly metricVersion?: number | string | undefined;
+    readonly metricVersion?: number | string | undefined;
 }
 
 interface DerivePlaytestCohortObservationsResult {
-  /**
+    /**
   Keyed by the episode's `policyCohort`; absent when never observed.
   */
-  readonly cohortObservations: Readonly<
-    Record<string, PlaytestCohortObservation>
-  >;
-  readonly contributingEpisodes: number;
-  /**
+    readonly cohortObservations: Readonly<Record<string, PlaytestCohortObservation>>;
+    readonly contributingEpisodes: number;
+    /**
   Metric rows that were not part of this aggregation.
   */
-  readonly skippedRows: number;
+    readonly skippedRows: number;
 }
 
 interface Accumulator {
-  numerator: number;
-  denominator: number;
-  missing: number;
+    numerator: number;
+    denominator: number;
+    missing: number;
 }
 
 /**
@@ -90,57 +88,52 @@ re-deriving a rate from estimates. No rate is computed here: a cohort with
 no eligible opportunity stays a zero denominator, and the standardizer owns
 the state that reports.
 */
-function derivePlaytestCohortObservations(
-  input: DerivePlaytestCohortObservationsInput
-): DerivePlaytestCohortObservationsResult {
-  const totals = new Map<string, Accumulator>();
-  const contributingEpisodes = new Set<string>();
-  let skippedRows = 0;
+function derivePlaytestCohortObservations(input: DerivePlaytestCohortObservationsInput): DerivePlaytestCohortObservationsResult {
+    const totals = new Map<string, Accumulator>();
+    const contributingEpisodes = new Set<string>();
+    let skippedRows = 0;
 
-  for (const episode of input.episodes) {
-    assertPlaytestAdapterEpisode(episode);
-    for (const row of episode.metrics) {
-      if (row.metricId !== input.metricId) {
-        skippedRows += 1;
-        continue;
-      }
-      if (
-        input.metricVersion !== undefined &&
-        row.metricVersion !== input.metricVersion
-      ) {
-        skippedRows += 1;
-        continue;
-      }
-      const cohort = episode.policyCohort;
-      const current = totals.get(cohort) ?? {
-        numerator: 0,
-        denominator: 0,
-        missing: 0
-      };
-      totals.set(cohort, {
-        numerator: current.numerator + row.numerator,
-        denominator: current.denominator + row.denominator,
-        missing: current.missing + row.missing
-      });
-      contributingEpisodes.add(episode.episodeId);
+    for (const episode of input.episodes) {
+        assertPlaytestAdapterEpisode(episode);
+        for (const row of episode.metrics) {
+            if (row.metricId !== input.metricId) {
+                skippedRows += 1;
+                continue;
+            }
+            if (input.metricVersion !== undefined && row.metricVersion !== input.metricVersion) {
+                skippedRows += 1;
+                continue;
+            }
+            const cohort = episode.policyCohort;
+            const current = totals.get(cohort) ?? {
+                numerator: 0,
+                denominator: 0,
+                missing: 0
+            };
+            totals.set(cohort, {
+                numerator: current.numerator + row.numerator,
+                denominator: current.denominator + row.denominator,
+                missing: current.missing + row.missing
+            });
+            contributingEpisodes.add(episode.episodeId);
+        }
     }
-  }
 
-  const cohortObservations: Record<string, PlaytestCohortObservation> = {};
-  for (const cohort of totals.keys().toArray().sort(compareStrings)) {
-    const total = totals.get(cohort)!;
-    cohortObservations[cohort] = {
-      numerator: total.numerator,
-      denominator: total.denominator,
-      missing: total.missing
+    const cohortObservations: Record<string, PlaytestCohortObservation> = {};
+    for (const cohort of totals.keys().toArray().sort(compareStrings)) {
+        const total = totals.get(cohort)!;
+        cohortObservations[cohort] = {
+            numerator: total.numerator,
+            denominator: total.denominator,
+            missing: total.missing
+        };
+    }
+
+    return {
+        cohortObservations,
+        contributingEpisodes: contributingEpisodes.size,
+        skippedRows
     };
-  }
-
-  return {
-    cohortObservations,
-    contributingEpisodes: contributingEpisodes.size,
-    skippedRows
-  };
 }
 
 /**
@@ -152,67 +145,64 @@ export const RUN_SET_BUILD_ID = "__runs__";
 One measured run: the batch that scoped it and the episodes it recorded.
 */
 interface PlaytestCohortRunInput {
-  readonly batch: PlaytestAdapterBatch;
-  readonly episodes: readonly PlaytestEpisode[];
+    readonly batch: PlaytestAdapterBatch;
+    readonly episodes: readonly PlaytestEpisode[];
 }
 
 export interface StandardizePlaytestCohortsInput {
-  readonly benchmark: PlaytestBenchmark;
-  /**
+    readonly benchmark: PlaytestBenchmark;
+    /**
   At least two runs must resolve to distinct builds; see rule 1.
   */
-  readonly runs: readonly PlaytestCohortRunInput[];
-  readonly metricId: string;
-  readonly metricVersion?: number | string | undefined;
+    readonly runs: readonly PlaytestCohortRunInput[];
+    readonly metricId: string;
+    readonly metricVersion?: number | string | undefined;
 }
 
 /**
 Why a build could not enter the comparison.
 */
-type PlaytestCohortRefusalReason =
-  "cohort-set-mismatch" | "insufficient-builds";
+type PlaytestCohortRefusalReason = "cohort-set-mismatch" | "insufficient-builds";
 
 interface PlaytestCohortBuildRefusal {
-  /**
+    /**
   `buildSha` for a cohort-set mismatch; the literal `"__runs__"` for a gate
   that never had enough distinct builds to compare, where naming one build
   would imply the other runs were fine.
   */
-  readonly buildId: string;
-  readonly reason: PlaytestCohortRefusalReason;
-  /**
+    readonly buildId: string;
+    readonly reason: PlaytestCohortRefusalReason;
+    /**
   Cohorts the benchmark weights but this build never observed.
   */
-  readonly unobservedCohorts: readonly string[];
-  /**
+    readonly unobservedCohorts: readonly string[];
+    /**
   Cohorts this build observed that the benchmark does not weight.
   */
-  readonly unweightedCohorts: readonly string[];
+    readonly unweightedCohorts: readonly string[];
 }
 
 export interface PlaytestCohortsStandardizationOutcome {
-  /**
+    /**
   Null whenever any refusal was recorded; see the module comment.
   */
-  readonly result: PlaytestCohortStandardizationResult | null;
-  /**
+    readonly result: PlaytestCohortStandardizationResult | null;
+    /**
   Per-build observations, so a refusal still shows what was measured.
   */
-  readonly buildObservations: Readonly<
-    Record<string, Readonly<Record<string, PlaytestCohortObservation>>>
-  >;
-  /**
+    readonly buildObservations: Readonly<Record<string, Readonly<Record<string, PlaytestCohortObservation>>>>;
+    /**
   Episodes that contributed a matching metric row, per build.
   */
-  readonly contributingEpisodesByBuild: Readonly<Record<string, number>>;
-  /**
+    readonly contributingEpisodesByBuild: Readonly<Record<string, number>>;
+    /**
   Metric rows that were present but not aggregated, per build -- other
   metrics, other metric versions. Surfaced so a reader can tell "the run
   recorded nothing for this metric" from "the run recorded rows and some did
   not apply", which are very different statements about coverage.
   */
-  readonly skippedRowsByBuild: Readonly<Record<string, number>>;
-  readonly refusals: readonly PlaytestCohortBuildRefusal[];
+    readonly skippedRowsByBuild: Readonly<Record<string, number>>;
+    readonly refusals: readonly PlaytestCohortBuildRefusal[];
 }
 
 /**
@@ -224,118 +214,90 @@ fewer than two distinct builds were supplied. Observations are returned
 either way, so a caller can see exactly what the gate would have judged and
 which build stopped it.
 */
-export function standardizePlaytestCohorts(
-  input: StandardizePlaytestCohortsInput
-): PlaytestCohortsStandardizationOutcome {
-  // Merge runs of the same build first: the counts are additive, and one build
-  // measured across two batches is a build, not a duplicate.
-  const byBuild = new Map<string, Map<string, Accumulator>>();
-  const contributingEpisodesByBuild = new Map<string, number>();
-  const skippedRowsByBuild = new Map<string, number>();
-  for (const run of input.runs) {
-    const buildId = run.batch.buildSha;
-    const derivation = derivePlaytestCohortObservations({
-      episodes: run.episodes,
-      metricId: input.metricId,
-      ...(input.metricVersion !== undefined && {
-        metricVersion: input.metricVersion
-      })
-    });
-    contributingEpisodesByBuild.set(
-      buildId,
-      (contributingEpisodesByBuild.get(buildId) ?? 0) +
-        derivation.contributingEpisodes
-    );
-    skippedRowsByBuild.set(
-      buildId,
-      (skippedRowsByBuild.get(buildId) ?? 0) + derivation.skippedRows
-    );
-    const current = byBuild.get(buildId) ?? new Map<string, Accumulator>();
-    for (const [cohort, counts] of Object.entries(
-      derivation.cohortObservations
-    )) {
-      const cohortTotal = current.get(cohort) ?? {
-        numerator: 0,
-        denominator: 0,
-        missing: 0
-      };
-      current.set(cohort, {
-        numerator: cohortTotal.numerator + counts.numerator,
-        denominator: cohortTotal.denominator + counts.denominator,
-        missing: cohortTotal.missing + counts.missing
-      });
+export function standardizePlaytestCohorts(input: StandardizePlaytestCohortsInput): PlaytestCohortsStandardizationOutcome {
+    // Merge runs of the same build first: the counts are additive, and one build
+    // measured across two batches is a build, not a duplicate.
+    const byBuild = new Map<string, Map<string, Accumulator>>();
+    const contributingEpisodesByBuild = new Map<string, number>();
+    const skippedRowsByBuild = new Map<string, number>();
+    for (const run of input.runs) {
+        const buildId = run.batch.buildSha;
+        const derivation = derivePlaytestCohortObservations({
+            episodes: run.episodes,
+            metricId: input.metricId,
+            ...(input.metricVersion !== undefined && {
+                metricVersion: input.metricVersion
+            })
+        });
+        contributingEpisodesByBuild.set(buildId, (contributingEpisodesByBuild.get(buildId) ?? 0) + derivation.contributingEpisodes);
+        skippedRowsByBuild.set(buildId, (skippedRowsByBuild.get(buildId) ?? 0) + derivation.skippedRows);
+        const current = byBuild.get(buildId) ?? new Map<string, Accumulator>();
+        for (const [cohort, counts] of Object.entries(derivation.cohortObservations)) {
+            const cohortTotal = current.get(cohort) ?? {
+                numerator: 0,
+                denominator: 0,
+                missing: 0
+            };
+            current.set(cohort, {
+                numerator: cohortTotal.numerator + counts.numerator,
+                denominator: cohortTotal.denominator + counts.denominator,
+                missing: cohortTotal.missing + counts.missing
+            });
+        }
+        byBuild.set(buildId, current);
     }
-    byBuild.set(buildId, current);
-  }
 
-  const weighted = Object.keys(input.benchmark.cohortWeights);
-  const buildObservations: Record<
-    string,
-    Record<string, PlaytestCohortObservation>
-  > = {};
-  const refusals: PlaytestCohortBuildRefusal[] = [];
+    const weighted = Object.keys(input.benchmark.cohortWeights);
+    const buildObservations: Record<string, Record<string, PlaytestCohortObservation>> = {};
+    const refusals: PlaytestCohortBuildRefusal[] = [];
 
-  for (const buildId of byBuild.keys().toArray().sort(compareStrings)) {
-    const totals = byBuild.get(buildId)!;
-    const observed: Record<string, PlaytestCohortObservation> = {};
-    for (const cohort of totals.keys().toArray().sort(compareStrings)) {
-      observed[cohort] = totals.get(cohort)!;
-    }
-    buildObservations[buildId] = observed;
+    for (const buildId of byBuild.keys().toArray().sort(compareStrings)) {
+        const totals = byBuild.get(buildId)!;
+        const observed: Record<string, PlaytestCohortObservation> = {};
+        for (const cohort of totals.keys().toArray().sort(compareStrings)) {
+            observed[cohort] = totals.get(cohort)!;
+        }
+        buildObservations[buildId] = observed;
 
-    const observedKeys = Object.keys(observed);
-    const unobservedCohorts = weighted
-      .filter((cohort) => !observedKeys.includes(cohort))
-      .sort(compareStrings);
-    const unweightedCohorts = observedKeys
-      .filter((cohort) => !weighted.includes(cohort))
-      .sort(compareStrings);
-    if (unobservedCohorts.length > 0 || unweightedCohorts.length > 0) {
-      refusals.push({
-        buildId,
-        reason: "cohort-set-mismatch",
-        unobservedCohorts,
-        unweightedCohorts
-      });
-    }
-  }
-
-  if (refusals.length === 0 && byBuild.size < 2) {
-    // Core requires two builds; naming one build would read as if the others
-    // had been accepted, so the refusal is attributed to the run set.
-    refusals.push({
-      buildId: RUN_SET_BUILD_ID,
-      reason: "insufficient-builds",
-      unobservedCohorts: [],
-      unweightedCohorts: []
-    });
-  }
-
-  const buildIds = Object.keys(buildObservations).sort(compareStrings);
-  return {
-    result:
-      refusals.length > 0
-        ? null
-        : standardizePlaytestCohortRates({
-            benchmark: input.benchmark,
-            builds: buildIds.map(
-              (buildId): PlaytestBuildCohortObservations => ({
+        const observedKeys = Object.keys(observed);
+        const unobservedCohorts = weighted.filter((cohort) => !observedKeys.includes(cohort)).sort(compareStrings);
+        const unweightedCohorts = observedKeys.filter((cohort) => !weighted.includes(cohort)).sort(compareStrings);
+        if (unobservedCohorts.length > 0 || unweightedCohorts.length > 0) {
+            refusals.push({
                 buildId,
-                cohortObservations: buildObservations[buildId]!
-              })
-            )
-          }),
-    buildObservations,
-    contributingEpisodesByBuild: Object.fromEntries(
-      [...contributingEpisodesByBuild].sort(([left], [right]) =>
-        compareStrings(left, right)
-      )
-    ),
-    skippedRowsByBuild: Object.fromEntries(
-      [...skippedRowsByBuild].sort(([left], [right]) =>
-        compareStrings(left, right)
-      )
-    ),
-    refusals
-  };
+                reason: "cohort-set-mismatch",
+                unobservedCohorts,
+                unweightedCohorts
+            });
+        }
+    }
+
+    if (refusals.length === 0 && byBuild.size < 2) {
+        // Core requires two builds; naming one build would read as if the others
+        // had been accepted, so the refusal is attributed to the run set.
+        refusals.push({
+            buildId: RUN_SET_BUILD_ID,
+            reason: "insufficient-builds",
+            unobservedCohorts: [],
+            unweightedCohorts: []
+        });
+    }
+
+    const buildIds = Object.keys(buildObservations).sort(compareStrings);
+    return {
+        result:
+            refusals.length > 0
+                ? null
+                : standardizePlaytestCohortRates({
+                      benchmark: input.benchmark,
+                      builds: buildIds.map((buildId): PlaytestBuildCohortObservations => ({
+                          buildId,
+                          cohortObservations: buildObservations[buildId]!
+                      }))
+                  }),
+        buildObservations,
+        contributingEpisodesByBuild: Object.fromEntries([...contributingEpisodesByBuild].sort(([left], [right]) => compareStrings(left, right))),
+        skippedRowsByBuild: Object.fromEntries([...skippedRowsByBuild].sort(([left], [right]) => compareStrings(left, right))),
+        refusals
+    };
 }

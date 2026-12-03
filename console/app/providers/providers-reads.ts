@@ -24,22 +24,22 @@ read set of that shape, and they had none.
 */
 
 import {
-  type ControlApiModelsResponse,
-  type ControlApiProviderModelsResponse,
-  type ControlApiProvidersResponse,
-  type ControlApiProviderVersionsResponse,
-  type ControlApiRuntimeResponse
+    type ControlApiModelsResponse,
+    type ControlApiProviderModelsResponse,
+    type ControlApiProvidersResponse,
+    type ControlApiProviderVersionsResponse,
+    type ControlApiRuntimeResponse
 } from "@simulatorlife/autodev-core";
 
 import {
-  type ControlApiConfig,
-  type ControlApiResult,
-  type FetchControlApiOptions,
-  fetchModels,
-  fetchProviderModelDiscovery,
-  fetchProviders,
-  fetchProviderVersions,
-  fetchRuntime
+    type ControlApiConfig,
+    type ControlApiResult,
+    type FetchControlApiOptions,
+    fetchModels,
+    fetchProviderModelDiscovery,
+    fetchProviders,
+    fetchProviderVersions,
+    fetchRuntime
 } from "../../src/lib/server/control-api.ts";
 
 /**
@@ -59,25 +59,25 @@ means the surface never asked, which is a different fact from a read that
 was asked and failed.
 */
 export interface ProvidersSurfaceReads {
-  readonly providers: ControlApiResult<ControlApiProvidersResponse>;
-  readonly models: ControlApiResult<ControlApiModelsResponse> | null;
-  readonly modelDiscovery: ControlApiResult<ControlApiProviderModelsResponse>;
-  readonly providerVersions: ControlApiResult<ControlApiProviderVersionsResponse> | null;
-  readonly runtime: ControlApiResult<ControlApiRuntimeResponse>;
+    readonly providers: ControlApiResult<ControlApiProvidersResponse>;
+    readonly models: ControlApiResult<ControlApiModelsResponse> | null;
+    readonly modelDiscovery: ControlApiResult<ControlApiProviderModelsResponse>;
+    readonly providerVersions: ControlApiResult<ControlApiProviderVersionsResponse> | null;
+    readonly runtime: ControlApiResult<ControlApiRuntimeResponse>;
 }
 
 /**
 The reads of a surface that asked for the model catalog.
 */
 export interface ProvidersSurfaceReadsWithModels extends ProvidersSurfaceReads {
-  readonly models: ControlApiResult<ControlApiModelsResponse>;
+    readonly models: ControlApiResult<ControlApiModelsResponse>;
 }
 
 /**
 The reads of a surface that asked for the provider CLI versions.
 */
 export interface ProvidersSurfaceReadsWithVersions extends ProvidersSurfaceReads {
-  readonly providerVersions: ControlApiResult<ControlApiProviderVersionsResponse>;
+    readonly providerVersions: ControlApiResult<ControlApiProviderVersionsResponse>;
 }
 
 /**
@@ -85,25 +85,25 @@ The reads of a surface that asked for the model catalog and the provider
 CLI versions.
 */
 export interface ProvidersSurfaceReadsWithModelsAndVersions extends ProvidersSurfaceReadsWithModels {
-  readonly providerVersions: ControlApiResult<ControlApiProviderVersionsResponse>;
+    readonly providerVersions: ControlApiResult<ControlApiProviderVersionsResponse>;
 }
 
 export interface ProvidersSurfaceReadOptions extends FetchControlApiOptions {
-  /**
+    /**
   Whether this surface reads the model catalog.
   
   The list page reads it only on the Models tab; the detail pages read it
   because they show which of a provider's models are available.
   */
-  readonly includeModels?: boolean;
-  /**
+    readonly includeModels?: boolean;
+    /**
   Whether this surface reads the provider CLI versions.
   
   A Runtime that does not publish them still answers the providers
   contract, so a missing version is reported in the rows rather than
   failing the page -- but only the surfaces that show them ask.
   */
-  readonly includeProviderVersions?: boolean;
+    readonly includeProviderVersions?: boolean;
 }
 
 /**
@@ -116,52 +116,41 @@ deadline still wins -- the budget is this surface's default, not a rule it
 imposes on a caller that knows better.
 */
 export async function readProvidersSurface(
-  config: ControlApiConfig,
-  options: ProvidersSurfaceReadOptions & {
-    readonly includeModels: true;
-    readonly includeProviderVersions: true;
-  }
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions & {
+        readonly includeModels: true;
+        readonly includeProviderVersions: true;
+    }
 ): Promise<ProvidersSurfaceReadsWithModelsAndVersions>;
 export async function readProvidersSurface(
-  config: ControlApiConfig,
-  options: ProvidersSurfaceReadOptions & { readonly includeModels: true }
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions & { readonly includeModels: true }
 ): Promise<ProvidersSurfaceReadsWithModels>;
 export async function readProvidersSurface(
-  config: ControlApiConfig,
-  options: ProvidersSurfaceReadOptions & {
-    readonly includeProviderVersions: true;
-  }
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions & {
+        readonly includeProviderVersions: true;
+    }
 ): Promise<ProvidersSurfaceReadsWithVersions>;
-export async function readProvidersSurface(
-  config: ControlApiConfig,
-  options?: ProvidersSurfaceReadOptions
-): Promise<ProvidersSurfaceReads>;
-export async function readProvidersSurface(
-  config: ControlApiConfig,
-  options: ProvidersSurfaceReadOptions = {}
-): Promise<ProvidersSurfaceReads> {
-  const { includeModels, includeProviderVersions, ...controlOptions } = options;
-  const budget: FetchControlApiOptions = {
-    ...controlOptions,
-    timeoutMs: controlOptions.timeoutMs ?? PROVIDERS_CONTROL_API_TIMEOUT_MS
-  };
-  const [providers, models, modelDiscovery, providerVersions, runtime] =
-    await Promise.all([
-      fetchProviders(config, budget),
-      includeModels === true
-        ? fetchModels(config, budget)
-        : Promise.resolve(null),
-      fetchProviderModelDiscovery(config, budget),
-      includeProviderVersions === true
-        ? fetchProviderVersions(config, budget)
-        : Promise.resolve(null),
-      fetchRuntime(config, budget)
+export async function readProvidersSurface(config: ControlApiConfig, options?: ProvidersSurfaceReadOptions): Promise<ProvidersSurfaceReads>;
+export async function readProvidersSurface(config: ControlApiConfig, options: ProvidersSurfaceReadOptions = {}): Promise<ProvidersSurfaceReads> {
+    const { includeModels, includeProviderVersions, ...controlOptions } = options;
+    const budget: FetchControlApiOptions = {
+        ...controlOptions,
+        timeoutMs: controlOptions.timeoutMs ?? PROVIDERS_CONTROL_API_TIMEOUT_MS
+    };
+    const [providers, models, modelDiscovery, providerVersions, runtime] = await Promise.all([
+        fetchProviders(config, budget),
+        includeModels === true ? fetchModels(config, budget) : Promise.resolve(null),
+        fetchProviderModelDiscovery(config, budget),
+        includeProviderVersions === true ? fetchProviderVersions(config, budget) : Promise.resolve(null),
+        fetchRuntime(config, budget)
     ]);
-  return {
-    providers,
-    models,
-    modelDiscovery,
-    providerVersions,
-    runtime
-  };
+    return {
+        providers,
+        models,
+        modelDiscovery,
+        providerVersions,
+        runtime
+    };
 }

@@ -1,7 +1,4 @@
-export {
-  doesProviderDeliverRoleMcp,
-  providerCapabilities
-} from "../shared/execution-contract.ts";
+export { doesProviderDeliverRoleMcp, providerCapabilities } from "../shared/execution-contract.ts";
 export * from "./auth.ts";
 export * from "./concurrency/index.ts";
 export * from "./cooldown/index.ts";

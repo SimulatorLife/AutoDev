@@ -1,17 +1,13 @@
 const WHITESPACE = /\s/u;
 const DOUBLE_QUOTED_ESCAPE_CHARS = new Set(['"', "\\", "$", "`"]);
 
-function consumeEscapedTokenChar(
-  segment: string,
-  index: number,
-  quote: '"' | "'" | null
-): { char: string; nextIndex: number } | null {
-  if (quote === "'" || segment[index] !== "\\" || index + 1 >= segment.length) {
-    return null;
-  }
-  const next = segment[index + 1]!;
-  if (quote === '"' && !DOUBLE_QUOTED_ESCAPE_CHARS.has(next)) return null;
-  return { char: next, nextIndex: index + 1 };
+function consumeEscapedTokenChar(segment: string, index: number, quote: '"' | "'" | null): { char: string; nextIndex: number } | null {
+    if (quote === "'" || segment[index] !== "\\" || index + 1 >= segment.length) {
+        return null;
+    }
+    const next = segment[index + 1]!;
+    if (quote === '"' && !DOUBLE_QUOTED_ESCAPE_CHARS.has(next)) return null;
+    return { char: next, nextIndex: index + 1 };
 }
 
 /**
@@ -22,35 +18,35 @@ whose name is quoted is still the command it names. Backslash escapes
 inside double quotes (`\"`, `\\`) or outside quotes preserve quoting.
 */
 export function tokenize(segment: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  for (let index = 0; index < segment.length; index += 1) {
-    const escaped = consumeEscapedTokenChar(segment, index, quote);
-    if (escaped) {
-      current += escaped.char;
-      index = escaped.nextIndex;
-      continue;
+    const tokens: string[] = [];
+    let current = "";
+    let quote: '"' | "'" | null = null;
+    for (let index = 0; index < segment.length; index += 1) {
+        const escaped = consumeEscapedTokenChar(segment, index, quote);
+        if (escaped) {
+            current += escaped.char;
+            index = escaped.nextIndex;
+            continue;
+        }
+        const character = segment[index]!;
+        if (quote) {
+            if (character === quote) quote = null;
+            else current += character;
+            continue;
+        }
+        if (character === '"' || character === "'") {
+            quote = character;
+            continue;
+        }
+        if (WHITESPACE.test(character)) {
+            if (current.length > 0) {
+                tokens.push(current);
+                current = "";
+            }
+            continue;
+        }
+        current += character;
     }
-    const character = segment[index]!;
-    if (quote) {
-      if (character === quote) quote = null;
-      else current += character;
-      continue;
-    }
-    if (character === '"' || character === "'") {
-      quote = character;
-      continue;
-    }
-    if (WHITESPACE.test(character)) {
-      if (current.length > 0) {
-        tokens.push(current);
-        current = "";
-      }
-      continue;
-    }
-    current += character;
-  }
-  if (current.length > 0) tokens.push(current);
-  return tokens;
+    if (current.length > 0) tokens.push(current);
+    return tokens;
 }

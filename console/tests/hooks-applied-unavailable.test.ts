@@ -23,51 +23,46 @@ message, the same pair the resource-level failure renders.
 */
 
 const DECLARATION = {
-  event: "preToolUse" as const,
-  origin: "shared" as const,
-  actions: [
-    { type: "command" as const, command: "echo guarded", matcher: "Bash" }
-  ]
+    event: "preToolUse" as const,
+    origin: "shared" as const,
+    actions: [{ type: "command" as const, command: "echo guarded", matcher: "Bash" }]
 };
 
-function renderHooks(appliedUnavailable?: {
-  readonly code: string;
-  readonly message: string;
-}): string {
-  return renderToStaticMarkup(
-    React.createElement(HooksView, {
-      hooks: [DECLARATION],
-      sourceValidity: true,
-      validationIssues: [],
-      revision: "a".repeat(64),
-      applied: null,
-      ...(appliedUnavailable !== undefined && { appliedUnavailable }),
-      sourceText: null
-    })
-  );
+function renderHooks(appliedUnavailable?: { readonly code: string; readonly message: string }): string {
+    return renderToStaticMarkup(
+        React.createElement(HooksView, {
+            hooks: [DECLARATION],
+            sourceValidity: true,
+            validationIssues: [],
+            revision: "a".repeat(64),
+            applied: null,
+            ...(appliedUnavailable !== undefined && { appliedUnavailable }),
+            sourceText: null
+        })
+    );
 }
 
 test("an unreadable applied projection says why", () => {
-  const markup = renderHooks({
-    code: "autodev_control_api_timeout",
-    message: "The AutoDev Control API did not answer within 5s."
-  });
+    const markup = renderHooks({
+        code: "autodev_control_api_timeout",
+        message: "The AutoDev Control API did not answer within 5s."
+    });
 
-  // The gap is still stated as a gap: nothing is claimed about what the
-  // Runtime published.
-  assert.match(markup, /Applied hooks: Not observed/u);
-  assert.match(markup, /applied hook projection could not be read/u);
-  // And now the reason for it, in the Control API's own vocabulary.
-  assert.match(markup, /autodev_control_api_timeout/u);
-  assert.match(markup, /did not answer within 5s/u);
+    // The gap is still stated as a gap: nothing is claimed about what the
+    // Runtime published.
+    assert.match(markup, /Applied hooks: Not observed/u);
+    assert.match(markup, /applied hook projection could not be read/u);
+    // And now the reason for it, in the Control API's own vocabulary.
+    assert.match(markup, /autodev_control_api_timeout/u);
+    assert.match(markup, /did not answer within 5s/u);
 });
 
 test("an unreadable applied projection with no reason still says the gap", () => {
-  // The reason is carried when there is one. A page that rendered the
-  // declaration and had no reason to carry still has to say what it does not
-  // know.
-  const markup = renderHooks();
+    // The reason is carried when there is one. A page that rendered the
+    // declaration and had no reason to carry still has to say what it does not
+    // know.
+    const markup = renderHooks();
 
-  assert.match(markup, /Applied hooks: Not observed/u);
-  assert.match(markup, /applied hook projection could not be read/u);
+    assert.match(markup, /Applied hooks: Not observed/u);
+    assert.match(markup, /applied hook projection could not be read/u);
 });

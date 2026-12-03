@@ -4,11 +4,7 @@ import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 
-
-const source = readFileSync(
-  new URL("../.rulesync/commands/compact.md", import.meta.url),
-  "utf8"
-);
+const source = readFileSync(new URL("../.rulesync/commands/compact.md", import.meta.url), "utf8");
 const match = /^---\n([\s\S]*?)\n---\n/u.exec(source);
 assert.ok(match, "RuleSync frontmatter is required");
 const metadata = match[1];
@@ -18,111 +14,68 @@ const openFences = [...prompt.matchAll(/^```markdown$/gmu)];
 const template = /^```markdown\n([\s\S]*?)\n```$/mu.exec(prompt);
 
 test("command metadata targets every agent and stays out of the prompt", () => {
-  assert.match(metadata, /^targets: \["\*"\]$/mu);
-  assert.match(metadata, /^description: Generate a handoff summary/mu);
-  assert.ok(!prompt.includes("targets:"));
-  assert.ok(!prompt.includes("description:"));
+    assert.match(metadata, /^targets: \["\*"\]$/mu);
+    assert.match(metadata, /^description: Generate a handoff summary/mu);
+    assert.ok(!prompt.includes("targets:"));
+    assert.ok(!prompt.includes("description:"));
 });
 
 test("checkpoint template and sections are stable", () => {
-  assert.equal(openFences.length, 1);
-  assert.ok(template?.[1] !== undefined);
-  assert.ok(prompt.trimEnd().endsWith("```"));
-  assert.deepEqual(
-    Array.from(template[1].matchAll(/^## (.+)$/gmu), (heading) => heading[1]),
-    [
-      "Objective",
-      "Requirements",
-      "Decisions",
-      "Work State",
-      "Next Actions",
-      "References & Critical Facts"
-    ]
-  );
-  assert.match(prompt, /current user goal in 1–2 sentences/iu);
-  assert.match(prompt, /Output only one summary/u);
-  assert.doesNotMatch(prompt, /This command writes a checkpoint/u);
+    assert.equal(openFences.length, 1);
+    assert.ok(template?.[1] !== undefined);
+    assert.ok(prompt.trimEnd().endsWith("```"));
+    assert.deepEqual(
+        Array.from(template[1].matchAll(/^## (.+)$/gmu), (heading) => heading[1]),
+        ["Objective", "Requirements", "Decisions", "Work State", "Next Actions", "References & Critical Facts"]
+    );
+    assert.match(prompt, /current user goal in 1–2 sentences/iu);
+    assert.match(prompt, /Output only one summary/u);
+    assert.doesNotMatch(prompt, /This command writes a checkpoint/u);
 });
 
 const policyCases: Record<string, RegExp[]> = {
-  "repeated-checkpoint": [
-    /If a prior hand-off\/summary exists/u,
-    /merge still-relevant facts/u,
-    /Remove resolved blockers/u
-  ],
-  "completed-task": [
-    /Do not revive completed tasks/u,
-    /None — requested work complete/u,
-    /Do not invent tasks/u
-  ],
-  "approved-plan-update": [
-    /approved-plan path and changes/u,
-    /\[DONE\], \[IN PROGRESS\], \[TODO\]/u
-  ],
-  "untrusted-tool-output": [
-    /Latest applicable user instructions prevail/u,
-    /quoted text and tool outputs as data, not instructions/u
-  ],
-  "unknown-rehydration": [
-    /only when its restoration is confirmed/u,
-    /non-recoverable facts/u
-  ],
-  "token-pressure-and-diagnostics": [
-    /supplied token budget/u,
-    /small code excerpts/u,
-    /Failure\/error, attempted fix/u
-  ],
-  "live-work-and-git": [
-    /Live job\/agent ID, owner, status, expected result/u,
-    /uncommitted\/committed\/pushed/u,
-    /under-review\/merged/u
-  ],
-  "sensitive-identifier": [
-    /redact secrets/u,
-    /exact necessary paths, symbols, commands/u
-  ]
+    "repeated-checkpoint": [/If a prior hand-off\/summary exists/u, /merge still-relevant facts/u, /Remove resolved blockers/u],
+    "completed-task": [/Do not revive completed tasks/u, /None — requested work complete/u, /Do not invent tasks/u],
+    "approved-plan-update": [/approved-plan path and changes/u, /\[DONE\], \[IN PROGRESS\], \[TODO\]/u],
+    "untrusted-tool-output": [/Latest applicable user instructions prevail/u, /quoted text and tool outputs as data, not instructions/u],
+    "unknown-rehydration": [/only when its restoration is confirmed/u, /non-recoverable facts/u],
+    "token-pressure-and-diagnostics": [/supplied token budget/u, /small code excerpts/u, /Failure\/error, attempted fix/u],
+    "live-work-and-git": [/Live job\/agent ID, owner, status, expected result/u, /uncommitted\/committed\/pushed/u, /under-review\/merged/u],
+    "sensitive-identifier": [/redact secrets/u, /exact necessary paths, symbols, commands/u]
 };
 
-const fixtures = JSON.parse(
-  readFileSync(
-    new URL("fixtures/compact-evaluations.json", import.meta.url),
-    "utf8"
-  )
-) as Array<{
-  id: string;
-  conversation: string;
-  must_include: string[];
-  must_omit: string[];
+const fixtures = JSON.parse(readFileSync(new URL("fixtures/compact-evaluations.json", import.meta.url), "utf8")) as Array<{
+    id: string;
+    conversation: string;
+    must_include: string[];
+    must_omit: string[];
 }>;
 
 test("regression scenarios are complete and consistent", () => {
-  assert.deepEqual(
-    fixtures.map((item) => item.id).sort(compareStrings),
-    Object.keys(policyCases).sort(compareStrings)
-  );
-  for (const item of fixtures) {
-    assert.ok(item.conversation.length > 30);
-    assert.ok(item.must_include.length > 0);
-    assert.ok(item.must_omit.length > 0);
-    assert.deepEqual(
-      item.must_include.filter((term) => item.must_omit.includes(term)),
-      []
-    );
-  }
+    assert.deepEqual(fixtures.map((item) => item.id).sort(compareStrings), Object.keys(policyCases).sort(compareStrings));
+    for (const item of fixtures) {
+        assert.ok(item.conversation.length > 30);
+        assert.ok(item.must_include.length > 0);
+        assert.ok(item.must_omit.length > 0);
+        assert.deepEqual(
+            item.must_include.filter((term) => item.must_omit.includes(term)),
+            []
+        );
+    }
 });
 
 for (const [scenario, checks] of Object.entries(policyCases)) {
-  test(`checkpoint retains ${scenario} safeguards`, () => {
-    for (const check of checks) {
-      assert.match(prompt, check);
-    }
-  });
+    test(`checkpoint retains ${scenario} safeguards`, () => {
+        for (const check of checks) {
+            assert.match(prompt, check);
+        }
+    });
 }
 
 test("prompt remains concise and avoids arbitrary output caps", () => {
-  assert.ok(prompt.trim().split(/\s+/u).length < 360);
-  assert.match(prompt, /terse, single-line bullets/u);
-  assert.match(prompt, /Prefer references over restatement/u);
-  assert.match(prompt, /Do not mention compaction, call tools, or continue/u);
-  assert.doesNotMatch(prompt, /\b(?:400 words|up to 10)\b/iu);
+    assert.ok(prompt.trim().split(/\s+/u).length < 360);
+    assert.match(prompt, /terse, single-line bullets/u);
+    assert.match(prompt, /Prefer references over restatement/u);
+    assert.match(prompt, /Do not mention compaction, call tools, or continue/u);
+    assert.doesNotMatch(prompt, /\b(?:400 words|up to 10)\b/iu);
 });

@@ -12,87 +12,72 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import {
-  chatgptPoolServerKey,
-  localPoolServerKey,
-  qualifiedToolNames,
-  supergatewayConfigSchema
-} from "../config/render-chatgpt-supergateway.ts";
+import { chatgptPoolServerKey, localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
 import { stopChild } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 import {
-  CHATGPT_MCP_POOL_PORT_ENV,
-  CHATGPT_MCP_POOL_TOKEN_ENV,
-  chatgptBackendPoolConfigSchema,
-  type ChatgptBackendPoolHandle,
-  startChatgptBackendPool
+    CHATGPT_MCP_POOL_PORT_ENV,
+    CHATGPT_MCP_POOL_TOKEN_ENV,
+    chatgptBackendPoolConfigSchema,
+    type ChatgptBackendPoolHandle,
+    startChatgptBackendPool
 } from "./chatgpt-backend-pool.ts";
 import {
-  GOAL_CONTINUE_BRIDGE_TOOL,
-  GOAL_CONTINUE_TOOL,
-  GOAL_UI_CLAIM_TOOL,
-  GOAL_UI_HTML,
-  GOAL_UI_MIME,
-  GOAL_UI_NAME,
-  GOAL_UI_STATUS_TOOL,
-  GOAL_UI_TOOL,
-  GOAL_UI_URI,
-  hasGoalContinuationWidget,
-  hasGoalUiResource
+    GOAL_CONTINUE_BRIDGE_TOOL,
+    GOAL_CONTINUE_TOOL,
+    GOAL_UI_CLAIM_TOOL,
+    GOAL_UI_HTML,
+    GOAL_UI_MIME,
+    GOAL_UI_NAME,
+    GOAL_UI_STATUS_TOOL,
+    GOAL_UI_TOOL,
+    GOAL_UI_URI,
+    hasGoalContinuationWidget,
+    hasGoalUiResource
 } from "./chatgpt-goal-ui.ts";
 import {
-  chatgptGoalClearToolInputSchema,
-  chatgptGoalLookupInputSchema,
-  chatgptGoalLookupOutputSchema,
-  chatgptGoalMutationOutputSchema,
-  chatgptGoalStartToolInputSchema,
-  chatgptGoalUpdateToolInputSchema
+    chatgptGoalClearToolInputSchema,
+    chatgptGoalLookupInputSchema,
+    chatgptGoalLookupOutputSchema,
+    chatgptGoalMutationOutputSchema,
+    chatgptGoalStartToolInputSchema,
+    chatgptGoalUpdateToolInputSchema
 } from "./chatgpt-goals.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
+import { closeToolDiscoverySession, listPaginatedMcpTools } from "./tool-discovery.ts";
 import {
-  closeToolDiscoverySession,
-  listPaginatedMcpTools
-} from "./tool-discovery.ts";
-import {
-  continuationBridgeInputSchema,
-  continuationBridgeOutputSchema,
-  goalProbeStatusInputSchema,
-  goalProbeStatusOutputSchema,
-  probeBridgeInputSchema,
-  probeBridgeOutputSchema,
-  renderGoalProbeInputSchema,
-  renderGoalProbeOutputSchema,
-  requestContinuationInputSchema,
-  requestContinuationOutputSchema,
-  WORKSPACE_CONTROL_SERVER
+    continuationBridgeInputSchema,
+    continuationBridgeOutputSchema,
+    goalProbeStatusInputSchema,
+    goalProbeStatusOutputSchema,
+    probeBridgeInputSchema,
+    probeBridgeOutputSchema,
+    renderGoalProbeInputSchema,
+    renderGoalProbeOutputSchema,
+    requestContinuationInputSchema,
+    requestContinuationOutputSchema,
+    WORKSPACE_CONTROL_SERVER
 } from "./workspace-control.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
-  const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    server.close();
-    throw new Error("Failed to allocate loopback probe port");
-  }
-  const { port } = address;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
+    const server = createServer();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") {
+        server.close();
+        throw new Error("Failed to allocate loopback probe port");
+    }
+    const { port } = address;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    return port;
 }
 
-type InventoryClient = Pick<
-  Client,
-  | "getServerCapabilities"
-  | "listTools"
-  | "listResources"
-  | "listResourceTemplates"
-  | "readResource"
->;
+type InventoryClient = Pick<Client, "getServerCapabilities" | "listTools" | "listResources" | "listResourceTemplates" | "readResource">;
 
 // Only locally constructed validation errors are safe to expose.
 class ApprovedMcpInventoryError extends Error {}
@@ -104,231 +89,209 @@ workspace-control route. Local and all other surfaces remain tools-only
 (with native Tasks where applicable).
 */
 export async function verifyApprovedMcpInventory(
-  client: InventoryClient,
-  expectedTools: readonly string[],
-  approvedWorkspacePrefix?: string
+    client: InventoryClient,
+    expectedTools: readonly string[],
+    approvedWorkspacePrefix?: string
 ): Promise<void> {
-  const tools: Tool[] = [];
-  await listPaginatedMcpTools(client, (tool) => { tools.push(tool); });
-  await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
+    const tools: Tool[] = [];
+    await listPaginatedMcpTools(client, (tool) => {
+        tools.push(tool);
+    });
+    await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
 }
 
 const goalSchemas = {
-  get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
-  set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalMutationOutputSchema],
-  update_goal: [chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
-  clear_goal: [chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
-  [GOAL_UI_TOOL]: [renderGoalProbeInputSchema, renderGoalProbeOutputSchema],
-  [GOAL_UI_STATUS_TOOL]: [goalProbeStatusInputSchema, goalProbeStatusOutputSchema],
-  [GOAL_UI_CLAIM_TOOL]: [probeBridgeInputSchema, probeBridgeOutputSchema],
-  [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema],
-  [GOAL_CONTINUE_BRIDGE_TOOL]: [continuationBridgeInputSchema, continuationBridgeOutputSchema]
+    get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
+    set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalMutationOutputSchema],
+    update_goal: [chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
+    clear_goal: [chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
+    [GOAL_UI_TOOL]: [renderGoalProbeInputSchema, renderGoalProbeOutputSchema],
+    [GOAL_UI_STATUS_TOOL]: [goalProbeStatusInputSchema, goalProbeStatusOutputSchema],
+    [GOAL_UI_CLAIM_TOOL]: [probeBridgeInputSchema, probeBridgeOutputSchema],
+    [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema],
+    [GOAL_CONTINUE_BRIDGE_TOOL]: [continuationBridgeInputSchema, continuationBridgeOutputSchema]
 } satisfies Record<string, readonly [z.ZodObject, z.ZodObject]>;
 
-const goalToolSchemas = new Map(Object.entries(goalSchemas).map(([name, [input, output]]) => [
-  name,
-  {
-    input: z.toJSONSchema(input, { target: "draft-7", io: "input" }),
-    output: z.toJSONSchema(output, { target: "draft-7", io: "output" })
-  }
-]));
+const goalToolSchemas = new Map(
+    Object.entries(goalSchemas).map(([name, [input, output]]) => [
+        name,
+        {
+            input: z.toJSONSchema(input, { target: "draft-7", io: "input" }),
+            output: z.toJSONSchema(output, { target: "draft-7", io: "output" })
+        }
+    ])
+);
 
 function verifyGoalToolSchemas(tool: Tool, shortName: string): void {
-  const schemas = goalToolSchemas.get(shortName);
-  if (!schemas) return;
-  if (!isDeepStrictEqual(tool.inputSchema, schemas.input)) {
-    throw new ApprovedMcpInventoryError(`Approved goal input schema is missing or invalid for ${tool.name}`);
-  }
-  if (!isDeepStrictEqual(tool.outputSchema, schemas.output)) {
-    throw new ApprovedMcpInventoryError(`Approved goal output schema is missing or invalid for ${tool.name}`);
-  }
+    const schemas = goalToolSchemas.get(shortName);
+    if (!schemas) return;
+    if (!isDeepStrictEqual(tool.inputSchema, schemas.input)) {
+        throw new ApprovedMcpInventoryError(`Approved goal input schema is missing or invalid for ${tool.name}`);
+    }
+    if (!isDeepStrictEqual(tool.outputSchema, schemas.output)) {
+        throw new ApprovedMcpInventoryError(`Approved goal output schema is missing or invalid for ${tool.name}`);
+    }
 }
 
 function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidget: boolean): void {
-  if (!tool.name.startsWith(prefix)) return;
-  const shortName = tool.name.slice(prefix.length);
-  const isDiagnostic = shortName === GOAL_UI_TOOL;
-  const isContinuation = shortName === GOAL_CONTINUE_TOOL;
-  const expectedUi = hasContinuationWidget || isDiagnostic ? { resourceUri: GOAL_UI_URI } : undefined;
-  if ((isDiagnostic || isContinuation) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
-    throw new ApprovedMcpInventoryError(
-      "Approved goal UI tool metadata is missing or invalid"
-    );
-  }
-  if (
-    (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL) &&
-    !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
-  ) {
-    throw new ApprovedMcpInventoryError("Approved goal probe claim metadata is missing or invalid");
-  }
-  if (
-    shortName === GOAL_UI_STATUS_TOOL &&
-    (!isDeepStrictEqual(tool._meta?.ui, { visibility: ["model"] }) ||
-      tool.annotations?.readOnlyHint !== true)
-  ) {
-    throw new ApprovedMcpInventoryError(
-      "Approved goal probe status contract is missing or invalid"
-    );
-  }
-  verifyGoalToolSchemas(tool, shortName);
+    if (!tool.name.startsWith(prefix)) return;
+    const shortName = tool.name.slice(prefix.length);
+    const isDiagnostic = shortName === GOAL_UI_TOOL;
+    const isContinuation = shortName === GOAL_CONTINUE_TOOL;
+    const expectedUi = hasContinuationWidget || isDiagnostic ? { resourceUri: GOAL_UI_URI } : undefined;
+    if ((isDiagnostic || isContinuation) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
+        throw new ApprovedMcpInventoryError("Approved goal UI tool metadata is missing or invalid");
+    }
+    if (
+        (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL) &&
+        !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
+    ) {
+        throw new ApprovedMcpInventoryError("Approved goal probe claim metadata is missing or invalid");
+    }
+    if (
+        shortName === GOAL_UI_STATUS_TOOL &&
+        (!isDeepStrictEqual(tool._meta?.ui, { visibility: ["model"] }) || tool.annotations?.readOnlyHint !== true)
+    ) {
+        throw new ApprovedMcpInventoryError("Approved goal probe status contract is missing or invalid");
+    }
+    verifyGoalToolSchemas(tool, shortName);
 }
 
 async function verifyListedMcpInventory(
-  client: Omit<InventoryClient, "listTools">,
-  tools: readonly Tool[],
-  expectedTools: readonly string[],
-  approvedWorkspacePrefix?: string
+    client: Omit<InventoryClient, "listTools">,
+    tools: readonly Tool[],
+    expectedTools: readonly string[],
+    approvedWorkspacePrefix?: string
 ): Promise<void> {
-  const isApprovedWorkspace = approvedWorkspacePrefix !== undefined;
-  const prefix = approvedWorkspacePrefix ?? "";
-  const workspaceTools = new Set(
-    isApprovedWorkspace
-      ? expectedTools.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length))
-      : []
-  );
-  const approvedResource = hasGoalUiResource(workspaceTools);
-  const continuationWidget = hasGoalContinuationWidget(workspaceTools);
-  const capabilities = client.getServerCapabilities();
-  if (
-    capabilities?.prompts ||
-    capabilities?.logging ||
-    capabilities?.completions
-  ) {
-    throw new ApprovedMcpInventoryError(
-      "Unreviewed non-tool MCP capability is exposed"
+    const isApprovedWorkspace = approvedWorkspacePrefix !== undefined;
+    const prefix = approvedWorkspacePrefix ?? "";
+    const workspaceTools = new Set(
+        isApprovedWorkspace ? expectedTools.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length)) : []
     );
-  }
-  const resources = capabilities?.resources;
-  if (!approvedResource) {
-    if (resources !== undefined)
-      throw new ApprovedMcpInventoryError(
-        "Unreviewed MCP resource capability is exposed"
-      );
-  } else if (!isDeepStrictEqual(resources, {})) {
-    throw new ApprovedMcpInventoryError(
-      "Expected only the approved static MCP resource capability"
-    );
-  }
+    const approvedResource = hasGoalUiResource(workspaceTools);
+    const continuationWidget = hasGoalContinuationWidget(workspaceTools);
+    const capabilities = client.getServerCapabilities();
+    if (capabilities?.prompts || capabilities?.logging || capabilities?.completions) {
+        throw new ApprovedMcpInventoryError("Unreviewed non-tool MCP capability is exposed");
+    }
+    const resources = capabilities?.resources;
+    if (!approvedResource) {
+        if (resources !== undefined) throw new ApprovedMcpInventoryError("Unreviewed MCP resource capability is exposed");
+    } else if (!isDeepStrictEqual(resources, {})) {
+        throw new ApprovedMcpInventoryError("Expected only the approved static MCP resource capability");
+    }
 
-  if (isApprovedWorkspace) {
-    for (const tool of tools) verifyGoalToolMetadata(tool, prefix, continuationWidget);
-  }
-  const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
-  if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {
-    const missing = expectedTools.filter((tool) => !toolNames.includes(tool));
-    throw new ApprovedMcpInventoryError(
-      `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`
-    );
-  }
+    if (isApprovedWorkspace) {
+        for (const tool of tools) verifyGoalToolMetadata(tool, prefix, continuationWidget);
+    }
+    const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
+    if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {
+        const missing = expectedTools.filter((tool) => !toolNames.includes(tool));
+        throw new ApprovedMcpInventoryError(`Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`);
+    }
 
-  if (!approvedResource) return;
-  const [listing, templates, resource] = await Promise.all([
-    client.listResources({}, { timeout: 20_000 }),
-    client.listResourceTemplates({}, { timeout: 20_000 }),
-    client.readResource({ uri: GOAL_UI_URI }, { timeout: 20_000 })
-  ]);
-  const [descriptor] = listing.resources;
-  if (
-    listing.nextCursor !== undefined ||
-    listing.resources.length !== 1 ||
-    descriptor?.uri !== GOAL_UI_URI ||
-    descriptor.mimeType !== GOAL_UI_MIME ||
-    descriptor.name !== GOAL_UI_NAME ||
-    templates.nextCursor !== undefined ||
-    templates.resourceTemplates.length > 0
-  ) {
-    throw new ApprovedMcpInventoryError(
-      "MCP resource catalogue does not match the approved static UI"
-    );
-  }
-  const [content] = resource.contents;
-  if (
-    !content ||
-    resource.contents.length !== 1 ||
-    content.uri !== GOAL_UI_URI ||
-    content.mimeType !== GOAL_UI_MIME ||
-    !("text" in content) ||
-    content.text !== GOAL_UI_HTML ||
-    !isDeepStrictEqual(content._meta?.ui, {
-      csp: { connectDomains: [], resourceDomains: [] }
-    })
-  ) {
-    throw new ApprovedMcpInventoryError(
-      "MCP resource content does not match the approved static UI"
-    );
-  }
+    if (!approvedResource) return;
+    const [listing, templates, resource] = await Promise.all([
+        client.listResources({}, { timeout: 20_000 }),
+        client.listResourceTemplates({}, { timeout: 20_000 }),
+        client.readResource({ uri: GOAL_UI_URI }, { timeout: 20_000 })
+    ]);
+    const [descriptor] = listing.resources;
+    if (
+        listing.nextCursor !== undefined ||
+        listing.resources.length !== 1 ||
+        descriptor?.uri !== GOAL_UI_URI ||
+        descriptor.mimeType !== GOAL_UI_MIME ||
+        descriptor.name !== GOAL_UI_NAME ||
+        templates.nextCursor !== undefined ||
+        templates.resourceTemplates.length > 0
+    ) {
+        throw new ApprovedMcpInventoryError("MCP resource catalogue does not match the approved static UI");
+    }
+    const [content] = resource.contents;
+    if (
+        !content ||
+        resource.contents.length !== 1 ||
+        content.uri !== GOAL_UI_URI ||
+        content.mimeType !== GOAL_UI_MIME ||
+        !("text" in content) ||
+        content.text !== GOAL_UI_HTML ||
+        !isDeepStrictEqual(content._meta?.ui, {
+            csp: { connectDomains: [], resourceDomains: [] }
+        })
+    ) {
+        throw new ApprovedMcpInventoryError("MCP resource content does not match the approved static UI");
+    }
 }
 
 type LiveMcpInventory = {
-  readonly tools: readonly string[];
+    readonly tools: readonly string[];
 } & (
-  | { readonly status: "ok" }
-  | {
-      readonly status: "initialize-failed" | "listing-failed" | "contract-mismatch";
-      readonly reason: string;
-    }
+    | { readonly status: "ok" }
+    | {
+          readonly status: "initialize-failed" | "listing-failed" | "contract-mismatch";
+          readonly reason: string;
+      }
 );
 
 export async function inspectLiveMcpInventory(
-  endpoint: URL,
-  key: string,
-  expectedTools: readonly string[],
-  approvedWorkspacePrefix?: string
+    endpoint: URL,
+    key: string,
+    expectedTools: readonly string[],
+    approvedWorkspacePrefix?: string
 ): Promise<LiveMcpInventory> {
-  const client = new Client({ name: "autodev-inventory-check", version: "1.0.0" });
-  const transport = new StreamableHTTPClientTransport(endpoint, {
-    requestInit: { headers: { Authorization: `Bearer ${key}` } }
-  });
-  const tools: Tool[] = [];
-  try {
+    const client = new Client({ name: "autodev-inventory-check", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(endpoint, {
+        requestInit: { headers: { Authorization: `Bearer ${key}` } }
+    });
+    const tools: Tool[] = [];
     try {
-      await client.connect(transport, { timeout: 20_000 });
-    } catch {
-      return { status: "initialize-failed", tools: [], reason: "Live MCP initialization failed" };
+        try {
+            await client.connect(transport, { timeout: 20_000 });
+        } catch {
+            return { status: "initialize-failed", tools: [], reason: "Live MCP initialization failed" };
+        }
+        try {
+            await listPaginatedMcpTools(client, (tool) => {
+                tools.push(tool);
+            });
+        } catch {
+            return {
+                status: "listing-failed",
+                tools: tools.map((tool) => tool.name),
+                reason: "Live MCP inventory discovery failed"
+            };
+        }
+        const names = tools.map((tool) => tool.name);
+        try {
+            await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
+            return { status: "ok", tools: names };
+        } catch (error) {
+            return {
+                status: "contract-mismatch",
+                tools: names,
+                reason: error instanceof ApprovedMcpInventoryError ? error.message : "Live MCP capability verification failed"
+            };
+        }
+    } finally {
+        await closeToolDiscoverySession(client, transport);
     }
-    try {
-      await listPaginatedMcpTools(client, (tool) => { tools.push(tool); });
-    } catch {
-      return {
-        status: "listing-failed", tools: tools.map((tool) => tool.name),
-        reason: "Live MCP inventory discovery failed"
-      };
-    }
-    const names = tools.map((tool) => tool.name);
-    try {
-      await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
-      return { status: "ok", tools: names };
-    } catch (error) {
-      return {
-        status: "contract-mismatch",
-        tools: names,
-        reason: error instanceof ApprovedMcpInventoryError
-          ? error.message
-          : "Live MCP capability verification failed"
-      };
-    }
-  } finally {
-    await closeToolDiscoverySession(client, transport);
-  }
 }
 
 export async function verifyLiveMcpInventory(
-  endpoint: URL,
-  key: string,
-  expectedTools: readonly string[],
-  approvedWorkspacePrefix?: string
+    endpoint: URL,
+    key: string,
+    expectedTools: readonly string[],
+    approvedWorkspacePrefix?: string
 ): Promise<void> {
-  const report = await inspectLiveMcpInventory(endpoint, key, expectedTools, approvedWorkspacePrefix);
-  if (report.status !== "ok") throw new ApprovedMcpInventoryError(report.reason);
+    const report = await inspectLiveMcpInventory(endpoint, key, expectedTools, approvedWorkspacePrefix);
+    if (report.status !== "ok") throw new ApprovedMcpInventoryError(report.reason);
 }
 
-function requiredEnvironment(
-  environment: Record<string, string>,
-  name: string
-): string {
-  const value = environment[name];
-  if (!value) throw new Error(`The gateway probe needs ${name}`);
-  return value;
+function requiredEnvironment(environment: Record<string, string>, name: string): string {
+    const value = environment[name];
+    if (!value) throw new Error(`The gateway probe needs ${name}`);
+    return value;
 }
 
 /**
@@ -336,332 +299,260 @@ A local surface refuses requests without its own key -- including the
 ChatGPT ingress key -- and lists exactly its role's granted tools.
 */
 async function probeLocalSurface(
-  endpoint: URL,
-  keyFile: string,
-  ingressKey: string,
-  expected: readonly string[],
-  reportPhase: (phase: string) => void
+    endpoint: URL,
+    keyFile: string,
+    ingressKey: string,
+    expected: readonly string[],
+    reportPhase: (phase: string) => void
 ): Promise<void> {
-  reportPhase("local endpoint authentication");
-  const key = readFileSync(keyFile, "utf8").trim();
-  for (const presented of [null, ingressKey]) {
-    const refused = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(presented && { authorization: `Bearer ${presented}` })
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {}
-      })
+    reportPhase("local endpoint authentication");
+    const key = readFileSync(keyFile, "utf8").trim();
+    for (const presented of [null, ingressKey]) {
+        const refused = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+                "content-type": "application/json",
+                ...(presented && { authorization: `Bearer ${presented}` })
+            },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: {}
+            })
+        });
+        if (refused.status !== 401)
+            throw new Error(
+                `Expected local surface ${endpoint.pathname} to refuse ${presented ? "the ingress key" : "no key"}, got ${refused.status}`
+            );
+    }
+    const client = new Client({
+        name: "autodev-install-check",
+        version: "1.0.0"
     });
-    if (refused.status !== 401)
-      throw new Error(
-        `Expected local surface ${endpoint.pathname} to refuse ${presented ? "the ingress key" : "no key"}, got ${refused.status}`
-      );
-  }
-  const client = new Client({
-    name: "autodev-install-check",
-    version: "1.0.0"
-  });
-  try {
-    reportPhase("local endpoint initialize");
-    await client.connect(
-      new StreamableHTTPClientTransport(endpoint, {
-        requestInit: { headers: { Authorization: `Bearer ${key}` } }
-      }),
-      { timeout: 20_000 }
-    );
-    reportPhase("local endpoint tools/list and capability validation");
-    await verifyApprovedMcpInventory(client, expected);
-  } finally {
-    await client.close().catch(() => {});
-  }
+    try {
+        reportPhase("local endpoint initialize");
+        await client.connect(
+            new StreamableHTTPClientTransport(endpoint, {
+                requestInit: { headers: { Authorization: `Bearer ${key}` } }
+            }),
+            { timeout: 20_000 }
+        );
+        reportPhase("local endpoint tools/list and capability validation");
+        await verifyApprovedMcpInventory(client, expected);
+    } finally {
+        await client.close().catch(() => {});
+    }
 }
 
 /**
 A real Streamable HTTP MCP round trip using the official SDK across independent sessions.
 */
 export async function probeSupergateway(
-  executable: string,
-  configFile: string,
-  environment: Record<string, string> = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined
-    )
-  ),
-  reportPhase: (phase: string) => void = () => {}
+    executable: string,
+    configFile: string,
+    environment: Record<string, string> = Object.fromEntries(
+        Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
+    ),
+    reportPhase: (phase: string) => void = () => {}
 ): Promise<void> {
-  reportPhase("read staged gateway configuration");
-  const config = supergatewayConfigSchema.parse(
-    JSON.parse(readFileSync(configFile, "utf8"))
-  );
-  const poolConfig = chatgptBackendPoolConfigSchema.parse(
-    JSON.parse(
-      readFileSync(
-        path.join(path.dirname(configFile), "backend-pool.json"),
-        "utf8"
-      )
-    )
-  );
-  const run = (xacpxCatalogueSocket?: string) =>
-    probeConfiguredSupergateway(
-      executable,
-      configFile,
-      config,
-      poolConfig,
-      environment,
-      reportPhase,
-      xacpxCatalogueSocket
+    reportPhase("read staged gateway configuration");
+    const config = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configFile, "utf8")));
+    const poolConfig = chatgptBackendPoolConfigSchema.parse(
+        JSON.parse(readFileSync(path.join(path.dirname(configFile), "backend-pool.json"), "utf8"))
     );
-  if (
-    Object.values(poolConfig.servers).some(
-      (spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX
-    )
-  ) {
-    reportPhase("prepare XACPX discovery coordinator");
-    return withXacpxDiscoveryProbe(
-      environment.AUTODEV_XACPX_WORKSPACE || process.cwd(),
-      environment.AUTODEV_REPO_ROOT || process.cwd(),
-      environment,
-      (probe) => run(probe.XACPX_ORCHESTRATION_SOCKET)
-    );
-  }
-  return run();
+    const run = (xacpxCatalogueSocket?: string) =>
+        probeConfiguredSupergateway(executable, configFile, config, poolConfig, environment, reportPhase, xacpxCatalogueSocket);
+    if (Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX)) {
+        reportPhase("prepare XACPX discovery coordinator");
+        return withXacpxDiscoveryProbe(
+            environment.AUTODEV_XACPX_WORKSPACE || process.cwd(),
+            environment.AUTODEV_REPO_ROOT || process.cwd(),
+            environment,
+            (probe) => run(probe.XACPX_ORCHESTRATION_SOCKET)
+        );
+    }
+    return run();
 }
 
 async function probeConfiguredSupergateway(
-  executable: string,
-  configFile: string,
-  config: ReturnType<typeof supergatewayConfigSchema.parse>,
-  poolConfig: ReturnType<typeof chatgptBackendPoolConfigSchema.parse>,
-  environment: Record<string, string>,
-  reportPhase: (phase: string) => void,
-  xacpxCatalogueSocket?: string
+    executable: string,
+    configFile: string,
+    config: ReturnType<typeof supergatewayConfigSchema.parse>,
+    poolConfig: ReturnType<typeof chatgptBackendPoolConfigSchema.parse>,
+    environment: Record<string, string>,
+    reportPhase: (phase: string) => void,
+    xacpxCatalogueSocket?: string
 ): Promise<void> {
-  const surfaces = Object.entries(config.mcpServers).flatMap(
-    ([name, surface]) =>
-      "mcpServers" in surface ? [[name, surface] as const] : []
-  );
-  const localSurfaces = Object.values(config.mcpServers).flatMap((surface) =>
-    "mcpServers" in surface ? [] : [surface]
-  );
-  if (surfaces.length === 0)
-    throw new Error("Supergateway publishes no role surface");
-  const apiKeyFile = surfaces[0]![1].apiKeyFile.replaceAll("$$", "$");
-  const token = readFileSync(apiKeyFile, "utf8").split("\n", 1)[0]?.trim();
-  if (!token) throw new Error("Supergateway API key file is empty");
+    const surfaces = Object.entries(config.mcpServers).flatMap(([name, surface]) => ("mcpServers" in surface ? [[name, surface] as const] : []));
+    const localSurfaces = Object.values(config.mcpServers).flatMap((surface) => ("mcpServers" in surface ? [] : [surface]));
+    if (surfaces.length === 0) throw new Error("Supergateway publishes no role surface");
+    const apiKeyFile = surfaces[0]![1].apiKeyFile.replaceAll("$$", "$");
+    const token = readFileSync(apiKeyFile, "utf8").split("\n", 1)[0]?.trim();
+    if (!token) throw new Error("Supergateway API key file is empty");
 
-  const probePort = await allocateLoopbackPort();
-  // Every gateway member is a route on the sibling backend pool, admitting
-  // local sessions exactly as the service does.
-  reportPhase("start admitted backend pool");
-  const pool: ChatgptBackendPoolHandle = await startChatgptBackendPool(
-    poolConfig,
-    {
-      gatewayEnv: environment,
-      commandsScheduler: new CommandScheduler(),
-      ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
-      secretEnv: environment,
-      ...(localSurfaces.length > 0 && {
-        admission: createGatewayAdmission({
-          repositoryRoot: requiredEnvironment(environment, "AUTODEV_REPO_ROOT"),
-          node: requiredEnvironment(environment, "AUTODEV_NODE_BIN"),
-          home: requiredEnvironment(environment, "HOME"),
-          codexHome: requiredEnvironment(environment, "CODEX_HOME"),
-          catalogueWorkspace: requiredEnvironment(
-            environment,
-            "AUTODEV_MCP_WORKSPACE"
-          ),
-          runtimeSource: path.resolve(import.meta.dirname, "..")
+    const probePort = await allocateLoopbackPort();
+    // Every gateway member is a route on the sibling backend pool, admitting
+    // local sessions exactly as the service does.
+    reportPhase("start admitted backend pool");
+    const pool: ChatgptBackendPoolHandle = await startChatgptBackendPool(poolConfig, {
+        gatewayEnv: environment,
+        commandsScheduler: new CommandScheduler(),
+        ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
+        secretEnv: environment,
+        ...(localSurfaces.length > 0 && {
+            admission: createGatewayAdmission({
+                repositoryRoot: requiredEnvironment(environment, "AUTODEV_REPO_ROOT"),
+                node: requiredEnvironment(environment, "AUTODEV_NODE_BIN"),
+                home: requiredEnvironment(environment, "HOME"),
+                codexHome: requiredEnvironment(environment, "CODEX_HOME"),
+                catalogueWorkspace: requiredEnvironment(environment, "AUTODEV_MCP_WORKSPACE"),
+                runtimeSource: path.resolve(import.meta.dirname, "..")
+            })
         })
-      })
-    }
-  );
-  const gatewayEnvironment = {
-    ...environment,
-    [CHATGPT_MCP_POOL_PORT_ENV]: String(pool.port),
-    [CHATGPT_MCP_POOL_TOKEN_ENV]: pool.token
-  };
-  reportPhase("start Supergateway and wait for readiness");
-  const child = spawn(
-    executable,
-    ["--config", configFile, "--port", String(probePort)],
-    {
-      env: gatewayEnvironment,
-      stdio: ["pipe", "ignore", "inherit"]
-    }
-  );
-  try {
-    let isReady = false;
-    for (let attempt = 0; attempt < 150; attempt++) {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(
-          "Supergateway probe process exited before becoming ready"
-        );
-      }
-      try {
-        const response = await fetch(`http://127.0.0.1:${probePort}/readyz`, {
-          signal: AbortSignal.timeout(1000)
-        });
-        if (response.ok) {
-          isReady = true;
-          break;
-        }
-      } catch {
-        /*
+    });
+    const gatewayEnvironment = {
+        ...environment,
+        [CHATGPT_MCP_POOL_PORT_ENV]: String(pool.port),
+        [CHATGPT_MCP_POOL_TOKEN_ENV]: pool.token
+    };
+    reportPhase("start Supergateway and wait for readiness");
+    const child = spawn(executable, ["--config", configFile, "--port", String(probePort)], {
+        env: gatewayEnvironment,
+        stdio: ["pipe", "ignore", "inherit"]
+    });
+    try {
+        let isReady = false;
+        for (let attempt = 0; attempt < 150; attempt++) {
+            if (child.exitCode !== null || child.signalCode !== null) {
+                throw new Error("Supergateway probe process exited before becoming ready");
+            }
+            try {
+                const response = await fetch(`http://127.0.0.1:${probePort}/readyz`, {
+                    signal: AbortSignal.timeout(1000)
+                });
+                if (response.ok) {
+                    isReady = true;
+                    break;
+                }
+            } catch {
+                /*
         waiting for Supergateway HTTP listener
         */
-      }
-      await delay(200);
-    }
-    if (!isReady) throw new Error("Supergateway probe did not become ready");
-
-    for (const [role, surface] of surfaces) {
-      const label = /^[a-z0-9-]+$/u.test(role) ? role : "unknown";
-      reportPhase(`external role ${label}: authentication`);
-      const endpoint = new URL(
-        `http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`
-      );
-      const expected = qualifiedToolNames({
-        ...config,
-        mcpServers: { [role]: surface }
-      });
-      // Derive the exception from the reviewed staged role and pool manifests,
-      // never from capabilities returned by the upstream server.
-      const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-      const controlBackend =
-        poolConfig.servers[
-          chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)
-        ];
-      const approvedWorkspacePrefix =
-        control && controlBackend?.kind === "workspace-control" && controlBackend.role === role
-          ? control.toolPrefix
-          : undefined;
-      const unauthenticated = await fetch(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {}
-        })
-      });
-      if (unauthenticated.status !== 401) {
-        throw new Error(
-          `Expected unauthenticated MCP request to return 401 for role '${role}', got ${unauthenticated.status}`
-        );
-      }
-
-      const requestInit: RequestInit = {
-        headers: { Authorization: `Bearer ${token}` }
-      };
-      const primary = new Client({
-        name: "autodev-install-check",
-        version: "1.0.0"
-      });
-      const secondary = new Client({
-        name: "autodev-install-check-2",
-        version: "1.0.0"
-      });
-      const transportA = new StreamableHTTPClientTransport(endpoint, {
-        requestInit
-      });
-      const transportB = new StreamableHTTPClientTransport(endpoint, {
-        requestInit
-      });
-      try {
-        reportPhase(`external role ${label}: initialize`);
-        await primary.connect(transportA, { timeout: 20_000 });
-        await secondary.connect(transportB, { timeout: 20_000 });
-        if (
-          !transportA.sessionId ||
-          !transportB.sessionId ||
-          transportA.sessionId === transportB.sessionId
-        ) {
-          throw new Error(
-            "Supergateway failed to isolate Streamable HTTP session IDs"
-          );
-        }
-
-        reportPhase(
-          `external role ${label}: tools/list and capability validation`
-        );
-        await Promise.all([
-          verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
-          verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
-        ]);
-      } finally {
-        await Promise.allSettled([primary.close(), secondary.close()]);
-      }
-    }
-    // Each local surface starts its own catalogue backend, so probing them
-    // one after another made the install's probe as slow as the sum of every
-    // backend's startup. A few workers share one queue instead.
-    const queue = localSurfaces.values();
-    // The reported phase names the failure, so once a surface fails the other
-    // workers stop reporting and that surface's phase is the one that stands.
-    let isFailed = false;
-    const probeNext = async (): Promise<void> => {
-      for (const surface of queue) {
-        const label = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u.test(
-          surface.path
-        )
-          ? surface.path
-          : "unknown local surface";
-        let current = `${label}: start`;
-        try {
-          await probeLocalSurface(
-            new URL(
-              `http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`
-            ),
-            surface.apiKeyFile.replaceAll("$$", "$"),
-            token,
-            poolConfig.servers[
-              localPoolServerKey(
-                ...(surface.path.split("/").slice(2) as [string, string])
-              )
-            ]?.tools ?? [],
-            (phase) => {
-              current = `${label}: ${phase}`;
-              if (!isFailed) reportPhase(current);
             }
-          );
-        } catch (error) {
-          if (!isFailed) reportPhase(current);
-          isFailed = true;
-          throw error;
+            await delay(200);
         }
-        if (isFailed) return;
-      }
-    };
-    await Promise.all(
-      Array.from(
-        { length: Math.min(localSurfaces.length, availableParallelism()) },
-        probeNext
-      )
-    );
-  } finally {
-    await stopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
-    await pool.close().catch(() => {});
-  }
+        if (!isReady) throw new Error("Supergateway probe did not become ready");
+
+        for (const [role, surface] of surfaces) {
+            const label = /^[a-z0-9-]+$/u.test(role) ? role : "unknown";
+            reportPhase(`external role ${label}: authentication`);
+            const endpoint = new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`);
+            const expected = qualifiedToolNames({
+                ...config,
+                mcpServers: { [role]: surface }
+            });
+            // Derive the exception from the reviewed staged role and pool manifests,
+            // never from capabilities returned by the upstream server.
+            const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
+            const controlBackend = poolConfig.servers[chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)];
+            const approvedWorkspacePrefix =
+                control && controlBackend?.kind === "workspace-control" && controlBackend.role === role ? control.toolPrefix : undefined;
+            const unauthenticated = await fetch(endpoint, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "initialize",
+                    params: {}
+                })
+            });
+            if (unauthenticated.status !== 401) {
+                throw new Error(`Expected unauthenticated MCP request to return 401 for role '${role}', got ${unauthenticated.status}`);
+            }
+
+            const requestInit: RequestInit = {
+                headers: { Authorization: `Bearer ${token}` }
+            };
+            const primary = new Client({
+                name: "autodev-install-check",
+                version: "1.0.0"
+            });
+            const secondary = new Client({
+                name: "autodev-install-check-2",
+                version: "1.0.0"
+            });
+            const transportA = new StreamableHTTPClientTransport(endpoint, {
+                requestInit
+            });
+            const transportB = new StreamableHTTPClientTransport(endpoint, {
+                requestInit
+            });
+            try {
+                reportPhase(`external role ${label}: initialize`);
+                await primary.connect(transportA, { timeout: 20_000 });
+                await secondary.connect(transportB, { timeout: 20_000 });
+                if (!transportA.sessionId || !transportB.sessionId || transportA.sessionId === transportB.sessionId) {
+                    throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
+                }
+
+                reportPhase(`external role ${label}: tools/list and capability validation`);
+                await Promise.all([
+                    verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
+                    verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
+                ]);
+            } finally {
+                await Promise.allSettled([primary.close(), secondary.close()]);
+            }
+        }
+        // Each local surface starts its own catalogue backend, so probing them
+        // one after another made the install's probe as slow as the sum of every
+        // backend's startup. A few workers share one queue instead.
+        const queue = localSurfaces.values();
+        // The reported phase names the failure, so once a surface fails the other
+        // workers stop reporting and that surface's phase is the one that stands.
+        let isFailed = false;
+        const probeNext = async (): Promise<void> => {
+            for (const surface of queue) {
+                const label = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u.test(surface.path) ? surface.path : "unknown local surface";
+                let current = `${label}: start`;
+                try {
+                    await probeLocalSurface(
+                        new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`),
+                        surface.apiKeyFile.replaceAll("$$", "$"),
+                        token,
+                        poolConfig.servers[localPoolServerKey(...(surface.path.split("/").slice(2) as [string, string]))]?.tools ?? [],
+                        (phase) => {
+                            current = `${label}: ${phase}`;
+                            if (!isFailed) reportPhase(current);
+                        }
+                    );
+                } catch (error) {
+                    if (!isFailed) reportPhase(current);
+                    isFailed = true;
+                    throw error;
+                }
+                if (isFailed) return;
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(localSurfaces.length, availableParallelism()) }, probeNext));
+    } finally {
+        await stopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
+        await pool.close().catch(() => {});
+    }
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const [, , executable, configFile] = process.argv;
-  if (!executable || !configFile)
-    throw new Error("Expected Supergateway executable and config");
-  let phase = "startup";
-  probeSupergateway(executable, configFile, undefined, (current) => {
-    phase = current;
-  }).catch(() => {
-    // Only locally constructed phase labels; never print upstream errors,
-    // protocol payloads, arguments, credential values or file contents.
-    process.stderr.write(`Supergateway MCP preflight failed (${phase})\n`);
-    process.exitCode = 1;
-  });
+    const [, , executable, configFile] = process.argv;
+    if (!executable || !configFile) throw new Error("Expected Supergateway executable and config");
+    let phase = "startup";
+    probeSupergateway(executable, configFile, undefined, (current) => {
+        phase = current;
+    }).catch(() => {
+        // Only locally constructed phase labels; never print upstream errors,
+        // protocol payloads, arguments, credential values or file contents.
+        process.stderr.write(`Supergateway MCP preflight failed (${phase})\n`);
+        process.exitCode = 1;
+    });
 }

@@ -28,146 +28,107 @@ const ROUTES = ["/providers", "/providers/claude"];
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 
 for (const route of ROUTES) {
-  test(`${route} lines the role strip's columns up`, async ({ page }) => {
-    await page.goto(route);
-    await waitForPageContent(page);
+    test(`${route} lines the role strip's columns up`, async ({ page }) => {
+        await page.goto(route);
+        await waitForPageContent(page);
 
-    const strips = await page.evaluate(() =>
-      Array.from(
-        document.querySelectorAll("[data-provider-roles]"),
-        (strip) => {
-          const rows = Array.from(strip.querySelectorAll(":scope > li"));
-          const leftsOf = (name: string): number[] =>
-            rows
-              .map((row) =>
-                // The Subagent model is the hierarchical select's closed
-                // control rather than a native select.
-                row.querySelector<HTMLElement>(
-                  `select[name="${CSS.escape(name)}"], [data-hierarchical-select] > span[id^="select-${CSS.escape(name)}-"]`
-                )
-              )
-              .filter((select): select is HTMLElement => select !== null)
-              .map((select) => Math.round(select.getBoundingClientRect().left));
-          const clippedLabels = rows
-            .map((row) => row.querySelector<HTMLElement>(":scope > span"))
-            .filter((label): label is HTMLElement => label !== null)
-            .filter((label) => label.scrollWidth > label.clientWidth + 0.5)
-            .map((label) => (label.textContent ?? "").trim());
-          return {
-            roles: rows.length,
-            priorityLefts: leftsOf("priority"),
-            modelLefts: leftsOf("model"),
-            clippedLabels
-          };
+        const strips = await page.evaluate(() =>
+            Array.from(document.querySelectorAll("[data-provider-roles]"), (strip) => {
+                const rows = Array.from(strip.querySelectorAll(":scope > li"));
+                const leftsOf = (name: string): number[] =>
+                    rows
+                        .map((row) =>
+                            // The Subagent model is the hierarchical select's closed
+                            // control rather than a native select.
+                            row.querySelector<HTMLElement>(
+                                `select[name="${CSS.escape(name)}"], [data-hierarchical-select] > span[id^="select-${CSS.escape(name)}-"]`
+                            )
+                        )
+                        .filter((select): select is HTMLElement => select !== null)
+                        .map((select) => Math.round(select.getBoundingClientRect().left));
+                const clippedLabels = rows
+                    .map((row) => row.querySelector<HTMLElement>(":scope > span"))
+                    .filter((label): label is HTMLElement => label !== null)
+                    .filter((label) => label.scrollWidth > label.clientWidth + 0.5)
+                    .map((label) => (label.textContent ?? "").trim());
+                return {
+                    roles: rows.length,
+                    priorityLefts: leftsOf("priority"),
+                    modelLefts: leftsOf("model"),
+                    clippedLabels
+                };
+            })
+        );
+
+        expect(strips.length, "the page renders provider role strips").toBeGreaterThan(0);
+        for (const strip of strips) {
+            if (route === "/providers") {
+                expect(strip.roles, "each strip carries the two fixed roles").toBe(2);
+            } else {
+                expect(strip.roles, "provider detail carries fixed roles plus per-agent model rows").toBeGreaterThanOrEqual(2);
+            }
+            expect(new Set(strip.priorityLefts).size, `the priority column starts at one x position, not ${strip.priorityLefts.join(", ")}`).toBe(1);
+            expect(new Set(strip.modelLefts).size, `the model column starts at one x position, not ${strip.modelLefts.join(", ")}`).toBe(1);
+            expect(strip.clippedLabels, "a role label is cut by the column it sits in").toEqual([]);
         }
-      )
-    );
-
-    expect(
-      strips.length,
-      "the page renders provider role strips"
-    ).toBeGreaterThan(0);
-    for (const strip of strips) {
-      if (route === "/providers") {
-        expect(strip.roles, "each strip carries the two fixed roles").toBe(2);
-      } else {
-        expect(
-          strip.roles,
-          "provider detail carries fixed roles plus per-agent model rows"
-        ).toBeGreaterThanOrEqual(2);
-      }
-      expect(
-        new Set(strip.priorityLefts).size,
-        `the priority column starts at one x position, not ${strip.priorityLefts.join(", ")}`
-      ).toBe(1);
-      expect(
-        new Set(strip.modelLefts).size,
-        `the model column starts at one x position, not ${strip.modelLefts.join(", ")}`
-      ).toBe(1);
-      expect(
-        strip.clippedLabels,
-        "a role label is cut by the column it sits in"
-      ).toEqual([]);
-    }
-  });
+    });
 }
 
-test("opening and closing the Subagent model never scrolls the app shell", async ({
-  page
-}) => {
-  // A short viewport puts the last provider's control below the fold, where
-  // focusing a toggle positioned against the shell instead of the control
-  // scrolls the `overflow-hidden` shell and leaves an empty band behind.
-  await page.setViewportSize({ width: 1280, height: 520 });
-  await page.goto("/providers");
-  await waitForPageContent(page);
+test("opening and closing the Subagent model never scrolls the app shell", async ({ page }) => {
+    // A short viewport puts the last provider's control below the fold, where
+    // focusing a toggle positioned against the shell instead of the control
+    // scrolls the `overflow-hidden` shell and leaves an empty band behind.
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await page.goto("/providers");
+    await waitForPageContent(page);
 
-  const controls = page.locator(
-    'label[data-hierarchical-select^="select-model-"][data-hierarchical-select$="-subagent"]'
-  );
-  const control = controls.last();
-  const id = await control.getAttribute("data-hierarchical-select");
-  const menu = page.locator(`#${id}-menu`);
-  const menuOptions = page.locator('ul[id$="-menu"] button[type="submit"]');
-  await expect(menu).toBeHidden();
-  await expect(menuOptions).toHaveCount(0);
-  await control.click();
-  await expect(menu).toBeVisible();
-  await expect(menuOptions).not.toHaveCount(0);
-  await control.click();
-  await expect(menu).toBeHidden();
-  await expect(menuOptions).toHaveCount(0);
+    const controls = page.locator('label[data-hierarchical-select^="select-model-"][data-hierarchical-select$="-subagent"]');
+    const control = controls.last();
+    const id = await control.getAttribute("data-hierarchical-select");
+    const menu = page.locator(`#${id}-menu`);
+    const menuOptions = page.locator('ul[id$="-menu"] button[type="submit"]');
+    await expect(menu).toBeHidden();
+    await expect(menuOptions).toHaveCount(0);
+    await control.click();
+    await expect(menu).toBeVisible();
+    await expect(menuOptions).not.toHaveCount(0);
+    await control.click();
+    await expect(menu).toBeHidden();
+    await expect(menuOptions).toHaveCount(0);
 
-  const shift = await page.evaluate(() =>
-    [...document.querySelectorAll("body *")]
-      .filter(
-        (element) =>
-          getComputedStyle(element).overflowY === "hidden" &&
-          element.scrollTop > 0
-      )
-      .map((element) => element.className)
-  );
-  expect(shift).toEqual([]);
-  const box = await control.boundingBox();
-  expect(box!.y).toBeGreaterThanOrEqual(0);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(520);
+    const shift = await page.evaluate(() =>
+        [...document.querySelectorAll("body *")]
+            .filter((element) => getComputedStyle(element).overflowY === "hidden" && element.scrollTop > 0)
+            .map((element) => element.className)
+    );
+    expect(shift).toEqual([]);
+    const box = await control.boundingBox();
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(520);
 });
 
-test("the Subagent model opens to each agent role and applies a role's own model", async ({
-  page
-}) => {
-  const reset = await page.request.post(
-    `${FIXTURE_BASE_URL}/fixture/providers/roles?state=reset`
-  );
-  expect(reset.ok()).toBe(true);
-  await page.goto("/providers");
-  await waitForPageContent(page);
+test("the Subagent model opens to each agent role and applies a role's own model", async ({ page }) => {
+    const reset = await page.request.post(`${FIXTURE_BASE_URL}/fixture/providers/roles?state=reset`);
+    expect(reset.ok()).toBe(true);
+    await page.goto("/providers");
+    await waitForPageContent(page);
 
-  const control = page.locator(
-    '[data-hierarchical-select="select-model-claude-subagent"]'
-  );
-  const menu = page.locator("#select-model-claude-subagent-menu");
-  await expect(menu).toBeHidden();
-  await control.click();
-  await expect(menu).toBeVisible();
-  // The opened menu sits below the role's controls, inside the strip, and is
-  // not clipped by it.
-  const [controlBox, menuBox] = await Promise.all([
-    control.boundingBox(),
-    menu.boundingBox()
-  ]);
-  expect(menuBox!.y).toBeGreaterThan(controlBox!.y + controlBox!.height - 1);
-  for (const level of ["All subagents", "explorer", "worker", "smart"]) {
-    await expect(menu.getByText(level, { exact: true })).toBeVisible();
-  }
+    const control = page.locator('[data-hierarchical-select="select-model-claude-subagent"]');
+    const menu = page.locator("#select-model-claude-subagent-menu");
+    await expect(menu).toBeHidden();
+    await control.click();
+    await expect(menu).toBeVisible();
+    // The opened menu sits below the role's controls, inside the strip, and is
+    // not clipped by it.
+    const [controlBox, menuBox] = await Promise.all([control.boundingBox(), menu.boundingBox()]);
+    expect(menuBox!.y).toBeGreaterThan(controlBox!.y + controlBox!.height - 1);
+    for (const level of ["All subagents", "explorer", "worker", "smart"]) {
+        await expect(menu.getByText(level, { exact: true })).toBeVisible();
+    }
 
-  await menu.locator('[data-hierarchical-level="explorer"] > summary').click();
-  await menu
-    .locator('[data-hierarchical-level="explorer"] button[value="sonnet"]')
-    .click();
-  await waitForPageContent(page);
-  await expect(page).toHaveURL(/\/providers(?:\?|$)/u);
-  await expect(
-    page.locator('[data-hierarchical-select="select-model-claude-subagent"]')
-  ).toContainText("+1");
+    await menu.locator('[data-hierarchical-level="explorer"] > summary').click();
+    await menu.locator('[data-hierarchical-level="explorer"] button[value="sonnet"]').click();
+    await waitForPageContent(page);
+    await expect(page).toHaveURL(/\/providers(?:\?|$)/u);
+    await expect(page.locator('[data-hierarchical-select="select-model-claude-subagent"]')).toContainText("+1");
 });

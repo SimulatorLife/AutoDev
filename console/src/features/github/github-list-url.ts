@@ -1,7 +1,4 @@
-import type {
-  GithubWorkflowDefinition,
-  GithubWorkflowRun
-} from "@simulatorlife/autodev-core";
+import type { GithubWorkflowDefinition, GithubWorkflowRun } from "@simulatorlife/autodev-core";
 
 /**
 The one owner of the GitHub page's list state.
@@ -37,16 +34,9 @@ The outcome a run can be narrowed to.
 `all` is every observed run. The other four are the counters the target
 state computes over the sampled runs.
 */
-export type RunOutcomeFilter =
-  "all" | "succeeded" | "failed" | "cancelled" | "in-progress";
+export type RunOutcomeFilter = "all" | "succeeded" | "failed" | "cancelled" | "in-progress";
 
-export const RUN_OUTCOME_FILTERS: readonly RunOutcomeFilter[] = [
-  "all",
-  "succeeded",
-  "failed",
-  "cancelled",
-  "in-progress"
-];
+export const RUN_OUTCOME_FILTERS: readonly RunOutcomeFilter[] = ["all", "succeeded", "failed", "cancelled", "in-progress"];
 
 /**
 How each outcome reads in the filter.
@@ -56,22 +46,22 @@ The words are the page's own: the success-rate card says "succeeded",
 `successfulRuns`, `failedRuns`, `inProgressRuns` and `cancelledRuns`.
 */
 export const RUN_OUTCOME_LABELS: Readonly<Record<RunOutcomeFilter, string>> = {
-  all: "All outcomes",
-  succeeded: "Succeeded",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  "in-progress": "In progress"
+    all: "All outcomes",
+    succeeded: "Succeeded",
+    failed: "Failed",
+    cancelled: "Cancelled",
+    "in-progress": "In progress"
 };
 
 /**
 Everything the page's list state can carry.
 */
 export interface GithubListFilters {
-  readonly outcome: RunOutcomeFilter;
-  /**
+    readonly outcome: RunOutcomeFilter;
+    /**
   Optional, and `undefined` means every state.
   */
-  readonly state?: WorkflowStateFilter | undefined;
+    readonly state?: WorkflowStateFilter | undefined;
 }
 
 /**
@@ -81,17 +71,9 @@ The state a workflow can be narrowed to.
 "GitHub Actions State" column renders, so the filter's buckets and the
 badges in the rows are the same thing.
 */
-export type WorkflowStateFilter =
-  "all" | "active" | "disabled" | "deleted" | "unavailable" | "not-observed";
+export type WorkflowStateFilter = "all" | "active" | "disabled" | "deleted" | "unavailable" | "not-observed";
 
-export const WORKFLOW_STATE_FILTERS: readonly WorkflowStateFilter[] = [
-  "all",
-  "active",
-  "disabled",
-  "deleted",
-  "unavailable",
-  "not-observed"
-];
+export const WORKFLOW_STATE_FILTERS: readonly WorkflowStateFilter[] = ["all", "active", "disabled", "deleted", "unavailable", "not-observed"];
 
 /**
 How each state reads in the filter.
@@ -100,15 +82,13 @@ The words are the column's own: "Active" and "Deleted" are what the badge
 says, and the two ways a workflow can be disabled are one question to an
 operator -- "is it disabled?" -- so they share a bucket.
 */
-export const WORKFLOW_STATE_LABELS: Readonly<
-  Record<WorkflowStateFilter, string>
-> = {
-  all: "All states",
-  active: "Active",
-  disabled: "Disabled",
-  deleted: "Deleted",
-  unavailable: "Unavailable",
-  "not-observed": "Not observed"
+export const WORKFLOW_STATE_LABELS: Readonly<Record<WorkflowStateFilter, string>> = {
+    all: "All states",
+    active: "Active",
+    disabled: "Disabled",
+    deleted: "Deleted",
+    unavailable: "Unavailable",
+    "not-observed": "Not observed"
 };
 
 /**
@@ -118,9 +98,9 @@ A repeated parameter takes its first value, which is what the browser's own
 form submission produces and what the other list surfaces read.
 */
 function firstValue(value: string | readonly string[] | undefined): string {
-  if (typeof value === "string") return value;
-  if (value === undefined) return "";
-  return value[0] ?? "";
+    if (typeof value === "string") return value;
+    if (value === undefined) return "";
+    return value[0] ?? "";
 }
 
 /**
@@ -130,31 +110,27 @@ An outcome the page does not have is reported rather than quietly answered
 with everything: the same rule the tool catalogue applies to a source it
 cannot honour.
 */
-export function readGithubFilters(
-  parameters: Readonly<Record<string, string | readonly string[] | undefined>>
-): GithubListFilters {
-  const requested = firstValue(parameters.outcome).trim();
-  const outcome = RUN_OUTCOME_FILTERS.find((value) => value === requested);
-  const requestedState = firstValue(parameters.state).trim();
-  const state = WORKFLOW_STATE_FILTERS.find(
-    (value) => value === requestedState
-  );
-  return {
-    outcome: outcome ?? "all",
-    state: state ?? "all"
-  };
+export function readGithubFilters(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): GithubListFilters {
+    const requested = firstValue(parameters.outcome).trim();
+    const outcome = RUN_OUTCOME_FILTERS.find((value) => value === requested);
+    const requestedState = firstValue(parameters.state).trim();
+    const state = WORKFLOW_STATE_FILTERS.find((value) => value === requestedState);
+    return {
+        outcome: outcome ?? "all",
+        state: state ?? "all"
+    };
 }
 
 /**
 The list's query string, without the route.
 */
 function githubListQuery(filters: GithubListFilters): string {
-  const parameters = new URLSearchParams();
-  if (filters.outcome !== "all") parameters.set("outcome", filters.outcome);
-  if (filters.state && filters.state !== "all") {
-    parameters.set("state", filters.state);
-  }
-  return parameters.toString();
+    const parameters = new URLSearchParams();
+    if (filters.outcome !== "all") parameters.set("outcome", filters.outcome);
+    if (filters.state && filters.state !== "all") {
+        parameters.set("state", filters.state);
+    }
+    return parameters.toString();
 }
 
 /**
@@ -165,8 +141,8 @@ empty one: a bare `?outcome=` is a different address from no address, and
 the list should have one address.
 */
 export function githubListHref(filters: GithubListFilters): string {
-  const query = githubListQuery(filters);
-  return query ? `${GITHUB_LIST_PATH}?${query}` : GITHUB_LIST_PATH;
+    const query = githubListQuery(filters);
+    return query ? `${GITHUB_LIST_PATH}?${query}` : GITHUB_LIST_PATH;
 }
 
 /**
@@ -179,26 +155,23 @@ outside all four, and so it stays visible only under "All outcomes": it
 is in the sample's total, and it is in nobody's counter.
 */
 export function runOutcome(run: GithubWorkflowRun): RunOutcomeFilter {
-  if (run.conclusion === "success") return "succeeded";
-  if (run.conclusion === "failure" || run.conclusion === "timed_out") {
-    return "failed";
-  }
-  if (run.conclusion === "cancelled") return "cancelled";
-  if (["in_progress", "queued", "waiting"].includes(run.status)) {
-    return "in-progress";
-  }
-  return "all";
+    if (run.conclusion === "success") return "succeeded";
+    if (run.conclusion === "failure" || run.conclusion === "timed_out") {
+        return "failed";
+    }
+    if (run.conclusion === "cancelled") return "cancelled";
+    if (["in_progress", "queued", "waiting"].includes(run.status)) {
+        return "in-progress";
+    }
+    return "all";
 }
 
 /**
 The runs a set of filters keeps.
 */
-export function filterRuns(
-  runs: readonly GithubWorkflowRun[],
-  filters: GithubListFilters
-): readonly GithubWorkflowRun[] {
-  if (filters.outcome === "all") return runs;
-  return runs.filter((run) => runOutcome(run) === filters.outcome);
+export function filterRuns(runs: readonly GithubWorkflowRun[], filters: GithubListFilters): readonly GithubWorkflowRun[] {
+    if (filters.outcome === "all") return runs;
+    return runs.filter((run) => runOutcome(run) === filters.outcome);
 }
 
 /**
@@ -211,34 +184,28 @@ is not a state the page knows is "not observed" -- the same distinction the
 column draws between a state it could not read and a state it read and did
 not recognise.
 */
-export function workflowState(
-  workflow: GithubWorkflowDefinition,
-  runtimeFactsAvailable: boolean
-): WorkflowStateFilter {
-  if (!runtimeFactsAvailable) return "unavailable";
-  const state = workflow.actionsState;
-  if (state === undefined || state === "unavailable") return "unavailable";
-  if (state === "active") return "active";
-  if (state === "disabled_manually" || state === "disabled_inactivity") {
-    return "disabled";
-  }
-  if (state === "deleted") return "deleted";
-  return "not-observed";
+export function workflowState(workflow: GithubWorkflowDefinition, runtimeFactsAvailable: boolean): WorkflowStateFilter {
+    if (!runtimeFactsAvailable) return "unavailable";
+    const state = workflow.actionsState;
+    if (state === undefined || state === "unavailable") return "unavailable";
+    if (state === "active") return "active";
+    if (state === "disabled_manually" || state === "disabled_inactivity") {
+        return "disabled";
+    }
+    if (state === "deleted") return "deleted";
+    return "not-observed";
 }
 
 /**
 The workflows a set of filters keeps.
 */
 export function filterWorkflows(
-  workflows: readonly GithubWorkflowDefinition[],
-  filters: GithubListFilters,
-  runtimeFactsAvailable: boolean
+    workflows: readonly GithubWorkflowDefinition[],
+    filters: GithubListFilters,
+    runtimeFactsAvailable: boolean
 ): readonly GithubWorkflowDefinition[] {
-  if (!filters.state || filters.state === "all") return workflows;
-  return workflows.filter(
-    (workflow) =>
-      workflowState(workflow, runtimeFactsAvailable) === filters.state
-  );
+    if (!filters.state || filters.state === "all") return workflows;
+    return workflows.filter((workflow) => workflowState(workflow, runtimeFactsAvailable) === filters.state);
 }
 
 /**
@@ -249,21 +216,21 @@ count for the state the operator is looking at stays true when another state
 is selected.
 */
 export function countWorkflowStates(
-  workflows: readonly GithubWorkflowDefinition[],
-  runtimeFactsAvailable: boolean
+    workflows: readonly GithubWorkflowDefinition[],
+    runtimeFactsAvailable: boolean
 ): Record<WorkflowStateFilter, number> {
-  const counts: Record<WorkflowStateFilter, number> = {
-    all: workflows.length,
-    active: 0,
-    disabled: 0,
-    deleted: 0,
-    unavailable: 0,
-    "not-observed": 0
-  };
-  for (const workflow of workflows) {
-    counts[workflowState(workflow, runtimeFactsAvailable)] += 1;
-  }
-  return counts;
+    const counts: Record<WorkflowStateFilter, number> = {
+        all: workflows.length,
+        active: 0,
+        disabled: 0,
+        deleted: 0,
+        unavailable: 0,
+        "not-observed": 0
+    };
+    for (const workflow of workflows) {
+        counts[workflowState(workflow, runtimeFactsAvailable)] += 1;
+    }
+    return counts;
 }
 
 /**
@@ -273,19 +240,17 @@ The counts are over the whole sample, not over the narrowed list, so the
 count for the outcome the operator is looking at stays true when another
 outcome is selected.
 */
-export function countRunOutcomes(
-  runs: readonly GithubWorkflowRun[]
-): Record<RunOutcomeFilter, number> {
-  const counts: Record<RunOutcomeFilter, number> = {
-    all: runs.length,
-    succeeded: 0,
-    failed: 0,
-    cancelled: 0,
-    "in-progress": 0
-  };
-  for (const run of runs) {
-    const outcome = runOutcome(run);
-    if (outcome !== "all") counts[outcome] += 1;
-  }
-  return counts;
+export function countRunOutcomes(runs: readonly GithubWorkflowRun[]): Record<RunOutcomeFilter, number> {
+    const counts: Record<RunOutcomeFilter, number> = {
+        all: runs.length,
+        succeeded: 0,
+        failed: 0,
+        cancelled: 0,
+        "in-progress": 0
+    };
+    for (const run of runs) {
+        const outcome = runOutcome(run);
+        if (outcome !== "all") counts[outcome] += 1;
+    }
+    return counts;
 }

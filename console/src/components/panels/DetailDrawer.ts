@@ -27,8 +27,7 @@ The drawer's surface. A selected item is lifted off the page behind it, so
 it carries the selected background, an accent edge, and a deeper shadow than
 the panels it sits over.
 */
-export const DETAIL_DRAWER_CLASS =
-  "rounded-lg border border-accent/60 bg-selected p-6 flex flex-col gap-6 shadow-xl";
+export const DETAIL_DRAWER_CLASS = "rounded-lg border border-accent/60 bg-selected p-6 flex flex-col gap-6 shadow-xl";
 
 /**
 The drawer's header row: identity on the left, dismissal on the right.
@@ -49,7 +48,7 @@ long token only *after* the box is narrowed and does not lower the minimum
 itself, so the wrap never happens unless the whole chain can shrink.
 */
 export const DETAIL_DRAWER_HEADER_CLASS =
-  "flex min-w-0 flex-col items-start gap-3 border-b border-border pb-4 sm:flex-row sm:justify-between sm:gap-0";
+    "flex min-w-0 flex-col items-start gap-3 border-b border-border pb-4 sm:flex-row sm:justify-between sm:gap-0";
 
 /**
 Title and badges share a baseline; the subtitle sits under them.
@@ -70,8 +69,7 @@ of existence by its own accessories has no title at the width where a long id
 is most likely. Wrapping puts the badges on their own line instead, and the
 name keeps whatever line it is on.
 */
-export const DETAIL_DRAWER_TITLE_ROW_CLASS =
-  "flex min-w-0 flex-wrap items-center gap-3";
+export const DETAIL_DRAWER_TITLE_ROW_CLASS = "flex min-w-0 flex-wrap items-center gap-3";
 
 /**
 A machine-readable fact about the selected item, such as its scope.
@@ -79,11 +77,11 @@ A machine-readable fact about the selected item, such as its scope.
 export const DETAIL_DRAWER_SUBTITLE_CLASS = "text-xs text-fg-muted font-mono";
 
 export interface DetailDrawerProperties {
-  /**
+    /**
   The entity id, rendered as the drawer's title.
   */
-  readonly title: string;
-  /**
+    readonly title: string;
+    /**
   Render the title monospaced.
   
   An identifier reads as an identifier in a fixed pitch: its separators and
@@ -94,13 +92,13 @@ export interface DetailDrawerProperties {
   On by default because every drawer titles with an id, and an id is the
   thing the fixed pitch is for.
   */
-  readonly titleMono?: boolean | undefined;
-  /**
+    readonly titleMono?: boolean | undefined;
+    /**
   Tag and status affordances beside the title. They belong to the entity,
   so the feature supplies them rather than the drawer guessing a vocabulary.
   */
-  readonly badges?: React.ReactNode | undefined;
-  /**
+    readonly badges?: React.ReactNode | undefined;
+    /**
   Machine-readable context under the title row.
   
   A node rather than a string, so a caller can hand over a `<time>` element
@@ -109,13 +107,13 @@ export interface DetailDrawerProperties {
   screen, with this one carrying the milliseconds the other had already
   decided not to show.
   */
-  readonly subtitle?: React.ReactNode | undefined;
-  /**
+    readonly subtitle?: React.ReactNode | undefined;
+    /**
   URL of the list without this selection; the close link's destination.
   */
-  readonly closeHref: string;
-  readonly closeLabel?: string | undefined;
-  /**
+    readonly closeHref: string;
+    readonly closeLabel?: string | undefined;
+    /**
   Anchor id for the drawer, for the link that opens it to name.
   
   The drawer is reached by a URL-addressable Next.js link carrying the
@@ -129,70 +127,49 @@ export interface DetailDrawerProperties {
   `tabIndex: -1` takes focus without adding a stop, so this does not put one
   more press between the operator and the rest of the page.
   */
-  readonly anchorId?: string | undefined;
-  /**
+    readonly anchorId?: string | undefined;
+    /**
   Extra attributes, for the state flags the Console asserts on.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
-  /**
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    /**
   Optional here so callers can pass the body as `createElement`'s child.
   */
-  readonly children?: React.ReactNode | undefined;
+    readonly children?: React.ReactNode | undefined;
 }
 
 export function DetailDrawer({
-  title,
-  titleMono = true,
-  badges,
-  subtitle,
-  closeHref,
-  closeLabel,
-  anchorId,
-  dataAttributes,
-  children
-}: DetailDrawerProperties): React.JSX.Element {
-  const titleContent = React.createElement(
-    EntityTitle,
-    { mono: titleMono },
-    title
-  );
-  const titleRow = React.createElement(
-    "div",
-    { className: DETAIL_DRAWER_TITLE_ROW_CLASS },
-    titleContent,
-    badges
-  );
-  const subtitleContent =
-    subtitle === undefined
-      ? null
-      : React.createElement(
-          "span",
-          { className: DETAIL_DRAWER_SUBTITLE_CLASS },
-          subtitle
-        );
-  const headingContent = React.createElement(
-    "div",
-    { className: "flex min-w-0 flex-col gap-1" },
-    titleRow,
-    subtitleContent
-  );
-  const header = React.createElement(
-    "div",
-    { className: DETAIL_DRAWER_HEADER_CLASS },
-    headingContent,
-    React.createElement(ClosePanelLink, {
-      href: closeHref,
-      label: closeLabel
-    })
-  );
-  return React.createElement(
-    "div",
-    {
-      className: DETAIL_DRAWER_CLASS,
-      ...(anchorId !== undefined && { id: anchorId, tabIndex: -1 }),
-      ...dataAttributes
-    },
-    header,
+    title,
+    titleMono = true,
+    badges,
+    subtitle,
+    closeHref,
+    closeLabel,
+    anchorId,
+    dataAttributes,
     children
-  );
+}: DetailDrawerProperties): React.JSX.Element {
+    const titleContent = React.createElement(EntityTitle, { mono: titleMono }, title);
+    const titleRow = React.createElement("div", { className: DETAIL_DRAWER_TITLE_ROW_CLASS }, titleContent, badges);
+    const subtitleContent = subtitle === undefined ? null : React.createElement("span", { className: DETAIL_DRAWER_SUBTITLE_CLASS }, subtitle);
+    const headingContent = React.createElement("div", { className: "flex min-w-0 flex-col gap-1" }, titleRow, subtitleContent);
+    const header = React.createElement(
+        "div",
+        { className: DETAIL_DRAWER_HEADER_CLASS },
+        headingContent,
+        React.createElement(ClosePanelLink, {
+            href: closeHref,
+            label: closeLabel
+        })
+    );
+    return React.createElement(
+        "div",
+        {
+            className: DETAIL_DRAWER_CLASS,
+            ...(anchorId !== undefined && { id: anchorId, tabIndex: -1 }),
+            ...dataAttributes
+        },
+        header,
+        children
+    );
 }

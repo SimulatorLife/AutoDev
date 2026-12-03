@@ -14,110 +14,97 @@ const execFileAsync = promisify(execFile);
 const INSTALL_CACHE_SCHEMA = "autodev-install-cache-v1";
 
 interface CachedWorkspaceSyncRecord {
-  readonly stamp: string;
-  readonly result: SyncWorkspacesResult;
+    readonly stamp: string;
+    readonly result: SyncWorkspacesResult;
 }
 
 const memoryWorkspaceSyncCache = new Map<string, CachedWorkspaceSyncRecord>();
 
 function resolveInstallCacheFile(repositoryRoot: string): string | null {
-  const gitDirectory = path.join(path.resolve(repositoryRoot), ".git");
-  try {
-    if (!lstatSync(gitDirectory).isDirectory()) return null;
-  } catch {
-    return null;
-  }
-  return path.join(gitDirectory, "autodev-install-cache.json");
+    const gitDirectory = path.join(path.resolve(repositoryRoot), ".git");
+    try {
+        if (!lstatSync(gitDirectory).isDirectory()) return null;
+    } catch {
+        return null;
+    }
+    return path.join(gitDirectory, "autodev-install-cache.json");
 }
 
-function readCachedWorkspaceSync(
-  repositoryRoot: string
-): CachedWorkspaceSyncRecord | null {
-  const resolved = path.resolve(repositoryRoot);
-  const cachePath = resolveInstallCacheFile(resolved);
-  if (cachePath && existsSync(cachePath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as {
-        schema?: unknown;
-        openlitWorkspacesSync?: CachedWorkspaceSyncRecord;
-      };
-      if (
-        parsed.schema === INSTALL_CACHE_SCHEMA &&
-        parsed.openlitWorkspacesSync &&
-        typeof parsed.openlitWorkspacesSync.stamp === "string" &&
-        parsed.openlitWorkspacesSync.result
-      ) {
-        memoryWorkspaceSyncCache.set(resolved, parsed.openlitWorkspacesSync);
-        return parsed.openlitWorkspacesSync;
-      }
-    } catch {
-      /*
+function readCachedWorkspaceSync(repositoryRoot: string): CachedWorkspaceSyncRecord | null {
+    const resolved = path.resolve(repositoryRoot);
+    const cachePath = resolveInstallCacheFile(resolved);
+    if (cachePath && existsSync(cachePath)) {
+        try {
+            const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as {
+                schema?: unknown;
+                openlitWorkspacesSync?: CachedWorkspaceSyncRecord;
+            };
+            if (
+                parsed.schema === INSTALL_CACHE_SCHEMA &&
+                parsed.openlitWorkspacesSync &&
+                typeof parsed.openlitWorkspacesSync.stamp === "string" &&
+                parsed.openlitWorkspacesSync.result
+            ) {
+                memoryWorkspaceSyncCache.set(resolved, parsed.openlitWorkspacesSync);
+                return parsed.openlitWorkspacesSync;
+            }
+        } catch {
+            /*
       Ignore unreadable cache files.
       */
+        }
     }
-  }
-  return memoryWorkspaceSyncCache.get(resolved) ?? null;
+    return memoryWorkspaceSyncCache.get(resolved) ?? null;
 }
 
-function writeCachedWorkspaceSync(
-  repositoryRoot: string,
-  record: CachedWorkspaceSyncRecord
-): void {
-  const resolved = path.resolve(repositoryRoot);
-  memoryWorkspaceSyncCache.set(resolved, record);
-  const cachePath = resolveInstallCacheFile(resolved);
-  if (!cachePath) return;
-  try {
-    let existing: Record<string, unknown> = { schema: INSTALL_CACHE_SCHEMA };
-    if (existsSync(cachePath)) {
-      const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as Record<
-        string,
-        unknown
-      >;
-      if (parsed && parsed.schema === INSTALL_CACHE_SCHEMA) {
-        existing = parsed;
-      }
-    }
-    atomicWriteSync(
-      cachePath,
-      `${JSON.stringify({ ...existing, openlitWorkspacesSync: record }, null, 2)}\n`
-    );
-  } catch {
-    /*
+function writeCachedWorkspaceSync(repositoryRoot: string, record: CachedWorkspaceSyncRecord): void {
+    const resolved = path.resolve(repositoryRoot);
+    memoryWorkspaceSyncCache.set(resolved, record);
+    const cachePath = resolveInstallCacheFile(resolved);
+    if (!cachePath) return;
+    try {
+        let existing: Record<string, unknown> = { schema: INSTALL_CACHE_SCHEMA };
+        if (existsSync(cachePath)) {
+            const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as Record<string, unknown>;
+            if (parsed && parsed.schema === INSTALL_CACHE_SCHEMA) {
+                existing = parsed;
+            }
+        }
+        atomicWriteSync(cachePath, `${JSON.stringify({ ...existing, openlitWorkspacesSync: record }, null, 2)}\n`);
+    } catch {
+        /*
     Non-fatal if cache cannot be persisted.
     */
-  }
+    }
 }
 
 export interface SyncWorkspacesOptions {
-  readonly repositoryRoot?: string;
-  readonly containerName?: string;
+    readonly repositoryRoot?: string;
+    readonly containerName?: string;
 }
 
 export interface SyncWorkspacesResult {
-  readonly organisation: string;
-  readonly project: string;
-  readonly environment: string;
-  readonly totalWorkspaces: number;
-  readonly workspaces: readonly string[];
-  readonly collapsedProjects: readonly string[];
+    readonly organisation: string;
+    readonly project: string;
+    readonly environment: string;
+    readonly totalWorkspaces: number;
+    readonly workspaces: readonly string[];
+    readonly collapsedProjects: readonly string[];
 }
 
 /**
 Read the validated Data-owned workspace catalog for OpenLIT projection.
 */
-export function loadWorkspaceCatalogue(
-  repositoryRoot: string
-): readonly WorkspaceEntry[] {
-  const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
-  if (catalog.status !== "valid") {
-    throw new Error(`Workspace catalog is ${catalog.status}.`);
-  }
-  return catalog.workspaces;
+export function loadWorkspaceCatalogue(repositoryRoot: string): readonly WorkspaceEntry[] {
+    const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
+    if (catalog.status !== "valid") {
+        throw new Error(`Workspace catalog is ${catalog.status}.`);
+    }
+    return catalog.workspaces;
 }
 
 export function buildPrismaSyncScript(workspaceIds: readonly string[]): string {
-  return `
+    return `
 const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient();
 
@@ -338,100 +325,80 @@ run()
 /**
 Synchronize the canonical SimulatorLife/AutoDev OpenLIT project and workspace catalogue architecture.
 */
-export async function syncWorkspaceCatalogue(
-  options: SyncWorkspacesOptions = {}
-): Promise<SyncWorkspacesResult> {
-  const repositoryRoot =
-    options.repositoryRoot || path.resolve(import.meta.dirname, "../../..");
-  const containerName = options.containerName || "openlit";
+export async function syncWorkspaceCatalogue(options: SyncWorkspacesOptions = {}): Promise<SyncWorkspacesResult> {
+    const repositoryRoot = options.repositoryRoot || path.resolve(import.meta.dirname, "../../..");
+    const containerName = options.containerName || "openlit";
 
-  const workspaces = loadWorkspaceCatalogue(repositoryRoot);
-  const workspaceIds = workspaces.map((workspace) => workspace.id);
-  const script = buildPrismaSyncScript(workspaceIds);
-  const stamp = createHash("sha256")
-    .update(containerName)
-    .update("\0")
-    .update(script)
-    .digest("hex");
+    const workspaces = loadWorkspaceCatalogue(repositoryRoot);
+    const workspaceIds = workspaces.map((workspace) => workspace.id);
+    const script = buildPrismaSyncScript(workspaceIds);
+    const stamp = createHash("sha256").update(containerName).update("\0").update(script).digest("hex");
 
-  if (process.env.AUTODEV_FORCE_OPENLIT_SYNC !== "1") {
-    const cached = readCachedWorkspaceSync(repositoryRoot);
-    if (cached && cached.stamp === stamp) {
-      return {
-        ...cached.result,
-        collapsedProjects: []
-      };
+    if (process.env.AUTODEV_FORCE_OPENLIT_SYNC !== "1") {
+        const cached = readCachedWorkspaceSync(repositoryRoot);
+        if (cached && cached.stamp === stamp) {
+            return {
+                ...cached.result,
+                collapsedProjects: []
+            };
+        }
     }
-  }
 
-  const { stdout } = await execFileAsync(
-    "docker",
-    ["exec", containerName, "node", "-e", script],
-    { encoding: "utf8" }
-  );
+    const { stdout } = await execFileAsync("docker", ["exec", containerName, "node", "-e", script], { encoding: "utf8" });
 
-  const parsed = JSON.parse(stdout.trim()) as {
-    organisation?: string;
-    project?: string;
-    environment?: string;
-    collapsedProjects?: string[];
-    workspaces?: string[];
-  };
+    const parsed = JSON.parse(stdout.trim()) as {
+        organisation?: string;
+        project?: string;
+        environment?: string;
+        collapsedProjects?: string[];
+        workspaces?: string[];
+    };
 
-  const result: SyncWorkspacesResult = {
-    organisation: parsed.organisation ?? "SimulatorLife",
-    project: parsed.project ?? "AutoDev",
-    environment: parsed.environment ?? "production",
-    totalWorkspaces: workspaces.length,
-    workspaces: parsed.workspaces ?? workspaceIds,
-    collapsedProjects: parsed.collapsedProjects ?? []
-  };
-  writeCachedWorkspaceSync(repositoryRoot, {
-    stamp,
-    result: {
-      ...result,
-      collapsedProjects: []
-    }
-  });
-  return result;
+    const result: SyncWorkspacesResult = {
+        organisation: parsed.organisation ?? "SimulatorLife",
+        project: parsed.project ?? "AutoDev",
+        environment: parsed.environment ?? "production",
+        totalWorkspaces: workspaces.length,
+        workspaces: parsed.workspaces ?? workspaceIds,
+        collapsedProjects: parsed.collapsedProjects ?? []
+    };
+    writeCachedWorkspaceSync(repositoryRoot, {
+        stamp,
+        result: {
+            ...result,
+            collapsedProjects: []
+        }
+    });
+    return result;
 }
 
 const invokedDirectly =
-  process.argv[1] !== undefined &&
-  (() => {
-    try {
-      return (
-        realpathSync(process.argv[1]) ===
-        realpathSync(fileURLToPath(import.meta.url))
-      );
-    } catch {
-      return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-    }
-  })();
+    process.argv[1] !== undefined &&
+    (() => {
+        try {
+            return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+        } catch {
+            return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+        }
+    })();
 
 if (invokedDirectly) {
-  syncWorkspaceCatalogue()
-    .then((result) => {
-      process.stdout.write(
-        "Synchronized AutoDev Console project architecture for AutoDev:"
-      );
-      process.stdout.write(`  Organisation:      ${result.organisation}\n`);
-      process.stdout.write(`  Project:           ${result.project}\n`);
-      process.stdout.write(`  Environment:       ${result.environment}\n`);
-      process.stdout.write(`  Total Workspaces:  ${result.totalWorkspaces}\n`);
-      if (result.collapsedProjects.length > 0) {
-        process.stdout.write(
-          `  Collapsed Silos:   ${result.collapsedProjects.join(", ")}`
-        );
-      }
-      process.exitCode = 0;
-      return result;
-    })
-    .catch((error) => {
-      process.stderr.write(
-        `Workspace catalogue synchronization failed: ${error instanceof Error ? error.message : String(error)}`
-      );
-      process.exitCode = 1;
-      return null;
-    });
+    syncWorkspaceCatalogue()
+        .then((result) => {
+            process.stdout.write("Synchronized AutoDev Console project architecture for AutoDev:");
+            process.stdout.write(`  Organisation:      ${result.organisation}\n`);
+            process.stdout.write(`  Project:           ${result.project}\n`);
+            process.stdout.write(`  Environment:       ${result.environment}\n`);
+            process.stdout.write(`  Total Workspaces:  ${result.totalWorkspaces}\n`);
+            if (result.collapsedProjects.length > 0) {
+                process.stdout.write(`  Collapsed Silos:   ${result.collapsedProjects.join(", ")}`);
+            }
+            process.exitCode = 0;
+            return result;
+        })
+        .catch((error) => {
+            process.stderr.write(`Workspace catalogue synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
+            process.exitCode = 1;
+            return null;
+        });
 }

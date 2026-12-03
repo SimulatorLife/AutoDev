@@ -17,30 +17,23 @@ one of them found would have been the one the other could not.
 
 const LINE_SPLIT_PATTERN = /\r?\n/u;
 
-export function readSecretFromFile(
-  filePath: string,
-  key: string
-): string | null {
-  try {
-    const content = readFileSync(filePath, "utf8");
-    for (const line of content.split(LINE_SPLIT_PATTERN)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const stripped = trimmed.startsWith("export ")
-        ? trimmed.slice(7).trim()
-        : trimmed;
-      if (!stripped.startsWith(`${key}=`)) continue;
-      const rawValue = stripped.slice(key.length + 1).trim();
-      const first = rawValue[0];
-      const last = rawValue.at(-1);
-      const isQuoted =
-        rawValue.length >= 2 &&
-        ((first === '"' && last === '"') || (first === "'" && last === "'"));
-      const value = isQuoted ? rawValue.slice(1, -1) : rawValue;
-      return value || null;
+export function readSecretFromFile(filePath: string, key: string): string | null {
+    try {
+        const content = readFileSync(filePath, "utf8");
+        for (const line of content.split(LINE_SPLIT_PATTERN)) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith("#")) continue;
+            const stripped = trimmed.startsWith("export ") ? trimmed.slice(7).trim() : trimmed;
+            if (!stripped.startsWith(`${key}=`)) continue;
+            const rawValue = stripped.slice(key.length + 1).trim();
+            const first = rawValue[0];
+            const last = rawValue.at(-1);
+            const isQuoted = rawValue.length >= 2 && ((first === '"' && last === '"') || (first === "'" && last === "'"));
+            const value = isQuoted ? rawValue.slice(1, -1) : rawValue;
+            return value || null;
+        }
+    } catch {
+        return null;
     }
-  } catch {
     return null;
-  }
-  return null;
 }

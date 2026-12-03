@@ -23,31 +23,13 @@ workspace detail page; neither response claims an unconfirmed mutation.
 import type { ControlApiWorkspacePlaytestApprovalResponse } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
-import {
-  parseWorkspacePlaytestLimitValue,
-  WORKSPACE_PLAYTEST_LIMIT_FIELDS
-} from "../../../../../../src/features/workspaces/limits-fields.ts";
-import {
-  type ControlRefusalReason,
-  withControlFailure,
-  withControlRefusal
-} from "../../../../../../src/lib/control-failure.ts";
-import {
-  fetchWorkspacePlaytestApproval,
-  postWorkspacePlaytestApproval,
-  readControlApiConfig
-} from "../../../../../../src/lib/server/control-api.ts";
-import {
-  isSameOriginMutation,
-  readStrictUrlEncodedFormBody
-} from "../../../../../../src/lib/server/form-mutation.ts";
+import { parseWorkspacePlaytestLimitValue, WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "../../../../../../src/features/workspaces/limits-fields.ts";
+import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../../../../../../src/lib/control-failure.ts";
+import { fetchWorkspacePlaytestApproval, postWorkspacePlaytestApproval, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
+import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../src/lib/server/mutation-rejection.ts";
 import { workspacePlaytestingRefusalFor } from "../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
-import {
-  isWorkspaceId,
-  isWorkspacesReturnPath,
-  WORKSPACES_PATH
-} from "../../../../../../src/lib/workspace-paths.ts";
+import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../src/lib/workspace-paths.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -58,36 +40,31 @@ const INTEGER_PATTERN = /^\d+$/u;
 const ISSUE_REPORTING_VALUES = new Set(["disabled", "review"]);
 
 function doesAcceptJson(request: NextRequest): boolean {
-  return request.headers.get("accept")?.includes("application/json") === true;
+    return request.headers.get("accept")?.includes("application/json") === true;
 }
 
 function sendMutationJson(body: unknown, status = 200): NextResponse {
-  return NextResponse.json(body, {
-    status,
-    headers: { "cache-control": "no-store" }
-  });
+    return NextResponse.json(body, {
+        status,
+        headers: { "cache-control": "no-store" }
+    });
 }
 
-function responseStatus(
-  result: Exclude<
-    Awaited<ReturnType<typeof postWorkspacePlaytestApproval>>,
-    { readonly kind: "ok" }
-  >
-): number {
-  if (result.kind === "http-error" || result.kind === "unauthorized") {
-    return result.status;
-  }
-  return result.kind === "unreachable" ? 503 : 502;
+function responseStatus(result: Exclude<Awaited<ReturnType<typeof postWorkspacePlaytestApproval>>, { readonly kind: "ok" }>): number {
+    if (result.kind === "http-error" || result.kind === "unauthorized") {
+        return result.status;
+    }
+    return result.kind === "unreachable" ? 503 : 502;
 }
 
 /**
 Trimmed, non-empty text, or `null` for a missing/blank field.
 */
 function requiredField(form: URLSearchParams, name: string): string | null {
-  const value = form.get(name);
-  if (value === null) return null;
-  const trimmed = value.trim();
-  return trimmed === "" ? null : trimmed;
+    const value = form.get(name);
+    if (value === null) return null;
+    const trimmed = value.trim();
+    return trimmed === "" ? null : trimmed;
 }
 
 /**
@@ -95,177 +72,150 @@ A bounded, unique, comma-separated list. Empty after trimming blanks is
 `null`: an approval naming no scenarios or no command at all is a
 malformed grant, not an empty one.
 */
-function requiredList(
-  form: URLSearchParams,
-  name: string
-): readonly string[] | null {
-  const raw = form.get(name);
-  if (raw === null) return null;
-  const items = raw
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
-  if (items.length === 0 || items.length > 128) return null;
-  return new Set(items).size === items.length ? items : null;
+function requiredList(form: URLSearchParams, name: string): readonly string[] | null {
+    const raw = form.get(name);
+    if (raw === null) return null;
+    const items = raw
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
+    if (items.length === 0 || items.length > 128) return null;
+    return new Set(items).size === items.length ? items : null;
 }
 
 /**
 `null` for the fresh-approval case, the prior revision for a re-approval, or `undefined` when malformed.
 */
 function parseExpectedRevision(raw: string | null): number | null | undefined {
-  if (raw === null || raw === "") return null;
-  return REVISION_PATTERN.test(raw) ? Number(raw) : undefined;
+    if (raw === null || raw === "") return null;
+    return REVISION_PATTERN.test(raw) ? Number(raw) : undefined;
 }
 
 interface WorkspaceApprovalSubmission {
-  readonly expectedRevision: number | null;
-  readonly checkoutRoot: string;
-  readonly adapterImageDigest: string;
-  readonly workingDirectory: string;
-  readonly adapterCommand: readonly string[];
-  readonly allowedScenarios: readonly string[];
-  readonly allowedPolicies: readonly string[];
-  readonly limits: Readonly<Record<string, number>>;
-  readonly retentionDays: number;
-  readonly issueReporting: "disabled" | "review";
-  readonly humanStudyAllowed: boolean;
+    readonly expectedRevision: number | null;
+    readonly checkoutRoot: string;
+    readonly adapterImageDigest: string;
+    readonly workingDirectory: string;
+    readonly adapterCommand: readonly string[];
+    readonly allowedScenarios: readonly string[];
+    readonly allowedPolicies: readonly string[];
+    readonly limits: Readonly<Record<string, number>>;
+    readonly retentionDays: number;
+    readonly issueReporting: "disabled" | "review";
+    readonly humanStudyAllowed: boolean;
 }
 
-function parseLimits(
-  form: URLSearchParams
-): Readonly<Record<string, number>> | null {
-  const limits: Record<string, number> = {};
-  for (const field of WORKSPACE_PLAYTEST_LIMIT_FIELDS) {
-    const value = parseWorkspacePlaytestLimitValue(field, form.get(field.name));
-    if (value === null) return null;
-    limits[field.name] = value;
-  }
-  return limits;
+function parseLimits(form: URLSearchParams): Readonly<Record<string, number>> | null {
+    const limits: Record<string, number> = {};
+    for (const field of WORKSPACE_PLAYTEST_LIMIT_FIELDS) {
+        const value = parseWorkspacePlaytestLimitValue(field, form.get(field.name));
+        if (value === null) return null;
+        limits[field.name] = value;
+    }
+    return limits;
 }
 
-function parseApprovalSubmission(
-  form: URLSearchParams,
-  workspaceId: string
-): WorkspaceApprovalSubmission | null {
-  if (form.get("workspaceId") !== workspaceId) return null;
-  const expectedRevision = parseExpectedRevision(form.get("expectedRevision"));
-  if (expectedRevision === undefined) return null;
+function parseApprovalSubmission(form: URLSearchParams, workspaceId: string): WorkspaceApprovalSubmission | null {
+    if (form.get("workspaceId") !== workspaceId) return null;
+    const expectedRevision = parseExpectedRevision(form.get("expectedRevision"));
+    if (expectedRevision === undefined) return null;
 
-  const checkoutRoot = requiredField(form, "checkoutRoot");
-  const adapterImageDigest = requiredField(form, "adapterImageDigest");
-  const workingDirectory = requiredField(form, "workingDirectory");
-  const adapterCommand = requiredList(form, "adapterCommand");
-  const allowedScenarios = requiredList(form, "allowedScenarios");
-  const allowedPolicies = requiredList(form, "allowedPolicies");
-  const limits = parseLimits(form);
-  const retentionDaysRaw = form.get("retentionDays");
-  const retentionDays =
-    retentionDaysRaw === null ? NaN : Number(retentionDaysRaw);
-  const issueReporting = form.get("issueReporting");
-  const humanStudyRaw = form.get("humanStudyAllowed");
-  if (
-    checkoutRoot === null ||
-    adapterImageDigest === null ||
-    workingDirectory === null ||
-    adapterCommand === null ||
-    allowedScenarios === null ||
-    allowedPolicies === null ||
-    limits === null ||
-    retentionDaysRaw === null ||
-    issueReporting === null ||
-    !INTEGER_PATTERN.test(retentionDaysRaw) ||
-    !Number.isSafeInteger(retentionDays) ||
-    !ISSUE_REPORTING_VALUES.has(issueReporting) ||
-    (humanStudyRaw !== "true" && humanStudyRaw !== "false")
-  ) {
-    return null;
-  }
-  return {
-    expectedRevision,
-    checkoutRoot,
-    adapterImageDigest,
-    workingDirectory,
-    adapterCommand,
-    allowedScenarios,
-    allowedPolicies,
-    limits,
-    retentionDays,
-    issueReporting: issueReporting as "disabled" | "review",
-    humanStudyAllowed: humanStudyRaw === "true"
-  };
+    const checkoutRoot = requiredField(form, "checkoutRoot");
+    const adapterImageDigest = requiredField(form, "adapterImageDigest");
+    const workingDirectory = requiredField(form, "workingDirectory");
+    const adapterCommand = requiredList(form, "adapterCommand");
+    const allowedScenarios = requiredList(form, "allowedScenarios");
+    const allowedPolicies = requiredList(form, "allowedPolicies");
+    const limits = parseLimits(form);
+    const retentionDaysRaw = form.get("retentionDays");
+    const retentionDays = retentionDaysRaw === null ? NaN : Number(retentionDaysRaw);
+    const issueReporting = form.get("issueReporting");
+    const humanStudyRaw = form.get("humanStudyAllowed");
+    if (
+        checkoutRoot === null ||
+        adapterImageDigest === null ||
+        workingDirectory === null ||
+        adapterCommand === null ||
+        allowedScenarios === null ||
+        allowedPolicies === null ||
+        limits === null ||
+        retentionDaysRaw === null ||
+        issueReporting === null ||
+        !INTEGER_PATTERN.test(retentionDaysRaw) ||
+        !Number.isSafeInteger(retentionDays) ||
+        !ISSUE_REPORTING_VALUES.has(issueReporting) ||
+        (humanStudyRaw !== "true" && humanStudyRaw !== "false")
+    ) {
+        return null;
+    }
+    return {
+        expectedRevision,
+        checkoutRoot,
+        adapterImageDigest,
+        workingDirectory,
+        adapterCommand,
+        allowedScenarios,
+        allowedPolicies,
+        limits,
+        retentionDays,
+        issueReporting: issueReporting as "disabled" | "review",
+        humanStudyAllowed: humanStudyRaw === "true"
+    };
 }
 
 async function respondToApprovalResult(
-  request: NextRequest,
-  workspaceId: string,
-  returnTo: string,
-  config: NonNullable<ReturnType<typeof readControlApiConfig>>,
-  result: Awaited<ReturnType<typeof postWorkspacePlaytestApproval>>
+    request: NextRequest,
+    workspaceId: string,
+    returnTo: string,
+    config: NonNullable<ReturnType<typeof readControlApiConfig>>,
+    result: Awaited<ReturnType<typeof postWorkspacePlaytestApproval>>
 ): Promise<NextResponse> {
-  if (result.kind === "ok") {
-    return doesAcceptJson(request)
-      ? sendMutationJson({ kind: "ok", data: result.data })
-      : redirectTo(returnTo);
-  }
-  const refusal = workspacePlaytestingRefusalFor(result);
-  if (!doesAcceptJson(request)) {
-    return redirectTo(withControlRefusal(returnTo, refusal));
-  }
-  let currentApproval: ControlApiWorkspacePlaytestApprovalResponse | undefined;
-  if (refusal === "conflicted" || refusal === "forbidden") {
-    const current = await fetchWorkspacePlaytestApproval(workspaceId, config);
-    if (current.kind === "ok") currentApproval = current.data;
-  }
-  return sendMutationJson(
-    {
-      kind: "refused",
-      refusal,
-      ...(currentApproval !== undefined && { currentApproval })
-    },
-    responseStatus(result)
-  );
+    if (result.kind === "ok") {
+        return doesAcceptJson(request) ? sendMutationJson({ kind: "ok", data: result.data }) : redirectTo(returnTo);
+    }
+    const refusal = workspacePlaytestingRefusalFor(result);
+    if (!doesAcceptJson(request)) {
+        return redirectTo(withControlRefusal(returnTo, refusal));
+    }
+    let currentApproval: ControlApiWorkspacePlaytestApprovalResponse | undefined;
+    if (refusal === "conflicted" || refusal === "forbidden") {
+        const current = await fetchWorkspacePlaytestApproval(workspaceId, config);
+        if (current.kind === "ok") currentApproval = current.data;
+    }
+    return sendMutationJson(
+        {
+            kind: "refused",
+            refusal,
+            ...(currentApproval !== undefined && { currentApproval })
+        },
+        responseStatus(result)
+    );
 }
 
 export async function POST(
-  request: NextRequest,
-  context: {
-    params: Promise<{ owner: string; repository: string }>;
-  }
+    request: NextRequest,
+    context: {
+        params: Promise<{ owner: string; repository: string }>;
+    }
 ): Promise<NextResponse> {
-  const failed = (
-    returnTo: string = WORKSPACES_PATH,
-    refusal: ControlRefusalReason = "request_invalid",
-    status = 400
-  ): NextResponse =>
-    doesAcceptJson(request)
-      ? sendMutationJson({ kind: "refused", refusal }, status)
-      : redirectTo(withControlFailure(returnTo));
-  if (!isSameOriginMutation(request)) {
-    return failed(WORKSPACES_PATH, "forbidden", 403);
-  }
+    const failed = (returnTo: string = WORKSPACES_PATH, refusal: ControlRefusalReason = "request_invalid", status = 400): NextResponse =>
+        doesAcceptJson(request) ? sendMutationJson({ kind: "refused", refusal }, status) : redirectTo(withControlFailure(returnTo));
+    if (!isSameOriginMutation(request)) {
+        return failed(WORKSPACES_PATH, "forbidden", 403);
+    }
 
-  const { owner, repository } = await context.params;
-  const workspaceId = `${owner}/${repository}`;
-  if (!isWorkspaceId(workspaceId)) return failed();
-  const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-  if (!form) return failed();
-  const returnTo = form.get("returnTo");
-  if (!isWorkspacesReturnPath(returnTo)) return failed();
-  const submission = parseApprovalSubmission(form, workspaceId);
-  if (submission === null) return failed(returnTo);
+    const { owner, repository } = await context.params;
+    const workspaceId = `${owner}/${repository}`;
+    if (!isWorkspaceId(workspaceId)) return failed();
+    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
+    if (!form) return failed();
+    const returnTo = form.get("returnTo");
+    if (!isWorkspacesReturnPath(returnTo)) return failed();
+    const submission = parseApprovalSubmission(form, workspaceId);
+    if (submission === null) return failed(returnTo);
 
-  const config = readControlApiConfig();
-  if (!config) return failed(returnTo, "unavailable", 503);
-  const result = await postWorkspacePlaytestApproval(
-    workspaceId,
-    submission,
-    config
-  );
-  return respondToApprovalResult(
-    request,
-    workspaceId,
-    returnTo,
-    config,
-    result
-  );
+    const config = readControlApiConfig();
+    if (!config) return failed(returnTo, "unavailable", 503);
+    const result = await postWorkspacePlaytestApproval(workspaceId, submission, config);
+    return respondToApprovalResult(request, workspaceId, returnTo, config, result);
 }

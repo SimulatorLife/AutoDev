@@ -15,9 +15,9 @@ A repeated parameter takes its first value, which is what the browser's own
 form submission produces and what the other list surfaces read.
 */
 function firstValue(value: string | readonly string[] | undefined): string {
-  if (typeof value === "string") return value;
-  if (value === undefined) return "";
-  return value[0] ?? "";
+    if (typeof value === "string") return value;
+    if (value === undefined) return "";
+    return value[0] ?? "";
 }
 
 /**
@@ -27,12 +27,12 @@ The three filters compose: a source, a role and a query are all applied,
 because each one answers a different question about the same list.
 */
 export interface ToolsListFilters {
-  /**
+    /**
   `"all"` and `""` both mean "every source"; neither is written out.
   */
-  readonly source: string;
-  readonly role: string;
-  readonly query: string;
+    readonly source: string;
+    readonly role: string;
+    readonly query: string;
 }
 
 /**
@@ -43,12 +43,10 @@ page cannot honour is the page's fact to report, not this module's to
 quietly answer with "all". The view resolves it and names the one the
 address asked for and the catalogue does not have.
 */
-export function readToolsFilters(
-  parameters: Readonly<Record<string, string | readonly string[] | undefined>>
-): ToolsListFilters {
-  return {
-    source: firstValue(parameters.source),
-    role: firstValue(parameters.role),
-    query: firstValue(parameters.q)
-  };
+export function readToolsFilters(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): ToolsListFilters {
+    return {
+        source: firstValue(parameters.source),
+        role: firstValue(parameters.role),
+        query: firstValue(parameters.q)
+    };
 }

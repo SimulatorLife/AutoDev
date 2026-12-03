@@ -24,37 +24,26 @@ because colour plus a written label survives a monochrome rendering.
 */
 
 export interface FilterNoticeProperties {
-  /**
+    /**
   Carried straight from `resolveFilter`; empty means nothing to report.
   */
-  readonly filters: readonly UnappliedFilter[];
+    readonly filters: readonly UnappliedFilter[];
 }
 
-export function FilterNotice({
-  filters
-}: FilterNoticeProperties): React.JSX.Element | null {
-  if (filters.length === 0) {
-    return null;
-  }
-  const heading =
-    filters.length === 1
-      ? "1 filter in this URL was not applied."
-      : `${filters.length} filters in this URL were not applied.`;
-  const named = filters
-    .map((filter) => `${filter.name}=${JSON.stringify(filter.value)}`)
-    .join(", ");
-  return React.createElement(
-    "div",
-    {
-      role: "status",
-      className: CALLOUT_WARNING_CLASS,
-      "data-feature-filter-notice": "true"
-    },
-    React.createElement("span", { className: "font-medium" }, heading),
-    React.createElement(
-      "span",
-      { className: "mt-1 block" },
-      `This page does not accept: ${named}.`
-    )
-  );
+export function FilterNotice({ filters }: FilterNoticeProperties): React.JSX.Element | null {
+    if (filters.length === 0) {
+        return null;
+    }
+    const heading = filters.length === 1 ? "1 filter in this URL was not applied." : `${filters.length} filters in this URL were not applied.`;
+    const named = filters.map((filter) => `${filter.name}=${JSON.stringify(filter.value)}`).join(", ");
+    return React.createElement(
+        "div",
+        {
+            role: "status",
+            className: CALLOUT_WARNING_CLASS,
+            "data-feature-filter-notice": "true"
+        },
+        React.createElement("span", { className: "font-medium" }, heading),
+        React.createElement("span", { className: "mt-1 block" }, `This page does not accept: ${named}.`)
+    );
 }

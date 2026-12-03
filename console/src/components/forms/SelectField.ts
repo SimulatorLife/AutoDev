@@ -2,10 +2,7 @@ import React from "react";
 
 import { SELECT_CONTROL_CLASS } from "../ui/field-classes.ts";
 import { MUTED_META_CLASS } from "../ui/text-classes.ts";
-import {
-  SELECT_CONTROL_WRAPPER_CLASS,
-  SelectChevron
-} from "./SelectChevron.ts";
+import { SELECT_CONTROL_WRAPPER_CLASS, SelectChevron } from "./SelectChevron.ts";
 
 /**
 The Console's single select control.
@@ -29,14 +26,14 @@ it shows the pointer, while a text field shows the caret.
 const CONTROL_CLASS = SELECT_CONTROL_CLASS;
 
 interface SelectOption {
-  readonly value: string;
-  readonly label: string;
-  readonly disabled?: boolean | undefined;
+    readonly value: string;
+    readonly label: string;
+    readonly disabled?: boolean | undefined;
 }
 
 export interface SelectFieldProperties {
-  readonly name: string;
-  /**
+    readonly name: string;
+    /**
   DOM id for the control, when one control repeats on a page.
   
   The id is what a `<label for>` points at, so two controls sharing an id
@@ -46,12 +43,12 @@ export interface SelectFieldProperties {
   route and several role controls legitimately submit `priority` from
   different forms on the same page.
   */
-  readonly id?: string | undefined;
-  /**
+    readonly id?: string | undefined;
+    /**
   Accessible label rendered before the control.
   */
-  readonly label: string;
-  /**
+    readonly label: string;
+    /**
   Render `label` for assistive technology only.
   
   A dense grid row already names its control in visible text beside it -- the
@@ -63,13 +60,13 @@ export interface SelectFieldProperties {
   than reuse the same string the reader can see on the row, which is what
   lets the two be checked against each other.
   */
-  readonly hideLabel?: boolean | undefined;
-  readonly options: readonly SelectOption[];
-  /**
+    readonly hideLabel?: boolean | undefined;
+    readonly options: readonly SelectOption[];
+    /**
   One value, or several when the control is a `multiple` select.
   */
-  readonly defaultValue?: string | readonly string[] | undefined;
-  /**
+    readonly defaultValue?: string | readonly string[] | undefined;
+    /**
   The selected value, for a control whose owner decides what it shows.
   
   With `value` the control is controlled: it shows what its owner says and
@@ -77,13 +74,13 @@ export interface SelectFieldProperties {
   holds. A `defaultValue` is read once, when the control mounts, and a
   changed one is ignored after that.
   */
-  readonly value?: string | undefined;
-  readonly disabled?: boolean | undefined;
-  /**
+    readonly value?: string | undefined;
+    readonly disabled?: boolean | undefined;
+    /**
   An additive semantic color treatment; it never replaces the shared chrome.
   */
-  readonly tone?: "warning" | undefined;
-  /**
+    readonly tone?: "warning" | undefined;
+    /**
   Why the control is disabled, in one sentence.
   
   The target state is explicit: an unobserved or immutable control stays in
@@ -100,131 +97,113 @@ export interface SelectFieldProperties {
   for a screen reader. `aria-label` is deliberately not used -- it would
   replace the visible "Workspace:" label instead of adding to it.
   */
-  readonly disabledReason?: string | undefined;
-  /**
+    readonly disabledReason?: string | undefined;
+    /**
   Allow selecting several values while the control stays one row tall.
   Callers that submit a plain GET form pair this with their own hidden
   inputs, because a `multiple` select serializes as repeated names.
   */
-  readonly multiple?: boolean | undefined;
-  /**
+    readonly multiple?: boolean | undefined;
+    /**
   Called when a single selection changes in a client-rendered form.
   */
-  readonly onChange?:
-    ((event: React.ChangeEvent<HTMLSelectElement>) => void) | undefined;
-  readonly className?: string | undefined;
-  /**
+    readonly onChange?: ((event: React.ChangeEvent<HTMLSelectElement>) => void) | undefined;
+    readonly className?: string | undefined;
+    /**
   Marks the control for tests and stable browser assertions.
   */
-  readonly testId?: string | undefined;
-  /**
+    readonly testId?: string | undefined;
+    /**
   Extra data-* state flags. Visual styling belongs to `tone` or the shared control class.
   */
-  readonly dataAttributes?:
-    Readonly<Record<`data-${string}`, string>> | undefined;
+    readonly dataAttributes?: Readonly<Record<`data-${string}`, string>> | undefined;
 }
 
 export function SelectField({
-  name,
-  id,
-  label,
-  hideLabel,
-  options,
-  defaultValue,
-  value,
-  disabled,
-  tone,
-  disabledReason,
-  multiple,
-  onChange,
-  className,
-  testId,
-  dataAttributes
+    name,
+    id,
+    label,
+    hideLabel,
+    options,
+    defaultValue,
+    value,
+    disabled,
+    tone,
+    disabledReason,
+    multiple,
+    onChange,
+    className,
+    testId,
+    dataAttributes
 }: SelectFieldProperties): React.JSX.Element {
-  const controlId = id ?? `select-${name}`;
-  // The wrapper carries the control's box. `max-w-full` on the inner span is
-  // what lets a caller's width actually bind: a native select sizes to its
-  // widest option, so without it the control overflows the wrapper however
-  // narrow the wrapper is set, and a control repeated down a table takes a
-  // different width per row depending on that row's longest option. That is
-  // what makes row heights uneven on the Providers table.
-  const reasonId = `${controlId}-reason`;
-  // Only a disabled control needs to explain itself, so the description is
-  // rendered for that case alone rather than left empty on every live control.
-  const describedBy =
-    disabled === true && disabledReason !== undefined && disabledReason !== ""
-      ? reasonId
-      : undefined;
-  const optionElements = options.map((option) =>
-    React.createElement(
-      "option",
-      {
-        key: option.value,
-        value: option.value,
-        ...(option.disabled !== undefined && { disabled: option.disabled })
-      },
-      option.label
-    )
-  );
-  return React.createElement(
-    "div",
-    {
-      className: `flex flex-wrap items-center gap-2 min-w-0${
-        className === undefined ? "" : ` ${className}`
-      }`
-    },
-    React.createElement(
-      "label",
-      {
-        htmlFor: controlId,
-        className: hideLabel === true ? "sr-only" : MUTED_META_CLASS
-      },
-      label
-    ),
-    React.createElement(
-      "span",
-      { className: SELECT_CONTROL_WRAPPER_CLASS },
-      React.createElement(
-        "select",
-        {
-          id: controlId,
-          name,
-          ...(value === undefined
-            ? defaultValue === undefined
-              ? {}
-              : { defaultValue }
-            : { value }),
-          ...(disabled !== undefined && { disabled }),
-          ...(describedBy !== undefined && { "aria-describedby": describedBy }),
-          ...(disabled === true &&
-            disabledReason !== undefined && { title: disabledReason }),
-          // A multi-select collapses to a single row so it reads like a
-          // dropdown while still accepting several values.
-          ...(multiple === true && { multiple: true, size: 1 }),
-          ...(onChange !== undefined && { onChange }),
-          // `tone` only adds color variants; the shared border, dimensions,
-          // padding, chevron space and disabled behavior remain on every select.
-          className: `${CONTROL_CLASS}${
-            tone === "warning"
-              ? " data-[tone=warning]:border-warning/50 data-[tone=warning]:bg-warning/15 data-[tone=warning]:text-warning"
-              : ""
-          }`,
-          ...(testId !== undefined && { "data-select": testId }),
-          ...dataAttributes,
-          ...(tone !== undefined && { "data-tone": tone })
-        },
-        ...optionElements
-      ),
-      // The chevron is the shared one, so a select that wears the shared chrome
-      // outside this component draws the same indicator.
-      React.createElement(SelectChevron)
-    ),
-    describedBy === undefined
-      ? null
-      : React.createElement(
-          "span",
-          { id: reasonId, className: "sr-only" },
-          disabledReason
+    const controlId = id ?? `select-${name}`;
+    // The wrapper carries the control's box. `max-w-full` on the inner span is
+    // what lets a caller's width actually bind: a native select sizes to its
+    // widest option, so without it the control overflows the wrapper however
+    // narrow the wrapper is set, and a control repeated down a table takes a
+    // different width per row depending on that row's longest option. That is
+    // what makes row heights uneven on the Providers table.
+    const reasonId = `${controlId}-reason`;
+    // Only a disabled control needs to explain itself, so the description is
+    // rendered for that case alone rather than left empty on every live control.
+    const describedBy = disabled === true && disabledReason !== undefined && disabledReason !== "" ? reasonId : undefined;
+    const optionElements = options.map((option) =>
+        React.createElement(
+            "option",
+            {
+                key: option.value,
+                value: option.value,
+                ...(option.disabled !== undefined && { disabled: option.disabled })
+            },
+            option.label
         )
-  );
+    );
+    return React.createElement(
+        "div",
+        {
+            className: `flex flex-wrap items-center gap-2 min-w-0${className === undefined ? "" : ` ${className}`}`
+        },
+        React.createElement(
+            "label",
+            {
+                htmlFor: controlId,
+                className: hideLabel === true ? "sr-only" : MUTED_META_CLASS
+            },
+            label
+        ),
+        React.createElement(
+            "span",
+            { className: SELECT_CONTROL_WRAPPER_CLASS },
+            React.createElement(
+                "select",
+                {
+                    id: controlId,
+                    name,
+                    ...(value === undefined ? (defaultValue === undefined ? {} : { defaultValue }) : { value }),
+                    ...(disabled !== undefined && { disabled }),
+                    ...(describedBy !== undefined && { "aria-describedby": describedBy }),
+                    ...(disabled === true && disabledReason !== undefined && { title: disabledReason }),
+                    // A multi-select collapses to a single row so it reads like a
+                    // dropdown while still accepting several values.
+                    ...(multiple === true && { multiple: true, size: 1 }),
+                    ...(onChange !== undefined && { onChange }),
+                    // `tone` only adds color variants; the shared border, dimensions,
+                    // padding, chevron space and disabled behavior remain on every select.
+                    className: `${CONTROL_CLASS}${
+                        tone === "warning"
+                            ? " data-[tone=warning]:border-warning/50 data-[tone=warning]:bg-warning/15 data-[tone=warning]:text-warning"
+                            : ""
+                    }`,
+                    ...(testId !== undefined && { "data-select": testId }),
+                    ...dataAttributes,
+                    ...(tone !== undefined && { "data-tone": tone })
+                },
+                ...optionElements
+            ),
+            // The chevron is the shared one, so a select that wears the shared chrome
+            // outside this component draws the same indicator.
+            React.createElement(SelectChevron)
+        ),
+        describedBy === undefined ? null : React.createElement("span", { id: reasonId, className: "sr-only" }, disabledReason)
+    );
 }

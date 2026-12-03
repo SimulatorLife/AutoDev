@@ -29,17 +29,10 @@ An explicit `AUTODEV_CHATGPT_MCP_APP` wins for every role, because one
 connector can only ever reach one endpoint: an operator who serves a
 single role should not have to keep the role in the name.
 */
-export function resolveChatgptMcpApp(
-  role: string,
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const explicit = environment[CHATGPT_MCP_APP_ENV]?.trim();
-  if (explicit) return explicit;
-  const base =
-    environment[CHATGPT_MCP_APP_BASE_ENV]?.trim() ||
-    DEFAULT_CHATGPT_MCP_APP_BASE;
-  const normalized = role.trim().toLowerCase();
-  return normalized === DEFAULT_CHATGPT_MCP_APP_ROLE
-    ? base
-    : `${base} ${normalized}`;
+export function resolveChatgptMcpApp(role: string, environment: NodeJS.ProcessEnv = process.env): string {
+    const explicit = environment[CHATGPT_MCP_APP_ENV]?.trim();
+    if (explicit) return explicit;
+    const base = environment[CHATGPT_MCP_APP_BASE_ENV]?.trim() || DEFAULT_CHATGPT_MCP_APP_BASE;
+    const normalized = role.trim().toLowerCase();
+    return normalized === DEFAULT_CHATGPT_MCP_APP_ROLE ? base : `${base} ${normalized}`;
 }

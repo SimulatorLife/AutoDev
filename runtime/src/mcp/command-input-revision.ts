@@ -6,11 +6,7 @@ executable. Results expose only redacted counters and a digest.
 */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  mkdirSync,
-  realpathSync,
-  statSync
-} from "node:fs";
+import { mkdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -19,99 +15,101 @@ import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
 import {
-  type CommandDefinition,
-  type CommandInputObservationDiagnostics,
-  type CommandInputObservationFailure,
-  commandInputObservationDiagnosticsSchema,
-  commandInputObservationFailureSchema
+    type CommandDefinition,
+    type CommandInputObservationDiagnostics,
+    type CommandInputObservationFailure,
+    commandInputObservationDiagnosticsSchema,
+    commandInputObservationFailureSchema
 } from "./commands-catalogue.ts";
 import {
-  type ApprovedCommandScope,
-  commandSandboxProfile,
-  commandSandboxReadRoots,
-  prepareCommand,
-  runApprovedCommand
+    type ApprovedCommandScope,
+    commandSandboxProfile,
+    commandSandboxReadRoots,
+    prepareCommand,
+    runApprovedCommand
 } from "./commands-execution.ts";
 
 const commandObservationLimits = {
-  timeoutMs: 10_000, maxEntries: 150_000, maxBytes: 1024 ** 3
+    timeoutMs: 10_000,
+    maxEntries: 150_000,
+    maxBytes: 1024 ** 3
 };
 const goalObservationLimits = {
-  timeoutMs: 45_000, maxEntries: 225_000, maxBytes: 16 * 1024 ** 3
+    timeoutMs: 45_000,
+    maxEntries: 225_000,
+    maxBytes: 16 * 1024 ** 3
 };
 type InputObservationLimits = typeof commandObservationLimits;
 const MAX_GOAL_OBSERVATIONS = 2;
 const activeGoalObservations = new Set<symbol>();
-const capacitySensitiveFailures = new Set<CommandInputObservationFailure>([
-  "entry_limit", "byte_limit", "observation_timeout"
-]);
+const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entry_limit", "byte_limit", "observation_timeout"]);
 
 function privateDirectory(directory: string): boolean {
-  const stat = statSync(directory);
-  return (
-    (stat.mode & 0o077) === 0 &&
-    (!process.getuid || stat.uid === process.getuid())
-  );
+    const stat = statSync(directory);
+    return (stat.mode & 0o077) === 0 && (!process.getuid || stat.uid === process.getuid());
 }
 
-function revisionCache(roots: readonly string[]): {
-  readonly directory: string;
-  readonly file: string;
-} | undefined {
-  try {
-    const runDirectory = autodevRunDirectory();
-    mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-    const parent = path.join(runDirectory, "command-input-revision-cache");
-    mkdirSync(parent, { recursive: true, mode: 0o700 });
-    const key = createHash("sha256").update(JSON.stringify(roots)).digest("hex");
-    const directory = path.join(parent, key);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    if (
-      realpathSync(runDirectory) !== path.resolve(runDirectory) ||
-      realpathSync(parent) !== path.resolve(parent) ||
-      realpathSync(directory) !== path.resolve(directory) ||
-      !privateDirectory(runDirectory) ||
-      !privateDirectory(parent) ||
-      !privateDirectory(directory)
-    ) return undefined;
-    return { directory, file: path.join(directory, "revisions.json.gz") };
-  } catch {
-    // The cache only avoids hashing unchanged files; it never supplies proof.
-    return undefined;
-  }
+function revisionCache(roots: readonly string[]):
+    | {
+          readonly directory: string;
+          readonly file: string;
+      }
+    | undefined {
+    try {
+        const runDirectory = autodevRunDirectory();
+        mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+        const parent = path.join(runDirectory, "command-input-revision-cache");
+        mkdirSync(parent, { recursive: true, mode: 0o700 });
+        const key = createHash("sha256").update(JSON.stringify(roots)).digest("hex");
+        const directory = path.join(parent, key);
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        if (
+            realpathSync(runDirectory) !== path.resolve(runDirectory) ||
+            realpathSync(parent) !== path.resolve(parent) ||
+            realpathSync(directory) !== path.resolve(directory) ||
+            !privateDirectory(runDirectory) ||
+            !privateDirectory(parent) ||
+            !privateDirectory(directory)
+        )
+            return undefined;
+        return { directory, file: path.join(directory, "revisions.json.gz") };
+    } catch {
+        // The cache only avoids hashing unchanged files; it never supplies proof.
+        return undefined;
+    }
 }
 
 async function observeWithLimits(
-  canUseGoalObservation: boolean,
-  purpose: CommandInputObservationDiagnostics["purpose"],
-  observe: (limits: InputObservationLimits) => Promise<WorkspaceRevisionObservation>
+    canUseGoalObservation: boolean,
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    observe: (limits: InputObservationLimits) => Promise<WorkspaceRevisionObservation>
 ): Promise<WorkspaceRevisionObservation> {
-  if (!canUseGoalObservation || activeGoalObservations.size >= MAX_GOAL_OBSERVATIONS) {
-    const result = await observe(commandObservationLimits);
-    if (canUseGoalObservation && result.failure && capacitySensitiveFailures.has(result.failure)) {
-      return {
-        ...result,
-        revision: null,
-        failure: "observation_capacity",
-        ...(result.diagnostics && {
-          diagnostics: commandInputObservationDiagnosticsSchema.parse({
-            ...result.diagnostics,
-            purpose,
-            stage: "capacity",
-            classification: "capacity_limit"
-          })
-        })
-      };
+    if (!canUseGoalObservation || activeGoalObservations.size >= MAX_GOAL_OBSERVATIONS) {
+        const result = await observe(commandObservationLimits);
+        if (canUseGoalObservation && result.failure && capacitySensitiveFailures.has(result.failure)) {
+            return {
+                ...result,
+                revision: null,
+                failure: "observation_capacity",
+                ...(result.diagnostics && {
+                    diagnostics: commandInputObservationDiagnosticsSchema.parse({
+                        ...result.diagnostics,
+                        purpose,
+                        stage: "capacity",
+                        classification: "capacity_limit"
+                    })
+                })
+            };
+        }
+        return result;
     }
-    return result;
-  }
-  const observation = Symbol();
-  activeGoalObservations.add(observation);
-  try {
-    return await observe(goalObservationLimits);
-  } finally {
-    activeGoalObservations.delete(observation);
-  }
+    const observation = Symbol();
+    activeGoalObservations.add(observation);
+    try {
+        return await observe(goalObservationLimits);
+    } finally {
+        activeGoalObservations.delete(observation);
+    }
 }
 
 /**
@@ -369,68 +367,63 @@ const inputRevisionPattern = /^[a-f0-9]{64} ([a-f0-9]{64})$/u;
 const executeInputProbe = promisify(execFile);
 
 function observationDiagnostics(
-  purpose: CommandInputObservationDiagnostics["purpose"],
-  stage: CommandInputObservationDiagnostics["stage"],
-  classification: CommandInputObservationDiagnostics["classification"],
-  elapsedMs = 0
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    stage: CommandInputObservationDiagnostics["stage"],
+    classification: CommandInputObservationDiagnostics["classification"],
+    elapsedMs = 0
 ): CommandInputObservationDiagnostics {
-  return {
-    purpose,
-    stage,
-    classification,
-    elapsedMs: Math.min(45_000, Math.max(0, Math.round(elapsedMs))),
-    entriesInspected: 0,
-    bytesProcessed: 0,
-    cacheHits: 0,
-    cacheMisses: 0
-  };
+    return {
+        purpose,
+        stage,
+        classification,
+        elapsedMs: Math.min(45_000, Math.max(0, Math.round(elapsedMs))),
+        entriesInspected: 0,
+        bytesProcessed: 0,
+        cacheHits: 0,
+        cacheMisses: 0
+    };
 }
 
-function parseProbeOutput(
-  value: string,
-  purpose: CommandInputObservationDiagnostics["purpose"]
-): WorkspaceRevisionObservation {
-  try {
-    const parsed = JSON.parse(value) as {
-      revision?: unknown;
-      failure?: unknown;
-      diagnostics?: Record<string, unknown>;
-    };
-    const diagnostics = commandInputObservationDiagnosticsSchema.safeParse({
-      ...parsed.diagnostics,
-      purpose
-    });
-    const fallback = observationDiagnostics(purpose, "probe_start", "unknown");
-    if (typeof parsed.revision === "string" && inputRevisionPattern.test(parsed.revision)) {
-      return {
-        revision: parsed.revision,
-        diagnostics: diagnostics.success ? diagnostics.data : fallback
-      };
+function parseProbeOutput(value: string, purpose: CommandInputObservationDiagnostics["purpose"]): WorkspaceRevisionObservation {
+    try {
+        const parsed = JSON.parse(value) as {
+            revision?: unknown;
+            failure?: unknown;
+            diagnostics?: Record<string, unknown>;
+        };
+        const diagnostics = commandInputObservationDiagnosticsSchema.safeParse({
+            ...parsed.diagnostics,
+            purpose
+        });
+        const fallback = observationDiagnostics(purpose, "probe_start", "unknown");
+        if (typeof parsed.revision === "string" && inputRevisionPattern.test(parsed.revision)) {
+            return {
+                revision: parsed.revision,
+                diagnostics: diagnostics.success ? diagnostics.data : fallback
+            };
+        }
+        const failure = commandInputObservationFailureSchema.safeParse(parsed.failure);
+        return {
+            revision: null,
+            failure: failure.success ? failure.data : "observation_failed",
+            diagnostics: diagnostics.success ? diagnostics.data : fallback
+        };
+    } catch {
+        return {
+            revision: null,
+            failure: "observation_failed",
+            diagnostics: observationDiagnostics(purpose, "probe_start", "unknown")
+        };
     }
-    const failure = commandInputObservationFailureSchema.safeParse(parsed.failure);
-    return {
-      revision: null,
-      failure: failure.success ? failure.data : "observation_failed",
-      diagnostics: diagnostics.success ? diagnostics.data : fallback
-    };
-  } catch {
-    return {
-      revision: null,
-      failure: "observation_failed",
-      diagnostics: observationDiagnostics(purpose, "probe_start", "unknown")
-    };
-  }
 }
 
 export function workspaceDigestFromCommandInputs(value: string): string | undefined {
-  try {
-    const parsed = JSON.parse(value) as { revision?: unknown };
-    return typeof parsed.revision === "string"
-      ? inputRevisionPattern.exec(parsed.revision)?.[1]
-      : undefined;
-  } catch {
-    return undefined;
-  }
+    try {
+        const parsed = JSON.parse(value) as { revision?: unknown };
+        return typeof parsed.revision === "string" ? inputRevisionPattern.exec(parsed.revision)?.[1] : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /**
@@ -438,90 +431,89 @@ Use the same bounded scanner and read confinement as the workspace portion
 of the command probe. Scratch and cache are outside this observation.
 */
 export type WorkspaceRevisionObservation =
-  | {
-      readonly revision: string;
-      readonly failure?: undefined;
-      readonly diagnostics?: CommandInputObservationDiagnostics;
-    }
-  | {
-      readonly revision: null;
-      readonly failure: CommandInputObservationFailure;
-      readonly diagnostics?: CommandInputObservationDiagnostics;
-    };
+    | {
+          readonly revision: string;
+          readonly failure?: undefined;
+          readonly diagnostics?: CommandInputObservationDiagnostics;
+      }
+    | {
+          readonly revision: null;
+          readonly failure: CommandInputObservationFailure;
+          readonly diagnostics?: CommandInputObservationDiagnostics;
+      };
 
 export function observeCommandWorkspaceRevision(
-  workspace: string,
-  signal?: AbortSignal,
-  canUseGoalObservation = false
+    workspace: string,
+    signal?: AbortSignal,
+    canUseGoalObservation = false
 ): Promise<WorkspaceRevisionObservation> {
-  const purpose = canUseGoalObservation ? "goal_validation" : "command_coalescing";
-  return observeWithLimits(canUseGoalObservation, purpose, async (limits) => {
-    const startedAt = performance.now();
-    const failed = (
-      failure: CommandInputObservationFailure,
-      stage: CommandInputObservationDiagnostics["stage"],
-      classification: CommandInputObservationDiagnostics["classification"]
-    ): WorkspaceRevisionObservation => ({
-      revision: null,
-      failure,
-      diagnostics: observationDiagnostics(
-        purpose, stage, classification, performance.now() - startedAt
-      )
-    });
-    try {
-      const physicalWorkspace = realpathSync(workspace);
-      if (physicalWorkspace !== workspace)
-        return failed("execution_identity_changed", "execution_identity", "filesystem_race");
-      const node = realpathSync(process.execPath);
-      const toolchainRoots = [path.dirname(node)];
-      const cache = revisionCache([physicalWorkspace]);
-      const profile = commandSandboxProfile(
-        workspace, "/dev/null", "/dev/null", toolchainRoots, {
-          readOnly: true,
-          ...(cache && { observationCacheRoot: cache.directory })
+    const purpose = canUseGoalObservation ? "goal_validation" : "command_coalescing";
+    return observeWithLimits(canUseGoalObservation, purpose, async (limits) => {
+        const startedAt = performance.now();
+        const failed = (
+            failure: CommandInputObservationFailure,
+            stage: CommandInputObservationDiagnostics["stage"],
+            classification: CommandInputObservationDiagnostics["classification"]
+        ): WorkspaceRevisionObservation => ({
+            revision: null,
+            failure,
+            diagnostics: observationDiagnostics(purpose, stage, classification, performance.now() - startedAt)
+        });
+        try {
+            const physicalWorkspace = realpathSync(workspace);
+            if (physicalWorkspace !== workspace) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
+            const node = realpathSync(process.execPath);
+            const toolchainRoots = [path.dirname(node)];
+            const cache = revisionCache([physicalWorkspace]);
+            const profile = commandSandboxProfile(workspace, "/dev/null", "/dev/null", toolchainRoots, {
+                readOnly: true,
+                ...(cache && { observationCacheRoot: cache.directory })
+            });
+            const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots);
+            const { stdout } = await executeInputProbe(
+                "/usr/bin/sandbox-exec",
+                [
+                    "-p",
+                    profile,
+                    node,
+                    "--input-type=module",
+                    "--eval",
+                    COMMAND_INPUT_PROBE,
+                    String(limits.maxEntries),
+                    String(limits.maxBytes),
+                    cache?.file ?? "",
+                    JSON.stringify(readRoots),
+                    workspace
+                ],
+                {
+                    cwd: workspace,
+                    env: {},
+                    timeout: limits.timeoutMs,
+                    maxBuffer: 1024,
+                    ...(signal && { signal })
+                }
+            );
+            const observed = parseProbeOutput(stdout, purpose);
+            if (observed.revision === null) return observed;
+            const revision = workspaceDigestFromCommandInputs(stdout);
+            return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
+        } catch (error) {
+            const subprocess = error as {
+                code?: string;
+                killed?: boolean;
+                stdout?: string;
+            };
+            if (signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
+            if (subprocess.stdout) {
+                const result = parseProbeOutput(subprocess.stdout, purpose);
+                if (result.failure !== "observation_failed") return result;
+            }
+            if (subprocess.killed) return failed("observation_timeout", "probe_start", "unknown");
+            if (subprocess.code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
+            if (subprocess.code === "EMFILE" || subprocess.code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
+            return failed("observation_failed", "probe_start", "unknown");
         }
-      );
-      const readRoots = commandSandboxReadRoots(
-        workspace, "/dev/null", "/dev/null", toolchainRoots
-      );
-      const { stdout } = await executeInputProbe("/usr/bin/sandbox-exec", [
-        "-p", profile, node, "--input-type=module", "--eval", COMMAND_INPUT_PROBE,
-        String(limits.maxEntries), String(limits.maxBytes), cache?.file ?? "",
-        JSON.stringify(readRoots), workspace
-      ], {
-        cwd: workspace,
-        env: {},
-        timeout: limits.timeoutMs,
-        maxBuffer: 1024,
-        ...(signal && { signal })
-      });
-      const observed = parseProbeOutput(stdout, purpose);
-      if (observed.revision === null) return observed;
-      const revision = workspaceDigestFromCommandInputs(stdout);
-      return revision
-        ? { ...observed, revision }
-        : failed("observation_failed", "hash", "unknown");
-    } catch (error) {
-      const subprocess = error as {
-        code?: string;
-        killed?: boolean;
-        stdout?: string;
-      };
-      if (signal?.aborted)
-        return failed("observation_cancelled", "probe_start", "unknown");
-      if (subprocess.stdout) {
-        const result = parseProbeOutput(subprocess.stdout, purpose);
-        if (result.failure !== "observation_failed") return result;
-      }
-      if (subprocess.killed)
-        return failed("observation_timeout", "probe_start", "unknown");
-      if (subprocess.code === "ENOENT")
-        return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
-      if (subprocess.code === "EMFILE" || subprocess.code === "ENFILE")
-        return failed("resource_exhausted", "probe_start", "resource_limit");
-      return failed("observation_failed", "probe_start", "unknown");
-    }
-  });
+    });
 }
 
 /**
@@ -533,178 +525,145 @@ the value follows it, so the entries are ordered by their key -- in the
 code-unit order the Runtime uses everywhere -- rather than by the joined
 "key,value" text an implicit sort would have compared.
 */
-function compareEntriesByKey(
-  left: readonly [string, string],
-  right: readonly [string, string]
-): number {
-  return compareStrings(left[0], right[0]);
+function compareEntriesByKey(left: readonly [string, string], right: readonly [string, string]): number {
+    return compareStrings(left[0], right[0]);
 }
 
 function executionFileIdentity(file: string): readonly string[] {
-  const physical = realpathSync(file);
-  const stat = statSync(physical, { bigint: true });
-  return [
-    physical,
-    stat.dev,
-    stat.ino,
-    stat.mode,
-    stat.size,
-    stat.mtimeNs,
-    stat.ctimeNs,
-    stat.birthtimeNs
-  ].map(String);
+    const physical = realpathSync(file);
+    const stat = statSync(physical, { bigint: true });
+    return [physical, stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs].map(String);
 }
 
 export function commandInputObservation(
-  catalogueRevision: string,
-  commandId: string,
-  definition: CommandDefinition,
-  argv: readonly string[],
-  scope: ApprovedCommandScope,
-  canUseGoalObservation = false
+    catalogueRevision: string,
+    commandId: string,
+    definition: CommandDefinition,
+    argv: readonly string[],
+    scope: ApprovedCommandScope,
+    canUseGoalObservation = false
 ): CommandInputObservation | null {
-  const canCoalesce = definition.coalescing === "verified_inputs";
-  if (!canCoalesce && !canUseGoalObservation) return null;
-  const purpose = canCoalesce
-    ? canUseGoalObservation
-      ? "command_coalescing_and_goal_validation"
-      : "command_coalescing"
-    : "goal_validation";
-  let lastFailure: CommandInputObservationFailure | undefined;
-  let lastDiagnostics = observationDiagnostics(
-    purpose, "execution_identity", "unknown"
-  );
-  const unavailable: CommandInputObservation = {
-    revision: () => Promise.resolve(null),
-    failure: () => "execution_identity_unavailable",
-    diagnostics: () => lastDiagnostics
-  };
-  const effectiveKey = (): string => {
-    const prepared = prepareCommand(scope, definition, argv);
-    return createHash("sha256")
-      .update(
-        JSON.stringify([
-          catalogueRevision,
-          commandId,
-          definition,
-          prepared.executable,
-          prepared.args,
-          prepared.cwd,
-          Object.entries(prepared.env).sort(compareEntriesByKey),
-          [scope.workspace, scope.scratch, scope.cache].map((root) =>
-            realpathSync(root)
-          ),
-          Object.entries(scope.executables)
-            .sort(compareEntriesByKey)
-            .map(([name, file]) => [name, executionFileIdentity(file)]),
-          executionFileIdentity(process.execPath),
-          scope.toolchainRoots.map(executionFileIdentity)
-        ])
-      )
-      .digest("hex");
-  };
-  let key: string;
-  let roots: string[];
-  let node: string;
-  try {
-    key = effectiveKey();
-    roots = [scope.workspace, scope.scratch, scope.cache].map((root) =>
-      realpathSync(root)
-    );
-    node = realpathSync(process.execPath);
-  } catch {
-    return unavailable;
-  }
-  const cache = revisionCache(roots);
-  const probeScope: ApprovedCommandScope = {
-    ...scope,
-    ...(cache && { inputRevisionCacheRoot: cache.directory }),
-    executables: {
-      ...scope.executables,
-      node
-    }
-  };
-  const readRoots = JSON.stringify(commandSandboxReadRoots(
-    scope.workspace, scope.scratch, scope.cache, scope.toolchainRoots
-  ));
-  const observe = async (
-    { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
-    signal: AbortSignal
-  ): Promise<WorkspaceRevisionObservation> => {
-    const probeStartedAt = performance.now();
-    const failed = (
-      failure: CommandInputObservationFailure,
-      stage: CommandInputObservationDiagnostics["stage"],
-      classification: CommandInputObservationDiagnostics["classification"]
-    ): WorkspaceRevisionObservation => ({
-      revision: null,
-      failure,
-      diagnostics: observationDiagnostics(
-        purpose, stage, classification, performance.now() - probeStartedAt
-      )
-    });
-    const probeArgv = [
-      "--input-type=module", "--eval", COMMAND_INPUT_PROBE,
-      String(maxEntries), String(maxBytes), cache?.file ?? "",
-      readRoots, ...roots
-    ];
-    const probeDefinition: CommandDefinition = {
-      description: "Observe the command's complete readable input revision",
-      executable: "node",
-      args: probeArgv,
-      parameters: {},
-      timeoutMs,
-      executionClass: "validation",
-      concurrency: "read_only"
+    const canCoalesce = definition.coalescing === "verified_inputs";
+    if (!canCoalesce && !canUseGoalObservation) return null;
+    const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
+    let lastFailure: CommandInputObservationFailure | undefined;
+    let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
+    const unavailable: CommandInputObservation = {
+        revision: () => Promise.resolve(null),
+        failure: () => "execution_identity_unavailable",
+        diagnostics: () => lastDiagnostics
     };
-    const result = await runApprovedCommand(
-      "input_revision", probeDefinition, probeArgv, probeScope, signal
-    );
-    if (signal.aborted || result.status === "cancelled")
-      return failed("observation_cancelled", "probe_start", "unknown");
-    if (result.status === "timed_out")
-      return failed("observation_timeout", "probe_start", "unknown");
-    if (effectiveKey() !== key)
-      return failed("execution_identity_changed", "execution_identity", "filesystem_race");
-    const observed = parseProbeOutput(result.stdout, purpose);
-    if (observed.failure === "observation_failed" &&
-        result.status === "startup_failure") {
-      return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
+    const effectiveKey = (): string => {
+        const prepared = prepareCommand(scope, definition, argv);
+        return createHash("sha256")
+            .update(
+                JSON.stringify([
+                    catalogueRevision,
+                    commandId,
+                    definition,
+                    prepared.executable,
+                    prepared.args,
+                    prepared.cwd,
+                    Object.entries(prepared.env).sort(compareEntriesByKey),
+                    [scope.workspace, scope.scratch, scope.cache].map((root) => realpathSync(root)),
+                    Object.entries(scope.executables)
+                        .sort(compareEntriesByKey)
+                        .map(([name, file]) => [name, executionFileIdentity(file)]),
+                    executionFileIdentity(process.execPath),
+                    scope.toolchainRoots.map(executionFileIdentity)
+                ])
+            )
+            .digest("hex");
+    };
+    let key: string;
+    let roots: string[];
+    let node: string;
+    try {
+        key = effectiveKey();
+        roots = [scope.workspace, scope.scratch, scope.cache].map((root) => realpathSync(root));
+        node = realpathSync(process.execPath);
+    } catch {
+        return unavailable;
     }
-    return observed;
-  };
-  return {
-    ...(canCoalesce && { coalescingKey: key }),
-    failure: () => lastFailure,
-    diagnostics: () => lastDiagnostics,
-    async revision(signal) {
-      lastFailure = undefined;
-      try {
-        if (signal.aborted) {
-          lastFailure = "observation_cancelled";
-          lastDiagnostics = observationDiagnostics(purpose, "probe_start", "unknown");
-          return null;
+    const cache = revisionCache(roots);
+    const probeScope: ApprovedCommandScope = {
+        ...scope,
+        ...(cache && { inputRevisionCacheRoot: cache.directory }),
+        executables: {
+            ...scope.executables,
+            node
         }
-        if (effectiveKey() !== key) {
-          lastFailure = "execution_identity_changed";
-          lastDiagnostics = observationDiagnostics(
-            purpose, "execution_identity", "filesystem_race"
-          );
-          return null;
+    };
+    const readRoots = JSON.stringify(commandSandboxReadRoots(scope.workspace, scope.scratch, scope.cache, scope.toolchainRoots));
+    const observe = async (
+        { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
+        signal: AbortSignal
+    ): Promise<WorkspaceRevisionObservation> => {
+        const probeStartedAt = performance.now();
+        const failed = (
+            failure: CommandInputObservationFailure,
+            stage: CommandInputObservationDiagnostics["stage"],
+            classification: CommandInputObservationDiagnostics["classification"]
+        ): WorkspaceRevisionObservation => ({
+            revision: null,
+            failure,
+            diagnostics: observationDiagnostics(purpose, stage, classification, performance.now() - probeStartedAt)
+        });
+        const probeArgv = [
+            "--input-type=module",
+            "--eval",
+            COMMAND_INPUT_PROBE,
+            String(maxEntries),
+            String(maxBytes),
+            cache?.file ?? "",
+            readRoots,
+            ...roots
+        ];
+        const probeDefinition: CommandDefinition = {
+            description: "Observe the command's complete readable input revision",
+            executable: "node",
+            args: probeArgv,
+            parameters: {},
+            timeoutMs,
+            executionClass: "validation",
+            concurrency: "read_only"
+        };
+        const result = await runApprovedCommand("input_revision", probeDefinition, probeArgv, probeScope, signal);
+        if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");
+        if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "unknown");
+        if (effectiveKey() !== key) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
+        const observed = parseProbeOutput(result.stdout, purpose);
+        if (observed.failure === "observation_failed" && result.status === "startup_failure") {
+            return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
         }
-        const observation = await observeWithLimits(
-          canUseGoalObservation,
-          purpose,
-          (limits) => observe(limits, signal)
-        );
-        lastFailure = observation.failure;
-        if (observation.diagnostics) lastDiagnostics = observation.diagnostics;
-        return observation.revision;
-      } catch {
-        lastFailure = "observation_error";
-        lastDiagnostics = observationDiagnostics(purpose, "probe_start", "unknown");
-        return null;
-      }
-    }
-  };
+        return observed;
+    };
+    return {
+        ...(canCoalesce && { coalescingKey: key }),
+        failure: () => lastFailure,
+        diagnostics: () => lastDiagnostics,
+        async revision(signal) {
+            lastFailure = undefined;
+            try {
+                if (signal.aborted) {
+                    lastFailure = "observation_cancelled";
+                    lastDiagnostics = observationDiagnostics(purpose, "probe_start", "unknown");
+                    return null;
+                }
+                if (effectiveKey() !== key) {
+                    lastFailure = "execution_identity_changed";
+                    lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "filesystem_race");
+                    return null;
+                }
+                const observation = await observeWithLimits(canUseGoalObservation, purpose, (limits) => observe(limits, signal));
+                lastFailure = observation.failure;
+                if (observation.diagnostics) lastDiagnostics = observation.diagnostics;
+                return observation.revision;
+            } catch {
+                lastFailure = "observation_error";
+                lastDiagnostics = observationDiagnostics(purpose, "probe_start", "unknown");
+                return null;
+            }
+        }
+    };
 }

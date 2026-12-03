@@ -30,16 +30,16 @@ for it is therefore waiting for the page's own controls to be live and not
 merely for the shell around them.
 */
 export function HydrationMarker(): React.JSX.Element {
-  const markerReference = React.useRef<HTMLSpanElement | null>(null);
+    const markerReference = React.useRef<HTMLSpanElement | null>(null);
 
-  React.useEffect(() => {
-    markerReference.current?.setAttribute("data-hydrated", "true");
-  }, []);
+    React.useEffect(() => {
+        markerReference.current?.setAttribute("data-hydrated", "true");
+    }, []);
 
-  return React.createElement("span", {
-    ref: markerReference,
-    hidden: true,
-    "aria-hidden": true,
-    "data-hydration-marker": "true"
-  });
+    return React.createElement("span", {
+        ref: markerReference,
+        hidden: true,
+        "aria-hidden": true,
+        "data-hydration-marker": "true"
+    });
 }

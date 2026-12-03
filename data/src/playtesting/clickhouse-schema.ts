@@ -11,8 +11,7 @@ export const PLAYTEST_LAUNCH_INTENTS_TABLE = "playtest_launch_intents";
 export const PLAYTEST_EPISODES_TABLE = "playtest_episodes";
 export const PLAYTEST_FINDINGS_TABLE = "playtest_findings";
 export const PLAYTEST_REVIEWS_TABLE = "playtest_reviews";
-export const PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE =
-  "playtest_cross_session_syntheses";
+export const PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE = "playtest_cross_session_syntheses";
 export const PLAYTEST_COMPARISONS_TABLE = "playtest_comparisons";
 export const PLAYTEST_BENCHMARKS_TABLE = "playtest_benchmarks";
 export const PLAYTEST_EXPERIMENTS_TABLE = "playtest_experiments";
@@ -120,14 +119,11 @@ ADD COLUMN IF NOT EXISTS fingerprint String
 `;
 
 const ALTER_PLAYTEST_FINDINGS_NULLABLE_FREQUENCY = [
-  "affected_episodes",
-  "total_eligible_episodes",
-  "affected_opportunities",
-  "total_eligible_opportunities"
-].map(
-  (column) =>
-    `ALTER TABLE ${PLAYTEST_FINDINGS_TABLE} MODIFY COLUMN ${column} Nullable(UInt32)`
-);
+    "affected_episodes",
+    "total_eligible_episodes",
+    "affected_opportunities",
+    "total_eligible_opportunities"
+].map((column) => `ALTER TABLE ${PLAYTEST_FINDINGS_TABLE} MODIFY COLUMN ${column} Nullable(UInt32)`);
 
 const CREATE_PLAYTEST_REVIEWS = `
 CREATE TABLE IF NOT EXISTS ${PLAYTEST_REVIEWS_TABLE} (
@@ -231,17 +227,17 @@ ORDER BY (workspace_id, study_id, revision)
 `;
 
 export const PLAYTEST_SCHEMA_STATEMENTS: readonly string[] = [
-  CREATE_PLAYTEST_BATCHES,
-  CREATE_PLAYTEST_LAUNCH_INTENTS,
-  CREATE_PLAYTEST_EPISODES,
-  CREATE_PLAYTEST_FINDINGS,
-  CREATE_PLAYTEST_REVIEWS,
-  CREATE_PLAYTEST_CROSS_SESSION_SYNTHESES,
-  CREATE_PLAYTEST_COMPARISONS,
-  CREATE_PLAYTEST_BENCHMARKS,
-  CREATE_PLAYTEST_EXPERIMENTS,
-  CREATE_PLAYTEST_HUMAN_STUDIES,
-  CREATE_PLAYTEST_HUMAN_SUMMARIES
+    CREATE_PLAYTEST_BATCHES,
+    CREATE_PLAYTEST_LAUNCH_INTENTS,
+    CREATE_PLAYTEST_EPISODES,
+    CREATE_PLAYTEST_FINDINGS,
+    CREATE_PLAYTEST_REVIEWS,
+    CREATE_PLAYTEST_CROSS_SESSION_SYNTHESES,
+    CREATE_PLAYTEST_COMPARISONS,
+    CREATE_PLAYTEST_BENCHMARKS,
+    CREATE_PLAYTEST_EXPERIMENTS,
+    CREATE_PLAYTEST_HUMAN_STUDIES,
+    CREATE_PLAYTEST_HUMAN_SUMMARIES
 ];
 
 /**
@@ -259,107 +255,90 @@ tables up to the canonical schema (fingerprint index and nullable unknown
 prevalence). Safe to apply on already-migrated tables.
 */
 export const PLAYTEST_FINDING_SCHEMA_MIGRATIONS: readonly string[] = [
-  ALTER_PLAYTEST_FINDINGS_ADD_FINGERPRINT,
-  ...ALTER_PLAYTEST_FINDINGS_NULLABLE_FREQUENCY
+    ALTER_PLAYTEST_FINDINGS_ADD_FINGERPRINT,
+    ...ALTER_PLAYTEST_FINDINGS_NULLABLE_FREQUENCY
 ];
 
 /**
 Idempotent follow-up migrations for batch assignment pairing.
 */
-export const PLAYTEST_ASSIGNMENT_SCHEMA_MIGRATIONS: readonly string[] = [
-  ALTER_PLAYTEST_EPISODES_ADD_ASSIGNMENT
-];
+export const PLAYTEST_ASSIGNMENT_SCHEMA_MIGRATIONS: readonly string[] = [ALTER_PLAYTEST_EPISODES_ADD_ASSIGNMENT];
 
 /**
 Keep immutable launch-request timestamps independent of server timezone.
 */
 export const PLAYTEST_LAUNCH_INTENT_SCHEMA_MIGRATIONS: readonly string[] = [
-  `ALTER TABLE ${PLAYTEST_LAUNCH_INTENTS_TABLE} ` +
-    `MODIFY COLUMN created_at DateTime64(3, 'UTC'), ` +
-    `MODIFY COLUMN expires_at DateTime64(3, 'UTC')`
+    `ALTER TABLE ${PLAYTEST_LAUNCH_INTENTS_TABLE} ` +
+        `MODIFY COLUMN created_at DateTime64(3, 'UTC'), ` +
+        `MODIFY COLUMN expires_at DateTime64(3, 'UTC')`
 ];
 
 /**
 Idempotent DDL initialization; errors fail closed as typed unavailability.
 */
-export async function ensurePlaytestSchema(
-  endpoint: string,
-  fetchImpl?: typeof fetch
-): Promise<void> {
-  await Promise.all(
-    PLAYTEST_SCHEMA_STATEMENTS.map(async (statement) => {
-      try {
-        await runParameterizedClickHouseStatement(
-          endpoint,
-          statement,
-          {},
-          {
-            ...(fetchImpl && { fetchImpl })
-          }
-        );
-      } catch (error) {
-        throw new PlaytestSourceUnavailableError(
-          "failed to initialize Playtesting schema",
-          error
-        );
-      }
-    })
-  );
-  await Promise.all(
-    PLAYTEST_ASSIGNMENT_SCHEMA_MIGRATIONS.map(async (statement) => {
-      try {
-        await runParameterizedClickHouseStatement(
-          endpoint,
-          statement,
-          {},
-          {
-            ...(fetchImpl && { fetchImpl })
-          }
-        );
-      } catch (error) {
-        throw new PlaytestSourceUnavailableError(
-          "failed to apply Playtesting assignment schema migration",
-          error
-        );
-      }
-    })
-  );
-  await Promise.all(
-    PLAYTEST_LAUNCH_INTENT_SCHEMA_MIGRATIONS.map(async (statement) => {
-      try {
-        await runParameterizedClickHouseStatement(
-          endpoint,
-          statement,
-          {},
-          {
-            ...(fetchImpl && { fetchImpl })
-          }
-        );
-      } catch (error) {
-        throw new PlaytestSourceUnavailableError(
-          "failed to apply Playtesting launch-intent schema migration",
-          error
-        );
-      }
-    })
-  );
-  await Promise.all(
-    PLAYTEST_FINDING_SCHEMA_MIGRATIONS.map(async (statement) => {
-      try {
-        await runParameterizedClickHouseStatement(
-          endpoint,
-          statement,
-          {},
-          {
-            ...(fetchImpl && { fetchImpl })
-          }
-        );
-      } catch (error) {
-        throw new PlaytestSourceUnavailableError(
-          "failed to apply Playtesting schema migration",
-          error
-        );
-      }
-    })
-  );
+export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof fetch): Promise<void> {
+    await Promise.all(
+        PLAYTEST_SCHEMA_STATEMENTS.map(async (statement) => {
+            try {
+                await runParameterizedClickHouseStatement(
+                    endpoint,
+                    statement,
+                    {},
+                    {
+                        ...(fetchImpl && { fetchImpl })
+                    }
+                );
+            } catch (error) {
+                throw new PlaytestSourceUnavailableError("failed to initialize Playtesting schema", error);
+            }
+        })
+    );
+    await Promise.all(
+        PLAYTEST_ASSIGNMENT_SCHEMA_MIGRATIONS.map(async (statement) => {
+            try {
+                await runParameterizedClickHouseStatement(
+                    endpoint,
+                    statement,
+                    {},
+                    {
+                        ...(fetchImpl && { fetchImpl })
+                    }
+                );
+            } catch (error) {
+                throw new PlaytestSourceUnavailableError("failed to apply Playtesting assignment schema migration", error);
+            }
+        })
+    );
+    await Promise.all(
+        PLAYTEST_LAUNCH_INTENT_SCHEMA_MIGRATIONS.map(async (statement) => {
+            try {
+                await runParameterizedClickHouseStatement(
+                    endpoint,
+                    statement,
+                    {},
+                    {
+                        ...(fetchImpl && { fetchImpl })
+                    }
+                );
+            } catch (error) {
+                throw new PlaytestSourceUnavailableError("failed to apply Playtesting launch-intent schema migration", error);
+            }
+        })
+    );
+    await Promise.all(
+        PLAYTEST_FINDING_SCHEMA_MIGRATIONS.map(async (statement) => {
+            try {
+                await runParameterizedClickHouseStatement(
+                    endpoint,
+                    statement,
+                    {},
+                    {
+                        ...(fetchImpl && { fetchImpl })
+                    }
+                );
+            } catch (error) {
+                throw new PlaytestSourceUnavailableError("failed to apply Playtesting schema migration", error);
+            }
+        })
+    );
 }

@@ -36,7 +36,7 @@ visit the router holds in the least helpful way.
 The navigation item of one resource.
 */
 function navItem(page: Page, section: string) {
-  return page.locator(`[data-nav-item="${section}"]`);
+    return page.locator(`[data-nav-item="${section}"]`);
 }
 
 /**
@@ -47,8 +47,8 @@ document until the page takes it over. Clicking a link while the shell is
 still there would click the shell's copy of the navigation.
 */
 async function openAgentsPage(page: Page): Promise<void> {
-  await page.goto("/agents");
-  await waitForPageContent(page);
+    await page.goto("/agents");
+    await waitForPageContent(page);
 }
 
 /**
@@ -59,72 +59,58 @@ and the spec checks that separately, because a navigation that moves the
 address bar and leaves the old page on the screen is a different failure
 from one that never moves.
 */
-async function navigateTo(
-  page: Page,
-  section: string,
-  heading: string
-): Promise<void> {
-  await navItem(page, section).click();
-  await expect(page).toHaveURL(new RegExp(`${section}$`, "u"));
-  await expect(
-    page.getByRole("heading", { name: heading, level: 1 })
-  ).toBeVisible();
+async function navigateTo(page: Page, section: string, heading: string): Promise<void> {
+    await navItem(page, section).click();
+    await expect(page).toHaveURL(new RegExp(`${section}$`, "u"));
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
 }
 
-test("a click on a page link moves the address bar and the page with it", async ({
-  page
-}) => {
-  await openAgentsPage(page);
+test("a click on a page link moves the address bar and the page with it", async ({ page }) => {
+    await openAgentsPage(page);
 
-  await navigateTo(page, "providers", "Providers");
-  await navigateTo(page, "mcps", "MCPs");
-  await navigateTo(page, "usage", "Usage");
+    await navigateTo(page, "providers", "Providers");
+    await navigateTo(page, "mcps", "MCPs");
+    await navigateTo(page, "usage", "Usage");
 });
 
-test("a destination the router already holds still moves the page", async ({
-  page
-}) => {
-  await openAgentsPage(page);
+test("a destination the router already holds still moves the page", async ({ page }) => {
+    await openAgentsPage(page);
 
-  // The first visit is a destination the router has to fetch. The second is
-  // one it already holds an answer for, and that answer is carried by no
-  // request at all: a navigation that waits for a request there waits for
-  // one that is never going to be made, and the operator's click does
-  // nothing.
-  await navigateTo(page, "providers", "Providers");
-  await navigateTo(page, "agents", "Agents");
-  await navigateTo(page, "providers", "Providers");
+    // The first visit is a destination the router has to fetch. The second is
+    // one it already holds an answer for, and that answer is carried by no
+    // request at all: a navigation that waits for a request there waits for
+    // one that is never going to be made, and the operator's click does
+    // nothing.
+    await navigateTo(page, "providers", "Providers");
+    await navigateTo(page, "agents", "Agents");
+    await navigateTo(page, "providers", "Providers");
 });
 
-test("the page the session started on is still a destination", async ({
-  page
-}) => {
-  await openAgentsPage(page);
+test("the page the session started on is still a destination", async ({ page }) => {
+    await openAgentsPage(page);
 
-  // The router holds the page the session started on in the least helpful
-  // way it holds any page: it is not a prefetched page, and a navigation to
-  // it has to fetch it for itself.
-  await navigateTo(page, "providers", "Providers");
-  await navigateTo(page, "agents", "Agents");
-  await navigateTo(page, "hooks", "Hooks");
-  await navigateTo(page, "agents", "Agents");
+    // The router holds the page the session started on in the least helpful
+    // way it holds any page: it is not a prefetched page, and a navigation to
+    // it has to fetch it for itself.
+    await navigateTo(page, "providers", "Providers");
+    await navigateTo(page, "agents", "Agents");
+    await navigateTo(page, "hooks", "Hooks");
+    await navigateTo(page, "agents", "Agents");
 });
 
-test("a circle through the Console's pages commits every time", async ({
-  page
-}) => {
-  await openAgentsPage(page);
+test("a circle through the Console's pages commits every time", async ({ page }) => {
+    await openAgentsPage(page);
 
-  const circle: ReadonlyArray<readonly [string, string]> = [
-    ["providers", "Providers"],
-    ["mcps", "MCPs"],
-    ["usage", "Usage"],
-    ["agents", "Agents"],
-    ["hooks", "Hooks"],
-    ["providers", "Providers"]
-  ];
+    const circle: ReadonlyArray<readonly [string, string]> = [
+        ["providers", "Providers"],
+        ["mcps", "MCPs"],
+        ["usage", "Usage"],
+        ["agents", "Agents"],
+        ["hooks", "Hooks"],
+        ["providers", "Providers"]
+    ];
 
-  for (const [section, heading] of circle) {
-    await navigateTo(page, section, heading);
-  }
+    for (const [section, heading] of circle) {
+        await navigateTo(page, section, heading);
+    }
 });

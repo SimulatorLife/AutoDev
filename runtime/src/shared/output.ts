@@ -14,12 +14,12 @@ import { format } from "node:util";
 One line of command output, on stdout.
 */
 export function writeLine(...values: unknown[]): void {
-  process.stdout.write(`${format(...values)}\n`);
+    process.stdout.write(`${format(...values)}\n`);
 }
 
 /**
 One line of diagnostics or structured logging, on stderr.
 */
 export function writeErrorLine(...values: unknown[]): void {
-  process.stderr.write(`${format(...values)}\n`);
+    process.stderr.write(`${format(...values)}\n`);
 }

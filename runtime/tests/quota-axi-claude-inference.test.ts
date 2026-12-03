@@ -12,13 +12,7 @@ response block quota-axi parses; nothing reaches a vendor or the Keychain.
 */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -30,13 +24,7 @@ import type { QuotaAxiResponse } from "quota-axi";
 import { isClaudeSubscriptionQuotaRead } from "../src/providers/claude-credential.ts";
 
 const execFileAsync = promisify(execFile);
-const quotaAxi = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "node_modules",
-  ".bin",
-  "quota-axi"
-);
+const quotaAxi = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "node_modules", ".bin", "quota-axi");
 
 const FIVE_HOUR_RESET_S = Math.floor(Date.now() / 1000) + 3600;
 const SEVEN_DAY_RESET_S = Math.floor(Date.now() / 1000) + 3 * 86_400;
@@ -73,63 +61,58 @@ echo OK
 `;
 
 async function readClaude(arguments_: readonly string[]) {
-  const root = mkdtempSync(path.join(tmpdir(), "quota-axi-claude-"));
-  try {
-    const bin = path.join(root, "bin");
-    const preload = path.join(root, "fetch-stub.mjs");
-    writeFileSync(preload, FETCH_STUB);
-    mkdirSync(bin);
-    writeFileSync(path.join(bin, "claude"), FAKE_CLAUDE);
-    // No Keychain item: the env token is the only credential.
-    writeFileSync(path.join(bin, "security"), "#!/bin/sh\nexit 44\n");
-    chmodSync(path.join(bin, "claude"), 0o755);
-    chmodSync(path.join(bin, "security"), 0o755);
-    const environment: NodeJS.ProcessEnv = {
-      HOME: root,
-      PATH: [bin, path.dirname(process.execPath), "/usr/bin", "/bin"].join(
-        path.delimiter
-      ),
-      NODE_OPTIONS: `--import=${preload}`,
-      CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-inference-only"
-    };
-    const { stdout } = await execFileAsync(
-      quotaAxi,
-      ["--json", "--no-credential-refresh", "--provider=claude", ...arguments_],
-      { env: environment, encoding: "utf8" }
-    ).catch((error: { code?: number; stdout?: string }) => {
-      // quota-axi exits 1 when every provider failed, still printing its report.
-      if (error.code !== 1 || error.stdout === undefined) throw error;
-      return { stdout: error.stdout };
-    });
-    const report = JSON.parse(stdout) as QuotaAxiResponse;
-    const claude = report.providers.find(
-      (entry) => entry.provider === "claude"
-    );
-    assert.ok(claude, "quota-axi reports Claude");
-    return claude;
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const root = mkdtempSync(path.join(tmpdir(), "quota-axi-claude-"));
+    try {
+        const bin = path.join(root, "bin");
+        const preload = path.join(root, "fetch-stub.mjs");
+        writeFileSync(preload, FETCH_STUB);
+        mkdirSync(bin);
+        writeFileSync(path.join(bin, "claude"), FAKE_CLAUDE);
+        // No Keychain item: the env token is the only credential.
+        writeFileSync(path.join(bin, "security"), "#!/bin/sh\nexit 44\n");
+        chmodSync(path.join(bin, "claude"), 0o755);
+        chmodSync(path.join(bin, "security"), 0o755);
+        const environment: NodeJS.ProcessEnv = {
+            HOME: root,
+            PATH: [bin, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter),
+            NODE_OPTIONS: `--import=${preload}`,
+            CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-inference-only"
+        };
+        const { stdout } = await execFileAsync(quotaAxi, ["--json", "--no-credential-refresh", "--provider=claude", ...arguments_], {
+            env: environment,
+            encoding: "utf8"
+        }).catch((error: { code?: number; stdout?: string }) => {
+            // quota-axi exits 1 when every provider failed, still printing its report.
+            if (error.code !== 1 || error.stdout === undefined) throw error;
+            return { stdout: error.stdout };
+        });
+        const report = JSON.parse(stdout) as QuotaAxiResponse;
+        const claude = report.providers.find((entry) => entry.provider === "claude");
+        assert.ok(claude, "quota-axi reports Claude");
+        return claude;
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 }
 
 test("a 429 from the usage endpoint falls through to the inference reading", async () => {
-  const claude = await readClaude(["--allow-claude-inference", "--full"]);
+    const claude = await readClaude(["--allow-claude-inference", "--full"]);
 
-  assert.equal(claude.state.status, "fresh");
-  assert.equal(isClaudeSubscriptionQuotaRead(claude), true, "the installed collector exposes the selected env-token inference source");
-  assert.deepEqual(
-    claude.windows.map((window) => [window.id, window.percentRemaining]),
-    [
-      ["five_hour", 75],
-      ["seven_day", 60]
-    ]
-  );
+    assert.equal(claude.state.status, "fresh");
+    assert.equal(isClaudeSubscriptionQuotaRead(claude), true, "the installed collector exposes the selected env-token inference source");
+    assert.deepEqual(
+        claude.windows.map((window) => [window.id, window.percentRemaining]),
+        [
+            ["five_hour", 75],
+            ["seven_day", 60]
+        ]
+    );
 });
 
 test("without inference allowed, a 429 is still reported as rate limited", async () => {
-  const claude = await readClaude([]);
+    const claude = await readClaude([]);
 
-  assert.equal(claude.state.status, "rate_limited");
-  assert.equal(claude.windows.length, 0);
-  assert.ok(claude.state.retryAfter, "the vendor's retry moment is kept");
+    assert.equal(claude.state.status, "rate_limited");
+    assert.equal(claude.windows.length, 0);
+    assert.ok(claude.state.retryAfter, "the vendor's retry moment is kept");
 });

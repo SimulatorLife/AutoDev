@@ -1,46 +1,32 @@
-import type {
-  PlaytestEpisode,
-  PlaytestExecutionProvenance,
-  PlaytestGameOutcomeKind
-} from "@simulatorlife/autodev-core";
+import type { PlaytestEpisode, PlaytestExecutionProvenance, PlaytestGameOutcomeKind } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import {
-  NOT_OBSERVED_LABEL,
-  NOT_OBSERVED_STATUS,
-  StatusBadge
-} from "../../components/status/StatusBadge.ts";
-import {
-  buildLabel,
-  cohortLabel,
-  executionModeLabel,
-  executionStateLabel,
-  executionStateTone,
-  gameOutcomeBadgeLabel,
-  policyLabel
+    buildLabel,
+    cohortLabel,
+    executionModeLabel,
+    executionStateLabel,
+    executionStateTone,
+    gameOutcomeBadgeLabel,
+    policyLabel
 } from "./playtesting-labels.ts";
 
 const LOOP_GUARD_STOP_REASON = "loop-guard" as const;
 
-export function executionSourceSummary(
-  provenance: PlaytestExecutionProvenance
-): string {
-  const { source } = provenance;
-  const repository = source.repository ? ` · ${source.repository}` : "";
-  const target = source.targetOrigin ? ` · ${source.targetOrigin}` : "";
-  return `${source.kind}${repository}${target} · ${buildLabel(source)}`;
+export function executionSourceSummary(provenance: PlaytestExecutionProvenance): string {
+    const { source } = provenance;
+    const repository = source.repository ? ` · ${source.repository}` : "";
+    const target = source.targetOrigin ? ` · ${source.targetOrigin}` : "";
+    return `${source.kind}${repository}${target} · ${buildLabel(source)}`;
 }
 
 /**
 Render an absent engine scenario honestly for URL-driven visual episodes.
 */
-export function episodeScenarioLabel(
-  episode: Pick<PlaytestEpisode, "identity" | "executionProvenance">
-): string {
-  if (episode.identity.scenarioId) return episode.identity.scenarioId;
-  return episode.executionProvenance.mode === "autonomous-visual"
-    ? "Visual exploration"
-    : "Scenario not recorded";
+export function episodeScenarioLabel(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance">): string {
+    if (episode.identity.scenarioId) return episode.identity.scenarioId;
+    return episode.executionProvenance.mode === "autonomous-visual" ? "Visual exploration" : "Scenario not recorded";
 }
 
 /**
@@ -54,8 +40,8 @@ rounded to the millisecond it was measured in and grouped, so that
 unmeasured duration says so rather than showing a zero.
 */
 export function durationLabel(milliseconds: number | null): string {
-  if (milliseconds === null) return NOT_OBSERVED_LABEL;
-  return `${Math.round(milliseconds).toLocaleString("en-US")} ms`;
+    if (milliseconds === null) return NOT_OBSERVED_LABEL;
+    return `${Math.round(milliseconds).toLocaleString("en-US")} ms`;
 }
 
 /**
@@ -65,30 +51,20 @@ The termination reason is part of the badge because the episode state
 alone cannot say which limit cut a truncated episode short, nor that the
 runtime refused the episode's action.
 */
-export function executionStatusBadge(
-  status: PlaytestEpisode["status"],
-  terminationReason?: string | null
-): React.JSX.Element {
-  return React.createElement(StatusBadge, {
-    status: executionStateTone(status, terminationReason),
-    label: executionStateLabel(status, terminationReason)
-  });
+export function executionStatusBadge(status: PlaytestEpisode["status"], terminationReason?: string | null): React.JSX.Element {
+    return React.createElement(StatusBadge, {
+        status: executionStateTone(status, terminationReason),
+        label: executionStateLabel(status, terminationReason)
+    });
 }
 
-export function gameOutcomeBadge(
-  value: PlaytestGameOutcomeKind
-): React.JSX.Element {
-  const variant =
-    value === "win"
-      ? "valid"
-      : value === "unknown"
-        ? NOT_OBSERVED_STATUS
-        : "unavailable";
-  return React.createElement(StatusBadge, {
-    status: variant,
-    label: gameOutcomeBadgeLabel(value),
-    title: "Game outcome is separate from playtest execution status."
-  });
+export function gameOutcomeBadge(value: PlaytestGameOutcomeKind): React.JSX.Element {
+    const variant = value === "win" ? "valid" : value === "unknown" ? NOT_OBSERVED_STATUS : "unavailable";
+    return React.createElement(StatusBadge, {
+        status: variant,
+        label: gameOutcomeBadgeLabel(value),
+        title: "Game outcome is separate from playtest execution status."
+    });
 }
 
 /**
@@ -98,20 +74,15 @@ The fields here are the ones that tell one session from another: the
 execution mode, the decision backend, how much of the episode ran, the
 persona, and the build the session actually ran against.
 */
-export function sessionMetaLine(
-  episode: Pick<
-    PlaytestEpisode,
-    "identity" | "executionProvenance" | "policyCohort" | "stepCount"
-  >
-): string {
-  const steps = `${String(episode.stepCount)} ${episode.stepCount === 1 ? "step" : "steps"}`;
-  return [
-    executionModeLabel(episode.executionProvenance.mode),
-    policyLabel(episode.identity.policyId),
-    cohortLabel(episode.policyCohort),
-    steps,
-    executionSourceSummary(episode.executionProvenance)
-  ].join(" · ");
+export function sessionMetaLine(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance" | "policyCohort" | "stepCount">): string {
+    const steps = `${String(episode.stepCount)} ${episode.stepCount === 1 ? "step" : "steps"}`;
+    return [
+        executionModeLabel(episode.executionProvenance.mode),
+        policyLabel(episode.identity.policyId),
+        cohortLabel(episode.policyCohort),
+        steps,
+        executionSourceSummary(episode.executionProvenance)
+    ].join(" · ");
 }
 
 /**
@@ -123,9 +94,9 @@ own: how many claims the analyst asserted, how many observations it made,
 and how many findings it raised.
 */
 export interface SessionAnalysis {
-  readonly hypotheses: number;
-  readonly observations: number;
-  readonly findings: number;
+    readonly hypotheses: number;
+    readonly observations: number;
+    readonly findings: number;
 }
 
 /**
@@ -134,14 +105,12 @@ The analysis line under a session row.
 Null when the workspace's reviews could not be read: a row must not say
 "no analyst review" when nobody looked.
 */
-export function sessionAnalysisLine(
-  analysis: SessionAnalysis | null
-): string | null {
-  if (analysis === null) return null;
-  const hypotheses = `${String(analysis.hypotheses)} ${analysis.hypotheses === 1 ? "hypothesis" : "hypotheses"}`;
-  const observations = `${String(analysis.observations)} ${analysis.observations === 1 ? "observation" : "observations"}`;
-  const findings = `${String(analysis.findings)} ${analysis.findings === 1 ? "finding" : "findings"}`;
-  return `Analysed · ${hypotheses} · ${observations} · ${findings}`;
+export function sessionAnalysisLine(analysis: SessionAnalysis | null): string | null {
+    if (analysis === null) return null;
+    const hypotheses = `${String(analysis.hypotheses)} ${analysis.hypotheses === 1 ? "hypothesis" : "hypotheses"}`;
+    const observations = `${String(analysis.observations)} ${analysis.observations === 1 ? "observation" : "observations"}`;
+    const findings = `${String(analysis.findings)} ${analysis.findings === 1 ? "finding" : "findings"}`;
+    return `Analysed · ${hypotheses} · ${observations} · ${findings}`;
 }
 
 /**
@@ -156,73 +125,55 @@ export const NO_ANALYSIS_LABEL = "No analyst review recorded";
 /**
 Prefer the decision that stopped an incomplete episode over its first step.
 */
-export function defaultEpisodeInspectionStep(
-  episode: Pick<PlaytestEpisode, "status" | "stepCount" | "termination">
-): number | null {
-  if (
-    episode.termination.reason === LOOP_GUARD_STOP_REASON &&
-    episode.termination.step !== null
-  ) {
-    return episode.termination.step;
-  }
-  return episode.status !== "completed" && episode.stepCount > 0
-    ? episode.stepCount - 1
-    : null;
+export function defaultEpisodeInspectionStep(episode: Pick<PlaytestEpisode, "status" | "stepCount" | "termination">): number | null {
+    if (episode.termination.reason === LOOP_GUARD_STOP_REASON && episode.termination.step !== null) {
+        return episode.termination.step;
+    }
+    return episode.status !== "completed" && episode.stepCount > 0 ? episode.stepCount - 1 : null;
 }
 
 /**
 The loop guard's unexecuted decision is recorded just beyond stepCount.
 */
-function episodeTraceContainsStep(
-  episode: Pick<PlaytestEpisode, "stepCount" | "termination">,
-  step: number
-): boolean {
-  return (
-    Number.isSafeInteger(step) &&
-    step >= 0 &&
-    (step < episode.stepCount ||
-      (episode.termination.reason === LOOP_GUARD_STOP_REASON &&
-        episode.termination.step === step))
-  );
+function episodeTraceContainsStep(episode: Pick<PlaytestEpisode, "stepCount" | "termination">, step: number): boolean {
+    return (
+        Number.isSafeInteger(step) &&
+        step >= 0 &&
+        (step < episode.stepCount || (episode.termination.reason === LOOP_GUARD_STOP_REASON && episode.termination.step === step))
+    );
 }
 
 export type PlaytestingEpisodeTraceWindowPlan =
-  | { readonly kind: "none" }
-  | { readonly kind: "outside-range" }
-  | {
-      readonly kind: "window";
-      readonly artifactId: string;
-      readonly startStep: number;
-      readonly endStep: number;
-    };
+    | { readonly kind: "none" }
+    | { readonly kind: "outside-range" }
+    | {
+          readonly kind: "window";
+          readonly artifactId: string;
+          readonly startStep: number;
+          readonly endStep: number;
+      };
 
 /**
 Include the loop-guard's unexecuted decision just beyond executed stepCount.
 */
 export function planEpisodeTraceWindow(
-  episode: Pick<PlaytestEpisode, "trace" | "stepCount" | "termination">,
-  requestedStep: number
+    episode: Pick<PlaytestEpisode, "trace" | "stepCount" | "termination">,
+    requestedStep: number
 ): PlaytestingEpisodeTraceWindowPlan {
-  if (episode.trace === null) return { kind: "none" };
-  if (
-    episode.stepCount === 0 &&
-    episode.termination.reason !== LOOP_GUARD_STOP_REASON
-  ) {
-    return { kind: "none" };
-  }
-  if (!episodeTraceContainsStep(episode, requestedStep)) {
-    return { kind: "outside-range" };
-  }
-  const startStep = Math.max(0, requestedStep - 5);
-  const lastStep =
-    episode.termination.reason === LOOP_GUARD_STOP_REASON &&
-    episode.termination.step !== null
-      ? episode.termination.step
-      : episode.stepCount - 1;
-  return {
-    kind: "window",
-    artifactId: episode.trace.id,
-    startStep,
-    endStep: Math.max(startStep, Math.min(lastStep, requestedStep + 5))
-  };
+    if (episode.trace === null) return { kind: "none" };
+    if (episode.stepCount === 0 && episode.termination.reason !== LOOP_GUARD_STOP_REASON) {
+        return { kind: "none" };
+    }
+    if (!episodeTraceContainsStep(episode, requestedStep)) {
+        return { kind: "outside-range" };
+    }
+    const startStep = Math.max(0, requestedStep - 5);
+    const lastStep =
+        episode.termination.reason === LOOP_GUARD_STOP_REASON && episode.termination.step !== null ? episode.termination.step : episode.stepCount - 1;
+    return {
+        kind: "window",
+        artifactId: episode.trace.id,
+        startStep,
+        endStep: Math.max(startStep, Math.min(lastStep, requestedStep + 5))
+    };
 }

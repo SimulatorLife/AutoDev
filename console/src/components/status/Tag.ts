@@ -20,13 +20,13 @@ category and is squared to a 4px radius so the two never read as the same
 kind of thing in a dense table.
 */
 export const TAG_SHAPE =
-  // `whitespace-nowrap` is implied by `truncate` and is spelled out anyway,
-  // because it is a decision rather than a default: a chip that breaks
-  // mid-identifier trades one defect for another, and the earlier fix for a
-  // crowded row was `flex-wrap` on the row, not letting the chip squish. Stated
-  // here so the next reader sees the rule instead of inferring it from a
-  // shorthand.
-  "block max-w-full truncate whitespace-nowrap rounded border px-2 py-0.5 text-xs";
+    // `whitespace-nowrap` is implied by `truncate` and is spelled out anyway,
+    // because it is a decision rather than a default: a chip that breaks
+    // mid-identifier trades one defect for another, and the earlier fix for a
+    // crowded row was `flex-wrap` on the row, not letting the chip squish. Stated
+    // here so the next reader sees the rule instead of inferring it from a
+    // shorthand.
+    "block max-w-full truncate whitespace-nowrap rounded border px-2 py-0.5 text-xs";
 
 /**
 A tag, which titles itself.
@@ -67,52 +67,45 @@ still wraps between items in its container; it can additionally break onto a
 second line rather than cutting itself, which is the `tokens` align's own
 documented behaviour for a token too wide for its cell.
 */
-const TAG_WRAP_SHAPE =
-  "block max-w-full whitespace-normal break-words rounded border px-2 py-0.5 text-xs";
+const TAG_WRAP_SHAPE = "block max-w-full whitespace-normal break-words rounded border px-2 py-0.5 text-xs";
 
 export interface TagProperties {
-  /**
+    /**
   The identifier or category. Also becomes the title.
   */
-  readonly children: string;
-  /**
+    readonly children: string;
+    /**
   Colour and typography only; the shape is not the caller's to change.
   */
-  readonly className?: string | undefined;
-  /**
+    readonly className?: string | undefined;
+    /**
   Let the chip's own text break instead of truncating.
   
   For a chip that carries a measurement. The default truncates, which is right
   for an identifier whose prefix still identifies it and wrong for a reading
   whose tail is a separate piece of the same fact.
   */
-  readonly wrap?: boolean | undefined;
-  /**
+    readonly wrap?: boolean | undefined;
+    /**
   Overrides the title. Pass `null` for a tag whose visible text is its own
   answer and whose tooltip would add nothing.
   */
-  readonly title?: string | null | undefined;
-  /**
+    readonly title?: string | null | undefined;
+    /**
   Extra attributes, for state flags the Console asserts on.
   */
-  readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
+    readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
 }
 
-export function Tag({
-  children,
-  className,
-  wrap = false,
-  title,
-  dataAttributes
-}: TagProperties): React.JSX.Element {
-  return React.createElement(
-    "span",
-    {
-      className: `${wrap ? TAG_WRAP_SHAPE : TAG_SHAPE}${className === undefined ? "" : ` ${className}`}`,
-      ...(title !== null && { title: title ?? children }),
-      "data-tag": "true",
-      ...dataAttributes
-    },
-    children
-  );
+export function Tag({ children, className, wrap = false, title, dataAttributes }: TagProperties): React.JSX.Element {
+    return React.createElement(
+        "span",
+        {
+            className: `${wrap ? TAG_WRAP_SHAPE : TAG_SHAPE}${className === undefined ? "" : ` ${className}`}`,
+            ...(title !== null && { title: title ?? children }),
+            "data-tag": "true",
+            ...dataAttributes
+        },
+        children
+    );
 }

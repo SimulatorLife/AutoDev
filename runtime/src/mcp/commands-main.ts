@@ -9,63 +9,38 @@ the approved catalogue cannot be established, the server refuses to start.
 */
 import { createHash } from "node:crypto";
 import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readSync,
-  realpathSync,
-  rmdirSync,
-  statSync,
-  unlinkSync
+    closeSync,
+    constants,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readdirSync,
+    readSync,
+    realpathSync,
+    rmdirSync,
+    statSync,
+    unlinkSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import {
-  isPathWithin,
-  pathsOverlap,
-  resolvePathWithExistingAncestor
-} from "@simulatorlife/autodev-data/files";
+import { isPathWithin, pathsOverlap, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
-import {
-  readProcessStartIdentitySync
-} from "./command-process-tree.ts";
-import {
-  recordLeaseTransition,
-  SUPERVISED_NOT_STARTED_KEY,
-  SUPERVISED_SETTLED_KEY
-} from "./command-recovery-record.ts";
+import { readProcessStartIdentitySync } from "./command-process-tree.ts";
+import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
-import {
-  type CommandCatalogue,
-  isPackageRegistryRequired,
-  parseCommandCatalogueText
-} from "./commands-catalogue.ts";
-import {
-  type ApprovedCommandScope,
-  commandWorkspaceKey,
-  resolveTrustedExecutables
-} from "./commands-execution.ts";
+import { type CommandCatalogue, isPackageRegistryRequired, parseCommandCatalogueText } from "./commands-catalogue.ts";
+import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
-import {
-  type CommandWorkspaceLease,
-  createCommandsMcpServer,
-  effectiveCommands
-} from "./commands-server.ts";
-import {
-  configureCommandExecutionTelemetry,
-  shutdownTelemetry
-} from "./mcp-telemetry.ts";
+import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands } from "./commands-server.ts";
+import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
 
 /**
 The environment variable that names the role this server serves.
@@ -90,10 +65,10 @@ The approved catalogue's file name inside the Runtime's config directory.
 export const APPROVED_CATALOGUE_FILE = "commands.json";
 
 class CommandsAdmissionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CommandsAdmissionError";
-  }
+    constructor(message: string) {
+        super(message);
+        this.name = "CommandsAdmissionError";
+    }
 }
 
 /**
@@ -105,52 +80,40 @@ rather than implied: when AutoDev itself is the workspace, the checkout's
 copy of the catalogue is editable by the very agent it authorizes, and the
 only safe answer is to refuse.
 */
-export function approvedCataloguePath(
-  moduleDirectory: string,
-  workspace: string
-): string {
-  const root = resolveRuntimeSourceRoot(moduleDirectory);
-  const configDirectory = path.join(root, "config");
-  // Both paths are compared in their physical form: a symlinked spelling of
-  // the same directory is the same directory, and a spelling that hides it
-  // must not be able to slip past the check.
-  if (lstatSync(configDirectory).isSymbolicLink()) {
-    throw new CommandsAdmissionError(
-      "The approved command catalogue directory must not be a symbolic link."
-    );
-  }
-  const catalogueDirectory = realpathSync(configDirectory);
-  const catalogue = path.join(catalogueDirectory, APPROVED_CATALOGUE_FILE);
-  // Resolve the file too, not just its parent. A link to an editable
-  // catalogue must never be treated as an approved installed revision.
-  let resolvedCatalogue: string;
-  try {
-    resolvedCatalogue = realpathSync(catalogue);
-  } catch {
-    throw new CommandsAdmissionError(
-      "The approved command catalogue is unavailable."
-    );
-  }
-  let workspaceRoot: string;
-  try {
-    workspaceRoot = realpathSync(workspace);
-  } catch {
-    workspaceRoot = path.resolve(workspace);
-  }
-  if (
-    isPathWithin(workspaceRoot, catalogue) ||
-    isPathWithin(workspaceRoot, resolvedCatalogue)
-  ) {
-    throw new CommandsAdmissionError(
-      "The approved command catalogue resolves inside the authorized workspace; an agent that can edit it would be editing its own authority. Install the Runtime and run the command surface from the installed configuration."
-    );
-  }
-  if (resolvedCatalogue !== catalogue) {
-    throw new CommandsAdmissionError(
-      "The approved command catalogue must not be a symbolic link."
-    );
-  }
-  return catalogue;
+export function approvedCataloguePath(moduleDirectory: string, workspace: string): string {
+    const root = resolveRuntimeSourceRoot(moduleDirectory);
+    const configDirectory = path.join(root, "config");
+    // Both paths are compared in their physical form: a symlinked spelling of
+    // the same directory is the same directory, and a spelling that hides it
+    // must not be able to slip past the check.
+    if (lstatSync(configDirectory).isSymbolicLink()) {
+        throw new CommandsAdmissionError("The approved command catalogue directory must not be a symbolic link.");
+    }
+    const catalogueDirectory = realpathSync(configDirectory);
+    const catalogue = path.join(catalogueDirectory, APPROVED_CATALOGUE_FILE);
+    // Resolve the file too, not just its parent. A link to an editable
+    // catalogue must never be treated as an approved installed revision.
+    let resolvedCatalogue: string;
+    try {
+        resolvedCatalogue = realpathSync(catalogue);
+    } catch {
+        throw new CommandsAdmissionError("The approved command catalogue is unavailable.");
+    }
+    let workspaceRoot: string;
+    try {
+        workspaceRoot = realpathSync(workspace);
+    } catch {
+        workspaceRoot = path.resolve(workspace);
+    }
+    if (isPathWithin(workspaceRoot, catalogue) || isPathWithin(workspaceRoot, resolvedCatalogue)) {
+        throw new CommandsAdmissionError(
+            "The approved command catalogue resolves inside the authorized workspace; an agent that can edit it would be editing its own authority. Install the Runtime and run the command surface from the installed configuration."
+        );
+    }
+    if (resolvedCatalogue !== catalogue) {
+        throw new CommandsAdmissionError("The approved command catalogue must not be a symbolic link.");
+    }
+    return catalogue;
 }
 
 /**
@@ -161,64 +124,40 @@ directory must also be protected by the Runtime admission boundary.
 const MAX_CATALOGUE_BYTES = 1024 * 1024;
 
 export function readApprovedCatalogue(cataloguePath: string): string {
-  if (lstatSync(path.dirname(cataloguePath)).isSymbolicLink()) {
-    throw new CommandsAdmissionError(
-      "The approved command catalogue directory must not be a symbolic link."
-    );
-  }
-  const descriptor = openSync(
-    cataloguePath,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-  );
-  try {
-    const stat = fstatSync(descriptor);
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1 ||
-      (stat.mode & 0o022) !== 0 ||
-      (process.getuid && stat.uid !== process.getuid())
-    ) {
-      throw new CommandsAdmissionError(
-        "The approved command catalogue is not a protected regular file."
-      );
+    if (lstatSync(path.dirname(cataloguePath)).isSymbolicLink()) {
+        throw new CommandsAdmissionError("The approved command catalogue directory must not be a symbolic link.");
     }
-    if (stat.size > MAX_CATALOGUE_BYTES) {
-      throw new CommandsAdmissionError(
-        "The approved command catalogue exceeds its size limit."
-      );
+    const descriptor = openSync(cataloguePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const stat = fstatSync(descriptor);
+        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o022) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+            throw new CommandsAdmissionError("The approved command catalogue is not a protected regular file.");
+        }
+        if (stat.size > MAX_CATALOGUE_BYTES) {
+            throw new CommandsAdmissionError("The approved command catalogue exceeds its size limit.");
+        }
+        // Bound reads even if the file grows between fstat and read.
+        const buffer = Buffer.alloc(Math.min(stat.size + 1, MAX_CATALOGUE_BYTES + 1));
+        let bytes = 0;
+        while (bytes < buffer.length) {
+            const count = readSync(descriptor, buffer, bytes, buffer.length - bytes, null);
+            if (count === 0) break;
+            bytes += count;
+        }
+        if (bytes !== stat.size) {
+            throw new CommandsAdmissionError("The approved command catalogue changed during read.");
+        }
+        return buffer.toString("utf8", 0, bytes);
+    } finally {
+        closeSync(descriptor);
     }
-    // Bound reads even if the file grows between fstat and read.
-    const buffer = Buffer.alloc(
-      Math.min(stat.size + 1, MAX_CATALOGUE_BYTES + 1)
-    );
-    let bytes = 0;
-    while (bytes < buffer.length) {
-      const count = readSync(
-        descriptor,
-        buffer,
-        bytes,
-        buffer.length - bytes,
-        null
-      );
-      if (count === 0) break;
-      bytes += count;
-    }
-    if (bytes !== stat.size) {
-      throw new CommandsAdmissionError(
-        "The approved command catalogue changed during read."
-      );
-    }
-    return buffer.toString("utf8", 0, bytes);
-  } finally {
-    closeSync(descriptor);
-  }
 }
 
 /**
 The digest of the approved catalogue, which is what revocation is judged on.
 */
 export function catalogueDigest(content: string): string {
-  return `sha256:${createHash("sha256").update(content).digest("hex")}`;
+    return `sha256:${createHash("sha256").update(content).digest("hex")}`;
 }
 
 /**
@@ -229,29 +168,28 @@ revokes this grant permanently once observed. The command server checks
 active executions periodically as well as at lifecycle requests.
 */
 export function createApprovedCatalogueGrant(cataloguePath: string): {
-  readonly digest: string;
-  readonly catalogue: CommandCatalogue;
-  isAuthorized(): boolean;
+    readonly digest: string;
+    readonly catalogue: CommandCatalogue;
+    isAuthorized(): boolean;
 } {
-  const content = readApprovedCatalogue(cataloguePath);
-  const digest = catalogueDigest(content);
-  const catalogue = parseCommandCatalogueText(content);
-  let isRevoked = false;
-  return {
-    digest,
-    catalogue,
-    isAuthorized(): boolean {
-      if (!isRevoked) {
-        try {
-          isRevoked =
-            catalogueDigest(readApprovedCatalogue(cataloguePath)) !== digest;
-        } catch {
-          isRevoked = true;
+    const content = readApprovedCatalogue(cataloguePath);
+    const digest = catalogueDigest(content);
+    const catalogue = parseCommandCatalogueText(content);
+    let isRevoked = false;
+    return {
+        digest,
+        catalogue,
+        isAuthorized(): boolean {
+            if (!isRevoked) {
+                try {
+                    isRevoked = catalogueDigest(readApprovedCatalogue(cataloguePath)) !== digest;
+                } catch {
+                    isRevoked = true;
+                }
+            }
+            return !isRevoked;
         }
-      }
-      return !isRevoked;
-    }
-  };
+    };
 }
 
 /**
@@ -259,67 +197,41 @@ Validate state directories using the same ownership and physical-path rules
 for leases, scratch and cache. A Runtime run directory may be readable by
 other users, but never writable by them; command-private children are 0700.
 */
-function commandDirectoryIdentity(
-  directory: string,
-  privateDirectory: boolean
-) {
-  const stat = lstatSync(directory);
-  if (
-    !stat.isDirectory() ||
-    (stat.mode & (privateDirectory ? 0o077 : 0o022)) !== 0 ||
-    (process.getuid && stat.uid !== process.getuid())
-  ) {
-    throw new CommandsAdmissionError(
-      "Command state directory must be private and must not redirect."
-    );
-  }
-  return stat;
+function commandDirectoryIdentity(directory: string, privateDirectory: boolean) {
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || (stat.mode & (privateDirectory ? 0o077 : 0o022)) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+        throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
+    }
+    return stat;
 }
 
-function ensureCommandRunDirectory(
-  runDirectory: string,
-  workspace?: string
-): string {
-  if (!path.isAbsolute(runDirectory)) {
-    throw new CommandsAdmissionError(
-      "Command state directory must be absolute."
-    );
-  }
-  const absolute = path.resolve(runDirectory);
-  // A not-yet-created run directory has no realpath. Resolve its nearest
-  // existing ancestor first, so even /tmp aliases and redirected parents
-  // cannot cause us to create command state inside an admitted workspace.
-  const physicalRun = resolvePathWithExistingAncestor(absolute);
-  if (workspace && pathsOverlap(physicalRun, workspace)) {
-    throw new CommandsAdmissionError(
-      "Command state directory overlaps the authorized workspace."
-    );
-  }
-  mkdirSync(absolute, { recursive: true, mode: 0o700 });
-  commandDirectoryIdentity(absolute, false);
-  if (realpathSync(absolute) !== physicalRun) {
-    throw new CommandsAdmissionError(
-      "Command state directory changed during admission."
-    );
-  }
-  return physicalRun;
+function ensureCommandRunDirectory(runDirectory: string, workspace?: string): string {
+    if (!path.isAbsolute(runDirectory)) {
+        throw new CommandsAdmissionError("Command state directory must be absolute.");
+    }
+    const absolute = path.resolve(runDirectory);
+    // A not-yet-created run directory has no realpath. Resolve its nearest
+    // existing ancestor first, so even /tmp aliases and redirected parents
+    // cannot cause us to create command state inside an admitted workspace.
+    const physicalRun = resolvePathWithExistingAncestor(absolute);
+    if (workspace && pathsOverlap(physicalRun, workspace)) {
+        throw new CommandsAdmissionError("Command state directory overlaps the authorized workspace.");
+    }
+    mkdirSync(absolute, { recursive: true, mode: 0o700 });
+    commandDirectoryIdentity(absolute, false);
+    if (realpathSync(absolute) !== physicalRun) {
+        throw new CommandsAdmissionError("Command state directory changed during admission.");
+    }
+    return physicalRun;
 }
 
-function sameDirectory(
-  directory: string,
-  identity: ReturnType<typeof commandDirectoryIdentity>,
-  privateDirectory = false
-): boolean {
-  try {
-    const current = commandDirectoryIdentity(directory, privateDirectory);
-    return (
-      realpathSync(directory) === directory &&
-      current.dev === identity.dev &&
-      current.ino === identity.ino
-    );
-  } catch {
-    return false;
-  }
+function sameDirectory(directory: string, identity: ReturnType<typeof commandDirectoryIdentity>, privateDirectory = false): boolean {
+    try {
+        const current = commandDirectoryIdentity(directory, privateDirectory);
+        return realpathSync(directory) === directory && current.dev === identity.dev && current.ino === identity.ino;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -331,13 +243,13 @@ may name the command root). Only explicit settlement evidence establishes
 that the executor finished its descendant cleanup.
 */
 interface CommandLeaseRecord {
-  readonly holder: number;
-  readonly holderStart: string | null;
-  readonly command: number | null;
-  readonly commandStart: string | null;
-  readonly prepared: boolean;
-  readonly settled: boolean;
-  readonly cleanupUncertain: boolean;
+    readonly holder: number;
+    readonly holderStart: string | null;
+    readonly command: number | null;
+    readonly commandStart: string | null;
+    readonly prepared: boolean;
+    readonly settled: boolean;
+    readonly cleanupUncertain: boolean;
 }
 
 /**
@@ -351,8 +263,8 @@ does not establish that its detached descendants have exited.
 type CommandLeaseState = "held" | "abandoned" | "unverifiable";
 
 export interface CommandLeaseReport extends CommandLeaseAssessment {
-  readonly workspaceKey: string;
-  readonly recoveryGuardPresent: boolean;
+    readonly workspaceKey: string;
+    readonly recoveryGuardPresent: boolean;
 }
 
 const LEASE_PROCESS_ID = /^[0-9]+$/u;
@@ -374,12 +286,12 @@ const MAX_LEASE_BYTES = 1024;
 const LEASE_RECOVERY_SUFFIX = ".recovery";
 
 function leaseRecoveryGuardPresent(lockPath: string): boolean {
-  try {
-    lstatSync(`${lockPath}${LEASE_RECOVERY_SUFFIX}`);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
-  }
+    try {
+        lstatSync(`${lockPath}${LEASE_RECOVERY_SUFFIX}`);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    }
 }
 
 /**
@@ -389,21 +301,21 @@ Fails closed (`true`) if the OS process table cannot be read while `kill(pid, 0)
 reports a live PID.
 */
 function isProcessAlive(pid: number, expectedStart: string | null = null): boolean {
-  let isExists = false;
-  try {
-    process.kill(pid, 0);
-    isExists = true;
-  } catch (error) {
-    isExists = (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-  if (!isExists) return false;
-  if (!expectedStart) return true;
-  try {
-    const currentStart = readProcessStartIdentitySync(pid);
-    return currentStart !== null && currentStart === expectedStart;
-  } catch {
-    return true;
-  }
+    let isExists = false;
+    try {
+        process.kill(pid, 0);
+        isExists = true;
+    } catch (error) {
+        isExists = (error as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+    if (!isExists) return false;
+    if (!expectedStart) return true;
+    try {
+        const currentStart = readProcessStartIdentitySync(pid);
+        return currentStart !== null && currentStart === expectedStart;
+    } catch {
+        return true;
+    }
 }
 
 /**
@@ -413,229 +325,179 @@ A record this cannot read is one whose provenance is unknown, and a lease
 whose provenance is unknown is never reclaimed.
 */
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
-  let holder: number | null = null;
-  let holderStart: string | null = null;
-  let command: number | null = null;
-  let commandStart: string | null = null;
-  let isPrepared = false;
-  let isSettled = false;
-  let isSupervisedSettled = false;
-  let isSupervisedNotStarted = false;
-  let isCleanupUncertain = false;
-  // A partial write is not a settlement record.
-  if (!content.endsWith("\n")) return null;
-  for (const line of content.split("\n")) {
-    if (line.length === 0) continue;
-    const separator = line.indexOf("=");
-    if (separator <= 0) return null;
-    const key = line.slice(0, separator);
-    const value = line.slice(separator + 1);
-    // A detached supervisor can finish after the broker has given up
-    // waiting for its reply. Its independently verified evidence remains
-    // valid even when the broker already recorded uncertainty.
-    if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) {
-      if (
-        value !== "1" ||
-        holder === null ||
-        isSupervisedSettled ||
-        isSupervisedNotStarted ||
-        (key === SUPERVISED_SETTLED_KEY && command === null) ||
-        (key === SUPERVISED_NOT_STARTED_KEY && !isPrepared)
-      )
-        return null;
-      isSupervisedSettled = key === SUPERVISED_SETTLED_KEY;
-      isSupervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
-      continue;
+    let holder: number | null = null;
+    let holderStart: string | null = null;
+    let command: number | null = null;
+    let commandStart: string | null = null;
+    let isPrepared = false;
+    let isSettled = false;
+    let isSupervisedSettled = false;
+    let isSupervisedNotStarted = false;
+    let isCleanupUncertain = false;
+    // A partial write is not a settlement record.
+    if (!content.endsWith("\n")) return null;
+    for (const line of content.split("\n")) {
+        if (line.length === 0) continue;
+        const separator = line.indexOf("=");
+        if (separator <= 0) return null;
+        const key = line.slice(0, separator);
+        const value = line.slice(separator + 1);
+        // A detached supervisor can finish after the broker has given up
+        // waiting for its reply. Its independently verified evidence remains
+        // valid even when the broker already recorded uncertainty.
+        if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) {
+            if (
+                value !== "1" ||
+                holder === null ||
+                isSupervisedSettled ||
+                isSupervisedNotStarted ||
+                (key === SUPERVISED_SETTLED_KEY && command === null) ||
+                (key === SUPERVISED_NOT_STARTED_KEY && !isPrepared)
+            )
+                return null;
+            isSupervisedSettled = key === SUPERVISED_SETTLED_KEY;
+            isSupervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
+            continue;
+        }
+        if (isSettled || isCleanupUncertain) return null;
+        if (key === LEASE_PREPARED_KEY) {
+            if (value !== "1" || holder === null || isPrepared || command !== null || isSupervisedSettled) return null;
+            isPrepared = true;
+            continue;
+        }
+        if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) {
+            if (value !== "1" || holder === null) return null;
+            isSettled = key === LEASE_SETTLED_KEY;
+            isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
+            continue;
+        }
+        if (key === LEASE_HOLDER_START_KEY) {
+            if (holder === null || holderStart !== null || !LEASE_START_VALUE.test(value)) return null;
+            holderStart = value;
+            continue;
+        }
+        if (key === LEASE_COMMAND_START_KEY) {
+            if (command === null || commandStart !== null || !LEASE_START_VALUE.test(value)) return null;
+            commandStart = value;
+            continue;
+        }
+        if (isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
+        const pid = Number(value);
+        if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+        if (key === LEASE_HOLDER_KEY) {
+            if (holder !== null) return null;
+            holder = pid;
+        } else if (key === LEASE_COMMAND_KEY) {
+            if (holder === null || command !== null) return null;
+            command = pid;
+        } else {
+            return null;
+        }
     }
-    if (isSettled || isCleanupUncertain) return null;
-    if (key === LEASE_PREPARED_KEY) {
-      if (
-        value !== "1" ||
-        holder === null ||
-        isPrepared ||
-        command !== null ||
-        isSupervisedSettled
-      )
-        return null;
-      isPrepared = true;
-      continue;
-    }
-    if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) {
-      if (value !== "1" || holder === null) return null;
-      isSettled = key === LEASE_SETTLED_KEY;
-      isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
-      continue;
-    }
-    if (key === LEASE_HOLDER_START_KEY) {
-      if (holder === null || holderStart !== null || !LEASE_START_VALUE.test(value))
-        return null;
-      holderStart = value;
-      continue;
-    }
-    if (key === LEASE_COMMAND_START_KEY) {
-      if (command === null || commandStart !== null || !LEASE_START_VALUE.test(value))
-        return null;
-      commandStart = value;
-      continue;
-    }
-    if (isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
-    const pid = Number(value);
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-    if (key === LEASE_HOLDER_KEY) {
-      if (holder !== null) return null;
-      holder = pid;
-    } else if (key === LEASE_COMMAND_KEY) {
-      if (holder === null || command !== null) return null;
-      command = pid;
-    } else {
-      return null;
-    }
-  }
-  if (holder === null) return null;
-  return {
-    holder,
-    holderStart,
-    command,
-    commandStart,
-    prepared: isPrepared,
-    settled: isSettled || isSupervisedSettled || isSupervisedNotStarted,
-    cleanupUncertain:
-      isCleanupUncertain && !isSupervisedSettled && !isSupervisedNotStarted
-  };
+    if (holder === null) return null;
+    return {
+        holder,
+        holderStart,
+        command,
+        commandStart,
+        prepared: isPrepared,
+        settled: isSettled || isSupervisedSettled || isSupervisedNotStarted,
+        cleanupUncertain: isCleanupUncertain && !isSupervisedSettled && !isSupervisedNotStarted
+    };
 }
 
 /**
 Read the lease file, if it is a readable regular file with a readable record.
 */
 interface CommandLeaseSnapshot {
-  readonly record: CommandLeaseRecord;
-  readonly identity: ReturnType<typeof fstatSync>;
+    readonly record: CommandLeaseRecord;
+    readonly identity: ReturnType<typeof fstatSync>;
 }
 
 function readLeaseSnapshot(lockPath: string): CommandLeaseSnapshot | null {
-  let descriptor: number | undefined;
-  try {
-    descriptor = openSync(
-      lockPath,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-    );
-    const identity = fstatSync(descriptor);
-    if (
-      !identity.isFile() ||
-      identity.nlink !== 1 ||
-      (identity.mode & 0o077) !== 0 ||
-      (process.getuid && identity.uid !== process.getuid()) ||
-      identity.size > MAX_LEASE_BYTES
-    )
-      return null;
-    const buffer = Buffer.alloc(MAX_LEASE_BYTES + 1);
-    let bytes = 0;
-    while (bytes < buffer.length) {
-      const count = readSync(
-        descriptor,
-        buffer,
-        bytes,
-        buffer.length - bytes,
-        null
-      );
-      if (count === 0) break;
-      bytes += count;
+    let descriptor: number | undefined;
+    try {
+        descriptor = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const identity = fstatSync(descriptor);
+        if (
+            !identity.isFile() ||
+            identity.nlink !== 1 ||
+            (identity.mode & 0o077) !== 0 ||
+            (process.getuid && identity.uid !== process.getuid()) ||
+            identity.size > MAX_LEASE_BYTES
+        )
+            return null;
+        const buffer = Buffer.alloc(MAX_LEASE_BYTES + 1);
+        let bytes = 0;
+        while (bytes < buffer.length) {
+            const count = readSync(descriptor, buffer, bytes, buffer.length - bytes, null);
+            if (count === 0) break;
+            bytes += count;
+        }
+        const after = fstatSync(descriptor);
+        if (bytes !== identity.size || after.size !== identity.size || after.mtimeMs !== identity.mtimeMs || after.ctimeMs !== identity.ctimeMs)
+            return null;
+        const record = readLeaseRecord(buffer.toString("utf8", 0, bytes));
+        return record ? { record, identity } : null;
+    } catch {
+        return null;
+    } finally {
+        if (descriptor !== undefined) closeSync(descriptor);
     }
-    const after = fstatSync(descriptor);
-    if (
-      bytes !== identity.size ||
-      after.size !== identity.size ||
-      after.mtimeMs !== identity.mtimeMs ||
-      after.ctimeMs !== identity.ctimeMs
-    )
-      return null;
-    const record = readLeaseRecord(buffer.toString("utf8", 0, bytes));
-    return record ? { record, identity } : null;
-  } catch {
-    return null;
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
 }
 
 /**
 What a lease's record says about the workspace it protects.
 */
 interface CommandLeaseAssessment {
-  readonly state: CommandLeaseState;
-  readonly supervised: boolean;
-  readonly holder: number | null;
-  readonly command: number | null;
-  readonly isHolderAlive: boolean;
-  readonly isCommandAlive: boolean;
-  readonly settlement:
-    "not_started" | "settled" | "uncertain" | "unrecorded" | "unreadable";
+    readonly state: CommandLeaseState;
+    readonly supervised: boolean;
+    readonly holder: number | null;
+    readonly command: number | null;
+    readonly isHolderAlive: boolean;
+    readonly isCommandAlive: boolean;
+    readonly settlement: "not_started" | "settled" | "uncertain" | "unrecorded" | "unreadable";
 }
 
 /**
 The state of a lease, from its record and the operating system's own view.
 */
-function assessLease(
-  record: CommandLeaseRecord | null
-): CommandLeaseAssessment {
-  if (!record) {
+function assessLease(record: CommandLeaseRecord | null): CommandLeaseAssessment {
+    if (!record) {
+        return {
+            state: "unverifiable",
+            supervised: false,
+            holder: null,
+            command: null,
+            isHolderAlive: false,
+            isCommandAlive: false,
+            settlement: "unreadable"
+        };
+    }
+    const isHolderAlive = isProcessAlive(record.holder, record.holderStart);
+    const isCommandAlive = record.command !== null && isProcessAlive(record.command, record.commandStart);
+    // A complete prepared record with no registered supervisor proves
+    // that the new protocol never sent a start message. A legacy record
+    // with a missing PID cannot establish the same fact.
+    const notStarted = record.prepared && record.command === null && !record.settled && !record.cleanupUncertain;
+    const isAbandoned = !isCommandAlive && (record.settled || notStarted);
     return {
-      state: "unverifiable",
-      supervised: false,
-      holder: null,
-      command: null,
-      isHolderAlive: false,
-      isCommandAlive: false,
-      settlement: "unreadable"
+        state: isHolderAlive ? "held" : isAbandoned ? "abandoned" : "unverifiable",
+        supervised: record.prepared,
+        holder: record.holder,
+        command: record.command,
+        isHolderAlive,
+        isCommandAlive,
+        settlement: record.settled ? "settled" : record.cleanupUncertain ? "uncertain" : notStarted ? "not_started" : "unrecorded"
     };
-  }
-  const isHolderAlive = isProcessAlive(record.holder, record.holderStart);
-  const isCommandAlive =
-    record.command !== null && isProcessAlive(record.command, record.commandStart);
-  // A complete prepared record with no registered supervisor proves
-  // that the new protocol never sent a start message. A legacy record
-  // with a missing PID cannot establish the same fact.
-  const notStarted =
-    record.prepared &&
-    record.command === null &&
-    !record.settled &&
-    !record.cleanupUncertain;
-  const isAbandoned =
-    !isCommandAlive && (record.settled || notStarted);
-  return {
-    state: isHolderAlive
-      ? "held"
-      : isAbandoned
-        ? "abandoned"
-        : "unverifiable",
-    supervised: record.prepared,
-    holder: record.holder,
-    command: record.command,
-    isHolderAlive,
-    isCommandAlive,
-    settlement: record.settled
-      ? "settled"
-      : record.cleanupUncertain
-        ? "uncertain"
-        : notStarted
-          ? "not_started"
-          : "unrecorded"
-  };
 }
 
 /**
 Where one workspace's lease lives.
 */
-function commandWorkspaceLeasePath(
-  runDirectory: string,
-  workspaceKey: string
-): string {
-  if (!LEASE_WORKSPACE_KEY.test(workspaceKey))
-    throw new CommandsAdmissionError("Invalid command workspace lease key.");
-  return path.join(
-    runDirectory,
-    `${LEASE_FILE_PREFIX}${workspaceKey}${LEASE_FILE_SUFFIX}`
-  );
+function commandWorkspaceLeasePath(runDirectory: string, workspaceKey: string): string {
+    if (!LEASE_WORKSPACE_KEY.test(workspaceKey)) throw new CommandsAdmissionError("Invalid command workspace lease key.");
+    return path.join(runDirectory, `${LEASE_FILE_PREFIX}${workspaceKey}${LEASE_FILE_SUFFIX}`);
 }
 
 /**
@@ -646,11 +508,11 @@ take the lease for a workspace. Append mode also protects the independent
 supervisor's evidence from overwriting a concurrent broker transition.
 */
 function openLease(lockPath: string): number | null {
-  try {
-    return openSync(lockPath, "ax", 0o600);
-  } catch {
-    return null;
-  }
+    try {
+        return openSync(lockPath, "ax", 0o600);
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -661,53 +523,49 @@ Anything unproven leaves the lease in place: an uncertain overlap between two
 commands is worse than a workspace that stays closed until the operator has
 looked at it.
 */
-function removeObservedLease(
-  lockPath: string,
-  snapshot: CommandLeaseSnapshot
-): boolean {
-  // Exclusive recovery ownership serializes automatic reclaim and operator
-  // release. Otherwise two reclaimers could both check an old inode, then
-  // the slower unlink could remove a newly acquired lease. Normal command
-  // release still belongs to the live holder and needs no recovery guard.
-  const recoveryPath = `${lockPath}${LEASE_RECOVERY_SUFFIX}`;
-  try {
-    mkdirSync(recoveryPath, { mode: 0o700 });
-  } catch {
-    // A concurrent or interrupted recovery must not be overridden by age.
-    return false;
-  }
-  try {
-    const current = readLeaseSnapshot(lockPath);
-    if (
-      !current ||
-      current.identity.dev !== snapshot.identity.dev ||
-      current.identity.ino !== snapshot.identity.ino ||
-      current.identity.mtimeMs !== snapshot.identity.mtimeMs ||
-      current.identity.ctimeMs !== snapshot.identity.ctimeMs ||
-      current.identity.size !== snapshot.identity.size ||
-      JSON.stringify(current.record) !== JSON.stringify(snapshot.record)
-    )
-      return false;
-    const assessment = assessLease(current.record);
-    if (assessment.isHolderAlive || assessment.isCommandAlive) return false;
-    unlinkSync(lockPath);
-    return true;
-  } catch {
-    return false;
-  } finally {
+function removeObservedLease(lockPath: string, snapshot: CommandLeaseSnapshot): boolean {
+    // Exclusive recovery ownership serializes automatic reclaim and operator
+    // release. Otherwise two reclaimers could both check an old inode, then
+    // the slower unlink could remove a newly acquired lease. Normal command
+    // release still belongs to the live holder and needs no recovery guard.
+    const recoveryPath = `${lockPath}${LEASE_RECOVERY_SUFFIX}`;
     try {
-      rmdirSync(recoveryPath);
+        mkdirSync(recoveryPath, { mode: 0o700 });
     } catch {
-      // An interrupted recovery guard blocks later recovery, not normal
-      // acquisition of a new lease. Never recursively remove it.
+        // A concurrent or interrupted recovery must not be overridden by age.
+        return false;
     }
-  }
+    try {
+        const current = readLeaseSnapshot(lockPath);
+        if (
+            !current ||
+            current.identity.dev !== snapshot.identity.dev ||
+            current.identity.ino !== snapshot.identity.ino ||
+            current.identity.mtimeMs !== snapshot.identity.mtimeMs ||
+            current.identity.ctimeMs !== snapshot.identity.ctimeMs ||
+            current.identity.size !== snapshot.identity.size ||
+            JSON.stringify(current.record) !== JSON.stringify(snapshot.record)
+        )
+            return false;
+        const assessment = assessLease(current.record);
+        if (assessment.isHolderAlive || assessment.isCommandAlive) return false;
+        unlinkSync(lockPath);
+        return true;
+    } catch {
+        return false;
+    } finally {
+        try {
+            rmdirSync(recoveryPath);
+        } catch {
+            // An interrupted recovery guard blocks later recovery, not normal
+            // acquisition of a new lease. Never recursively remove it.
+        }
+    }
 }
 
 function reclaimAbandonedLease(lockPath: string): void {
-  const snapshot = readLeaseSnapshot(lockPath);
-  if (snapshot && assessLease(snapshot.record).state === "abandoned")
-    removeObservedLease(lockPath, snapshot);
+    const snapshot = readLeaseSnapshot(lockPath);
+    if (snapshot && assessLease(snapshot.record).state === "abandoned") removeObservedLease(lockPath, snapshot);
 }
 
 /**
@@ -719,224 +577,193 @@ lease is a file in the Runtime's own run directory, so it is shared by every
 session's server process and never by the workspace itself.
 */
 export function createWorkspaceLease(
-  runDirectory: string,
-  workspaceKey: string
+    runDirectory: string,
+    workspaceKey: string
 ): {
-  tryAcquire(): CommandWorkspaceLease | null;
-  describeBlock(): string;
-  reconcileSettled(): boolean;
+    tryAcquire(): CommandWorkspaceLease | null;
+    describeBlock(): string;
+    reconcileSettled(): boolean;
 } {
-  const physicalRun = ensureCommandRunDirectory(runDirectory);
-  const runIdentity = commandDirectoryIdentity(physicalRun, false);
-  const lockPath = commandWorkspaceLeasePath(physicalRun, workspaceKey);
-  return {
-    /**
+    const physicalRun = ensureCommandRunDirectory(runDirectory);
+    const runIdentity = commandDirectoryIdentity(physicalRun, false);
+    const lockPath = commandWorkspaceLeasePath(physicalRun, workspaceKey);
+    return {
+        /**
     Check whether a previously uncertain workspace lease has since received
     authoritative detached supervisor settlement (`supervised-settled=1` or
     `supervised-not-started=1`) and its command is gone. If so, remove the
     settled lock safely so the live scheduler can resume admitting work.
     */
-    reconcileSettled(): boolean {
-      if (!sameDirectory(physicalRun, runIdentity)) return false;
-      const snapshot = readLeaseSnapshot(lockPath);
-      if (!snapshot) {
-        try {
-          lstatSync(lockPath);
-          return false; // unreadable/malformed lock must stay blocked
-        } catch (error) {
-          return (error as NodeJS.ErrnoException).code === "ENOENT";
-        }
-      }
-      const assessment = assessLease(snapshot.record);
-      if (assessment.settlement !== "settled" || assessment.isCommandAlive) {
-        return false;
-      }
-      // If the live broker (ourselves) still owns this settled lock because
-      // a detached supervisor wrote `supervised-settled=1` after our wait
-      // timed out, we can safely reclaim it now that the supervisor exited.
-      if (snapshot.record.holder === process.pid) {
-        const recoveryPath = `${lockPath}${LEASE_RECOVERY_SUFFIX}`;
-        try {
-          mkdirSync(recoveryPath, { mode: 0o700 });
-        } catch {
-          return false;
-        }
-        try {
-          const current = readLeaseSnapshot(lockPath);
-          if (
-            !current ||
-            current.identity.dev !== snapshot.identity.dev ||
-            current.identity.ino !== snapshot.identity.ino ||
-            current.record.holder !== process.pid ||
-            assessLease(current.record).settlement !== "settled" ||
-            assessLease(current.record).isCommandAlive
-          ) {
-            return false;
-          }
-          unlinkSync(lockPath);
-          return true;
-        } catch {
-          return false;
-        } finally {
-          try {
-            rmdirSync(recoveryPath);
-          } catch { /* retain interrupted guard */ }
-        }
-      }
-      return assessment.state === "abandoned" && removeObservedLease(lockPath, snapshot);
-    },
-    describeBlock(): string {
-      if (!sameDirectory(physicalRun, runIdentity))
-        return "Command state directory changed; execution refused.";
-      const snapshot = readLeaseSnapshot(lockPath);
-      const assessment = assessLease(snapshot?.record ?? null);
-      if (leaseRecoveryGuardPresent(lockPath))
-        return "Workspace lease recovery is already in progress or was interrupted; inspect it with autodev lease list.";
-      if (assessment.settlement === "uncertain")
-        return "Workspace command cleanup is uncertain; inspect the retained lease with autodev lease list.";
-      const recoveryHint = "Inspect the guard with autodev lease list.";
-      if (assessment.isCommandAlive) {
-        const processName = assessment.supervised ? "supervisor" : "command";
-        return assessment.isHolderAlive
-          ? `Workspace already has an active command (recorded ${processName} PID is live). ${recoveryHint}`
-          : `Workspace recovery guard names a running ${processName} whose broker is gone. ${recoveryHint} Do not release until cleanup is verified.`;
-      }
-      if (assessment.isHolderAlive)
-        return assessment.settlement === "settled"
-          ? `Workspace recovery guard records verified settlement but its holder is still live. ${recoveryHint}`
-          : `Workspace lease holder is live but no recorded command PID is live; settlement is ${assessment.settlement}. ${recoveryHint}`;
-      return `Workspace lease could not be acquired safely (settlement: ${assessment.settlement}). ${recoveryHint}`;
-    },
-    tryAcquire(): CommandWorkspaceLease | null {
-      if (!sameDirectory(physicalRun, runIdentity)) return null;
-      let descriptor = openLease(lockPath);
-      if (descriptor === null) {
-        // The lease exists. Only recorded settlement and dead holder/root
-        // permit automatic reclaim. Root exit alone proves nothing about
-        // descendants. Opening again succeeds only after actual removal.
-        reclaimAbandonedLease(lockPath);
-        descriptor = openLease(lockPath);
-        if (descriptor === null) return null;
-      }
-      let identity: ReturnType<typeof fstatSync>;
-      try {
-        identity = fstatSync(descriptor);
-        let holderStart: string | null = null;
-        try {
-          holderStart = readProcessStartIdentitySync(process.pid);
-        } catch {
-          // Process start identity is optional; kill(pid, 0) remains fail-closed.
-        }
-        const startLine =
-          holderStart && LEASE_START_VALUE.test(holderStart)
-            ? `${LEASE_HOLDER_START_KEY}=${holderStart}\n`
-            : "";
-        recordLeaseTransition(
-          descriptor,
-          `${LEASE_HOLDER_KEY}=${process.pid}\n${startLine}${LEASE_PREPARED_KEY}=1\n`
-        );
-      } catch {
-        closeSync(descriptor);
-        // Preserve the lease on an uncertain acquisition failure.
-        return null;
-      }
-      let isReleased = false;
-      let isCommandRecorded = false;
-      return {
-        supervisorDescriptor: descriptor,
-        noteCommand(pid: number): void {
-          if (
-            isReleased ||
-            isCommandRecorded ||
-            !Number.isSafeInteger(pid) ||
-            pid <= 0
-          )
-            throw new Error("Cannot record the command process.");
-          // Refuse launch if the guard was replaced while preparing inputs.
-          const current = lstatSync(lockPath);
-          if (
-            !sameDirectory(physicalRun, runIdentity) ||
-            current.dev !== identity.dev ||
-            current.ino !== identity.ino
-          )
-            throw new Error(
-              "Command recovery guard identity changed before launch."
-            );
-          let commandStart: string | null = null;
-          try {
-            commandStart = readProcessStartIdentitySync(pid);
-          } catch {
-            // Optional start identity; kill(pid, 0) remains fail-closed.
-          }
-          const startLine =
-            commandStart && LEASE_START_VALUE.test(commandStart)
-              ? `${LEASE_COMMAND_START_KEY}=${commandStart}\n`
-              : "";
-          recordLeaseTransition(
-            descriptor,
-            `${LEASE_COMMAND_KEY}=${pid}\n${startLine}`
-          );
-          isCommandRecorded = true;
+        reconcileSettled(): boolean {
+            if (!sameDirectory(physicalRun, runIdentity)) return false;
+            const snapshot = readLeaseSnapshot(lockPath);
+            if (!snapshot) {
+                try {
+                    lstatSync(lockPath);
+                    return false; // unreadable/malformed lock must stay blocked
+                } catch (error) {
+                    return (error as NodeJS.ErrnoException).code === "ENOENT";
+                }
+            }
+            const assessment = assessLease(snapshot.record);
+            if (assessment.settlement !== "settled" || assessment.isCommandAlive) {
+                return false;
+            }
+            // If the live broker (ourselves) still owns this settled lock because
+            // a detached supervisor wrote `supervised-settled=1` after our wait
+            // timed out, we can safely reclaim it now that the supervisor exited.
+            if (snapshot.record.holder === process.pid) {
+                const recoveryPath = `${lockPath}${LEASE_RECOVERY_SUFFIX}`;
+                try {
+                    mkdirSync(recoveryPath, { mode: 0o700 });
+                } catch {
+                    return false;
+                }
+                try {
+                    const current = readLeaseSnapshot(lockPath);
+                    if (
+                        !current ||
+                        current.identity.dev !== snapshot.identity.dev ||
+                        current.identity.ino !== snapshot.identity.ino ||
+                        current.record.holder !== process.pid ||
+                        assessLease(current.record).settlement !== "settled" ||
+                        assessLease(current.record).isCommandAlive
+                    ) {
+                        return false;
+                    }
+                    unlinkSync(lockPath);
+                    return true;
+                } catch {
+                    return false;
+                } finally {
+                    try {
+                        rmdirSync(recoveryPath);
+                    } catch {
+                        /* retain interrupted guard */
+                    }
+                }
+            }
+            return assessment.state === "abandoned" && removeObservedLease(lockPath, snapshot);
         },
-        release(cleanupVerified = true): void {
-          if (isReleased) return;
-          isReleased = true;
-          try {
-            // Never mark uncertain cleanup as settled, even when the root
-            // has already exited. Close the descriptor but retain the lock.
-            const marker = cleanupVerified
-              ? LEASE_SETTLED_KEY
-              : LEASE_UNCERTAIN_KEY;
-            // Record evidence on the original open inode, even if the
-            // directory was moved. Never remove a replacement guard.
-            recordLeaseTransition(descriptor, `${marker}=1\n`);
-            if (!sameDirectory(physicalRun, runIdentity))
-              throw new Error("Command recovery state directory changed.");
-            const current = lstatSync(lockPath);
-            if (current.dev !== identity.dev || current.ino !== identity.ino)
-              throw new Error("Command recovery guard identity changed.");
-            if (cleanupVerified) unlinkSync(lockPath);
-          } catch {
-            // The scheduler must distinguish successful settlement from
-            // a missing, replaced or unwritable guard. Do not leak paths.
-            throw new Error("Command recovery guard could not be settled.");
-          } finally {
-            // Retain the descriptor until release to prevent inode reuse
-            // from making a replacement lock look like our original.
-            closeSync(descriptor);
-          }
+        describeBlock(): string {
+            if (!sameDirectory(physicalRun, runIdentity)) return "Command state directory changed; execution refused.";
+            const snapshot = readLeaseSnapshot(lockPath);
+            const assessment = assessLease(snapshot?.record ?? null);
+            if (leaseRecoveryGuardPresent(lockPath))
+                return "Workspace lease recovery is already in progress or was interrupted; inspect it with autodev lease list.";
+            if (assessment.settlement === "uncertain")
+                return "Workspace command cleanup is uncertain; inspect the retained lease with autodev lease list.";
+            const recoveryHint = "Inspect the guard with autodev lease list.";
+            if (assessment.isCommandAlive) {
+                const processName = assessment.supervised ? "supervisor" : "command";
+                return assessment.isHolderAlive
+                    ? `Workspace already has an active command (recorded ${processName} PID is live). ${recoveryHint}`
+                    : `Workspace recovery guard names a running ${processName} whose broker is gone. ${recoveryHint} Do not release until cleanup is verified.`;
+            }
+            if (assessment.isHolderAlive)
+                return assessment.settlement === "settled"
+                    ? `Workspace recovery guard records verified settlement but its holder is still live. ${recoveryHint}`
+                    : `Workspace lease holder is live but no recorded command PID is live; settlement is ${assessment.settlement}. ${recoveryHint}`;
+            return `Workspace lease could not be acquired safely (settlement: ${assessment.settlement}). ${recoveryHint}`;
+        },
+        tryAcquire(): CommandWorkspaceLease | null {
+            if (!sameDirectory(physicalRun, runIdentity)) return null;
+            let descriptor = openLease(lockPath);
+            if (descriptor === null) {
+                // The lease exists. Only recorded settlement and dead holder/root
+                // permit automatic reclaim. Root exit alone proves nothing about
+                // descendants. Opening again succeeds only after actual removal.
+                reclaimAbandonedLease(lockPath);
+                descriptor = openLease(lockPath);
+                if (descriptor === null) return null;
+            }
+            let identity: ReturnType<typeof fstatSync>;
+            try {
+                identity = fstatSync(descriptor);
+                let holderStart: string | null = null;
+                try {
+                    holderStart = readProcessStartIdentitySync(process.pid);
+                } catch {
+                    // Process start identity is optional; kill(pid, 0) remains fail-closed.
+                }
+                const startLine = holderStart && LEASE_START_VALUE.test(holderStart) ? `${LEASE_HOLDER_START_KEY}=${holderStart}\n` : "";
+                recordLeaseTransition(descriptor, `${LEASE_HOLDER_KEY}=${process.pid}\n${startLine}${LEASE_PREPARED_KEY}=1\n`);
+            } catch {
+                closeSync(descriptor);
+                // Preserve the lease on an uncertain acquisition failure.
+                return null;
+            }
+            let isReleased = false;
+            let isCommandRecorded = false;
+            return {
+                supervisorDescriptor: descriptor,
+                noteCommand(pid: number): void {
+                    if (isReleased || isCommandRecorded || !Number.isSafeInteger(pid) || pid <= 0)
+                        throw new Error("Cannot record the command process.");
+                    // Refuse launch if the guard was replaced while preparing inputs.
+                    const current = lstatSync(lockPath);
+                    if (!sameDirectory(physicalRun, runIdentity) || current.dev !== identity.dev || current.ino !== identity.ino)
+                        throw new Error("Command recovery guard identity changed before launch.");
+                    let commandStart: string | null = null;
+                    try {
+                        commandStart = readProcessStartIdentitySync(pid);
+                    } catch {
+                        // Optional start identity; kill(pid, 0) remains fail-closed.
+                    }
+                    const startLine = commandStart && LEASE_START_VALUE.test(commandStart) ? `${LEASE_COMMAND_START_KEY}=${commandStart}\n` : "";
+                    recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n${startLine}`);
+                    isCommandRecorded = true;
+                },
+                release(cleanupVerified = true): void {
+                    if (isReleased) return;
+                    isReleased = true;
+                    try {
+                        // Never mark uncertain cleanup as settled, even when the root
+                        // has already exited. Close the descriptor but retain the lock.
+                        const marker = cleanupVerified ? LEASE_SETTLED_KEY : LEASE_UNCERTAIN_KEY;
+                        // Record evidence on the original open inode, even if the
+                        // directory was moved. Never remove a replacement guard.
+                        recordLeaseTransition(descriptor, `${marker}=1\n`);
+                        if (!sameDirectory(physicalRun, runIdentity)) throw new Error("Command recovery state directory changed.");
+                        const current = lstatSync(lockPath);
+                        if (current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Command recovery guard identity changed.");
+                        if (cleanupVerified) unlinkSync(lockPath);
+                    } catch {
+                        // The scheduler must distinguish successful settlement from
+                        // a missing, replaced or unwritable guard. Do not leak paths.
+                        throw new Error("Command recovery guard could not be settled.");
+                    } finally {
+                        // Retain the descriptor until release to prevent inode reuse
+                        // from making a replacement lock look like our original.
+                        closeSync(descriptor);
+                    }
+                }
+            };
         }
-      };
-    }
-  };
+    };
 }
 
 type CommandLeaseActivity = "idle" | "busy" | "unavailable";
 
-function inspectCommandLeaseActivity(
-  lockPath: string,
-  requiresSettlement: boolean
-): CommandLeaseActivity {
-  if (leaseRecoveryGuardPresent(lockPath)) return "unavailable";
-  const snapshot = readLeaseSnapshot(lockPath);
-  if (!snapshot) {
-    try {
-      lstatSync(lockPath);
-      return "unavailable";
-    } catch (error) {
-      return !requiresSettlement && (error as NodeJS.ErrnoException).code === "ENOENT"
-        ? "idle"
-        : "unavailable";
+function inspectCommandLeaseActivity(lockPath: string, requiresSettlement: boolean): CommandLeaseActivity {
+    if (leaseRecoveryGuardPresent(lockPath)) return "unavailable";
+    const snapshot = readLeaseSnapshot(lockPath);
+    if (!snapshot) {
+        try {
+            lstatSync(lockPath);
+            return "unavailable";
+        } catch (error) {
+            return !requiresSettlement && (error as NodeJS.ErrnoException).code === "ENOENT" ? "idle" : "unavailable";
+        }
     }
-  }
-  const assessment = assessLease(snapshot.record);
-  if (assessment.isCommandAlive) return "busy";
-  if (assessment.settlement === "settled") return "idle";
-  if (assessment.settlement === "not_started") {
-    if (assessment.isHolderAlive) return "busy";
-    return requiresSettlement ? "unavailable" : "idle";
-  }
-  return "unavailable";
+    const assessment = assessLease(snapshot.record);
+    if (assessment.isCommandAlive) return "busy";
+    if (assessment.settlement === "settled") return "idle";
+    if (assessment.settlement === "not_started") {
+        if (assessment.isHolderAlive) return "busy";
+        return requiresSettlement ? "unavailable" : "idle";
+    }
+    return "unavailable";
 }
 
 /**
@@ -944,72 +771,58 @@ Check the exact durable recovery guards without taking a lease or changing
 the run directory. A detached command can outlive its request and gateway.
 */
 export function inspectCommandWorkspaceActivity(
-  runDirectory: string,
-  workspaces: readonly string[],
-  quarantined: ReadonlySet<string> = new Set()
+    runDirectory: string,
+    workspaces: readonly string[],
+    quarantined: ReadonlySet<string> = new Set()
 ): CommandLeaseActivity {
-  if (!path.isAbsolute(runDirectory) || workspaces.some((workspace) => !path.isAbsolute(workspace))) {
-    return "unavailable";
-  }
-  try {
-    const runIdentity = commandDirectoryIdentity(runDirectory, false);
-    const physicalRun = realpathSync(runDirectory);
-    for (const workspace of workspaces) {
-      const key = commandWorkspaceKey(workspace, { allowMissing: true });
-      const activity = inspectCommandLeaseActivity(
-        commandWorkspaceLeasePath(physicalRun, key), quarantined.has(workspace)
-      );
-      if (activity !== "idle") return activity;
+    if (!path.isAbsolute(runDirectory) || workspaces.some((workspace) => !path.isAbsolute(workspace))) {
+        return "unavailable";
     }
-    return sameDirectory(physicalRun, runIdentity) && realpathSync(runDirectory) === physicalRun
-      ? "idle"
-      : "unavailable";
-  } catch (error) {
-    // Only a missing run directory establishes that there was no guard to
-    // inspect. An unobservable workspace or a replaced root is different.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      try {
-        lstatSync(runDirectory);
-      } catch (runError) {
-        if (quarantined.size === 0 && (runError as NodeJS.ErrnoException).code === "ENOENT") return "idle";
-      }
+    try {
+        const runIdentity = commandDirectoryIdentity(runDirectory, false);
+        const physicalRun = realpathSync(runDirectory);
+        for (const workspace of workspaces) {
+            const key = commandWorkspaceKey(workspace, { allowMissing: true });
+            const activity = inspectCommandLeaseActivity(commandWorkspaceLeasePath(physicalRun, key), quarantined.has(workspace));
+            if (activity !== "idle") return activity;
+        }
+        return sameDirectory(physicalRun, runIdentity) && realpathSync(runDirectory) === physicalRun ? "idle" : "unavailable";
+    } catch (error) {
+        // Only a missing run directory establishes that there was no guard to
+        // inspect. An unobservable workspace or a replaced root is different.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            try {
+                lstatSync(runDirectory);
+            } catch (runError) {
+                if (quarantined.size === 0 && (runError as NodeJS.ErrnoException).code === "ENOENT") return "idle";
+            }
+        }
+        return "unavailable";
     }
-    return "unavailable";
-  }
 }
 
 /**
 The leases the run directory holds, and what can be said about each.
 */
-export function inspectCommandLeases(
-  runDirectory: string
-): CommandLeaseReport[] {
-  const physicalRun = ensureCommandRunDirectory(runDirectory);
-  const reports: CommandLeaseReport[] = [];
-  const entries = readdirSync(physicalRun, { withFileTypes: true });
-  for (const entry of entries) {
-    if (
-      !entry.name.startsWith(LEASE_FILE_PREFIX) ||
-      !entry.name.endsWith(LEASE_FILE_SUFFIX)
-    ) {
-      continue;
+export function inspectCommandLeases(runDirectory: string): CommandLeaseReport[] {
+    const physicalRun = ensureCommandRunDirectory(runDirectory);
+    const reports: CommandLeaseReport[] = [];
+    const entries = readdirSync(physicalRun, { withFileTypes: true });
+    for (const entry of entries) {
+        if (!entry.name.startsWith(LEASE_FILE_PREFIX) || !entry.name.endsWith(LEASE_FILE_SUFFIX)) {
+            continue;
+        }
+        const workspaceKey = entry.name.slice(LEASE_FILE_PREFIX.length, entry.name.length - LEASE_FILE_SUFFIX.length);
+        if (!LEASE_WORKSPACE_KEY.test(workspaceKey)) continue;
+        const lockPath = path.join(physicalRun, entry.name);
+        const assessment = assessLease(readLeaseSnapshot(lockPath)?.record ?? null);
+        reports.push({
+            workspaceKey,
+            ...assessment,
+            recoveryGuardPresent: leaseRecoveryGuardPresent(lockPath)
+        });
     }
-    const workspaceKey = entry.name.slice(
-      LEASE_FILE_PREFIX.length,
-      entry.name.length - LEASE_FILE_SUFFIX.length
-    );
-    if (!LEASE_WORKSPACE_KEY.test(workspaceKey)) continue;
-    const lockPath = path.join(physicalRun, entry.name);
-    const assessment = assessLease(readLeaseSnapshot(lockPath)?.record ?? null);
-    reports.push({
-      workspaceKey,
-      ...assessment,
-      recoveryGuardPresent: leaseRecoveryGuardPresent(lockPath)
-    });
-  }
-  return reports.sort((left, right) =>
-    LEASE_KEY_ORDER.compare(left.workspaceKey, right.workspaceKey)
-  );
+    return reports.sort((left, right) => LEASE_KEY_ORDER.compare(left.workspaceKey, right.workspaceKey));
 }
 
 /**
@@ -1020,76 +833,69 @@ evidence. A readable lease without proof of settlement requires explicit
 operator confirmation after both recorded processes have stopped.
 */
 export function releaseCommandLease(
-  runDirectory: string,
-  workspaceKey: string,
-  options: { readonly force: boolean }
+    runDirectory: string,
+    workspaceKey: string,
+    options: { readonly force: boolean }
 ): { readonly released: boolean; readonly reason: string } {
-  const physicalRun = ensureCommandRunDirectory(runDirectory);
-  const lockPath = commandWorkspaceLeasePath(physicalRun, workspaceKey);
-  const snapshot = readLeaseSnapshot(lockPath);
-  if (!snapshot) {
+    const physicalRun = ensureCommandRunDirectory(runDirectory);
+    const lockPath = commandWorkspaceLeasePath(physicalRun, workspaceKey);
+    const snapshot = readLeaseSnapshot(lockPath);
+    if (!snapshot) {
+        return {
+            released: false,
+            reason: "there is no readable lease for that workspace"
+        };
+    }
+    const assessment = assessLease(snapshot.record);
+    if (assessment.isHolderAlive) {
+        return {
+            released: false,
+            reason: "the lease is held by a running server"
+        };
+    }
+    if (assessment.isCommandAlive) {
+        return {
+            released: false,
+            reason: "the lease still names a running command"
+        };
+    }
+    if (assessment.state !== "abandoned" && !options.force) {
+        return {
+            released: false,
+            reason: "the lease cannot be verified as abandoned; release it with --force once you have checked the workspace"
+        };
+    }
+    if (!removeObservedLease(lockPath, snapshot)) {
+        return {
+            released: false,
+            reason: leaseRecoveryGuardPresent(lockPath)
+                ? "lease recovery is in progress or was interrupted"
+                : "the lease changed or could not be safely removed"
+        };
+    }
     return {
-      released: false,
-      reason: "there is no readable lease for that workspace"
+        released: true,
+        reason:
+            assessment.state === "abandoned"
+                ? assessment.settlement === "not_started"
+                    ? "the broker exited before registering a command supervisor"
+                    : "the lease was settled and its holder and command are gone"
+                : "the lease was released on the operator's authority"
     };
-  }
-  const assessment = assessLease(snapshot.record);
-  if (assessment.isHolderAlive) {
-    return {
-      released: false,
-      reason: "the lease is held by a running server"
-    };
-  }
-  if (assessment.isCommandAlive) {
-    return {
-      released: false,
-      reason: "the lease still names a running command"
-    };
-  }
-  if (assessment.state !== "abandoned" && !options.force) {
-    return {
-      released: false,
-      reason:
-        "the lease cannot be verified as abandoned; release it with --force once you have checked the workspace"
-    };
-  }
-  if (!removeObservedLease(lockPath, snapshot)) {
-    return {
-      released: false,
-      reason: leaseRecoveryGuardPresent(lockPath)
-        ? "lease recovery is in progress or was interrupted"
-        : "the lease changed or could not be safely removed"
-    };
-  }
-  return {
-    released: true,
-    reason:
-      assessment.state === "abandoned"
-        ? assessment.settlement === "not_started"
-          ? "the broker exited before registering a command supervisor"
-          : "the lease was settled and its holder and command are gone"
-        : "the lease was released on the operator's authority"
-  };
 }
 
 /**
 The private scratch root one scope's commands run in.
 */
-export function commandScratchRoot(
-  runDirectory: string,
-  workspaceKey: string
-): string {
-  return privateCommandRoot(runDirectory, "command-scratch", workspaceKey);
+export function commandScratchRoot(runDirectory: string, workspaceKey: string): string {
+    return privateCommandRoot(runDirectory, "command-scratch", workspaceKey);
 }
 
 /**
 The private, per-workspace cache root one scope's commands may write.
 */
-export function commandCacheRoot(
-  runDirectory: string,
-  workspaceKey: string
-): string {
-  return privateCommandRoot(runDirectory, "command-cache", workspaceKey);
+export function commandCacheRoot(runDirectory: string, workspaceKey: string): string {
+    return privateCommandRoot(runDirectory, "command-cache", workspaceKey);
 }
 
 /**
@@ -1100,13 +906,13 @@ directory: one role's tasks are never readable by another role's, even when
 both serve the same workspace.
 */
 function commandScopeKey(role: string, workspaceKey: string): string {
-  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(role)) {
-    throw new CommandsAdmissionError("Invalid command role.");
-  }
-  if (!/^[a-f0-9]{16}$/u.test(workspaceKey)) {
-    throw new CommandsAdmissionError("Invalid command workspace key.");
-  }
-  return `${role}-${workspaceKey}`;
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(role)) {
+        throw new CommandsAdmissionError("Invalid command role.");
+    }
+    if (!/^[a-f0-9]{16}$/u.test(workspaceKey)) {
+        throw new CommandsAdmissionError("Invalid command workspace key.");
+    }
+    return `${role}-${workspaceKey}`;
 }
 
 /**
@@ -1115,53 +921,37 @@ The private directory one scope's durable task records live in.
 The records outlive the backend process, so they are kept in the Runtime's
 own run directory, never in the workspace and never in a shared cache.
 */
-export function commandTaskRoot(
-  runDirectory: string,
-  role: string,
-  workspaceKey: string
-): string {
-  return privateCommandRoot(
-    runDirectory,
-    "command-tasks",
-    commandScopeKey(role, workspaceKey)
-  );
+export function commandTaskRoot(runDirectory: string, role: string, workspaceKey: string): string {
+    return privateCommandRoot(runDirectory, "command-tasks", commandScopeKey(role, workspaceKey));
 }
 
-function privateCommandRoot(
-  runDirectory: string,
-  kind: "command-scratch" | "command-cache" | "command-tasks",
-  scopeKey: string
-): string {
-  if (
-    !/^(?:[a-f0-9]{16}|[a-z0-9][a-z0-9_-]{0,63}-[a-f0-9]{16})$/u.test(scopeKey)
-  ) {
-    throw new CommandsAdmissionError("Invalid command workspace key.");
-  }
-  const physicalRun = ensureCommandRunDirectory(runDirectory);
-  const parent = path.join(physicalRun, kind);
-  const root = path.join(parent, scopeKey);
-  for (const directory of [parent, root]) {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    commandDirectoryIdentity(directory, true);
-    if (realpathSync(directory) !== directory) {
-      throw new CommandsAdmissionError(
-        "Command state directory must be private and must not redirect."
-      );
+function privateCommandRoot(runDirectory: string, kind: "command-scratch" | "command-cache" | "command-tasks", scopeKey: string): string {
+    if (!/^(?:[a-f0-9]{16}|[a-z0-9][a-z0-9_-]{0,63}-[a-f0-9]{16})$/u.test(scopeKey)) {
+        throw new CommandsAdmissionError("Invalid command workspace key.");
     }
-  }
-  return root;
+    const physicalRun = ensureCommandRunDirectory(runDirectory);
+    const parent = path.join(physicalRun, kind);
+    const root = path.join(parent, scopeKey);
+    for (const directory of [parent, root]) {
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        commandDirectoryIdentity(directory, true);
+        if (realpathSync(directory) !== directory) {
+            throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
+        }
+    }
+    return root;
 }
 
 export interface CommandsServerOptions {
-  readonly moduleDirectory: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly home?: string;
-  /**
+    readonly moduleDirectory: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly home?: string;
+    /**
   The trusted launcher's arguments. The Runtime that starts the server
   knows the role and the workspace, and passes them here; the agent never
   sees or supplies them.
   */
-  readonly args?: readonly string[];
+    readonly args?: readonly string[];
 }
 
 /**
@@ -1170,29 +960,26 @@ One value of a trusted command-line option.
 Only the options the Runtime itself passes are read; an unknown option is
 ignored rather than treated as a request.
 */
-function commandsArgumentValue(
-  arguments_: readonly string[] | undefined,
-  name: string
-): string | null {
-  const index = arguments_ ? arguments_.indexOf(name) : -1;
-  if (index === -1) return null;
-  return arguments_![index + 1] ?? null;
+function commandsArgumentValue(arguments_: readonly string[] | undefined, name: string): string | null {
+    const index = arguments_ ? arguments_.indexOf(name) : -1;
+    if (index === -1) return null;
+    return arguments_![index + 1] ?? null;
 }
 
 export interface ResolvedCommandsScope {
-  readonly role: string;
-  readonly workspace: string;
-  readonly workspaceId: string | null;
-  readonly scope: ApprovedCommandScope;
-  readonly catalogue: CommandCatalogue;
-  readonly digest: string;
-  readonly isAuthorized: () => boolean;
-  readonly workspaceKey: string;
-  readonly runDirectory: string;
-  /**
+    readonly role: string;
+    readonly workspace: string;
+    readonly workspaceId: string | null;
+    readonly scope: ApprovedCommandScope;
+    readonly catalogue: CommandCatalogue;
+    readonly digest: string;
+    readonly isAuthorized: () => boolean;
+    readonly workspaceKey: string;
+    readonly runDirectory: string;
+    /**
   The private directory this scope's durable task records live in.
   */
-  readonly taskDirectory: string;
+    readonly taskDirectory: string;
 }
 
 /**
@@ -1202,113 +989,78 @@ Every value here comes from the Runtime's own configuration, the Runtime's
 own environment and the operator's approved catalogue. Nothing is taken
 from the workspace, and nothing is taken from the MCP request.
 */
-export function resolveCommandsScope(
-  options: CommandsServerOptions
-): ResolvedCommandsScope {
-  const environment = options.env ?? process.env;
-  const home = options.home ?? (environment.HOME?.trim() || homedir());
-  const role = (
-    commandsArgumentValue(options.args, "--role") ??
-    environment[COMMANDS_ROLE_ENV] ??
-    ""
-  )
-    .trim()
-    .toLowerCase();
-  if (!role) {
-    throw new CommandsAdmissionError(
-      `The Commands MCP requires ${COMMANDS_ROLE_ENV}; it serves one admitted role scope.`
-    );
-  }
-  const requestedWorkspace = (
-    commandsArgumentValue(options.args, "--workspace") ??
-    environment[COMMANDS_WORKSPACE_ENV] ??
-    ""
-  ).trim();
-  if (!requestedWorkspace || !path.isAbsolute(requestedWorkspace)) {
-    throw new CommandsAdmissionError(
-      `The Commands MCP requires an absolute ${COMMANDS_WORKSPACE_ENV}.`
-    );
-  }
-  const workspace = realpathSync(requestedWorkspace);
-  const workspaceIdentity = statSync(workspace);
-  if (!workspaceIdentity.isDirectory()) {
-    throw new CommandsAdmissionError(
-      "The Commands MCP workspace is not a directory."
-    );
-  }
-  const workspaceId =
-    commandsArgumentValue(options.args, "--workspace-id")?.trim() ??
-    environment[COMMANDS_WORKSPACE_ID_ENV]?.trim() ??
-    null;
-  const cataloguePath = approvedCataloguePath(
-    options.moduleDirectory,
-    workspace
-  );
-  const approved = createApprovedCatalogueGrant(cataloguePath);
-  const runDirectory = ensureCommandRunDirectory(
-    autodevRunDirectory(environment, home),
-    workspace
-  );
-  const runIdentity = commandDirectoryIdentity(runDirectory, false);
-  const workspaceKey = commandWorkspaceKey(workspace);
-  const effective = effectiveCommands({
-    role,
-    workspaceId,
-    catalogue: approved.catalogue
-  });
-  const executables = resolveTrustedExecutables(
-    [...effective.values().map((entry) => entry.executable)],
-    environment,
-    home
-  );
-  const scope: ApprovedCommandScope = {
-    workspace,
-    scratch: commandScratchRoot(runDirectory, workspaceKey),
-    cache: commandCacheRoot(runDirectory, workspaceKey),
-    toolchainRoots: executables.toolchainRoots,
-    executables: executables.executables,
-    // A command that commits must attribute the commit to the agent that
-    // made it, exactly as the Runtime's other agent paths do. The provider
-    // is not part of a gateway scope, so the identity records the role and
-    // reports the provider as unknown.
-    commitIdentityEnv: gitCommitIdentityEnv({ role })
-  };
-  const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
-  const cacheIdentity = commandDirectoryIdentity(scope.cache, true);
-  const taskDirectory = commandTaskRoot(runDirectory, role, workspaceKey);
-  const taskIdentity = commandDirectoryIdentity(taskDirectory, true);
-  return {
-    role,
-    workspace,
-    workspaceId,
-    scope,
-    catalogue: approved.catalogue,
-    digest: approved.digest,
-    isAuthorized() {
-      if (
-        !approved.isAuthorized() ||
-        !sameDirectory(runDirectory, runIdentity) ||
-        !sameDirectory(scope.scratch, scratchIdentity, true) ||
-        !sameDirectory(scope.cache, cacheIdentity, true) ||
-        !sameDirectory(taskDirectory, taskIdentity, true)
-      ) {
-        return false;
-      }
-      try {
-        const current = statSync(workspace);
-        return (
-          realpathSync(workspace) === workspace &&
-          current.dev === workspaceIdentity.dev &&
-          current.ino === workspaceIdentity.ino
-        );
-      } catch {
-        return false;
-      }
-    },
-    workspaceKey,
-    runDirectory,
-    taskDirectory
-  };
+export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCommandsScope {
+    const environment = options.env ?? process.env;
+    const home = options.home ?? (environment.HOME?.trim() || homedir());
+    const role = (commandsArgumentValue(options.args, "--role") ?? environment[COMMANDS_ROLE_ENV] ?? "").trim().toLowerCase();
+    if (!role) {
+        throw new CommandsAdmissionError(`The Commands MCP requires ${COMMANDS_ROLE_ENV}; it serves one admitted role scope.`);
+    }
+    const requestedWorkspace = (commandsArgumentValue(options.args, "--workspace") ?? environment[COMMANDS_WORKSPACE_ENV] ?? "").trim();
+    if (!requestedWorkspace || !path.isAbsolute(requestedWorkspace)) {
+        throw new CommandsAdmissionError(`The Commands MCP requires an absolute ${COMMANDS_WORKSPACE_ENV}.`);
+    }
+    const workspace = realpathSync(requestedWorkspace);
+    const workspaceIdentity = statSync(workspace);
+    if (!workspaceIdentity.isDirectory()) {
+        throw new CommandsAdmissionError("The Commands MCP workspace is not a directory.");
+    }
+    const workspaceId = commandsArgumentValue(options.args, "--workspace-id")?.trim() ?? environment[COMMANDS_WORKSPACE_ID_ENV]?.trim() ?? null;
+    const cataloguePath = approvedCataloguePath(options.moduleDirectory, workspace);
+    const approved = createApprovedCatalogueGrant(cataloguePath);
+    const runDirectory = ensureCommandRunDirectory(autodevRunDirectory(environment, home), workspace);
+    const runIdentity = commandDirectoryIdentity(runDirectory, false);
+    const workspaceKey = commandWorkspaceKey(workspace);
+    const effective = effectiveCommands({
+        role,
+        workspaceId,
+        catalogue: approved.catalogue
+    });
+    const executables = resolveTrustedExecutables([...effective.values().map((entry) => entry.executable)], environment, home);
+    const scope: ApprovedCommandScope = {
+        workspace,
+        scratch: commandScratchRoot(runDirectory, workspaceKey),
+        cache: commandCacheRoot(runDirectory, workspaceKey),
+        toolchainRoots: executables.toolchainRoots,
+        executables: executables.executables,
+        // A command that commits must attribute the commit to the agent that
+        // made it, exactly as the Runtime's other agent paths do. The provider
+        // is not part of a gateway scope, so the identity records the role and
+        // reports the provider as unknown.
+        commitIdentityEnv: gitCommitIdentityEnv({ role })
+    };
+    const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
+    const cacheIdentity = commandDirectoryIdentity(scope.cache, true);
+    const taskDirectory = commandTaskRoot(runDirectory, role, workspaceKey);
+    const taskIdentity = commandDirectoryIdentity(taskDirectory, true);
+    return {
+        role,
+        workspace,
+        workspaceId,
+        scope,
+        catalogue: approved.catalogue,
+        digest: approved.digest,
+        isAuthorized() {
+            if (
+                !approved.isAuthorized() ||
+                !sameDirectory(runDirectory, runIdentity) ||
+                !sameDirectory(scope.scratch, scratchIdentity, true) ||
+                !sameDirectory(scope.cache, cacheIdentity, true) ||
+                !sameDirectory(taskDirectory, taskIdentity, true)
+            ) {
+                return false;
+            }
+            try {
+                const current = statSync(workspace);
+                return realpathSync(workspace) === workspace && current.dev === workspaceIdentity.dev && current.ino === workspaceIdentity.ino;
+            } catch {
+                return false;
+            }
+        },
+        workspaceKey,
+        runDirectory,
+        taskDirectory
+    };
 }
 
 /**
@@ -1319,151 +1071,129 @@ contains a dependency install, so a scope that may not install packages
 never opens a network path at all.
 */
 export async function startCommandsServer(
-  resolved: ResolvedCommandsScope,
-  transport: Transport,
-  {
-    scheduler,
-    environment = process.env,
-    beginWorkspaceCommand,
-    allowGoalObservation
-  }: {
-    readonly scheduler?: CommandScheduler;
-    readonly environment?: NodeJS.ProcessEnv;
-    readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
-    readonly allowGoalObservation?: (commandId: string) => boolean;
-  } = {}
+    resolved: ResolvedCommandsScope,
+    transport: Transport,
+    {
+        scheduler,
+        environment = process.env,
+        beginWorkspaceCommand,
+        allowGoalObservation
+    }: {
+        readonly scheduler?: CommandScheduler;
+        readonly environment?: NodeJS.ProcessEnv;
+        readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
+        readonly allowGoalObservation?: (commandId: string) => boolean;
+    } = {}
 ): Promise<{
-  readonly server: Awaited<ReturnType<typeof createCommandsMcpServer>>;
-  close(): Promise<void>;
+    readonly server: Awaited<ReturnType<typeof createCommandsMcpServer>>;
+    close(): Promise<void>;
 }> {
-  if (!resolved.isAuthorized()) {
-    throw new CommandsAdmissionError(
-      "Command execution grant is unavailable or revoked."
-    );
-  }
-  const lease = createWorkspaceLease(
-    resolved.runDirectory,
-    resolved.workspaceKey
-  );
-  const effective = effectiveCommands(resolved);
-  const needsRegistry = effective
-    .values()
-    .some(
-      (definition) =>
-        isPackageRegistryRequired(definition) &&
-        Object.hasOwn(resolved.scope.executables, definition.executable)
-    );
-  const registry = needsRegistry
-    ? await startRegistryProxy({
-        registry:
-          environment[COMMANDS_REGISTRY_ENV]?.trim() ||
-          "https://registry.npmjs.org"
-      })
-    : null;
-  const scope: ApprovedCommandScope = registry
-    ? { ...resolved.scope, registryEndpoint: registry.endpoint }
-    : resolved.scope;
-  let created: ReturnType<typeof createCommandsMcpServer> | undefined;
-  try {
-    created = createCommandsMcpServer({
-      role: resolved.role,
-      workspaceId: resolved.workspaceId,
-      catalogue: resolved.catalogue,
-      catalogueRevision: resolved.digest,
-      scope,
-      taskDirectory: resolved.taskDirectory,
-      isAuthorized: resolved.isAuthorized,
-      tryAcquireWorkspace: lease.tryAcquire,
-      describeWorkspaceBlock: lease.describeBlock,
-      reconcileWorkspaceLease: lease.reconcileSettled,
-      ...(scheduler && { scheduler }),
-      ...(beginWorkspaceCommand && { beginWorkspaceCommand }),
-      ...(allowGoalObservation && { allowGoalObservation })
-    });
-    await created.server.connect(transport);
-  } catch (error) {
+    if (!resolved.isAuthorized()) {
+        throw new CommandsAdmissionError("Command execution grant is unavailable or revoked.");
+    }
+    const lease = createWorkspaceLease(resolved.runDirectory, resolved.workspaceKey);
+    const effective = effectiveCommands(resolved);
+    const needsRegistry = effective
+        .values()
+        .some((definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable));
+    const registry = needsRegistry
+        ? await startRegistryProxy({
+              registry: environment[COMMANDS_REGISTRY_ENV]?.trim() || "https://registry.npmjs.org"
+          })
+        : null;
+    const scope: ApprovedCommandScope = registry ? { ...resolved.scope, registryEndpoint: registry.endpoint } : resolved.scope;
+    let created: ReturnType<typeof createCommandsMcpServer> | undefined;
     try {
-      await created?.close();
-    } finally {
-      await registry?.close();
-    }
-    throw error;
-  }
-  const server = created;
-  let closing: Promise<void> | undefined;
-  return {
-    server,
-    close() {
-      closing ??= Promise.resolve().then(async () => {
+        created = createCommandsMcpServer({
+            role: resolved.role,
+            workspaceId: resolved.workspaceId,
+            catalogue: resolved.catalogue,
+            catalogueRevision: resolved.digest,
+            scope,
+            taskDirectory: resolved.taskDirectory,
+            isAuthorized: resolved.isAuthorized,
+            tryAcquireWorkspace: lease.tryAcquire,
+            describeWorkspaceBlock: lease.describeBlock,
+            reconcileWorkspaceLease: lease.reconcileSettled,
+            ...(scheduler && { scheduler }),
+            ...(beginWorkspaceCommand && { beginWorkspaceCommand }),
+            ...(allowGoalObservation && { allowGoalObservation })
+        });
+        await created.server.connect(transport);
+    } catch (error) {
         try {
-          await server.close();
+            await created?.close();
         } finally {
-          await registry?.close();
+            await registry?.close();
         }
-      });
-      return closing;
+        throw error;
     }
-  };
+    const server = created;
+    let closing: Promise<void> | undefined;
+    return {
+        server,
+        close() {
+            closing ??= Promise.resolve().then(async () => {
+                try {
+                    await server.close();
+                } finally {
+                    await registry?.close();
+                }
+            });
+            return closing;
+        }
+    };
 }
 
 /**
 Start the server for the scope the trusted launcher described.
 */
 async function runCommandsMain(): Promise<void> {
-  const environment = process.env;
-  const home = environment.HOME?.trim() || homedir();
-  try {
-    const resolved = resolveCommandsScope({
-      moduleDirectory: import.meta.dirname,
-      env: environment,
-      home,
-      args: process.argv.slice(2)
-    });
-    configureCommandExecutionTelemetry(resolved.role, resolved.workspaceId);
-    const running = await startCommandsServer(
-      resolved,
-      new StdioServerTransport()
-    );
-    const registered = new Set(running.server.commandIds);
-    const unavailable = [...effectiveCommands(resolved).keys()].filter(
-      (id) => !registered.has(id)
-    );
-    if (unavailable.length > 0) {
-      process.stderr.write(
-        `autodev commands mcp: unavailable command tools: ${unavailable.join(", ")}\n`
-      );
-    }
-    // The SDK's stdio transport does not close on stdin EOF by itself.
-    // Do not leave active commands and a listening registry proxy behind
-    // when the trusted gateway closes or stops this backend.
-    const shutdown = (): void => {
-      void running
-        .close()
-        .finally(shutdownTelemetry)
-        .catch(() => {
-          process.stderr.write("autodev commands mcp: shutdown failed\n");
-          process.exitCode = 2;
-        })
-        .finally(() => {
-          process.stdin.off("end", shutdown);
-          process.off("SIGINT", shutdown);
-          process.off("SIGTERM", shutdown);
+    const environment = process.env;
+    const home = environment.HOME?.trim() || homedir();
+    try {
+        const resolved = resolveCommandsScope({
+            moduleDirectory: import.meta.dirname,
+            env: environment,
+            home,
+            args: process.argv.slice(2)
         });
-    };
-    // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Server exposes an onclose callback property, not EventTarget.
-    running.server.server.server.onclose = shutdown;
-    process.stdin.once("end", shutdown);
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
-    if (process.stdin.readableEnded) shutdown();
-  } catch (error) {
-    process.stderr.write(
-      `autodev commands mcp: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-    process.exitCode = 2;
-  }
+        configureCommandExecutionTelemetry(resolved.role, resolved.workspaceId);
+        const running = await startCommandsServer(resolved, new StdioServerTransport());
+        const registered = new Set(running.server.commandIds);
+        const unavailable = [...effectiveCommands(resolved).keys()].filter((id) => !registered.has(id));
+        if (unavailable.length > 0) {
+            process.stderr.write(`autodev commands mcp: unavailable command tools: ${unavailable.join(", ")}\n`);
+        }
+        // The SDK's stdio transport does not close on stdin EOF by itself.
+        // Do not leave active commands and a listening registry proxy behind
+        // when the trusted gateway closes or stops this backend.
+        const shutdown = (): void => {
+            void running
+                .close()
+                .finally(shutdownTelemetry)
+                .catch(() => {
+                    process.stderr.write("autodev commands mcp: shutdown failed\n");
+                    process.exitCode = 2;
+                })
+                .finally(() => {
+                    process.stdin.off("end", shutdown);
+                    process.off("SIGINT", shutdown);
+                    process.off("SIGTERM", shutdown);
+                });
+        };
+        // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Server exposes an onclose callback property, not EventTarget.
+        running.server.server.server.onclose = shutdown;
+        process.stdin.once("end", shutdown);
+        process.once("SIGINT", shutdown);
+        process.once("SIGTERM", shutdown);
+        if (process.stdin.readableEnded) shutdown();
+    } catch (error) {
+        process.stderr.write(`autodev commands mcp: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 2;
+    }
 }
 
 if (isEntryPoint(import.meta.url)) {
-  void runCommandsMain();
+    void runCommandsMain();
 }

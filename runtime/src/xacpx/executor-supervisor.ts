@@ -7,521 +7,482 @@ import { accessSync, constants } from "node:fs";
 import path from "node:path";
 
 import {
-  CommandProcessTree,
-  encodeExecutorLaunch,
-  observedExecutorGate,
-  observeExecutorGate,
-  PROCESS_OBSERVATION_INTERVAL_MS,
-  releaseObservedExecutor,
-  startProcessTreeObserver
+    CommandProcessTree,
+    encodeExecutorLaunch,
+    observedExecutorGate,
+    observeExecutorGate,
+    PROCESS_OBSERVATION_INTERVAL_MS,
+    releaseObservedExecutor,
+    startProcessTreeObserver
 } from "../mcp/command-process-tree.ts";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 
 export interface ExecutorLaunch {
-  readonly program: string;
-  readonly programArgs: readonly string[];
-  readonly args: readonly string[];
-  readonly env: Readonly<Record<string, string>>;
-  readonly cwd: string;
-  readonly command: string;
-  readonly provider: string;
+    readonly program: string;
+    readonly programArgs: readonly string[];
+    readonly args: readonly string[];
+    readonly env: Readonly<Record<string, string>>;
+    readonly cwd: string;
+    readonly command: string;
+    readonly provider: string;
 }
 
 /** Optional diagnostic descriptor is separate from the settlement receipt.
 Old workers continue to read the unchanged settlement proof format. */
 export interface ExecutorTicket {
-  readonly ticketId?: string;
-  readonly receipt: number;
-  readonly diagnostics?: number;
+    readonly ticketId?: string;
+    readonly receipt: number;
+    readonly diagnostics?: number;
 }
 
 export interface ExecutorAttribution {
-  readonly workerSession: string;
-  readonly taskId: string | null;
-  readonly role: string;
-  readonly provider: string;
-  readonly model: string;
-  readonly transport: "acp" | "opencli";
+    readonly workerSession: string;
+    readonly taskId: string | null;
+    readonly role: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly transport: "acp" | "opencli";
 }
 
 export type ExecutorDiagnostic =
-  | {
-      readonly event: "admitted";
-      readonly at: string;
-      readonly attribution: ExecutorAttribution;
-    }
-  | {
-      readonly event: "supervisor_started";
-      readonly at: string;
-      readonly supervisorPid: number;
-    }
-  | {
-      readonly event: "executor_spawned";
-      readonly at: string;
-      readonly executorPid: number;
-    }
-  | {
-      readonly event: "process_identity";
-      readonly at: string;
-      readonly supervisorPid: number;
-      readonly supervisorStart: string;
-      readonly executorPid: number;
-      readonly executorStart: string;
-    }
-  | {
-      readonly event: "observation_warning";
-      readonly at: string;
-      readonly consecutiveFailures: number;
-    }
-  | {
-      readonly event: "observation_recovered";
-      readonly at: string;
-      readonly priorFailures: number;
-    }
-  | {
-      readonly event: "settlement";
-      readonly at: string;
-      readonly outcome: "settled" | "failed";
-      readonly reason?: string;
-      readonly source?: "acp" | "opencli";
-    };
+    | {
+          readonly event: "admitted";
+          readonly at: string;
+          readonly attribution: ExecutorAttribution;
+      }
+    | {
+          readonly event: "supervisor_started";
+          readonly at: string;
+          readonly supervisorPid: number;
+      }
+    | {
+          readonly event: "executor_spawned";
+          readonly at: string;
+          readonly executorPid: number;
+      }
+    | {
+          readonly event: "process_identity";
+          readonly at: string;
+          readonly supervisorPid: number;
+          readonly supervisorStart: string;
+          readonly executorPid: number;
+          readonly executorStart: string;
+      }
+    | {
+          readonly event: "observation_warning";
+          readonly at: string;
+          readonly consecutiveFailures: number;
+      }
+    | {
+          readonly event: "observation_recovered";
+          readonly at: string;
+          readonly priorFailures: number;
+      }
+    | {
+          readonly event: "settlement";
+          readonly at: string;
+          readonly outcome: "settled" | "failed";
+          readonly reason?: string;
+          readonly source?: "acp" | "opencli";
+      };
 
-export function appendExecutorDiagnostic(
-  descriptor: number | undefined,
-  event: ExecutorDiagnostic
-): void {
-  if (descriptor === undefined) return;
-  // Diagnostics never authorize execution or settlement.
-  try {
-    recordLeaseTransition(descriptor, JSON.stringify(event) + "\n");
-  } catch {
-    /*
+export function appendExecutorDiagnostic(descriptor: number | undefined, event: ExecutorDiagnostic): void {
+    if (descriptor === undefined) return;
+    // Diagnostics never authorize execution or settlement.
+    try {
+        recordLeaseTransition(descriptor, JSON.stringify(event) + "\n");
+    } catch {
+        /*
     evidence remains unavailable
     */
-  }
+    }
 }
 
 export const ACP_EXECUTOR_SETTLED = "settled=1\n";
 export const ACP_EXECUTOR_FAILURE_REASONS = [
-  "root_not_observed",
-  "observation_failed",
-  "termination_failed",
-  "root_exit_timeout",
-  "startup_unverified",
-  "receipt_write_failed"
+    "root_not_observed",
+    "observation_failed",
+    "termination_failed",
+    "root_exit_timeout",
+    "startup_unverified",
+    "receipt_write_failed"
 ] as const;
 type ExecutorFailureReason = (typeof ACP_EXECUTOR_FAILURE_REASONS)[number];
-type ExecutorCleanupReason =
-  ExecutorFailureReason | "supervisor_exit_timeout" | "supervisor_exit_unknown";
+type ExecutorCleanupReason = ExecutorFailureReason | "supervisor_exit_timeout" | "supervisor_exit_unknown";
 
 export class ExecutorStartFailure extends Error {}
 
 export class ExecutorCleanupFailure extends Error {
-  readonly reason: ExecutorCleanupReason;
+    readonly reason: ExecutorCleanupReason;
 
-  constructor(reason: ExecutorCleanupReason) {
-    super(`ACP executor cleanup could not be verified (${reason}).`);
-    this.reason = reason;
-  }
+    constructor(reason: ExecutorCleanupReason) {
+        super(`ACP executor cleanup could not be verified (${reason}).`);
+        this.reason = reason;
+    }
 }
 
 async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
-  if (!path.isAbsolute(launch.program)) {
-    throw new ExecutorStartFailure(
-      `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-    );
-  }
-  // The gate itself runs only trusted Runtime code with no provider
-  // environment. Establish ownership of its PID before it can exec the
-  // provider, including a provider that exits immediately on startup.
-  if (typeof process.execve !== "function") {
-    throw new ExecutorStartFailure(
-      "ACP requires the managed POSIX Node runtime."
-    );
-  }
-  try {
-    accessSync(launch.program, constants.X_OK);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    throw new ExecutorStartFailure(
-      code === "ENOENT"
-        ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-        : `ACP executor '${launch.command}' for provider '${launch.provider}' is not executable.`,
-      { cause: error }
-    );
-  }
-  const gate = observedExecutorGate();
-  const child: ChildProcess = spawn(gate.program, gate.args, {
-    cwd: launch.cwd,
-    env: gate.env,
-    detached: true,
-    stdio: ["pipe", "pipe", "pipe", "pipe", "ignore", "ignore", "ignore"]
-  });
-  try {
-    await once(child, "spawn");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    throw new ExecutorStartFailure(
-      code === "ENOENT"
-        ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-        : `ACP executor '${launch.command}' for provider '${launch.provider}' could not start (${code ?? "unknown error"}).`,
-      { cause: error }
-    );
-  }
-  // A running child can still fail later (a broken pipe on exit); the
-  // connection observes that through its streams, so the event is only
-  // kept from becoming unhandled.
-  child.on("error", () => {});
-  return child;
+    if (!path.isAbsolute(launch.program)) {
+        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
+    }
+    // The gate itself runs only trusted Runtime code with no provider
+    // environment. Establish ownership of its PID before it can exec the
+    // provider, including a provider that exits immediately on startup.
+    if (typeof process.execve !== "function") {
+        throw new ExecutorStartFailure("ACP requires the managed POSIX Node runtime.");
+    }
+    try {
+        accessSync(launch.program, constants.X_OK);
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        throw new ExecutorStartFailure(
+            code === "ENOENT"
+                ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
+                : `ACP executor '${launch.command}' for provider '${launch.provider}' is not executable.`,
+            { cause: error }
+        );
+    }
+    const gate = observedExecutorGate();
+    const child: ChildProcess = spawn(gate.program, gate.args, {
+        cwd: launch.cwd,
+        env: gate.env,
+        detached: true,
+        stdio: ["pipe", "pipe", "pipe", "pipe", "ignore", "ignore", "ignore"]
+    });
+    try {
+        await once(child, "spawn");
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        throw new ExecutorStartFailure(
+            code === "ENOENT"
+                ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
+                : `ACP executor '${launch.command}' for provider '${launch.provider}' could not start (${code ?? "unknown error"}).`,
+            { cause: error }
+        );
+    }
+    // A running child can still fail later (a broken pipe on exit); the
+    // connection observes that through its streams, so the event is only
+    // kept from becoming unhandled.
+    child.on("error", () => {});
+    return child;
 }
 
 interface ExecutorStartOptions {
-  readonly diagnostics?: number | undefined;
-  readonly signal?: AbortSignal;
+    readonly diagnostics?: number | undefined;
+    readonly signal?: AbortSignal;
 }
 
 export async function startExecutor(
-  launch: ExecutorLaunch,
-  { diagnostics, signal }: ExecutorStartOptions = {}
+    launch: ExecutorLaunch,
+    { diagnostics, signal }: ExecutorStartOptions = {}
 ): Promise<{
-  child: ChildProcess;
-  close: () => Promise<void>;
-  exited: Promise<void>;
-  isAlive: () => boolean;
+    child: ChildProcess;
+    close: () => Promise<void>;
+    exited: Promise<void>;
+    isAlive: () => boolean;
 }> {
-  if (signal?.aborted) {
-    throw new ExecutorStartFailure("ACP launch cancelled before spawning.");
-  }
-  if (!path.isAbsolute(launch.program)) {
-    throw new ExecutorStartFailure(
-      `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-    );
-  }
-  let payload: string;
-  try {
-    payload = encodeExecutorLaunch({
-      program: launch.program,
-      args: [...launch.programArgs, ...launch.args],
-      env: launch.env
-    });
-  } catch (error) {
-    throw new ExecutorStartFailure("ACP executor launch record was rejected.", {
-      cause: error
-    });
-  }
-  const child = await startedExecutor(launch);
-  if (!child.stdin || !child.stdout) {
-    child.kill("SIGTERM");
-    throw new Error(
-      `ACP transport '${launch.command}' failed to open stdio pipes.`
-    );
-  }
-  child.stderr?.resume();
-  const tree = new CommandProcessTree(child.pid);
-  if (child.pid !== undefined)
-    appendExecutorDiagnostic(diagnostics, {
-      event: "executor_spawned",
-      at: new Date().toISOString(),
-      executorPid: child.pid
-    });
-  let isIdentityRecorded = false;
-  const recordIdentity = () => {
-    const { observerStart, rootStart } = tree.observedIdentities;
-    if (
-      isIdentityRecorded ||
-      !observerStart ||
-      !rootStart ||
-      child.pid === undefined
-    ) {
-      return;
+    if (signal?.aborted) {
+        throw new ExecutorStartFailure("ACP launch cancelled before spawning.");
     }
-
-    isIdentityRecorded = true;
-    appendExecutorDiagnostic(diagnostics, {
-      event: "process_identity",
-      at: new Date().toISOString(),
-      supervisorPid: process.pid,
-      supervisorStart: observerStart,
-      executorPid: child.pid,
-      executorStart: rootStart
-    });
-  };
-  const exited = Promise.withResolvers<void>();
-  let isRootExited = child.exitCode !== null || child.signalCode !== null;
-  let failure: ExecutorFailureReason | undefined;
-  let cleanup: Promise<void> | undefined;
-  let observer: ReturnType<typeof startProcessTreeObserver> | undefined;
-  const close = (): Promise<void> => {
-    cleanup ??= (async () => {
-      await observer?.stop();
-      if (!child.stdin?.destroyed) child.stdin?.end();
-      try {
-        await tree.terminate();
-        recordIdentity();
-      } catch {
-        failure ??= "termination_failed";
-        if (!isRootExited) child.kill("SIGKILL");
-      }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          exited.promise,
-          new Promise<void>((_resolve, reject) => {
-            timer = setTimeout(() => {
-              if (!isRootExited) child.kill("SIGKILL");
-              reject(new ExecutorCleanupFailure("root_exit_timeout"));
-            }, 5000);
-          })
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }
-      if (failure) throw new ExecutorCleanupFailure(failure);
-      if (!tree.hasObservedRoot)
-        throw new ExecutorCleanupFailure("root_not_observed");
-    })();
-    return cleanup;
-  };
-  let isGateReleased = false;
-  const onExit = () => {
-    isRootExited = true;
-    tree.markRootExited();
-    exited.resolve();
-    if (isGateReleased) void close().catch(() => undefined);
-  };
-  child.once("exit", onExit);
-  child.stdio[3]?.on("error", () => {
-    if (isGateReleased) void close().catch(() => undefined);
-  });
-  if (isRootExited) onExit();
-  // Before release there is no provider process or provider descendant:
-  // the only child is our gated Runtime. Transient snapshot errors here
-  // are safe to retry. After release, isolated transient host snapshot
-  // glitches are retried, while persistent consecutive failures and
-  // termination verification failures remain fail-closed.
-  try {
-    await observeExecutorGate(tree, () => !signal?.aborted && !isRootExited);
-    signal?.throwIfAborted();
-    recordIdentity();
-    if (
-      !releaseObservedExecutor(
-        child,
-        tree,
-        payload,
-        () => !isRootExited && !signal?.aborted && !cleanup,
-        () => {
-          isGateReleased = true;
-        }
-      )
-    )
-      throw new ExecutorStartFailure(
-        "ACP launch gate cancelled before release."
-      );
-    if (!isRootExited) {
-      observer = startProcessTreeObserver(tree, {
-        intervalMs: PROCESS_OBSERVATION_INTERVAL_MS,
-        isActive: () => !cleanup && !isRootExited,
-        onSuccess: recordIdentity,
-        onTransientFailure: (consecutiveFailures) => {
-          if (consecutiveFailures === 1) {
-            appendExecutorDiagnostic(diagnostics, {
-              event: "observation_warning",
-              at: new Date().toISOString(),
-              consecutiveFailures
-            });
-          }
-        },
-        onRecovered: (priorFailures) => {
-          appendExecutorDiagnostic(diagnostics, {
-            event: "observation_recovered",
+    if (!path.isAbsolute(launch.program)) {
+        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
+    }
+    let payload: string;
+    try {
+        payload = encodeExecutorLaunch({
+            program: launch.program,
+            args: [...launch.programArgs, ...launch.args],
+            env: launch.env
+        });
+    } catch (error) {
+        throw new ExecutorStartFailure("ACP executor launch record was rejected.", {
+            cause: error
+        });
+    }
+    const child = await startedExecutor(launch);
+    if (!child.stdin || !child.stdout) {
+        child.kill("SIGTERM");
+        throw new Error(`ACP transport '${launch.command}' failed to open stdio pipes.`);
+    }
+    child.stderr?.resume();
+    const tree = new CommandProcessTree(child.pid);
+    if (child.pid !== undefined)
+        appendExecutorDiagnostic(diagnostics, {
+            event: "executor_spawned",
             at: new Date().toISOString(),
-            priorFailures
-          });
-        },
-        onPersistentFailure: () => {
-          failure ??= "observation_failed";
+            executorPid: child.pid
+        });
+    let isIdentityRecorded = false;
+    const recordIdentity = () => {
+        const { observerStart, rootStart } = tree.observedIdentities;
+        if (isIdentityRecorded || !observerStart || !rootStart || child.pid === undefined) {
+            return;
         }
-      });
-    }
-  } catch (error) {
-    if (isGateReleased) {
-      await close();
-    } else {
-      // No launch message was sent. Closing the private channel prevents
-      // the gate from executing the provider. Reap the gate itself.
-      child.stdio[3]?.destroy();
-      if (!isRootExited) child.kill("SIGKILL");
-      if (!isRootExited) {
-        try {
-          await once(child, "exit", { signal: AbortSignal.timeout(5000) });
-        } catch {
-          if (!isRootExited)
-            throw new ExecutorCleanupFailure("root_exit_timeout");
-        }
-      }
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-    }
-    throw new ExecutorStartFailure("ACP executor did not complete startup.", {
-      cause: error
+
+        isIdentityRecorded = true;
+        appendExecutorDiagnostic(diagnostics, {
+            event: "process_identity",
+            at: new Date().toISOString(),
+            supervisorPid: process.pid,
+            supervisorStart: observerStart,
+            executorPid: child.pid,
+            executorStart: rootStart
+        });
+    };
+    const exited = Promise.withResolvers<void>();
+    let isRootExited = child.exitCode !== null || child.signalCode !== null;
+    let failure: ExecutorFailureReason | undefined;
+    let cleanup: Promise<void> | undefined;
+    let observer: ReturnType<typeof startProcessTreeObserver> | undefined;
+    const close = (): Promise<void> => {
+        cleanup ??= (async () => {
+            await observer?.stop();
+            if (!child.stdin?.destroyed) child.stdin?.end();
+            try {
+                await tree.terminate();
+                recordIdentity();
+            } catch {
+                failure ??= "termination_failed";
+                if (!isRootExited) child.kill("SIGKILL");
+            }
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                await Promise.race([
+                    exited.promise,
+                    new Promise<void>((_resolve, reject) => {
+                        timer = setTimeout(() => {
+                            if (!isRootExited) child.kill("SIGKILL");
+                            reject(new ExecutorCleanupFailure("root_exit_timeout"));
+                        }, 5000);
+                    })
+                ]);
+            } finally {
+                if (timer) clearTimeout(timer);
+                child.stdout?.destroy();
+                child.stderr?.destroy();
+            }
+            if (failure) throw new ExecutorCleanupFailure(failure);
+            if (!tree.hasObservedRoot) throw new ExecutorCleanupFailure("root_not_observed");
+        })();
+        return cleanup;
+    };
+    let isGateReleased = false;
+    const onExit = () => {
+        isRootExited = true;
+        tree.markRootExited();
+        exited.resolve();
+        if (isGateReleased) void close().catch(() => undefined);
+    };
+    child.once("exit", onExit);
+    child.stdio[3]?.on("error", () => {
+        if (isGateReleased) void close().catch(() => undefined);
     });
-  }
-  return {
-    child,
-    close,
-    exited: exited.promise,
-    isAlive: () => !isRootExited && !cleanup
-  };
+    if (isRootExited) onExit();
+    // Before release there is no provider process or provider descendant:
+    // the only child is our gated Runtime. Transient snapshot errors here
+    // are safe to retry. After release, isolated transient host snapshot
+    // glitches are retried, while persistent consecutive failures and
+    // termination verification failures remain fail-closed.
+    try {
+        await observeExecutorGate(tree, () => !signal?.aborted && !isRootExited);
+        signal?.throwIfAborted();
+        recordIdentity();
+        if (
+            !releaseObservedExecutor(
+                child,
+                tree,
+                payload,
+                () => !isRootExited && !signal?.aborted && !cleanup,
+                () => {
+                    isGateReleased = true;
+                }
+            )
+        )
+            throw new ExecutorStartFailure("ACP launch gate cancelled before release.");
+        if (!isRootExited) {
+            observer = startProcessTreeObserver(tree, {
+                intervalMs: PROCESS_OBSERVATION_INTERVAL_MS,
+                isActive: () => !cleanup && !isRootExited,
+                onSuccess: recordIdentity,
+                onTransientFailure: (consecutiveFailures) => {
+                    if (consecutiveFailures === 1) {
+                        appendExecutorDiagnostic(diagnostics, {
+                            event: "observation_warning",
+                            at: new Date().toISOString(),
+                            consecutiveFailures
+                        });
+                    }
+                },
+                onRecovered: (priorFailures) => {
+                    appendExecutorDiagnostic(diagnostics, {
+                        event: "observation_recovered",
+                        at: new Date().toISOString(),
+                        priorFailures
+                    });
+                },
+                onPersistentFailure: () => {
+                    failure ??= "observation_failed";
+                }
+            });
+        }
+    } catch (error) {
+        if (isGateReleased) {
+            await close();
+        } else {
+            // No launch message was sent. Closing the private channel prevents
+            // the gate from executing the provider. Reap the gate itself.
+            child.stdio[3]?.destroy();
+            if (!isRootExited) child.kill("SIGKILL");
+            if (!isRootExited) {
+                try {
+                    await once(child, "exit", { signal: AbortSignal.timeout(5000) });
+                } catch {
+                    if (!isRootExited) throw new ExecutorCleanupFailure("root_exit_timeout");
+                }
+            }
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+        }
+        throw new ExecutorStartFailure("ACP executor did not complete startup.", {
+            cause: error
+        });
+    }
+    return {
+        child,
+        close,
+        exited: exited.promise,
+        isAlive: () => !isRootExited && !cleanup
+    };
 }
 
 function supervise(): void {
-  const hasReceipt = process.argv[2] === "--receipt";
-  const diagnostics = process.argv[3] === "--diagnostics" ? 6 : undefined;
-  appendExecutorDiagnostic(diagnostics, {
-    event: "supervisor_started",
-    at: new Date().toISOString(),
-    supervisorPid: process.pid
-  });
-  let isStarted = false;
-  let isStopping = false;
-  const startupCancellation = new AbortController();
-  let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
-  let settlement: Promise<void> | undefined;
-  let isFinished = false;
-  const finish = (failure?: ExecutorFailureReason): void => {
-    if (isFinished) return;
-    isFinished = true;
-    if (hasReceipt) {
-      try {
-        recordLeaseTransition(
-          4,
-          failure ? `failed=${failure}\n` : ACP_EXECUTOR_SETTLED
-        );
-      } catch {
-        failure = "receipt_write_failed";
-      }
-    }
+    const hasReceipt = process.argv[2] === "--receipt";
+    const diagnostics = process.argv[3] === "--diagnostics" ? 6 : undefined;
     appendExecutorDiagnostic(diagnostics, {
-      event: "settlement",
-      at: new Date().toISOString(),
-      outcome: failure ? "failed" : "settled",
-      ...(failure && { reason: failure })
+        event: "supervisor_started",
+        at: new Date().toISOString(),
+        supervisorPid: process.pid
     });
-    process.exitCode = failure ? 2 : 0;
-    const disconnect = () => {
-      if (process.connected) process.disconnect?.();
-      process.stdin.destroy();
+    let isStarted = false;
+    let isStopping = false;
+    const startupCancellation = new AbortController();
+    let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
+    let settlement: Promise<void> | undefined;
+    let isFinished = false;
+    const finish = (failure?: ExecutorFailureReason): void => {
+        if (isFinished) return;
+        isFinished = true;
+        if (hasReceipt) {
+            try {
+                recordLeaseTransition(4, failure ? `failed=${failure}\n` : ACP_EXECUTOR_SETTLED);
+            } catch {
+                failure = "receipt_write_failed";
+            }
+        }
+        appendExecutorDiagnostic(diagnostics, {
+            event: "settlement",
+            at: new Date().toISOString(),
+            outcome: failure ? "failed" : "settled",
+            ...(failure && { reason: failure })
+        });
+        process.exitCode = failure ? 2 : 0;
+        const disconnect = () => {
+            if (process.connected) process.disconnect?.();
+            process.stdin.destroy();
+        };
+        // A disconnected Router still gets the durable diagnostic on its
+        // original receipt inode. A live Router also receives a fixed reason.
+        if (failure && process.connected && process.send) {
+            try {
+                process.send({ type: "cleanup_failed", reason: failure }, disconnect);
+            } catch {
+                disconnect();
+            }
+        } else disconnect();
     };
-    // A disconnected Router still gets the durable diagnostic on its
-    // original receipt inode. A live Router also receives a fixed reason.
-    if (failure && process.connected && process.send) {
-      try {
-        process.send({ type: "cleanup_failed", reason: failure }, disconnect);
-      } catch {
-        disconnect();
-      }
-    } else disconnect();
-  };
-  const stop = (): void => {
-    isStopping = true;
-    startupCancellation.abort();
-    if (!isStarted) {
-      clearTimeout(startup);
-      isStarted = true; // permanently close the launch gate
-      finish();
-    } else if (executor) {
-      settlement ??= executor.close().then(
-        () => finish(),
-        (error: unknown) =>
-          finish(
-            error instanceof ExecutorCleanupFailure
-              ? (ACP_EXECUTOR_FAILURE_REASONS.find(
-                  (reason) => reason === error.reason
-                ) ?? "termination_failed")
-              : "termination_failed"
-          )
-      );
-    }
-  };
-  const startup = setTimeout(stop, 10_000);
-  process.on("disconnect", stop);
-  process.on("error", stop);
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
-  process.stdin.on("error", stop);
-  process.stdout.on("error", stop);
-  if (!process.connected) {
-    stop();
-    return;
-  }
-  process.on(
-    "message",
-    (message: { type: string; launch?: ExecutorLaunch }) => {
-      if (message?.type === "close") {
+    const stop = (): void => {
+        isStopping = true;
+        startupCancellation.abort();
+        if (!isStarted) {
+            clearTimeout(startup);
+            isStarted = true; // permanently close the launch gate
+            finish();
+        } else if (executor) {
+            settlement ??= executor.close().then(
+                () => finish(),
+                (error: unknown) =>
+                    finish(
+                        error instanceof ExecutorCleanupFailure
+                            ? (ACP_EXECUTOR_FAILURE_REASONS.find((reason) => reason === error.reason) ?? "termination_failed")
+                            : "termination_failed"
+                    )
+            );
+        }
+    };
+    const startup = setTimeout(stop, 10_000);
+    process.on("disconnect", stop);
+    process.on("error", stop);
+    process.on("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    process.stdin.on("error", stop);
+    process.stdout.on("error", stop);
+    if (!process.connected) {
         stop();
         return;
-      }
-      if (
-        isStarted ||
-        isStopping ||
-        !process.connected ||
-        message?.type !== "start" ||
-        !message.launch
-      )
-        return;
-      isStarted = true;
-      clearTimeout(startup);
-      void (async () => {
-        try {
-          executor = await startExecutor(message.launch!, {
-            diagnostics,
-            signal: startupCancellation.signal
-          });
-          if (!isStopping) {
-            if (process.connected)
-              process.send?.({ type: "started" }, (error) => {
-                if (error) stop();
-              });
-            process.stdin.pipe(executor.child.stdin!);
-            executor.child.stdout!.pipe(process.stdout, { end: false });
-            executor.child.stdin!.on("error", stop);
-            executor.child.stdout!.on("error", stop);
-          }
-          if (isStopping) stop();
-          await executor.exited;
-          stop();
-        } catch (error) {
-          if (executor) {
-            stop();
-            await settlement;
-            return;
-          }
-          // A spawn rejection proves the process did not start. Other
-          // failures cannot certify that its descendants settled.
-          const isNotStarted = error instanceof ExecutorStartFailure;
-          if (process.connected && process.send) {
-            await new Promise<void>((resolve) => {
-              process.send?.(
-                {
-                  type: "startup_failed",
-                  notStarted: isNotStarted,
-                  message:
-                    error instanceof Error
-                      ? error.message
-                      : "ACP executor startup failed."
-                },
-                () => resolve()
-              );
-            });
-          }
-          finish(isNotStarted ? undefined : "startup_unverified");
-        }
-      })();
     }
-  );
+    process.on("message", (message: { type: string; launch?: ExecutorLaunch }) => {
+        if (message?.type === "close") {
+            stop();
+            return;
+        }
+        if (isStarted || isStopping || !process.connected || message?.type !== "start" || !message.launch) return;
+        isStarted = true;
+        clearTimeout(startup);
+        void (async () => {
+            try {
+                executor = await startExecutor(message.launch!, {
+                    diagnostics,
+                    signal: startupCancellation.signal
+                });
+                if (!isStopping) {
+                    if (process.connected)
+                        process.send?.({ type: "started" }, (error) => {
+                            if (error) stop();
+                        });
+                    process.stdin.pipe(executor.child.stdin!);
+                    executor.child.stdout!.pipe(process.stdout, { end: false });
+                    executor.child.stdin!.on("error", stop);
+                    executor.child.stdout!.on("error", stop);
+                }
+                if (isStopping) stop();
+                await executor.exited;
+                stop();
+            } catch (error) {
+                if (executor) {
+                    stop();
+                    await settlement;
+                    return;
+                }
+                // A spawn rejection proves the process did not start. Other
+                // failures cannot certify that its descendants settled.
+                const isNotStarted = error instanceof ExecutorStartFailure;
+                if (process.connected && process.send) {
+                    await new Promise<void>((resolve) => {
+                        process.send?.(
+                            {
+                                type: "startup_failed",
+                                notStarted: isNotStarted,
+                                message: error instanceof Error ? error.message : "ACP executor startup failed."
+                            },
+                            () => resolve()
+                        );
+                    });
+                }
+                finish(isNotStarted ? undefined : "startup_unverified");
+            }
+        })();
+    });
 }
 
 if (isEntryPoint(import.meta.url)) supervise();

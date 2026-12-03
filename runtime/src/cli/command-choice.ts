@@ -27,8 +27,8 @@ a message cannot drift from what the command actually accepts.
 Joins accepted values the way a sentence reads: "a, b, or c".
 */
 function formatChoices(choices: readonly string[]): string {
-  if (choices.length < 2) return choices.at(0) ?? "";
-  return `${choices.slice(0, -1).join(", ")}, or ${choices.at(-1) ?? ""}`;
+    if (choices.length < 2) return choices.at(0) ?? "";
+    return `${choices.slice(0, -1).join(", ")}, or ${choices.at(-1) ?? ""}`;
 }
 
 /**
@@ -44,17 +44,9 @@ the two forms come out as
 `provider requires one of: claude, minimax, copilot, or antigravity` and
 `unsupported provider: bogus (expected one of: ...)`.
 */
-export function unsupportedChoice(
-  label: string,
-  given: string,
-  choices: readonly string[]
-): ConfigError {
-  const accepted = formatChoices(choices);
-  return new ConfigError(
-    given === ""
-      ? `${label} requires one of: ${accepted}`
-      : `unsupported ${label}: ${given} (expected one of: ${accepted})`
-  );
+export function unsupportedChoice(label: string, given: string, choices: readonly string[]): ConfigError {
+    const accepted = formatChoices(choices);
+    return new ConfigError(given === "" ? `${label} requires one of: ${accepted}` : `unsupported ${label}: ${given} (expected one of: ${accepted})`);
 }
 
 /**
@@ -64,9 +56,6 @@ The cast is the boundary: `includes` cannot narrow a `readonly T[]` for a
 plain `string`, and duplicating the literals in a comparison is exactly the
 second source of truth this module exists to remove.
 */
-export function isChoice<const T extends readonly string[]>(
-  value: string,
-  choices: T
-): value is T[number] {
-  return (choices as readonly string[]).includes(value);
+export function isChoice<const T extends readonly string[]>(value: string, choices: T): value is T[number] {
+    return (choices as readonly string[]).includes(value);
 }

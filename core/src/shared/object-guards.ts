@@ -14,16 +14,9 @@ The answer is one pair of guards: an object that is neither null nor an
 array, and a safe non-negative integer no larger than its ceiling.
 */
 export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function isCount(
-  value: unknown,
-  max = Number.MAX_SAFE_INTEGER
-): value is number {
-  return (
-    Number.isSafeInteger(value) &&
-    (value as number) >= 0 &&
-    (value as number) <= max
-  );
+export function isCount(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
+    return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
 }

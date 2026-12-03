@@ -144,7 +144,11 @@ export function AppNav({ activeSection, counts }: AppNavProperties): React.JSX.E
                 " bg-surface text-fg border-r border-border"
         },
         brandRow,
-        React.createElement("div", { className: "mb-4 px-2", "data-nav-search-slot": "true" }, React.createElement(CommandPalette, { activeSection })),
+        React.createElement(
+            "div",
+            { className: "mb-4 px-2", "data-nav-search-slot": "true" },
+            React.createElement(CommandPalette, { activeSection })
+        ),
         React.createElement(
             Button,
             {

@@ -18,47 +18,45 @@ number did not agree with it.
 */
 
 const DECLARATION = {
-  event: "preToolUse" as const,
-  origin: "shared" as const,
-  actions: [
-    { type: "command" as const, command: "echo guarded", matcher: "Bash" }
-  ]
+    event: "preToolUse" as const,
+    origin: "shared" as const,
+    actions: [{ type: "command" as const, command: "echo guarded", matcher: "Bash" }]
 };
 
 function renderHooks(sourceValidity: boolean | null): string {
-  return renderToStaticMarkup(
-    React.createElement(HooksView, {
-      hooks: [DECLARATION],
-      sourceValidity,
-      validationIssues: [],
-      revision: "a".repeat(64),
-      applied: null,
-      sourceText: null
-    })
-  );
+    return renderToStaticMarkup(
+        React.createElement(HooksView, {
+            hooks: [DECLARATION],
+            sourceValidity,
+            validationIssues: [],
+            revision: "a".repeat(64),
+            applied: null,
+            sourceText: null
+        })
+    );
 }
 
 test("the declaration's counts are numbers when the source was read", () => {
-  const markup = renderHooks(true);
+    const markup = renderHooks(true);
 
-  assert.match(markup, /Hook Events<\/dt>[\s\S]*?>1</u);
-  assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>1</u);
+    assert.match(markup, /Hook Events<\/dt>[\s\S]*?>1</u);
+    assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>1</u);
 });
 
 test("an invalid declaration counts no hooks and says the source is invalid", () => {
-  const markup = renderHooks(false);
+    const markup = renderHooks(false);
 
-  // Not "0": the declaration was read and found broken, and the list that came
-  // back is empty because of that, not because the target declares nothing.
-  assert.match(markup, /Hook Events<\/dt>[\s\S]*?>Invalid</u);
-  assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>Invalid</u);
-  assert.doesNotMatch(markup, /Hook Events<\/dt>[\s\S]*?>0</u);
+    // Not "0": the declaration was read and found broken, and the list that came
+    // back is empty because of that, not because the target declares nothing.
+    assert.match(markup, /Hook Events<\/dt>[\s\S]*?>Invalid</u);
+    assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>Invalid</u);
+    assert.doesNotMatch(markup, /Hook Events<\/dt>[\s\S]*?>0</u);
 });
 
 test("an unread declaration counts no hooks and says the source was not observed", () => {
-  const markup = renderHooks(null);
+    const markup = renderHooks(null);
 
-  assert.match(markup, /Hook Events<\/dt>[\s\S]*?>Not observed</u);
-  assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>Not observed</u);
-  assert.doesNotMatch(markup, /Hook Events<\/dt>[\s\S]*?>0</u);
+    assert.match(markup, /Hook Events<\/dt>[\s\S]*?>Not observed</u);
+    assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>Not observed</u);
+    assert.doesNotMatch(markup, /Hook Events<\/dt>[\s\S]*?>0</u);
 });

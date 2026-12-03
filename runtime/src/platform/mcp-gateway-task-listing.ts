@@ -7,21 +7,14 @@ import { homedir } from "node:os";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import {
-  ErrorCode,
-  ListTasksResultSchema,
-  McpError
-} from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, ListTasksResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
 import { inspectLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { resolveGatewayClient } from "../mcp/gateway-client.ts";
 import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
-import {
-  closeToolDiscoverySession,
-  listPaginatedMcpTools
-} from "../mcp/tool-discovery.ts";
+import { closeToolDiscoverySession, listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { writeLine } from "../shared/output.ts";
@@ -32,30 +25,26 @@ import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { probeEmptyXacpxPeerList } from "../xacpx/discovery-probe.ts";
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
-import {
-  mcpGatewayAuthPaths,
-  readInstalledMcpGatewayConfig,
-  readMcpGatewayState
-} from "./mcp-gateway-service.ts";
+import { mcpGatewayAuthPaths, readInstalledMcpGatewayConfig, readMcpGatewayState } from "./mcp-gateway-service.ts";
 
 type TaskListingStatus =
-  | "ok"
-  | "not-advertised"
-  | "method-not-found"
-  | "listing-failed"
-  | "listing-incomplete"
-  | "unexpected-tasks"
-  | "initialize-failed"
-  | "admission-failed";
+    | "ok"
+    | "not-advertised"
+    | "method-not-found"
+    | "listing-failed"
+    | "listing-incomplete"
+    | "unexpected-tasks"
+    | "initialize-failed"
+    | "admission-failed";
 
 export interface NativeTaskListingReport {
-  readonly status: TaskListingStatus;
-  readonly protocolVersion?: string;
+    readonly status: TaskListingStatus;
+    readonly protocolVersion?: string;
 }
 
 export interface GatewayTaskListingReport extends NativeTaskListingReport {
-  readonly role: string;
-  readonly surface: "combined" | "local-commands";
+    readonly role: string;
+    readonly surface: "combined" | "local-commands";
 }
 
 /**
@@ -64,76 +53,68 @@ return task data. A fresh external session must not see any other owner's
 tasks. Distinguish a missing method from a generic transport failure.
 */
 export async function probeNativeTaskListing(
-  endpoint: URL,
-  key: string,
-  grant?: () => string,
-  options?: { readonly expectUnboundRefusal?: boolean }
+    endpoint: URL,
+    key: string,
+    grant?: () => string,
+    options?: { readonly expectUnboundRefusal?: boolean }
 ): Promise<NativeTaskListingReport> {
-  const client = new Client({
-    name: "autodev-task-listing-check",
-    version: "1.0.0"
-  });
-  const transport = new StreamableHTTPClientTransport(endpoint, {
-    requestInit: { headers: { Authorization: `Bearer ${key}` } }
-  });
-  const timeout = { timeout: 10_000 };
-  try {
+    const client = new Client({
+        name: "autodev-task-listing-check",
+        version: "1.0.0"
+    });
+    const transport = new StreamableHTTPClientTransport(endpoint, {
+        requestInit: { headers: { Authorization: `Bearer ${key}` } }
+    });
+    const timeout = { timeout: 10_000 };
     try {
-      await client.connect(transport, timeout);
-    } catch {
-      return { status: "initialize-failed" };
+        try {
+            await client.connect(transport, timeout);
+        } catch {
+            return { status: "initialize-failed" };
+        }
+        const version = transport.protocolVersion;
+        const protocol = version ? { protocolVersion: version } : {};
+        if (!client.getServerCapabilities()?.tasks?.list) return { ...protocol, status: "not-advertised" };
+        try {
+            const result = await client.request(
+                {
+                    method: "tasks/list",
+                    params: grant ? { _meta: { [SESSION_GRANT_META_KEY]: grant() } } : {}
+                },
+                ListTasksResultSchema,
+                timeout
+            );
+            if (options?.expectUnboundRefusal) {
+                return { ...protocol, status: "unexpected-tasks" };
+            }
+            return {
+                ...protocol,
+                status: result.tasks.length > 0 ? "unexpected-tasks" : result.nextCursor ? "listing-incomplete" : "ok"
+            };
+        } catch (error) {
+            if (error instanceof McpError && error.code === ErrorCode.MethodNotFound) return { ...protocol, status: "method-not-found" };
+            if (options?.expectUnboundRefusal && error instanceof McpError) {
+                return { ...protocol, status: "ok" };
+            }
+            return {
+                ...protocol,
+                status: "listing-failed"
+            };
+        }
+    } finally {
+        await closeToolDiscoverySession(client, transport);
     }
-    const version = transport.protocolVersion;
-    const protocol = version ? { protocolVersion: version } : {};
-    if (!client.getServerCapabilities()?.tasks?.list)
-      return { ...protocol, status: "not-advertised" };
-    try {
-      const result = await client.request(
-        {
-          method: "tasks/list",
-          params: grant ? { _meta: { [SESSION_GRANT_META_KEY]: grant() } } : {}
-        },
-        ListTasksResultSchema,
-        timeout
-      );
-      if (options?.expectUnboundRefusal) {
-        return { ...protocol, status: "unexpected-tasks" };
-      }
-      return {
-        ...protocol,
-        status:
-          result.tasks.length > 0
-            ? "unexpected-tasks"
-            : result.nextCursor
-              ? "listing-incomplete"
-              : "ok"
-      };
-    } catch (error) {
-      if (error instanceof McpError && error.code === ErrorCode.MethodNotFound)
-        return { ...protocol, status: "method-not-found" };
-      if (options?.expectUnboundRefusal && error instanceof McpError) {
-        return { ...protocol, status: "ok" };
-      }
-      return {
-        ...protocol,
-        status: "listing-failed"
-      };
-    }
-  } finally {
-    await closeToolDiscoverySession(client, transport);
-  }
 }
 
 // Use only the installed, validated generation and private ingress key.
 function readInstalledGateway(codexHome: string) {
-  const state = readMcpGatewayState(codexHome);
-  if (!state) throw new Error("The AutoDev MCP gateway is not configured.");
-  const { keyFile } = mcpGatewayAuthPaths(codexHome);
-  const key = privateRead(keyFile);
-  if (!key)
-    throw new Error("The gateway's private ingress key is unavailable.");
-  const config = readInstalledMcpGatewayConfig(codexHome, state);
-  return { state, key, config };
+    const state = readMcpGatewayState(codexHome);
+    if (!state) throw new Error("The AutoDev MCP gateway is not configured.");
+    const { keyFile } = mcpGatewayAuthPaths(codexHome);
+    const key = privateRead(keyFile);
+    if (!key) throw new Error("The gateway's private ingress key is unavailable.");
+    const config = readInstalledMcpGatewayConfig(codexHome, state);
+    return { state, key, config };
 }
 
 /**
@@ -141,135 +122,111 @@ Check combined external and normally admitted local Commands independently.
 A combined aggregator can strip Tasks even while a single-server local
 route preserves them. Never infer one result from the other.
 */
-export async function checkGatewayTaskListing(
-  codexHome: string,
-  home = process.env.HOME?.trim() || homedir()
-): Promise<GatewayTaskListingReport[]> {
-  const { state, key, config } = readInstalledGateway(codexHome);
-  const probes: Promise<GatewayTaskListingReport>[] = [];
-  for (const [name, surface] of Object.entries(config.mcpServers)) {
-    if ("mcpServers" in surface) {
-      if (
-        [MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].every(
-          (server) => !Object.hasOwn(surface.mcpServers, server)
-        )
-      )
-        continue;
-      const endpoint = new URL(
-        `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
-      );
-      probes.push(
-        probeNativeTaskListing(endpoint, key, undefined, {
-          expectUnboundRefusal: true
-        }).then((report) => ({
-          role: name,
-          surface: "combined",
-          ...report
-        }))
-      );
-      continue;
-    }
-    const role = /^\/local\/([a-z0-9-]+)\/commands$/u.exec(surface.path)?.[1];
-    if (!role) continue;
-    probes.push(
-      (async (): Promise<GatewayTaskListingReport> => {
-        const base = { role, surface: "local-commands" as const };
-        let connection: ReturnType<typeof resolveGatewayClient>;
-        try {
-          connection = resolveGatewayClient({
-            server: MCP_SERVER_COMMANDS,
-            cwd: state.workspace,
-            env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
-          });
-        } catch {
-          return { ...base, status: "admission-failed" };
+export async function checkGatewayTaskListing(codexHome: string, home = process.env.HOME?.trim() || homedir()): Promise<GatewayTaskListingReport[]> {
+    const { state, key, config } = readInstalledGateway(codexHome);
+    const probes: Promise<GatewayTaskListingReport>[] = [];
+    for (const [name, surface] of Object.entries(config.mcpServers)) {
+        if ("mcpServers" in surface) {
+            if ([MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].every((server) => !Object.hasOwn(surface.mcpServers, server))) continue;
+            const endpoint = new URL(`http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`);
+            probes.push(
+                probeNativeTaskListing(endpoint, key, undefined, {
+                    expectUnboundRefusal: true
+                }).then((report) => ({
+                    role: name,
+                    surface: "combined",
+                    ...report
+                }))
+            );
+            continue;
         }
-        return {
-          ...base,
-          ...(await probeNativeTaskListing(
-            connection.url,
-            connection.key,
-            connection.grant
-          ))
-        };
-      })()
-    );
-  }
-  return Promise.all(probes);
+        const role = /^\/local\/([a-z0-9-]+)\/commands$/u.exec(surface.path)?.[1];
+        if (!role) continue;
+        probes.push(
+            (async (): Promise<GatewayTaskListingReport> => {
+                const base = { role, surface: "local-commands" as const };
+                let connection: ReturnType<typeof resolveGatewayClient>;
+                try {
+                    connection = resolveGatewayClient({
+                        server: MCP_SERVER_COMMANDS,
+                        cwd: state.workspace,
+                        env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
+                    });
+                } catch {
+                    return { ...base, status: "admission-failed" };
+                }
+                return {
+                    ...base,
+                    ...(await probeNativeTaskListing(connection.url, connection.key, connection.grant))
+                };
+            })()
+        );
+    }
+    return Promise.all(probes);
 }
 
 export interface GatewayToolListingReport {
-  readonly role: string;
-  readonly status:
-    | "ok"
-    | "surface-missing"
-    | "initialize-failed"
-    | "listing-failed"
-    | "inventory-mismatch"
-    | "contract-mismatch"
-    | "delegation-unavailable"
-    | "contract-incomplete";
-  readonly expectedTools: readonly string[];
-  readonly actualTools: readonly string[];
-  readonly missingTools: readonly string[];
-  readonly unexpectedTools: readonly string[];
-  readonly unpublishedContractServers: readonly string[];
-  readonly missingDelegationTools: readonly string[];
-  readonly reason?: string;
+    readonly role: string;
+    readonly status:
+        | "ok"
+        | "surface-missing"
+        | "initialize-failed"
+        | "listing-failed"
+        | "inventory-mismatch"
+        | "contract-mismatch"
+        | "delegation-unavailable"
+        | "contract-incomplete";
+    readonly expectedTools: readonly string[];
+    readonly actualTools: readonly string[];
+    readonly missingTools: readonly string[];
+    readonly unexpectedTools: readonly string[];
+    readonly unpublishedContractServers: readonly string[];
+    readonly missingDelegationTools: readonly string[];
+    readonly reason?: string;
 }
 
 function qualifiedPrefix(server: string): string {
-  return server.replaceAll("-", "_") + "__";
+    return server.replaceAll("-", "_") + "__";
 }
 
 /**
 Compare the live listing with installed grants and the canonical role.
 */
 export function compareGatewayToolInventory(
-  role: string,
-  contractServers: readonly string[],
-  expectedTools: readonly string[],
-  actualTools: readonly string[],
-  failure?: "surface-missing" | "initialize-failed" | "listing-failed"
+    role: string,
+    contractServers: readonly string[],
+    expectedTools: readonly string[],
+    actualTools: readonly string[],
+    failure?: "surface-missing" | "initialize-failed" | "listing-failed"
 ): GatewayToolListingReport {
-  const expected = new Set(expectedTools);
-  const actual = new Set(actualTools);
-  const missingTools = [...expected]
-    .filter((tool) => !actual.has(tool))
-    .sort(compareStrings);
-  const unexpectedTools = [...actual]
-    .filter((tool) => !expected.has(tool))
-    .sort(compareStrings);
-  const unpublishedContractServers = contractServers.filter((server) =>
-    actualTools.every((tool) => !tool.startsWith(qualifiedPrefix(server)))
-  );
-  const prefix = qualifiedPrefix(MCP_SERVER_XACPX);
-  const missingDelegationTools = contractServers.includes(MCP_SERVER_XACPX)
-    ? missingRequiredXacpxTools(
-        actualTools
-          .filter((tool) => tool.startsWith(prefix))
-          .map((tool) => tool.slice(prefix.length))
-      )
-    : [];
-  const status =
-    failure ??
-    (missingTools.length > 0 || unexpectedTools.length > 0
-      ? "inventory-mismatch"
-      : missingDelegationTools.length > 0
-        ? "delegation-unavailable"
-        : unpublishedContractServers.length > 0
-          ? "contract-incomplete"
-          : "ok");
-  return {
-    role,
-    status,
-    expectedTools: [...expected].sort(compareStrings),
-    actualTools: [...actual].sort(compareStrings),
-    missingTools,
-    unexpectedTools,
-    unpublishedContractServers,
-    missingDelegationTools
-  };
+    const expected = new Set(expectedTools);
+    const actual = new Set(actualTools);
+    const missingTools = [...expected].filter((tool) => !actual.has(tool)).sort(compareStrings);
+    const unexpectedTools = [...actual].filter((tool) => !expected.has(tool)).sort(compareStrings);
+    const unpublishedContractServers = contractServers.filter((server) => actualTools.every((tool) => !tool.startsWith(qualifiedPrefix(server))));
+    const prefix = qualifiedPrefix(MCP_SERVER_XACPX);
+    const missingDelegationTools = contractServers.includes(MCP_SERVER_XACPX)
+        ? missingRequiredXacpxTools(actualTools.filter((tool) => tool.startsWith(prefix)).map((tool) => tool.slice(prefix.length)))
+        : [];
+    const status =
+        failure ??
+        (missingTools.length > 0 || unexpectedTools.length > 0
+            ? "inventory-mismatch"
+            : missingDelegationTools.length > 0
+              ? "delegation-unavailable"
+              : unpublishedContractServers.length > 0
+                ? "contract-incomplete"
+                : "ok");
+    return {
+        role,
+        status,
+        expectedTools: [...expected].sort(compareStrings),
+        actualTools: [...actual].sort(compareStrings),
+        missingTools,
+        unexpectedTools,
+        unpublishedContractServers,
+        missingDelegationTools
+    };
 }
 
 /**
@@ -277,59 +234,49 @@ Discover the actual combined role surfaces, without executing any tools or
 inventing a trusted ChatGPT conversation identity. This separates installed
 gateway discovery from tunnel/client-side inventory and task execution.
 */
-export async function checkGatewayTools(
-  codexHome: string
-): Promise<GatewayToolListingReport[]> {
-  const { state, key, config } = readInstalledGateway(codexHome);
-  return Promise.all(
-    state.roles.map(async (role) => {
-      const servers = roleContract(role).mcp;
-      const surface = config.mcpServers[role];
-      if (!surface || !("mcpServers" in surface))
-        return compareGatewayToolInventory(
-          role,
-          servers,
-          [],
-          [],
-          "surface-missing"
-        );
-      const expected = qualifiedToolNames({
-        ...config,
-        mcpServers: { [role]: surface }
-      });
-      const endpoint = new URL(
-        `http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`
-      );
-      const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-      const inventory = await inspectLiveMcpInventory(endpoint, key, expected, control?.toolPrefix);
-      const comparison = compareGatewayToolInventory(
-        role, servers, expected, inventory.tools,
-        inventory.status === "initialize-failed" || inventory.status === "listing-failed"
-          ? inventory.status
-          : undefined
-      );
-      if (inventory.status === "ok") return comparison;
-      return {
-        ...comparison,
-        status: comparison.status === "ok" ? "contract-mismatch" : comparison.status,
-        reason: inventory.reason
-      };
-    })
-  );
+export async function checkGatewayTools(codexHome: string): Promise<GatewayToolListingReport[]> {
+    const { state, key, config } = readInstalledGateway(codexHome);
+    return Promise.all(
+        state.roles.map(async (role) => {
+            const servers = roleContract(role).mcp;
+            const surface = config.mcpServers[role];
+            if (!surface || !("mcpServers" in surface)) return compareGatewayToolInventory(role, servers, [], [], "surface-missing");
+            const expected = qualifiedToolNames({
+                ...config,
+                mcpServers: { [role]: surface }
+            });
+            const endpoint = new URL(`http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`);
+            const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
+            const inventory = await inspectLiveMcpInventory(endpoint, key, expected, control?.toolPrefix);
+            const comparison = compareGatewayToolInventory(
+                role,
+                servers,
+                expected,
+                inventory.tools,
+                inventory.status === "initialize-failed" || inventory.status === "listing-failed" ? inventory.status : undefined
+            );
+            if (inventory.status === "ok") return comparison;
+            return {
+                ...comparison,
+                status: comparison.status === "ok" ? "contract-mismatch" : comparison.status,
+                reason: inventory.reason
+            };
+        })
+    );
 }
 
 export interface GatewayXacpxReport {
-  readonly role: string;
-  readonly status:
-    | "ok"
-    | "admission-failed"
-    | "initialize-failed"
-    | "router-ipc-unavailable"
-    | "scoped-call-failed"
-    | "unexpected-task-list"
-    | "incomplete-tool-surface"
-    | "peer-capability-unavailable"
-    | "unexpected-peer-list";
+    readonly role: string;
+    readonly status:
+        | "ok"
+        | "admission-failed"
+        | "initialize-failed"
+        | "router-ipc-unavailable"
+        | "scoped-call-failed"
+        | "unexpected-task-list"
+        | "incomplete-tool-surface"
+        | "peer-capability-unavailable"
+        | "unexpected-peer-list";
 }
 
 /**
@@ -340,128 +287,105 @@ and the admitted backend must expose the complete required XACPX task and peer
 tool surface. Never forge a ChatGPT conversation, launch children, return task
 data or surface arbitrary upstream errors.
 */
-export async function checkGatewayXacpx(
-  codexHome: string,
-  home: string
-): Promise<GatewayXacpxReport[]> {
-  const { state } = readInstalledGateway(codexHome);
-  const role = "orchestrator";
-  let connection: ReturnType<typeof resolveGatewayClient>;
-  try {
-    connection = resolveGatewayClient({
-      server: MCP_SERVER_XACPX,
-      cwd: state.workspace,
-      env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
+export async function checkGatewayXacpx(codexHome: string, home: string): Promise<GatewayXacpxReport[]> {
+    const { state } = readInstalledGateway(codexHome);
+    const role = "orchestrator";
+    let connection: ReturnType<typeof resolveGatewayClient>;
+    try {
+        connection = resolveGatewayClient({
+            server: MCP_SERVER_XACPX,
+            cwd: state.workspace,
+            env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
+        });
+    } catch {
+        return [{ role, status: "admission-failed" }];
+    }
+    const client = new Client({
+        name: "autodev-xacpx-scoped-check",
+        version: "1.0.0"
     });
-  } catch {
-    return [{ role, status: "admission-failed" }];
-  }
-  const client = new Client({
-    name: "autodev-xacpx-scoped-check",
-    version: "1.0.0"
-  });
-  const transport = new StreamableHTTPClientTransport(connection.url, {
-    requestInit: { headers: { Authorization: `Bearer ${connection.key}` } }
-  });
-  const callFailure = async (): Promise<GatewayXacpxReport[]> => {
-    // The managed gateway derives its public Router socket from CODEX_HOME,
-    // without inheriting a caller's environment. Check that exact listener
-    // only to distinguish a missing Router endpoint from a scoped-call
-    // failure. A successful connection alone cannot prove MCP readiness.
-    const socket = resolveXacpxOrchestrationSocketPath(codexHome, {});
-    const listening = await isUnixSocketListening(socket, 1000);
-    return [
-      {
-        role,
-        status: listening ? "scoped-call-failed" : "router-ipc-unavailable"
-      }
-    ];
-  };
-  try {
+    const transport = new StreamableHTTPClientTransport(connection.url, {
+        requestInit: { headers: { Authorization: `Bearer ${connection.key}` } }
+    });
+    const callFailure = async (): Promise<GatewayXacpxReport[]> => {
+        // The managed gateway derives its public Router socket from CODEX_HOME,
+        // without inheriting a caller's environment. Check that exact listener
+        // only to distinguish a missing Router endpoint from a scoped-call
+        // failure. A successful connection alone cannot prove MCP readiness.
+        const socket = resolveXacpxOrchestrationSocketPath(codexHome, {});
+        const listening = await isUnixSocketListening(socket, 1000);
+        return [
+            {
+                role,
+                status: listening ? "scoped-call-failed" : "router-ipc-unavailable"
+            }
+        ];
+    };
     try {
-      await client.connect(transport, { timeout: 20_000 });
-    } catch {
-      return [{ role, status: "initialize-failed" }];
+        try {
+            await client.connect(transport, { timeout: 20_000 });
+        } catch {
+            return [{ role, status: "initialize-failed" }];
+        }
+        try {
+            const result = await client.callTool(
+                {
+                    name: "task_list",
+                    arguments: {},
+                    _meta: { [SESSION_GRANT_META_KEY]: connection.grant() }
+                },
+                undefined,
+                { timeout: 40_000 }
+            );
+            if (result.isError) return await callFailure();
+            const content = result.structuredContent;
+            if (!isRecord(content) || !Array.isArray(content.tasks) || content.tasks.length > 0) {
+                return [{ role, status: "unexpected-task-list" }];
+            }
+        } catch {
+            return await callFailure();
+        }
+        try {
+            const discoveredTools: string[] = [];
+            await listPaginatedMcpTools(client, (tool) => discoveredTools.push(tool.name));
+            if (missingRequiredXacpxTools(discoveredTools).length > 0) {
+                return [{ role, status: "incomplete-tool-surface" }];
+            }
+        } catch {
+            return [{ role, status: "incomplete-tool-surface" }];
+        }
+        const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, () => ({
+            [SESSION_GRANT_META_KEY]: connection.grant()
+        }));
+        return [
+            {
+                role,
+                status:
+                    peerStatus === "ok"
+                        ? "ok"
+                        : peerStatus === "invalid-result" || peerStatus === "unexpected-requests"
+                          ? "unexpected-peer-list"
+                          : "peer-capability-unavailable"
+            }
+        ];
+    } finally {
+        await closeToolDiscoverySession(client, transport);
     }
-    try {
-      const result = await client.callTool(
-        {
-          name: "task_list",
-          arguments: {},
-          _meta: { [SESSION_GRANT_META_KEY]: connection.grant() }
-        },
-        undefined,
-        { timeout: 40_000 }
-      );
-      if (result.isError) return await callFailure();
-      const content = result.structuredContent;
-      if (
-        !isRecord(content) ||
-        !Array.isArray(content.tasks) ||
-        content.tasks.length > 0
-      ) {
-        return [{ role, status: "unexpected-task-list" }];
-      }
-    } catch {
-      return await callFailure();
-    }
-    try {
-      const discoveredTools: string[] = [];
-      await listPaginatedMcpTools(client, (tool) =>
-        discoveredTools.push(tool.name)
-      );
-      if (missingRequiredXacpxTools(discoveredTools).length > 0) {
-        return [{ role, status: "incomplete-tool-surface" }];
-      }
-    } catch {
-      return [{ role, status: "incomplete-tool-surface" }];
-    }
-    const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, () => ({
-      [SESSION_GRANT_META_KEY]: connection.grant()
-    }));
-    return [
-      {
-        role,
-        status:
-          peerStatus === "ok"
-            ? "ok"
-            : peerStatus === "invalid-result" ||
-                peerStatus === "unexpected-requests"
-              ? "unexpected-peer-list"
-              : "peer-capability-unavailable"
-      }
-    ];
-  } finally {
-    await closeToolDiscoverySession(client, transport);
-  }
 }
 
 /**
 Normal install must qualify actual admission, not only catalogue discovery.
 */
-export async function requireGatewayXacpxReady(
-  codexHome: string,
-  home: string,
-  check: typeof checkGatewayXacpx = checkGatewayXacpx
-): Promise<void> {
-  const reports = await check(codexHome, home);
-  if (
-    reports.length === 0 ||
-    reports.some((report) => report.status !== "ok")
-  ) {
-    const failures = reports
-      .map((report) => `${report.role}: ${report.status}`)
-      .join(", ");
-    const maintenance = reports.some(
-      (report) => report.status === "router-ipc-unavailable"
-    )
-      ? " Normal installation checks the ingress contract and performs required maintenance automatically. If IPC remains unavailable, inspect the managed Router startup logs rather than repeating restarts."
-      : "";
-    throw new Error(
-      `Live XACPX admission failed (${failures || "no role reports"}). Run pnpm autodev -- router status and pnpm autodev -- gateway check-xacpx. Discovery alone does not qualify delegation.${maintenance}`
-    );
-  }
-  writeLine(
-    "AutoDev live XACPX coordinator admission, task listing and peer listing verified."
-  );
+export async function requireGatewayXacpxReady(codexHome: string, home: string, check: typeof checkGatewayXacpx = checkGatewayXacpx): Promise<void> {
+    const reports = await check(codexHome, home);
+    if (reports.length === 0 || reports.some((report) => report.status !== "ok")) {
+        const failures = reports.map((report) => `${report.role}: ${report.status}`).join(", ");
+        const maintenance = reports.some((report) => report.status === "router-ipc-unavailable")
+            ? " Normal installation checks the ingress contract and performs required maintenance automatically. If IPC remains unavailable, inspect the managed Router startup logs rather than repeating restarts."
+            : "";
+        throw new Error(
+            `Live XACPX admission failed (${failures || "no role reports"}). Run pnpm autodev -- router status and pnpm autodev -- gateway check-xacpx. Discovery alone does not qualify delegation.${maintenance}`
+        );
+    }
+    writeLine("AutoDev live XACPX coordinator admission, task listing and peer listing verified.");
 }

@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile
-} from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import {
-  connect as connectUnixSocket,
-  createServer as createUnixServer
-} from "node:net";
+import { connect as connectUnixSocket, createServer as createUnixServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,10 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
-import {
-  SharedRouterStateClient,
-  SharedRouterStateServer
-} from "../src/router/shared-state-ipc.ts";
+import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
@@ -31,567 +18,454 @@ import { publishRouterWorker } from "./support/router-worker-release.ts";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
 async function controlCall(
-  socketPath: string,
-  token: string,
-  method: "GET" | "POST",
-  pathname: string,
-  body?: unknown
+    socketPath: string,
+    token: string,
+    method: "GET" | "POST",
+    pathname: string,
+    body?: unknown
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const payload = body === undefined ? undefined : JSON.stringify(body);
-  return await new Promise((resolve, reject) => {
-    const request = httpRequest(
-      {
-        socketPath,
-        path: pathname,
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(payload !== undefined && {
-            "content-type": "application/json",
-            "content-length": Buffer.byteLength(payload)
-          })
-        }
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
-        response.once("end", () => {
-          resolve({
-            status: response.statusCode ?? 500,
-            body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<
-              string,
-              unknown
-            >
-          });
-        });
-      }
-    );
-    request.once("error", reject);
-    if (payload !== undefined) request.write(payload);
-    request.end();
-  });
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    return await new Promise((resolve, reject) => {
+        const request = httpRequest(
+            {
+                socketPath,
+                path: pathname,
+                method,
+                headers: {
+                    authorization: `Bearer ${token}`,
+                    ...(payload !== undefined && {
+                        "content-type": "application/json",
+                        "content-length": Buffer.byteLength(payload)
+                    })
+                }
+            },
+            (response) => {
+                const chunks: Buffer[] = [];
+                response.on("data", (chunk: Buffer) => chunks.push(chunk));
+                response.once("end", () => {
+                    resolve({
+                        status: response.statusCode ?? 500,
+                        body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+                    });
+                });
+            }
+        );
+        request.once("error", reject);
+        if (payload !== undefined) request.write(payload);
+        request.end();
+    });
 }
 
 async function xacpxRpc(
-  socketPath: string,
-  method: string,
-  parameters: Record<string, unknown>,
-  signal?: AbortSignal
+    socketPath: string,
+    method: string,
+    parameters: Record<string, unknown>,
+    signal?: AbortSignal
 ): Promise<{
-  ok: boolean;
-  result?: unknown;
-  error?: { code: string; message: string };
+    ok: boolean;
+    result?: unknown;
+    error?: { code: string; message: string };
 }> {
-  return await new Promise((resolve, reject) => {
-    const socket = connectUnixSocket({ path: socketPath, signal });
-    let buffer = "";
-    socket.setTimeout(15_000, () =>
-      socket.destroy(new Error("XACPX fixture RPC timed out"))
+    return await new Promise((resolve, reject) => {
+        const socket = connectUnixSocket({ path: socketPath, signal });
+        let buffer = "";
+        socket.setTimeout(15_000, () => socket.destroy(new Error("XACPX fixture RPC timed out")));
+        socket.once("connect", () => {
+            socket.write(`${JSON.stringify({ id: "rpc-1", method, params: parameters })}\n`);
+        });
+        socket.on("data", (chunk: Buffer) => {
+            buffer += chunk.toString("utf8");
+            const index = buffer.indexOf("\n");
+            if (index === -1) return;
+            const line = buffer.slice(0, index).trim();
+            socket.end();
+            resolve(JSON.parse(line) as { ok: boolean; result?: unknown });
+        });
+        socket.once("error", reject);
+    });
+}
+
+function watchFixtureTask(socketPath: string, coordinatorSession: string, startedFile: string, signal?: AbortSignal) {
+    const response = xacpxRpc(
+        socketPath,
+        "task.watch",
+        {
+            coordinatorSession,
+            taskId: path.basename(startedFile),
+            fixtureStartedFile: startedFile
+        },
+        signal
     );
-    socket.once("connect", () => {
-      socket.write(
-        `${JSON.stringify({ id: "rpc-1", method, params: parameters })}\n`
-      );
-    });
-    socket.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const index = buffer.indexOf("\n");
-      if (index === -1) return;
-      const line = buffer.slice(0, index).trim();
-      socket.end();
-      resolve(JSON.parse(line) as { ok: boolean; result?: unknown });
-    });
-    socket.once("error", reject);
-  });
+    return {
+        response,
+        started: () => waitForProbe({ sleep: delay, probe: async () => existsSync(startedFile) }, 2000),
+        release: () => writeFile(startedFile + ".release", "")
+    };
 }
 
-function watchFixtureTask(
-  socketPath: string,
-  coordinatorSession: string,
-  startedFile: string,
-  signal?: AbortSignal
-) {
-  const response = xacpxRpc(
-    socketPath,
-    "task.watch",
-    {
-      coordinatorSession,
-      taskId: path.basename(startedFile),
-      fixtureStartedFile: startedFile
-    },
-    signal
-  );
-  return {
-    response,
-    started: () =>
-      waitForProbe(
-        { sleep: delay, probe: async () => existsSync(startedFile) },
-        2000
-      ),
-    release: () => writeFile(startedFile + ".release", "")
-  };
-}
+function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" | "unbound" } = {}): string {
+    const concurrencyUrl = JSON.stringify(new URL("../src/router/concurrency/index.ts", import.meta.url).href);
+    const cooldownUrl = JSON.stringify(new URL("../src/router/cooldown/index.ts", import.meta.url).href);
+    const sharedStateUrl = JSON.stringify(new URL("../src/router/shared-state-ipc.ts", import.meta.url).href);
+    const netUrl = JSON.stringify("node:net");
+    const httpUrl = JSON.stringify("node:http");
 
-function workerHarnessSource(
-  options: { xacpxAnnouncement?: "missing" | "wrong" | "unbound" } = {}
-): string {
-  const concurrencyUrl = JSON.stringify(
-    new URL("../src/router/concurrency/index.ts", import.meta.url).href
-  );
-  const cooldownUrl = JSON.stringify(
-    new URL("../src/router/cooldown/index.ts", import.meta.url).href
-  );
-  const sharedStateUrl = JSON.stringify(
-    new URL("../src/router/shared-state-ipc.ts", import.meta.url).href
-  );
-  const netUrl = JSON.stringify("node:net");
-  const httpUrl = JSON.stringify("node:http");
-
-  return [
-    `import { createServer as createHttpServer } from ${httpUrl};`,
-    `import { createServer as createUnixServer } from ${netUrl};`,
-    'import { existsSync, watch, writeFileSync } from "node:fs";',
-    'import { dirname } from "node:path";',
-    `import { ConcurrencyManager } from ${concurrencyUrl};`,
-    `import { ProviderCooldowns } from ${cooldownUrl};`,
-    `import { SharedRouterStateClient, sumCountsExcludingGeneration } from ${sharedStateUrl};`,
-    `import { createAgentActivityTracker } from ${JSON.stringify(
-      new URL("../src/agents/agent-activity.ts", import.meta.url).href
-    )};`,
-    "const id = process.env.AUTODEV_ROUTER_WORKER_GENERATION;",
-    "const activity = createAgentActivityTracker();",
-    "const concurrency = new ConcurrencyManager({ agentActivity: activity });",
-    "const cooldowns = new ProviderCooldowns();",
-    "const streams = new Set();",
-    "let sharedClient = null;",
-    "if (process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET) {",
-    "  sharedClient = new SharedRouterStateClient({",
-    "    socketPath: process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET,",
-    "    generationId: id,",
-    "    onSync: (snapshot) => {",
-    "      cooldowns.restoreSyncState(snapshot.cooldowns);",
-    "      concurrency.applySharedSyncState({",
-    "        ...snapshot.concurrency,",
-    "        externalSlotCounts: sumCountsExcludingGeneration(snapshot.subagentSlotsByGeneration, id)",
-    "      });",
-    "    }",
-    "  });",
-    "  await sharedClient.connectAndSync();",
-    "  cooldowns.setMutationListener((snap) => sharedClient.notify('update_cooldowns', { cooldowns: snap }));",
-    "  concurrency.setSharedMutator({",
-    "    patchLimit: async ({ storedLimit, resetToConfigFile, expectedRevision }) =>",
-    "      await sharedClient.call('set_concurrency_limit', { storedLimit, resetToConfigFile, ...(expectedRevision !== undefined && { expectedRevision }) }),",
-    "    syncLocalSlots: (slotsBySession) => sharedClient.notify('set_generation_subagent_slots', { generationId: id, slotsBySession })",
-    "  });",
-    "}",
-    "const xacpxSocket = process.env.AUTODEV_WORKER_XACPX_SOCKET;",
-    options.xacpxAnnouncement === "unbound"
-      ? "if (false) {"
-      : "if (xacpxSocket) {",
-    "  const sessions = new Set();",
-    "  const ipc = createUnixServer((sock) => {",
-    "    let buf = '';",
-    "    sock.on('data', (c) => {",
-    "      buf += c.toString('utf8');",
-    "      for (;;) {",
-    "        const idx = buf.indexOf('\\n');",
-    "        if (idx === -1) break;",
-    "        const req = JSON.parse(buf.slice(0, idx));",
-    "        buf = buf.slice(idx + 1);",
-    "        const cs = req.params?.coordinatorSession ?? req.params?.sourceHandle;",
-    "        if (req.method === 'coordinator.register_external' && cs) sessions.add(cs);",
-    "        const reply = JSON.stringify({ id: req.id, ok: true, result: { generationId: id, coordinatorSession: cs, known: sessions.has(cs) } }) + '\\n';",
-    "        const startedFile = req.method === 'task.watch' && req.params?.fixtureStartedFile;",
-    "        if (startedFile) {",
-    "          const watcher = watch(dirname(startedFile), () => {",
-    "            if (!existsSync(startedFile + '.release')) return;",
-    "            watcher.close();",
-    "            sock.write(reply);",
-    "          });",
-    "          sock.once('close', () => watcher.close());",
-    "          writeFileSync(startedFile, id);",
-    "          continue;",
-    "        }",
-    "        sock.write(reply);",
-    "      }",
-    "    });",
-    "  });",
-    "  await new Promise((r) => ipc.listen(xacpxSocket, r));",
-    "}",
-    "const http = createHttpServer(async (req, res) => {",
-    "  if (req.url === '/health/readiness') {",
-    "    res.writeHead(200, { 'content-type': 'application/json' });",
-    "    res.end(JSON.stringify({ status: 'ready', router: 'codex-model-router', lifecycle: { state: 'ready', draining: false } }));",
-    "    return;",
-    "  }",
-    "  if (req.url === '/stream') {",
-    "    res.writeHead(200, { 'content-type': 'text/event-stream' });",
-    "    res.write('data: ' + id + '-open\\n\\n');",
-    "    streams.add(res);",
-    "    res.once('close', () => streams.delete(res));",
-    "    return;",
-    "  }",
-    "  if (req.url === '/finish-streams') {",
-    "    for (const s of streams) s.end('data: ' + id + '-closed\\n\\n');",
-    "    res.end('ok');",
-    "    return;",
-    "  }",
-    "  if (req.url === '/acquire-slot') {",
-    "    const err = concurrency.tryAcquireSubagentSlot('sess-shared');",
-    "    res.writeHead(err ? 429 : 200, { 'content-type': 'application/json' });",
-    "    res.end(JSON.stringify({ worker: id, denied: err, status: concurrency.concurrencyStatus() }));",
-    "    return;",
-    "  }",
-    "  if (req.url === '/cool-provider') {",
-    "    cooldowns.cooldownProvider('claude', { failureClass: 'quota_exhausted', resetsAt: new Date(Date.now() + 600_000).toISOString(), structured: true });",
-    "    res.writeHead(200, { 'content-type': 'application/json' });",
-    "    res.end(JSON.stringify({ worker: id, cooled: cooldowns.isCooling('claude') }));",
-    "    return;",
-    "  }",
-    "  if (req.url === '/control/runtime/concurrency' && req.method === 'PATCH') {",
-    "    const chunks = []; for await (const c of req) chunks.push(c);",
-    "    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));",
-    "    const result = await concurrency.setMaxConcurrentThreadsPerSessionShared(body.maxConcurrentThreadsPerSession, body.revision);",
-    "    res.writeHead(result.ok ? 200 : 409, { 'content-type': 'application/json' });",
-    "    res.end(JSON.stringify({ worker: id, ...result, status: concurrency.concurrencyStatus() }));",
-    "    return;",
-    "  }",
-    "  if (req.url === '/status') {",
-    "    res.writeHead(200, { 'content-type': 'application/json' });",
-    "    res.end(JSON.stringify({ worker: id, claudeCooling: cooldowns.isCooling('claude'), concurrency: concurrency.concurrencyStatus() }));",
-    "    return;",
-    "  }",
-    "  if (req.url === '/crash') { process.exit(3); }",
-    "  res.writeHead(200, { 'content-type': 'application/json' });",
-    "  res.end(JSON.stringify({ worker: id }));",
-    "});",
-    "http.listen(0, '127.0.0.1', () => {",
-    options.xacpxAnnouncement === "missing"
-      ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port });"
-      : options.xacpxAnnouncement === "wrong"
-        ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, xacpxSocket: xacpxSocket + '.other' });"
-        : "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, ...(xacpxSocket && { xacpxSocket }) });",
-    "});"
-  ].join("\n");
+    return [
+        `import { createServer as createHttpServer } from ${httpUrl};`,
+        `import { createServer as createUnixServer } from ${netUrl};`,
+        'import { existsSync, watch, writeFileSync } from "node:fs";',
+        'import { dirname } from "node:path";',
+        `import { ConcurrencyManager } from ${concurrencyUrl};`,
+        `import { ProviderCooldowns } from ${cooldownUrl};`,
+        `import { SharedRouterStateClient, sumCountsExcludingGeneration } from ${sharedStateUrl};`,
+        `import { createAgentActivityTracker } from ${JSON.stringify(new URL("../src/agents/agent-activity.ts", import.meta.url).href)};`,
+        "const id = process.env.AUTODEV_ROUTER_WORKER_GENERATION;",
+        "const activity = createAgentActivityTracker();",
+        "const concurrency = new ConcurrencyManager({ agentActivity: activity });",
+        "const cooldowns = new ProviderCooldowns();",
+        "const streams = new Set();",
+        "let sharedClient = null;",
+        "if (process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET) {",
+        "  sharedClient = new SharedRouterStateClient({",
+        "    socketPath: process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET,",
+        "    generationId: id,",
+        "    onSync: (snapshot) => {",
+        "      cooldowns.restoreSyncState(snapshot.cooldowns);",
+        "      concurrency.applySharedSyncState({",
+        "        ...snapshot.concurrency,",
+        "        externalSlotCounts: sumCountsExcludingGeneration(snapshot.subagentSlotsByGeneration, id)",
+        "      });",
+        "    }",
+        "  });",
+        "  await sharedClient.connectAndSync();",
+        "  cooldowns.setMutationListener((snap) => sharedClient.notify('update_cooldowns', { cooldowns: snap }));",
+        "  concurrency.setSharedMutator({",
+        "    patchLimit: async ({ storedLimit, resetToConfigFile, expectedRevision }) =>",
+        "      await sharedClient.call('set_concurrency_limit', { storedLimit, resetToConfigFile, ...(expectedRevision !== undefined && { expectedRevision }) }),",
+        "    syncLocalSlots: (slotsBySession) => sharedClient.notify('set_generation_subagent_slots', { generationId: id, slotsBySession })",
+        "  });",
+        "}",
+        "const xacpxSocket = process.env.AUTODEV_WORKER_XACPX_SOCKET;",
+        options.xacpxAnnouncement === "unbound" ? "if (false) {" : "if (xacpxSocket) {",
+        "  const sessions = new Set();",
+        "  const ipc = createUnixServer((sock) => {",
+        "    let buf = '';",
+        "    sock.on('data', (c) => {",
+        "      buf += c.toString('utf8');",
+        "      for (;;) {",
+        "        const idx = buf.indexOf('\\n');",
+        "        if (idx === -1) break;",
+        "        const req = JSON.parse(buf.slice(0, idx));",
+        "        buf = buf.slice(idx + 1);",
+        "        const cs = req.params?.coordinatorSession ?? req.params?.sourceHandle;",
+        "        if (req.method === 'coordinator.register_external' && cs) sessions.add(cs);",
+        "        const reply = JSON.stringify({ id: req.id, ok: true, result: { generationId: id, coordinatorSession: cs, known: sessions.has(cs) } }) + '\\n';",
+        "        const startedFile = req.method === 'task.watch' && req.params?.fixtureStartedFile;",
+        "        if (startedFile) {",
+        "          const watcher = watch(dirname(startedFile), () => {",
+        "            if (!existsSync(startedFile + '.release')) return;",
+        "            watcher.close();",
+        "            sock.write(reply);",
+        "          });",
+        "          sock.once('close', () => watcher.close());",
+        "          writeFileSync(startedFile, id);",
+        "          continue;",
+        "        }",
+        "        sock.write(reply);",
+        "      }",
+        "    });",
+        "  });",
+        "  await new Promise((r) => ipc.listen(xacpxSocket, r));",
+        "}",
+        "const http = createHttpServer(async (req, res) => {",
+        "  if (req.url === '/health/readiness') {",
+        "    res.writeHead(200, { 'content-type': 'application/json' });",
+        "    res.end(JSON.stringify({ status: 'ready', router: 'codex-model-router', lifecycle: { state: 'ready', draining: false } }));",
+        "    return;",
+        "  }",
+        "  if (req.url === '/stream') {",
+        "    res.writeHead(200, { 'content-type': 'text/event-stream' });",
+        "    res.write('data: ' + id + '-open\\n\\n');",
+        "    streams.add(res);",
+        "    res.once('close', () => streams.delete(res));",
+        "    return;",
+        "  }",
+        "  if (req.url === '/finish-streams') {",
+        "    for (const s of streams) s.end('data: ' + id + '-closed\\n\\n');",
+        "    res.end('ok');",
+        "    return;",
+        "  }",
+        "  if (req.url === '/acquire-slot') {",
+        "    const err = concurrency.tryAcquireSubagentSlot('sess-shared');",
+        "    res.writeHead(err ? 429 : 200, { 'content-type': 'application/json' });",
+        "    res.end(JSON.stringify({ worker: id, denied: err, status: concurrency.concurrencyStatus() }));",
+        "    return;",
+        "  }",
+        "  if (req.url === '/cool-provider') {",
+        "    cooldowns.cooldownProvider('claude', { failureClass: 'quota_exhausted', resetsAt: new Date(Date.now() + 600_000).toISOString(), structured: true });",
+        "    res.writeHead(200, { 'content-type': 'application/json' });",
+        "    res.end(JSON.stringify({ worker: id, cooled: cooldowns.isCooling('claude') }));",
+        "    return;",
+        "  }",
+        "  if (req.url === '/control/runtime/concurrency' && req.method === 'PATCH') {",
+        "    const chunks = []; for await (const c of req) chunks.push(c);",
+        "    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));",
+        "    const result = await concurrency.setMaxConcurrentThreadsPerSessionShared(body.maxConcurrentThreadsPerSession, body.revision);",
+        "    res.writeHead(result.ok ? 200 : 409, { 'content-type': 'application/json' });",
+        "    res.end(JSON.stringify({ worker: id, ...result, status: concurrency.concurrencyStatus() }));",
+        "    return;",
+        "  }",
+        "  if (req.url === '/status') {",
+        "    res.writeHead(200, { 'content-type': 'application/json' });",
+        "    res.end(JSON.stringify({ worker: id, claudeCooling: cooldowns.isCooling('claude'), concurrency: concurrency.concurrencyStatus() }));",
+        "    return;",
+        "  }",
+        "  if (req.url === '/crash') { process.exit(3); }",
+        "  res.writeHead(200, { 'content-type': 'application/json' });",
+        "  res.end(JSON.stringify({ worker: id }));",
+        "});",
+        "http.listen(0, '127.0.0.1', () => {",
+        options.xacpxAnnouncement === "missing"
+            ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port });"
+            : options.xacpxAnnouncement === "wrong"
+              ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, xacpxSocket: xacpxSocket + '.other' });"
+              : "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, ...(xacpxSocket && { xacpxSocket }) });",
+        "});"
+    ].join("\n");
 }
 
 test("concurrent generations share concurrency limits, cooldowns, state persistence, Control API, and XACPX IPC", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "autodev-shared-state-"));
-  const socketDirectory = await mkdtemp("/tmp/adss-");
-  await chmod(socketDirectory, 0o700);
-  const codexHome = path.join(root, "codex");
-  const releases = path.join(root, "releases");
-  await mkdir(codexHome, { recursive: true });
-  await mkdir(releases, { recursive: true });
-  const entryA = publishRouterWorker(releases, workerHarnessSource());
-  const entryB = publishRouterWorker(
-    releases,
-    workerHarnessSource() + "\n// Generation B"
-  );
+    const root = await mkdtemp(path.join(tmpdir(), "autodev-shared-state-"));
+    const socketDirectory = await mkdtemp("/tmp/adss-");
+    await chmod(socketDirectory, 0o700);
+    const codexHome = path.join(root, "codex");
+    const releases = path.join(root, "releases");
+    await mkdir(codexHome, { recursive: true });
+    await mkdir(releases, { recursive: true });
+    const entryA = publishRouterWorker(releases, workerHarnessSource());
+    const entryB = publishRouterWorker(releases, workerHarnessSource() + "\n// Generation B");
 
-  const token = "shared-state-test-token-0123456789abcdef0123456789";
-  await writeFile(path.join(socketDirectory, "control-token"), token, {
-    mode: 0o600
-  });
-  const controlSocket = path.join(socketDirectory, "control.sock");
-  const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
-  const stateFile = path.join(codexHome, "codex-router-state.json");
-
-  const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
-  process.env.CODEX_ROUTER_STATE_FILE = stateFile;
-
-  const handle = await startRouterIngressProcess({
-    AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
-    AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
-    CODEX_HOME: codexHome,
-    CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-    CODEX_MODEL_ROUTER_PORT: "0",
-    AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
-    AUTODEV_CONTROL_API_LISTEN_PORT: "0",
-    AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
-    AUTODEV_ROUTER_INGRESS_DRAIN_MS: "10000"
-  });
-
-  try {
-    const routerAddr = handle.ingress.server.address();
-    const controlAddr = handle.controlApiServer?.address();
-    assert.ok(routerAddr && typeof routerAddr !== "string");
-    assert.ok(controlAddr && typeof controlAddr !== "string");
-    const routerBase = `http://127.0.0.1:${routerAddr.port}`;
-    const controlBase = `http://127.0.0.1:${controlAddr.port}`;
-    const sessionOnControlPort = await fetch(`${controlBase}/v1/acp/sessions`, {
-      method: "POST"
+    const token = "shared-state-test-token-0123456789abcdef0123456789";
+    await writeFile(path.join(socketDirectory, "control-token"), token, {
+        mode: 0o600
     });
-    assert.equal(sessionOnControlPort.status, 404);
+    const controlSocket = path.join(socketDirectory, "control.sock");
+    const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
+    const stateFile = path.join(codexHome, "codex-router-state.json");
 
-    // 1. Activate Generation A.
-    const actA = await controlCall(
-      controlSocket,
-      token,
-      "POST",
-      "/v1/generations",
-      {
-        id: "gen-a",
-        entry: entryA
-      }
-    );
-    assert.equal(actA.status, 200);
+    const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+    process.env.CODEX_ROUTER_STATE_FILE = stateFile;
 
-    // Register coordinator session on A via single public XACPX socket + open SSE stream + acquire 1 slot on A.
-    const xacpxRegA = await xacpxRpc(
-      xacpxSocket,
-      "coordinator.register_external",
-      {
-        coordinatorSession: "coord-a"
-      }
-    );
-    assert.equal(xacpxRegA.ok, true);
-    assert.equal(
-      (xacpxRegA.result as { generationId: string }).generationId,
-      "gen-a"
-    );
-
-    const streamA = await fetch(`${routerBase}/stream`);
-    assert.equal(streamA.status, 200);
-    const readerA = streamA.body!.getReader();
-    assert.match(
-      new TextDecoder().decode((await readerA.read()).value),
-      /gen-a-open/u
-    );
-
-    // Patch concurrency cap = 2 through persistent Control API port (:4101).
-    const patchResponse = await fetch(
-      `${controlBase}/control/runtime/concurrency`,
-      {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ maxConcurrentThreadsPerSession: 2, revision: 1 })
-      }
-    );
-    assert.equal(patchResponse.status, 200);
-    const patchJson = (await patchResponse.json()) as {
-      revision: number;
-      worker: string;
-    };
-    assert.equal(patchJson.worker, "gen-a");
-    assert.equal(patchJson.revision, 2);
-
-    // Acquire 1 slot via Generation A.
-    const slot1 = (await (
-      await fetch(`${routerBase}/acquire-slot`)
-    ).json()) as {
-      worker: string;
-      denied: string | null;
-      status: { activeSubagentThreads: number };
-    };
-    assert.equal(slot1.worker, "gen-a");
-    assert.equal(slot1.denied, null);
-    assert.equal(slot1.status.activeSubagentThreads, 1);
-
-    // A structured quota reset on A is a hard cooldown: every generation
-    // sees it and the shared owner persists it.
-    await fetch(`${routerBase}/cool-provider`);
-
-    // 2. Cut over to Generation B while A stays alive retiring.
-    const actB = await controlCall(
-      controlSocket,
-      token,
-      "POST",
-      "/v1/generations",
-      {
-        id: "gen-b",
-        entry: entryB
-      }
-    );
-    assert.equal(actB.status, 200);
-
-    // Generation B immediately sees A's cooldown, A's concurrency cap (2, rev 2), and A's active slot (1).
-    const statusOnB = (await (await fetch(`${routerBase}/status`)).json()) as {
-      worker: string;
-      claudeCooling: boolean;
-      concurrency: {
-        effectivePerSessionLimit: number | null;
-        activeSubagentThreads: number;
-        revision: number;
-      };
-    };
-    assert.equal(statusOnB.worker, "gen-b");
-    assert.equal(statusOnB.claudeCooling, true);
-    assert.equal(statusOnB.concurrency.effectivePerSessionLimit, 2);
-    assert.equal(statusOnB.concurrency.revision, 2);
-    assert.equal(statusOnB.concurrency.activeSubagentThreads, 1);
-
-    // Acquiring 2nd slot on B hits global total 2; 3rd slot MUST be denied globally (limit not doubled to 4!).
-    const slot2 = (await (
-      await fetch(`${routerBase}/acquire-slot`)
-    ).json()) as {
-      worker: string;
-      denied: string | null;
-      status: { activeSubagentThreads: number };
-    };
-    assert.equal(slot2.worker, "gen-b");
-    assert.equal(slot2.denied, null);
-    assert.equal(slot2.status.activeSubagentThreads, 2);
-
-    const slot3 = await fetch(`${routerBase}/acquire-slot`);
-    assert.equal(slot3.status, 429);
-
-    // Persistent Control API :4101 now routes to B and rejects stale revision 1.
-    const conflictResponse = await fetch(
-      `${controlBase}/control/runtime/concurrency`,
-      {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ maxConcurrentThreadsPerSession: 5, revision: 1 })
-      }
-    );
-    assert.equal(conflictResponse.status, 409);
-
-    // XACPX IPC routes existing `coord-a` to gen-a (not split) while new `coord-b` hits gen-b.
-    const xacpxWatchA = await xacpxRpc(xacpxSocket, "task.get", {
-      coordinatorSession: "coord-a",
-      taskId: "t-1"
+    const handle = await startRouterIngressProcess({
+        AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+        AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+        CODEX_HOME: codexHome,
+        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+        CODEX_MODEL_ROUTER_PORT: "0",
+        AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
+        AUTODEV_CONTROL_API_LISTEN_PORT: "0",
+        AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
+        AUTODEV_ROUTER_INGRESS_DRAIN_MS: "10000"
     });
-    assert.equal(
-      (xacpxWatchA.result as { generationId: string; known: boolean })
-        .generationId,
-      "gen-a"
-    );
-    assert.equal(
-      (xacpxWatchA.result as { generationId: string; known: boolean }).known,
-      true
-    );
 
-    const xacpxRegB = await xacpxRpc(
-      xacpxSocket,
-      "coordinator.register_external",
-      {
-        coordinatorSession: "coord-b"
-      }
-    );
-    assert.equal(
-      (xacpxRegB.result as { generationId: string }).generationId,
-      "gen-b"
-    );
+    try {
+        const routerAddr = handle.ingress.server.address();
+        const controlAddr = handle.controlApiServer?.address();
+        assert.ok(routerAddr && typeof routerAddr !== "string");
+        assert.ok(controlAddr && typeof controlAddr !== "string");
+        const routerBase = `http://127.0.0.1:${routerAddr.port}`;
+        const controlBase = `http://127.0.0.1:${controlAddr.port}`;
+        const sessionOnControlPort = await fetch(`${controlBase}/v1/acp/sessions`, {
+            method: "POST"
+        });
+        assert.equal(sessionOnControlPort.status, 404);
 
-    // 3. A's HTTP request is done, but its live XACPX coordinator must
-    // retain the predecessor until the generation drain deadline.
-    await readerA.cancel();
-    assert.equal(
-      (
-        await controlCall(
-          controlSocket,
-          token,
-          "GET",
-          "/v1/generations/gen-a/retirement"
-        )
-      ).status,
-      202
-    );
-    const afterStream = await xacpxRpc(xacpxSocket, "task.get", {
-      coordinatorSession: "coord-a",
-      taskId: "t-1"
-    });
-    assert.deepEqual(afterStream.result, {
-      generationId: "gen-a",
-      coordinatorSession: "coord-a",
-      known: true
-    });
-    const startedFile = path.join(root, "deadline-watch-started");
-    const deadlineWatch = watchFixtureTask(xacpxSocket, "coord-a", startedFile);
-    assert.ok(await deadlineWatch.started());
-    assert.equal(await readFile(startedFile, "utf8"), "gen-a");
-    // Leave the watch open to exercise the forced retirement deadline.
-    const deadline = performance.now() + 15_000;
-    let isRetired = false;
-    while (performance.now() < deadline) {
-      const retire = await controlCall(
-        controlSocket,
-        token,
-        "GET",
-        "/v1/generations/gen-a/retirement"
-      );
-      if (retire.status === 200) {
-        isRetired = true;
-        break;
-      }
-      assert.equal(retire.status, 202);
-      await new Promise((resolve) => setTimeout(resolve, 25));
+        // 1. Activate Generation A.
+        const actA = await controlCall(controlSocket, token, "POST", "/v1/generations", {
+            id: "gen-a",
+            entry: entryA
+        });
+        assert.equal(actA.status, 200);
+
+        // Register coordinator session on A via single public XACPX socket + open SSE stream + acquire 1 slot on A.
+        const xacpxRegA = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
+            coordinatorSession: "coord-a"
+        });
+        assert.equal(xacpxRegA.ok, true);
+        assert.equal((xacpxRegA.result as { generationId: string }).generationId, "gen-a");
+
+        const streamA = await fetch(`${routerBase}/stream`);
+        assert.equal(streamA.status, 200);
+        const readerA = streamA.body!.getReader();
+        assert.match(new TextDecoder().decode((await readerA.read()).value), /gen-a-open/u);
+
+        // Patch concurrency cap = 2 through persistent Control API port (:4101).
+        const patchResponse = await fetch(`${controlBase}/control/runtime/concurrency`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ maxConcurrentThreadsPerSession: 2, revision: 1 })
+        });
+        assert.equal(patchResponse.status, 200);
+        const patchJson = (await patchResponse.json()) as {
+            revision: number;
+            worker: string;
+        };
+        assert.equal(patchJson.worker, "gen-a");
+        assert.equal(patchJson.revision, 2);
+
+        // Acquire 1 slot via Generation A.
+        const slot1 = (await (await fetch(`${routerBase}/acquire-slot`)).json()) as {
+            worker: string;
+            denied: string | null;
+            status: { activeSubagentThreads: number };
+        };
+        assert.equal(slot1.worker, "gen-a");
+        assert.equal(slot1.denied, null);
+        assert.equal(slot1.status.activeSubagentThreads, 1);
+
+        // A structured quota reset on A is a hard cooldown: every generation
+        // sees it and the shared owner persists it.
+        await fetch(`${routerBase}/cool-provider`);
+
+        // 2. Cut over to Generation B while A stays alive retiring.
+        const actB = await controlCall(controlSocket, token, "POST", "/v1/generations", {
+            id: "gen-b",
+            entry: entryB
+        });
+        assert.equal(actB.status, 200);
+
+        // Generation B immediately sees A's cooldown, A's concurrency cap (2, rev 2), and A's active slot (1).
+        const statusOnB = (await (await fetch(`${routerBase}/status`)).json()) as {
+            worker: string;
+            claudeCooling: boolean;
+            concurrency: {
+                effectivePerSessionLimit: number | null;
+                activeSubagentThreads: number;
+                revision: number;
+            };
+        };
+        assert.equal(statusOnB.worker, "gen-b");
+        assert.equal(statusOnB.claudeCooling, true);
+        assert.equal(statusOnB.concurrency.effectivePerSessionLimit, 2);
+        assert.equal(statusOnB.concurrency.revision, 2);
+        assert.equal(statusOnB.concurrency.activeSubagentThreads, 1);
+
+        // Acquiring 2nd slot on B hits global total 2; 3rd slot MUST be denied globally (limit not doubled to 4!).
+        const slot2 = (await (await fetch(`${routerBase}/acquire-slot`)).json()) as {
+            worker: string;
+            denied: string | null;
+            status: { activeSubagentThreads: number };
+        };
+        assert.equal(slot2.worker, "gen-b");
+        assert.equal(slot2.denied, null);
+        assert.equal(slot2.status.activeSubagentThreads, 2);
+
+        const slot3 = await fetch(`${routerBase}/acquire-slot`);
+        assert.equal(slot3.status, 429);
+
+        // Persistent Control API :4101 now routes to B and rejects stale revision 1.
+        const conflictResponse = await fetch(`${controlBase}/control/runtime/concurrency`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ maxConcurrentThreadsPerSession: 5, revision: 1 })
+        });
+        assert.equal(conflictResponse.status, 409);
+
+        // XACPX IPC routes existing `coord-a` to gen-a (not split) while new `coord-b` hits gen-b.
+        const xacpxWatchA = await xacpxRpc(xacpxSocket, "task.get", {
+            coordinatorSession: "coord-a",
+            taskId: "t-1"
+        });
+        assert.equal((xacpxWatchA.result as { generationId: string; known: boolean }).generationId, "gen-a");
+        assert.equal((xacpxWatchA.result as { generationId: string; known: boolean }).known, true);
+
+        const xacpxRegB = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
+            coordinatorSession: "coord-b"
+        });
+        assert.equal((xacpxRegB.result as { generationId: string }).generationId, "gen-b");
+
+        // 3. A's HTTP request is done, but its live XACPX coordinator must
+        // retain the predecessor until the generation drain deadline.
+        await readerA.cancel();
+        assert.equal((await controlCall(controlSocket, token, "GET", "/v1/generations/gen-a/retirement")).status, 202);
+        const afterStream = await xacpxRpc(xacpxSocket, "task.get", {
+            coordinatorSession: "coord-a",
+            taskId: "t-1"
+        });
+        assert.deepEqual(afterStream.result, {
+            generationId: "gen-a",
+            coordinatorSession: "coord-a",
+            known: true
+        });
+        const startedFile = path.join(root, "deadline-watch-started");
+        const deadlineWatch = watchFixtureTask(xacpxSocket, "coord-a", startedFile);
+        assert.ok(await deadlineWatch.started());
+        assert.equal(await readFile(startedFile, "utf8"), "gen-a");
+        // Leave the watch open to exercise the forced retirement deadline.
+        const deadline = performance.now() + 15_000;
+        let isRetired = false;
+        while (performance.now() < deadline) {
+            const retire = await controlCall(controlSocket, token, "GET", "/v1/generations/gen-a/retirement");
+            if (retire.status === 200) {
+                isRetired = true;
+                break;
+            }
+            assert.equal(retire.status, 202);
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert.equal(isRetired, true, "predecessor must retire at its bounded deadline");
+        const interruptedWatch = await deadlineWatch.response;
+        assert.equal(interruptedWatch.ok, false);
+        assert.equal(interruptedWatch.error?.code, "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN");
+
+        const staleCoordinator = await xacpxRpc(xacpxSocket, "delegate.request", {
+            sourceHandle: "coord-a",
+            coordinatorSession: "coord-b",
+            targetAgent: "explorer",
+            task: "fixture only"
+        });
+        assert.equal(staleCoordinator.ok, false);
+        assert.equal(staleCoordinator.error?.code, "ORCHESTRATION_SESSION_GENERATION_LOST");
+        const staleTaskList = await xacpxRpc(xacpxSocket, "task.list", {
+            filter: { coordinatorSession: "coord-a" }
+        });
+        assert.equal(staleTaskList.error?.code, "ORCHESTRATION_SESSION_GENERATION_LOST");
+        const survivingCoordinator = await xacpxRpc(xacpxSocket, "agent.list", {
+            coordinatorSession: "coord-b"
+        });
+        assert.deepEqual(survivingCoordinator.result, {
+            generationId: "gen-b",
+            coordinatorSession: "coord-b",
+            known: true
+        });
+        const postRetireStatus = (await (await fetch(`${routerBase}/status`)).json()) as {
+            concurrency: { activeSubagentThreads: number };
+        };
+        assert.equal(
+            postRetireStatus.concurrency.activeSubagentThreads,
+            1,
+            "gen-a retirement must purge only gen-a slots while preserving gen-b's active slot"
+        );
+
+        // Single authoritative persistence file on disk holds the committed limit & hard cooldown.
+        const persisted = JSON.parse(await readFile(stateFile, "utf8")) as {
+            concurrency?: { storedLimit?: number; revision?: number };
+            providerCooldowns?: Array<{ provider: string }>;
+        };
+        assert.equal(persisted.concurrency?.storedLimit, 2);
+        assert.equal(persisted.concurrency?.revision, 2);
+        assert.ok(persisted.providerCooldowns?.some((entry) => entry.provider === "claude"));
+        void REPO_ROOT;
+    } finally {
+        if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+        else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
+        await handle.close();
+        await rm(root, { recursive: true, force: true });
+        await rm(socketDirectory, { recursive: true, force: true });
     }
-    assert.equal(
-      isRetired,
-      true,
-      "predecessor must retire at its bounded deadline"
-    );
-    const interruptedWatch = await deadlineWatch.response;
-    assert.equal(interruptedWatch.ok, false);
-    assert.equal(
-      interruptedWatch.error?.code,
-      "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN"
-    );
-
-    const staleCoordinator = await xacpxRpc(xacpxSocket, "delegate.request", {
-      sourceHandle: "coord-a",
-      coordinatorSession: "coord-b",
-      targetAgent: "explorer",
-      task: "fixture only"
-    });
-    assert.equal(staleCoordinator.ok, false);
-    assert.equal(
-      staleCoordinator.error?.code,
-      "ORCHESTRATION_SESSION_GENERATION_LOST"
-    );
-    const staleTaskList = await xacpxRpc(xacpxSocket, "task.list", {
-      filter: { coordinatorSession: "coord-a" }
-    });
-    assert.equal(
-      staleTaskList.error?.code,
-      "ORCHESTRATION_SESSION_GENERATION_LOST"
-    );
-    const survivingCoordinator = await xacpxRpc(xacpxSocket, "agent.list", {
-      coordinatorSession: "coord-b"
-    });
-    assert.deepEqual(survivingCoordinator.result, {
-      generationId: "gen-b",
-      coordinatorSession: "coord-b",
-      known: true
-    });
-    const postRetireStatus = (await (
-      await fetch(`${routerBase}/status`)
-    ).json()) as {
-      concurrency: { activeSubagentThreads: number };
-    };
-    assert.equal(
-      postRetireStatus.concurrency.activeSubagentThreads,
-      1,
-      "gen-a retirement must purge only gen-a slots while preserving gen-b's active slot"
-    );
-
-    // Single authoritative persistence file on disk holds the committed limit & hard cooldown.
-    const persisted = JSON.parse(await readFile(stateFile, "utf8")) as {
-      concurrency?: { storedLimit?: number; revision?: number };
-      providerCooldowns?: Array<{ provider: string }>;
-    };
-    assert.equal(persisted.concurrency?.storedLimit, 2);
-    assert.equal(persisted.concurrency?.revision, 2);
-    assert.ok(
-      persisted.providerCooldowns?.some((entry) => entry.provider === "claude")
-    );
-    void REPO_ROOT;
-  } finally {
-    if (previousStateFile === undefined)
-      delete process.env.CODEX_ROUTER_STATE_FILE;
-    else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
-    await handle.close();
-    await rm(root, { recursive: true, force: true });
-    await rm(socketDirectory, { recursive: true, force: true });
-  }
 });
 
-test(
-  "a worker without its assigned listening XACPX endpoint cannot replace a healthy generation",
-  { timeout: 30_000 },
-  async () => {
+test("a worker without its assigned listening XACPX endpoint cannot replace a healthy generation", { timeout: 30_000 }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-xacpx-readiness-"));
     const socketDirectory = await mkdtemp("/tmp/adxr-");
     const controlSocket = path.join(socketDirectory, "control.sock");
@@ -600,752 +474,529 @@ test(
     const token = "xacpx-readiness-fixture-0123456789abcdef";
     const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
     process.env.CODEX_ROUTER_STATE_FILE = path.join(root, "router-state.json");
-    let handle:
-      Awaited<ReturnType<typeof startRouterIngressProcess>> | undefined;
+    let handle: Awaited<ReturnType<typeof startRouterIngressProcess>> | undefined;
     try {
-      await chmod(socketDirectory, 0o700);
-      await mkdir(releases, { recursive: true });
-      await writeFile(path.join(socketDirectory, "control-token"), token, {
-        mode: 0o600
-      });
-      const healthy = publishRouterWorker(releases, workerHarnessSource());
-      handle = await startRouterIngressProcess({
-        AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
-        AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
-        AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
-        AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
-        AUTODEV_CONTROL_API_DISABLED: "1",
-        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-        CODEX_MODEL_ROUTER_PORT: "0"
-      });
-      const activate = (id: string, entry: string) =>
-        controlCall(controlSocket, token, "POST", "/v1/generations", {
-          id,
-          entry
+        await chmod(socketDirectory, 0o700);
+        await mkdir(releases, { recursive: true });
+        await writeFile(path.join(socketDirectory, "control-token"), token, {
+            mode: 0o600
         });
-      assert.equal((await activate("healthy", healthy)).status, 200);
-      const initialStatus = await controlCall(
-        controlSocket,
-        token,
-        "GET",
-        "/v1/status"
-      );
-      assert.equal(
-        initialStatus.body.ingressContractVersion,
-        ROUTER_INGRESS_CONTRACT_VERSION
-      );
-      assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
-      assert.equal(
-        initialStatus.body.sharedStateSocketPath,
-        path.join(path.dirname(controlSocket), "shared-state.sock")
-      );
-      assert.equal(
-        initialStatus.body.sharedStateContractVersion,
-        SHARED_ROUTER_STATE_CONTRACT_VERSION
-      );
+        const healthy = publishRouterWorker(releases, workerHarnessSource());
+        handle = await startRouterIngressProcess({
+            AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+            AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+            AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
+            AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
+            AUTODEV_CONTROL_API_DISABLED: "1",
+            CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+            CODEX_MODEL_ROUTER_PORT: "0"
+        });
+        const activate = (id: string, entry: string) =>
+            controlCall(controlSocket, token, "POST", "/v1/generations", {
+                id,
+                entry
+            });
+        assert.equal((await activate("healthy", healthy)).status, 200);
+        const initialStatus = await controlCall(controlSocket, token, "GET", "/v1/status");
+        assert.equal(initialStatus.body.ingressContractVersion, ROUTER_INGRESS_CONTRACT_VERSION);
+        assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
+        assert.equal(initialStatus.body.sharedStateSocketPath, path.join(path.dirname(controlSocket), "shared-state.sock"));
+        assert.equal(initialStatus.body.sharedStateContractVersion, SHARED_ROUTER_STATE_CONTRACT_VERSION);
 
-      for (const mode of ["missing", "wrong", "unbound"] as const) {
-        const candidate = publishRouterWorker(
-          releases,
-          workerHarnessSource({ xacpxAnnouncement: mode })
-        );
-        const rejected = await activate(mode, candidate);
-        assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
-        assert.match(
-          String(rejected.body.message),
-          mode === "unbound"
-            ? /XACPX socket is not listening/u
-            : /assigned XACPX socket/u
-        );
-        const status = await controlCall(
-          controlSocket,
-          token,
-          "GET",
-          "/v1/status"
-        );
-        assert.equal(status.body.activeGenerationId, "healthy");
-        const reply = await xacpxRpc(
-          xacpxSocket,
-          "coordinator.register_external",
-          {
-            coordinatorSession: "readiness-" + mode
-          }
-        );
-        assert.equal(reply.ok, true);
-        assert.equal(
-          (reply.result as { generationId: string }).generationId,
-          "healthy"
-        );
-      }
+        for (const mode of ["missing", "wrong", "unbound"] as const) {
+            const candidate = publishRouterWorker(releases, workerHarnessSource({ xacpxAnnouncement: mode }));
+            const rejected = await activate(mode, candidate);
+            assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
+            assert.match(String(rejected.body.message), mode === "unbound" ? /XACPX socket is not listening/u : /assigned XACPX socket/u);
+            const status = await controlCall(controlSocket, token, "GET", "/v1/status");
+            assert.equal(status.body.activeGenerationId, "healthy");
+            const reply = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
+                coordinatorSession: "readiness-" + mode
+            });
+            assert.equal(reply.ok, true);
+            assert.equal((reply.result as { generationId: string }).generationId, "healthy");
+        }
     } finally {
-      await handle?.close();
-      if (previousStateFile === undefined)
-        delete process.env.CODEX_ROUTER_STATE_FILE;
-      else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
-      await rm(root, { recursive: true, force: true });
-      await rm(socketDirectory, { recursive: true, force: true });
+        await handle?.close();
+        if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+        else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
+        await rm(root, { recursive: true, force: true });
+        await rm(socketDirectory, { recursive: true, force: true });
     }
-  }
-);
+});
 
 test("atomic cross-generation slot admission, explicit XACPX coordinator close, and control-secret rotation", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "autodev-ingress-atomic-"));
-  const socketDirectory = await mkdtemp(path.join("/tmp", "ad-ing-at-"));
-  await chmod(socketDirectory, 0o700);
-  const codexHome = path.join(root, "codex");
-  const releasesDirectory = path.join(root, "releases");
-  await mkdir(codexHome, { recursive: true });
-  await mkdir(releasesDirectory, { recursive: true });
-  const workerEntry = publishRouterWorker(
-    releasesDirectory,
-    workerHarnessSource()
-  );
+    const root = await mkdtemp(path.join(tmpdir(), "autodev-ingress-atomic-"));
+    const socketDirectory = await mkdtemp(path.join("/tmp", "ad-ing-at-"));
+    await chmod(socketDirectory, 0o700);
+    const codexHome = path.join(root, "codex");
+    const releasesDirectory = path.join(root, "releases");
+    await mkdir(codexHome, { recursive: true });
+    await mkdir(releasesDirectory, { recursive: true });
+    const workerEntry = publishRouterWorker(releasesDirectory, workerHarnessSource());
 
-  const controlSocket = path.join(socketDirectory, "control.sock");
-  const sharedStateSocket = path.join(socketDirectory, "shared-state.sock");
-  const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
-  const stateFile = path.join(codexHome, "codex-router-state.json");
-  const token1 = "a".repeat(48);
-  const tokenFile = path.join(socketDirectory, "control-token");
-  await writeFile(tokenFile, token1, { mode: 0o600 });
+    const controlSocket = path.join(socketDirectory, "control.sock");
+    const sharedStateSocket = path.join(socketDirectory, "shared-state.sock");
+    const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
+    const stateFile = path.join(codexHome, "codex-router-state.json");
+    const token1 = "a".repeat(48);
+    const tokenFile = path.join(socketDirectory, "control-token");
+    await writeFile(tokenFile, token1, { mode: 0o600 });
 
-  const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
-  process.env.CODEX_ROUTER_STATE_FILE = stateFile;
+    const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+    process.env.CODEX_ROUTER_STATE_FILE = stateFile;
 
-  // Keep the deadline long enough to exercise explicit drain completion.
-  const handle = await startRouterIngressProcess({
-    AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
-    AUTODEV_ROUTER_RELEASES_DIRECTORY: releasesDirectory,
-    CODEX_HOME: codexHome,
-    CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-    CODEX_MODEL_ROUTER_PORT: "0",
-    AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
-    AUTODEV_CONTROL_API_LISTEN_PORT: "0",
-    AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
-    AUTODEV_ROUTER_INGRESS_DRAIN_MS: "30000"
-  });
+    // Keep the deadline long enough to exercise explicit drain completion.
+    const handle = await startRouterIngressProcess({
+        AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+        AUTODEV_ROUTER_RELEASES_DIRECTORY: releasesDirectory,
+        CODEX_HOME: codexHome,
+        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+        CODEX_MODEL_ROUTER_PORT: "0",
+        AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
+        AUTODEV_CONTROL_API_LISTEN_PORT: "0",
+        AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
+        AUTODEV_ROUTER_INGRESS_DRAIN_MS: "30000"
+    });
 
-  const clientA = new SharedRouterStateClient({
-    socketPath: sharedStateSocket,
-    generationId: "gen-a",
-    onSync: () => {}
-  });
-  const clientB = new SharedRouterStateClient({
-    socketPath: sharedStateSocket,
-    generationId: "gen-b",
-    onSync: () => {}
-  });
-
-  try {
-    const activatedA = await controlCall(
-      controlSocket,
-      token1,
-      "POST",
-      "/v1/generations",
-      { id: "gen-a", entry: workerEntry }
-    );
-    assert.equal(activatedA.status, 200);
-    await Promise.all([clientA.connectAndSync(), clientB.connectAndSync()]);
-
-    // 1. Atomic cross-generation concurrency admission: 4 simultaneous slot
-    // attempts across two generations with limit 1 must admit strictly 1.
-    const attempts = (await Promise.all([
-      clientA.call("try_acquire_subagent_slot", {
+    const clientA = new SharedRouterStateClient({
+        socketPath: sharedStateSocket,
         generationId: "gen-a",
-        sessionKey: "atomic-session",
-        perSessionLimit: 1
-      }),
-      clientB.call("try_acquire_subagent_slot", {
+        onSync: () => {}
+    });
+    const clientB = new SharedRouterStateClient({
+        socketPath: sharedStateSocket,
         generationId: "gen-b",
-        sessionKey: "atomic-session",
-        perSessionLimit: 1
-      }),
-      clientA.call("try_acquire_subagent_slot", {
-        generationId: "gen-a",
-        sessionKey: "atomic-session",
-        perSessionLimit: 1
-      }),
-      clientB.call("try_acquire_subagent_slot", {
-        generationId: "gen-b",
-        sessionKey: "atomic-session",
-        perSessionLimit: 1
-      })
-    ])) as Array<{ ok: boolean; reason?: string }>;
-    const admitted = attempts.filter((entry) => entry.ok === true);
-    const denied = attempts.filter((entry) => entry.ok === false);
-    assert.equal(
-      admitted.length,
-      1,
-      "strictly one cross-generation attempt is admitted"
-    );
-    assert.equal(denied.length, 3);
-    for (const refusal of denied) {
-      assert.equal(refusal.reason, "max_concurrent_threads_per_session");
+        onSync: () => {}
+    });
+
+    try {
+        const activatedA = await controlCall(controlSocket, token1, "POST", "/v1/generations", { id: "gen-a", entry: workerEntry });
+        assert.equal(activatedA.status, 200);
+        await Promise.all([clientA.connectAndSync(), clientB.connectAndSync()]);
+
+        // 1. Atomic cross-generation concurrency admission: 4 simultaneous slot
+        // attempts across two generations with limit 1 must admit strictly 1.
+        const attempts = (await Promise.all([
+            clientA.call("try_acquire_subagent_slot", {
+                generationId: "gen-a",
+                sessionKey: "atomic-session",
+                perSessionLimit: 1
+            }),
+            clientB.call("try_acquire_subagent_slot", {
+                generationId: "gen-b",
+                sessionKey: "atomic-session",
+                perSessionLimit: 1
+            }),
+            clientA.call("try_acquire_subagent_slot", {
+                generationId: "gen-a",
+                sessionKey: "atomic-session",
+                perSessionLimit: 1
+            }),
+            clientB.call("try_acquire_subagent_slot", {
+                generationId: "gen-b",
+                sessionKey: "atomic-session",
+                perSessionLimit: 1
+            })
+        ])) as Array<{ ok: boolean; reason?: string }>;
+        const admitted = attempts.filter((entry) => entry.ok === true);
+        const denied = attempts.filter((entry) => entry.ok === false);
+        assert.equal(admitted.length, 1, "strictly one cross-generation attempt is admitted");
+        assert.equal(denied.length, 3);
+        for (const refusal of denied) {
+            assert.equal(refusal.reason, "max_concurrent_threads_per_session");
+        }
+
+        // 2. Only one request bearing the old secret can commit a rotation.
+        const badRotate = await controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate", { token: "too-short" });
+        assert.equal(badRotate.status, 400);
+        assert.equal(await readFile(tokenFile, "utf8"), token1);
+
+        const rotations = await Promise.all([
+            controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate"),
+            controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate")
+        ]);
+        assert.deepEqual(
+            rotations.map(({ status }) => status).sort((first, second) => first - second),
+            [200, 401]
+        );
+        assert.deepEqual(rotations.find(({ status }) => status === 200)?.body, {
+            rotated: true
+        });
+        const token2 = (await readFile(tokenFile, "utf8")).trim();
+        assert.match(token2, /^[0-9a-f]{64}$/u);
+        assert.notEqual(token2, token1);
+
+        const oldAuth = await controlCall(controlSocket, token1, "GET", "/v1/status");
+        assert.equal(oldAuth.status, 401);
+        const newAuth = await controlCall(controlSocket, token2, "GET", "/v1/status");
+        assert.equal(newAuth.status, 200);
+        assert.equal(newAuth.body.activeGenerationId, "gen-a");
+
+        // 3. A pending XACPX watch holds the predecessor during coordinator close.
+        const reg = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
+            coordinatorSession: "coord-close-test"
+        });
+        assert.equal((reg.result as { generationId: string }).generationId, "gen-a");
+
+        const activatedB = await controlCall(controlSocket, token2, "POST", "/v1/generations", { id: "gen-b", entry: workerEntry });
+        assert.equal(activatedB.status, 200);
+
+        // Predecessor stays retiring while coordinator is pinned.
+        const beforeClose = await controlCall(controlSocket, token2, "GET", "/v1/generations/gen-a/retirement");
+        assert.equal(beforeClose.status, 202);
+
+        const startedFile = path.join(root, "close-watch-started");
+        const pendingWatch = watchFixtureTask(xacpxSocket, "coord-close-test", startedFile);
+        assert.ok(await pendingWatch.started());
+        assert.equal(await readFile(startedFile, "utf8"), "gen-a");
+
+        const client = new AbortController();
+        const detachedWatch = watchFixtureTask(xacpxSocket, "coord-close-test", path.join(root, "detached-watch-started"), client.signal);
+        const disconnected = assert.rejects(detachedWatch.response, {
+            code: "ABORT_ERR"
+        });
+        assert.ok(await detachedWatch.started());
+        client.abort();
+        await disconnected;
+        const startedClose = performance.now();
+        const closed = await xacpxRpc(xacpxSocket, "coordinator.close", {
+            coordinatorSession: "coord-close-test"
+        });
+        assert.equal(closed.ok, true);
+        assert.equal((closed.result as { generationId: string }).generationId, "gen-a");
+        const afterClose = await controlCall(controlSocket, token2, "GET", "/v1/status");
+        const predecessor = (
+            afterClose.body.generations as Array<{
+                id: string;
+                inFlight: number;
+                state: string;
+            }>
+        ).find(({ id }) => id === "gen-a");
+        assert.deepEqual(predecessor, {
+            id: "gen-a",
+            state: "retiring",
+            inFlight: 2,
+            activeExecutions: 0
+        });
+        await pendingWatch.release();
+        assert.deepEqual(await pendingWatch.response, {
+            id: "rpc-1",
+            ok: true,
+            result: {
+                generationId: "gen-a",
+                coordinatorSession: "coord-close-test",
+                known: true
+            }
+        });
+        assert.equal(
+            (await controlCall(controlSocket, token2, "GET", "/v1/generations/gen-a/retirement")).status,
+            202,
+            "the disconnected client's request still owns a worker admission"
+        );
+        await detachedWatch.release();
+
+        let isRetired = false;
+        while (performance.now() - startedClose < 5000) {
+            const retire = await controlCall(controlSocket, token2, "GET", "/v1/generations/gen-a/retirement");
+            if (retire.status === 200) {
+                isRetired = true;
+                break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert.equal(isRetired, true, "predecessor must retire promptly after the watch responds");
+        assert.ok(performance.now() - startedClose < 5000, "retirement finished well before the 30s drain deadline");
+    } finally {
+        clientA.close();
+        clientB.close();
+        if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+        else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
+        await handle.close();
+        await rm(root, { recursive: true, force: true });
+        await rm(socketDirectory, { recursive: true, force: true });
     }
-
-    // 2. Only one request bearing the old secret can commit a rotation.
-    const badRotate = await controlCall(
-      controlSocket,
-      token1,
-      "POST",
-      "/v1/control-secret/rotate",
-      { token: "too-short" }
-    );
-    assert.equal(badRotate.status, 400);
-    assert.equal(await readFile(tokenFile, "utf8"), token1);
-
-    const rotations = await Promise.all([
-      controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate"),
-      controlCall(controlSocket, token1, "POST", "/v1/control-secret/rotate")
-    ]);
-    assert.deepEqual(
-      rotations
-        .map(({ status }) => status)
-        .sort((first, second) => first - second),
-      [200, 401]
-    );
-    assert.deepEqual(rotations.find(({ status }) => status === 200)?.body, {
-      rotated: true
-    });
-    const token2 = (await readFile(tokenFile, "utf8")).trim();
-    assert.match(token2, /^[0-9a-f]{64}$/u);
-    assert.notEqual(token2, token1);
-
-    const oldAuth = await controlCall(
-      controlSocket,
-      token1,
-      "GET",
-      "/v1/status"
-    );
-    assert.equal(oldAuth.status, 401);
-    const newAuth = await controlCall(
-      controlSocket,
-      token2,
-      "GET",
-      "/v1/status"
-    );
-    assert.equal(newAuth.status, 200);
-    assert.equal(newAuth.body.activeGenerationId, "gen-a");
-
-    // 3. A pending XACPX watch holds the predecessor during coordinator close.
-    const reg = await xacpxRpc(xacpxSocket, "coordinator.register_external", {
-      coordinatorSession: "coord-close-test"
-    });
-    assert.equal(
-      (reg.result as { generationId: string }).generationId,
-      "gen-a"
-    );
-
-    const activatedB = await controlCall(
-      controlSocket,
-      token2,
-      "POST",
-      "/v1/generations",
-      { id: "gen-b", entry: workerEntry }
-    );
-    assert.equal(activatedB.status, 200);
-
-    // Predecessor stays retiring while coordinator is pinned.
-    const beforeClose = await controlCall(
-      controlSocket,
-      token2,
-      "GET",
-      "/v1/generations/gen-a/retirement"
-    );
-    assert.equal(beforeClose.status, 202);
-
-    const startedFile = path.join(root, "close-watch-started");
-    const pendingWatch = watchFixtureTask(
-      xacpxSocket,
-      "coord-close-test",
-      startedFile
-    );
-    assert.ok(await pendingWatch.started());
-    assert.equal(await readFile(startedFile, "utf8"), "gen-a");
-
-    const client = new AbortController();
-    const detachedWatch = watchFixtureTask(
-      xacpxSocket,
-      "coord-close-test",
-      path.join(root, "detached-watch-started"),
-      client.signal
-    );
-    const disconnected = assert.rejects(detachedWatch.response, {
-      code: "ABORT_ERR"
-    });
-    assert.ok(await detachedWatch.started());
-    client.abort();
-    await disconnected;
-    const startedClose = performance.now();
-    const closed = await xacpxRpc(xacpxSocket, "coordinator.close", {
-      coordinatorSession: "coord-close-test"
-    });
-    assert.equal(closed.ok, true);
-    assert.equal(
-      (closed.result as { generationId: string }).generationId,
-      "gen-a"
-    );
-    const afterClose = await controlCall(
-      controlSocket,
-      token2,
-      "GET",
-      "/v1/status"
-    );
-    const predecessor = (
-      afterClose.body.generations as Array<{
-        id: string;
-        inFlight: number;
-        state: string;
-      }>
-    ).find(({ id }) => id === "gen-a");
-    assert.deepEqual(predecessor, {
-      id: "gen-a",
-      state: "retiring",
-      inFlight: 2,
-      activeExecutions: 0
-    });
-    await pendingWatch.release();
-    assert.deepEqual(await pendingWatch.response, {
-      id: "rpc-1",
-      ok: true,
-      result: {
-        generationId: "gen-a",
-        coordinatorSession: "coord-close-test",
-        known: true
-      }
-    });
-    assert.equal(
-      (
-        await controlCall(
-          controlSocket,
-          token2,
-          "GET",
-          "/v1/generations/gen-a/retirement"
-        )
-      ).status,
-      202,
-      "the disconnected client's request still owns a worker admission"
-    );
-    await detachedWatch.release();
-
-    let isRetired = false;
-    while (performance.now() - startedClose < 5000) {
-      const retire = await controlCall(
-        controlSocket,
-        token2,
-        "GET",
-        "/v1/generations/gen-a/retirement"
-      );
-      if (retire.status === 200) {
-        isRetired = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    assert.equal(
-      isRetired,
-      true,
-      "predecessor must retire promptly after the watch responds"
-    );
-    assert.ok(
-      performance.now() - startedClose < 5000,
-      "retirement finished well before the 30s drain deadline"
-    );
-  } finally {
-    clientA.close();
-    clientB.close();
-    if (previousStateFile === undefined)
-      delete process.env.CODEX_ROUTER_STATE_FILE;
-    else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
-    await handle.close();
-    await rm(root, { recursive: true, force: true });
-    await rm(socketDirectory, { recursive: true, force: true });
-  }
 });
 
 test("workers reject unversioned shared state before applying a snapshot or admitting work", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "autodev-legacy-state-"));
-  const socketPath = path.join(directory, "state.sock");
-  const legacy = new SharedRouterStateServer({
-    socketPath,
-    stateFile: () => path.join(directory, "unused.json")
-  });
-  const snapshot = legacy.snapshot();
-  const actions: string[] = [];
-  const server = createUnixServer((socket) => {
-    let buffer = "";
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
-      const end = buffer.indexOf("\n");
-      if (end === -1) return;
-      const message = JSON.parse(buffer.slice(0, end));
-      actions.push(message.action);
-      // A pre-reservation ingress ignores the worker's requested version
-      // and returns a normal state snapshot. It can even broadcast first.
-      socket.write(
-        JSON.stringify({ type: "sync", snapshot }) +
-          "\n" +
-          JSON.stringify({
-            type: "rpc_result",
-            id: message.id,
-            ok: true,
-            result: snapshot
-          }) +
-          "\n"
-      );
-      buffer = buffer.slice(end + 1);
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-legacy-state-"));
+    const socketPath = path.join(directory, "state.sock");
+    const legacy = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(directory, "unused.json")
     });
-  });
-  let applied = 0;
-  const client = new SharedRouterStateClient({
-    socketPath,
-    generationId: "new-worker",
-    onSync: () => {
-      applied++;
+    const snapshot = legacy.snapshot();
+    const actions: string[] = [];
+    const server = createUnixServer((socket) => {
+        let buffer = "";
+        socket.on("data", (chunk) => {
+            buffer += chunk.toString("utf8");
+            const end = buffer.indexOf("\n");
+            if (end === -1) return;
+            const message = JSON.parse(buffer.slice(0, end));
+            actions.push(message.action);
+            // A pre-reservation ingress ignores the worker's requested version
+            // and returns a normal state snapshot. It can even broadcast first.
+            socket.write(
+                JSON.stringify({ type: "sync", snapshot }) +
+                    "\n" +
+                    JSON.stringify({
+                        type: "rpc_result",
+                        id: message.id,
+                        ok: true,
+                        result: snapshot
+                    }) +
+                    "\n"
+            );
+            buffer = buffer.slice(end + 1);
+        });
+    });
+    let applied = 0;
+    const client = new SharedRouterStateClient({
+        socketPath,
+        generationId: "new-worker",
+        onSync: () => {
+            applied++;
+        }
+    });
+    try {
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(socketPath, resolve);
+        });
+        await assert.rejects(client.connectAndSync(), /Incompatible Router shared-state contract.*legacy \(unversioned\)/u);
+        assert.equal(applied, 0);
+        assert.equal(client.currentSnapshot, null);
+        await assert.rejects(client.call("reserve_managed_turn", {}), /not connected/u);
+        assert.deepEqual(actions, ["hello"]);
+    } finally {
+        client.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await rm(directory, { recursive: true, force: true });
     }
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socketPath, resolve);
-    });
-    await assert.rejects(
-      client.connectAndSync(),
-      /Incompatible Router shared-state contract.*legacy \(unversioned\)/u
-    );
-    assert.equal(applied, 0);
-    assert.equal(client.currentSnapshot, null);
-    await assert.rejects(
-      client.call("reserve_managed_turn", {}),
-      /not connected/u
-    );
-    assert.deepEqual(actions, ["hello"]);
-  } finally {
-    client.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(directory, { recursive: true, force: true });
-  }
 });
 
 test("workers reject shared-state ingress missing any required RPC capability even when version matches", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "autodev-missing-cap-"));
-  const socketPath = path.join(directory, "state.sock");
-  const legacy = new SharedRouterStateServer({
-    socketPath: path.join(directory, "unused.sock"),
-    stateFile: () => path.join(directory, "state.json")
-  });
-  const snapshot = legacy.snapshot();
-  const server = createUnixServer((socket) => {
-    let buffer = "";
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
-      const end = buffer.indexOf("\n");
-      if (end === -1) return;
-      const message = JSON.parse(buffer.slice(0, end));
-      socket.write(
-        JSON.stringify({
-          type: "rpc_result",
-          id: message.id,
-          ok: true,
-          result: {
-            ...snapshot,
-            sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
-            sharedStateCapabilities: ["hello"]
-          }
-        }) + "\n"
-      );
-      buffer = buffer.slice(end + 1);
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-missing-cap-"));
+    const socketPath = path.join(directory, "state.sock");
+    const legacy = new SharedRouterStateServer({
+        socketPath: path.join(directory, "unused.sock"),
+        stateFile: () => path.join(directory, "state.json")
     });
-  });
-  const client = new SharedRouterStateClient({
-    socketPath,
-    generationId: "cap-check-worker",
-    onSync: () => {}
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socketPath, resolve);
+    const snapshot = legacy.snapshot();
+    const server = createUnixServer((socket) => {
+        let buffer = "";
+        socket.on("data", (chunk) => {
+            buffer += chunk.toString("utf8");
+            const end = buffer.indexOf("\n");
+            if (end === -1) return;
+            const message = JSON.parse(buffer.slice(0, end));
+            socket.write(
+                JSON.stringify({
+                    type: "rpc_result",
+                    id: message.id,
+                    ok: true,
+                    result: {
+                        ...snapshot,
+                        sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+                        sharedStateCapabilities: ["hello"]
+                    }
+                }) + "\n"
+            );
+            buffer = buffer.slice(end + 1);
+        });
     });
-    await assert.rejects(
-      client.connectAndSync(),
-      /Incompatible Router shared-state capabilities.*reserve_managed_turn/u
-    );
-  } finally {
-    client.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(directory, { recursive: true, force: true });
-  }
+    const client = new SharedRouterStateClient({
+        socketPath,
+        generationId: "cap-check-worker",
+        onSync: () => {}
+    });
+    try {
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(socketPath, resolve);
+        });
+        await assert.rejects(client.connectAndSync(), /Incompatible Router shared-state capabilities.*reserve_managed_turn/u);
+    } finally {
+        client.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await rm(directory, { recursive: true, force: true });
+    }
 });
 
 test("managed turn admission is atomic across generations and owner-scoped", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "autodev-admission-"));
-  const socketPath = path.join(directory, "state.sock");
-  const server = new SharedRouterStateServer({
-    socketPath,
-    stateFile: () => path.join(directory, "state.json")
-  });
-  const a = new SharedRouterStateClient({
-    socketPath,
-    generationId: "a",
-    onSync: () => {}
-  });
-  const b = new SharedRouterStateClient({
-    socketPath,
-    generationId: "b",
-    onSync: () => {}
-  });
-  // Each provider carries a model its own route can carry: the admission
-  // gate asks the policy whether the Runtime could route the pair at all, so
-  // a fixture that pairs a provider with another provider's model would be
-  // refused for the wrong reason.
-  const MODELS_BY_PROVIDER: Record<string, string> = {
-    claude: "sonnet",
-    codex: "gpt-6-luna"
-  };
-  const reserve = (
-    client: SharedRouterStateClient,
-    id: string,
-    subject: string,
-    sessionId = "parent",
-    provider = "claude"
-  ) =>
-    client.call("reserve_managed_turn", {
-      id,
-      subject,
-      sessionId,
-      provider,
-      model: MODELS_BY_PROVIDER[provider] ?? "sonnet"
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-admission-"));
+    const socketPath = path.join(directory, "state.sock");
+    const server = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(directory, "state.json")
     });
-  try {
-    await server.listen();
-    await Promise.all([a.connectAndSync(), b.connectAndSync()]);
-    // New ingress still accepts the older hello shape for retained workers,
-    // but refuses a worker requiring an unsupported future wire contract.
-    const legacyHello = await a.call("hello", { generationId: "a" });
-    assert.equal(
-      (legacyHello as { sharedStateContractVersion: number })
-        .sharedStateContractVersion,
-      SHARED_ROUTER_STATE_CONTRACT_VERSION
-    );
-    await assert.rejects(
-      a.call("hello", {
+    const a = new SharedRouterStateClient({
+        socketPath,
         generationId: "a",
-        minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
-      }),
-      /Incompatible Router shared-state contract/u
-    );
-    await assert.rejects(
-      a.call("hello", {
-        generationId: "a",
-        requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
-      }),
-      /Incompatible Router shared-state capabilities/u
-    );
-    await a.call("patch_routing_policy", {
-      routingPolicy: {
-        providerLimits: { claude: { perSession: 1, acrossSessions: 2 } }
-      }
+        onSync: () => {}
     });
-    const attempts = (await Promise.all([
-      reserve(a, "one", "child-one"),
-      reserve(b, "two", "child-two")
-    ])) as Array<{ reason: string | null }>;
-    assert.equal(attempts.filter(({ reason }) => reason === null).length, 1);
-    assert.equal(
-      attempts.filter(({ reason }) => reason === "agent_limit_per_session")
-        .length,
-      1
-    );
-    const winner = attempts[0]?.reason === null ? a : b;
-    const loser = winner === a ? b : a;
-    const winnerId = winner === a ? "one" : "two";
-    const winnerSubject = winner === a ? "child-one" : "child-two";
-    assert.deepEqual(
-      await loser.call("release_managed_turn", { id: winnerId }),
-      { ok: false }
-    );
-    assert.deepEqual(
-      await reserve(
-        loser,
-        "duplicate",
-        winnerSubject,
-        "different-parent",
-        "codex"
-      ),
-      {
-        reason: "session_turn_in_progress"
-      }
-    );
-    assert.deepEqual(
-      await reserve(loser, "other", "other-child", "another-parent"),
-      { reason: null }
-    );
-    assert.deepEqual(
-      await reserve(loser, "full", "third-child", "third-parent"),
-      {
-        reason: "agent_limit_across_sessions"
-      }
-    );
-    server.purgeGeneration(winner.generationId);
-    assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), {
-      reason: null
+    const b = new SharedRouterStateClient({
+        socketPath,
+        generationId: "b",
+        onSync: () => {}
     });
-    assert.deepEqual(
-      await loser.call("release_managed_turn", { id: "replacement" }),
-      { ok: true }
-    );
-    assert.deepEqual(
-      await loser.call("release_managed_turn", { id: "other" }),
-      { ok: true }
-    );
+    // Each provider carries a model its own route can carry: the admission
+    // gate asks the policy whether the Runtime could route the pair at all, so
+    // a fixture that pairs a provider with another provider's model would be
+    // refused for the wrong reason.
+    const MODELS_BY_PROVIDER: Record<string, string> = {
+        claude: "sonnet",
+        codex: "gpt-6-luna"
+    };
+    const reserve = (client: SharedRouterStateClient, id: string, subject: string, sessionId = "parent", provider = "claude") =>
+        client.call("reserve_managed_turn", {
+            id,
+            subject,
+            sessionId,
+            provider,
+            model: MODELS_BY_PROVIDER[provider] ?? "sonnet"
+        });
+    try {
+        await server.listen();
+        await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+        // New ingress still accepts the older hello shape for retained workers,
+        // but refuses a worker requiring an unsupported future wire contract.
+        const legacyHello = await a.call("hello", { generationId: "a" });
+        assert.equal((legacyHello as { sharedStateContractVersion: number }).sharedStateContractVersion, SHARED_ROUTER_STATE_CONTRACT_VERSION);
+        await assert.rejects(
+            a.call("hello", {
+                generationId: "a",
+                minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
+            }),
+            /Incompatible Router shared-state contract/u
+        );
+        await assert.rejects(
+            a.call("hello", {
+                generationId: "a",
+                requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
+            }),
+            /Incompatible Router shared-state capabilities/u
+        );
+        await a.call("patch_routing_policy", {
+            routingPolicy: {
+                providerLimits: { claude: { perSession: 1, acrossSessions: 2 } }
+            }
+        });
+        const attempts = (await Promise.all([reserve(a, "one", "child-one"), reserve(b, "two", "child-two")])) as Array<{ reason: string | null }>;
+        assert.equal(attempts.filter(({ reason }) => reason === null).length, 1);
+        assert.equal(attempts.filter(({ reason }) => reason === "agent_limit_per_session").length, 1);
+        const winner = attempts[0]?.reason === null ? a : b;
+        const loser = winner === a ? b : a;
+        const winnerId = winner === a ? "one" : "two";
+        const winnerSubject = winner === a ? "child-one" : "child-two";
+        assert.deepEqual(await loser.call("release_managed_turn", { id: winnerId }), { ok: false });
+        assert.deepEqual(await reserve(loser, "duplicate", winnerSubject, "different-parent", "codex"), {
+            reason: "session_turn_in_progress"
+        });
+        assert.deepEqual(await reserve(loser, "other", "other-child", "another-parent"), { reason: null });
+        assert.deepEqual(await reserve(loser, "full", "third-child", "third-parent"), {
+            reason: "agent_limit_across_sessions"
+        });
+        server.purgeGeneration(winner.generationId);
+        assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), {
+            reason: null
+        });
+        assert.deepEqual(await loser.call("release_managed_turn", { id: "replacement" }), { ok: true });
+        assert.deepEqual(await loser.call("release_managed_turn", { id: "other" }), { ok: true });
 
-    // A newly published provider exhaustion vetoes an otherwise available slot.
-    const now = Date.now();
-    const resetsAt = new Date(now + 60_000).toISOString();
-    await loser.call("update_cooldowns", {
-      cooldowns: {
-        cooldowns: {
-          claude: {
-            kind: "hard",
-            failureClass: "quota_exhausted",
-            resetsAt,
-            since: now,
-            until: now + 60_000
-          }
-        },
-        modelCooldowns: {},
-        failureStreaks: {},
-        probeStreaks: {}
-      }
-    });
-    assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), {
-      reason: "quota_exhausted"
-    });
-    assert.deepEqual(
-      await reserve(loser, "unrelated", "fresh-child", "parent", "codex"),
-      { reason: null }
-    );
+        // A newly published provider exhaustion vetoes an otherwise available slot.
+        const now = Date.now();
+        const resetsAt = new Date(now + 60_000).toISOString();
+        await loser.call("update_cooldowns", {
+            cooldowns: {
+                cooldowns: {
+                    claude: {
+                        kind: "hard",
+                        failureClass: "quota_exhausted",
+                        resetsAt,
+                        since: now,
+                        until: now + 60_000
+                    }
+                },
+                modelCooldowns: {},
+                failureStreaks: {},
+                probeStreaks: {}
+            }
+        });
+        assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), {
+            reason: "quota_exhausted"
+        });
+        assert.deepEqual(await reserve(loser, "unrelated", "fresh-child", "parent", "codex"), { reason: null });
 
-    // Disabled providers and disabled models are rejected atomically by reserve_managed_turn.
-    await loser.call("patch_routing_policy", {
-      routingPolicy: { disabledProviders: ["codex"] }
-    });
-    assert.deepEqual(
-      await reserve(
-        loser,
-        "disabled-provider",
-        "child-disabled-p",
-        "parent",
-        "codex"
-      ),
-      {
-        reason: "candidate_unavailable"
-      }
-    );
-    await loser.call("patch_routing_policy", {
-      routingPolicy: {
-        disabledProviders: [],
-        disabledModels: ["codex/gpt-6-luna"]
-      }
-    });
-    assert.deepEqual(
-      await reserve(
-        loser,
-        "disabled-model",
-        "child-disabled-m",
-        "parent",
-        "codex"
-      ),
-      {
-        reason: "candidate_unavailable"
-      }
-    );
-    await loser.call("patch_routing_policy", {
-      routingPolicy: { disabledProviders: [], disabledModels: [] }
-    });
+        // Disabled providers and disabled models are rejected atomically by reserve_managed_turn.
+        await loser.call("patch_routing_policy", {
+            routingPolicy: { disabledProviders: ["codex"] }
+        });
+        assert.deepEqual(await reserve(loser, "disabled-provider", "child-disabled-p", "parent", "codex"), {
+            reason: "candidate_unavailable"
+        });
+        await loser.call("patch_routing_policy", {
+            routingPolicy: {
+                disabledProviders: [],
+                disabledModels: ["codex/gpt-6-luna"]
+            }
+        });
+        assert.deepEqual(await reserve(loser, "disabled-model", "child-disabled-m", "parent", "codex"), {
+            reason: "candidate_unavailable"
+        });
+        await loser.call("patch_routing_policy", {
+            routingPolicy: { disabledProviders: [], disabledModels: [] }
+        });
 
-    // A candidate the policy could never select is refused: a provider the
-    // Runtime has no route for, and a model its provider's route cannot
-    // carry. Enablement answers only the operator's switch, so it answers
-    // yes for names the Runtime has never heard of.
-    assert.deepEqual(
-      await loser.call("reserve_managed_turn", {
-        id: "unknown-provider",
-        provider: "not-a-provider",
-        model: "sonnet",
-        subject: "child-unknown-p",
-        sessionId: "parent"
-      }),
-      { reason: "candidate_unavailable" }
-    );
-    assert.deepEqual(
-      await loser.call("reserve_managed_turn", {
-        id: "unroutable-model",
-        provider: "codex",
-        model: "sonnet",
-        subject: "child-unroutable-m",
-        sessionId: "parent"
-      }),
-      { reason: "candidate_unavailable" }
-    );
-    // The refused candidates took no reservation, so the slot is still free.
-    assert.deepEqual(
-      await reserve(
-        loser,
-        "after-refusals",
-        "child-after-refusals",
-        "parent",
-        "codex"
-      ),
-      { reason: null }
-    );
-    assert.deepEqual(
-      await loser.call("release_managed_turn", { id: "after-refusals" }),
-      { ok: true }
-    );
+        // A candidate the policy could never select is refused: a provider the
+        // Runtime has no route for, and a model its provider's route cannot
+        // carry. Enablement answers only the operator's switch, so it answers
+        // yes for names the Runtime has never heard of.
+        assert.deepEqual(
+            await loser.call("reserve_managed_turn", {
+                id: "unknown-provider",
+                provider: "not-a-provider",
+                model: "sonnet",
+                subject: "child-unknown-p",
+                sessionId: "parent"
+            }),
+            { reason: "candidate_unavailable" }
+        );
+        assert.deepEqual(
+            await loser.call("reserve_managed_turn", {
+                id: "unroutable-model",
+                provider: "codex",
+                model: "sonnet",
+                subject: "child-unroutable-m",
+                sessionId: "parent"
+            }),
+            { reason: "candidate_unavailable" }
+        );
+        // The refused candidates took no reservation, so the slot is still free.
+        assert.deepEqual(await reserve(loser, "after-refusals", "child-after-refusals", "parent", "codex"), { reason: null });
+        assert.deepEqual(await loser.call("release_managed_turn", { id: "after-refusals" }), { ok: true });
 
-    // Disconnecting a worker immediately purges its owned managed-turn reservations.
-    const crashClient = new SharedRouterStateClient({
-      socketPath,
-      generationId: "crashed-gen",
-      onSync: () => {}
-    });
-    await crashClient.connectAndSync();
-    assert.deepEqual(
-      await reserve(
-        crashClient,
-        "crash-turn",
-        "crash-subject",
-        "parent",
-        "codex"
-      ),
-      { reason: null }
-    );
-    assert.deepEqual(
-      await reserve(loser, "dup-crash", "crash-subject", "parent", "codex"),
-      {
-        reason: "session_turn_in_progress"
-      }
-    );
-    crashClient.close();
-    await delay(50);
-    assert.deepEqual(
-      await reserve(loser, "after-crash", "crash-subject", "parent", "codex"),
-      { reason: null }
-    );
-    assert.deepEqual(
-      await loser.call("release_managed_turn", { id: "after-crash" }),
-      { ok: true }
-    );
-    assert.deepEqual(
-      await loser.call("release_managed_turn", { id: "unrelated" }),
-      { ok: true }
-    );
-  } finally {
-    a.close();
-    b.close();
-    await server.close();
-    await rm(directory, { recursive: true, force: true });
-  }
+        // Disconnecting a worker immediately purges its owned managed-turn reservations.
+        const crashClient = new SharedRouterStateClient({
+            socketPath,
+            generationId: "crashed-gen",
+            onSync: () => {}
+        });
+        await crashClient.connectAndSync();
+        assert.deepEqual(await reserve(crashClient, "crash-turn", "crash-subject", "parent", "codex"), { reason: null });
+        assert.deepEqual(await reserve(loser, "dup-crash", "crash-subject", "parent", "codex"), {
+            reason: "session_turn_in_progress"
+        });
+        crashClient.close();
+        await delay(50);
+        assert.deepEqual(await reserve(loser, "after-crash", "crash-subject", "parent", "codex"), { reason: null });
+        assert.deepEqual(await loser.call("release_managed_turn", { id: "after-crash" }), { ok: true });
+        assert.deepEqual(await loser.call("release_managed_turn", { id: "unrelated" }), { ok: true });
+    } finally {
+        a.close();
+        b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
 });

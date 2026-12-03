@@ -12,26 +12,20 @@ import { normalizedSource } from "./source-text.ts";
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 const REVIEWED_CLAUDE_TOKEN_CONSUMERS = new Set([
-  // Reads the account credential to ask Anthropic for the account's own model
-  // list, the provider-owned source the Console's role assignments come from.
-  // It never hands the token to a bridge, a proxy or a model request.
-  "runtime/src/providers/claude-credential.ts",
-  ".github/workflows/claude-invoke.yml",
-  "scripts/run-ci-provider.sh",
-  ".github/workflows/agent-invoke.yml"
+    // Reads the account credential to ask Anthropic for the account's own model
+    // list, the provider-owned source the Console's role assignments come from.
+    // It never hands the token to a bridge, a proxy or a model request.
+    "runtime/src/providers/claude-credential.ts",
+    ".github/workflows/claude-invoke.yml",
+    "scripts/run-ci-provider.sh",
+    ".github/workflows/agent-invoke.yml"
 ]);
 const UNSUPPORTED_SUBSCRIPTION_TRANSPORTS = new Map([
-  ["copilot_internal", "undocumented GitHub Copilot token endpoint"],
-  ["Iv1.b507a08c87ecfe98", "Copilot editor OAuth client id reused by LiteLLM"],
-  [
-    "api.githubcopilot.com",
-    "Copilot model endpoint reached without the Copilot CLI"
-  ],
-  ["github_copilot/", "LiteLLM GitHub Copilot provider route"],
-  [
-    "cloudcode-pa.googleapis.com",
-    "Antigravity/Gemini CLI OAuth backend reached without agy"
-  ]
+    ["copilot_internal", "undocumented GitHub Copilot token endpoint"],
+    ["Iv1.b507a08c87ecfe98", "Copilot editor OAuth client id reused by LiteLLM"],
+    ["api.githubcopilot.com", "Copilot model endpoint reached without the Copilot CLI"],
+    ["github_copilot/", "LiteLLM GitHub Copilot provider route"],
+    ["cloudcode-pa.googleapis.com", "Antigravity/Gemini CLI OAuth backend reached without agy"]
 ]);
 
 type JsonRecord = Record<string, any>;
@@ -39,99 +33,63 @@ type JsonRecord = Record<string, any>;
 type RuntimeTexts = Record<string, string>;
 
 function trackedRuntimeTexts(): RuntimeTexts {
-  const listed = execFileSync(
-    "git",
-    ["ls-files", "-co", "--exclude-standard"],
-    { cwd: REPO_ROOT, encoding: "utf8" }
-  );
-  const texts: RuntimeTexts = {};
-  for (const path of listed.split("\n")) {
-    // Tests are not runtime: the root suite and every workspace package's
-    // own suite (`runtime/tests/`, `data/tests/`, ...) set fake credentials.
-    if (
-      path === "" ||
-      path.startsWith("docs/") ||
-      /(?:^|\/)tests\//u.test(path) ||
-      path.endsWith(".md")
-    )
-      continue;
-    try {
-      const text = readFileSync(join(REPO_ROOT, path), "utf8");
-      texts[path] = path.endsWith(".ts") ? normalizedSource(text) : text;
-    } catch {
-      /*
+    const listed = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO_ROOT, encoding: "utf8" });
+    const texts: RuntimeTexts = {};
+    for (const path of listed.split("\n")) {
+        // Tests are not runtime: the root suite and every workspace package's
+        // own suite (`runtime/tests/`, `data/tests/`, ...) set fake credentials.
+        if (path === "" || path.startsWith("docs/") || /(?:^|\/)tests\//u.test(path) || path.endsWith(".md")) continue;
+        try {
+            const text = readFileSync(join(REPO_ROOT, path), "utf8");
+            texts[path] = path.endsWith(".ts") ? normalizedSource(text) : text;
+        } catch {
+            /*
       deleted or binary
       */
+        }
     }
-  }
-  return texts;
+    return texts;
 }
 
 const texts = trackedRuntimeTexts();
 for (const [needle, reason] of UNSUPPORTED_SUBSCRIPTION_TRANSPORTS) {
-  test(`no runtime file uses ${reason}`, () => {
-    const consumers = Object.keys(texts).filter((path) =>
-      texts[path]?.includes(needle)
-    );
-    assert.deepEqual(consumers, []);
-  });
+    test(`no runtime file uses ${reason}`, () => {
+        const consumers = Object.keys(texts).filter((path) => texts[path]?.includes(needle));
+        assert.deepEqual(consumers, []);
+    });
 }
 
 test("every Codex model provider targets a local adapter", () => {
-  const config = parse(
-    readFileSync(join(REPO_ROOT, "config/config.autodev.toml"), "utf8")
-  ) as JsonRecord;
-  const providers = (config.model_providers ?? {}) as JsonRecord;
-  for (const [name, provider] of Object.entries(providers)) {
-    assert.match(
-      String((provider as JsonRecord).base_url ?? ""),
-      /^http:\/\/127\.0\.0\.1:\d+\/v1$/,
-      name
-    );
-  }
+    const config = parse(readFileSync(join(REPO_ROOT, "config/config.autodev.toml"), "utf8")) as JsonRecord;
+    const providers = (config.model_providers ?? {}) as JsonRecord;
+    for (const [name, provider] of Object.entries(providers)) {
+        assert.match(String((provider as JsonRecord).base_url ?? ""), /^http:\/\/127\.0\.0\.1:\d+\/v1$/, name);
+    }
 });
 
 test("only reviewed runtime files reference the Claude subscription token", () => {
-  const consumers = new Set(
-    Object.keys(texts).filter((path) => texts[path]?.includes(CLAUDE_TOKEN))
-  );
-  assert.deepEqual(consumers, REVIEWED_CLAUDE_TOKEN_CONSUMERS);
+    const consumers = new Set(Object.keys(texts).filter((path) => texts[path]?.includes(CLAUDE_TOKEN)));
+    assert.deepEqual(consumers, REVIEWED_CLAUDE_TOKEN_CONSUMERS);
 });
 
 test("CI runs the pinned official Claude Code package", () => {
-  const manifest = JSON.parse(
-    readFileSync(join(REPO_ROOT, ".github/ci/provider-tools.json"), "utf8")
-  ) as JsonRecord;
-  assert.match(
-    String(manifest.tools.claude.package),
-    /^@anthropic-ai\/claude-code@\d+\.\d+\.\d+$/
-  );
-  const script = texts["scripts/run-ci-provider.sh"]!;
-  const claudeIndex = script.indexOf("  claude)");
-  const afterClaude =
-    claudeIndex === -1 ? "" : script.slice(claudeIndex + "  claude)".length);
-  const semiIndex = afterClaude.indexOf(";;");
-  const branch =
-    semiIndex === -1 ? afterClaude : afterClaude.slice(0, semiIndex);
-  assert.match(branch, /pnpm --silent dlx "\$AUTODEV_CLAUDE_PACKAGE"/);
+    const manifest = JSON.parse(readFileSync(join(REPO_ROOT, ".github/ci/provider-tools.json"), "utf8")) as JsonRecord;
+    assert.match(String(manifest.tools.claude.package), /^@anthropic-ai\/claude-code@\d+\.\d+\.\d+$/);
+    const script = texts["scripts/run-ci-provider.sh"]!;
+    const claudeIndex = script.indexOf("  claude)");
+    const afterClaude = claudeIndex === -1 ? "" : script.slice(claudeIndex + "  claude)".length);
+    const semiIndex = afterClaude.indexOf(";;");
+    const branch = semiIndex === -1 ? afterClaude : afterClaude.slice(0, semiIndex);
+    assert.match(branch, /pnpm --silent dlx "\$AUTODEV_CLAUDE_PACKAGE"/);
 });
 
 test("ACP executors locate their official CLIs safely", () => {
-  assert.match(
-    texts["runtime/src/shared/executables.ts"]!,
-    /export function findCopilotBinary/
-  );
-  assert.match(
-    texts["runtime/src/shared/executables.ts"]!,
-    /managedAgentBinary\("@github\/copilot", "copilot", environment\.COPILOT_BIN, environment\)/
-  );
-  assert.match(
-    texts["runtime/src/shared/executables.ts"]!,
-    /export function findCodexAppMcpServer/
-  );
-  assert.match(
-    texts["runtime/src/shared/executables.ts"]!,
-    /export function resolveAgyBinary/
-  );
-  assert.match(texts["runtime/src/shared/executables.ts"]!, /AGY_CLI_PATH/);
+    assert.match(texts["runtime/src/shared/executables.ts"]!, /export function findCopilotBinary/);
+    assert.match(
+        texts["runtime/src/shared/executables.ts"]!,
+        /managedAgentBinary\("@github\/copilot", "copilot", environment\.COPILOT_BIN, environment\)/
+    );
+    assert.match(texts["runtime/src/shared/executables.ts"]!, /export function findCodexAppMcpServer/);
+    assert.match(texts["runtime/src/shared/executables.ts"]!, /export function resolveAgyBinary/);
+    assert.match(texts["runtime/src/shared/executables.ts"]!, /AGY_CLI_PATH/);
 });

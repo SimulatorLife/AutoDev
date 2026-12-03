@@ -18,27 +18,15 @@ Infrastructure-free: no Runtime/Data/Console imports, no network, no
 filesystem.
 */
 
-import type {
-  WorkspaceVisualPlaytestProgressPolicy,
-  WorkspaceVisualPlaytestTargetApproval
-} from "../workspaces/visual-playtesting.ts";
+import type { WorkspaceVisualPlaytestProgressPolicy, WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting.ts";
 import type { PlaytestPlayerFocusOutcome } from "./player-debrief.ts";
-import type {
-  PlaytestVisualAction,
-  PlaytestVisualObservation
-} from "./visual-control.ts";
-import type {
-  PLAYTESTS_VISUAL_PROGRESS_VERSION,
-  PLAYTESTS_VISUAL_STUCK_POLICY_VERSION
-} from "./visual-progress.ts";
+import type { PlaytestVisualAction, PlaytestVisualObservation } from "./visual-control.ts";
+import type { PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY_VERSION } from "./visual-progress.ts";
 
 /**
 The decision backends a visual episode may be launched with.
 */
-export const PLAYTESTS_VISUAL_POLICY_IDS = [
-  "smart-direct",
-  "onejev-local"
-] as const;
+export const PLAYTESTS_VISUAL_POLICY_IDS = ["smart-direct", "onejev-local"] as const;
 
 /**
 A visual episode's decision backend.
@@ -47,19 +35,13 @@ A visual episode's decision backend.
 OneJev checkpoint served by the `qev` server on the operator's own
 machine.
 */
-export type PlaytestVisualPolicyId =
-  (typeof PLAYTESTS_VISUAL_POLICY_IDS)[number];
+export type PlaytestVisualPolicyId = (typeof PLAYTESTS_VISUAL_POLICY_IDS)[number];
 
 /**
 True when the id names a decision backend this build knows how to run.
 */
-export function isPlaytestVisualPolicyId(
-  value: unknown
-): value is PlaytestVisualPolicyId {
-  return (
-    typeof value === "string" &&
-    (PLAYTESTS_VISUAL_POLICY_IDS as readonly string[]).includes(value)
-  );
+export function isPlaytestVisualPolicyId(value: unknown): value is PlaytestVisualPolicyId {
+    return typeof value === "string" && (PLAYTESTS_VISUAL_POLICY_IDS as readonly string[]).includes(value);
 }
 
 /**
@@ -71,18 +53,18 @@ in words a model can read. The action is still admitted independently by
 candidate is a *proposal*, never a permission.
 */
 export interface PlaytestVisualCandidate {
-  /**
+    /**
   Stable within one decision request; the backend answers with it.
   */
-  readonly id: string;
-  /**
+    readonly id: string;
+    /**
   What choosing this candidate would do, in the player's terms.
   */
-  readonly description: string;
-  /**
+    readonly description: string;
+    /**
   The action this candidate proposes.
   */
-  readonly action: PlaytestVisualAction;
+    readonly action: PlaytestVisualAction;
 }
 
 /**
@@ -95,62 +77,62 @@ the evidence that cites them lives. Sending a whole observation to a
 small local model would spend its context on facts no decision needs.
 */
 export interface PlaytestVisualHistoryEntry {
-  readonly step: number;
-  /**
+    readonly step: number;
+    /**
   A bounded summary of what the episode did.
   */
-  readonly action: string;
-  /**
+    readonly action: string;
+    /**
   A bounded summary of what the episode saw.
   */
-  readonly observation: string;
-  /**
+    readonly observation: string;
+    /**
   What the episode's input did, when the action reached the page.
   
   A refused action is part of what the episode did, and a decision backend
   reads it to know that its last choice never reached the game: without it
   the backend sees only its own intent and repeats it.
   */
-  readonly outcome: string;
+    readonly outcome: string;
 }
 
 /**
 One decision request, as handed to a decision backend.
 */
 export interface PlaytestVisualDecisionRequest {
-  /**
+    /**
   The approved target the episode runs against.
   */
-  readonly target: WorkspaceVisualPlaytestTargetApproval;
-  /**
+    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    /**
   The most recent visible state, with its sanitized controls.
   */
-  readonly observation: PlaytestVisualObservation;
-  /**
+    readonly observation: PlaytestVisualObservation;
+    /**
   The exact bytes of the captured frame the observation cites.
   */
-  readonly frameBytes: Uint8Array;
-  /**
+    readonly frameBytes: Uint8Array;
+    /**
   The operator's focus for this episode, when one was given.
   */
-  readonly areasOfFocus: string | null;
-  /**
+    readonly areasOfFocus: string | null;
+    /**
   What the episode has already done.
   */
-  readonly history: readonly PlaytestVisualHistoryEntry[];
-  /**
+    readonly history: readonly PlaytestVisualHistoryEntry[];
+    /**
   The wall-clock instant after which the backend must not answer.
   */
-  readonly deadlineMonotonicMs: number;
-  /**
+    readonly deadlineMonotonicMs: number;
+    /**
   The actions the backend may choose from.
   
   A backend that picks an action on its own is answering outside the
   approved set; the contract requires a candidate set so that every
   choice can be grounded in something the Runtime proposed.
   */
-  readonly candidates: readonly PlaytestVisualCandidate[];
-  /**
+    readonly candidates: readonly PlaytestVisualCandidate[];
+    /**
   What the Runtime measured about the game's progress.
   
   A backend that is told the game has not advanced can choose differently;
@@ -158,7 +140,7 @@ export interface PlaytestVisualDecisionRequest {
   against are the operator's, and they travel with the reading so the
   backend knows how many attempts are left.
   */
-  readonly progress: PlaytestVisualDecisionProgress;
+    readonly progress: PlaytestVisualDecisionProgress;
 }
 
 /**
@@ -168,23 +150,23 @@ The version is part of the reading: a reader can tell which reading
 produced it.
 */
 export interface PlaytestVisualDecisionProgress {
-  readonly version: typeof PLAYTESTS_VISUAL_PROGRESS_VERSION;
-  /**
+    readonly version: typeof PLAYTESTS_VISUAL_PROGRESS_VERSION;
+    /**
   The version of the rule that ends an episode whose game stopped
   advancing.
   
   The detector says what the game did; this says what the Runtime does
   about it, and the two change for different reasons.
   */
-  readonly stuckPolicyVersion: typeof PLAYTESTS_VISUAL_STUCK_POLICY_VERSION;
-  /**
+    readonly stuckPolicyVersion: typeof PLAYTESTS_VISUAL_STUCK_POLICY_VERSION;
+    /**
   Whether the game advanced since the previous observation.
   
   The first observation of an episode counts as an advance: the run has
   started.
   */
-  readonly advanced: boolean;
-  /**
+    readonly advanced: boolean;
+    /**
   Whether the page reported that it was still loading.
   
   A loading page has not had the chance to advance, so an unchanged screen
@@ -192,12 +174,12 @@ export interface PlaytestVisualDecisionProgress {
   know the difference: told only that the game did not advance, it would
   change its approach to a game that is still starting up.
   */
-  readonly loading: boolean;
-  /**
+    readonly loading: boolean;
+    /**
   Consecutive decisions whose observation showed no advance.
   */
-  readonly unchangedSteps: number;
-  /**
+    readonly unchangedSteps: number;
+    /**
   Milliseconds spent observing a screen that did not change.
   
   The time a page spent loading is not counted: the game had not had the
@@ -205,14 +187,14 @@ export interface PlaytestVisualDecisionProgress {
   whole of a load would change its approach to a game that was still
   starting up.
   */
-  readonly unchangedMs: number;
-  /**
+    readonly unchangedMs: number;
+    /**
   The thresholds this episode is measured against.
   
   `null` means the operator set none: the run is measured and reported, but
   it is not cut short for not advancing.
   */
-  readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
+    readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
 }
 
 /**
@@ -223,22 +205,22 @@ It is recorded, so a reader can tell "the backend said nothing" from
 "the value was not captured".
 */
 export interface PlaytestVisualDecisionCapabilities {
-  /**
+    /**
   The backend names what it is trying to do.
   */
-  readonly emitsIntent: boolean;
-  /**
+    readonly emitsIntent: boolean;
+    /**
   The backend names the visible effect it expects.
   */
-  readonly emitsPrediction: boolean;
-  /**
+    readonly emitsPrediction: boolean;
+    /**
   The backend reasons about its own choice rather than only choosing.
   */
-  readonly reflective: boolean;
-  /**
+    readonly reflective: boolean;
+    /**
   The backend reports a calibrated confidence for its choice.
   */
-  readonly reportsConfidence: boolean;
+    readonly reportsConfidence: boolean;
 }
 
 /**
@@ -250,21 +232,21 @@ differ when a request is retried: a retry is another attempt at the same
 logical decision, never another decision.
 */
 export interface PlaytestVisualDecisionCounters {
-  readonly logicalRequests: number;
-  readonly providerAttempts: number;
-  readonly decisionsReturned: number;
-  /**
+    readonly logicalRequests: number;
+    readonly providerAttempts: number;
+    readonly decisionsReturned: number;
+    /**
   Total tokens attributed to this backend, when the backend reports them.
   */
-  readonly tokensUsed: number;
-  /**
+    readonly tokensUsed: number;
+    /**
   False when the backend did not report usage, so the count is a floor.
   */
-  readonly tokenUsageComplete: boolean;
-  /**
+    readonly tokenUsageComplete: boolean;
+    /**
   Candidates the backend proposed that the Runtime refused to ground.
   */
-  readonly groundingRejections: number;
+    readonly groundingRejections: number;
 }
 
 /**
@@ -277,82 +259,82 @@ choice and nothing else has no self-report to give, and leaves the
 decision's `selfReport` null rather than inventing one.
 */
 export interface PlaytestVisualDecisionSelfReport {
-  readonly objective: string | null;
-  readonly inScope: readonly string[];
-  readonly forbiddenScope: readonly string[];
-  readonly stopCriteria: readonly string[];
-  readonly outcome: PlaytestPlayerFocusOutcome;
-  readonly summary: string;
-  /**
+    readonly objective: string | null;
+    readonly inScope: readonly string[];
+    readonly forbiddenScope: readonly string[];
+    readonly stopCriteria: readonly string[];
+    readonly outcome: PlaytestPlayerFocusOutcome;
+    readonly summary: string;
+    /**
   Recent player-visible steps; the Runtime resolves them to stored frames.
   */
-  readonly evidenceSteps: readonly number[];
+    readonly evidenceSteps: readonly number[];
 }
 
 /**
 One decision, as returned by a decision backend.
 */
 export interface PlaytestVisualDecision {
-  /**
+    /**
   `act` names an action to perform; `stop` ends the episode.
   */
-  readonly status: "act" | "stop";
-  /**
+    readonly status: "act" | "stop";
+    /**
   The action to perform. Present when `status` is `act`.
   */
-  readonly action: PlaytestVisualAction | null;
-  /**
+    readonly action: PlaytestVisualAction | null;
+    /**
   Why the backend stopped, when `status` is `stop`.
   */
-  readonly stopReason: string | null;
-  /**
+    readonly stopReason: string | null;
+    /**
   What the backend is trying to do, when it says.
   */
-  readonly intention: string | null;
-  /**
+    readonly intention: string | null;
+    /**
   The visible effect the backend expects, when it says.
   */
-  readonly predictedVisibleEffect: string | null;
-  /**
+    readonly predictedVisibleEffect: string | null;
+    /**
   The backend's reflective self-report, when it produces one.
   */
-  readonly selfReport: PlaytestVisualDecisionSelfReport | null;
-  /**
+    readonly selfReport: PlaytestVisualDecisionSelfReport | null;
+    /**
   A stable machine-readable reason for the choice.
   */
-  readonly reasonCode: string;
-  /**
+    readonly reasonCode: string;
+    /**
   Which backend answered.
   */
-  readonly backendId: PlaytestVisualPolicyId;
-  /**
+    readonly backendId: PlaytestVisualPolicyId;
+    /**
   The concrete model that answered, when the backend names one.
   */
-  readonly modelId: string | null;
-  /**
+    readonly modelId: string | null;
+    /**
   The model revision, when the backend can name one.
   */
-  readonly modelRevision: string | null;
-  /**
+    readonly modelRevision: string | null;
+    /**
   True when the answer came from a fallback rather than the backend asked for.
   */
-  readonly fallback: boolean;
-  /**
+    readonly fallback: boolean;
+    /**
   Why the fallback was used, when one was.
   */
-  readonly fallbackReason: string | null;
-  /**
+    readonly fallbackReason: string | null;
+    /**
   The backend's confidence in the choice, when it reports one.
   */
-  readonly confidence: number | null;
-  /**
+    readonly confidence: number | null;
+    /**
   What this backend can report.
   */
-  readonly capabilities: PlaytestVisualDecisionCapabilities;
-  /**
+    readonly capabilities: PlaytestVisualDecisionCapabilities;
+    /**
   The counters as they stood when this decision was made.
   */
-  readonly counters: PlaytestVisualDecisionCounters;
+    readonly counters: PlaytestVisualDecisionCounters;
 }
 
 /**
@@ -361,16 +343,16 @@ The counters a decision backend reports for the episode it served.
 The episode owns the numbers; the backend owns the decisions.
 */
 export interface PlaytestVisualPolicyUsage {
-  readonly logicalRequests: number;
-  readonly providerAttempts: number;
-  readonly decisionsReturned: number;
-  readonly tokensUsed: number;
-  readonly tokenUsageComplete: boolean;
-  readonly groundingRejections: number;
-  /**
+    readonly logicalRequests: number;
+    readonly providerAttempts: number;
+    readonly decisionsReturned: number;
+    readonly tokensUsed: number;
+    readonly tokenUsageComplete: boolean;
+    readonly groundingRejections: number;
+    /**
   Null until the backend has answered a decision.
   */
-  readonly lastLatencyMs: number | null;
+    readonly lastLatencyMs: number | null;
 }
 
 /**
@@ -381,18 +363,16 @@ second backend is a new implementation rather than a new branch in the
 episode loop.
 */
 export interface PlaytestVisualPolicy {
-  /**
+    /**
   The backend this policy implements.
   */
-  readonly backendId: PlaytestVisualPolicyId;
-  /**
+    readonly backendId: PlaytestVisualPolicyId;
+    /**
   Choose the next action, or stop.
   */
-  decide(
-    request: PlaytestVisualDecisionRequest
-  ): Promise<PlaytestVisualDecision>;
-  /**
+    decide(request: PlaytestVisualDecisionRequest): Promise<PlaytestVisualDecision>;
+    /**
   The counters as they stand now.
   */
-  usage(): PlaytestVisualPolicyUsage;
+    usage(): PlaytestVisualPolicyUsage;
 }

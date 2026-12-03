@@ -18,14 +18,14 @@ assignments, and one that bypasses the declarations they are generated from.
 */
 
 export class ExecutionContractValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ExecutionContractValidationError";
-  }
+    constructor(message: string) {
+        super(message);
+        this.name = "ExecutionContractValidationError";
+    }
 }
 
 export function executionContractRevision(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex");
+    return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
 /**
@@ -37,13 +37,8 @@ normalising a role it did not touch would silently change a document it was
 only asked to append to.
 */
 function entrySkillList(entry: unknown): string[] | null {
-  if (!isRecord(entry)) return null;
-  return Array.isArray(entry.skills)
-    ? entry.skills.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0
-      )
-    : [];
+    if (!isRecord(entry)) return null;
+    return Array.isArray(entry.skills) ? entry.skills.filter((value): value is string => typeof value === "string" && value.trim().length > 0) : [];
 }
 
 /**
@@ -54,19 +49,15 @@ that workspace's section inside `workspaces`. A workspace that declares no
 section declares no roles, which is not the same as a workspace whose roles
 are empty.
 */
-function contractRoleEntries(
-  contract: Record<string, unknown>,
-  workspace: string | undefined
-): Record<string, unknown> {
-  const section =
-    workspace === undefined
-      ? contract
-      : isRecord(contract.workspaces) &&
-          isRecord(contract.workspaces[workspace])
-        ? contract.workspaces[workspace]
-        : undefined;
-  if (!isRecord(section)) return {};
-  return isRecord(section.roles) ? section.roles : {};
+function contractRoleEntries(contract: Record<string, unknown>, workspace: string | undefined): Record<string, unknown> {
+    const section =
+        workspace === undefined
+            ? contract
+            : isRecord(contract.workspaces) && isRecord(contract.workspaces[workspace])
+              ? contract.workspaces[workspace]
+              : undefined;
+    if (!isRecord(section)) return {};
+    return isRecord(section.roles) ? section.roles : {};
 }
 
 /**
@@ -76,16 +67,13 @@ A workspace's section overrides the skill list and nothing else: the MCP
 servers, the read-only flag, and every other field a role carries stay
 global, so a workspace can add a skill to a role without restating the role.
 */
-export function contractSkillRoles(
-  contract: Record<string, unknown>,
-  workspace?: string | undefined
-): Readonly<Record<string, readonly string[]>> {
-  const entries = contractRoleEntries(contract, workspace);
-  const roles: Record<string, string[]> = {};
-  for (const [role, entry] of Object.entries(entries)) {
-    const list = entrySkillList(entry);
-    if (list === null) continue;
-    roles[role] = list;
-  }
-  return roles;
+export function contractSkillRoles(contract: Record<string, unknown>, workspace?: string | undefined): Readonly<Record<string, readonly string[]>> {
+    const entries = contractRoleEntries(contract, workspace);
+    const roles: Record<string, string[]> = {};
+    for (const [role, entry] of Object.entries(entries)) {
+        const list = entrySkillList(entry);
+        if (list === null) continue;
+        roles[role] = list;
+    }
+    return roles;
 }

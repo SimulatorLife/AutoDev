@@ -1,12 +1,6 @@
-import type {
-  WorkspaceConfigurationHealth,
-  WorkspaceRuntimeAvailability
-} from "@simulatorlife/autodev-core";
+import type { WorkspaceConfigurationHealth, WorkspaceRuntimeAvailability } from "@simulatorlife/autodev-core";
 
-import {
-  NOT_OBSERVED_LABEL,
-  type StatusBadgeVariant
-} from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 
 /**
 How one workspace's canonical configuration reads, and how one workspace's
@@ -23,10 +17,8 @@ confident answer.
 /**
 The badge tone for a workspace's configuration health.
 */
-export function workspaceConfigBadgeVariant(
-  health: WorkspaceConfigurationHealth
-): StatusBadgeVariant {
-  return health.status === "configured" ? "valid" : "invalid";
+export function workspaceConfigBadgeVariant(health: WorkspaceConfigurationHealth): StatusBadgeVariant {
+    return health.status === "configured" ? "valid" : "invalid";
 }
 
 /**
@@ -36,24 +28,20 @@ A role scope that names roles nothing answers to is named in the label:
 the operator has to see *which* scope is broken, not only that something
 is.
 */
-export function workspaceConfigBadgeLabel(
-  health: WorkspaceConfigurationHealth
-): string {
-  if (health.status === "configured") return "Configured";
-  if (health.unknownRoles.length === 1) {
-    return `Unknown role: ${health.unknownRoles[0]}`;
-  }
-  return `Unknown roles: ${health.unknownRoles.join(", ")}`;
+export function workspaceConfigBadgeLabel(health: WorkspaceConfigurationHealth): string {
+    if (health.status === "configured") return "Configured";
+    if (health.unknownRoles.length === 1) {
+        return `Unknown role: ${health.unknownRoles[0]}`;
+    }
+    return `Unknown roles: ${health.unknownRoles.join(", ")}`;
 }
 
 /**
 The badge tone for a workspace's runtime availability.
 */
-export function workspaceAvailabilityBadgeVariant(
-  availability: WorkspaceRuntimeAvailability
-): StatusBadgeVariant {
-  if (availability.status === "not-observed") return "not-observed";
-  return availability.liveAgents > 0 ? "ready" : "configured";
+export function workspaceAvailabilityBadgeVariant(availability: WorkspaceRuntimeAvailability): StatusBadgeVariant {
+    if (availability.status === "not-observed") return "not-observed";
+    return availability.liveAgents > 0 ? "ready" : "configured";
 }
 
 /**
@@ -63,10 +51,8 @@ The observed state names the count, because a workspace the runtime
 answered for has a measured number of live agents -- including zero, which
 is a fact about an idle workspace and not a missing measurement.
 */
-export function workspaceAvailabilityBadgeLabel(
-  availability: WorkspaceRuntimeAvailability
-): string {
-  if (availability.status === "not-observed") return NOT_OBSERVED_LABEL;
-  if (availability.liveAgents === 0) return "Idle";
-  return `${availability.liveAgents} live`;
+export function workspaceAvailabilityBadgeLabel(availability: WorkspaceRuntimeAvailability): string {
+    if (availability.status === "not-observed") return NOT_OBSERVED_LABEL;
+    if (availability.liveAgents === 0) return "Idle";
+    return `${availability.liveAgents} live`;
 }

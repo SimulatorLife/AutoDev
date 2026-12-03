@@ -44,7 +44,7 @@ Everything the catalogue's address can carry.
 one address.
 */
 export interface SkillsListFilters {
-  readonly role: string;
+    readonly role: string;
 }
 
 /**
@@ -54,18 +54,16 @@ A repeated parameter takes its first value, which is what the browser's own
 form submission produces and what the other list surfaces read.
 */
 function firstValue(value: string | readonly string[] | undefined): string {
-  if (typeof value === "string") return value;
-  if (value === undefined) return "";
-  return value[0] ?? "";
+    if (typeof value === "string") return value;
+    if (value === undefined) return "";
+    return value[0] ?? "";
 }
 
 /**
 The filters an address asks for.
 */
-export function readSkillsFilters(
-  parameters: Readonly<Record<string, string | readonly string[] | undefined>>
-): SkillsListFilters {
-  return { role: firstValue(parameters.role).trim() };
+export function readSkillsFilters(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): SkillsListFilters {
+    return { role: firstValue(parameters.role).trim() };
 }
 
 /**
@@ -81,17 +79,17 @@ scoped skill carries: a filter that dropped them would strip the page of
 what it knows about where each skill is installed.
 */
 export function filterSkills<T extends SkillDefinition>(
-  skills: readonly T[],
-  filters: SkillsListFilters,
-  rolesBySkill: ReadonlyMap<string, readonly string[]>
+    skills: readonly T[],
+    filters: SkillsListFilters,
+    rolesBySkill: ReadonlyMap<string, readonly string[]>
 ): readonly T[] {
-  const role = filters.role.trim();
-  if (role === "") return skills;
-  return skills.filter((skill) => {
-    const assigned = rolesBySkill.get(skill.name);
-    // A skill the execution contract says nothing about is not "assigned to
-    // this role" and is not "not assigned to it" either: it is unassigned, and
-    // it is kept so the operator can see it and fix it.
-    return assigned === undefined || assigned.includes(role);
-  });
+    const role = filters.role.trim();
+    if (role === "") return skills;
+    return skills.filter((skill) => {
+        const assigned = rolesBySkill.get(skill.name);
+        // A skill the execution contract says nothing about is not "assigned to
+        // this role" and is not "not assigned to it" either: it is unassigned, and
+        // it is kept so the operator can see it and fix it.
+        return assigned === undefined || assigned.includes(role);
+    });
 }

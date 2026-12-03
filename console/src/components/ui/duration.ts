@@ -34,7 +34,7 @@ One decimal is enough to say what a duration was without the column growing
 to fit the digits a reader has to convert.
 */
 const DURATION_FORMATTER = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 1
+    maximumFractionDigits: 1
 });
 
 /**
@@ -55,22 +55,20 @@ with a rounded leftover, which became "1m 60s" -- a duration that does not
 exist, and one no reader can reconcile with the span beside it.
 */
 export function formatDurationMs(milliseconds: number): string {
-  if (milliseconds > 0 && milliseconds < 1) {
-    return `${Math.max(1, Math.round(milliseconds * 1000))} µs`;
-  }
-  if (milliseconds >= MILLISECONDS_PER_HOUR) {
-    return `${DURATION_FORMATTER.format(milliseconds / MILLISECONDS_PER_HOUR)} h`;
-  }
-  if (milliseconds >= MILLISECONDS_PER_MINUTE) {
-    const totalSeconds = Math.round(milliseconds / MILLISECONDS_PER_SECOND);
-    return `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
-  }
-  if (milliseconds >= MILLISECONDS_PER_SECOND) {
-    return `${DURATION_FORMATTER.format(
-      milliseconds / MILLISECONDS_PER_SECOND
-    )} s`;
-  }
-  return `${DURATION_FORMATTER.format(milliseconds)} ms`;
+    if (milliseconds > 0 && milliseconds < 1) {
+        return `${Math.max(1, Math.round(milliseconds * 1000))} µs`;
+    }
+    if (milliseconds >= MILLISECONDS_PER_HOUR) {
+        return `${DURATION_FORMATTER.format(milliseconds / MILLISECONDS_PER_HOUR)} h`;
+    }
+    if (milliseconds >= MILLISECONDS_PER_MINUTE) {
+        const totalSeconds = Math.round(milliseconds / MILLISECONDS_PER_SECOND);
+        return `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
+    }
+    if (milliseconds >= MILLISECONDS_PER_SECOND) {
+        return `${DURATION_FORMATTER.format(milliseconds / MILLISECONDS_PER_SECOND)} s`;
+    }
+    return `${DURATION_FORMATTER.format(milliseconds)} ms`;
 }
 
 /**
@@ -81,5 +79,5 @@ caller cannot round the value into the wrong band on its way to the
 formatter.
 */
 export function formatSpanDuration(durationNs: number): string {
-  return formatDurationMs(durationNs / NANOSECONDS_PER_MILLISECOND);
+    return formatDurationMs(durationNs / NANOSECONDS_PER_MILLISECOND);
 }

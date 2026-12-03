@@ -1,10 +1,4 @@
-import {
-  type APIRequestContext,
-  expect,
-  type Locator,
-  type Page,
-  test
-} from "@playwright/test";
+import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const AGENTS_URL = "/agents";
@@ -23,7 +17,7 @@ The control is the same one on the list row and on the detail view, so it
 is addressed by the agent it acts on rather than by where it is rendered.
 */
 function enablementControl(page: Page): Locator {
-  return page.locator(`[data-enablement-target="${DEFAULT_AGENT_ROLE}"]`);
+    return page.locator(`[data-enablement-target="${DEFAULT_AGENT_ROLE}"]`);
 }
 
 /**
@@ -34,10 +28,8 @@ behind. This puts it back without touching the rest of the fixture's state,
 which another session's specs also use.
 */
 async function resetAgentEnablement(request: APIRequestContext): Promise<void> {
-  const response = await request.post(
-    `${FIXTURE_BASE_URL}/fixture/agents/state?state=enabled`
-  );
-  expect(response.ok()).toBe(true);
+    const response = await request.post(`${FIXTURE_BASE_URL}/fixture/agents/state?state=enabled`);
+    expect(response.ok()).toBe(true);
 }
 
 /**
@@ -49,111 +41,96 @@ that is the write it is making. Putting it back is what keeps the two
 specs from answering for each other.
 */
 test.afterEach(async ({ request }) => {
-  await resetAgentEnablement(request);
+    await resetAgentEnablement(request);
 });
 
 /**
 The enablement the Runtime currently holds for one agent.
 */
-async function readAgentEnablement(
-  request: APIRequestContext
-): Promise<{ enabled: boolean; revision: string }> {
-  const response = await request.get(`${FIXTURE_BASE_URL}/control/agents`);
-  expect(response.ok()).toBe(true);
-  const body = (await response.json()) as {
-    agents: {
-      role: string;
-      enablement: { enabled: boolean; revision: string };
-    }[];
-  };
-  const agent = body.agents.find((entry) => entry.role === DEFAULT_AGENT_ROLE);
-  expect(agent).toBeDefined();
-  return {
-    enabled: agent?.enablement.enabled ?? false,
-    revision: agent?.enablement.revision ?? ""
-  };
+async function readAgentEnablement(request: APIRequestContext): Promise<{ enabled: boolean; revision: string }> {
+    const response = await request.get(`${FIXTURE_BASE_URL}/control/agents`);
+    expect(response.ok()).toBe(true);
+    const body = (await response.json()) as {
+        agents: {
+            role: string;
+            enablement: { enabled: boolean; revision: string };
+        }[];
+    };
+    const agent = body.agents.find((entry) => entry.role === DEFAULT_AGENT_ROLE);
+    expect(agent).toBeDefined();
+    return {
+        enabled: agent?.enablement.enabled ?? false,
+        revision: agent?.enablement.revision ?? ""
+    };
 }
 
-test("the Agents row disables the agent against the revision it loaded", async ({
-  page,
-  request
-}) => {
-  await resetAgentEnablement(request);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(AGENTS_URL);
+test("the Agents row disables the agent against the revision it loaded", async ({ page, request }) => {
+    await resetAgentEnablement(request);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(AGENTS_URL);
 
-  const control = enablementControl(page);
-  await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, ENABLED_STATUS);
+    const control = enablementControl(page);
+    await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, ENABLED_STATUS);
 
-  // The write is a form submission, so the page that comes back is the
-  // Runtime-confirmed value rather than an optimistic one.
-  await control.click();
-  await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, DISABLED_STATUS);
+    // The write is a form submission, so the page that comes back is the
+    // Runtime-confirmed value rather than an optimistic one.
+    await control.click();
+    await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, DISABLED_STATUS);
 
-  const held = await readAgentEnablement(request);
-  expect(held.enabled).toBe(false);
-  // The revision moved with the enablement, so the next write has to carry
-  // the new one.
-  expect(held.revision).not.toBe("a".repeat(64));
+    const held = await readAgentEnablement(request);
+    expect(held.enabled).toBe(false);
+    // The revision moved with the enablement, so the next write has to carry
+    // the new one.
+    expect(held.revision).not.toBe("a".repeat(64));
 
-  // And the keyboard stays where the operator left it. The write rebuilt the
-  // page around the control, and a control that comes back unfocused sends
-  // the keyboard back to the top of the document -- so the next write is a
-  // walk away instead of one key away.
-  await expect(control).toBeFocused();
+    // And the keyboard stays where the operator left it. The write rebuilt the
+    // page around the control, and a control that comes back unfocused sends
+    // the keyboard back to the top of the document -- so the next write is a
+    // walk away instead of one key away.
+    await expect(control).toBeFocused();
 });
 
-test("a stale enablement is refused rather than overwriting somebody else's change", async ({
-  page,
-  request
-}) => {
-  await resetAgentEnablement(request);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(AGENTS_URL);
+test("a stale enablement is refused rather than overwriting somebody else's change", async ({ page, request }) => {
+    await resetAgentEnablement(request);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(AGENTS_URL);
 
-  const before = await readAgentEnablement(request);
+    const before = await readAgentEnablement(request);
 
-  // Somebody else writes while this page is open, so the page holds a
-  // revision the Runtime has already moved past.
-  const moved = await request.post(
-    `${FIXTURE_BASE_URL}/fixture/agents/state?state=revision-moved`
-  );
-  expect(moved.ok()).toBe(true);
+    // Somebody else writes while this page is open, so the page holds a
+    // revision the Runtime has already moved past.
+    const moved = await request.post(`${FIXTURE_BASE_URL}/fixture/agents/state?state=revision-moved`);
+    expect(moved.ok()).toBe(true);
 
-  await enablementControl(page).click();
+    await enablementControl(page).click();
 
-  // The refusal says what to do next, which is not to send the same write
-  // again: the enablement changed since this page was read.
-  const notice = page.locator(
-    `[data-control-outcome="failed"][data-control-refusal="${CONFLICT_REFUSAL}"]`
-  );
-  await expect(notice).toBeVisible();
-  await expect(notice).toContainText(CONFLICT_DETAIL);
+    // The refusal says what to do next, which is not to send the same write
+    // again: the enablement changed since this page was read.
+    const notice = page.locator(`[data-control-outcome="failed"][data-control-refusal="${CONFLICT_REFUSAL}"]`);
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText(CONFLICT_DETAIL);
 
-  // And nothing was written: the enablement is the one the Runtime held.
-  const after = await readAgentEnablement(request);
-  expect(after.enabled).toBe(before.enabled);
-  expect(after.revision).not.toBe(before.revision);
+    // And nothing was written: the enablement is the one the Runtime held.
+    const after = await readAgentEnablement(request);
+    expect(after.enabled).toBe(before.enabled);
+    expect(after.revision).not.toBe(before.revision);
 });
 
-test("the agent detail writes through the same control as the row", async ({
-  page,
-  request
-}) => {
-  await resetAgentEnablement(request);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(AGENT_DETAIL_URL);
+test("the agent detail writes through the same control as the row", async ({ page, request }) => {
+    await resetAgentEnablement(request);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(AGENT_DETAIL_URL);
 
-  const control = enablementControl(page);
-  await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, ENABLED_STATUS);
+    const control = enablementControl(page);
+    await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, ENABLED_STATUS);
 
-  await control.click();
-  await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, DISABLED_STATUS);
+    await control.click();
+    await expect(control).toHaveAttribute(STATUS_ATTRIBUTE, DISABLED_STATUS);
 
-  const held = await readAgentEnablement(request);
-  expect(held.enabled).toBe(false);
+    const held = await readAgentEnablement(request);
+    expect(held.enabled).toBe(false);
 
-  // The control the operator wrote from is the control that still has the
-  // focus, on the detail view as on the list.
-  await expect(control).toBeFocused();
+    // The control the operator wrote from is the control that still has the
+    // focus, on the detail view as on the list.
+    await expect(control).toBeFocused();
 });

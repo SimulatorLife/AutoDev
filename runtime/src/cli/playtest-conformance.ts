@@ -22,11 +22,11 @@ import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 
 import {
-  type PlaytestAdapterBinding,
-  type PlaytestBindableMethod,
-  type PlaytestJsonSchema,
-  PLAYTESTS_ADAPTER_BINDING_SCHEMA,
-  PLAYTESTS_INTEGRATION_DIR
+    type PlaytestAdapterBinding,
+    type PlaytestBindableMethod,
+    type PlaytestJsonSchema,
+    PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+    PLAYTESTS_INTEGRATION_DIR
 } from "@simulatorlife/autodev-core";
 
 import { PlaytestAdapterClient } from "../playtesting/adapter-client.ts";
@@ -40,69 +40,58 @@ Bound so a game that never answers cannot hold the command open.
 const CONFORMANCE_DEADLINE_MS = 15_000;
 
 interface ConformanceFailure {
-  /**
+    /**
   The protocol method, or `entry`/`factory`/`binding` for a load failure.
   */
-  readonly stage: string;
-  readonly message: string;
+    readonly stage: string;
+    readonly message: string;
 }
 
 export interface ConformanceReport {
-  readonly ok: boolean;
-  /**
+    readonly ok: boolean;
+    /**
   The declared binding that was exercised, for the operator to confirm.
   */
-  readonly tier: PlaytestAdapterBinding["tier"] | null;
-  readonly methodsExercised: readonly PlaytestBindableMethod[];
-  readonly failures: readonly ConformanceFailure[];
-  /**
+    readonly tier: PlaytestAdapterBinding["tier"] | null;
+    readonly methodsExercised: readonly PlaytestBindableMethod[];
+    readonly failures: readonly ConformanceFailure[];
+    /**
   Episode id the game issued, so a run can be matched to this check.
   */
-  readonly episodeId: string | null;
+    readonly episodeId: string | null;
 }
 
 function failure(stage: string, error: unknown): ConformanceFailure {
-  return {
-    stage,
-    message: error instanceof Error ? error.message : String(error)
-  };
+    return {
+        stage,
+        message: error instanceof Error ? error.message : String(error)
+    };
 }
 
 function remainingDeadlineMs(deadlineAt: number, stage: string): number {
-  const remaining = Math.floor(deadlineAt - performance.now());
-  if (remaining <= 0) {
-    throw new Error(
-      `Conformance exceeded its ${String(CONFORMANCE_DEADLINE_MS)}ms deadline before ${stage}.`
-    );
-  }
-  return remaining;
+    const remaining = Math.floor(deadlineAt - performance.now());
+    if (remaining <= 0) {
+        throw new Error(`Conformance exceeded its ${String(CONFORMANCE_DEADLINE_MS)}ms deadline before ${stage}.`);
+    }
+    return remaining;
 }
 
-async function beforeDeadline<T>(
-  operation: Promise<T>,
-  deadlineAt: number,
-  stage: string
-): Promise<T> {
-  const remaining = remainingDeadlineMs(deadlineAt, stage);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error(
-                `Conformance exceeded its ${String(CONFORMANCE_DEADLINE_MS)}ms deadline during ${stage}.`
-              )
-            ),
-          remaining
-        );
-      })
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+async function beforeDeadline<T>(operation: Promise<T>, deadlineAt: number, stage: string): Promise<T> {
+    const remaining = remainingDeadlineMs(deadlineAt, stage);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            operation,
+            new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(
+                    () => reject(new Error(`Conformance exceeded its ${String(CONFORMANCE_DEADLINE_MS)}ms deadline during ${stage}.`)),
+                    remaining
+                );
+            })
+        ]);
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
+    }
 }
 
 /**
@@ -112,31 +101,23 @@ A binding that does not parse is reported here rather than thrown, so the
 operator gets one message naming the file rather than a stack trace.
 */
 function readDeclaredContext(
-  integrationDirectory: string
+    integrationDirectory: string
 ):
-  | Pick<
-      ReturnType<typeof readAdapterContext>,
-      | "binding"
-      | "observationSchema"
-      | "actionSchema"
-      | "eventSchema"
-      | "modes"
-      | "scenarioIds"
-    >
-  | ConformanceFailure {
-  try {
-    const context = readAdapterContext(integrationDirectory);
-    const binding = context.binding as PlaytestAdapterBinding;
-    if (binding.schema !== PLAYTESTS_ADAPTER_BINDING_SCHEMA) {
-      return {
-        stage: "binding",
-        message: `${PLAYTESTS_INTEGRATION_DIR}/playtest.binding.json does not declare the adapter binding schema.`
-      };
+    | Pick<ReturnType<typeof readAdapterContext>, "binding" | "observationSchema" | "actionSchema" | "eventSchema" | "modes" | "scenarioIds">
+    | ConformanceFailure {
+    try {
+        const context = readAdapterContext(integrationDirectory);
+        const binding = context.binding as PlaytestAdapterBinding;
+        if (binding.schema !== PLAYTESTS_ADAPTER_BINDING_SCHEMA) {
+            return {
+                stage: "binding",
+                message: `${PLAYTESTS_INTEGRATION_DIR}/playtest.binding.json does not declare the adapter binding schema.`
+            };
+        }
+        return context;
+    } catch (error) {
+        return failure("binding", error);
     }
-    return context;
-  } catch (error) {
-    return failure("binding", error);
-  }
 }
 
 /**
@@ -146,196 +127,177 @@ Every call goes through the production client against the production host, so
 a method that returns a loosely-shaped result is rejected here exactly as an
 approved batch would reject it — with the same validator and the same message.
 */
-export async function runPlaytestConformance(
-  checkoutRoot: string
-): Promise<ConformanceReport> {
-  const deadlineAt = performance.now() + CONFORMANCE_DEADLINE_MS;
-  const integrationDirectory = path.resolve(
-    checkoutRoot,
-    PLAYTESTS_INTEGRATION_DIR
-  );
-  if (!existsSync(integrationDirectory)) {
-    return {
-      ok: false,
-      tier: null,
-      methodsExercised: [],
-      episodeId: null,
-      failures: [
-        {
-          stage: "integration-directory",
-          message: `No ${PLAYTESTS_INTEGRATION_DIR}/ directory. Run "autodev playtest init" first.`
+export async function runPlaytestConformance(checkoutRoot: string): Promise<ConformanceReport> {
+    const deadlineAt = performance.now() + CONFORMANCE_DEADLINE_MS;
+    const integrationDirectory = path.resolve(checkoutRoot, PLAYTESTS_INTEGRATION_DIR);
+    if (!existsSync(integrationDirectory)) {
+        return {
+            ok: false,
+            tier: null,
+            methodsExercised: [],
+            episodeId: null,
+            failures: [
+                {
+                    stage: "integration-directory",
+                    message: `No ${PLAYTESTS_INTEGRATION_DIR}/ directory. Run "autodev playtest init" first.`
+                }
+            ]
+        };
+    }
+
+    const declared = readDeclaredContext(integrationDirectory);
+    if ("stage" in declared) {
+        return {
+            ok: false,
+            tier: null,
+            methodsExercised: [],
+            episodeId: null,
+            failures: [declared]
+        };
+    }
+
+    const binding = declared.binding as PlaytestAdapterBinding;
+    const clientToHost = new PassThrough();
+    const hostToClient = new PassThrough();
+    const methodsExercised: PlaytestBindableMethod[] = [];
+    const failures: ConformanceFailure[] = [];
+    let episodeId: string | null = null;
+
+    let host: Awaited<ReturnType<typeof startGenericAdapterHost>>;
+    let isAbandonedHostStart = false;
+    try {
+        const startingHost = startGenericAdapterHost({
+            binding,
+            loadEntry: createConformanceEntryLoader(integrationDirectory, checkoutRoot),
+            engineBuild: "conformance",
+            modes: declared.modes as never,
+            scenarioIds: declared.scenarioIds,
+            observationSchema: declared.observationSchema as PlaytestJsonSchema,
+            actionSchema: declared.actionSchema as PlaytestJsonSchema,
+            eventSchema: declared.eventSchema as PlaytestJsonSchema,
+            input: clientToHost,
+            output: hostToClient
+        });
+        const closingLateHost = startingHost.then(async (started) => {
+            if (isAbandonedHostStart) await started.close();
+            return started;
+        });
+        host = await beforeDeadline(closingLateHost, deadlineAt, "loading the game entry");
+    } catch (error) {
+        isAbandonedHostStart = true;
+        return {
+            ok: false,
+            tier: binding.tier,
+            methodsExercised,
+            episodeId: null,
+            failures: [failure("entry", error)]
+        };
+    }
+
+    const client = new PlaytestAdapterClient({
+        stdin: clientToHost,
+        stdout: hostToClient,
+        stderr: new PassThrough(),
+        onExit: () => {}
+    });
+    void host.serve();
+
+    const call = async (method: PlaytestBindableMethod, parameters: Readonly<Record<string, unknown>>): Promise<Record<string, unknown> | null> => {
+        const result = await client.call(`game.${method}` as never, parameters, {
+            deadlineMs: remainingDeadlineMs(deadlineAt, `game.${method}`)
+        });
+        if (!result.ok) {
+            failures.push({
+                stage: method,
+                message: `${result.code}: ${result.message}`
+            });
+            return null;
         }
-      ]
+        methodsExercised.push(method);
+        return result.result as Record<string, unknown>;
     };
-  }
 
-  const declared = readDeclaredContext(integrationDirectory);
-  if ("stage" in declared) {
-    return {
-      ok: false,
-      tier: null,
-      methodsExercised: [],
-      episodeId: null,
-      failures: [declared]
-    };
-  }
+    try {
+        const capabilities = await client.negotiateCapabilities(remainingDeadlineMs(deadlineAt, "capability negotiation"));
+        // An advertisement the Runtime could never use would fail the first batch,
+        // so it is proven here where the operator can act on it.
+        if (capabilities.observationSchemaHash.length !== 64) {
+            failures.push({
+                stage: "capabilities",
+                message: "The capability advertisement carries no usable schema digest."
+            });
+        }
 
-  const binding = declared.binding as PlaytestAdapterBinding;
-  const clientToHost = new PassThrough();
-  const hostToClient = new PassThrough();
-  const methodsExercised: PlaytestBindableMethod[] = [];
-  const failures: ConformanceFailure[] = [];
-  let episodeId: string | null = null;
+        const opened = await call("reset", {
+            seed: "conformance-seed",
+            scenarioId: declared.scenarioIds[0] ?? "default",
+            approvedVariantHash: "0".repeat(64)
+        });
+        episodeId = typeof opened?.episodeId === "string" ? opened.episodeId : null;
+        if (opened === null) {
+            return finish();
+        }
+        const revision = typeof opened.revision === "number" ? opened.revision : 0;
 
-  let host: Awaited<ReturnType<typeof startGenericAdapterHost>>;
-  let isAbandonedHostStart = false;
-  try {
-    const startingHost = startGenericAdapterHost({
-      binding,
-      loadEntry: createConformanceEntryLoader(
-        integrationDirectory,
-        checkoutRoot
-      ),
-      engineBuild: "conformance",
-      modes: declared.modes as never,
-      scenarioIds: declared.scenarioIds,
-      observationSchema: declared.observationSchema as PlaytestJsonSchema,
-      actionSchema: declared.actionSchema as PlaytestJsonSchema,
-      eventSchema: declared.eventSchema as PlaytestJsonSchema,
-      input: clientToHost,
-      output: hostToClient
-    });
-    const closingLateHost = startingHost.then(async (started) => {
-      if (isAbandonedHostStart) await started.close();
-      return started;
-    });
-    host = await beforeDeadline(
-      closingLateHost,
-      deadlineAt,
-      "loading the game entry"
-    );
-  } catch (error) {
-    isAbandonedHostStart = true;
-    return {
-      ok: false,
-      tier: binding.tier,
-      methodsExercised,
-      episodeId: null,
-      failures: [failure("entry", error)]
-    };
-  }
+        const observed = await call("observe", {
+            episodeId,
+            expectedRevision: revision
+        });
+        if (observed === null) return finish();
+        if (observed === null) return finish();
 
-  const client = new PlaytestAdapterClient({
-    stdin: clientToHost,
-    stdout: hostToClient,
-    stderr: new PassThrough(),
-    onExit: () => {}
-  });
-  void host.serve();
-
-  const call = async (
-    method: PlaytestBindableMethod,
-    parameters: Readonly<Record<string, unknown>>
-  ): Promise<Record<string, unknown> | null> => {
-    const result = await client.call(`game.${method}` as never, parameters, {
-      deadlineMs: remainingDeadlineMs(deadlineAt, `game.${method}`)
-    });
-    if (!result.ok) {
-      failures.push({
-        stage: method,
-        message: `${result.code}: ${result.message}`
-      });
-      return null;
-    }
-    methodsExercised.push(method);
-    return result.result as Record<string, unknown>;
-  };
-
-  try {
-    const capabilities = await client.negotiateCapabilities(
-      remainingDeadlineMs(deadlineAt, "capability negotiation")
-    );
-    // An advertisement the Runtime could never use would fail the first batch,
-    // so it is proven here where the operator can act on it.
-    if (capabilities.observationSchemaHash.length !== 64) {
-      failures.push({
-        stage: "capabilities",
-        message: "The capability advertisement carries no usable schema digest."
-      });
-    }
-
-    const opened = await call("reset", {
-      seed: "conformance-seed",
-      scenarioId: declared.scenarioIds[0] ?? "default",
-      approvedVariantHash: "0".repeat(64)
-    });
-    episodeId = typeof opened?.episodeId === "string" ? opened.episodeId : null;
-    if (opened === null) {
-      return finish();
-    }
-    const revision = typeof opened.revision === "number" ? opened.revision : 0;
-
-    const observed = await call("observe", {
-      episodeId,
-      expectedRevision: revision
-    });
-    if (observed === null) return finish();
-    if (observed === null) return finish();
-
-    // The action to take is the game's own: conformance steps through an action
-    // it advertised, rather than one AutoDev invented, so a game that only
-    // accepts particular actions is exercised as it actually behaves.
-    const advertised = await call("legalActions", {
-      episodeId,
-      expectedRevision: revision
-    });
-    const actionId =
-      advertised === null
-        ? null
-        : (
-            advertised as {
-              actions?: readonly { actionId?: unknown }[];
+        // The action to take is the game's own: conformance steps through an action
+        // it advertised, rather than one AutoDev invented, so a game that only
+        // accepts particular actions is exercised as it actually behaves.
+        const advertised = await call("legalActions", {
+            episodeId,
+            expectedRevision: revision
+        });
+        const actionId =
+            advertised === null
+                ? null
+                : (
+                      advertised as {
+                          actions?: readonly { actionId?: unknown }[];
+                      }
+                  ).actions?.[0]?.actionId;
+        if (typeof actionId === "string") {
+            const stepped = await call("step", {
+                episodeId,
+                actionId,
+                expectedRevision: revision
+            });
+            if (stepped !== null) {
+                await call("outcome", {
+                    episodeId,
+                    expectedRevision: typeof stepped.revision === "number" ? stepped.revision : revision
+                });
             }
-          ).actions?.[0]?.actionId;
-    if (typeof actionId === "string") {
-      const stepped = await call("step", {
-        episodeId,
-        actionId,
-        expectedRevision: revision
-      });
-      if (stepped !== null) {
-        await call("outcome", {
-          episodeId,
-          expectedRevision:
-            typeof stepped.revision === "number" ? stepped.revision : revision
-        });
-      }
-    } else {
-      if (advertised !== null) {
-        failures.push({
-          stage: "step",
-          message:
-            "The game advertised no legal actions, so an episode could not advance."
-        });
-      }
+        } else {
+            if (advertised !== null) {
+                failures.push({
+                    stage: "step",
+                    message: "The game advertised no legal actions, so an episode could not advance."
+                });
+            }
+        }
+    } catch (error) {
+        failures.push(failure("episode", error));
+    } finally {
+        client.close();
+        host.close();
     }
-  } catch (error) {
-    failures.push(failure("episode", error));
-  } finally {
-    client.close();
-    host.close();
-  }
-  return finish();
+    return finish();
 
-  function finish(): ConformanceReport {
-    return {
-      ok: failures.length === 0,
-      tier: binding.tier,
-      methodsExercised,
-      episodeId,
-      failures
-    };
-  }
+    function finish(): ConformanceReport {
+        return {
+            ok: failures.length === 0,
+            tier: binding.tier,
+            methodsExercised,
+            episodeId,
+            failures
+        };
+    }
 }
 
 /**
@@ -345,33 +307,22 @@ Kept here rather than imported so `check`/`conformance` never depends on the
 adapter entrypoint's module-level side effects.
 */
 function createConformanceEntryLoader(
-  integrationDirectory: string,
-  checkoutRoot: string
-): (input: {
-  entry: string;
-  factory: string;
-}) => Promise<Record<string, unknown>> {
-  return async ({ entry, factory }) => {
-    const resolved = resolveEntryModule(
-      integrationDirectory,
-      checkoutRoot,
-      entry
-    );
-    const module: unknown = await import(
-      /* @vite-ignore */ pathToFileURL(resolved).href
-    );
-    const create = (module as Record<string, unknown>)[factory];
-    if (typeof create !== "function") {
-      throw new TypeError(
-        `The entry module does not export a factory named ${factory}.`
-      );
-    }
-    const game = await (create as () => unknown)();
-    if (typeof game !== "object" || game === null) {
-      throw new TypeError("The entry factory did not return a game object.");
-    }
-    return game as Record<string, unknown>;
-  };
+    integrationDirectory: string,
+    checkoutRoot: string
+): (input: { entry: string; factory: string }) => Promise<Record<string, unknown>> {
+    return async ({ entry, factory }) => {
+        const resolved = resolveEntryModule(integrationDirectory, checkoutRoot, entry);
+        const module: unknown = await import(/* @vite-ignore */ pathToFileURL(resolved).href);
+        const create = (module as Record<string, unknown>)[factory];
+        if (typeof create !== "function") {
+            throw new TypeError(`The entry module does not export a factory named ${factory}.`);
+        }
+        const game = await (create as () => unknown)();
+        if (typeof game !== "object" || game === null) {
+            throw new TypeError("The entry factory did not return a game object.");
+        }
+        return game as Record<string, unknown>;
+    };
 }
 
 /**
@@ -381,11 +332,9 @@ A failure names the stage it happened at, because "conformance failed" is the
 one message that helps nobody.
 */
 export function formatConformanceReport(report: ConformanceReport): string {
-  if (report.ok) {
-    return `playtest conformance passed (${report.tier} tier; exercised ${report.methodsExercised.join(", ")})`;
-  }
-  const lines = report.failures.map(
-    (entry) => `error: ${entry.stage}: ${entry.message}`
-  );
-  return ["playtest conformance failed", ...lines].join("\n");
+    if (report.ok) {
+        return `playtest conformance passed (${report.tier} tier; exercised ${report.methodsExercised.join(", ")})`;
+    }
+    const lines = report.failures.map((entry) => `error: ${entry.stage}: ${entry.message}`);
+    return ["playtest conformance failed", ...lines].join("\n");
 }

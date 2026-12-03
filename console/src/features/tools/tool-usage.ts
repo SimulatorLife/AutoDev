@@ -1,7 +1,4 @@
-import type {
-  ToolCatalogItem,
-  ToolUsageEvidence
-} from "@simulatorlife/autodev-core";
+import type { ToolCatalogItem, ToolUsageEvidence } from "@simulatorlife/autodev-core";
 
 import { qualifiedToolName } from "./tool-identity.ts";
 
@@ -16,15 +13,13 @@ The identities belong here rather than with the URL id: they are the names
 the telemetry store happened to record, not the names the Console writes
 into an address.
 */
-export function canonicalToolIdentity(
-  tool: ToolCatalogItem
-): readonly string[] {
-  const identities = new Set<string>([tool.name]);
-  if (tool.server) {
-    identities.add(qualifiedToolName(tool));
-    identities.add(tool.server + "__" + tool.name);
-  }
-  return Array.from(identities);
+export function canonicalToolIdentity(tool: ToolCatalogItem): readonly string[] {
+    const identities = new Set<string>([tool.name]);
+    if (tool.server) {
+        identities.add(qualifiedToolName(tool));
+        identities.add(tool.server + "__" + tool.name);
+    }
+    return Array.from(identities);
 }
 
 /**
@@ -48,25 +43,24 @@ owns the identity of a tool, and the telemetry store only knows the names
 it happened to record.
 */
 export function toolUsageEvidence(
-  callsByTool:
-    readonly { readonly tool: string; readonly count: number }[] | null,
-  identities: readonly string[]
+    callsByTool: readonly { readonly tool: string; readonly count: number }[] | null,
+    identities: readonly string[]
 ): ToolUsageEvidence {
-  let observedCalls: number | null = null;
-  if (callsByTool !== null) {
-    for (const identity of identities) {
-      const match = callsByTool.find((entry) => entry.tool === identity);
-      if (match) {
-        observedCalls = match.count;
-        break;
-      }
+    let observedCalls: number | null = null;
+    if (callsByTool !== null) {
+        for (const identity of identities) {
+            const match = callsByTool.find((entry) => entry.tool === identity);
+            if (match) {
+                observedCalls = match.count;
+                break;
+            }
+        }
     }
-  }
-  return {
-    calls: observedCalls,
-    errors: null,
-    observed: observedCalls !== null
-  };
+    return {
+        calls: observedCalls,
+        errors: null,
+        observed: observedCalls !== null
+    };
 }
 
 /**
@@ -79,8 +73,8 @@ calls, and rendering that absence as a measurement is the failure this
 state exists to prevent.
 */
 export type ToolUsageState =
-  | { readonly kind: "pending" }
-  | { readonly kind: "not-configured" }
-  | { readonly kind: "unavailable" }
-  | { readonly kind: "not-observed" }
-  | { readonly kind: "observed"; readonly calls: number };
+    | { readonly kind: "pending" }
+    | { readonly kind: "not-configured" }
+    | { readonly kind: "unavailable" }
+    | { readonly kind: "not-observed" }
+    | { readonly kind: "observed"; readonly calls: number };

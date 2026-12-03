@@ -24,63 +24,53 @@ the Runtime reads and the Console renders, and a fixture that leaves the
 fact out does not make the page say less. It makes the page fail to render
 at all, which is what the Console's own browser fixture did for a while.
 */
-test("the Skills list says where each skill is installed and where its roles apply", async ({
-  page
-}) => {
-  await page.goto("/skills");
-  await waitForPageContent(page);
+test("the Skills list says where each skill is installed and where its roles apply", async ({ page }) => {
+    await page.goto("/skills");
+    await waitForPageContent(page);
 
-  const scopeHeader = page.getByRole("columnheader", { name: "Scope" });
-  await expect(scopeHeader).toBeVisible();
+    const scopeHeader = page.getByRole("columnheader", { name: "Scope" });
+    await expect(scopeHeader).toBeVisible();
 
-  // The row states the scope, the workspace the skill belongs to, and the
-  // read-only eligible roles that can invoke it.
-  const row = page.locator("tbody tr").filter({ hasText: "code-review" });
-  await expect(row).toHaveCount(1);
-  await expect(row.getByText("Repo", { exact: true })).toBeVisible();
-  await expect(row.getByText("fixture/game", { exact: true })).toBeVisible();
-  await expect(row.getByText("Assigned", { exact: true })).toBeVisible();
-  await expect(row.getByText("worker", { exact: true })).toBeVisible();
+    // The row states the scope, the workspace the skill belongs to, and the
+    // read-only eligible roles that can invoke it.
+    const row = page.locator("tbody tr").filter({ hasText: "code-review" });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText("Repo", { exact: true })).toBeVisible();
+    await expect(row.getByText("fixture/game", { exact: true })).toBeVisible();
+    await expect(row.getByText("Assigned", { exact: true })).toBeVisible();
+    await expect(row.getByText("worker", { exact: true })).toBeVisible();
 });
 
-test("a skill that is installed nowhere says so rather than naming a scope", async ({
-  page
-}) => {
-  await page.goto("/skills");
-  await waitForPageContent(page);
+test("a skill that is installed nowhere says so rather than naming a scope", async ({ page }) => {
+    await page.goto("/skills");
+    await waitForPageContent(page);
 
-  // A catalogue entry that is installed nowhere is the state an operator is
-  // most likely to be confused by: it looks like a skill, it is in the
-  // catalogue, and no agent role can invoke it. The row has to say so in
-  // every column that can carry the fact -- where it lives, who may invoke
-  // it, and whether it is reachable.
-  const row = page.locator("tbody tr").filter({ hasText: "release-notes" });
-  await expect(row).toHaveCount(1);
-  await expect(row.getByText("Not installed", { exact: true })).toBeVisible();
-  await expect(row.getByText("Unreachable", { exact: true })).toBeVisible();
-  await expect(
-    row.getByText("No roles assigned", { exact: true })
-  ).toBeVisible();
+    // A catalogue entry that is installed nowhere is the state an operator is
+    // most likely to be confused by: it looks like a skill, it is in the
+    // catalogue, and no agent role can invoke it. The row has to say so in
+    // every column that can carry the fact -- where it lives, who may invoke
+    // it, and whether it is reachable.
+    const row = page.locator("tbody tr").filter({ hasText: "release-notes" });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText("Not installed", { exact: true })).toBeVisible();
+    await expect(row.getByText("Unreachable", { exact: true })).toBeVisible();
+    await expect(row.getByText("No roles assigned", { exact: true })).toBeVisible();
 
-  // Every row states a scope or says the skill is installed nowhere. A row
-  // that says neither is a row the operator cannot act on.
-  const scopes = await page.locator("tbody tr td:nth-child(3)").allInnerTexts();
-  expect(scopes.length).toBeGreaterThan(0);
-  for (const scope of scopes) {
-    expect(scope.trim().length).toBeGreaterThan(0);
-  }
+    // Every row states a scope or says the skill is installed nowhere. A row
+    // that says neither is a row the operator cannot act on.
+    const scopes = await page.locator("tbody tr td:nth-child(3)").allInnerTexts();
+    expect(scopes.length).toBeGreaterThan(0);
+    for (const scope of scopes) {
+        expect(scope.trim().length).toBeGreaterThan(0);
+    }
 });
 
-test("the card counts the configured skills against the catalogue it holds", async ({
-  page
-}) => {
-  await page.goto("/skills");
-  await waitForPageContent(page);
+test("the card counts the configured skills against the catalogue it holds", async ({ page }) => {
+    await page.goto("/skills");
+    await waitForPageContent(page);
 
-  // The catalogue holds two entries and one of them is installed, so the
-  // card says both numbers: the configured one is what an agent can reach,
-  // and the catalogue is what the sidebar counts.
-  await expect(
-    page.getByText("of 2 in the catalog", { exact: false }).first()
-  ).toBeVisible();
+    // The catalogue holds two entries and one of them is installed, so the
+    // card says both numbers: the configured one is what an agent can reach,
+    // and the catalogue is what the sidebar counts.
+    await expect(page.getByText("of 2 in the catalog", { exact: false }).first()).toBeVisible();
 });

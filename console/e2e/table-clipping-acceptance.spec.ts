@@ -40,66 +40,60 @@ than the instant it holds, and nothing had ever asked the browser about it.
 const TABLE_ROUTES = SWEEP_ROUTES;
 
 for (const path of TABLE_ROUTES) {
-  test(`${path} does not cut the text in a table cell`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} does not cut the text in a table cell`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    const cut = await page.evaluate(() => {
-      /**
+        const cut = await page.evaluate(() => {
+            /**
       The screen-reader-only convention: laid out at a pixel's width.
       */
-      const isHidden = (element: Element): boolean =>
-        element.getBoundingClientRect().width <= 1;
+            const isHidden = (element: Element): boolean => element.getBoundingClientRect().width <= 1;
 
-      /**
+            /**
       A region that scrolls does not cut its text; it scrolls to it.
       */
-      const doesScroll = (element: Element): boolean => {
-        const overflow = getComputedStyle(element).overflowX;
-        return overflow === "auto" || overflow === "scroll";
-      };
+            const doesScroll = (element: Element): boolean => {
+                const overflow = getComputedStyle(element).overflowX;
+                return overflow === "auto" || overflow === "scroll";
+            };
 
-      /**
+            /**
       A cell that carries its own whole text in a title, on purpose.
       */
-      const hasOwnText = (element: Element): boolean => {
-        const title = element.getAttribute("title");
-        const text = (element.textContent ?? "").trim();
-        return title !== null && title.includes(text);
-      };
+            const hasOwnText = (element: Element): boolean => {
+                const title = element.getAttribute("title");
+                const text = (element.textContent ?? "").trim();
+                return title !== null && title.includes(text);
+            };
 
-      /**
+            /**
       What the element cuts, or null when it cuts nothing.
       */
-      const cutBy = (element: Element): string | null => {
-        if (element.children.length > 0) return null;
-        const text = (element.textContent ?? "").trim();
-        if (
-          text.length === 0 ||
-          isHidden(element) ||
-          doesScroll(element) ||
-          hasOwnText(element) ||
-          element.scrollWidth <= element.clientWidth + 1
-        )
-          return null;
-        return `"${text.slice(0, 40)}" needs ${String(element.scrollWidth)}px and has ${String(element.clientWidth)}px`;
-      };
+            const cutBy = (element: Element): string | null => {
+                if (element.children.length > 0) return null;
+                const text = (element.textContent ?? "").trim();
+                if (
+                    text.length === 0 ||
+                    isHidden(element) ||
+                    doesScroll(element) ||
+                    hasOwnText(element) ||
+                    element.scrollWidth <= element.clientWidth + 1
+                )
+                    return null;
+                return `"${text.slice(0, 40)}" needs ${String(element.scrollWidth)}px and has ${String(element.clientWidth)}px`;
+            };
 
-      const findings: string[] = [];
-      for (const cell of document.querySelectorAll(
-        "main table td, main table th"
-      )) {
-        for (const element of cell.querySelectorAll("*")) {
-          const finding = cutBy(element);
-          if (finding !== null) findings.push(finding);
-        }
-      }
-      return findings;
+            const findings: string[] = [];
+            for (const cell of document.querySelectorAll("main table td, main table th")) {
+                for (const element of cell.querySelectorAll("*")) {
+                    const finding = cutBy(element);
+                    if (finding !== null) findings.push(finding);
+                }
+            }
+            return findings;
+        });
+
+        expect(cut, `${path} cuts the text of a table cell: ${cut.join("; ")}`).toEqual([]);
     });
-
-    expect(
-      cut,
-      `${path} cuts the text of a table cell: ${cut.join("; ")}`
-    ).toEqual([]);
-  });
 }

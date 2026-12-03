@@ -5,10 +5,7 @@ Server-only. Imports `./src/lib/server/...` and `./src/components/...`.
 Must never be imported from any client component.
 */
 
-import {
-  type CanonicalNavSection,
-  canonicalSectionPurpose
-} from "@simulatorlife/autodev-core";
+import { type CanonicalNavSection, canonicalSectionPurpose } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { AppShell } from "../src/components/layout/AppShell.ts";
@@ -16,14 +13,11 @@ import { HydrationMarker } from "../src/components/layout/HydrationMarker.ts";
 import { DETAIL_PANEL_SHAPE } from "../src/components/layout/Panel.ts";
 import { MUTED_META_CLASS } from "../src/components/ui/text-classes.ts";
 import { canonicalSectionFromPath } from "../src/lib/routes.ts";
-import {
-  type ControlApiConfig,
-  readControlApiConfig
-} from "../src/lib/server/control-api.ts";
+import { type ControlApiConfig, readControlApiConfig } from "../src/lib/server/control-api.ts";
 
 export interface NodeContext {
-  readonly config: ControlApiConfig | null;
-  readonly section: CanonicalNavSection;
+    readonly config: ControlApiConfig | null;
+    readonly section: CanonicalNavSection;
 }
 
 /**
@@ -33,20 +27,18 @@ responsible for rendering an explicit unavailable state instead of falling
 back to fabricated data.
 */
 export function readNodeContext(pathname: string): NodeContext {
-  const section = canonicalSectionFromPath(pathname);
-  if (!section) {
-    throw new Error(
-      `Console route path '${pathname}' does not map to a canonical section.`
-    );
-  }
-  return { section, config: readControlApiConfig() };
+    const section = canonicalSectionFromPath(pathname);
+    if (!section) {
+        throw new Error(`Console route path '${pathname}' does not map to a canonical section.`);
+    }
+    return { section, config: readControlApiConfig() };
 }
 
 export interface UnavailableProperties {
-  readonly title: string;
-  readonly code: string;
-  readonly message: string;
-  readonly hint?: string;
+    readonly title: string;
+    readonly code: string;
+    readonly message: string;
+    readonly hint?: string;
 }
 
 /**
@@ -71,7 +63,7 @@ same on every route, so the shell can carry it once instead of each of the
 twenty routes that read the Control API having to remember it.
 */
 const CONTROL_API_TIMEOUT_HINT =
-  "The Control API accepted the read and did not answer before the Console gave up. Check whether the query is slow against the telemetry store.";
+    "The Control API accepted the read and did not answer before the Console gave up. Check whether the query is slow against the telemetry store.";
 
 /**
 The codes that mean the service, or its credential, is not there at all.
@@ -87,10 +79,10 @@ the operator to configure an integration that is already configured sends
 them to repair the wrong thing.
 */
 const SERVICE_ABSENT_CODES: ReadonlySet<string> = new Set([
-  "autodev_unreachable",
-  "autodev_control_api_disabled",
-  "autodev_usage_credentials_disabled",
-  "autodev_openlit_usage_unauthorized"
+    "autodev_unreachable",
+    "autodev_control_api_disabled",
+    "autodev_usage_credentials_disabled",
+    "autodev_openlit_usage_unauthorized"
 ]);
 
 /**
@@ -101,8 +93,7 @@ declaration that could not be applied names what is wrong with the
 declaration, and a catalogue nobody read says that the read has to answer
 first. This says so rather than inventing a cause the shell does not know.
 */
-const READ_DID_NOT_COMPLETE_HINT =
-  "The Console could not complete this read. The reason above is what to act on.";
+const READ_DID_NOT_COMPLETE_HINT = "The Console could not complete this read. The reason above is what to act on.";
 
 /**
 Trailing sentence punctuation, which a heading may omit and a message may not.
@@ -114,7 +105,7 @@ Normalised for the comparison below: case-folded, trimmed, and stripped of
 trailing punctuation.
 */
 function normaliseClaim(value: string): string {
-  return value.trim().toLowerCase().replace(TRAILING_PUNCTUATION, "");
+    return value.trim().toLowerCase().replace(TRAILING_PUNCTUATION, "");
 }
 
 /**
@@ -137,7 +128,7 @@ claim. The hint is left alone: it is the part that says what to do, and it is
 the part most worth keeping even when it restates.
 */
 function doesRepeatTitle(title: string, message: string): boolean {
-  return normaliseClaim(title) === normaliseClaim(message);
+    return normaliseClaim(title) === normaliseClaim(message);
 }
 
 /**
@@ -161,86 +152,67 @@ Keeps each separator with the group it ends, so a break lands after it.
 const AFTER_UNDERSCORE = /(?<=_)/u;
 
 function breakableToken(value: string): React.ReactNode[] {
-  return value
-    .split(AFTER_UNDERSCORE)
-    .map((part, index) =>
-      React.createElement(
-        React.Fragment,
-        { key: index },
-        part,
-        React.createElement("wbr")
-      )
-    );
+    return value.split(AFTER_UNDERSCORE).map((part, index) => React.createElement(React.Fragment, { key: index }, part, React.createElement("wbr")));
 }
 
-export function ResourceUnavailable({
-  title,
-  code,
-  message,
-  hint
-}: UnavailableProperties): React.JSX.Element {
-  const codeBadge = React.createElement(
-    "span",
-    {
-      // An error code is an unbroken machine token that is routinely longer
-      // than a narrow card. It is deliberately not the shared tag shape: that
-      // shape sets `whitespace-nowrap`, and a later `whitespace-normal` in
-      // the class attribute does not override it — Tailwind resolves two
-      // utilities on the same property by stylesheet order. The surrounding
-      // row wraps, so a long code never pushes the card or the document
-      // sideways.
-      //
-      // `break-words` is the last resort, not the plan: it only cuts a group
-      // that cannot fit a line even on its own. The break opportunities that
-      // do the real work are the `<wbr>` elements inside.
-      className:
-        "max-w-full break-words rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
-    },
-    breakableToken(code)
-  );
-  return React.createElement(
-    "div",
-    {
-      // The failure shell starts from the panel *shape*, not the finished panel, so
-      // the severity tint is not competing with the default `bg-surface`.
-      className: `${DETAIL_PANEL_SHAPE} flex flex-col gap-3 border-error/60 bg-error/10`,
-      role: "alert",
-      "data-status": "unavailable",
-      "data-error-code": code
-    },
-    React.createElement(
-      "div",
-      // An error code is an unbroken machine token that is routinely longer than
-      // a narrow card. The row wraps and the code may break anywhere, so a long
-      // code never pushes the card (or the document) sideways.
-      {
-        className: "flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
-      },
-      React.createElement(
-        "h2",
+export function ResourceUnavailable({ title, code, message, hint }: UnavailableProperties): React.JSX.Element {
+    const codeBadge = React.createElement(
+        "span",
         {
-          className: "min-w-0 text-base font-semibold text-error tracking-tight"
+            // An error code is an unbroken machine token that is routinely longer
+            // than a narrow card. It is deliberately not the shared tag shape: that
+            // shape sets `whitespace-nowrap`, and a later `whitespace-normal` in
+            // the class attribute does not override it — Tailwind resolves two
+            // utilities on the same property by stylesheet order. The surrounding
+            // row wraps, so a long code never pushes the card or the document
+            // sideways.
+            //
+            // `break-words` is the last resort, not the plan: it only cuts a group
+            // that cannot fit a line even on its own. The break opportunities that
+            // do the real work are the `<wbr>` elements inside.
+            className: "max-w-full break-words rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
         },
-        title
-      ),
-      codeBadge
-    ),
-    React.createElement(
-      "p",
-      { className: "text-sm text-fg-secondary leading-relaxed" },
-      doesRepeatTitle(title, message) ? null : message
-    ),
-    React.createElement(
-      "p",
-      { className: MUTED_META_CLASS },
-      hint ??
-        (code === CONTROL_API_TIMEOUT_CODE
-          ? CONTROL_API_TIMEOUT_HINT
-          : SERVICE_ABSENT_CODES.has(code)
-            ? "Configure the required server-side integration and restart the Console."
-            : READ_DID_NOT_COMPLETE_HINT)
-    )
-  );
+        breakableToken(code)
+    );
+    return React.createElement(
+        "div",
+        {
+            // The failure shell starts from the panel *shape*, not the finished panel, so
+            // the severity tint is not competing with the default `bg-surface`.
+            className: `${DETAIL_PANEL_SHAPE} flex flex-col gap-3 border-error/60 bg-error/10`,
+            role: "alert",
+            "data-status": "unavailable",
+            "data-error-code": code
+        },
+        React.createElement(
+            "div",
+            // An error code is an unbroken machine token that is routinely longer than
+            // a narrow card. The row wraps and the code may break anywhere, so a long
+            // code never pushes the card (or the document) sideways.
+            {
+                className: "flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
+            },
+            React.createElement(
+                "h2",
+                {
+                    className: "min-w-0 text-base font-semibold text-error tracking-tight"
+                },
+                title
+            ),
+            codeBadge
+        ),
+        React.createElement("p", { className: "text-sm text-fg-secondary leading-relaxed" }, doesRepeatTitle(title, message) ? null : message),
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            hint ??
+                (code === CONTROL_API_TIMEOUT_CODE
+                    ? CONTROL_API_TIMEOUT_HINT
+                    : SERVICE_ABSENT_CODES.has(code)
+                      ? "Configure the required server-side integration and restart the Console."
+                      : READ_DID_NOT_COMPLETE_HINT)
+        )
+    );
 }
 
 /**
@@ -264,14 +236,12 @@ in one definition rather than eighteen.
 
 `reads` is the noun phrase only; the sentence around it is fixed.
 */
-export function controlApiCredentialUnavailable(
-  reads: string
-): React.JSX.Element {
-  return React.createElement(ResourceUnavailable, {
-    title: "Control API credential is not configured",
-    code: "autodev_control_api_disabled",
-    message: `Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read ${reads}.`
-  });
+export function controlApiCredentialUnavailable(reads: string): React.JSX.Element {
+    return React.createElement(ResourceUnavailable, {
+        title: "Control API credential is not configured",
+        code: "autodev_control_api_disabled",
+        message: `Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read ${reads}.`
+    });
 }
 
 /**
@@ -286,32 +256,32 @@ says the same thing about it, and no page can state a different one or
 forget to state one at all.
 */
 export function ConsolePageShell({
-  section,
-  counts,
-  actions,
-  children
+    section,
+    counts,
+    actions,
+    children
 }: {
-  readonly section: CanonicalNavSection;
-  readonly counts?: Partial<Record<CanonicalNavSection, number>> | undefined;
-  readonly actions?: React.ReactNode | undefined;
-  readonly children?: React.ReactNode;
+    readonly section: CanonicalNavSection;
+    readonly counts?: Partial<Record<CanonicalNavSection, number>> | undefined;
+    readonly actions?: React.ReactNode | undefined;
+    readonly children?: React.ReactNode;
 }): React.JSX.Element {
-  return React.createElement(
-    AppShell,
-    {
-      activeSection: section,
-      counts,
-      description: canonicalSectionPurpose(section),
-      actions
-    },
-    children,
-    // The page's own "the client has taken over" marker, and the last thing in
-    // the page: everything the content is made of is mounted before it, so a
-    // caller that waits for the marker is waiting for the page's controls to
-    // be live rather than for the shell around them. The shell is also what
-    // the pending state is rendered with, so the marker cannot live there: a
-    // marker the pending state set would report a client that had taken over
-    // a page that had not arrived yet.
-    React.createElement(HydrationMarker)
-  );
+    return React.createElement(
+        AppShell,
+        {
+            activeSection: section,
+            counts,
+            description: canonicalSectionPurpose(section),
+            actions
+        },
+        children,
+        // The page's own "the client has taken over" marker, and the last thing in
+        // the page: everything the content is made of is mounted before it, so a
+        // caller that waits for the marker is waiting for the page's controls to
+        // be live rather than for the shell around them. The shell is also what
+        // the pending state is rendered with, so the marker cannot live there: a
+        // marker the pending state set would report a client that had taken over
+        // a page that had not arrived yet.
+        React.createElement(HydrationMarker)
+    );
 }

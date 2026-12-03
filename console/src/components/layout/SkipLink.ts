@@ -23,14 +23,14 @@ rather than `absolute` so it does not need a positioned ancestor it would have
 to be given by every future one.
 */
 export function SkipLink(): React.JSX.Element {
-  return React.createElement(
-    "a",
-    {
-      href: "#main-content",
-      "data-skip-link": "true",
-      className:
-        "sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:border focus:border-border-strong focus:bg-surface-raised focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-fg focus:shadow-lg"
-    },
-    "Skip to content"
-  );
+    return React.createElement(
+        "a",
+        {
+            href: "#main-content",
+            "data-skip-link": "true",
+            className:
+                "sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:border focus:border-border-strong focus:bg-surface-raised focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-fg focus:shadow-lg"
+        },
+        "Skip to content"
+    );
 }

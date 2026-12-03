@@ -28,8 +28,7 @@ The reading is recorded with the step it belongs to, so a reader can tell
 which reading produced it. A change to what counts as progress is a new
 version, not a silent redefinition.
 */
-export const PLAYTESTS_VISUAL_PROGRESS_VERSION =
-  "playtest-visual-progress-v1" as const;
+export const PLAYTESTS_VISUAL_PROGRESS_VERSION = "playtest-visual-progress-v1" as const;
 
 /**
 The version of the rule that ends an episode whose game stopped advancing.
@@ -38,8 +37,7 @@ The detector says what the game did; this says what the Runtime does about
 it. The two change for different reasons — a new signal changes the first,
 a new response changes the second — so they are recorded apart.
 */
-export const PLAYTESTS_VISUAL_STUCK_POLICY_VERSION =
-  "playtest-visual-stuck-policy-v1" as const;
+export const PLAYTESTS_VISUAL_STUCK_POLICY_VERSION = "playtest-visual-stuck-policy-v1" as const;
 
 /**
 The warning a page carries while it is still loading.
@@ -47,8 +45,7 @@ The warning a page carries while it is still loading.
 A loading page is not a stuck page: the game has not had the chance to
 advance yet, so the step does not count against the no-progress budget.
 */
-export const PLAYTESTS_VISUAL_LOADING_WARNING =
-  "The page reports that it is still loading." as const;
+export const PLAYTESTS_VISUAL_LOADING_WARNING = "The page reports that it is still loading." as const;
 
 /**
 The semantic state of the game as one observation reports it.
@@ -60,23 +57,23 @@ animates, so an animation does not read as progress and a repaint does not
 reset the measurement.
 */
 export interface PlaytestVisualProgressState {
-  readonly version: typeof PLAYTESTS_VISUAL_PROGRESS_VERSION;
-  /**
+    readonly version: typeof PLAYTESTS_VISUAL_PROGRESS_VERSION;
+    /**
   The screen the page is showing, or null when it names none.
   */
-  readonly phase: string | null;
-  /**
+    readonly phase: string | null;
+    /**
   The progress the page reports, or null when it reports none.
   */
-  readonly progress: string | null;
-  /**
+    readonly progress: string | null;
+    /**
   The identities of the controls the page offers to the player.
   */
-  readonly controls: readonly string[];
-  /**
+    readonly controls: readonly string[];
+    /**
   Whether the page reports that it is still loading.
   */
-  readonly loading: boolean;
+    readonly loading: boolean;
 }
 
 /**
@@ -86,8 +83,7 @@ What the game did between two observations.
 game showing the player exactly what it showed before, and "loading" is the
 game not being ready to be judged yet.
 */
-export type PlaytestVisualProgressOutcome =
-  "advanced" | "unchanged" | "loading";
+export type PlaytestVisualProgressOutcome = "advanced" | "unchanged" | "loading";
 
 /**
 The progress state one observation reports.
@@ -98,21 +94,17 @@ kind) rather than from where it sits on the page. A control that moved is
 the same control; a control whose label changed is a different one, and the
 player can see that difference.
 */
-export function playtestVisualProgressState(
-  observation: PlaytestVisualObservation
-): PlaytestVisualProgressState {
-  return {
-    version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    phase: observation.phaseEvidence,
-    progress: observation.progressEvidence,
-    controls: observation.controls
-      .filter((control) => control.enabled)
-      .map((control) => control.controlId)
-      .sort(compareStrings),
-    loading: observation.visibleWarnings.includes(
-      PLAYTESTS_VISUAL_LOADING_WARNING
-    )
-  };
+export function playtestVisualProgressState(observation: PlaytestVisualObservation): PlaytestVisualProgressState {
+    return {
+        version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
+        phase: observation.phaseEvidence,
+        progress: observation.progressEvidence,
+        controls: observation.controls
+            .filter((control) => control.enabled)
+            .map((control) => control.controlId)
+            .sort(compareStrings),
+        loading: observation.visibleWarnings.includes(PLAYTESTS_VISUAL_LOADING_WARNING)
+    };
 }
 
 /**
@@ -122,18 +114,18 @@ The first observation of an episode has nothing to be compared with, so it
 counts as an advance: the run has started.
 */
 export function playtestVisualProgressOutcome(
-  previous: PlaytestVisualProgressState | null,
-  current: PlaytestVisualProgressState
+    previous: PlaytestVisualProgressState | null,
+    current: PlaytestVisualProgressState
 ): PlaytestVisualProgressOutcome {
-  if (current.loading) return "loading";
-  if (
-    previous === null ||
-    previous.phase !== current.phase ||
-    previous.progress !== current.progress ||
-    !areControlsSame(previous.controls, current.controls)
-  )
-    return "advanced";
-  return "unchanged";
+    if (current.loading) return "loading";
+    if (
+        previous === null ||
+        previous.phase !== current.phase ||
+        previous.progress !== current.progress ||
+        !areControlsSame(previous.controls, current.controls)
+    )
+        return "advanced";
+    return "unchanged";
 }
 
 /**
@@ -151,15 +143,12 @@ still measures the run and still tells the decision backend what it
 measured, but it does not decide on its own that a game is stuck.
 */
 export function isPlaytestVisualProgressStuck(input: {
-  readonly unchangedSteps: number;
-  readonly unchangedMs: number;
-  readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
+    readonly unchangedSteps: number;
+    readonly unchangedMs: number;
+    readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
 }): boolean {
-  if (input.policy === null) return false;
-  return (
-    input.unchangedSteps >= input.policy.maxUnchangedDecisions ||
-    input.unchangedMs >= input.policy.maxUnchangedMs
-  );
+    if (input.policy === null) return false;
+    return input.unchangedSteps >= input.policy.maxUnchangedDecisions || input.unchangedMs >= input.policy.maxUnchangedMs;
 }
 
 /**
@@ -168,13 +157,10 @@ Whether two control lists name the same controls.
 The lists are sorted, so this is a set comparison: the order the page
 happened to list the controls in is not part of the state.
 */
-function areControlsSame(
-  previous: readonly string[],
-  current: readonly string[]
-): boolean {
-  if (previous.length !== current.length) return false;
-  for (const [index, controlId] of previous.entries()) {
-    if (current[index] !== controlId) return false;
-  }
-  return true;
+function areControlsSame(previous: readonly string[], current: readonly string[]): boolean {
+    if (previous.length !== current.length) return false;
+    for (const [index, controlId] of previous.entries()) {
+        if (current[index] !== controlId) return false;
+    }
+    return true;
 }

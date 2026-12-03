@@ -29,43 +29,41 @@ const DEFAULT_STOP_GRACE_MS = 5000;
 const MIN_RESPAWN_UPTIME_MS = 2000;
 
 const HOST_DAEMON_ENV_KEYS = [
-  "HOME",
-  "PATH",
-  "TMPDIR",
-  "LANG",
-  "LC_ALL",
-  "USER",
-  "LOGNAME",
-  "COCOINDEX_CODE_DIR",
-  "COCOINDEX_CODE_RUNTIME_DIR",
-  "COCOINDEX_CODE_DB_PATH_MAPPING",
-  "COCOINDEX_CODE_HOST_PATH_MAPPING",
-  "HF_HOME",
-  "HF_HUB_OFFLINE",
-  "TRANSFORMERS_OFFLINE",
-  "AUTODEV_COCOINDEX_BIN"
+    "HOME",
+    "PATH",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "USER",
+    "LOGNAME",
+    "COCOINDEX_CODE_DIR",
+    "COCOINDEX_CODE_RUNTIME_DIR",
+    "COCOINDEX_CODE_DB_PATH_MAPPING",
+    "COCOINDEX_CODE_HOST_PATH_MAPPING",
+    "HF_HOME",
+    "HF_HUB_OFFLINE",
+    "TRANSFORMERS_OFFLINE",
+    "AUTODEV_COCOINDEX_BIN"
 ] as const;
 
 /**
 Resolve CocoIndex's daemon runtime directory, matching upstream
 `cocoindex_code._daemon_paths.daemon_runtime_dir()`.
 */
-export function cocoIndexRuntimeDirectory(
-  environment: NodeJS.ProcessEnv = process.env
-): string {
-  const runtimeOverride = environment.COCOINDEX_CODE_RUNTIME_DIR?.trim();
-  if (runtimeOverride) return runtimeOverride;
-  const directoryOverride = environment.COCOINDEX_CODE_DIR?.trim();
-  if (directoryOverride) return directoryOverride;
-  const home = environment.HOME?.trim() || homedir();
-  return path.join(home, ".cocoindex_code");
+export function cocoIndexRuntimeDirectory(environment: NodeJS.ProcessEnv = process.env): string {
+    const runtimeOverride = environment.COCOINDEX_CODE_RUNTIME_DIR?.trim();
+    if (runtimeOverride) return runtimeOverride;
+    const directoryOverride = environment.COCOINDEX_CODE_DIR?.trim();
+    if (directoryOverride) return directoryOverride;
+    const home = environment.HOME?.trim() || homedir();
+    return path.join(home, ".cocoindex_code");
 }
 
 export interface CocoIndexSocketPathOptions {
-  readonly environment?: NodeJS.ProcessEnv;
-  readonly platform?: NodeJS.Platform;
-  readonly tmpDir?: string;
-  readonly uid?: number;
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly platform?: NodeJS.Platform;
+    readonly tmpDir?: string;
+    readonly uid?: number;
 }
 
 /**
@@ -73,71 +71,59 @@ Resolve CocoIndex's daemon Unix socket path, matching upstream
 `cocoindex_code._daemon_paths.daemon_socket_path()` including the short
 tmpdir fallback when `sun_path` would exceed the platform limit.
 */
-export function cocoIndexDaemonSocketPath(
-  options: CocoIndexSocketPathOptions = {}
-): string {
-  const environment = options.environment ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const runtimeDirectory = cocoIndexRuntimeDirectory(environment);
-  const candidate = path.join(runtimeDirectory, "daemon.sock");
-  const sunPathMax = platform === "darwin" ? 104 : 108;
-  if (Buffer.byteLength(candidate, "utf8") < sunPathMax) {
-    return candidate;
-  }
-  const hash = createHash("md5")
-    .update(runtimeDirectory)
-    .digest("hex")
-    .slice(0, 12);
-  // Python's tempfile.gettempdir() inspects TMPDIR/TEMP/TMP in the child
-  // environment and falls back to "/tmp" on POSIX — never the parent's TMPDIR.
-  const temporaryRoot =
-    options.tmpDir ??
-    (environment.TMPDIR?.trim() ||
-      environment.TEMP?.trim() ||
-      environment.TMP?.trim() ||
-      "/tmp");
-  const uid = options.uid ?? process.getuid?.() ?? 0;
-  return path.join(temporaryRoot, `ccc-${String(uid)}-${hash}.sock`);
+export function cocoIndexDaemonSocketPath(options: CocoIndexSocketPathOptions = {}): string {
+    const environment = options.environment ?? process.env;
+    const platform = options.platform ?? process.platform;
+    const runtimeDirectory = cocoIndexRuntimeDirectory(environment);
+    const candidate = path.join(runtimeDirectory, "daemon.sock");
+    const sunPathMax = platform === "darwin" ? 104 : 108;
+    if (Buffer.byteLength(candidate, "utf8") < sunPathMax) {
+        return candidate;
+    }
+    const hash = createHash("md5").update(runtimeDirectory).digest("hex").slice(0, 12);
+    // Python's tempfile.gettempdir() inspects TMPDIR/TEMP/TMP in the child
+    // environment and falls back to "/tmp" on POSIX — never the parent's TMPDIR.
+    const temporaryRoot = options.tmpDir ?? (environment.TMPDIR?.trim() || environment.TEMP?.trim() || environment.TMP?.trim() || "/tmp");
+    const uid = options.uid ?? process.getuid?.() ?? 0;
+    return path.join(temporaryRoot, `ccc-${String(uid)}-${hash}.sock`);
 }
 
 /**
 Clean, workspace-agnostic host environment for `ccc run-daemon`.
 Never forwards workspace bindings, role overrides, or gateway/tunnel secrets.
 */
-export function cocoIndexHostDaemonEnvironment(
-  gatewayEnvironment: NodeJS.ProcessEnv
-): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = {
-    COCOINDEX_CODE_DAEMON_SUPERVISED: "1"
-  };
-  for (const key of HOST_DAEMON_ENV_KEYS) {
-    const value = gatewayEnvironment[key];
-    if (value !== undefined && value !== "") {
-      environment[key] = value;
+export function cocoIndexHostDaemonEnvironment(gatewayEnvironment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const environment: NodeJS.ProcessEnv = {
+        COCOINDEX_CODE_DAEMON_SUPERVISED: "1"
+    };
+    for (const key of HOST_DAEMON_ENV_KEYS) {
+        const value = gatewayEnvironment[key];
+        if (value !== undefined && value !== "") {
+            environment[key] = value;
+        }
     }
-  }
-  return environment;
+    return environment;
 }
 
 export interface CocoIndexDaemonSupervisor {
-  readonly socketPath: string;
-  ensureRunning(): Promise<void>;
-  close(): Promise<void>;
+    readonly socketPath: string;
+    ensureRunning(): Promise<void>;
+    close(): Promise<void>;
 }
 
 export interface CocoIndexDaemonSupervisorOptions {
-  readonly resolveBinary?: (environment: NodeJS.ProcessEnv) => string | null;
-  readonly isListening?: (socketPath: string) => Promise<boolean>;
-  readonly spawnProcess?: typeof spawn;
-  readonly pollIntervalMs?: number;
-  readonly startTimeoutMs?: number;
-  readonly stopGraceMs?: number;
+    readonly resolveBinary?: (environment: NodeJS.ProcessEnv) => string | null;
+    readonly isListening?: (socketPath: string) => Promise<boolean>;
+    readonly spawnProcess?: typeof spawn;
+    readonly pollIntervalMs?: number;
+    readonly startTimeoutMs?: number;
+    readonly stopGraceMs?: number;
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
 }
 
 /**
@@ -150,127 +136,117 @@ connections, respawns it on graceful reload exit (`StopRequest`), and stops
 only the child it owns on `close()`.
 */
 export function createCocoIndexDaemonSupervisor(
-  gatewayEnvironment: NodeJS.ProcessEnv,
-  options: CocoIndexDaemonSupervisorOptions = {}
+    gatewayEnvironment: NodeJS.ProcessEnv,
+    options: CocoIndexDaemonSupervisorOptions = {}
 ): CocoIndexDaemonSupervisor {
-  const resolveBinary = options.resolveBinary ?? resolveCocoIndexBinary;
-  const isListening = options.isListening ?? isUnixSocketListening;
-  const spawnProcess = options.spawnProcess ?? spawn;
-  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
-  const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
+    const resolveBinary = options.resolveBinary ?? resolveCocoIndexBinary;
+    const isListening = options.isListening ?? isUnixSocketListening;
+    const spawnProcess = options.spawnProcess ?? spawn;
+    const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    const startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
+    const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
 
-  const runtimeDirectory = cocoIndexRuntimeDirectory(gatewayEnvironment);
-  const socketPath = cocoIndexDaemonSocketPath({
-    environment: gatewayEnvironment
-  });
-  const homeDirectory = gatewayEnvironment.HOME?.trim() || homedir();
-
-  let ownedChild: ChildProcess | null = null;
-  let ensuring: Promise<void> | null = null;
-  let isClosed = false;
-
-  const startAndWait = async (): Promise<void> => {
-    if (await isListening(socketPath)) return;
-
-    const binary = resolveBinary(gatewayEnvironment);
-    if (!binary) {
-      throw new Error(
-        "AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN"
-      );
-    }
-
-    mkdirSync(runtimeDirectory, { recursive: true });
-    const logPath = path.join(runtimeDirectory, "daemon.log");
-    const logFd = openSync(logPath, "w");
-    const startedAt = Date.now();
-    let child: ChildProcess;
-    try {
-      child = spawnProcess(binary, ["run-daemon"], {
-        cwd: homeDirectory,
-        env: cocoIndexHostDaemonEnvironment(gatewayEnvironment),
-        stdio: ["ignore", logFd, logFd],
-        detached: true
-      });
-    } finally {
-      closeSync(logFd);
-    }
-
-    ownedChild = child;
-    const childState: { spawnError: Error | null } = { spawnError: null };
-    child.once("error", (error) => {
-      childState.spawnError = error;
+    const runtimeDirectory = cocoIndexRuntimeDirectory(gatewayEnvironment);
+    const socketPath = cocoIndexDaemonSocketPath({
+        environment: gatewayEnvironment
     });
-    child.once("exit", (code) => {
-      if (ownedChild === child) {
-        ownedChild = null;
-      }
-      // Graceful exit (e.g. StopRequest after global_settings.yml change):
-      // respawn automatically so supervised `ccc mcp` clients waiting on the
-      // socket recover without timing out.
-      if (
-        !isClosed &&
-        code === 0 &&
-        Date.now() - startedAt >= MIN_RESPAWN_UPTIME_MS
-      ) {
-        void ensureRunning().catch(() => {});
-      }
-    });
+    const homeDirectory = gatewayEnvironment.HOME?.trim() || homedir();
 
-    const deadline = Date.now() + startTimeoutMs;
-    while (Date.now() < deadline) {
-      // Check socket before process exit: if another host process won the
-      // bind race and our child exited, the socket is ready.
-      // eslint-disable-next-line no-await-in-loop -- bounded readiness poll
-      if (isClosed || (await isListening(socketPath))) return;
-      if (childState.spawnError) {
-        throw new Error(
-          `Failed to start CocoIndex host daemon: ${childState.spawnError.message}`
-        );
-      }
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(
-          `CocoIndex host daemon exited before becoming ready (code=${String(child.exitCode)}, signal=${String(child.signalCode)}); see ${logPath}`
-        );
-      }
-      // eslint-disable-next-line no-await-in-loop -- bounded readiness poll
-      await delay(pollIntervalMs);
-    }
+    let ownedChild: ChildProcess | null = null;
+    let ensuring: Promise<void> | null = null;
+    let isClosed = false;
 
-    if (await isListening(socketPath)) return;
-    throw new Error(
-      `CocoIndex host daemon did not become ready within ${String(startTimeoutMs)}ms; see ${logPath}`
-    );
-  };
+    const startAndWait = async (): Promise<void> => {
+        if (await isListening(socketPath)) return;
 
-  const ensureRunning = async (): Promise<void> => {
-    if (isClosed) {
-      throw new Error("CocoIndex daemon supervisor is closed");
-    }
-    if (!ensuring) {
-      ensuring = (async () => {
-        try {
-          await startAndWait();
-        } finally {
-          ensuring = null;
+        const binary = resolveBinary(gatewayEnvironment);
+        if (!binary) {
+            throw new Error("AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN");
         }
-      })();
-    }
-    await ensuring;
-  };
 
-  const close = async (): Promise<void> => {
-    isClosed = true;
-    const child = ownedChild;
-    ownedChild = null;
-    if (child && child.exitCode === null && child.signalCode === null) {
-      await stopChild(child, {
-        termGraceMs: stopGraceMs,
-        killGraceMs: 1000,
-        group: true
-      });
-    }
-  };
+        mkdirSync(runtimeDirectory, { recursive: true });
+        const logPath = path.join(runtimeDirectory, "daemon.log");
+        const logFd = openSync(logPath, "w");
+        const startedAt = Date.now();
+        let child: ChildProcess;
+        try {
+            child = spawnProcess(binary, ["run-daemon"], {
+                cwd: homeDirectory,
+                env: cocoIndexHostDaemonEnvironment(gatewayEnvironment),
+                stdio: ["ignore", logFd, logFd],
+                detached: true
+            });
+        } finally {
+            closeSync(logFd);
+        }
 
-  return { socketPath, ensureRunning, close };
+        ownedChild = child;
+        const childState: { spawnError: Error | null } = { spawnError: null };
+        child.once("error", (error) => {
+            childState.spawnError = error;
+        });
+        child.once("exit", (code) => {
+            if (ownedChild === child) {
+                ownedChild = null;
+            }
+            // Graceful exit (e.g. StopRequest after global_settings.yml change):
+            // respawn automatically so supervised `ccc mcp` clients waiting on the
+            // socket recover without timing out.
+            if (!isClosed && code === 0 && Date.now() - startedAt >= MIN_RESPAWN_UPTIME_MS) {
+                void ensureRunning().catch(() => {});
+            }
+        });
+
+        const deadline = Date.now() + startTimeoutMs;
+        while (Date.now() < deadline) {
+            // Check socket before process exit: if another host process won the
+            // bind race and our child exited, the socket is ready.
+            // eslint-disable-next-line no-await-in-loop -- bounded readiness poll
+            if (isClosed || (await isListening(socketPath))) return;
+            if (childState.spawnError) {
+                throw new Error(`Failed to start CocoIndex host daemon: ${childState.spawnError.message}`);
+            }
+            if (child.exitCode !== null || child.signalCode !== null) {
+                throw new Error(
+                    `CocoIndex host daemon exited before becoming ready (code=${String(child.exitCode)}, signal=${String(child.signalCode)}); see ${logPath}`
+                );
+            }
+            // eslint-disable-next-line no-await-in-loop -- bounded readiness poll
+            await delay(pollIntervalMs);
+        }
+
+        if (await isListening(socketPath)) return;
+        throw new Error(`CocoIndex host daemon did not become ready within ${String(startTimeoutMs)}ms; see ${logPath}`);
+    };
+
+    const ensureRunning = async (): Promise<void> => {
+        if (isClosed) {
+            throw new Error("CocoIndex daemon supervisor is closed");
+        }
+        if (!ensuring) {
+            ensuring = (async () => {
+                try {
+                    await startAndWait();
+                } finally {
+                    ensuring = null;
+                }
+            })();
+        }
+        await ensuring;
+    };
+
+    const close = async (): Promise<void> => {
+        isClosed = true;
+        const child = ownedChild;
+        ownedChild = null;
+        if (child && child.exitCode === null && child.signalCode === null) {
+            await stopChild(child, {
+                termGraceMs: stopGraceMs,
+                killGraceMs: 1000,
+                group: true
+            });
+        }
+    };
+
+    return { socketPath, ensureRunning, close };
 }

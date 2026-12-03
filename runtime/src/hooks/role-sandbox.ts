@@ -48,159 +48,143 @@ import { isReadOnlyRole } from "@simulatorlife/autodev-runtime/shared/execution-
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { type HookDenialPolicy, logPreToolUseDenial } from "./hook-log.ts";
-import {
-  extractHookContext,
-  extractHookToolCall,
-  formatPreToolUseDenyResponse,
-  type HookSessionOrigin,
-  parseHookPayload
-} from "./hook-payload.ts";
+import { extractHookContext, extractHookToolCall, formatPreToolUseDenyResponse, type HookSessionOrigin, parseHookPayload } from "./hook-payload.ts";
 
 interface RoleSandboxEvaluation {
-  readonly denied: boolean;
-  readonly reason: string | null;
-  readonly policy: HookDenialPolicy | null;
-  readonly origin: HookSessionOrigin;
-  readonly role: string | null;
-  readonly model: string | null;
-  readonly session: string | null;
-  readonly turn: string | null;
-  readonly tool: string | null;
-  readonly toolInput: unknown;
+    readonly denied: boolean;
+    readonly reason: string | null;
+    readonly policy: HookDenialPolicy | null;
+    readonly origin: HookSessionOrigin;
+    readonly role: string | null;
+    readonly model: string | null;
+    readonly session: string | null;
+    readonly turn: string | null;
+    readonly tool: string | null;
+    readonly toolInput: unknown;
 }
 
 function emptyEvaluation(): RoleSandboxEvaluation {
-  return {
-    denied: false,
-    reason: null,
-    policy: null,
-    origin: "unmanaged",
-    role: null,
-    model: null,
-    session: null,
-    turn: null,
-    tool: null,
-    toolInput: undefined
-  };
+    return {
+        denied: false,
+        reason: null,
+        policy: null,
+        origin: "unmanaged",
+        role: null,
+        model: null,
+        session: null,
+        turn: null,
+        tool: null,
+        toolInput: undefined
+    };
 }
 
-function evaluateRoleSandboxDetailed(
-  rawInput: string,
-  environment: NodeJS.ProcessEnv,
-  arguments_: readonly string[]
-): RoleSandboxEvaluation {
-  const payload = parseHookPayload(rawInput);
-  if (!payload) return emptyEvaluation();
-  const context = extractHookContext(payload, environment, arguments_);
-  if (context.origin === "unmanaged") return emptyEvaluation();
-  const extracted = extractHookToolCall(payload, environment);
-  const toolName = extracted?.toolName ?? "";
-  const toolInput = extracted?.toolInput;
-  const role = context.role;
-  const model = context.model;
-  const session = context.sessionId;
-  const turn = context.turnId;
-  const tool = toolName || null;
-  const call = { toolName, toolInput };
-  if (role === "orchestrator") {
-    const decision = evaluateOrchestratorToolCall(call);
-    return decision.allowed
-      ? emptyEvaluation()
-      : {
-          denied: true,
-          reason: decision.reason ?? null,
-          policy: "orchestrator-git-history",
-          origin: context.origin,
-          role: "root",
-          model,
-          session,
-          turn,
-          tool,
-          toolInput
-        };
-  }
+function evaluateRoleSandboxDetailed(rawInput: string, environment: NodeJS.ProcessEnv, arguments_: readonly string[]): RoleSandboxEvaluation {
+    const payload = parseHookPayload(rawInput);
+    if (!payload) return emptyEvaluation();
+    const context = extractHookContext(payload, environment, arguments_);
+    if (context.origin === "unmanaged") return emptyEvaluation();
+    const extracted = extractHookToolCall(payload, environment);
+    const toolName = extracted?.toolName ?? "";
+    const toolInput = extracted?.toolInput;
+    const role = context.role;
+    const model = context.model;
+    const session = context.sessionId;
+    const turn = context.turnId;
+    const tool = toolName || null;
+    const call = { toolName, toolInput };
+    if (role === "orchestrator") {
+        const decision = evaluateOrchestratorToolCall(call);
+        return decision.allowed
+            ? emptyEvaluation()
+            : {
+                  denied: true,
+                  reason: decision.reason ?? null,
+                  policy: "orchestrator-git-history",
+                  origin: context.origin,
+                  role: "root",
+                  model,
+                  session,
+                  turn,
+                  tool,
+                  toolInput
+              };
+    }
 
-  const readOnlyRole =
-    role !== null && isReadOnlyRole(role)
-      ? role
-      : context.runtimeRole !== null && isReadOnlyRole(context.runtimeRole)
-        ? context.runtimeRole
-        : null;
-  if (readOnlyRole === null) return emptyEvaluation();
+    const readOnlyRole =
+        role !== null && isReadOnlyRole(role)
+            ? role
+            : context.runtimeRole !== null && isReadOnlyRole(context.runtimeRole)
+              ? context.runtimeRole
+              : null;
+    if (readOnlyRole === null) return emptyEvaluation();
 
-  const decision = evaluateReadOnlyToolCall(call);
-  if (decision.allowed) return emptyEvaluation();
-  return {
-    denied: true,
-    reason: decision.reason ?? null,
-    policy: "read-only",
-    origin: context.origin,
-    role: readOnlyRole,
-    model,
-    session,
-    turn,
-    tool,
-    toolInput
-  };
+    const decision = evaluateReadOnlyToolCall(call);
+    if (decision.allowed) return emptyEvaluation();
+    return {
+        denied: true,
+        reason: decision.reason ?? null,
+        policy: "read-only",
+        origin: context.origin,
+        role: readOnlyRole,
+        model,
+        session,
+        turn,
+        tool,
+        toolInput
+    };
 }
 
 export function evaluateRoleSandboxHook(
-  rawInput: string,
-  environment: NodeJS.ProcessEnv = process.env,
-  arguments_: readonly string[] = process.argv.slice(2)
+    rawInput: string,
+    environment: NodeJS.ProcessEnv = process.env,
+    arguments_: readonly string[] = process.argv.slice(2)
 ): {
-  readonly denied: boolean;
-  readonly reason: string | null;
+    readonly denied: boolean;
+    readonly reason: string | null;
 } {
-  const { denied, reason } = evaluateRoleSandboxDetailed(
-    rawInput,
-    environment,
-    arguments_
-  );
-  return { denied, reason };
+    const { denied, reason } = evaluateRoleSandboxDetailed(rawInput, environment, arguments_);
+    return { denied, reason };
 }
 
 export function runRoleSandboxHook(
-  raw = readFileSync(0, "utf8"),
-  environment: NodeJS.ProcessEnv = process.env,
-  arguments_: readonly string[] = process.argv.slice(2)
+    raw = readFileSync(0, "utf8"),
+    environment: NodeJS.ProcessEnv = process.env,
+    arguments_: readonly string[] = process.argv.slice(2)
 ): number {
-  const outcome = evaluateRoleSandboxDetailed(raw, environment, arguments_);
-  if (!outcome.denied) return 0;
-  const reason = outcome.reason ?? "This role runs in a read-only sandbox.";
-  if (outcome.policy) {
-    logPreToolUseDenial({
-      hook: "role-sandbox",
-      policy: outcome.policy,
-      origin: outcome.origin,
-      role: outcome.role,
-      model: outcome.model,
-      session: outcome.session,
-      turn: outcome.turn,
-      tool: outcome.tool,
-      reason,
-      toolInput: outcome.toolInput
-    });
-  }
-  writeErrorLine(reason);
-  process.stdout.write(`${formatPreToolUseDenyResponse(reason)}\n`);
-  return 2;
+    const outcome = evaluateRoleSandboxDetailed(raw, environment, arguments_);
+    if (!outcome.denied) return 0;
+    const reason = outcome.reason ?? "This role runs in a read-only sandbox.";
+    if (outcome.policy) {
+        logPreToolUseDenial({
+            hook: "role-sandbox",
+            policy: outcome.policy,
+            origin: outcome.origin,
+            role: outcome.role,
+            model: outcome.model,
+            session: outcome.session,
+            turn: outcome.turn,
+            tool: outcome.tool,
+            reason,
+            toolInput: outcome.toolInput
+        });
+    }
+    writeErrorLine(reason);
+    process.stdout.write(`${formatPreToolUseDenyResponse(reason)}\n`);
+    return 2;
 }
 
 if (isEntryPoint(import.meta.url)) {
-  try {
-    process.exitCode = runRoleSandboxHook();
-  } catch (error) {
-    // A hook that cannot run must not take the turn down with it: the
-    // session's own sandbox is still the boundary, and a failed hook is
-    // reported by the host as a failure rather than as a refusal.
-    //
-    // The failure is reported, because a hook that cannot read the contract
-    // cannot enforce a role's sandbox and the operator has to know that the
-    // tier is not being enforced rather than believe it is.
-    writeErrorLine(
-      `The role sandbox hook could not run: ${errorMessage(error)}`
-    );
-    process.exitCode = 0;
-  }
+    try {
+        process.exitCode = runRoleSandboxHook();
+    } catch (error) {
+        // A hook that cannot run must not take the turn down with it: the
+        // session's own sandbox is still the boundary, and a failed hook is
+        // reported by the host as a failure rather than as a refusal.
+        //
+        // The failure is reported, because a hook that cannot read the contract
+        // cannot enforce a role's sandbox and the operator has to know that the
+        // tier is not being enforced rather than believe it is.
+        writeErrorLine(`The role sandbox hook could not run: ${errorMessage(error)}`);
+        process.exitCode = 0;
+    }
 }

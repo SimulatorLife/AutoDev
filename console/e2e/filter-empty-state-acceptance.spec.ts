@@ -25,34 +25,25 @@ state has to name the criteria.
 A list, and the query that narrows it to nothing.
 */
 const SEARCHABLE_LISTS: readonly {
-  readonly path: string;
-  readonly query: string;
+    readonly path: string;
+    readonly query: string;
 }[] = [
-  { path: "/prompts", query: "q" },
-  { path: "/tools", query: "q" }
+    { path: "/prompts", query: "q" },
+    { path: "/tools", query: "q" }
 ];
 
 for (const list of SEARCHABLE_LISTS) {
-  test(`${list.path} says a filter that matched nothing matched nothing`, async ({
-    page
-  }) => {
-    const parameters = new URLSearchParams();
-    parameters.set(list.query, "no-such-thing-matches-this");
-    await page.goto(`${list.path}?${parameters.toString()}`);
-    await waitForPageContent(page);
+    test(`${list.path} says a filter that matched nothing matched nothing`, async ({ page }) => {
+        const parameters = new URLSearchParams();
+        parameters.set(list.query, "no-such-thing-matches-this");
+        await page.goto(`${list.path}?${parameters.toString()}`);
+        await waitForPageContent(page);
 
-    const body = ((await page.locator("main").textContent()) ?? "")
-      .replaceAll(/\s+/g, " ")
-      .trim();
+        const body = ((await page.locator("main").textContent()) ?? "").replaceAll(/\s+/g, " ").trim();
 
-    expect(
-      body,
-      `${list.path} narrowed by a search that cannot match says the criteria ` +
-        "matched nothing"
-    ).toContain("matching the current criteria");
-    expect(
-      body,
-      `${list.path} does not blame a filter that was never applied`
-    ).not.toContain("are configured.");
-  });
+        expect(body, `${list.path} narrowed by a search that cannot match says the criteria ` + "matched nothing").toContain(
+            "matching the current criteria"
+        );
+        expect(body, `${list.path} does not blame a filter that was never applied`).not.toContain("are configured.");
+    });
 }

@@ -4,10 +4,7 @@ import type { ControlApiProviderRecord } from "@simulatorlife/autodev-core";
 import type React from "react";
 
 import { useUsageTelemetry } from "../../usage/use-usage-telemetry.ts";
-import {
-  type ProviderUsageReading,
-  summarizeProviderUsage
-} from "./summary.ts";
+import { type ProviderUsageReading, summarizeProviderUsage } from "./summary.ts";
 import { providerUsageView } from "./view.ts";
 
 /**
@@ -20,18 +17,12 @@ makes, and it answers a question about one panel rather than about the
 page. The panel therefore renders while its answer is on its way, and says
 so, rather than the page waiting for a number nobody is waiting for.
 */
-function readingFor(
-  state: ReturnType<typeof useUsageTelemetry>,
-  providerId: string
-): ProviderUsageReading {
-  if (state.status === "pending") return { status: "pending" };
-  if (
-    state.status === "unavailable" ||
-    state.payload.scope !== "provider-usage"
-  ) {
-    return { status: "unavailable" };
-  }
-  return summarizeProviderUsage(state.payload.source, providerId);
+function readingFor(state: ReturnType<typeof useUsageTelemetry>, providerId: string): ProviderUsageReading {
+    if (state.status === "pending") return { status: "pending" };
+    if (state.status === "unavailable" || state.payload.scope !== "provider-usage") {
+        return { status: "unavailable" };
+    }
+    return summarizeProviderUsage(state.payload.source, providerId);
 }
 
 /**
@@ -42,16 +33,12 @@ one state the summary does not have: the pending state, which says the
 evidence is on its way. A pending panel is not a panel that measured
 nothing, and it never renders a zero.
 */
-export function ProviderUsagePanel({
-  provider
-}: {
-  readonly provider: ControlApiProviderRecord;
-}): React.JSX.Element {
-  const state = useUsageTelemetry("provider-usage", {
-    provider: provider.id
-  });
-  return providerUsageView({
-    provider,
-    reading: readingFor(state, provider.id)
-  });
+export function ProviderUsagePanel({ provider }: { readonly provider: ControlApiProviderRecord }): React.JSX.Element {
+    const state = useUsageTelemetry("provider-usage", {
+        provider: provider.id
+    });
+    return providerUsageView({
+        provider,
+        reading: readingFor(state, provider.id)
+    });
 }

@@ -6,10 +6,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import {
-  DataTable,
-  type DataTableFeatures
-} from "../src/components/tables/DataTable.ts";
+import { DataTable, type DataTableFeatures } from "../src/components/tables/DataTable.ts";
 
 /**
 A list table has to fit the column it is given.
@@ -51,51 +48,47 @@ side. 1440 - 256 - 64 - 2 = 1118.
 const CONTENT_COLUMN_AT_1440 = 1118;
 
 interface Row {
-  readonly id: string;
+    readonly id: string;
 }
 
 test("a table's declared width is the sum of its column weights", () => {
-  // The number the acceptance measures is this number: the table tells the
-  // browser how wide it wants to be, and the browser gives it that width or
-  // the container's, whichever is larger.
-  const columns: readonly ColumnDef<DataTableFeatures, Row>[] = [
-    {
-      id: "role",
-      header: "Role",
-      cell: ({ row: { original: row } }) => row.id,
-      meta: { weight: 215 }
-    },
-    {
-      id: "model",
-      header: "Model",
-      cell: ({ row: { original: row } }) => row.id,
-      meta: { weight: 185 }
-    },
-    {
-      id: "state",
-      header: "State",
-      cell: ({ row: { original: row } }) => row.id,
-      meta: { weight: 147 }
-    }
-  ];
-  const markup = renderToStaticMarkup(
-    React.createElement(DataTable<Row>, {
-      data: [{ id: "orchestrator" }],
-      columns,
-      keyExtractor: (row) => row.id,
-      emptyMessage: "No rows."
-    })
-  );
+    // The number the acceptance measures is this number: the table tells the
+    // browser how wide it wants to be, and the browser gives it that width or
+    // the container's, whichever is larger.
+    const columns: readonly ColumnDef<DataTableFeatures, Row>[] = [
+        {
+            id: "role",
+            header: "Role",
+            cell: ({ row: { original: row } }) => row.id,
+            meta: { weight: 215 }
+        },
+        {
+            id: "model",
+            header: "Model",
+            cell: ({ row: { original: row } }) => row.id,
+            meta: { weight: 185 }
+        },
+        {
+            id: "state",
+            header: "State",
+            cell: ({ row: { original: row } }) => row.id,
+            meta: { weight: 147 }
+        }
+    ];
+    const markup = renderToStaticMarkup(
+        React.createElement(DataTable<Row>, {
+            data: [{ id: "orchestrator" }],
+            columns,
+            keyExtractor: (row) => row.id,
+            emptyMessage: "No rows."
+        })
+    );
 
-  assert.match(
-    markup,
-    /min-width:\s*547px/u,
-    "the table's minimum width is the sum of the column weights"
-  );
+    assert.match(markup, /min-width:\s*547px/u, "the table's minimum width is the sum of the column weights");
 });
 
 function sourceOf(relativePath: string): string {
-  return readFileSync(new URL(relativePath, import.meta.url), "utf8");
+    return readFileSync(new URL(relativePath, import.meta.url), "utf8");
 }
 
 /**
@@ -105,77 +98,67 @@ The slice is the view's own column list, so a weight belonging to another
 table in the same file -- the providers page has a second one for its model
 catalogue -- is not counted here.
 */
-function declaredBudget(
-  relativePath: string,
-  from: string,
-  to: string
-): { readonly total: number; readonly weights: readonly number[] } {
-  const source = sourceOf(relativePath);
-  const start = source.indexOf(from);
-  assert.notEqual(
-    start,
-    -1,
-    `${relativePath} no longer declares its columns where this test looks ` +
-      `for them ("${from}"). The columns moved: update this test to the new ` +
-      "place rather than deleting the check."
-  );
-  const end = source.indexOf(to, start);
-  assert.notEqual(
-    end,
-    -1,
-    `${relativePath} no longer ends its column list where this test looks ` +
-      `for it ("${to}"). Update this test to the new place rather than ` +
-      "deleting the check."
-  );
-  const slice = source.slice(start, end);
-  const weights = Array.from(slice.matchAll(/weight:\s*(\d+)/gu), (match) =>
-    Number(match[1])
-  );
-  assert.notEqual(
-    weights.length,
-    0,
-    `${relativePath} declares no column weights in the slice this test reads`
-  );
-  return { total: weights.reduce((sum, weight) => sum + weight, 0), weights };
+function declaredBudget(relativePath: string, from: string, to: string): { readonly total: number; readonly weights: readonly number[] } {
+    const source = sourceOf(relativePath);
+    const start = source.indexOf(from);
+    assert.notEqual(
+        start,
+        -1,
+        `${relativePath} no longer declares its columns where this test looks ` +
+            `for them ("${from}"). The columns moved: update this test to the new ` +
+            "place rather than deleting the check."
+    );
+    const end = source.indexOf(to, start);
+    assert.notEqual(
+        end,
+        -1,
+        `${relativePath} no longer ends its column list where this test looks ` +
+            `for it ("${to}"). Update this test to the new place rather than ` +
+            "deleting the check."
+    );
+    const slice = source.slice(start, end);
+    const weights = Array.from(slice.matchAll(/weight:\s*(\d+)/gu), (match) => Number(match[1]));
+    assert.notEqual(weights.length, 0, `${relativePath} declares no column weights in the slice this test reads`);
+    return { total: weights.reduce((sum, weight) => sum + weight, 0), weights };
 }
 
 const VIEWS = [
-  {
-    name: "the agents table",
-    path: "../src/features/agents/AgentsView.ts",
-    from: "const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [",
-    to: "\n  ];"
-  },
-  {
-    name: "the providers table",
-    path: "../src/features/providers/ProviderTableColumns.ts",
-    from: "export function providerColumns(",
-    to: "export function modelColumns("
-  },
-  {
-    name: "the MCPs table",
-    path: "../src/features/mcps/McpsView.ts",
-    from: "const columns: ColumnDef<DataTableFeatures, McpServerResource>[] = [",
-    to: "\n  ];"
-  },
-  {
-    name: "the workspaces table",
-    path: "../src/features/workspaces/WorkspacesView.ts",
-    from: "const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [",
-    to: "\n  ];"
-  }
+    {
+        name: "the agents table",
+        path: "../src/features/agents/AgentsView.ts",
+        from: "const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [",
+        to: "\n  ];"
+    },
+    {
+        name: "the providers table",
+        path: "../src/features/providers/ProviderTableColumns.ts",
+        from: "export function providerColumns(",
+        to: "export function modelColumns("
+    },
+    {
+        name: "the MCPs table",
+        path: "../src/features/mcps/McpsView.ts",
+        from: "const columns: ColumnDef<DataTableFeatures, McpServerResource>[] = [",
+        to: "\n  ];"
+    },
+    {
+        name: "the workspaces table",
+        path: "../src/features/workspaces/WorkspacesView.ts",
+        from: "const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [",
+        to: "\n  ];"
+    }
 ] as const;
 
 for (const view of VIEWS) {
-  test(`${view.name} declares a budget that fits the content column`, () => {
-    const { total, weights } = declaredBudget(view.path, view.from, view.to);
+    test(`${view.name} declares a budget that fits the content column`, () => {
+        const { total, weights } = declaredBudget(view.path, view.from, view.to);
 
-    assert.ok(
-      total <= CONTENT_COLUMN_AT_1440,
-      `${view.name} declares a budget of ${String(total)}px ` +
-        `(${weights.join(" + ")}) against a ${String(CONTENT_COLUMN_AT_1440)}px ` +
-        "content column, so its last column is off the page. Narrow a column " +
-        "that has slack, or narrow the content it does not need."
-    );
-  });
+        assert.ok(
+            total <= CONTENT_COLUMN_AT_1440,
+            `${view.name} declares a budget of ${String(total)}px ` +
+                `(${weights.join(" + ")}) against a ${String(CONTENT_COLUMN_AT_1440)}px ` +
+                "content column, so its last column is off the page. Narrow a column " +
+                "that has slack, or narrow the content it does not need."
+        );
+    });
 }

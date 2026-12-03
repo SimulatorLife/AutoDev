@@ -16,8 +16,7 @@ next save would write that edit over the change that moved the source.
 /**
 The outcomes a canonical source write can end in.
 */
-export type CanonicalSourceSaveOutcome =
-  "conflict" | "validation" | "apply-failed" | "failed";
+export type CanonicalSourceSaveOutcome = "conflict" | "validation" | "apply-failed" | "failed";
 
 /**
 The revision the editor's content is based on, when the source moved.
@@ -25,13 +24,8 @@ The revision the editor's content is based on, when the source moved.
 A refused validation and a failed apply leave the source where it was, so
 the page's own revision is still the one the editor is based on.
 */
-export function editorBaseRevision(
-  outcome: CanonicalSourceSaveOutcome,
-  expectedRevision: string
-): string | undefined {
-  return outcome === "conflict" || outcome === "failed"
-    ? expectedRevision
-    : undefined;
+export function editorBaseRevision(outcome: CanonicalSourceSaveOutcome, expectedRevision: string): string | undefined {
+    return outcome === "conflict" || outcome === "failed" ? expectedRevision : undefined;
 }
 
 /**
@@ -40,11 +34,7 @@ The revision a page was redirected with, when it names one.
 A query value that is not a revision is not a revision: it is ignored, and
 the page falls back to the revision the source is at.
 */
-export function editorBaseRevisionFromQuery(
-  value: string | readonly string[] | undefined
-): string | undefined {
-  const revision = typeof value === "string" ? value : value?.[0];
-  return revision !== undefined && CONTROL_API_REVISION_PATTERN.test(revision)
-    ? revision
-    : undefined;
+export function editorBaseRevisionFromQuery(value: string | readonly string[] | undefined): string | undefined {
+    const revision = typeof value === "string" ? value : value?.[0];
+    return revision !== undefined && CONTROL_API_REVISION_PATTERN.test(revision) ? revision : undefined;
 }

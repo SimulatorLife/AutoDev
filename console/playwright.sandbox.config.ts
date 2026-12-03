@@ -13,12 +13,10 @@ that passes there.
 const consoleUrl = process.env.SANDBOX_CONSOLE_URL ?? "http://localhost:50100";
 // The state proxy's port, so the state spec finds the proxy the running
 // Console reads through.
-process.env.AUTODEV_STATE_PROXY_PORT =
-  process.env.AUTODEV_STATE_PROXY_PORT ?? "4371";
+process.env.AUTODEV_STATE_PROXY_PORT = process.env.AUTODEV_STATE_PROXY_PORT ?? "4371";
 // The fixture's port, so the specs that reach the fixture's own control
 // routes find it.
-process.env.AUTODEV_PLAYTEST_FIXTURE_PORT =
-  process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4368";
+process.env.AUTODEV_PLAYTEST_FIXTURE_PORT = process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4368";
 /**
 A single-process browser, for a machine that cannot register the Mach port
 rendezvous a multi-process browser needs.
@@ -35,8 +33,7 @@ const isSingleProcess = process.env.AUTODEV_ACCEPTANCE_SINGLE_PROCESS === "1";
 // acceptance opens a batch of pages in parallel, so the batch is one page
 // there. The multi-process browser holds the default batch of four.
 if (isSingleProcess) {
-  process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH =
-    process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH ?? "1";
+    process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH = process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH ?? "1";
 }
 
 /**
@@ -55,47 +52,45 @@ and every failure was reported ten minutes late, as the test timing out
 rather than as the page that never answered.
 */
 export function expectTimeoutMs(): number {
-  const raw = process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
-  if (raw === undefined) return 15_000;
-  const parsed = Number(raw.replaceAll("_", ""));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 15_000;
+    const raw = process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
+    if (raw === undefined) return 15_000;
+    const parsed = Number(raw.replaceAll("_", ""));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 15_000;
 }
 
 export default defineConfig({
-  testDir: "./e2e",
-  testMatch: "**/*.spec.ts",
-  fullyParallel: false,
-  retries: 0,
-  reporter: "list",
-  // The acceptance opens every canonical and detail route at three widths, so
-  // a test that takes minutes is the normal case here rather than the
-  // exception.
-  timeout: 600_000,
-  expect: {
-    timeout: expectTimeoutMs()
-  },
-  use: {
-    ...devices["Desktop Chrome"],
-    baseURL: consoleUrl,
-    trace: "retain-on-failure",
-    screenshot: "only-on-failure"
-  },
-  projects: [
-    {
-      name: "chromium",
-      use: {
+    testDir: "./e2e",
+    testMatch: "**/*.spec.ts",
+    fullyParallel: false,
+    retries: 0,
+    reporter: "list",
+    // The acceptance opens every canonical and detail route at three widths, so
+    // a test that takes minutes is the normal case here rather than the
+    // exception.
+    timeout: 600_000,
+    expect: {
+        timeout: expectTimeoutMs()
+    },
+    use: {
         ...devices["Desktop Chrome"],
         baseURL: consoleUrl,
-        launchOptions: {
-          executablePath:
-            process.env.SANDBOX_CHROMIUM_PATH ??
-            "/Users/henrykirk/Library/Caches/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-mac-arm64/chrome-headless-shell",
-          args: isSingleProcess
-            ? ["--single-process", "--no-sandbox"]
-            : ["--no-sandbox"]
+        trace: "retain-on-failure",
+        screenshot: "only-on-failure"
+    },
+    projects: [
+        {
+            name: "chromium",
+            use: {
+                ...devices["Desktop Chrome"],
+                baseURL: consoleUrl,
+                launchOptions: {
+                    executablePath:
+                        process.env.SANDBOX_CHROMIUM_PATH ??
+                        "/Users/henrykirk/Library/Caches/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+                    args: isSingleProcess ? ["--single-process", "--no-sandbox"] : ["--no-sandbox"]
+                }
+            }
         }
-      }
-    }
-  ],
-  webServer: []
+    ],
+    webServer: []
 });

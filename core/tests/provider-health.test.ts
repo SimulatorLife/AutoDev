@@ -1,226 +1,212 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  type ControlApiProviderHealth,
-  isProviderSignInRequired,
-  providerActiveFailure,
-  providerHealthReadiness} from "../src/index.ts";
+import { type ControlApiProviderHealth, isProviderSignInRequired, providerActiveFailure, providerHealthReadiness } from "../src/index.ts";
 
-function health(
-  overrides: Partial<ControlApiProviderHealth> = {}
-): ControlApiProviderHealth {
-  return {
-    cooldown: null,
-    failureStreak: 0,
-    probeFailureStreak: 0,
-    inFlightRequests: 0,
-    activeAgents: 0,
-    attempts: 0,
-    successes: 0,
-    failures: 0,
-    lastSuccessAt: null,
-    lastFailure: null,
-    lastCheck: null,
-    ...overrides
-  };
+function health(overrides: Partial<ControlApiProviderHealth> = {}): ControlApiProviderHealth {
+    return {
+        cooldown: null,
+        failureStreak: 0,
+        probeFailureStreak: 0,
+        inFlightRequests: 0,
+        activeAgents: 0,
+        attempts: 0,
+        successes: 0,
+        failures: 0,
+        lastSuccessAt: null,
+        lastFailure: null,
+        lastCheck: null,
+        ...overrides
+    };
 }
 
 test("provider readiness requires current positive evidence", () => {
-  assert.equal(providerHealthReadiness(null), "not-observed");
-  assert.equal(providerHealthReadiness(health()), "not-observed");
-  assert.equal(
-    providerHealthReadiness(
-      health({ lastSuccessAt: "2026-10-19T12:00:00.000Z", successes: 1 })
-    ),
-    "ready"
-  );
+    assert.equal(providerHealthReadiness(null), "not-observed");
+    assert.equal(providerHealthReadiness(health()), "not-observed");
+    assert.equal(providerHealthReadiness(health({ lastSuccessAt: "2026-10-19T12:00:00.000Z", successes: 1 })), "ready");
 });
 
 test("provider failure evidence overrides an older success", () => {
-  // `authentication` is the failure class that stays live: a provider that
-  // answers 401 or 403 is down until the operator fixes its credential, so
-  // nothing about it passes until then.
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-10-19T12:00:00.000Z",
-        lastFailure: {
-          at: "2026-10-19T12:01:00.000Z",
-          failureClass: "authentication",
-          status: 401
-        }
-      })
-    ),
-    "unavailable"
-  );
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-10-19T12:01:00.000Z",
-        lastFailure: {
-          at: "2026-10-19T12:00:00.000Z",
-          failureClass: "authentication",
-          status: 401
-        }
-      })
-    ),
-    "ready"
-  );
+    // `authentication` is the failure class that stays live: a provider that
+    // answers 401 or 403 is down until the operator fixes its credential, so
+    // nothing about it passes until then.
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-10-19T12:00:00.000Z",
+                lastFailure: {
+                    at: "2026-10-19T12:01:00.000Z",
+                    failureClass: "authentication",
+                    status: 401
+                }
+            })
+        ),
+        "unavailable"
+    );
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-10-19T12:01:00.000Z",
+                lastFailure: {
+                    at: "2026-10-19T12:00:00.000Z",
+                    failureClass: "authentication",
+                    status: 401
+                }
+            })
+        ),
+        "ready"
+    );
 });
 
 test("active cooldown remains unavailable while readiness does not depend on a sticky probe streak alone", () => {
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        cooldown: {
-          kind: "probe",
-          failureClass: "probe_unavailable",
-          until: "2026-10-19T12:05:00.000Z",
-          resetsAt: null,
-          lastResortEligible: false
-        }
-      })
-    ),
-    "unavailable"
-  );
-  // Readiness derives from live evidence (an active cooldown or a failure newer
-  // than the last success), not from a probe streak that only a successful
-  // request resets. Without an active cooldown or failure evidence, a provider
-  // with a prior success is ready.
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-10-19T12:00:00.000Z",
-        probeFailureStreak: 1
-      })
-    ),
-    "ready"
-  );
-  assert.equal(
-    providerHealthReadiness(health({ probeFailureStreak: 1 })),
-    "not-observed"
-  );
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                cooldown: {
+                    kind: "probe",
+                    failureClass: "probe_unavailable",
+                    until: "2026-10-19T12:05:00.000Z",
+                    resetsAt: null,
+                    lastResortEligible: false
+                }
+            })
+        ),
+        "unavailable"
+    );
+    // Readiness derives from live evidence (an active cooldown or a failure newer
+    // than the last success), not from a probe streak that only a successful
+    // request resets. Without an active cooldown or failure evidence, a provider
+    // with a prior success is ready.
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-10-19T12:00:00.000Z",
+                probeFailureStreak: 1
+            })
+        ),
+        "ready"
+    );
+    assert.equal(providerHealthReadiness(health({ probeFailureStreak: 1 })), "not-observed");
 });
 
 test("a passing check newer than the last failure counts as recovery", () => {
-  const failure = {
-    at: "2026-11-07T12:00:00.000Z",
-    failureClass: "upstream_5xx",
-    status: 502
-  };
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-11-07T11:00:00.000Z",
-        lastFailure: failure,
-        lastCheck: {
-          at: "2026-11-07T12:05:00.000Z",
-          ok: true,
-          failureClass: null,
-          detail: "probe and listing answered"
-        }
-      })
-    ),
-    "ready"
-  );
-  // A check older than the failure says nothing about it.
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastFailure: failure,
-        lastCheck: {
-          at: "2026-11-07T11:55:00.000Z",
-          ok: true,
-          failureClass: null,
-          detail: "probe answered"
-        }
-      })
-    ),
-    "unavailable"
-  );
-  // A failing check is failure evidence, even with no request ever made.
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastCheck: {
-          at: "2026-11-07T12:05:00.000Z",
-          ok: false,
-          failureClass: "probe_unavailable",
-          detail: "probe failed"
-        }
-      })
-    ),
-    "unavailable"
-  );
-  // A passing check cannot clear a cooldown the provider declared.
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        cooldown: {
-          kind: "quota",
-          failureClass: "quota_exhausted",
-          until: "2026-11-07T13:00:00.000Z",
-          resetsAt: "2026-11-07T13:00:00.000Z",
-          lastResortEligible: false
-        },
-        lastCheck: {
-          at: "2026-11-07T12:05:00.000Z",
-          ok: true,
-          failureClass: null,
-          detail: "probe answered"
-        }
-      })
-    ),
-    "unavailable"
-  );
+    const failure = {
+        at: "2026-11-07T12:00:00.000Z",
+        failureClass: "upstream_5xx",
+        status: 502
+    };
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-11-07T11:00:00.000Z",
+                lastFailure: failure,
+                lastCheck: {
+                    at: "2026-11-07T12:05:00.000Z",
+                    ok: true,
+                    failureClass: null,
+                    detail: "probe and listing answered"
+                }
+            })
+        ),
+        "ready"
+    );
+    // A check older than the failure says nothing about it.
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastFailure: failure,
+                lastCheck: {
+                    at: "2026-11-07T11:55:00.000Z",
+                    ok: true,
+                    failureClass: null,
+                    detail: "probe answered"
+                }
+            })
+        ),
+        "unavailable"
+    );
+    // A failing check is failure evidence, even with no request ever made.
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastCheck: {
+                    at: "2026-11-07T12:05:00.000Z",
+                    ok: false,
+                    failureClass: "probe_unavailable",
+                    detail: "probe failed"
+                }
+            })
+        ),
+        "unavailable"
+    );
+    // A passing check cannot clear a cooldown the provider declared.
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                cooldown: {
+                    kind: "quota",
+                    failureClass: "quota_exhausted",
+                    until: "2026-11-07T13:00:00.000Z",
+                    resetsAt: "2026-11-07T13:00:00.000Z",
+                    lastResortEligible: false
+                },
+                lastCheck: {
+                    at: "2026-11-07T12:05:00.000Z",
+                    ok: true,
+                    failureClass: null,
+                    detail: "probe answered"
+                }
+            })
+        ),
+        "unavailable"
+    );
 });
 
 test("an expired rate-limit failure does not keep a previously observed provider unavailable after its cooldown ends", () => {
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-11-09T11:00:00.000Z",
-        cooldown: null,
-        lastFailure: {
-          at: "2026-11-09T11:05:00.000Z",
-          failureClass: "throttled",
-          status: 429
-        }
-      })
-    ),
-    "ready"
-  );
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-11-09T11:00:00.000Z",
+                cooldown: null,
+                lastFailure: {
+                    at: "2026-11-09T11:05:00.000Z",
+                    failureClass: "throttled",
+                    status: 429
+                }
+            })
+        ),
+        "ready"
+    );
 });
 
 test("transient and rate_limit failure classes are treated as expired once cooldown clears and evidence exists", () => {
-  for (const failureClass of [
-    "rate_limit",
-    "overloaded",
-    "cooldown",
-    "transient",
-    "capacity",
-    "timeout",
-    "tool_channel_unavailable",
-    "transport",
-    "unavailable",
-    "upstream_error"
-  ]) {
-    assert.equal(
-      providerHealthReadiness(
-        health({
-          lastSuccessAt: "2026-11-09T11:00:00.000Z",
-          cooldown: null,
-          lastFailure: {
-            at: "2026-11-09T11:05:00.000Z",
-            failureClass,
-            status: 429
-          }
-        })
-      ),
-      "ready"
-    );
-  }
+    for (const failureClass of [
+        "rate_limit",
+        "overloaded",
+        "cooldown",
+        "transient",
+        "capacity",
+        "timeout",
+        "tool_channel_unavailable",
+        "transport",
+        "unavailable",
+        "upstream_error"
+    ]) {
+        assert.equal(
+            providerHealthReadiness(
+                health({
+                    lastSuccessAt: "2026-11-09T11:00:00.000Z",
+                    cooldown: null,
+                    lastFailure: {
+                        at: "2026-11-09T11:05:00.000Z",
+                        failureClass,
+                        status: 429
+                    }
+                })
+            ),
+            "ready"
+        );
+    }
 });
 
 /**
@@ -236,152 +222,142 @@ Unavailable for hours after a single failed turn, while the Runtime was
 routing to them.
 */
 test("a transient upstream failure is live only while the Runtime is still cooling the provider down", () => {
-  const failure = {
-    at: "2026-11-09T11:05:00.000Z",
-    failureClass: "unavailable",
-    status: 503
-  };
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-11-09T11:00:00.000Z",
-        cooldown: {
-          kind: "transient",
-          failureClass: "unavailable",
-          until: "2026-11-09T11:05:30.000Z",
-          resetsAt: null,
-          lastResortEligible: false
-        },
-        lastFailure: failure
-      })
-    ),
-    "unavailable"
-  );
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: "2026-11-09T11:00:00.000Z",
-        cooldown: null,
-        lastFailure: failure
-      })
-    ),
-    "ready"
-  );
-  // A provider with no positive evidence has nothing to fall back on, so its
-  // failure stands even though the class is a transient one.
-  assert.equal(
-    providerHealthReadiness(
-      health({
-        lastSuccessAt: null,
-        cooldown: null,
-        lastFailure: failure
-      })
-    ),
-    "unavailable"
-  );
+    const failure = {
+        at: "2026-11-09T11:05:00.000Z",
+        failureClass: "unavailable",
+        status: 503
+    };
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-11-09T11:00:00.000Z",
+                cooldown: {
+                    kind: "transient",
+                    failureClass: "unavailable",
+                    until: "2026-11-09T11:05:30.000Z",
+                    resetsAt: null,
+                    lastResortEligible: false
+                },
+                lastFailure: failure
+            })
+        ),
+        "unavailable"
+    );
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: "2026-11-09T11:00:00.000Z",
+                cooldown: null,
+                lastFailure: failure
+            })
+        ),
+        "ready"
+    );
+    // A provider with no positive evidence has nothing to fall back on, so its
+    // failure stands even though the class is a transient one.
+    assert.equal(
+        providerHealthReadiness(
+            health({
+                lastSuccessAt: null,
+                cooldown: null,
+                lastFailure: failure
+            })
+        ),
+        "unavailable"
+    );
 });
 
 test("a provider needs a sign-in only while a sign-in decides its verdict", () => {
-  const signIn = {
-    at: "2026-11-12T13:00:00.000Z",
-    failureClass: "sign_in_required",
-    status: 401
-  };
-  assert.equal(isProviderSignInRequired(null), false);
-  assert.equal(
-    isProviderSignInRequired(
-      health({ lastSuccessAt: "2026-11-12T12:00:00.000Z", lastFailure: signIn })
-    ),
-    true
-  );
-  // Serving again since: recovered.
-  assert.equal(
-    isProviderSignInRequired(
-      health({ lastSuccessAt: "2026-11-12T14:00:00.000Z", lastFailure: signIn })
-    ),
-    false
-  );
-  // A failed check after the sign-in failure for another reason decides it.
-  assert.equal(
-    isProviderSignInRequired(
-      health({
-        lastFailure: signIn,
-        lastCheck: {
-          at: "2026-11-12T13:30:00.000Z",
-          ok: false,
-          failureClass: "probe_unavailable",
-          detail: "Probe returned HTTP 503"
-        }
-      })
-    ),
-    false
-  );
-  // The live cooldown is the Runtime's current verdict.
-  assert.equal(
-    isProviderSignInRequired(
-      health({
-        lastFailure: {
-          at: "2026-11-12T13:30:00.000Z",
-          failureClass: "upstream_error",
-          status: 502
-        },
-        cooldown: {
-          kind: "probe",
-          failureClass: "sign_in_required",
-          until: "2026-11-12T13:31:00.000Z",
-          resetsAt: null,
-          lastResortEligible: false
-        }
-      })
-    ),
-    true
-  );
+    const signIn = {
+        at: "2026-11-12T13:00:00.000Z",
+        failureClass: "sign_in_required",
+        status: 401
+    };
+    assert.equal(isProviderSignInRequired(null), false);
+    assert.equal(isProviderSignInRequired(health({ lastSuccessAt: "2026-11-12T12:00:00.000Z", lastFailure: signIn })), true);
+    // Serving again since: recovered.
+    assert.equal(isProviderSignInRequired(health({ lastSuccessAt: "2026-11-12T14:00:00.000Z", lastFailure: signIn })), false);
+    // A failed check after the sign-in failure for another reason decides it.
+    assert.equal(
+        isProviderSignInRequired(
+            health({
+                lastFailure: signIn,
+                lastCheck: {
+                    at: "2026-11-12T13:30:00.000Z",
+                    ok: false,
+                    failureClass: "probe_unavailable",
+                    detail: "Probe returned HTTP 503"
+                }
+            })
+        ),
+        false
+    );
+    // The live cooldown is the Runtime's current verdict.
+    assert.equal(
+        isProviderSignInRequired(
+            health({
+                lastFailure: {
+                    at: "2026-11-12T13:30:00.000Z",
+                    failureClass: "upstream_error",
+                    status: 502
+                },
+                cooldown: {
+                    kind: "probe",
+                    failureClass: "sign_in_required",
+                    until: "2026-11-12T13:31:00.000Z",
+                    resetsAt: null,
+                    lastResortEligible: false
+                }
+            })
+        ),
+        true
+    );
 });
 
 test("providerActiveFailure reports the live deciding failure and ignores expired transients", () => {
-  assert.equal(providerActiveFailure(null), null);
-  assert.equal(providerActiveFailure(health()), null);
-  assert.deepEqual(
-    providerActiveFailure(
-      health({
-        lastSuccessAt: "2026-11-24T00:25:01.158Z",
-        lastFailure: {
-          at: "2026-11-24T01:41:20.571Z",
-          failureClass: "timeout",
-          status: 200
-        },
-        lastCheck: {
-          at: "2026-12-01T22:22:08.215Z",
-          ok: false,
-          failureClass: "probe_unavailable",
-          detail: "ACP executor agy is not installed or not executable."
+    assert.equal(providerActiveFailure(null), null);
+    assert.equal(providerActiveFailure(health()), null);
+    assert.deepEqual(
+        providerActiveFailure(
+            health({
+                lastSuccessAt: "2026-11-24T00:25:01.158Z",
+                lastFailure: {
+                    at: "2026-11-24T01:41:20.571Z",
+                    failureClass: "timeout",
+                    status: 200
+                },
+                lastCheck: {
+                    at: "2026-12-01T22:22:08.215Z",
+                    ok: false,
+                    failureClass: "probe_unavailable",
+                    detail: "ACP executor agy is not installed or not executable."
+                }
+            })
+        ),
+        {
+            source: "check",
+            failureClass: "probe_unavailable",
+            detail: "ACP executor agy is not installed or not executable."
         }
-      })
-    ),
-    {
-      source: "check",
-      failureClass: "probe_unavailable",
-      detail: "ACP executor agy is not installed or not executable."
-    }
-  );
-  // Once a newer passing check arrives, neither the old transient nor the old check applies.
-  assert.equal(
-    providerActiveFailure(
-      health({
-        lastSuccessAt: "2026-11-24T00:25:01.158Z",
-        lastFailure: {
-          at: "2026-11-24T01:41:20.571Z",
-          failureClass: "timeout",
-          status: 200
-        },
-        lastCheck: {
-          at: "2026-12-01T22:25:00.000Z",
-          ok: true,
-          failureClass: null,
-          detail: "The provider answered its live probe."
-        }
-      })
-    ),
-    null
-  );
+    );
+    // Once a newer passing check arrives, neither the old transient nor the old check applies.
+    assert.equal(
+        providerActiveFailure(
+            health({
+                lastSuccessAt: "2026-11-24T00:25:01.158Z",
+                lastFailure: {
+                    at: "2026-11-24T01:41:20.571Z",
+                    failureClass: "timeout",
+                    status: 200
+                },
+                lastCheck: {
+                    at: "2026-12-01T22:25:00.000Z",
+                    ok: true,
+                    failureClass: null,
+                    detail: "The provider answered its live probe."
+                }
+            })
+        ),
+        null
+    );
 });

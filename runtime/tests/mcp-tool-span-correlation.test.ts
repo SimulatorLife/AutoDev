@@ -5,233 +5,186 @@ import { MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import {
-  configureCommandExecutionTelemetry,
-  getFinishedSpans,
-  recordCommandCleanupOutcome,
-  recordCommandDenial,
-  recordCommandExecutionSpan,
-  recordToolCallSpan,
-  resetTelemetryForTest,
-  setTestExporter,
-  setTestMetricReader,
-  shutdownTelemetryForTest
+    configureCommandExecutionTelemetry,
+    getFinishedSpans,
+    recordCommandCleanupOutcome,
+    recordCommandDenial,
+    recordCommandExecutionSpan,
+    recordToolCallSpan,
+    resetTelemetryForTest,
+    setTestExporter,
+    setTestMetricReader,
+    shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 
 class CollectingMetricReader extends MetricReader {
-  protected async onForceFlush(): Promise<void> {}
-  protected async onShutdown(): Promise<void> {}
+    protected async onForceFlush(): Promise<void> {}
+    protected async onShutdown(): Promise<void> {}
 }
 
 const exporter = new InMemorySpanExporter();
 
 test.before(async () => {
-  await shutdownTelemetryForTest();
-  setTestExporter(exporter);
+    await shutdownTelemetryForTest();
+    setTestExporter(exporter);
 });
 
 test.afterEach(() => resetTelemetryForTest());
 
 test.after(async () => {
-  await shutdownTelemetryForTest();
-  setTestExporter(null);
+    await shutdownTelemetryForTest();
+    setTestExporter(null);
 });
 
 test("a gateway tools/call span carries the verified role, workspace and session", async () => {
-  await recordToolCallSpan(
-    "read_text_file",
-    async () => ({ status: "ok" }),
-    { traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" },
-    {
-      server: "filesystem",
-      role: "explorer",
-      workspace: "owner/repository",
-      sessionId: "019a-session_1",
-      goalId: "7ff4f08e-1336-4fac-87a3-f09e84f203b6"
-    }
-  );
-  const [span] = getFinishedSpans();
-  assert.ok(span);
-  assert.equal(span.name, "tools/call read_text_file");
-  assert.equal(span.attributes["autodev.mcp.server"], "filesystem");
-  assert.equal(span.attributes["autodev.agent.role"], "explorer");
-  assert.equal(span.attributes["autodev.workspace"], "owner/repository");
-  assert.equal(span.attributes["autodev.session.id"], "019a-session_1");
-  assert.equal(span.attributes["autodev.goal.id"], "7ff4f08e-1336-4fac-87a3-f09e84f203b6");
-  // The propagated parent is honoured, so the span joins the caller's trace.
-  assert.equal(span.spanContext().traceId, "0af7651916cd43dd8448eb211c80319c");
+    await recordToolCallSpan(
+        "read_text_file",
+        async () => ({ status: "ok" }),
+        { traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" },
+        {
+            server: "filesystem",
+            role: "explorer",
+            workspace: "owner/repository",
+            sessionId: "019a-session_1",
+            goalId: "7ff4f08e-1336-4fac-87a3-f09e84f203b6"
+        }
+    );
+    const [span] = getFinishedSpans();
+    assert.ok(span);
+    assert.equal(span.name, "tools/call read_text_file");
+    assert.equal(span.attributes["autodev.mcp.server"], "filesystem");
+    assert.equal(span.attributes["autodev.agent.role"], "explorer");
+    assert.equal(span.attributes["autodev.workspace"], "owner/repository");
+    assert.equal(span.attributes["autodev.session.id"], "019a-session_1");
+    assert.equal(span.attributes["autodev.goal.id"], "7ff4f08e-1336-4fac-87a3-f09e84f203b6");
+    // The propagated parent is honoured, so the span joins the caller's trace.
+    assert.equal(span.spanContext().traceId, "0af7651916cd43dd8448eb211c80319c");
 });
 
 test("unverifiable correlation is Not observed, never a placeholder or a raw path", async () => {
-  await recordToolCallSpan(
-    "write_file",
-    async () => ({ status: "ok" }),
-    undefined,
-    {
-      role: "unknown",
-      workspace: "/Users/someone/private-project",
-      sessionId: "process-fallback",
-      goalId: "private-goal-objective"
+    await recordToolCallSpan("write_file", async () => ({ status: "ok" }), undefined, {
+        role: "unknown",
+        workspace: "/Users/someone/private-project",
+        sessionId: "process-fallback",
+        goalId: "private-goal-objective"
+    });
+    await recordToolCallSpan("write_file", async () => ({ status: "ok" }));
+    const spans = getFinishedSpans();
+    assert.equal(spans.length, 2);
+    for (const span of spans) {
+        for (const key of ["autodev.agent.role", "autodev.workspace", "autodev.session.id", "autodev.goal.id"])
+            assert.equal(Object.hasOwn(span.attributes, key), false, key);
+        assert.ok(!JSON.stringify(span.attributes).includes("private-project"), "a raw workspace path reached the span");
     }
-  );
-  await recordToolCallSpan("write_file", async () => ({ status: "ok" }));
-  const spans = getFinishedSpans();
-  assert.equal(spans.length, 2);
-  for (const span of spans) {
-    for (const key of [
-      "autodev.agent.role",
-      "autodev.workspace",
-      "autodev.session.id",
-      "autodev.goal.id"
-    ])
-      assert.equal(Object.hasOwn(span.attributes, key), false, key);
-    assert.ok(
-      !JSON.stringify(span.attributes).includes("private-project"),
-      "a raw workspace path reached the span"
-    );
-  }
 });
 
 test("correlation never changes the call's outcome or adds its content", async () => {
-  const outcome = await recordToolCallSpan(
-    "search",
-    async () => ({ status: "error", errorType: "tool_error" }),
-    { arguments: "private-arguments" },
-    { role: "worker", workspace: "owner/repository", sessionId: "session-2" }
-  );
-  assert.deepEqual(outcome, { status: "error", errorType: "tool_error" });
-  const [span] = getFinishedSpans();
-  assert.ok(span);
-  assert.equal(span.attributes["error.type"], "tool_error");
-  assert.ok(!JSON.stringify(span.attributes).includes("private-arguments"));
+    const outcome = await recordToolCallSpan(
+        "search",
+        async () => ({ status: "error", errorType: "tool_error" }),
+        { arguments: "private-arguments" },
+        { role: "worker", workspace: "owner/repository", sessionId: "session-2" }
+    );
+    assert.deepEqual(outcome, { status: "error", errorType: "tool_error" });
+    const [span] = getFinishedSpans();
+    assert.ok(span);
+    assert.equal(span.attributes["error.type"], "tool_error");
+    assert.ok(!JSON.stringify(span.attributes).includes("private-arguments"));
 });
 
 test("goal mutation result links its exact incarnation without exposing arguments", async () => {
-  const goalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
-  await recordToolCallSpan(
-    "workspace__set_goal",
-    async () => ({ status: "ok", resultGoalId: goalId }),
-    { goalId: "caller-supplied", objective: "private-objective" },
-    { server: "workspace", sessionId: "native:chatgpt:1234567890abcdef12345678" }
-  );
-  await recordToolCallSpan(
-    "workspace__render_goal_probe",
-    async () => ({ status: "ok" }),
-    { goalId }
-  );
-  const [registered, diagnostic] = getFinishedSpans();
-  assert.equal(registered?.attributes["autodev.goal.id"], goalId);
-  assert.equal(diagnostic?.attributes["autodev.goal.id"], undefined);
-  assert.doesNotMatch(JSON.stringify(getFinishedSpans().map((span) => span.attributes)), /private-objective|caller-supplied/u);
+    const goalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
+    await recordToolCallSpan(
+        "workspace__set_goal",
+        async () => ({ status: "ok", resultGoalId: goalId }),
+        { goalId: "caller-supplied", objective: "private-objective" },
+        { server: "workspace", sessionId: "native:chatgpt:1234567890abcdef12345678" }
+    );
+    await recordToolCallSpan("workspace__render_goal_probe", async () => ({ status: "ok" }), { goalId });
+    const [registered, diagnostic] = getFinishedSpans();
+    assert.equal(registered?.attributes["autodev.goal.id"], goalId);
+    assert.equal(diagnostic?.attributes["autodev.goal.id"], undefined);
+    assert.doesNotMatch(JSON.stringify(getFinishedSpans().map((span) => span.attributes)), /private-objective|caller-supplied/u);
 });
 
 test("MCP and Commands metrics record bounded counts, duration, active work, denials and cleanup without high-cardinality labels", async () => {
-  await shutdownTelemetryForTest();
-  const metricReader = new CollectingMetricReader();
-  setTestExporter(exporter);
-  setTestMetricReader(metricReader);
-  try {
-    await recordToolCallSpan(
-      "read_text_file",
-      async () => ({ status: "ok" }),
-      undefined,
-      {
-        server: "filesystem",
-        role: "explorer",
-        workspace: "owner/repository",
-        sessionId: "019a-session_1",
-        goalId: "7ff4f08e-1336-4fac-87a3-f09e84f203b6"
-      }
-    );
-    await recordToolCallSpan(
-      "write_file",
-      async () => ({ status: "error", errorType: "permission_denied" }),
-      undefined,
-      {
-        server: "filesystem",
-        role: "worker",
-        workspace: "/Users/someone/private-project",
-        sessionId: "019a-session_2"
-      }
-    );
-    const mcpCollected = await metricReader.collect();
-    const mcpMetrics = mcpCollected.resourceMetrics.scopeMetrics.flatMap(
-      (s) => s.metrics
-    );
-    const toolCalls = mcpMetrics.find(
-      (m) => m.descriptor.name === "autodev.mcp.tool_calls"
-    );
-    const toolDuration = mcpMetrics.find(
-      (m) => m.descriptor.name === "autodev.mcp.tool_call.duration"
-    );
-    assert.ok(toolCalls, "autodev.mcp.tool_calls recorded");
-    assert.ok(toolDuration, "autodev.mcp.tool_call.duration recorded");
-    assert.equal(toolCalls.dataPoints.length, 2);
-    for (const point of toolCalls.dataPoints) {
-      assert.equal(Object.hasOwn(point.attributes, "gen_ai.tool.name"), false);
-      assert.equal(
-        Object.hasOwn(point.attributes, "autodev.session.id"),
-        false
-      );
-      assert.equal(Object.hasOwn(point.attributes, "autodev.goal.id"), false);
-      assert.doesNotMatch(JSON.stringify(point.attributes), /private-project/u);
-    }
-  } finally {
     await shutdownTelemetryForTest();
-  }
-
-  const commandReader = new CollectingMetricReader();
-  configureCommandExecutionTelemetry("worker", "owner/repository");
-  setTestExporter(exporter);
-  setTestMetricReader(commandReader);
-  try {
-    await recordCommandExecutionSpan("test", "validation", async () => ({
-      commandId: "test",
-      status: "succeeded",
-      exitCode: 0,
-      durationMs: 25,
-      stdout: "private-stdout",
-      stderr: "",
-      outputTruncated: false
-    }));
-    recordCommandDenial("test", "validation", "workspace_busy");
-    recordCommandCleanupOutcome("test", "validation", "uncertain");
-
-    const collected = await commandReader.collect();
-    const commandMetrics = collected.resourceMetrics.scopeMetrics.flatMap(
-      (s) => s.metrics
-    );
-    const byName = new Map(commandMetrics.map((m) => [m.descriptor.name, m]));
-
-    const executions = byName.get("autodev.command.executions");
-    assert.ok(executions);
-    assert.equal(executions.dataPoints[0]?.value, 1);
-    assert.equal(
-      executions.dataPoints[0]?.attributes["autodev.command.outcome"],
-      "succeeded"
-    );
-
-    const active = byName.get("autodev.command.active");
-    assert.ok(active);
-    assert.equal(active.dataPoints[0]?.value, 0);
-
-    const denials = byName.get("autodev.command.denials");
-    assert.ok(denials);
-    assert.equal(denials.dataPoints[0]?.value, 1);
-    assert.equal(
-      denials.dataPoints[0]?.attributes["autodev.command.denial_reason"],
-      "workspace_busy"
-    );
-
-    const cleanups = byName.get("autodev.command.cleanups");
-    assert.ok(cleanups);
-    assert.equal(cleanups.dataPoints[0]?.value, 1);
-    assert.equal(
-      cleanups.dataPoints[0]?.attributes["autodev.command.cleanup_outcome"],
-      "uncertain"
-    );
-    assert.doesNotMatch(JSON.stringify(commandMetrics), /private-stdout/u);
-  } finally {
-    await shutdownTelemetryForTest();
+    const metricReader = new CollectingMetricReader();
     setTestExporter(exporter);
-  }
+    setTestMetricReader(metricReader);
+    try {
+        await recordToolCallSpan("read_text_file", async () => ({ status: "ok" }), undefined, {
+            server: "filesystem",
+            role: "explorer",
+            workspace: "owner/repository",
+            sessionId: "019a-session_1",
+            goalId: "7ff4f08e-1336-4fac-87a3-f09e84f203b6"
+        });
+        await recordToolCallSpan("write_file", async () => ({ status: "error", errorType: "permission_denied" }), undefined, {
+            server: "filesystem",
+            role: "worker",
+            workspace: "/Users/someone/private-project",
+            sessionId: "019a-session_2"
+        });
+        const mcpCollected = await metricReader.collect();
+        const mcpMetrics = mcpCollected.resourceMetrics.scopeMetrics.flatMap((s) => s.metrics);
+        const toolCalls = mcpMetrics.find((m) => m.descriptor.name === "autodev.mcp.tool_calls");
+        const toolDuration = mcpMetrics.find((m) => m.descriptor.name === "autodev.mcp.tool_call.duration");
+        assert.ok(toolCalls, "autodev.mcp.tool_calls recorded");
+        assert.ok(toolDuration, "autodev.mcp.tool_call.duration recorded");
+        assert.equal(toolCalls.dataPoints.length, 2);
+        for (const point of toolCalls.dataPoints) {
+            assert.equal(Object.hasOwn(point.attributes, "gen_ai.tool.name"), false);
+            assert.equal(Object.hasOwn(point.attributes, "autodev.session.id"), false);
+            assert.equal(Object.hasOwn(point.attributes, "autodev.goal.id"), false);
+            assert.doesNotMatch(JSON.stringify(point.attributes), /private-project/u);
+        }
+    } finally {
+        await shutdownTelemetryForTest();
+    }
+
+    const commandReader = new CollectingMetricReader();
+    configureCommandExecutionTelemetry("worker", "owner/repository");
+    setTestExporter(exporter);
+    setTestMetricReader(commandReader);
+    try {
+        await recordCommandExecutionSpan("test", "validation", async () => ({
+            commandId: "test",
+            status: "succeeded",
+            exitCode: 0,
+            durationMs: 25,
+            stdout: "private-stdout",
+            stderr: "",
+            outputTruncated: false
+        }));
+        recordCommandDenial("test", "validation", "workspace_busy");
+        recordCommandCleanupOutcome("test", "validation", "uncertain");
+
+        const collected = await commandReader.collect();
+        const commandMetrics = collected.resourceMetrics.scopeMetrics.flatMap((s) => s.metrics);
+        const byName = new Map(commandMetrics.map((m) => [m.descriptor.name, m]));
+
+        const executions = byName.get("autodev.command.executions");
+        assert.ok(executions);
+        assert.equal(executions.dataPoints[0]?.value, 1);
+        assert.equal(executions.dataPoints[0]?.attributes["autodev.command.outcome"], "succeeded");
+
+        const active = byName.get("autodev.command.active");
+        assert.ok(active);
+        assert.equal(active.dataPoints[0]?.value, 0);
+
+        const denials = byName.get("autodev.command.denials");
+        assert.ok(denials);
+        assert.equal(denials.dataPoints[0]?.value, 1);
+        assert.equal(denials.dataPoints[0]?.attributes["autodev.command.denial_reason"], "workspace_busy");
+
+        const cleanups = byName.get("autodev.command.cleanups");
+        assert.ok(cleanups);
+        assert.equal(cleanups.dataPoints[0]?.value, 1);
+        assert.equal(cleanups.dataPoints[0]?.attributes["autodev.command.cleanup_outcome"], "uncertain");
+        assert.doesNotMatch(JSON.stringify(commandMetrics), /private-stdout/u);
+    } finally {
+        await shutdownTelemetryForTest();
+        setTestExporter(exporter);
+    }
 });

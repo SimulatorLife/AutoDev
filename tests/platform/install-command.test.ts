@@ -1,386 +1,299 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
-import {
-  installedGlobalMcpTargets,
-  RUNTIME_MODULES
-} from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { installedGlobalMcpTargets, RUNTIME_MODULES } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const installerScriptPath = path.join(repositoryRoot, "scripts", "install.sh");
 
 test("global MCP projection targets follow installed CLI harnesses", () => {
-  assert.deepEqual(
-    installedGlobalMcpTargets(() => false),
-    []
-  );
-  assert.deepEqual(
-    installedGlobalMcpTargets((command) => command === "copilot"),
-    ["copilotcli"]
-  );
-  assert.deepEqual(
-    installedGlobalMcpTargets((command) => command === "agy"),
-    ["antigravity-cli"]
-  );
+    assert.deepEqual(
+        installedGlobalMcpTargets(() => false),
+        []
+    );
+    assert.deepEqual(
+        installedGlobalMcpTargets((command) => command === "copilot"),
+        ["copilotcli"]
+    );
+    assert.deepEqual(
+        installedGlobalMcpTargets((command) => command === "agy"),
+        ["antigravity-cli"]
+    );
 });
 
 test("typed install command rejects check mode until diagnostic ownership migrates", async () => {
-  await assert.rejects(
-    () => runInstallCommand(["--check"]),
-    /installer check boundary/
-  );
+    await assert.rejects(() => runInstallCommand(["--check"]), /installer check boundary/);
 });
 
 test("typed install command rejects the removed Collector mode and the removed OpenLIT ingress flags", async () => {
-  await assert.rejects(
-    () => runInstallCommand(["--enable-otel-collector"]),
-    /unsupported install option/
-  );
-  await assert.rejects(
-    () => runInstallCommand(["--disable-otel-collector"]),
-    /unsupported install option/
-  );
-  // The ingress mode is gone: the agents export to OpenLIT and the portable
-  // configuration says so, so there is nothing left to select.
-  await assert.rejects(
-    () => runInstallCommand(["--enable-openlit-ingress"]),
-    /unsupported install option/
-  );
-  await assert.rejects(
-    () => runInstallCommand(["--disable-openlit-ingress"]),
-    /unsupported install option/
-  );
+    await assert.rejects(() => runInstallCommand(["--enable-otel-collector"]), /unsupported install option/);
+    await assert.rejects(() => runInstallCommand(["--disable-otel-collector"]), /unsupported install option/);
+    // The ingress mode is gone: the agents export to OpenLIT and the portable
+    // configuration says so, so there is nothing left to select.
+    await assert.rejects(() => runInstallCommand(["--enable-openlit-ingress"]), /unsupported install option/);
+    await assert.rejects(() => runInstallCommand(["--disable-openlit-ingress"]), /unsupported install option/);
 });
 
 test("typed install command rejects unknown options", async () => {
-  await assert.rejects(
-    () => runInstallCommand(["--unknown"]),
-    /unsupported install option/
-  );
+    await assert.rejects(() => runInstallCommand(["--unknown"]), /unsupported install option/);
 });
 
 test("scripts/install.sh loads the real CLI with native Node type stripping", () => {
-  const result = spawnSync(
-    "bash",
-    [installerScriptPath, "--enable-chatgpt-tunnel", "--materialize-only"],
-    {
-      cwd: repositoryRoot,
-      env: {
-        ...process.env,
-        NODE_OPTIONS: "",
-        PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
-      },
-      encoding: "utf8",
-      timeout: 30_000
-    }
-  );
-  assert.ifError(result.error);
-  assert.equal(result.status, 2, result.stderr);
-  assert.match(
-    result.stderr,
-    /ChatGPT tunnel setup requires a normal install/u
-  );
-});
-
-test("manual ingress restart option is no longer needed", async () => {
-  await assert.rejects(
-    () => runInstallCommand(["--restart-router-ingress"]),
-    /unsupported install option/u
-  );
-});
-
-test("tunnel disable rejects options that require installation", async () => {
-  await assert.rejects(
-    () => runInstallCommand(["--materialize-only", "--disable-chatgpt-tunnel"]),
-    /requires a normal install/
-  );
-  await assert.rejects(
-    () =>
-      runInstallCommand([
-        "--enable-chatgpt-tunnel",
-        "--disable-chatgpt-tunnel"
-      ]),
-    /Choose only one/
-  );
-  await assert.rejects(
-    () =>
-      runInstallCommand([
-        "--rotate-ingress-secret",
-        "--disable-chatgpt-tunnel"
-      ]),
-    /Router ingress secret rotation cannot be combined/
-  );
-});
-
-function withInstallerFixture(
-  run: (fixture: {
-    repoRoot: string;
-    envOutputFile: string;
-    execInstall: (
-      arguments_?: readonly string[],
-      extraEnvironment?: NodeJS.ProcessEnv
-    ) => SpawnSyncReturns<string>;
-  }) => void
-): void {
-  const root = realpathSync(
-    mkdtempSync(path.join(tmpdir(), "autodev-install-env-"))
-  );
-  const repositoryRoot_ = path.join(root, "repo");
-  const scriptsDirectory = path.join(repositoryRoot_, "scripts");
-  const cliDirectory = path.join(repositoryRoot_, "runtime", "src", "cli");
-  const environmentOutputFile = path.join(root, "captured-env.json");
-  mkdirSync(scriptsDirectory, { recursive: true });
-  mkdirSync(cliDirectory, { recursive: true });
-  copyFileSync(installerScriptPath, path.join(scriptsDirectory, "install.sh"));
-  writeFileSync(
-    path.join(cliDirectory, "install.ts"),
-    [
-      'import { writeFileSync } from "node:fs";',
-      "const keys = [",
-      '  "AUTODEV_REPO_ROOT",',
-      '  "CODEX_HOME",',
-      '  "AUTODEV_CHATGPT_ORGANIZATION_ID",',
-      '  "AUTODEV_CHATGPT_WORKSPACE_ID",',
-      '  "CONTROL_PLANE_TUNNEL_ID",',
-      '  "AUTODEV_CHATGPT_TUNNEL_API_KEY",',
-      '  "OPENAI_ADMIN_KEY",',
-      '  "AUTODEV_TEST_EMPTY_OVERRIDE"',
-      "];",
-      "const snapshot = Object.fromEntries(keys.map((k) => [k, process.env[k] ?? null]));",
-      "writeFileSync(",
-      `  ${JSON.stringify(environmentOutputFile)},`,
-      "  JSON.stringify({ args: process.argv.slice(2), env: snapshot })",
-      ");"
-    ].join("\n")
-  );
-  try {
-    const execInstall = (
-      arguments_: readonly string[] = [],
-      extraEnvironment: NodeJS.ProcessEnv = {}
-    ) => {
-      const baseEnvironment: NodeJS.ProcessEnv = {
-        HOME: root,
-        PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
-        ...extraEnvironment
-      };
-      return spawnSync(
-        "bash",
-        [path.join(scriptsDirectory, "install.sh"), ...arguments_],
-        {
-          cwd: root,
-          env: baseEnvironment,
-          encoding: "utf8"
-        }
-      );
-    };
-    run({
-      repoRoot: repositoryRoot_,
-      envOutputFile: environmentOutputFile,
-      execInstall
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-test("scripts/install.sh loads repository-root .env via --env-file-if-exists and preserves explicit env precedence", () => {
-  const installerScript = readFileSync(installerScriptPath, "utf8");
-  assert.match(installerScript, /--env-file-if-exists="\$repo_root\/\.env"/);
-
-  withInstallerFixture(({ repoRoot, envOutputFile, execInstall }) => {
-    const environmentFile = path.join(repoRoot, ".env");
-    writeFileSync(
-      environmentFile,
-      [
-        `CODEX_HOME=${path.join(repoRoot, "dotenv-codex")}`,
-        "AUTODEV_CHATGPT_ORGANIZATION_ID=org_from_dotenv",
-        "AUTODEV_CHATGPT_WORKSPACE_ID=ws_from_dotenv",
-        "CONTROL_PLANE_TUNNEL_ID=tunnel_from_dotenv",
-        "AUTODEV_CHATGPT_TUNNEL_API_KEY=runtime_from_dotenv",
-        "OPENAI_ADMIN_KEY=admin_from_dotenv",
-        "AUTODEV_TEST_EMPTY_OVERRIDE=from_dotenv"
-      ].join("\n") + "\n",
-      { mode: 0o600 }
-    );
-
-    const fromDotenv = execInstall(["--enable-chatgpt-tunnel"]);
-    assert.equal(fromDotenv.status, 0, fromDotenv.stderr);
-    const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
-      args: string[];
-      env: Record<string, string | null>;
-    };
-    assert.deepEqual(loaded.args, ["--enable-chatgpt-tunnel"]);
-    assert.deepEqual(loaded.env, {
-      AUTODEV_REPO_ROOT: repoRoot,
-      CODEX_HOME: path.join(repoRoot, "dotenv-codex"),
-      AUTODEV_CHATGPT_ORGANIZATION_ID: "org_from_dotenv",
-      AUTODEV_CHATGPT_WORKSPACE_ID: "ws_from_dotenv",
-      CONTROL_PLANE_TUNNEL_ID: "tunnel_from_dotenv",
-      AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_from_dotenv",
-      OPENAI_ADMIN_KEY: "admin_from_dotenv",
-      AUTODEV_TEST_EMPTY_OVERRIDE: "from_dotenv"
-    });
-
-    const explicitCodexHome = path.join(repoRoot, "explicit-codex");
-    const overridden = execInstall(["--check"], {
-      CODEX_HOME: explicitCodexHome,
-      AUTODEV_CHATGPT_ORGANIZATION_ID: "org_explicit",
-      AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_explicit",
-      AUTODEV_TEST_EMPTY_OVERRIDE: ""
-    });
-    assert.equal(overridden.status, 0, overridden.stderr);
-    const loadedOverride = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
-      args: string[];
-      env: Record<string, string | null>;
-    };
-    assert.deepEqual(loadedOverride.args, ["--check"]);
-    assert.deepEqual(loadedOverride.env, {
-      AUTODEV_REPO_ROOT: repoRoot,
-      CODEX_HOME: explicitCodexHome,
-      AUTODEV_CHATGPT_ORGANIZATION_ID: "org_explicit",
-      AUTODEV_CHATGPT_WORKSPACE_ID: "ws_from_dotenv",
-      CONTROL_PLANE_TUNNEL_ID: "tunnel_from_dotenv",
-      AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_explicit",
-      OPENAI_ADMIN_KEY: "admin_from_dotenv",
-      AUTODEV_TEST_EMPTY_OVERRIDE: ""
-    });
-  });
-});
-
-test("normal install checks required Keychain API keys without migrating or overwriting Keychain", async () => {
-  const root = realpathSync(
-    mkdtempSync(path.join(tmpdir(), "autodev-install-keychain-check-"))
-  );
-  const previousDisable = process.env.AUTODEV_DISABLE_KEYCHAIN;
-  const previousMinimax = process.env.MINIMAX_API_KEY;
-  const previousContext7 = process.env.CONTEXT7_API_KEY;
-  const codexHome = path.join(root, ".codex");
-  const environmentFile = path.join(codexHome, ".env");
-  try {
-    mkdirSync(codexHome, { recursive: true });
-    writeFileSync(
-      environmentFile,
-      [
-        "MINIMAX_API_KEY=minimax-from-dotenv",
-        "CONTEXT7_API_KEY=context7-from-dotenv"
-      ].join("\n") + "\n",
-      { mode: 0o600 }
-    );
-    process.env.AUTODEV_DISABLE_KEYCHAIN = "0";
-    process.env.MINIMAX_API_KEY = "minimax-from-env";
-    process.env.CONTEXT7_API_KEY = "context7-from-env";
-    const calls: string[][] = [];
-    const keychainDependencies = {
-      platform: "darwin" as const,
-      runSecurity: (arguments_: readonly string[]) => {
-        calls.push([...arguments_]);
-        if (arguments_[0] !== "find-generic-password") {
-          throw new Error(
-            `Unexpected Keychain mutation: ${arguments_.join(" ")}`
-          );
-        }
-        const service = arguments_[arguments_.indexOf("-s") + 1];
-        if (service === "MINIMAX_API_KEY") return "kc-minimax\n";
-        throw new Error("not found");
-      }
-    };
-    await assert.rejects(
-      () =>
-        runInstallCommand([], {
-          repositoryRoot: path.resolve(path.dirname(installerScriptPath), ".."),
-          home: root,
-          codexHome,
-          keychainDeps: keychainDependencies
-        }),
-      /Missing required API key\(s\) in macOS Keychain: CONTEXT7_API_KEY/
-    );
-    assert.ok(
-      calls.every((arguments_) => arguments_[0] === "find-generic-password"),
-      "install must only check Keychain presence, never write or update items"
-    );
-    assert.match(readFileSync(environmentFile, "utf8"), /MINIMAX_API_KEY=/);
-    assert.match(readFileSync(environmentFile, "utf8"), /CONTEXT7_API_KEY=/);
-  } finally {
-    if (previousDisable === undefined)
-      delete process.env.AUTODEV_DISABLE_KEYCHAIN;
-    else process.env.AUTODEV_DISABLE_KEYCHAIN = previousDisable;
-    if (previousMinimax === undefined) delete process.env.MINIMAX_API_KEY;
-    else process.env.MINIMAX_API_KEY = previousMinimax;
-    if (previousContext7 === undefined) delete process.env.CONTEXT7_API_KEY;
-    else process.env.CONTEXT7_API_KEY = previousContext7;
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("package installer forwards check and explicit tunnel options unchanged", () => {
-  const manifest = JSON.parse(
-    readFileSync(path.join(repositoryRoot, "package.json"), "utf8")
-  ) as { scripts: Record<string, string> };
-  withInstallerFixture(({ repoRoot, envOutputFile }) => {
-    writeFileSync(
-      path.join(repoRoot, "package.json"),
-      JSON.stringify({
-        private: true,
-        scripts: { "install:autodev": manifest.scripts["install:autodev"] }
-      })
-    );
-    for (const arguments_ of [
-      [],
-      ["--check"],
-      ["--enable-chatgpt-tunnel"],
-      ["--disable-chatgpt-tunnel"]
-    ]) {
-      const result = spawnSync(
-        "pnpm",
-        ["run", "install:autodev", ...arguments_],
-        {
-          cwd: repoRoot,
-          env: {
+    const result = spawnSync("bash", [installerScriptPath, "--enable-chatgpt-tunnel", "--materialize-only"], {
+        cwd: repositoryRoot,
+        env: {
             ...process.env,
             NODE_OPTIONS: "",
             PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
-          },
-          encoding: "utf8",
-          timeout: 30_000
-        }
-      );
-      assert.ifError(result.error);
-      assert.equal(result.status, 0, result.stderr);
-      const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
-        args: string[];
-      };
-      assert.deepEqual(loaded.args, arguments_);
+        },
+        encoding: "utf8",
+        timeout: 30_000
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /ChatGPT tunnel setup requires a normal install/u);
+});
+
+test("manual ingress restart option is no longer needed", async () => {
+    await assert.rejects(() => runInstallCommand(["--restart-router-ingress"]), /unsupported install option/u);
+});
+
+test("tunnel disable rejects options that require installation", async () => {
+    await assert.rejects(() => runInstallCommand(["--materialize-only", "--disable-chatgpt-tunnel"]), /requires a normal install/);
+    await assert.rejects(() => runInstallCommand(["--enable-chatgpt-tunnel", "--disable-chatgpt-tunnel"]), /Choose only one/);
+    await assert.rejects(
+        () => runInstallCommand(["--rotate-ingress-secret", "--disable-chatgpt-tunnel"]),
+        /Router ingress secret rotation cannot be combined/
+    );
+});
+
+function withInstallerFixture(
+    run: (fixture: {
+        repoRoot: string;
+        envOutputFile: string;
+        execInstall: (arguments_?: readonly string[], extraEnvironment?: NodeJS.ProcessEnv) => SpawnSyncReturns<string>;
+    }) => void
+): void {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-install-env-")));
+    const repositoryRoot_ = path.join(root, "repo");
+    const scriptsDirectory = path.join(repositoryRoot_, "scripts");
+    const cliDirectory = path.join(repositoryRoot_, "runtime", "src", "cli");
+    const environmentOutputFile = path.join(root, "captured-env.json");
+    mkdirSync(scriptsDirectory, { recursive: true });
+    mkdirSync(cliDirectory, { recursive: true });
+    copyFileSync(installerScriptPath, path.join(scriptsDirectory, "install.sh"));
+    writeFileSync(
+        path.join(cliDirectory, "install.ts"),
+        [
+            'import { writeFileSync } from "node:fs";',
+            "const keys = [",
+            '  "AUTODEV_REPO_ROOT",',
+            '  "CODEX_HOME",',
+            '  "AUTODEV_CHATGPT_ORGANIZATION_ID",',
+            '  "AUTODEV_CHATGPT_WORKSPACE_ID",',
+            '  "CONTROL_PLANE_TUNNEL_ID",',
+            '  "AUTODEV_CHATGPT_TUNNEL_API_KEY",',
+            '  "OPENAI_ADMIN_KEY",',
+            '  "AUTODEV_TEST_EMPTY_OVERRIDE"',
+            "];",
+            "const snapshot = Object.fromEntries(keys.map((k) => [k, process.env[k] ?? null]));",
+            "writeFileSync(",
+            `  ${JSON.stringify(environmentOutputFile)},`,
+            "  JSON.stringify({ args: process.argv.slice(2), env: snapshot })",
+            ");"
+        ].join("\n")
+    );
+    try {
+        const execInstall = (arguments_: readonly string[] = [], extraEnvironment: NodeJS.ProcessEnv = {}) => {
+            const baseEnvironment: NodeJS.ProcessEnv = {
+                HOME: root,
+                PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+                ...extraEnvironment
+            };
+            return spawnSync("bash", [path.join(scriptsDirectory, "install.sh"), ...arguments_], {
+                cwd: root,
+                env: baseEnvironment,
+                encoding: "utf8"
+            });
+        };
+        run({
+            repoRoot: repositoryRoot_,
+            envOutputFile: environmentOutputFile,
+            execInstall
+        });
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-  });
+}
+
+test("scripts/install.sh loads repository-root .env via --env-file-if-exists and preserves explicit env precedence", () => {
+    const installerScript = readFileSync(installerScriptPath, "utf8");
+    assert.match(installerScript, /--env-file-if-exists="\$repo_root\/\.env"/);
+
+    withInstallerFixture(({ repoRoot, envOutputFile, execInstall }) => {
+        const environmentFile = path.join(repoRoot, ".env");
+        writeFileSync(
+            environmentFile,
+            [
+                `CODEX_HOME=${path.join(repoRoot, "dotenv-codex")}`,
+                "AUTODEV_CHATGPT_ORGANIZATION_ID=org_from_dotenv",
+                "AUTODEV_CHATGPT_WORKSPACE_ID=ws_from_dotenv",
+                "CONTROL_PLANE_TUNNEL_ID=tunnel_from_dotenv",
+                "AUTODEV_CHATGPT_TUNNEL_API_KEY=runtime_from_dotenv",
+                "OPENAI_ADMIN_KEY=admin_from_dotenv",
+                "AUTODEV_TEST_EMPTY_OVERRIDE=from_dotenv"
+            ].join("\n") + "\n",
+            { mode: 0o600 }
+        );
+
+        const fromDotenv = execInstall(["--enable-chatgpt-tunnel"]);
+        assert.equal(fromDotenv.status, 0, fromDotenv.stderr);
+        const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
+            args: string[];
+            env: Record<string, string | null>;
+        };
+        assert.deepEqual(loaded.args, ["--enable-chatgpt-tunnel"]);
+        assert.deepEqual(loaded.env, {
+            AUTODEV_REPO_ROOT: repoRoot,
+            CODEX_HOME: path.join(repoRoot, "dotenv-codex"),
+            AUTODEV_CHATGPT_ORGANIZATION_ID: "org_from_dotenv",
+            AUTODEV_CHATGPT_WORKSPACE_ID: "ws_from_dotenv",
+            CONTROL_PLANE_TUNNEL_ID: "tunnel_from_dotenv",
+            AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_from_dotenv",
+            OPENAI_ADMIN_KEY: "admin_from_dotenv",
+            AUTODEV_TEST_EMPTY_OVERRIDE: "from_dotenv"
+        });
+
+        const explicitCodexHome = path.join(repoRoot, "explicit-codex");
+        const overridden = execInstall(["--check"], {
+            CODEX_HOME: explicitCodexHome,
+            AUTODEV_CHATGPT_ORGANIZATION_ID: "org_explicit",
+            AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_explicit",
+            AUTODEV_TEST_EMPTY_OVERRIDE: ""
+        });
+        assert.equal(overridden.status, 0, overridden.stderr);
+        const loadedOverride = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
+            args: string[];
+            env: Record<string, string | null>;
+        };
+        assert.deepEqual(loadedOverride.args, ["--check"]);
+        assert.deepEqual(loadedOverride.env, {
+            AUTODEV_REPO_ROOT: repoRoot,
+            CODEX_HOME: explicitCodexHome,
+            AUTODEV_CHATGPT_ORGANIZATION_ID: "org_explicit",
+            AUTODEV_CHATGPT_WORKSPACE_ID: "ws_from_dotenv",
+            CONTROL_PLANE_TUNNEL_ID: "tunnel_from_dotenv",
+            AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_explicit",
+            OPENAI_ADMIN_KEY: "admin_from_dotenv",
+            AUTODEV_TEST_EMPTY_OVERRIDE: ""
+        });
+    });
+});
+
+test("normal install checks required Keychain API keys without migrating or overwriting Keychain", async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-install-keychain-check-")));
+    const previousDisable = process.env.AUTODEV_DISABLE_KEYCHAIN;
+    const previousMinimax = process.env.MINIMAX_API_KEY;
+    const previousContext7 = process.env.CONTEXT7_API_KEY;
+    const codexHome = path.join(root, ".codex");
+    const environmentFile = path.join(codexHome, ".env");
+    try {
+        mkdirSync(codexHome, { recursive: true });
+        writeFileSync(environmentFile, ["MINIMAX_API_KEY=minimax-from-dotenv", "CONTEXT7_API_KEY=context7-from-dotenv"].join("\n") + "\n", {
+            mode: 0o600
+        });
+        process.env.AUTODEV_DISABLE_KEYCHAIN = "0";
+        process.env.MINIMAX_API_KEY = "minimax-from-env";
+        process.env.CONTEXT7_API_KEY = "context7-from-env";
+        const calls: string[][] = [];
+        const keychainDependencies = {
+            platform: "darwin" as const,
+            runSecurity: (arguments_: readonly string[]) => {
+                calls.push([...arguments_]);
+                if (arguments_[0] !== "find-generic-password") {
+                    throw new Error(`Unexpected Keychain mutation: ${arguments_.join(" ")}`);
+                }
+                const service = arguments_[arguments_.indexOf("-s") + 1];
+                if (service === "MINIMAX_API_KEY") return "kc-minimax\n";
+                throw new Error("not found");
+            }
+        };
+        await assert.rejects(
+            () =>
+                runInstallCommand([], {
+                    repositoryRoot: path.resolve(path.dirname(installerScriptPath), ".."),
+                    home: root,
+                    codexHome,
+                    keychainDeps: keychainDependencies
+                }),
+            /Missing required API key\(s\) in macOS Keychain: CONTEXT7_API_KEY/
+        );
+        assert.ok(
+            calls.every((arguments_) => arguments_[0] === "find-generic-password"),
+            "install must only check Keychain presence, never write or update items"
+        );
+        assert.match(readFileSync(environmentFile, "utf8"), /MINIMAX_API_KEY=/);
+        assert.match(readFileSync(environmentFile, "utf8"), /CONTEXT7_API_KEY=/);
+    } finally {
+        if (previousDisable === undefined) delete process.env.AUTODEV_DISABLE_KEYCHAIN;
+        else process.env.AUTODEV_DISABLE_KEYCHAIN = previousDisable;
+        if (previousMinimax === undefined) delete process.env.MINIMAX_API_KEY;
+        else process.env.MINIMAX_API_KEY = previousMinimax;
+        if (previousContext7 === undefined) delete process.env.CONTEXT7_API_KEY;
+        else process.env.CONTEXT7_API_KEY = previousContext7;
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("package installer forwards check and explicit tunnel options unchanged", () => {
+    const manifest = JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    withInstallerFixture(({ repoRoot, envOutputFile }) => {
+        writeFileSync(
+            path.join(repoRoot, "package.json"),
+            JSON.stringify({
+                private: true,
+                scripts: { "install:autodev": manifest.scripts["install:autodev"] }
+            })
+        );
+        for (const arguments_ of [[], ["--check"], ["--enable-chatgpt-tunnel"], ["--disable-chatgpt-tunnel"]]) {
+            const result = spawnSync("pnpm", ["run", "install:autodev", ...arguments_], {
+                cwd: repoRoot,
+                env: {
+                    ...process.env,
+                    NODE_OPTIONS: "",
+                    PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
+                },
+                encoding: "utf8",
+                timeout: 30_000
+            });
+            assert.ifError(result.error);
+            assert.equal(result.status, 0, result.stderr);
+            const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
+                args: string[];
+            };
+            assert.deepEqual(loaded.args, arguments_);
+        }
+    });
 });
 
 test("scripts/install.sh continues cleanly when repository-root .env is absent", () => {
-  withInstallerFixture(({ repoRoot, envOutputFile, execInstall }) => {
-    const result = execInstall(["--materialize-only"]);
-    assert.equal(result.status, 0, result.stderr);
-    const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
-      args: string[];
-      env: Record<string, string | null>;
-    };
-    assert.deepEqual(loaded.args, ["--materialize-only"]);
-    assert.equal(loaded.env.AUTODEV_REPO_ROOT, repoRoot);
-    assert.equal(loaded.env.CODEX_HOME, null);
-  });
+    withInstallerFixture(({ repoRoot, envOutputFile, execInstall }) => {
+        const result = execInstall(["--materialize-only"]);
+        assert.equal(result.status, 0, result.stderr);
+        const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
+            args: string[];
+            env: Record<string, string | null>;
+        };
+        assert.deepEqual(loaded.args, ["--materialize-only"]);
+        assert.equal(loaded.env.AUTODEV_REPO_ROOT, repoRoot);
+        assert.equal(loaded.env.CODEX_HOME, null);
+    });
 });
 
 /**
@@ -391,48 +304,34 @@ Router's control secret or installs a dependency, so a manifest gap costs a
 refusal rather than a half-changed machine.
 */
 test("the install refuses a manifest gap before it touches installation state", async () => {
-  const root = mkdtempSync(
-    path.join(tmpdir(), "autodev-install-manifest-gap-")
-  );
-  const checkout = path.join(root, "repo");
-  const home = path.join(root, "home");
-  const codexHome = path.join(home, ".codex");
-  try {
-    // A checkout whose manifest omits a module one of its modules imports.
-    // The sources are the repository's own, so only the manifest differs.
-    mkdirSync(path.join(checkout, "runtime/src"), { recursive: true });
-    writeFileSync(
-      path.join(checkout, "package.json"),
-      JSON.stringify({ engines: { node: ">=26.13.1 <27" } })
-    );
-    for (const modulePath of RUNTIME_MODULES) {
-      if (!modulePath.endsWith(".ts")) continue;
-      const target = path.join(checkout, modulePath);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, "");
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-install-manifest-gap-"));
+    const checkout = path.join(root, "repo");
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
+    try {
+        // A checkout whose manifest omits a module one of its modules imports.
+        // The sources are the repository's own, so only the manifest differs.
+        mkdirSync(path.join(checkout, "runtime/src"), { recursive: true });
+        writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ engines: { node: ">=26.13.1 <27" } }));
+        for (const modulePath of RUNTIME_MODULES) {
+            if (!modulePath.endsWith(".ts")) continue;
+            const target = path.join(checkout, modulePath);
+            mkdirSync(path.dirname(target), { recursive: true });
+            writeFileSync(target, "");
+        }
+        writeFileSync(path.join(checkout, "runtime/src/shared/output.ts"), 'import "./omitted-module.ts";\n');
+        writeFileSync(path.join(checkout, "runtime/src/shared/omitted-module.ts"), "export const omitted = 1;\n");
+        const install = () =>
+            runInstallCommand(["--materialize-only"], {
+                repositoryRoot: checkout,
+                home,
+                codexHome
+            });
+        await assert.rejects(install, /RUNTIME_MODULES is not closed under its imports/u);
+        // Nothing was installed: the refusal came before the state was touched.
+        assert.equal(existsSync(codexHome), false);
+        assert.equal(existsSync(home), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-    writeFileSync(
-      path.join(checkout, "runtime/src/shared/output.ts"),
-      'import "./omitted-module.ts";\n'
-    );
-    writeFileSync(
-      path.join(checkout, "runtime/src/shared/omitted-module.ts"),
-      "export const omitted = 1;\n"
-    );
-    const install = () =>
-      runInstallCommand(["--materialize-only"], {
-        repositoryRoot: checkout,
-        home,
-        codexHome
-      });
-    await assert.rejects(
-      install,
-      /RUNTIME_MODULES is not closed under its imports/u
-    );
-    // Nothing was installed: the refusal came before the state was touched.
-    assert.equal(existsSync(codexHome), false);
-    assert.equal(existsSync(home), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });

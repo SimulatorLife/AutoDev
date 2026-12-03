@@ -14,25 +14,23 @@ claim about the Runtime's reason, which is the only honest thing to say
 about a reason this build has not read.
 */
 const REFUSAL_BY_CODE: Readonly<Record<string, ControlRefusalReason>> = {
-  // The Runtime rejected the request as invalid before doing any work: the body
-  // the route assembled does not describe a change it can make.
-  autodev_control_api_bad_body: "request_invalid",
-  autodev_control_api_invalid_body: "request_invalid",
-  autodev_control_api_unknown_provider: "not_found",
-  autodev_control_api_viewer_forbidden: "forbidden",
-  autodev_control_api_persistence_failed: "operation_failed",
-  // The provider cannot serve that role at all. A different reason from
-  // `runtime_refused`, and it asks for a different next move: the change was
-  // well formed and the Runtime declined it on the provider's capability, so
-  // the operator picks another provider rather than editing the request.
-  autodev_control_api_provider_cannot_delegate: "provider_cannot_delegate"
+    // The Runtime rejected the request as invalid before doing any work: the body
+    // the route assembled does not describe a change it can make.
+    autodev_control_api_bad_body: "request_invalid",
+    autodev_control_api_invalid_body: "request_invalid",
+    autodev_control_api_unknown_provider: "not_found",
+    autodev_control_api_viewer_forbidden: "forbidden",
+    autodev_control_api_persistence_failed: "operation_failed",
+    // The provider cannot serve that role at all. A different reason from
+    // `runtime_refused`, and it asks for a different next move: the change was
+    // well formed and the Runtime declined it on the provider's capability, so
+    // the operator picks another provider rather than editing the request.
+    autodev_control_api_provider_cannot_delegate: "provider_cannot_delegate"
 };
 
-export function providerMutationRefusalFor(
-  result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>
-): ControlRefusalReason | undefined {
-  if (result.kind === "unreachable") return "unavailable";
-  if (result.kind === "unauthorized") return "forbidden";
-  const code = "code" in result ? result.code : "";
-  return REFUSAL_BY_CODE[code];
+export function providerMutationRefusalFor(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): ControlRefusalReason | undefined {
+    if (result.kind === "unreachable") return "unavailable";
+    if (result.kind === "unauthorized") return "forbidden";
+    const code = "code" in result ? result.code : "";
+    return REFUSAL_BY_CODE[code];
 }

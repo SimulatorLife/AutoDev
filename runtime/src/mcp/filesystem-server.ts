@@ -28,10 +28,7 @@ import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
-import {
-  MCP_FILESYSTEM_READ_ONLY_ENV,
-  MCP_SERVER_FILESYSTEM
-} from "../shared/tool-names.ts";
+import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_FILESYSTEM } from "../shared/tool-names.ts";
 
 /**
 The typed launcher, a sibling of this module in both runtime layouts.
@@ -42,132 +39,113 @@ const PERMISSIONS_SOURCE = ".rulesync/permissions.jsonc";
 const DIRECTORY_SEGMENT = /^[\w.-]+$/u;
 
 function isProviderSubdirectory(directory: string): boolean {
-  if (!directory.startsWith("~/.")) return false;
-  const segments = directory.slice(2).split("/");
-  return segments.length >= 2 && segments.every(
-    (segment) => segment !== "." && segment !== ".." && DIRECTORY_SEGMENT.test(segment)
-  );
+    if (!directory.startsWith("~/.")) return false;
+    const segments = directory.slice(2).split("/");
+    return segments.length >= 2 && segments.every((segment) => segment !== "." && segment !== ".." && DIRECTORY_SEGMENT.test(segment));
 }
 
 const localReadOnlyDirectories = z.array(z.string().refine(isProviderSubdirectory));
 const localDirectoryPolicy = z.object({
-  "autodev-filesystem": z.object({ localReadOnlyDirectories })
+    "autodev-filesystem": z.object({ localReadOnlyDirectories })
 });
 
 /**
 Load the canonical policy bundled with this Runtime generation. Source
 checkouts read their own declaration. Never load it from the active workspace.
 */
-export function localFilesystemReadOnlyDirectories(
-  runtimeSource: string,
-  home: string
-): string[] {
-  const source = realpathSync(runtimeSource);
-  const sourceRoot = resolveRuntimeSourceRoot(path.join(source, "mcp"));
-  const checkoutSource = path.join(sourceRoot, "runtime", "src");
-  const file = path.join(
-    source === checkoutSource ? sourceRoot : source,
-    PERMISSIONS_SOURCE
-  );
-  const contents = parseJsoncObject(readFileSync(file, "utf8"), file);
-  const policy = localDirectoryPolicy.parse(contents);
-  const userHome = realpathSync(home);
-  return policy["autodev-filesystem"].localReadOnlyDirectories.flatMap((directory) => {
-    const candidate = path.join(userHome, directory.slice(2));
-    // A provider directory redirected elsewhere is not in the declared subtree.
-    if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return [];
-    return realpathSync(candidate) === candidate ? [candidate] : [];
-  });
+export function localFilesystemReadOnlyDirectories(runtimeSource: string, home: string): string[] {
+    const source = realpathSync(runtimeSource);
+    const sourceRoot = resolveRuntimeSourceRoot(path.join(source, "mcp"));
+    const checkoutSource = path.join(sourceRoot, "runtime", "src");
+    const file = path.join(source === checkoutSource ? sourceRoot : source, PERMISSIONS_SOURCE);
+    const contents = parseJsoncObject(readFileSync(file, "utf8"), file);
+    const policy = localDirectoryPolicy.parse(contents);
+    const userHome = realpathSync(home);
+    return policy["autodev-filesystem"].localReadOnlyDirectories.flatMap((directory) => {
+        const candidate = path.join(userHome, directory.slice(2));
+        // A provider directory redirected elsewhere is not in the declared subtree.
+        if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return [];
+        return realpathSync(candidate) === candidate ? [candidate] : [];
+    });
 }
 
 type JsonRecord = Record<string, unknown>;
 
 function isJsonRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
 A stdio MCP server launch, in the shape every bridge's CLI config takes.
 */
 export interface StdioMcpServerLaunch {
-  readonly command: string;
-  readonly args: string[];
-  readonly env: Record<string, string>;
+    readonly command: string;
+    readonly args: string[];
+    readonly env: Record<string, string>;
 }
 
 export interface FilesystemScope {
-  /**
+    /**
   The turn's workspace: the only directory where the server may write.
   */
-  readonly workspace: string;
-  /**
+    readonly workspace: string;
+    /**
   Whether the turn is read-only; the server then offers only its reading tools.
   */
-  readonly readOnly: boolean;
-  /**
+    readonly readOnly: boolean;
+    /**
   The CODEX_HOME the launcher runs from; the bridge's own by default.
   */
-  readonly codexHome?: string;
-  /**
+    readonly codexHome?: string;
+    /**
   The user's own home, which a CLI's isolated HOME is not.
   */
-  readonly userHome?: string;
+    readonly userHome?: string;
 }
 
 function defaultCodexHome(): string {
-  return process.env.CODEX_HOME ?? path.join(homedir(), ".codex");
+    return process.env.CODEX_HOME ?? path.join(homedir(), ".codex");
 }
 
 /**
 Where the installer writes the bridge MCP catalogue under a CODEX_HOME.
 */
 export function bridgeMcpCataloguePath(codexHome: string): string {
-  return path.join(codexHome, "provider-runtime", "mcp-servers.json");
+    return path.join(codexHome, "provider-runtime", "mcp-servers.json");
 }
 
 /**
 The launch definition of every AutoDev MCP server, rendered by the
 installer from `.rulesync/mcp.jsonc`.
 */
-export function readBridgeMcpCatalogue(
-  codexHome: string = defaultCodexHome()
-): Record<string, JsonRecord> {
-  const cataloguePath = bridgeMcpCataloguePath(codexHome);
-  try {
-    const catalogue: unknown = JSON.parse(readFileSync(cataloguePath, "utf8"));
-    if (isJsonRecord(catalogue)) return catalogue as Record<string, JsonRecord>;
-  } catch {
-    /*
+export function readBridgeMcpCatalogue(codexHome: string = defaultCodexHome()): Record<string, JsonRecord> {
+    const cataloguePath = bridgeMcpCataloguePath(codexHome);
+    try {
+        const catalogue: unknown = JSON.parse(readFileSync(cataloguePath, "utf8"));
+        if (isJsonRecord(catalogue)) return catalogue as Record<string, JsonRecord>;
+    } catch {
+        /*
     reported below
     */
-  }
-  throw new Error(
-    `bridge MCP catalogue is missing or invalid: ${cataloguePath}; rerun scripts/install.sh`
-  );
+    }
+    throw new Error(`bridge MCP catalogue is missing or invalid: ${cataloguePath}; rerun scripts/install.sh`);
 }
 
 /**
 The `filesystem` server's launch for one turn, scoped to its workspace and sandbox.
 */
-export function filesystemMcpServer(
-  scope: FilesystemScope
-): StdioMcpServerLaunch {
-  if (!path.isAbsolute(scope.workspace))
-    throw new Error(
-      `the ${MCP_SERVER_FILESYSTEM} MCP server needs an absolute workspace; got "${scope.workspace}"`
-    );
-  return {
-    command: process.execPath,
-    args: [LAUNCHER, MCP_SERVER_FILESYSTEM],
-    env: {
-      CODEX_HOME: scope.codexHome ?? defaultCodexHome(),
-      HOME: scope.userHome ?? process.env.HOME ?? homedir(),
-      AUTODEV_REPO_ROOT: resolveRuntimeSourceRoot(
-        import.meta.dirname,
-        process.env.AUTODEV_REPO_ROOT
-      ),
-      AUTODEV_MCP_WORKSPACE: scope.workspace,
-      ...(scope.readOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" })
-    }
-  };
+export function filesystemMcpServer(scope: FilesystemScope): StdioMcpServerLaunch {
+    if (!path.isAbsolute(scope.workspace))
+        throw new Error(`the ${MCP_SERVER_FILESYSTEM} MCP server needs an absolute workspace; got "${scope.workspace}"`);
+    return {
+        command: process.execPath,
+        args: [LAUNCHER, MCP_SERVER_FILESYSTEM],
+        env: {
+            CODEX_HOME: scope.codexHome ?? defaultCodexHome(),
+            HOME: scope.userHome ?? process.env.HOME ?? homedir(),
+            AUTODEV_REPO_ROOT: resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT),
+            AUTODEV_MCP_WORKSPACE: scope.workspace,
+            ...(scope.readOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" })
+        }
+    };
 }

@@ -1,7 +1,4 @@
-import type {
-  ControlApiPromptVersionReference,
-  ControlApiPromptVersionsResponse
-} from "@simulatorlife/autodev-core";
+import type { ControlApiPromptVersionReference, ControlApiPromptVersionsResponse } from "@simulatorlife/autodev-core";
 
 /**
 The history the prompt page shows, and where it came from.
@@ -17,14 +14,14 @@ contract's answer is the only source for all three -- the page does not
 count revisions itself, and it does not decide which revisions exist.
 */
 export type PromptHistoryState =
-  | {
-      readonly status: "available";
-      readonly versions: readonly ControlApiPromptVersionReference[];
-      readonly hasMore: boolean;
-      readonly offset: number;
-      readonly limit: number;
-    }
-  | { readonly status: "unavailable"; readonly message: string };
+    | {
+          readonly status: "available";
+          readonly versions: readonly ControlApiPromptVersionReference[];
+          readonly hasMore: boolean;
+          readonly offset: number;
+          readonly limit: number;
+      }
+    | { readonly status: "unavailable"; readonly message: string };
 
 /**
 The history the page shows, from what the Control API answered.
@@ -33,28 +30,24 @@ The history the page shows, from what the Control API answered.
 from a repository whose Git cannot answer: one is a service that could not
 be read, the other is a repository with no history to read.
 */
-export function promptHistoryState(
-  data: ControlApiPromptVersionsResponse | null
-): PromptHistoryState {
-  if (data === null) {
+export function promptHistoryState(data: ControlApiPromptVersionsResponse | null): PromptHistoryState {
+    if (data === null) {
+        return {
+            status: "unavailable",
+            message: "Committed version history could not be loaded; the canonical working-tree source remains available."
+        };
+    }
+    if (data.status === "unavailable") {
+        return {
+            status: "unavailable",
+            message: "Git history is unavailable for this repository; the canonical working-tree source remains available."
+        };
+    }
     return {
-      status: "unavailable",
-      message:
-        "Committed version history could not be loaded; the canonical working-tree source remains available."
+        status: "available",
+        versions: data.versions,
+        hasMore: data.hasMore,
+        offset: data.offset,
+        limit: data.limit
     };
-  }
-  if (data.status === "unavailable") {
-    return {
-      status: "unavailable",
-      message:
-        "Git history is unavailable for this repository; the canonical working-tree source remains available."
-    };
-  }
-  return {
-    status: "available",
-    versions: data.versions,
-    hasMore: data.hasMore,
-    offset: data.offset,
-    limit: data.limit
-  };
 }

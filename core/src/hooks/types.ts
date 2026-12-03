@@ -15,18 +15,18 @@ declares it for the `codexcli` target; a contract that left it out could
 not describe the hooks AutoDev installs.
 */
 export type HookEvent =
-  | "sessionStart"
-  | "sessionEnd"
-  | "preToolUse"
-  | "postToolUse"
-  | "beforeSubmitPrompt"
-  | "stop"
-  | "stopCancelled"
-  | "permissionRequest"
-  | "subagentStart"
-  | "subagentStop"
-  | "preCompact"
-  | "postCompact";
+    | "sessionStart"
+    | "sessionEnd"
+    | "preToolUse"
+    | "postToolUse"
+    | "beforeSubmitPrompt"
+    | "stop"
+    | "stopCancelled"
+    | "permissionRequest"
+    | "subagentStart"
+    | "subagentStop"
+    | "preCompact"
+    | "postCompact";
 
 /**
 The same events, as a list.
@@ -38,18 +38,18 @@ it narrows, and the drift would be invisible until a declaration carried an
 event one of the two had never heard of.
 */
 export const HOOK_EVENTS: readonly HookEvent[] = [
-  "sessionStart",
-  "sessionEnd",
-  "preToolUse",
-  "postToolUse",
-  "beforeSubmitPrompt",
-  "stop",
-  "stopCancelled",
-  "permissionRequest",
-  "subagentStart",
-  "subagentStop",
-  "preCompact",
-  "postCompact"
+    "sessionStart",
+    "sessionEnd",
+    "preToolUse",
+    "postToolUse",
+    "beforeSubmitPrompt",
+    "stop",
+    "stopCancelled",
+    "permissionRequest",
+    "subagentStart",
+    "subagentStop",
+    "preCompact",
+    "postCompact"
 ];
 
 /**
@@ -60,14 +60,14 @@ says why, because a declaration the console cannot describe is a
 declaration the operator cannot act on.
 */
 export function isHookEvent(value: string): value is HookEvent {
-  return (HOOK_EVENTS as readonly string[]).includes(value);
+    return (HOOK_EVENTS as readonly string[]).includes(value);
 }
 
 export interface HookAction {
-  readonly type: "command";
-  readonly command: string;
-  readonly matcher?: string;
-  readonly statusMessage?: string;
+    readonly type: "command";
+    readonly command: string;
+    readonly matcher?: string;
+    readonly statusMessage?: string;
 }
 
 /**
@@ -78,9 +78,9 @@ decides who else an edit reaches: a shared event reaches every target and a
 target's own event reaches one.
 */
 export interface HookDefinition {
-  readonly event: HookEvent;
-  readonly origin: HookDeclarationOrigin;
-  readonly actions: readonly HookAction[];
+    readonly event: HookEvent;
+    readonly origin: HookDeclarationOrigin;
+    readonly actions: readonly HookAction[];
 }
 
 /**
@@ -103,16 +103,16 @@ partial list would be read as the whole list and would drop the actions it
 left out.
 */
 export interface HookEventDeclaration {
-  readonly event: HookEvent;
-  /**
+    readonly event: HookEvent;
+    /**
   Where this target's declaration of the event comes from.
   
   `shared` means every target inherits it; `target` means this target
   declares it alone. It is published because it decides who else an edit
   reaches, and the value alone does not say.
   */
-  readonly origin: HookDeclarationOrigin;
-  readonly actions: readonly HookAction[];
+    readonly origin: HookDeclarationOrigin;
+    readonly actions: readonly HookAction[];
 }
 
 /**
@@ -124,9 +124,9 @@ how RuleSync merges them. A target's own declaration of an event replaces
 the shared one for that event rather than adding to it.
 */
 export interface RuleSyncHooksState {
-  readonly source: ".rulesync/hooks.jsonc";
-  readonly valid: boolean | null;
-  /**
+    readonly source: ".rulesync/hooks.jsonc";
+    readonly valid: boolean | null;
+    /**
   Why the source is invalid; empty when it is valid or was not observed.
   
   Required rather than optional so that a caller cannot read `valid: false`
@@ -134,26 +134,26 @@ export interface RuleSyncHooksState {
   failed and what the parser objected to; reporting only the boolean made an
   operator hunt through the file for a fault the system had already located.
   */
-  readonly issues: readonly RuleSyncValidationIssue[];
-  /**
+    readonly issues: readonly RuleSyncValidationIssue[];
+    /**
   The target whose effective declaration this is.
   */
-  readonly target: string;
-  readonly events: readonly HookEventDeclaration[];
-  /**
+    readonly target: string;
+    readonly events: readonly HookEventDeclaration[];
+    /**
   The canonical declaration's exact source text, or null when it was not read.
   
   It travels with the events it belongs to rather than beside them, so the
   source a reader inspects and the declaration it describes are one read and
   not two that can straddle a change.
   */
-  readonly content: string | null;
-  /**
+    readonly content: string | null;
+    /**
   The sha256 of the canonical declaration's exact bytes, or null when it was
   not read.
   
   The revision names the declaration the events and the source text came
   from, so a reader can tell whether the two views describe the same bytes.
   */
-  readonly revision: string | null;
+    readonly revision: string | null;
 }

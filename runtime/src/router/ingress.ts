@@ -1,13 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import {
-  createServer,
-  type IncomingHttpHeaders,
-  type IncomingMessage,
-  request as httpRequest,
-  type Server,
-  type ServerResponse
-} from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
 import PQueue from "p-queue";
@@ -28,57 +21,50 @@ running delegated executions changes; it holds the worker's retirement.
 */
 export const WORKER_EXECUTIONS_MESSAGE = "autodev-router-worker-executions";
 export const SESSION_GENERATION_LOST = Symbol("session_generation_lost");
-export const SESSION_AFFINITY_UNAVAILABLE = Symbol(
-  "session_affinity_unavailable"
-);
-export type SessionAffinityFailure =
-  typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE;
+export const SESSION_AFFINITY_UNAVAILABLE = Symbol("session_affinity_unavailable");
+export type SessionAffinityFailure = typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE;
 
 const HOP_BY_HOP_HEADERS = [
-  "connection",
-  "proxy-connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade"
+    "connection",
+    "proxy-connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade"
 ];
 
 /**
 Forward end-to-end headers only, including Connection-nominated fields.
 */
 function endToEndHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
-  const result = { ...headers };
-  const connectionTokens = String(headers.connection ?? "")
-    .split(",")
-    .map((token) => token.trim().toLowerCase());
-  for (const token of [...HOP_BY_HOP_HEADERS, ...connectionTokens])
-    delete result[token];
-  return result;
+    const result = { ...headers };
+    const connectionTokens = String(headers.connection ?? "")
+        .split(",")
+        .map((token) => token.trim().toLowerCase());
+    for (const token of [...HOP_BY_HOP_HEADERS, ...connectionTokens]) delete result[token];
+    return result;
 }
 
 /**
 Runs operations one at a time in call order; a failed operation does not
 block the ones queued after it.
 */
-export function createSerialQueue(): <T>(
-  operation: () => Promise<T>
-) => Promise<T> {
-  const queue = new PQueue({ concurrency: 1 });
-  return <T>(operation: () => Promise<T>): Promise<T> =>
-    queue.add(operation) as Promise<T>;
+export function createSerialQueue(): <T>(operation: () => Promise<T>) => Promise<T> {
+    const queue = new PQueue({ concurrency: 1 });
+    return <T>(operation: () => Promise<T>): Promise<T> => queue.add(operation) as Promise<T>;
 }
 
 /**
 A worker's private listener; only the ingress owns the public port.
 */
 export interface RouterGenerationEndpoint {
-  id: string;
-  host: string;
-  port: number;
-  xacpxJournalVersion?: number;
+    id: string;
+    host: string;
+    port: number;
+    xacpxJournalVersion?: number;
 }
 
 /**
@@ -86,175 +72,161 @@ Every generation transition the ingress and its supervisor report. Restart
 and rollback name the generation whose release the new one runs.
 */
 export type RouterIngressEvent =
-  | { phase: "generation_activated"; generationId: string }
-  | { phase: "generation_retired"; generationId: string }
-  | {
-      phase: "generation_drain_deadline_expired";
-      generationId: string;
-      inFlight: number;
-    }
-  | {
-      phase: "generation_drain_held";
-      generationId: string;
-      inFlight: number;
-      activeExecutions: number;
-    }
-  | { phase: "successor_readiness_failed"; generationId: string }
-  | {
-      phase: "generation_worker_exited";
-      generationId: string;
-      exitCode: number | null;
-      signal: string | null;
-    }
-  | {
-      phase: "generation_restarted" | "generation_rolled_back";
-      generationId: string;
-      sourceGenerationId: string;
-    }
-  | { phase: "generation_restart_exhausted"; generationId: string }
-  | { phase: "client_disconnected"; generationId: string; requestId: string }
-  | {
-      phase: "backend_connection_failed";
-      generationId: string;
-      requestId: string;
-    };
+    | { phase: "generation_activated"; generationId: string }
+    | { phase: "generation_retired"; generationId: string }
+    | {
+          phase: "generation_drain_deadline_expired";
+          generationId: string;
+          inFlight: number;
+      }
+    | {
+          phase: "generation_drain_held";
+          generationId: string;
+          inFlight: number;
+          activeExecutions: number;
+      }
+    | { phase: "successor_readiness_failed"; generationId: string }
+    | {
+          phase: "generation_worker_exited";
+          generationId: string;
+          exitCode: number | null;
+          signal: string | null;
+      }
+    | {
+          phase: "generation_restarted" | "generation_rolled_back";
+          generationId: string;
+          sourceGenerationId: string;
+      }
+    | { phase: "generation_restart_exhausted"; generationId: string }
+    | { phase: "client_disconnected"; generationId: string; requestId: string }
+    | {
+          phase: "backend_connection_failed";
+          generationId: string;
+          requestId: string;
+      };
 
 interface Generation {
-  endpoint: RouterGenerationEndpoint;
-  state: "active" | "retiring" | "retired";
-  requests: Set<AbortController>;
-  sessions: Set<string>;
-  /**
+    endpoint: RouterGenerationEndpoint;
+    state: "active" | "retiring" | "retired";
+    requests: Set<AbortController>;
+    sessions: Set<string>;
+    /**
   Delegated executions (XACPX worker turns) the worker reports as running.
   They outlive any one RPC, so request accounting cannot see them.
   */
-  activeExecutions: number;
-  drainStartedAt?: number;
-  isDrainDeadlinePassed: boolean;
-  drainTimer?: NodeJS.Timeout;
-  retired: Promise<void>;
-  resolveRetired: () => void;
+    activeExecutions: number;
+    drainStartedAt?: number;
+    isDrainDeadlinePassed: boolean;
+    drainTimer?: NodeJS.Timeout;
+    retired: Promise<void>;
+    resolveRetired: () => void;
 }
 
 export interface GenerationRequestAdmission {
-  readonly generationId: string;
-  readonly signal: AbortSignal;
-  finish(): void;
+    readonly generationId: string;
+    readonly signal: AbortSignal;
+    finish(): void;
 }
 
 const MCP_SESSION_KEY_PREFIX = "mcp:";
-const ACP_SESSION_PATH_PATTERN =
-  /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|cancel))?$/u;
-const SESSION_AFFINITY_HEADERS: ReadonlyArray<
-  readonly [header: string, prefix: string]
-> = [
-  ["x-autodev-session-id", "autodev"],
-  ["session-id", "codex"],
-  ["x-codex-session-id", "codex"],
-  ["x-session-id", "codex"],
-  ["x-conversation-id", "codex"]
+const ACP_SESSION_PATH_PATTERN = /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|cancel))?$/u;
+const SESSION_AFFINITY_HEADERS: ReadonlyArray<readonly [header: string, prefix: string]> = [
+    ["x-autodev-session-id", "autodev"],
+    ["session-id", "codex"],
+    ["x-codex-session-id", "codex"],
+    ["x-session-id", "codex"],
+    ["x-conversation-id", "codex"]
 ];
 
 interface SessionAffinity {
-  key: string;
-  endsSession: boolean;
-  isMcp?: boolean;
+    key: string;
+    endsSession: boolean;
+    isMcp?: boolean;
 }
 
-function writeAffinityFailure(
-  response: ServerResponse,
-  failure: SessionAffinityFailure,
-  isMcp: boolean
-): void {
-  const isUnavailable = failure === SESSION_AFFINITY_UNAVAILABLE;
-  response.writeHead(isUnavailable ? 503 : isMcp ? 404 : 410, {
-    "content-type": "application/json",
-    "cache-control": "no-store"
-  });
-  const body = isUnavailable
-    ? { error: { code: "router_session_affinity_unavailable" } }
-    : isMcp
-      ? {
-          jsonrpc: "2.0",
-          error: { code: -32_001, message: "Session not found" },
-          id: null
-        }
-      : { error: { code: "router_session_generation_lost" } };
-  response.end(JSON.stringify(body));
+function writeAffinityFailure(response: ServerResponse, failure: SessionAffinityFailure, isMcp: boolean): void {
+    const isUnavailable = failure === SESSION_AFFINITY_UNAVAILABLE;
+    response.writeHead(isUnavailable ? 503 : isMcp ? 404 : 410, {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+    });
+    const body = isUnavailable
+        ? { error: { code: "router_session_affinity_unavailable" } }
+        : isMcp
+          ? {
+                jsonrpc: "2.0",
+                error: { code: -32_001, message: "Session not found" },
+                id: null
+            }
+          : { error: { code: "router_session_generation_lost" } };
+    response.end(JSON.stringify(body));
 }
 
-function headerValue(
-  headers: IncomingHttpHeaders,
-  name: string
-): string | null {
-  const raw = headers[name];
-  if (typeof raw === "string" && raw.trim().length > 0) return raw.trim();
-  if (Array.isArray(raw) && typeof raw[0] === "string" && raw[0].trim()) {
-    return raw[0].trim();
-  }
-  return null;
+function headerValue(headers: IncomingHttpHeaders, name: string): string | null {
+    const raw = headers[name];
+    if (typeof raw === "string" && raw.trim().length > 0) return raw.trim();
+    if (Array.isArray(raw) && typeof raw[0] === "string" && raw[0].trim()) {
+        return raw[0].trim();
+    }
+    return null;
 }
 
 function requestPathname(rawUrl: string | undefined): string {
-  try {
-    return new URL(rawUrl ?? "/", "http://127.0.0.1").pathname;
-  } catch {
-    return "/";
-  }
+    try {
+        return new URL(rawUrl ?? "/", "http://127.0.0.1").pathname;
+    } catch {
+        return "/";
+    }
 }
 
-function extractSessionAffinity(
-  request: IncomingMessage,
-  headers: IncomingHttpHeaders
-): SessionAffinity | null {
-  const pathname = requestPathname(request.url);
-  if (pathname === "/v1/acp/sessions" && request.method === "POST") {
-    const id = headerValue(headers, "x-autodev-session-id") ?? randomUUID();
-    headers["x-autodev-session-id"] = id;
-    return { key: `acp:${id}`, endsSession: false };
-  }
-  const acpMatch = ACP_SESSION_PATH_PATTERN.exec(pathname);
-  if (acpMatch) {
-    try {
-      const sessionId = decodeURIComponent(acpMatch[1] ?? "").trim();
-      if (sessionId) {
-        const isItemPath =
-          !pathname.endsWith("/prompt") && !pathname.endsWith("/cancel");
-        return {
-          key: `acp:${sessionId}`,
-          endsSession: request.method === "DELETE" && isItemPath
-        };
-      }
-    } catch {
-      /*
+function extractSessionAffinity(request: IncomingMessage, headers: IncomingHttpHeaders): SessionAffinity | null {
+    const pathname = requestPathname(request.url);
+    if (pathname === "/v1/acp/sessions" && request.method === "POST") {
+        const id = headerValue(headers, "x-autodev-session-id") ?? randomUUID();
+        headers["x-autodev-session-id"] = id;
+        return { key: `acp:${id}`, endsSession: false };
+    }
+    const acpMatch = ACP_SESSION_PATH_PATTERN.exec(pathname);
+    if (acpMatch) {
+        try {
+            const sessionId = decodeURIComponent(acpMatch[1] ?? "").trim();
+            if (sessionId) {
+                const isItemPath = !pathname.endsWith("/prompt") && !pathname.endsWith("/cancel");
+                return {
+                    key: `acp:${sessionId}`,
+                    endsSession: request.method === "DELETE" && isItemPath
+                };
+            }
+        } catch {
+            /*
       ignore invalid URI component
       */
+        }
     }
-  }
-  const mcpId = headerValue(headers, "mcp-session-id");
-  if (mcpId) {
-    return {
-      key: MCP_SESSION_KEY_PREFIX + mcpId,
-      endsSession: request.method === "DELETE",
-      isMcp: true
-    };
-  }
-  for (const [header, prefix] of SESSION_AFFINITY_HEADERS) {
-    const value = headerValue(headers, header);
-    if (!value) continue;
-    return {
-      key: `${prefix}:${value}`,
-      endsSession: false
-    };
-  }
-  return null;
+    const mcpId = headerValue(headers, "mcp-session-id");
+    if (mcpId) {
+        return {
+            key: MCP_SESSION_KEY_PREFIX + mcpId,
+            endsSession: request.method === "DELETE",
+            isMcp: true
+        };
+    }
+    for (const [header, prefix] of SESSION_AFFINITY_HEADERS) {
+        const value = headerValue(headers, header);
+        if (!value) continue;
+        return {
+            key: `${prefix}:${value}`,
+            endsSession: false
+        };
+    }
+    return null;
 }
 
 export interface RouterIngressOptions {
-  readinessTimeoutMs?: number;
-  retirementDrainTimeoutMs?: number;
-  executionDrainCeilingMs?: number;
-  onEvent?: (event: RouterIngressEvent) => void;
+    readinessTimeoutMs?: number;
+    retirementDrainTimeoutMs?: number;
+    executionDrainCeilingMs?: number;
+    onEvent?: (event: RouterIngressEvent) => void;
 }
 
 /**
@@ -264,723 +236,611 @@ The worker remains independently responsible for authentication, routing,
 request handling, Control API authorization and provider telemetry.
 */
 export class RouterIngress {
-  readonly server: Server;
-  private readonly generations = new Map<string, Generation>();
-  private readonly sessionGenerations = new Map<string, string>();
-  private sessionHistory?: SessionAffinityHistory;
-  private active: Generation | null = null;
-  private readonly serialized = createSerialQueue();
-  private readonly readinessTimeoutMs: number;
-  private readonly retirementDrainTimeoutMs: number;
-  private readonly executionDrainCeilingMs: number;
-  private readonly onEvent: (event: RouterIngressEvent) => void;
+    readonly server: Server;
+    private readonly generations = new Map<string, Generation>();
+    private readonly sessionGenerations = new Map<string, string>();
+    private sessionHistory?: SessionAffinityHistory;
+    private active: Generation | null = null;
+    private readonly serialized = createSerialQueue();
+    private readonly readinessTimeoutMs: number;
+    private readonly retirementDrainTimeoutMs: number;
+    private readonly executionDrainCeilingMs: number;
+    private readonly onEvent: (event: RouterIngressEvent) => void;
 
-  constructor(options: RouterIngressOptions = {}) {
-    this.readinessTimeoutMs = options.readinessTimeoutMs ?? 5000;
-    this.retirementDrainTimeoutMs =
-      options.retirementDrainTimeoutMs ?? DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS;
-    if (
-      !Number.isSafeInteger(this.retirementDrainTimeoutMs) ||
-      this.retirementDrainTimeoutMs < 1 ||
-      this.retirementDrainTimeoutMs > 2_147_483_647
-    ) {
-      throw new Error("Invalid ingress retirement drain timeout");
+    constructor(options: RouterIngressOptions = {}) {
+        this.readinessTimeoutMs = options.readinessTimeoutMs ?? 5000;
+        this.retirementDrainTimeoutMs = options.retirementDrainTimeoutMs ?? DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS;
+        if (
+            !Number.isSafeInteger(this.retirementDrainTimeoutMs) ||
+            this.retirementDrainTimeoutMs < 1 ||
+            this.retirementDrainTimeoutMs > 2_147_483_647
+        ) {
+            throw new Error("Invalid ingress retirement drain timeout");
+        }
+        this.executionDrainCeilingMs = options.executionDrainCeilingMs ?? DEFAULT_EXECUTION_DRAIN_CEILING_MS;
+        if (
+            !Number.isSafeInteger(this.executionDrainCeilingMs) ||
+            this.executionDrainCeilingMs < this.retirementDrainTimeoutMs ||
+            this.executionDrainCeilingMs > 2_147_483_647
+        ) {
+            throw new Error("Invalid ingress execution drain ceiling");
+        }
+        this.onEvent = options.onEvent ?? (() => undefined);
+        this.server = createServer((request, response) => this.forward(request, response));
+        // HTTP upgrades cannot be forwarded by the HTTP/SSE adapter. Refuse
+        // explicitly before admission rather than silently dropping the socket.
+        this.server.on("upgrade", (_request, socket) => {
+            socket.once("error", () => socket.destroy());
+            socket.end("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy());
+        });
+        this.server.keepAliveTimeout = 65_000;
+        this.server.headersTimeout = 66_000;
     }
-    this.executionDrainCeilingMs =
-      options.executionDrainCeilingMs ?? DEFAULT_EXECUTION_DRAIN_CEILING_MS;
-    if (
-      !Number.isSafeInteger(this.executionDrainCeilingMs) ||
-      this.executionDrainCeilingMs < this.retirementDrainTimeoutMs ||
-      this.executionDrainCeilingMs > 2_147_483_647
-    ) {
-      throw new Error("Invalid ingress execution drain ceiling");
+
+    listen(port: number, host: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const onError = (error: Error) => {
+                this.server.off("listening", onListening);
+                reject(error);
+            };
+            const onListening = () => {
+                this.server.off("error", onError);
+                resolve();
+            };
+            this.server.once("error", onError);
+            this.server.once("listening", onListening);
+            this.server.listen(port, host);
+        });
     }
-    this.onEvent = options.onEvent ?? (() => undefined);
-    this.server = createServer((request, response) =>
-      this.forward(request, response)
-    );
-    // HTTP upgrades cannot be forwarded by the HTTP/SSE adapter. Refuse
-    // explicitly before admission rather than silently dropping the socket.
-    this.server.on("upgrade", (_request, socket) => {
-      socket.once("error", () => socket.destroy());
-      socket.end(
-        "HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-        () => socket.destroy()
-      );
-    });
-    this.server.keepAliveTimeout = 65_000;
-    this.server.headersTimeout = 66_000;
-  }
 
-  listen(port: number, host: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const onError = (error: Error) => {
-        this.server.off("listening", onListening);
-        reject(error);
-      };
-      const onListening = () => {
-        this.server.off("error", onError);
-        resolve();
-      };
-      this.server.once("error", onError);
-      this.server.once("listening", onListening);
-      this.server.listen(port, host);
-    });
-  }
+    openSessionHistory(directory: string): void {
+        this.sessionHistory = new SessionAffinityHistory(directory);
+    }
 
-  openSessionHistory(directory: string): void {
-    this.sessionHistory = new SessionAffinityHistory(directory);
-  }
+    closeSessionHistory(): void {
+        this.sessionHistory?.close();
+    }
 
-  closeSessionHistory(): void {
-    this.sessionHistory?.close();
-  }
+    getStatus(): {
+        ready: boolean;
+        activeGenerationId: string | null;
+        generations: Array<{
+            id: string;
+            state: Generation["state"];
+            inFlight: number;
+            activeExecutions: number;
+        }>;
+    } {
+        return {
+            ready: this.active !== null,
+            activeGenerationId: this.active?.endpoint.id ?? null,
+            generations: Array.from(this.generations.values(), (generation) => ({
+                id: generation.endpoint.id,
+                state: generation.state,
+                inFlight: generation.requests.size,
+                activeExecutions: generation.activeExecutions
+            }))
+        };
+    }
 
-  getStatus(): {
-    ready: boolean;
-    activeGenerationId: string | null;
-    generations: Array<{
-      id: string;
-      state: Generation["state"];
-      inFlight: number;
-      activeExecutions: number;
-    }>;
-  } {
-    return {
-      ready: this.active !== null,
-      activeGenerationId: this.active?.endpoint.id ?? null,
-      generations: Array.from(this.generations.values(), (generation) => ({
-        id: generation.endpoint.id,
-        state: generation.state,
-        inFlight: generation.requests.size,
-        activeExecutions: generation.activeExecutions
-      }))
-    };
-  }
-
-  /**
+    /**
   Verify first, commit the selection, then switch and retire the previous worker.
   */
-  activateGeneration(
-    endpoint: RouterGenerationEndpoint,
-    commit?: (previousId: string | null) => void
-  ): Promise<string | null> {
-    return this.serialized(async () => {
-      if (
-        !endpoint.id ||
-        endpoint.host !== "127.0.0.1" ||
-        !Number.isSafeInteger(endpoint.port) ||
-        endpoint.port < 1 ||
-        endpoint.port > 65_535
-      )
-        throw new Error("Invalid router generation endpoint");
-      if (this.generations.has(endpoint.id))
-        throw new Error(`Router generation id already used: ${endpoint.id}`);
-      if (!(await this.probeReadiness(endpoint))) {
-        this.report({
-          phase: "successor_readiness_failed",
-          generationId: endpoint.id
+    activateGeneration(endpoint: RouterGenerationEndpoint, commit?: (previousId: string | null) => void): Promise<string | null> {
+        return this.serialized(async () => {
+            if (!endpoint.id || endpoint.host !== "127.0.0.1" || !Number.isSafeInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65_535)
+                throw new Error("Invalid router generation endpoint");
+            if (this.generations.has(endpoint.id)) throw new Error(`Router generation id already used: ${endpoint.id}`);
+            if (!(await this.probeReadiness(endpoint))) {
+                this.report({
+                    phase: "successor_readiness_failed",
+                    generationId: endpoint.id
+                });
+                throw new Error(`Router generation ${endpoint.id} is not ready`);
+            }
+            let resolveRetired!: () => void;
+            const retired = new Promise<void>((resolve) => {
+                resolveRetired = resolve;
+            });
+            const previous = this.active;
+            commit?.(previous?.endpoint.id ?? null);
+            const generation: Generation = {
+                endpoint: { ...endpoint },
+                state: "active",
+                requests: new Set(),
+                sessions: new Set(),
+                activeExecutions: 0,
+                isDrainDeadlinePassed: false,
+                retired,
+                resolveRetired
+            };
+            this.generations.set(endpoint.id, generation);
+            this.active = generation;
+            this.report({ phase: "generation_activated", generationId: endpoint.id });
+            if (previous) this.beginRetirement(previous);
+            return previous?.endpoint.id ?? null;
         });
-        throw new Error(`Router generation ${endpoint.id} is not ready`);
-      }
-      let resolveRetired!: () => void;
-      const retired = new Promise<void>((resolve) => {
-        resolveRetired = resolve;
-      });
-      const previous = this.active;
-      commit?.(previous?.endpoint.id ?? null);
-      const generation: Generation = {
-        endpoint: { ...endpoint },
-        state: "active",
-        requests: new Set(),
-        sessions: new Set(),
-        activeExecutions: 0,
-        isDrainDeadlinePassed: false,
-        retired,
-        resolveRetired
-      };
-      this.generations.set(endpoint.id, generation);
-      this.active = generation;
-      this.report({ phase: "generation_activated", generationId: endpoint.id });
-      if (previous) this.beginRetirement(previous);
-      return previous?.endpoint.id ?? null;
-    });
-  }
+    }
 
-  /**
+    /**
   Resolves after all admitted requests finish or are cancelled at the deadline.
   */
-  async waitForRetirement(generationId: string): Promise<void> {
-    const generation = this.generations.get(generationId);
-    if (!generation)
-      throw new Error(`Unknown router generation: ${generationId}`);
-    if (generation.state === "active")
-      throw new Error(
-        `Cannot retire active router generation: ${generationId}`
-      );
-    await generation.retired;
-  }
+    async waitForRetirement(generationId: string): Promise<void> {
+        const generation = this.generations.get(generationId);
+        if (!generation) throw new Error(`Unknown router generation: ${generationId}`);
+        if (generation.state === "active") throw new Error(`Cannot retire active router generation: ${generationId}`);
+        await generation.retired;
+    }
 
-  /**
+    /**
   The generation's worker is gone: stop admitting to it, flip readiness to
   unavailable if it was active, and cancel what it had admitted (those
   requests have no backend left) so it retires at once instead of answering
   502 until someone notices.
   */
-  failGeneration(generationId: string): void {
-    const generation = this.generations.get(generationId);
-    if (!generation || generation.state === "retired") return;
-    if (this.active === generation) this.active = null;
-    generation.state = "retiring";
-    this.expireGenerationSessions(generation);
-    for (const request of generation.requests) request.abort();
-    this.finishRetirement(generation);
-  }
-
-  private beginRetirement(generation: Generation): void {
-    generation.state = "retiring";
-    generation.drainStartedAt = performance.now();
-    if (generation.requests.size > 0 || generation.sessions.size > 0) {
-      generation.drainTimer = setTimeout(
-        () => this.onDrainDeadline(generation),
-        this.retirementDrainTimeoutMs
-      );
-      generation.drainTimer.unref();
+    failGeneration(generationId: string): void {
+        const generation = this.generations.get(generationId);
+        if (!generation || generation.state === "retired") return;
+        if (this.active === generation) this.active = null;
+        generation.state = "retiring";
+        this.expireGenerationSessions(generation);
+        for (const request of generation.requests) request.abort();
+        this.finishRetirement(generation);
     }
-    this.finishRetirement(generation);
-  }
 
-  /**
+    private beginRetirement(generation: Generation): void {
+        generation.state = "retiring";
+        generation.drainStartedAt = performance.now();
+        if (generation.requests.size > 0 || generation.sessions.size > 0) {
+            generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
+            generation.drainTimer.unref();
+        }
+        this.finishRetirement(generation);
+    }
+
+    /**
   At the ordinary drain deadline a generation whose worker still runs
   delegated executions keeps its sessions and requests: cancelling them
   would destroy child work that a coordinator on this generation is
   still watching. The hold ends when the executions settle or at the
   execution ceiling, whichever comes first.
   */
-  private onDrainDeadline(generation: Generation): void {
-    generation.isDrainDeadlinePassed = true;
-    const heldMs = performance.now() - (generation.drainStartedAt ?? 0);
-    const remainingMs = this.executionDrainCeilingMs - heldMs;
-    if (generation.activeExecutions > 0 && remainingMs > 0) {
-      this.report({
-        phase: "generation_drain_held",
-        generationId: generation.endpoint.id,
-        inFlight: generation.requests.size,
-        activeExecutions: generation.activeExecutions
-      });
-      generation.drainTimer = setTimeout(
-        () => this.expireDrain(generation),
-        remainingMs
-      );
-      generation.drainTimer.unref();
-      return;
+    private onDrainDeadline(generation: Generation): void {
+        generation.isDrainDeadlinePassed = true;
+        const heldMs = performance.now() - (generation.drainStartedAt ?? 0);
+        const remainingMs = this.executionDrainCeilingMs - heldMs;
+        if (generation.activeExecutions > 0 && remainingMs > 0) {
+            this.report({
+                phase: "generation_drain_held",
+                generationId: generation.endpoint.id,
+                inFlight: generation.requests.size,
+                activeExecutions: generation.activeExecutions
+            });
+            generation.drainTimer = setTimeout(() => this.expireDrain(generation), remainingMs);
+            generation.drainTimer.unref();
+            return;
+        }
+        this.expireDrain(generation);
     }
-    this.expireDrain(generation);
-  }
 
-  private expireDrain(generation: Generation): void {
-    if (generation.state !== "retiring") return;
-    clearTimeout(generation.drainTimer);
-    this.report({
-      phase: "generation_drain_deadline_expired",
-      generationId: generation.endpoint.id,
-      inFlight: generation.requests.size
-    });
-    this.expireGenerationSessions(generation);
-    for (const request of generation.requests) request.abort();
-    this.finishRetirement(generation);
-  }
+    private expireDrain(generation: Generation): void {
+        if (generation.state !== "retiring") return;
+        clearTimeout(generation.drainTimer);
+        this.report({
+            phase: "generation_drain_deadline_expired",
+            generationId: generation.endpoint.id,
+            inFlight: generation.requests.size
+        });
+        this.expireGenerationSessions(generation);
+        for (const request of generation.requests) request.abort();
+        this.finishRetirement(generation);
+    }
 
-  /**
+    /**
   The worker's report of its running delegated executions. Once a held
   generation's executions settle after its drain deadline, its remaining
   requests get one more ordinary drain period: a coordinator's long-poll
   watch is carrying the terminal result at that moment, and aborting it
   would report an unknown outcome for work that completed.
   */
-  setGenerationActiveExecutions(generationId: string, count: number): void {
-    const generation = this.generations.get(generationId);
-    if (
-      !generation ||
-      generation.state === "retired" ||
-      !Number.isSafeInteger(count) ||
-      count < 0
-    )
-      return;
-    generation.activeExecutions = count;
-    if (
-      count > 0 ||
-      generation.state !== "retiring" ||
-      !generation.isDrainDeadlinePassed
-    )
-      return;
-    clearTimeout(generation.drainTimer);
-    generation.drainTimer = setTimeout(
-      () => this.onDrainDeadline(generation),
-      this.retirementDrainTimeoutMs
-    );
-    generation.drainTimer.unref();
-  }
-
-  private expireGenerationSessions(generation: Generation): void {
-    // Unknown MCP IDs already receive 404. Keep other owners so caller-assigned
-    // identities cannot be mistaken for first use after the worker is gone.
-    for (const key of generation.sessions) {
-      if (this.sessionHistory || key.startsWith(MCP_SESSION_KEY_PREFIX)) {
-        this.sessionGenerations.delete(key);
-      }
+    setGenerationActiveExecutions(generationId: string, count: number): void {
+        const generation = this.generations.get(generationId);
+        if (!generation || generation.state === "retired" || !Number.isSafeInteger(count) || count < 0) return;
+        generation.activeExecutions = count;
+        if (count > 0 || generation.state !== "retiring" || !generation.isDrainDeadlinePassed) return;
+        clearTimeout(generation.drainTimer);
+        generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
+        generation.drainTimer.unref();
     }
-    generation.sessions.clear();
-  }
 
-  private admitRequest(generation: Generation): GenerationRequestAdmission {
-    const request = new AbortController();
-    generation.requests.add(request);
-    return {
-      generationId: generation.endpoint.id,
-      signal: request.signal,
-      finish: () => {
-        if (generation.requests.delete(request)) {
-          this.finishRetirement(generation);
+    private expireGenerationSessions(generation: Generation): void {
+        // Unknown MCP IDs already receive 404. Keep other owners so caller-assigned
+        // identities cannot be mistaken for first use after the worker is gone.
+        for (const key of generation.sessions) {
+            if (this.sessionHistory || key.startsWith(MCP_SESSION_KEY_PREFIX)) {
+                this.sessionGenerations.delete(key);
+            }
         }
-      }
-    };
-  }
-
-  private finishRetirement(generation: Generation): void {
-    if (
-      generation.state !== "retiring" ||
-      generation.requests.size > 0 ||
-      generation.sessions.size > 0
-    ) {
-      return;
+        generation.sessions.clear();
     }
-    clearTimeout(generation.drainTimer);
-    generation.state = "retired";
-    generation.resolveRetired();
-    this.report({
-      phase: "generation_retired",
-      generationId: generation.endpoint.id
-    });
-  }
 
-  /**
+    private admitRequest(generation: Generation): GenerationRequestAdmission {
+        const request = new AbortController();
+        generation.requests.add(request);
+        return {
+            generationId: generation.endpoint.id,
+            signal: request.signal,
+            finish: () => {
+                if (generation.requests.delete(request)) {
+                    this.finishRetirement(generation);
+                }
+            }
+        };
+    }
+
+    private finishRetirement(generation: Generation): void {
+        if (generation.state !== "retiring" || generation.requests.size > 0 || generation.sessions.size > 0) {
+            return;
+        }
+        clearTimeout(generation.drainTimer);
+        generation.state = "retired";
+        generation.resolveRetired();
+        this.report({
+            phase: "generation_retired",
+            generationId: generation.endpoint.id
+        });
+    }
+
+    /**
   The one telemetry sink for ingress and supervisor transitions.
   */
-  report(event: RouterIngressEvent): void {
-    try {
-      this.onEvent(event);
-    } catch {
-      /*
+    report(event: RouterIngressEvent): void {
+        try {
+            this.onEvent(event);
+        } catch {
+            /*
       telemetry must not break traffic
       */
-    }
-  }
-
-  private probeReadiness(endpoint: RouterGenerationEndpoint): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
-      const probe = httpRequest(
-        {
-          hostname: endpoint.host,
-          port: endpoint.port,
-          path: "/health/readiness",
-          method: "GET",
-          headers: { accept: "application/json", connection: "close" },
-          timeout: this.readinessTimeoutMs
-        },
-        (response) => {
-          const chunks: Buffer[] = [];
-          let size = 0;
-          response.on("data", (chunk: Buffer) => {
-            size += chunk.length;
-            if (size > 4096) {
-              probe.destroy();
-              return;
-            }
-            chunks.push(chunk);
-          });
-          response.once("end", () => {
-            try {
-              const body = JSON.parse(
-                Buffer.concat(chunks).toString("utf8")
-              ) as {
-                status?: string;
-                router?: string;
-                lifecycle?: { state?: string; draining?: boolean };
-              };
-              resolve(
-                response.statusCode === 200 &&
-                  body.status === "ready" &&
-                  body.router === "codex-model-router" &&
-                  body.lifecycle?.state === "ready" &&
-                  body.lifecycle.draining === false
-              );
-            } catch {
-              resolve(false);
-            }
-          });
-          response.once("error", () => resolve(false));
         }
-      );
-      probe.once("timeout", () => {
-        probe.destroy();
-        resolve(false);
-      });
-      probe.once("error", () => resolve(false));
-      probe.end();
-    });
-  }
-
-  private unpinSession(generation: Generation, key: string): void {
-    if (this.sessionGenerations.get(key) === generation.endpoint.id) {
-      if (!key.startsWith(MCP_SESSION_KEY_PREFIX)) {
-        this.sessionHistory?.forget(key);
-      }
-      this.sessionGenerations.delete(key);
     }
-    generation.sessions.delete(key);
-  }
 
-  private pinSession(generation: Generation, key: string): boolean {
-    if (generation.state === "retired") return false;
-    const previousId = this.sessionGenerations.get(key);
-    if (previousId) return previousId === generation.endpoint.id;
-    if (
-      this.sessionHistory &&
-      !key.startsWith(MCP_SESSION_KEY_PREFIX) &&
-      !this.sessionHistory.claim(key)
-    ) {
-      return false;
+    private probeReadiness(endpoint: RouterGenerationEndpoint): Promise<boolean> {
+        return new Promise<boolean>((resolve) => {
+            const probe = httpRequest(
+                {
+                    hostname: endpoint.host,
+                    port: endpoint.port,
+                    path: "/health/readiness",
+                    method: "GET",
+                    headers: { accept: "application/json", connection: "close" },
+                    timeout: this.readinessTimeoutMs
+                },
+                (response) => {
+                    const chunks: Buffer[] = [];
+                    let size = 0;
+                    response.on("data", (chunk: Buffer) => {
+                        size += chunk.length;
+                        if (size > 4096) {
+                            probe.destroy();
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    response.once("end", () => {
+                        try {
+                            const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                                status?: string;
+                                router?: string;
+                                lifecycle?: { state?: string; draining?: boolean };
+                            };
+                            resolve(
+                                response.statusCode === 200 &&
+                                    body.status === "ready" &&
+                                    body.router === "codex-model-router" &&
+                                    body.lifecycle?.state === "ready" &&
+                                    body.lifecycle.draining === false
+                            );
+                        } catch {
+                            resolve(false);
+                        }
+                    });
+                    response.once("error", () => resolve(false));
+                }
+            );
+            probe.once("timeout", () => {
+                probe.destroy();
+                resolve(false);
+            });
+            probe.once("error", () => resolve(false));
+            probe.end();
+        });
     }
-    this.sessionGenerations.set(key, generation.endpoint.id);
-    generation.sessions.add(key);
-    return true;
-  }
 
-  /**
+    private unpinSession(generation: Generation, key: string): void {
+        if (this.sessionGenerations.get(key) === generation.endpoint.id) {
+            if (!key.startsWith(MCP_SESSION_KEY_PREFIX)) {
+                this.sessionHistory?.forget(key);
+            }
+            this.sessionGenerations.delete(key);
+        }
+        generation.sessions.delete(key);
+    }
+
+    private pinSession(generation: Generation, key: string): boolean {
+        if (generation.state === "retired") return false;
+        const previousId = this.sessionGenerations.get(key);
+        if (previousId) return previousId === generation.endpoint.id;
+        if (this.sessionHistory && !key.startsWith(MCP_SESSION_KEY_PREFIX) && !this.sessionHistory.claim(key)) {
+            return false;
+        }
+        this.sessionGenerations.set(key, generation.endpoint.id);
+        generation.sessions.add(key);
+        return true;
+    }
+
+    /**
   Operator management must use the existing owner, never create affinity.
   */
-  admitXacpxOwnerControl(
-    coordinatorSession: string
-  ): GenerationRequestAdmission | null {
-    const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
-    const generation = id ? this.generations.get(id) : undefined;
-    return generation && generation.state !== "retired"
-      ? this.admitRequest(generation)
-      : null;
-  }
+    admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
+        const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
+        const generation = id ? this.generations.get(id) : undefined;
+        return generation && generation.state !== "retired" ? this.admitRequest(generation) : null;
+    }
 
-  /**
+    /**
   A lost coordinator can be re-registered only when durable admission
   evidence proves it never received a state-changing operation, or a
   compatible worker can restore its verified checkpoint. Invalidate
   that evidence before forwarding any possible mutation, not after its
   response: an uncertain RPC may already have executed.
   */
-  admitXacpxRequest(
-    coordinatorSession: string | null,
-    isClosingSession: boolean,
-    request?: {
-      readonly registrationWorkspace?: string;
-      readonly readOnly: boolean;
-      readonly checkpointAvailable?: boolean;
-      readonly checkpointVersion?: 1 | 2;
-      readonly journalExists?: boolean;
-    }
-  ): GenerationRequestAdmission | SessionAffinityFailure | null {
-    const key = coordinatorSession ? `xacpx:${coordinatorSession}` : null;
-    const history = this.sessionHistory;
-    try {
-      const registeredWorkspace = request?.registrationWorkspace;
-      const workspace =
-        registeredWorkspace && path.isAbsolute(registeredWorkspace)
-          ? realpathSync(registeredWorkspace)
-          : undefined;
-      const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
-      const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
-      const isJournalExists = request?.journalExists === true;
-      const canRestoreJournal = Boolean(
-        workspace &&
-        request?.checkpointAvailable === true &&
-        (this.active?.endpoint.xacpxJournalVersion ?? 0) >=
-          (request.checkpointVersion ?? 1) &&
-        this.active?.state === "active"
-      );
-      // A journal outlives both a closed affinity claim and a lost generation.
-      // Require verified registration before claiming a successor. An older
-      // empty-session marker cannot authorize a journal that is still leased,
-      // invalid, inaccessible, or bound to another workspace.
-      if (key && isJournalExists && (!pinned || pinned.state === "retired")) {
-        history?.invalidateIdleXacpx(key);
-        if (!canRestoreJournal) return SESSION_GENERATION_LOST;
-      }
-      const newlyClaimed =
-        key !== null &&
-        history &&
-        !history.has(key) &&
-        !this.sessionGenerations.has(key);
-      let generation = this.resolveTargetGeneration(
-        key ? { key, endsSession: isClosingSession } : null
-      );
-      if (
-        generation === SESSION_GENERATION_LOST &&
-        key &&
-        workspace &&
-        (isJournalExists
-          ? canRestoreJournal
-          : history?.isIdleXacpx(key, workspace)) &&
-        this.active?.state === "active"
-      ) {
-        generation = this.active;
-        this.sessionGenerations.set(key, generation.endpoint.id);
-        generation.sessions.add(key);
-      }
-      if (generation === null || typeof generation === "symbol")
-        return generation;
-      if (
-        isJournalExists &&
-        ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0)
-      )
-        return SESSION_AFFINITY_UNAVAILABLE;
-      if (key && history) {
-        if (newlyClaimed && workspace && !isJournalExists) {
-          history.markIdleXacpx(key, workspace);
-        } else if (
-          newlyClaimed ||
-          (!request?.readOnly &&
-            (!workspace || !history.isIdleXacpx(key, workspace)))
-        ) {
-          history.invalidateIdleXacpx(key);
+    admitXacpxRequest(
+        coordinatorSession: string | null,
+        isClosingSession: boolean,
+        request?: {
+            readonly registrationWorkspace?: string;
+            readonly readOnly: boolean;
+            readonly checkpointAvailable?: boolean;
+            readonly checkpointVersion?: 1 | 2;
+            readonly journalExists?: boolean;
         }
-      }
-      return this.admitRequest(generation);
-    } catch {
-      return SESSION_AFFINITY_UNAVAILABLE;
+    ): GenerationRequestAdmission | SessionAffinityFailure | null {
+        const key = coordinatorSession ? `xacpx:${coordinatorSession}` : null;
+        const history = this.sessionHistory;
+        try {
+            const registeredWorkspace = request?.registrationWorkspace;
+            const workspace = registeredWorkspace && path.isAbsolute(registeredWorkspace) ? realpathSync(registeredWorkspace) : undefined;
+            const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
+            const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
+            const isJournalExists = request?.journalExists === true;
+            const canRestoreJournal = Boolean(
+                workspace &&
+                request?.checkpointAvailable === true &&
+                (this.active?.endpoint.xacpxJournalVersion ?? 0) >= (request.checkpointVersion ?? 1) &&
+                this.active?.state === "active"
+            );
+            // A journal outlives both a closed affinity claim and a lost generation.
+            // Require verified registration before claiming a successor. An older
+            // empty-session marker cannot authorize a journal that is still leased,
+            // invalid, inaccessible, or bound to another workspace.
+            if (key && isJournalExists && (!pinned || pinned.state === "retired")) {
+                history?.invalidateIdleXacpx(key);
+                if (!canRestoreJournal) return SESSION_GENERATION_LOST;
+            }
+            const newlyClaimed = key !== null && history && !history.has(key) && !this.sessionGenerations.has(key);
+            let generation = this.resolveTargetGeneration(key ? { key, endsSession: isClosingSession } : null);
+            if (
+                generation === SESSION_GENERATION_LOST &&
+                key &&
+                workspace &&
+                (isJournalExists ? canRestoreJournal : history?.isIdleXacpx(key, workspace)) &&
+                this.active?.state === "active"
+            ) {
+                generation = this.active;
+                this.sessionGenerations.set(key, generation.endpoint.id);
+                generation.sessions.add(key);
+            }
+            if (generation === null || typeof generation === "symbol") return generation;
+            if (isJournalExists && ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0)) return SESSION_AFFINITY_UNAVAILABLE;
+            if (key && history) {
+                if (newlyClaimed && workspace && !isJournalExists) {
+                    history.markIdleXacpx(key, workspace);
+                } else if (newlyClaimed || (!request?.readOnly && (!workspace || !history.isIdleXacpx(key, workspace)))) {
+                    history.invalidateIdleXacpx(key);
+                }
+            }
+            return this.admitRequest(generation);
+        } catch {
+            return SESSION_AFFINITY_UNAVAILABLE;
+        }
     }
-  }
 
-  /**
+    /**
   Unpin a closed XACPX coordinator so a retiring generation can finish
   retirement immediately once no other requests or sessions remain.
   */
-  releaseXacpxCoordinator(
-    coordinatorSession: string,
-    generationId: string
-  ): void {
-    const generation = this.generations.get(generationId);
-    if (!generation) return;
-    this.unpinSession(generation, `xacpx:${coordinatorSession}`);
-    this.finishRetirement(generation);
-  }
-
-  private resolveTargetGeneration(
-    affinity: SessionAffinity | null
-  ): Generation | SessionAffinityFailure | null {
-    const target = this.active;
-    if (!affinity) return target;
-    const pinnedId = this.sessionGenerations.get(affinity.key);
-    if (pinnedId) {
-      const pinned = this.generations.get(pinnedId);
-      return pinned && pinned.state !== "retired"
-        ? pinned
-        : SESSION_GENERATION_LOST;
+    releaseXacpxCoordinator(coordinatorSession: string, generationId: string): void {
+        const generation = this.generations.get(generationId);
+        if (!generation) return;
+        this.unpinSession(generation, `xacpx:${coordinatorSession}`);
+        this.finishRetirement(generation);
     }
-    // MCP IDs are assigned by the worker and captured on its response.
-    if (affinity.isMcp) return SESSION_GENERATION_LOST;
-    try {
-      if (target && !affinity.endsSession) {
-        return this.pinSession(target, affinity.key)
-          ? target
-          : SESSION_GENERATION_LOST;
-      }
-      return this.sessionHistory?.has(affinity.key)
-        ? SESSION_GENERATION_LOST
-        : target;
-    } catch {
-      return SESSION_AFFINITY_UNAVAILABLE;
-    }
-  }
 
-  private captureResponseSessionAffinity(
-    generation: Generation,
-    requestAffinity: SessionAffinity | null,
-    upstreamHeaders: IncomingHttpHeaders,
-    statusCode: number,
-    pathname: string
-  ): SessionAffinityFailure | undefined {
-    const responseKeys: string[] = [];
-    const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
-    if (autodevId) {
-      responseKeys.push(
-        pathname.startsWith("/v1/acp/sessions")
-          ? `acp:${autodevId}`
-          : `autodev:${autodevId}`
-      );
-    }
-    const codexId = headerValue(upstreamHeaders, "x-codex-session-id");
-    if (codexId) responseKeys.push(`codex:${codexId}`);
-    const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
-    if (mcpId) responseKeys.push(MCP_SESSION_KEY_PREFIX + mcpId);
-
-    const ended =
-      headerValue(upstreamHeaders, "x-autodev-session-ended") === "1" ||
-      (statusCode >= 200 && statusCode < 300 && requestAffinity?.endsSession);
-
-    try {
-      if (ended) {
-        if (requestAffinity) this.unpinSession(generation, requestAffinity.key);
-        for (const key of responseKeys) this.unpinSession(generation, key);
-      } else {
-        for (const key of responseKeys) {
-          if (!this.pinSession(generation, key)) return SESSION_GENERATION_LOST;
+    private resolveTargetGeneration(affinity: SessionAffinity | null): Generation | SessionAffinityFailure | null {
+        const target = this.active;
+        if (!affinity) return target;
+        const pinnedId = this.sessionGenerations.get(affinity.key);
+        if (pinnedId) {
+            const pinned = this.generations.get(pinnedId);
+            return pinned && pinned.state !== "retired" ? pinned : SESSION_GENERATION_LOST;
         }
-      }
-    } catch {
-      return SESSION_AFFINITY_UNAVAILABLE;
+        // MCP IDs are assigned by the worker and captured on its response.
+        if (affinity.isMcp) return SESSION_GENERATION_LOST;
+        try {
+            if (target && !affinity.endsSession) {
+                return this.pinSession(target, affinity.key) ? target : SESSION_GENERATION_LOST;
+            }
+            return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
+        } catch {
+            return SESSION_AFFINITY_UNAVAILABLE;
+        }
     }
-  }
 
-  /**
+    private captureResponseSessionAffinity(
+        generation: Generation,
+        requestAffinity: SessionAffinity | null,
+        upstreamHeaders: IncomingHttpHeaders,
+        statusCode: number,
+        pathname: string
+    ): SessionAffinityFailure | undefined {
+        const responseKeys: string[] = [];
+        const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
+        if (autodevId) {
+            responseKeys.push(pathname.startsWith("/v1/acp/sessions") ? `acp:${autodevId}` : `autodev:${autodevId}`);
+        }
+        const codexId = headerValue(upstreamHeaders, "x-codex-session-id");
+        if (codexId) responseKeys.push(`codex:${codexId}`);
+        const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
+        if (mcpId) responseKeys.push(MCP_SESSION_KEY_PREFIX + mcpId);
+
+        const ended =
+            headerValue(upstreamHeaders, "x-autodev-session-ended") === "1" ||
+            (statusCode >= 200 && statusCode < 300 && requestAffinity?.endsSession);
+
+        try {
+            if (ended) {
+                if (requestAffinity) this.unpinSession(generation, requestAffinity.key);
+                for (const key of responseKeys) this.unpinSession(generation, key);
+            } else {
+                for (const key of responseKeys) {
+                    if (!this.pinSession(generation, key)) return SESSION_GENERATION_LOST;
+                }
+            }
+        } catch {
+            return SESSION_AFFINITY_UNAVAILABLE;
+        }
+    }
+
+    /**
   Forward a request directly to the active worker generation (used by the
   persistent Control API listener hosted beside the ingress public port).
   */
-  forwardControlRequest(
-    request: IncomingMessage,
-    response: ServerResponse
-  ): void {
-    if (!isControlApiPath(requestPathname(request.url))) {
-      response.writeHead(404, { "cache-control": "no-store" }).end();
-      return;
-    }
-    const headers = endToEndHeaders(request.headers);
-    this.forwardToGeneration(this.active, request, response, headers, null);
-  }
-
-  private forward(request: IncomingMessage, response: ServerResponse): void {
-    // The stable listener owns its readiness; ordinary health, Control API and
-    // model routes pass unchanged to the selected worker generation.
-    if (
-      request.method === "GET" &&
-      request.url === "/_autodev/ingress/readiness"
-    ) {
-      const status = this.getStatus();
-      response.writeHead(status.ready ? 200 : 503, {
-        "content-type": "application/json",
-        "cache-control": "no-store"
-      });
-      response.end(JSON.stringify(status));
-      return;
-    }
-    const headers = endToEndHeaders(request.headers);
-    const affinity = extractSessionAffinity(request, headers);
-    const generation = this.resolveTargetGeneration(affinity);
-    if (typeof generation === "symbol") {
-      writeAffinityFailure(response, generation, affinity?.isMcp === true);
-      return;
-    }
-    this.forwardToGeneration(generation, request, response, headers, affinity);
-  }
-
-  private forwardToGeneration(
-    generation: Generation | null,
-    request: IncomingMessage,
-    response: ServerResponse,
-    headers: IncomingHttpHeaders,
-    requestAffinity: SessionAffinity | null
-  ): void {
-    if (!generation) {
-      response.writeHead(503, {
-        "content-type": "application/json",
-        "retry-after": "1"
-      });
-      response.end(
-        JSON.stringify({ error: { code: "router_generation_unavailable" } })
-      );
-      return;
-    }
-    const pathname = requestPathname(request.url);
-    const requestIdHeader = headers["x-request-id"];
-    const requestId =
-      typeof requestIdHeader === "string" ? requestIdHeader : randomUUID();
-    headers["x-request-id"] = requestId;
-    let isBackendCompleted = false;
-    const backend = httpRequest(
-      {
-        hostname: generation.endpoint.host,
-        port: generation.endpoint.port,
-        method: request.method,
-        path: request.url,
-        headers
-      },
-      (upstream) => {
-        if (signal.aborted) {
-          upstream.destroy();
-          return;
+    forwardControlRequest(request: IncomingMessage, response: ServerResponse): void {
+        if (!isControlApiPath(requestPathname(request.url))) {
+            response.writeHead(404, { "cache-control": "no-store" }).end();
+            return;
         }
-        const statusCode = upstream.statusCode ?? 502;
-        const failure = this.captureResponseSessionAffinity(
-          generation,
-          requestAffinity,
-          upstream.headers,
-          statusCode,
-          pathname
-        );
-        if (failure) {
-          upstream.destroy();
-          writeAffinityFailure(
-            response,
-            failure,
-            requestAffinity?.isMcp === true
-          );
-          return;
+        const headers = endToEndHeaders(request.headers);
+        this.forwardToGeneration(this.active, request, response, headers, null);
+    }
+
+    private forward(request: IncomingMessage, response: ServerResponse): void {
+        // The stable listener owns its readiness; ordinary health, Control API and
+        // model routes pass unchanged to the selected worker generation.
+        if (request.method === "GET" && request.url === "/_autodev/ingress/readiness") {
+            const status = this.getStatus();
+            response.writeHead(status.ready ? 200 : 503, {
+                "content-type": "application/json",
+                "cache-control": "no-store"
+            });
+            response.end(JSON.stringify(status));
+            return;
         }
-        const responseHeaders = endToEndHeaders(upstream.headers);
-        response.writeHead(statusCode, responseHeaders);
-        upstream.pipe(response);
-        upstream.once("end", () => {
-          isBackendCompleted = true;
-        });
-        upstream.once("error", () => response.destroy());
-      }
-    );
-    const { signal, finish } = this.admitRequest(generation);
-    signal.addEventListener(
-      "abort",
-      () => {
-        backend.destroy();
-        // A response already flushed must not close a reused keep-alive socket.
-        if (!response.writableFinished) response.destroy();
-        finish();
-      },
-      { once: true }
-    );
-    request.once("aborted", () => backend.destroy());
-    response.once("close", () => {
-      if (!isBackendCompleted && !signal.aborted && !response.writableEnded)
-        this.report({
-          phase: "client_disconnected",
-          generationId: generation.endpoint.id,
-          requestId
-        });
-      backend.destroy();
-      finish();
-    });
-    backend.once("error", () => {
-      if (signal.aborted || response.destroyed) return;
-      if (response.headersSent) {
-        response.destroy();
-      } else {
-        this.report({
-          phase: "backend_connection_failed",
-          generationId: generation.endpoint.id,
-          requestId
-        });
-        response.writeHead(502, { "content-type": "application/json" });
-        response.end(
-          JSON.stringify({ error: { code: "router_backend_unavailable" } })
+        const headers = endToEndHeaders(request.headers);
+        const affinity = extractSessionAffinity(request, headers);
+        const generation = this.resolveTargetGeneration(affinity);
+        if (typeof generation === "symbol") {
+            writeAffinityFailure(response, generation, affinity?.isMcp === true);
+            return;
+        }
+        this.forwardToGeneration(generation, request, response, headers, affinity);
+    }
+
+    private forwardToGeneration(
+        generation: Generation | null,
+        request: IncomingMessage,
+        response: ServerResponse,
+        headers: IncomingHttpHeaders,
+        requestAffinity: SessionAffinity | null
+    ): void {
+        if (!generation) {
+            response.writeHead(503, {
+                "content-type": "application/json",
+                "retry-after": "1"
+            });
+            response.end(JSON.stringify({ error: { code: "router_generation_unavailable" } }));
+            return;
+        }
+        const pathname = requestPathname(request.url);
+        const requestIdHeader = headers["x-request-id"];
+        const requestId = typeof requestIdHeader === "string" ? requestIdHeader : randomUUID();
+        headers["x-request-id"] = requestId;
+        let isBackendCompleted = false;
+        const backend = httpRequest(
+            {
+                hostname: generation.endpoint.host,
+                port: generation.endpoint.port,
+                method: request.method,
+                path: request.url,
+                headers
+            },
+            (upstream) => {
+                if (signal.aborted) {
+                    upstream.destroy();
+                    return;
+                }
+                const statusCode = upstream.statusCode ?? 502;
+                const failure = this.captureResponseSessionAffinity(generation, requestAffinity, upstream.headers, statusCode, pathname);
+                if (failure) {
+                    upstream.destroy();
+                    writeAffinityFailure(response, failure, requestAffinity?.isMcp === true);
+                    return;
+                }
+                const responseHeaders = endToEndHeaders(upstream.headers);
+                response.writeHead(statusCode, responseHeaders);
+                upstream.pipe(response);
+                upstream.once("end", () => {
+                    isBackendCompleted = true;
+                });
+                upstream.once("error", () => response.destroy());
+            }
         );
-      }
-    });
-    request.pipe(backend);
-  }
+        const { signal, finish } = this.admitRequest(generation);
+        signal.addEventListener(
+            "abort",
+            () => {
+                backend.destroy();
+                // A response already flushed must not close a reused keep-alive socket.
+                if (!response.writableFinished) response.destroy();
+                finish();
+            },
+            { once: true }
+        );
+        request.once("aborted", () => backend.destroy());
+        response.once("close", () => {
+            if (!isBackendCompleted && !signal.aborted && !response.writableEnded)
+                this.report({
+                    phase: "client_disconnected",
+                    generationId: generation.endpoint.id,
+                    requestId
+                });
+            backend.destroy();
+            finish();
+        });
+        backend.once("error", () => {
+            if (signal.aborted || response.destroyed) return;
+            if (response.headersSent) {
+                response.destroy();
+            } else {
+                this.report({
+                    phase: "backend_connection_failed",
+                    generationId: generation.endpoint.id,
+                    requestId
+                });
+                response.writeHead(502, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: { code: "router_backend_unavailable" } }));
+            }
+        });
+        request.pipe(backend);
+    }
 }

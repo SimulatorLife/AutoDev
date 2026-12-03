@@ -1,10 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import {
-  illegibleText,
-  SWEEP_ROUTES,
-  waitForPageContent
-} from "./acceptance-helpers.ts";
+import { illegibleText, SWEEP_ROUTES, waitForPageContent } from "./acceptance-helpers.ts";
 
 /**
 Every text the Console renders is legible.
@@ -20,15 +16,12 @@ layer composited and every ancestor's opacity applied.
 const ROUTES = SWEEP_ROUTES;
 
 for (const path of ROUTES) {
-  test(`${path} renders legible text`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} renders legible text`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    const failures = await illegibleText(page, "main *, nav *");
+        const failures = await illegibleText(page, "main *, nav *");
 
-    expect(
-      failures,
-      `${path} renders text that is too faint to read: ${failures.join("; ")}`
-    ).toEqual([]);
-  });
+        expect(failures, `${path} renders text that is too faint to read: ${failures.join("; ")}`).toEqual([]);
+    });
 }

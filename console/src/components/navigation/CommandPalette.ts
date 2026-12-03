@@ -252,7 +252,9 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
                     return;
                 }
                 const body = data as Record<string, unknown>;
-                const unavailableSources: SearchSource[] = Array.isArray(body.unavailableSources) ? body.unavailableSources.filter(isSearchSource) : [];
+                const unavailableSources: SearchSource[] = Array.isArray(body.unavailableSources)
+                    ? body.unavailableSources.filter(isSearchSource)
+                    : [];
                 if (!response.ok && unavailableSources.length === 0) {
                     unavailableSources.push("endpoint");
                 }

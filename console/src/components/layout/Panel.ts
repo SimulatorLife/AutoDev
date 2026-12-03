@@ -53,8 +53,7 @@ A box inside another panel. It has no shadow of its own: stacking an
 elevation shadow inside an already elevated panel produces two competing
 edges and reads as a mistake rather than as nesting.
 */
-export const NESTED_PANEL_CLASS =
-  "rounded-lg border border-border bg-surface p-5";
+export const NESTED_PANEL_CLASS = "rounded-lg border border-border bg-surface p-5";
 
 /**
 The box a filter bar sits in. Denser than a list panel because it holds one

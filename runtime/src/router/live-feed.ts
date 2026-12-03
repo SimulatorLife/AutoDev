@@ -1,12 +1,4 @@
-export const LIVE_FEED_CATEGORIES = [
-  "routing",
-  "tools",
-  "hooks",
-  "skills",
-  "mcp",
-  "telemetry",
-  "runtime"
-] as const;
+export const LIVE_FEED_CATEGORIES = ["routing", "tools", "hooks", "skills", "mcp", "telemetry", "runtime"] as const;
 
 export type LiveFeedCategory = (typeof LIVE_FEED_CATEGORIES)[number];
 
@@ -26,86 +18,67 @@ per-record `lastSeenAt` fields; they remain current-state buckets
 used unchanged for the `All` view.
 */
 interface LiveFeedFields {
-  category: LiveFeedCategory;
-  type: string;
-  summary: string;
-  requestId?: string | null | undefined;
-  /**
+    category: LiveFeedCategory;
+    type: string;
+    summary: string;
+    requestId?: string | null | undefined;
+    /**
   Internal OTel correlation; local snapshots retain it, status output strips it.
   */
-  agent?: string | null | undefined;
-  provider?: string | null | undefined;
-  model?: string | null | undefined;
-  role?: string | null | undefined;
-  workspace?: string | null | undefined;
-  phase?: string | null | undefined;
-  outcome?: string | null | undefined;
-  status?: string | number | null | undefined;
-  failureClass?: string | null | undefined;
-  denialReason?: string | null | undefined;
-  spawnFailureReason?: string | null | undefined;
-  durationMs?: number | null | undefined;
-  durationSeconds?: number | null | undefined;
-  name?: string | null | undefined;
-  server?: string | null | undefined;
-  source?: string | null | undefined;
-  tool?: string | null | undefined;
-  skill?: string | null | undefined;
-  hook?: string | null | undefined;
-  handlerType?: string | null | undefined;
-  [key: string]: unknown;
+    agent?: string | null | undefined;
+    provider?: string | null | undefined;
+    model?: string | null | undefined;
+    role?: string | null | undefined;
+    workspace?: string | null | undefined;
+    phase?: string | null | undefined;
+    outcome?: string | null | undefined;
+    status?: string | number | null | undefined;
+    failureClass?: string | null | undefined;
+    denialReason?: string | null | undefined;
+    spawnFailureReason?: string | null | undefined;
+    durationMs?: number | null | undefined;
+    durationSeconds?: number | null | undefined;
+    name?: string | null | undefined;
+    server?: string | null | undefined;
+    source?: string | null | undefined;
+    tool?: string | null | undefined;
+    skill?: string | null | undefined;
+    hook?: string | null | undefined;
+    handlerType?: string | null | undefined;
+    [key: string]: unknown;
 }
 
 export interface LiveFeedEvent extends LiveFeedFields {
-  timestamp: string;
+    timestamp: string;
 }
 
 export interface LiveFeedRecordInput extends LiveFeedFields {
-  timestamp?: string | null | undefined;
+    timestamp?: string | null | undefined;
 }
 
-const PRESERVED_SCALAR_KEYS = [
-  "phase",
-  "outcome",
-  "status",
-  "failureClass",
-  "denialReason",
-  "spawnFailureReason"
-] as const;
+const PRESERVED_SCALAR_KEYS = ["phase", "outcome", "status", "failureClass", "denialReason", "spawnFailureReason"] as const;
 
-const PRESERVED_TEXT_KEYS = [
-  "agent",
-  "name",
-  "server",
-  "source",
-  "tool",
-  "skill",
-  "hook",
-  "handlerType"
-] as const;
+const PRESERVED_TEXT_KEYS = ["agent", "name", "server", "source", "tool", "skill", "hook", "handlerType"] as const;
 
 function safeText(value: unknown, fallback: string): string {
-  if (typeof value !== "string" || !value.trim()) return fallback;
-  return value.trim().slice(0, 240);
+    if (typeof value !== "string" || !value.trim()) return fallback;
+    return value.trim().slice(0, 240);
 }
 
 function optionalText(value: unknown): string | null {
-  return typeof value === "string" && value.trim()
-    ? value.trim().slice(0, 240)
-    : null;
+    return typeof value === "string" && value.trim() ? value.trim().slice(0, 240) : null;
 }
 
 function optionalScalar(value: unknown): string | number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return optionalText(value);
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  return null;
+    if (value === null || value === undefined) return null;
+    if (typeof value === "string") return optionalText(value);
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    return null;
 }
 
 function optionalDuration(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
-    return null;
-  return value;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+    return value;
 }
 
 /**
@@ -113,84 +86,67 @@ Returns the optional numeric detail fields used by the dashboard's
 Lookback aggregator. The keys are exposed so tests and other
 producers can iterate without copying the literal list.
 */
-export const LIVE_FEED_NUMERIC_KEYS = [
-  "durationMs",
-  "durationSeconds"
-] as const;
+export const LIVE_FEED_NUMERIC_KEYS = ["durationMs", "durationSeconds"] as const;
 
 export class LiveFeedRecorder {
-  private readonly events: LiveFeedEvent[] = [];
-  private readonly maxEvents: number;
+    private readonly events: LiveFeedEvent[] = [];
+    private readonly maxEvents: number;
 
-  constructor(maxEvents = 500) {
-    this.maxEvents =
-      Number.isFinite(maxEvents) && maxEvents > 0 ? Math.floor(maxEvents) : 500;
-  }
+    constructor(maxEvents = 500) {
+        this.maxEvents = Number.isFinite(maxEvents) && maxEvents > 0 ? Math.floor(maxEvents) : 500;
+    }
 
-  record(input: LiveFeedRecordInput): LiveFeedEvent {
-    const event: LiveFeedEvent = {
-      timestamp:
-        typeof input.timestamp === "string" && input.timestamp
-          ? input.timestamp
-          : new Date().toISOString(),
-      category: input.category,
-      type: safeText(input.type, "event"),
-      summary: safeText(input.summary, "Live telemetry event")
-    };
-    for (const key of [
-      "requestId",
-      "provider",
-      "model",
-      "role",
-      "workspace"
-    ] as const) {
-      const value = optionalText(input[key]);
-      if (value !== null) event[key] = value;
+    record(input: LiveFeedRecordInput): LiveFeedEvent {
+        const event: LiveFeedEvent = {
+            timestamp: typeof input.timestamp === "string" && input.timestamp ? input.timestamp : new Date().toISOString(),
+            category: input.category,
+            type: safeText(input.type, "event"),
+            summary: safeText(input.summary, "Live telemetry event")
+        };
+        for (const key of ["requestId", "provider", "model", "role", "workspace"] as const) {
+            const value = optionalText(input[key]);
+            if (value !== null) event[key] = value;
+        }
+        for (const key of PRESERVED_TEXT_KEYS) {
+            const value = optionalText(input[key]);
+            if (value !== null) event[key] = value;
+        }
+        for (const key of PRESERVED_SCALAR_KEYS) {
+            const value = optionalScalar(input[key]);
+            if (value !== null) (event as Record<string, unknown>)[key] = value;
+        }
+        for (const key of LIVE_FEED_NUMERIC_KEYS) {
+            const value = optionalDuration(input[key]);
+            if (value !== null) event[key] = value;
+        }
+        this.events.push(event);
+        while (this.events.length > this.maxEvents) this.events.shift();
+        return event;
     }
-    for (const key of PRESERVED_TEXT_KEYS) {
-      const value = optionalText(input[key]);
-      if (value !== null) event[key] = value;
-    }
-    for (const key of PRESERVED_SCALAR_KEYS) {
-      const value = optionalScalar(input[key]);
-      if (value !== null) (event as Record<string, unknown>)[key] = value;
-    }
-    for (const key of LIVE_FEED_NUMERIC_KEYS) {
-      const value = optionalDuration(input[key]);
-      if (value !== null) event[key] = value;
-    }
-    this.events.push(event);
-    while (this.events.length > this.maxEvents) this.events.shift();
-    return event;
-  }
 
-  getRecentEvents(
-    reversed = true,
-    includeAgentCorrelation = false
-  ): LiveFeedEvent[] {
-    const events = reversed ? [...this.events].reverse() : [...this.events];
-    if (includeAgentCorrelation) return events.map((event) => ({ ...event }));
-    return events.map(({ agent: _agent, ...event }) => event);
-  }
-
-  clear(): void {
-    this.events.length = 0;
-  }
-
-  restore(events: unknown[]): void {
-    this.clear();
-    if (!Array.isArray(events)) return;
-    for (const value of events) {
-      if (!value || typeof value !== "object") continue;
-      const input = value as Record<string, unknown>;
-      if (!LIVE_FEED_CATEGORIES.includes(input.category as LiveFeedCategory))
-        continue;
-      this.record({
-        ...input,
-        category: input.category as LiveFeedCategory,
-        type: String(input.type ?? "event"),
-        summary: String(input.summary ?? "Live telemetry event")
-      });
+    getRecentEvents(reversed = true, includeAgentCorrelation = false): LiveFeedEvent[] {
+        const events = reversed ? [...this.events].reverse() : [...this.events];
+        if (includeAgentCorrelation) return events.map((event) => ({ ...event }));
+        return events.map(({ agent: _agent, ...event }) => event);
     }
-  }
+
+    clear(): void {
+        this.events.length = 0;
+    }
+
+    restore(events: unknown[]): void {
+        this.clear();
+        if (!Array.isArray(events)) return;
+        for (const value of events) {
+            if (!value || typeof value !== "object") continue;
+            const input = value as Record<string, unknown>;
+            if (!LIVE_FEED_CATEGORIES.includes(input.category as LiveFeedCategory)) continue;
+            this.record({
+                ...input,
+                category: input.category as LiveFeedCategory,
+                type: String(input.type ?? "event"),
+                summary: String(input.summary ?? "Live telemetry event")
+            });
+        }
+    }
 }

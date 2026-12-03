@@ -13,14 +13,14 @@ boundary.
 */
 
 import type {
-  FleetSessionRow,
-  RecentSessionSummary,
-  SessionInvestigation,
-  SessionRouterProviderStats,
-  SessionThreadGap,
-  SessionThreadItem,
-  SessionThreadTurn,
-  SessionToolFailure
+    FleetSessionRow,
+    RecentSessionSummary,
+    SessionInvestigation,
+    SessionRouterProviderStats,
+    SessionThreadGap,
+    SessionThreadItem,
+    SessionThreadTurn,
+    SessionToolFailure
 } from "@simulatorlife/autodev-core";
 
 /**
@@ -28,22 +28,16 @@ The writable mirror of a published type.
 */
 export type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-export type MutableInvestigation = Omit<
-  Mutable<SessionInvestigation>,
-  "context"
-> & {
-  context: { ccc: number; cgc: number; lsp: number };
+export type MutableInvestigation = Omit<Mutable<SessionInvestigation>, "context"> & {
+    context: { ccc: number; cgc: number; lsp: number };
 };
 export type MutableTurn = Mutable<SessionThreadTurn>;
 export type MutableGap = Mutable<SessionThreadGap>;
 export type MutableItem = Mutable<SessionThreadItem>;
 export type MutableFailure = Mutable<SessionToolFailure>;
 export type MutableProviderStats = Mutable<SessionRouterProviderStats>;
-export type MutableFleetRow = Omit<
-  Mutable<FleetSessionRow>,
-  "routerSkipped" | "providers"
-> & {
-  routerSkipped: Record<string, number>;
-  providers: Record<string, number>;
+export type MutableFleetRow = Omit<Mutable<FleetSessionRow>, "routerSkipped" | "providers"> & {
+    routerSkipped: Record<string, number>;
+    providers: Record<string, number>;
 };
 export type MutableRecentSession = Mutable<RecentSessionSummary>;

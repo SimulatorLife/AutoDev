@@ -7,124 +7,114 @@ import { ExternalWorkspaceAdmissionsPanel } from "../../src/features/mcps/Extern
 import { McpGatewayPanel } from "../../src/features/mcps/McpGatewayPanel.ts";
 import { McpsView } from "../../src/features/mcps/McpsView.ts";
 import {
-  controlApiFailureCode,
-  fetchChatgptGoals,
-  fetchChatgptTunnel,
-  fetchExternalWorkspaceAdmissions,
-  fetchMcpRuntime,
-  fetchMcps
+    controlApiFailureCode,
+    fetchChatgptGoals,
+    fetchChatgptTunnel,
+    fetchExternalWorkspaceAdmissions,
+    fetchMcpRuntime,
+    fetchMcps
 } from "../../src/lib/server/control-api.ts";
-import {
-  ConsolePageShell,
-  controlApiCredentialUnavailable,
-  readNodeContext,
-  ResourceUnavailable
-} from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "MCPs"
+    title: "MCPs"
 };
 
 export default async function McpsPage({
-  searchParams
+    searchParams
 }: {
-  searchParams?: Promise<{
-    tunnel?: string | string[];
-    external?: string | string[];
-    goal?: string | string[];
-  }>;
+    searchParams?: Promise<{
+        tunnel?: string | string[];
+        external?: string | string[];
+        goal?: string | string[];
+    }>;
 } = {}): Promise<React.JSX.Element> {
-  const resolvedParameters = await searchParams;
-  const tunnelOutcome = resolvedParameters?.tunnel;
-  const externalOutcome = resolvedParameters?.external;
-  const goalOutcome = resolvedParameters?.goal;
-  const { section, config } = readNodeContext("/mcps");
-  if (!config) {
-    return React.createElement(
-      ConsolePageShell,
-      { section },
-      controlApiCredentialUnavailable("MCP server configuration")
-    );
-  }
-  // Reads fetched together: catalog, runtime evidence, tunnel status,
-  // external workspace admissions, and durable ChatGPT goals each keep their
-  // own authority.
-  const [result, runtimeResult, tunnelResult, externalResult, goalsResult] =
-    await Promise.all([
-      fetchMcps(config),
-      fetchMcpRuntime(config),
-      fetchChatgptTunnel(config),
-      fetchExternalWorkspaceAdmissions(config),
-      fetchChatgptGoals(config)
+    const resolvedParameters = await searchParams;
+    const tunnelOutcome = resolvedParameters?.tunnel;
+    const externalOutcome = resolvedParameters?.external;
+    const goalOutcome = resolvedParameters?.goal;
+    const { section, config } = readNodeContext("/mcps");
+    if (!config) {
+        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("MCP server configuration"));
+    }
+    // Reads fetched together: catalog, runtime evidence, tunnel status,
+    // external workspace admissions, and durable ChatGPT goals each keep their
+    // own authority.
+    const [result, runtimeResult, tunnelResult, externalResult, goalsResult] = await Promise.all([
+        fetchMcps(config),
+        fetchMcpRuntime(config),
+        fetchChatgptTunnel(config),
+        fetchExternalWorkspaceAdmissions(config),
+        fetchChatgptGoals(config)
     ]);
-  if (result.kind !== "ok") {
+    if (result.kind !== "ok") {
+        return React.createElement(
+            ConsolePageShell,
+            { section },
+            React.createElement(ResourceUnavailable, {
+                title: "MCP servers could not be loaded",
+                code: controlApiFailureCode(result),
+                message: result.message
+            })
+        );
+    }
+    const servers = result.data.servers;
+    // An unreadable observation read is not an empty observation. The page
+    // reports the evidence as unavailable rather than reporting no servers.
+    const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : null;
     return React.createElement(
-      ConsolePageShell,
-      { section },
-      React.createElement(ResourceUnavailable, {
-        title: "MCP servers could not be loaded",
-        code: controlApiFailureCode(result),
-        message: result.message
-      })
+        ConsolePageShell,
+        {
+            section,
+            counts: result.data.valid ? { MCPs: servers.length } : {}
+        },
+        tunnelOutcome === "ok" || tunnelOutcome === "failed"
+            ? React.createElement(
+                  "p",
+                  { role: "status" },
+                  tunnelOutcome === "ok"
+                      ? "ChatGPT tunnel settings updated."
+                      : "ChatGPT tunnel update failed; review status and installer diagnostics."
+              )
+            : null,
+        externalOutcome === "ok" || externalOutcome === "failed"
+            ? React.createElement(
+                  "p",
+                  { role: "status" },
+                  externalOutcome === "ok"
+                      ? "External workspace admission updated."
+                      : "External workspace admission update failed; verify the conversation digest, role, workspace path, and revision."
+              )
+            : null,
+        goalOutcome === "ok" || goalOutcome === "failed"
+            ? React.createElement(
+                  "p",
+                  { role: "status" },
+                  goalOutcome === "ok"
+                      ? "ChatGPT goal updated."
+                      : "ChatGPT goal update failed; refresh the page to confirm the latest revision and dispatch state."
+              )
+            : null,
+        // Gateway health comes first and stands alone: the optional ChatGPT tunnel
+        // is a client of the gateway, and losing it never disables local MCP access.
+        React.createElement(McpGatewayPanel, { gateway: result.data.gateway }),
+        React.createElement(ExternalWorkspaceAdmissionsPanel, {
+            admissions: externalResult.kind === "ok" ? externalResult.data : null,
+            roles: result.data.gateway.roles
+        }),
+        React.createElement(ChatgptGoalsPanel, {
+            goals: goalsResult.kind === "ok" ? goalsResult.data : null
+        }),
+        React.createElement(ChatgptTunnelPanel, {
+            status: tunnelResult.kind === "ok" ? tunnelResult.data : null
+        }),
+        React.createElement(McpsView, {
+            servers,
+            runtime,
+            sourceValidity: result.data.valid,
+            validationIssues: result.data.issues
+        })
     );
-  }
-  const servers = result.data.servers;
-  // An unreadable observation read is not an empty observation. The page
-  // reports the evidence as unavailable rather than reporting no servers.
-  const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : null;
-  return React.createElement(
-    ConsolePageShell,
-    {
-      section,
-      counts: result.data.valid ? { MCPs: servers.length } : {}
-    },
-    tunnelOutcome === "ok" || tunnelOutcome === "failed"
-      ? React.createElement(
-          "p",
-          { role: "status" },
-          tunnelOutcome === "ok"
-            ? "ChatGPT tunnel settings updated."
-            : "ChatGPT tunnel update failed; review status and installer diagnostics."
-        )
-      : null,
-    externalOutcome === "ok" || externalOutcome === "failed"
-      ? React.createElement(
-          "p",
-          { role: "status" },
-          externalOutcome === "ok"
-            ? "External workspace admission updated."
-            : "External workspace admission update failed; verify the conversation digest, role, workspace path, and revision."
-        )
-      : null,
-    goalOutcome === "ok" || goalOutcome === "failed"
-      ? React.createElement(
-          "p",
-          { role: "status" },
-          goalOutcome === "ok"
-            ? "ChatGPT goal updated."
-            : "ChatGPT goal update failed; refresh the page to confirm the latest revision and dispatch state."
-        )
-      : null,
-    // Gateway health comes first and stands alone: the optional ChatGPT tunnel
-    // is a client of the gateway, and losing it never disables local MCP access.
-    React.createElement(McpGatewayPanel, { gateway: result.data.gateway }),
-    React.createElement(ExternalWorkspaceAdmissionsPanel, {
-      admissions: externalResult.kind === "ok" ? externalResult.data : null,
-      roles: result.data.gateway.roles
-    }),
-    React.createElement(ChatgptGoalsPanel, {
-      goals: goalsResult.kind === "ok" ? goalsResult.data : null
-    }),
-    React.createElement(ChatgptTunnelPanel, {
-      status: tunnelResult.kind === "ok" ? tunnelResult.data : null
-    }),
-    React.createElement(McpsView, {
-      servers,
-      runtime,
-      sourceValidity: result.data.valid,
-      validationIssues: result.data.issues
-    })
-  );
 }

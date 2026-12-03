@@ -5,46 +5,42 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  checkAntigravity,
-  checkCocoIndex,
-  checkCodeGraphContext,
-  type DependencyDependencies,
-  type DependencyOptions,
-  installAntigravity,
-  installCocoIndex,
-  installCodeGraphContext,
-  installPythonLanguageServer,
-  resolveDependencyOptions
+    checkAntigravity,
+    checkCocoIndex,
+    checkCodeGraphContext,
+    type DependencyDependencies,
+    type DependencyOptions,
+    installAntigravity,
+    installCocoIndex,
+    installCodeGraphContext,
+    installPythonLanguageServer,
+    resolveDependencyOptions
 } from "@simulatorlife/autodev-runtime/platform/dependencies";
 
-function options(
-  overrides: Partial<DependencyOptions> = {}
-): DependencyOptions {
-  return {
-    cocoindexPackage: "cocoindex-code[full]==0.2.41",
-    codegraphcontextPackage: "codegraphcontext==0.6.13",
-    pythonLanguageServerPackage: "python-lsp-server==1.15.0",
-    skipCocoIndex: false,
-    skipCodeGraphContext: false,
-    skipLanguageServer: false,
-    skipPipx: false,
-    skipAntigravity: false,
-    updateAntigravity: false,
-    ...overrides
-  };
+function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions {
+    return {
+        cocoindexPackage: "cocoindex-code[full]==0.2.41",
+        codegraphcontextPackage: "codegraphcontext==0.6.13",
+        pythonLanguageServerPackage: "python-lsp-server==1.15.0",
+        skipCocoIndex: false,
+        skipCodeGraphContext: false,
+        skipLanguageServer: false,
+        skipPipx: false,
+        skipAntigravity: false,
+        updateAntigravity: false,
+        ...overrides
+    };
 }
 
-function dependencies(
-  overrides: Partial<DependencyDependencies> = {}
-): DependencyDependencies {
-  return {
-    commandPath: () => null,
-    capture: () => null,
-    run: () => 0,
-    fileExists: () => false,
-    platform: "linux",
-    ...overrides
-  };
+function dependencies(overrides: Partial<DependencyDependencies> = {}): DependencyDependencies {
+    return {
+        commandPath: () => null,
+        capture: () => null,
+        run: () => 0,
+        fileExists: () => false,
+        platform: "linux",
+        ...overrides
+    };
 }
 
 /**
@@ -55,313 +51,221 @@ shared resolvers, which look in `~/.local/bin` as well as on PATH -- so a
 check that meant to assert "missing" has to say where it is looking.
 */
 function emptyEnvironment(): NodeJS.ProcessEnv {
-  return { PATH: "", HOME: "/nonexistent-home" };
+    return { PATH: "", HOME: "/nonexistent-home" };
 }
 
 test("dependency options read the installer skip switches", () => {
-  assert.deepEqual(
-    resolveDependencyOptions({
-      AUTODEV_SKIP_COCOINDEX_INSTALL: "1",
-      AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL: "1",
-      AUTODEV_SKIP_LSP_INSTALL: "1",
-      AUTODEV_SKIP_PIPX_INSTALL: "1",
-      AUTODEV_SKIP_AGY_INSTALL: "1",
-      AUTODEV_UPDATE_AGY: "1",
-      AUTODEV_CODEGRAPHCONTEXT_BIN: "/custom/codegraphcontext"
-    }),
-    {
-      cocoindexPackage: "cocoindex-code[full]==0.2.41",
-      codegraphcontextPackage: "codegraphcontext==0.6.13",
-      pythonLanguageServerPackage: "python-lsp-server==1.15.0",
-      skipCocoIndex: true,
-      skipCodeGraphContext: true,
-      skipLanguageServer: true,
-      codegraphcontextBin: "/custom/codegraphcontext",
-      skipPipx: true,
-      skipAntigravity: true,
-      updateAntigravity: true
-    }
-  );
+    assert.deepEqual(
+        resolveDependencyOptions({
+            AUTODEV_SKIP_COCOINDEX_INSTALL: "1",
+            AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL: "1",
+            AUTODEV_SKIP_LSP_INSTALL: "1",
+            AUTODEV_SKIP_PIPX_INSTALL: "1",
+            AUTODEV_SKIP_AGY_INSTALL: "1",
+            AUTODEV_UPDATE_AGY: "1",
+            AUTODEV_CODEGRAPHCONTEXT_BIN: "/custom/codegraphcontext"
+        }),
+        {
+            cocoindexPackage: "cocoindex-code[full]==0.2.41",
+            codegraphcontextPackage: "codegraphcontext==0.6.13",
+            pythonLanguageServerPackage: "python-lsp-server==1.15.0",
+            skipCocoIndex: true,
+            skipCodeGraphContext: true,
+            skipLanguageServer: true,
+            codegraphcontextBin: "/custom/codegraphcontext",
+            skipPipx: true,
+            skipAntigravity: true,
+            updateAntigravity: true
+        }
+    );
 });
 
 test("Antigravity bootstraps once through the official installer and verifies the resolved binary", () => {
-  const environment = { HOME: "/home/test", PATH: "" };
-  const binary = join(environment.HOME, ".local", "bin", "agy");
-  let isInstalled = false;
-  const calls: string[][] = [];
-  const dependencies_ = dependencies({
-    commandPath: (command) => `/usr/bin/${command}`,
-    fileExists: (file) => isInstalled && file === binary,
-    capture: (command, arguments_, environment_) => {
-      assert.equal(command, binary);
-      assert.deepEqual(arguments_, ["--version"]);
-      assert.equal(environment_?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
-      return isInstalled ? "agy 1.5.15" : null;
-    },
-    run: (command, arguments_) => {
-      calls.push([command, ...arguments_]);
-      if (command.endsWith("/bash")) isInstalled = true;
-      return 0;
-    }
-  });
-  assert.equal(checkAntigravity(options(), dependencies_, environment), 1);
-  assert.equal(installAntigravity(options(), dependencies_, environment), 0);
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0]?.[0], "/usr/bin/curl");
-  assert.equal(calls[0]?.at(-1), "https://antigravity.google/cli/install.sh");
-  assert.equal(calls[1]?.[0], "/usr/bin/bash");
-  assert.equal(calls[1]?.[1], calls[0]?.at(-2));
-  assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
-  assert.equal(installAntigravity(options(), dependencies_, environment), 0);
-  assert.equal(calls.length, 2, "healthy installations are reused");
-  assert.equal(
-    installAntigravity(
-      options({ updateAntigravity: true }),
-      dependencies_,
-      environment
-    ),
-    0
-  );
-  assert.deepEqual(calls[2], [binary, "update"]);
+    const environment = { HOME: "/home/test", PATH: "" };
+    const binary = join(environment.HOME, ".local", "bin", "agy");
+    let isInstalled = false;
+    const calls: string[][] = [];
+    const dependencies_ = dependencies({
+        commandPath: (command) => `/usr/bin/${command}`,
+        fileExists: (file) => isInstalled && file === binary,
+        capture: (command, arguments_, environment_) => {
+            assert.equal(command, binary);
+            assert.deepEqual(arguments_, ["--version"]);
+            assert.equal(environment_?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+            return isInstalled ? "agy 1.5.15" : null;
+        },
+        run: (command, arguments_) => {
+            calls.push([command, ...arguments_]);
+            if (command.endsWith("/bash")) isInstalled = true;
+            return 0;
+        }
+    });
+    assert.equal(checkAntigravity(options(), dependencies_, environment), 1);
+    assert.equal(installAntigravity(options(), dependencies_, environment), 0);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]?.[0], "/usr/bin/curl");
+    assert.equal(calls[0]?.at(-1), "https://antigravity.google/cli/install.sh");
+    assert.equal(calls[1]?.[0], "/usr/bin/bash");
+    assert.equal(calls[1]?.[1], calls[0]?.at(-2));
+    assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
+    assert.equal(installAntigravity(options(), dependencies_, environment), 0);
+    assert.equal(calls.length, 2, "healthy installations are reused");
+    assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+    assert.deepEqual(calls[2], [binary, "update"]);
 });
 
 test("Antigravity overrides are operator-owned, and checks and skips never install", () => {
-  const environment = { HOME: "/home/test", AGY_CLI_PATH: "/custom/agy" };
-  const dependencies_ = dependencies({
-    fileExists: (file) => file === environment.AGY_CLI_PATH,
-    capture: () => "1.5.15",
-    run: () => {
-      assert.fail("must not install or update");
-    }
-  });
-  assert.equal(
-    installAntigravity(
-      options({ updateAntigravity: true }),
-      dependencies_,
-      environment
-    ),
-    0
-  );
-  assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
-  const absent = dependencies({ run: dependencies_.run });
-  assert.throws(
-    () => installAntigravity(options(), absent, environment),
-    /override is not runnable/
-  );
-  assert.equal(checkAntigravity(options(), absent, environment), 1);
-  assert.equal(
-    installAntigravity(options({ skipAntigravity: true }), absent, environment),
-    0
-  );
-  assert.equal(
-    checkAntigravity(options({ skipAntigravity: true }), absent, environment),
-    0
-  );
+    const environment = { HOME: "/home/test", AGY_CLI_PATH: "/custom/agy" };
+    const dependencies_ = dependencies({
+        fileExists: (file) => file === environment.AGY_CLI_PATH,
+        capture: () => "1.5.15",
+        run: () => {
+            assert.fail("must not install or update");
+        }
+    });
+    assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+    assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
+    const absent = dependencies({ run: dependencies_.run });
+    assert.throws(() => installAntigravity(options(), absent, environment), /override is not runnable/);
+    assert.equal(checkAntigravity(options(), absent, environment), 1);
+    assert.equal(installAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
+    assert.equal(checkAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
 });
 
 test("Antigravity installer fails closed on download or post-install verification failure", () => {
-  const environment = { HOME: "/home/test", PATH: "" };
-  const dependencies_ = dependencies({
-    commandPath: (command) => `/usr/bin/${command}`,
-    run: () => 1
-  });
-  assert.throws(
-    () => installAntigravity(options(), dependencies_, environment),
-    /download failed/
-  );
-  assert.throws(
-    () =>
-      installAntigravity(
-        options(),
-        { ...dependencies_, run: () => 0 },
-        environment
-      ),
-    /did not produce a runnable executable/
-  );
+    const environment = { HOME: "/home/test", PATH: "" };
+    const dependencies_ = dependencies({
+        commandPath: (command) => `/usr/bin/${command}`,
+        run: () => 1
+    });
+    assert.throws(() => installAntigravity(options(), dependencies_, environment), /download failed/);
+    assert.throws(() => installAntigravity(options(), { ...dependencies_, run: () => 0 }, environment), /did not produce a runnable executable/);
 });
 
 test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {
-  let isPipx = false;
-  const calls: string[][] = [];
-  const result = installCocoIndex(
-    options(),
-    dependencies({
-      commandPath: (command) =>
-        command === "brew"
-          ? "/opt/homebrew/bin/brew"
-          : command === "pipx" && isPipx
-            ? "/opt/homebrew/bin/pipx"
-            : null,
-      run: (command, arguments_) => {
-        calls.push([command, ...arguments_]);
-        if (command === "brew" || command.endsWith("/brew")) isPipx = true;
-        return 0;
-      }
-    })
-  );
-  assert.equal(result, 0);
-  assert.deepEqual(calls, [
-    ["/opt/homebrew/bin/brew", "install", "pipx"],
-    ["/opt/homebrew/bin/pipx", "ensurepath"],
-    ["/opt/homebrew/bin/pipx", "install", "cocoindex-code[full]==0.2.41"]
-  ]);
+    let isPipx = false;
+    const calls: string[][] = [];
+    const result = installCocoIndex(
+        options(),
+        dependencies({
+            commandPath: (command) =>
+                command === "brew" ? "/opt/homebrew/bin/brew" : command === "pipx" && isPipx ? "/opt/homebrew/bin/pipx" : null,
+            run: (command, arguments_) => {
+                calls.push([command, ...arguments_]);
+                if (command === "brew" || command.endsWith("/brew")) isPipx = true;
+                return 0;
+            }
+        })
+    );
+    assert.equal(result, 0);
+    assert.deepEqual(calls, [
+        ["/opt/homebrew/bin/brew", "install", "pipx"],
+        ["/opt/homebrew/bin/pipx", "ensurepath"],
+        ["/opt/homebrew/bin/pipx", "install", "cocoindex-code[full]==0.2.41"]
+    ]);
 });
 
 test("CodeGraphContext installation uses typed pipx and respects skip and bin override", () => {
-  assert.equal(
-    installCodeGraphContext(
-      options({ skipCodeGraphContext: true }),
-      dependencies()
-    ),
-    0
-  );
-  assert.equal(
-    installCodeGraphContext(
-      options({ codegraphcontextBin: "/opt/bin/codegraphcontext" }),
-      dependencies({ fileExists: (f) => f === "/opt/bin/codegraphcontext" })
-    ),
-    0
-  );
-  assert.throws(
-    () =>
-      installCodeGraphContext(
-        options({ codegraphcontextBin: "/missing/codegraphcontext" }),
-        dependencies({ fileExists: () => false })
-      ),
-    /missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN/
-  );
-  let isPipx = false;
-  const calls: string[][] = [];
-  const result = installCodeGraphContext(
-    options(),
-    dependencies({
-      commandPath: (command) =>
-        command === "brew"
-          ? "/opt/homebrew/bin/brew"
-          : command === "pipx" && isPipx
-            ? "/opt/homebrew/bin/pipx"
-            : null,
-      run: (command, arguments_) => {
-        calls.push([command, ...arguments_]);
-        if (command === "brew" || command.endsWith("/brew")) isPipx = true;
-        return 0;
-      }
-    })
-  );
-  assert.equal(result, 0);
-  assert.deepEqual(calls, [
-    ["/opt/homebrew/bin/brew", "install", "pipx"],
-    ["/opt/homebrew/bin/pipx", "ensurepath"],
-    ["/opt/homebrew/bin/pipx", "install", "codegraphcontext==0.6.13"]
-  ]);
+    assert.equal(installCodeGraphContext(options({ skipCodeGraphContext: true }), dependencies()), 0);
+    assert.equal(
+        installCodeGraphContext(
+            options({ codegraphcontextBin: "/opt/bin/codegraphcontext" }),
+            dependencies({ fileExists: (f) => f === "/opt/bin/codegraphcontext" })
+        ),
+        0
+    );
+    assert.throws(
+        () => installCodeGraphContext(options({ codegraphcontextBin: "/missing/codegraphcontext" }), dependencies({ fileExists: () => false })),
+        /missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN/
+    );
+    let isPipx = false;
+    const calls: string[][] = [];
+    const result = installCodeGraphContext(
+        options(),
+        dependencies({
+            commandPath: (command) =>
+                command === "brew" ? "/opt/homebrew/bin/brew" : command === "pipx" && isPipx ? "/opt/homebrew/bin/pipx" : null,
+            run: (command, arguments_) => {
+                calls.push([command, ...arguments_]);
+                if (command === "brew" || command.endsWith("/brew")) isPipx = true;
+                return 0;
+            }
+        })
+    );
+    assert.equal(result, 0);
+    assert.deepEqual(calls, [
+        ["/opt/homebrew/bin/brew", "install", "pipx"],
+        ["/opt/homebrew/bin/pipx", "ensurepath"],
+        ["/opt/homebrew/bin/pipx", "install", "codegraphcontext==0.6.13"]
+    ]);
 });
 
 test("macOS native installs replace a non-Apple clang from PATH", () => {
-  let installEnvironment: NodeJS.ProcessEnv | undefined;
-  const result = installCodeGraphContext(
-    options(),
-    dependencies({
-      commandPath: (command) =>
-        command === "pipx"
-          ? "/opt/homebrew/bin/pipx"
-          : command === "clang"
-            ? "/opt/homebrew/opt/llvm/bin/clang"
-            : null,
-      capture: (command) =>
-        command === "/opt/homebrew/opt/llvm/bin/clang"
-          ? "Homebrew clang version 18"
-          : null,
-      run: (_command, _arguments, environment) => {
-        installEnvironment = environment;
-        return 0;
-      },
-      fileExists: (filePath) =>
-        filePath === "/usr/bin/clang" || filePath === "/usr/bin/clang++",
-      platform: "darwin"
-    })
-  );
-  assert.equal(result, 0);
-  assert.equal(installEnvironment?.CC, "/usr/bin/clang");
-  assert.equal(installEnvironment?.CXX, "/usr/bin/clang++");
+    let installEnvironment: NodeJS.ProcessEnv | undefined;
+    const result = installCodeGraphContext(
+        options(),
+        dependencies({
+            commandPath: (command) =>
+                command === "pipx" ? "/opt/homebrew/bin/pipx" : command === "clang" ? "/opt/homebrew/opt/llvm/bin/clang" : null,
+            capture: (command) => (command === "/opt/homebrew/opt/llvm/bin/clang" ? "Homebrew clang version 18" : null),
+            run: (_command, _arguments, environment) => {
+                installEnvironment = environment;
+                return 0;
+            },
+            fileExists: (filePath) => filePath === "/usr/bin/clang" || filePath === "/usr/bin/clang++",
+            platform: "darwin"
+        })
+    );
+    assert.equal(result, 0);
+    assert.equal(installEnvironment?.CC, "/usr/bin/clang");
+    assert.equal(installEnvironment?.CXX, "/usr/bin/clang++");
 });
 
 test("Python language-server installation falls back to python user installs when Homebrew is absent", () => {
-  let isPipx = false;
-  const calls: string[][] = [];
-  const result = installPythonLanguageServer(
-    options(),
-    dependencies({
-      commandPath: (command) =>
-        command === "python3"
-          ? "/usr/bin/python3"
-          : command === "pipx" && isPipx
-            ? "/home/test/.local/bin/pipx"
-            : null,
-      run: (command, arguments_) => {
-        calls.push([command, ...arguments_]);
-        if (arguments_.join(" ") === "-m pip install --user pipx")
-          isPipx = true;
-        return 0;
-      }
-    })
-  );
-  assert.equal(result, 0);
-  assert.deepEqual(calls, [
-    ["/usr/bin/python3", "-m", "pip", "install", "--user", "pipx"],
-    ["/home/test/.local/bin/pipx", "ensurepath"],
-    ["/home/test/.local/bin/pipx", "install", "python-lsp-server==1.15.0"]
-  ]);
+    let isPipx = false;
+    const calls: string[][] = [];
+    const result = installPythonLanguageServer(
+        options(),
+        dependencies({
+            commandPath: (command) =>
+                command === "python3" ? "/usr/bin/python3" : command === "pipx" && isPipx ? "/home/test/.local/bin/pipx" : null,
+            run: (command, arguments_) => {
+                calls.push([command, ...arguments_]);
+                if (arguments_.join(" ") === "-m pip install --user pipx") isPipx = true;
+                return 0;
+            }
+        })
+    );
+    assert.equal(result, 0);
+    assert.deepEqual(calls, [
+        ["/usr/bin/python3", "-m", "pip", "install", "--user", "pipx"],
+        ["/home/test/.local/bin/pipx", "ensurepath"],
+        ["/home/test/.local/bin/pipx", "install", "python-lsp-server==1.15.0"]
+    ]);
 });
 
 test("dependency checks honor explicit skips and fail closed when tools are missing", () => {
-  assert.equal(
-    checkCocoIndex(options({ skipCocoIndex: true }), emptyEnvironment()),
-    0
-  );
-  assert.equal(checkCocoIndex(options(), emptyEnvironment()), 1);
-  assert.equal(
-    checkCodeGraphContext(
-      options({ skipCodeGraphContext: true }),
-      dependencies()
-    ),
-    0
-  );
-  assert.equal(
-    checkCodeGraphContext(options(), dependencies(), emptyEnvironment()),
-    1
-  );
-  assert.equal(
-    checkCodeGraphContext(
-      options({ codegraphcontextBin: "/custom/cgc" }),
-      dependencies({ fileExists: (f) => f === "/custom/cgc" })
-    ),
-    0
-  );
-  assert.equal(
-    checkCodeGraphContext(
-      options({ codegraphcontextBin: "/missing/cgc" }),
-      dependencies({ fileExists: () => false })
-    ),
-    1
-  );
+    assert.equal(checkCocoIndex(options({ skipCocoIndex: true }), emptyEnvironment()), 0);
+    assert.equal(checkCocoIndex(options(), emptyEnvironment()), 1);
+    assert.equal(checkCodeGraphContext(options({ skipCodeGraphContext: true }), dependencies()), 0);
+    assert.equal(checkCodeGraphContext(options(), dependencies(), emptyEnvironment()), 1);
+    assert.equal(checkCodeGraphContext(options({ codegraphcontextBin: "/custom/cgc" }), dependencies({ fileExists: (f) => f === "/custom/cgc" })), 0);
+    assert.equal(checkCodeGraphContext(options({ codegraphcontextBin: "/missing/cgc" }), dependencies({ fileExists: () => false })), 1);
 });
 
 test("the dependency checks find the pipx installs the MCP launcher finds", () => {
-  // pipx installs into `~/.local/bin`, which a shell profile puts on PATH and
-  // a bare process does not. The checks used to look at PATH alone, so they
-  // reported an installed tool as missing on a machine where the launcher
-  // started it every day.
-  const home = mkdtempSync(join(tmpdir(), "autodev-deps-home-"));
-  const bin = join(home, ".local", "bin");
-  mkdirSync(bin, { recursive: true });
-  for (const command of ["codegraphcontext", "ccc"]) {
-    writeFileSync(join(bin, command), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  }
-  const environment: NodeJS.ProcessEnv = { PATH: "", HOME: home };
-  assert.equal(
-    checkCodeGraphContext(options(), dependencies(), environment),
-    0
-  );
-  assert.equal(checkCocoIndex(options(), environment), 0);
-  rmSync(home, { recursive: true, force: true });
+    // pipx installs into `~/.local/bin`, which a shell profile puts on PATH and
+    // a bare process does not. The checks used to look at PATH alone, so they
+    // reported an installed tool as missing on a machine where the launcher
+    // started it every day.
+    const home = mkdtempSync(join(tmpdir(), "autodev-deps-home-"));
+    const bin = join(home, ".local", "bin");
+    mkdirSync(bin, { recursive: true });
+    for (const command of ["codegraphcontext", "ccc"]) {
+        writeFileSync(join(bin, command), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    }
+    const environment: NodeJS.ProcessEnv = { PATH: "", HOME: home };
+    assert.equal(checkCodeGraphContext(options(), dependencies(), environment), 0);
+    assert.equal(checkCocoIndex(options(), environment), 0);
+    rmSync(home, { recursive: true, force: true });
 });

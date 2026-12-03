@@ -21,49 +21,41 @@ The roles are the ones an operator reaches for: the things that take a
 click, a focus, a keystroke or a selection.
 */
 const CONTROL_ROLES = new Set([
-  "button",
-  "link",
-  "textbox",
-  "combobox",
-  "checkbox",
-  "radio",
-  "switch",
-  "slider",
-  "spinbutton",
-  "menuitem",
-  "tab",
-  "option"
+    "button",
+    "link",
+    "textbox",
+    "combobox",
+    "checkbox",
+    "radio",
+    "switch",
+    "slider",
+    "spinbutton",
+    "menuitem",
+    "tab",
+    "option"
 ]);
 
 const ROUTES = SWEEP_ROUTES;
 
 for (const path of ROUTES) {
-  test(`${path} names every control it renders`, async ({ page }) => {
-    await page.goto(path);
-    await waitForPageContent(page);
+    test(`${path} names every control it renders`, async ({ page }) => {
+        await page.goto(path);
+        await waitForPageContent(page);
 
-    // The tree the browser builds for assistive technology.
-    const client = await page.context().newCDPSession(page);
-    await client.send("Accessibility.enable");
-    const { nodes } = await client.send("Accessibility.getFullAXTree");
+        // The tree the browser builds for assistive technology.
+        const client = await page.context().newCDPSession(page);
+        await client.send("Accessibility.enable");
+        const { nodes } = await client.send("Accessibility.getFullAXTree");
 
-    const unnamed: string[] = [];
-    for (const node of nodes) {
-      const role = node.role?.value;
-      // A node the tree ignores is not a control the operator can meet.
-      if (
-        role === undefined ||
-        node.ignored === true ||
-        !CONTROL_ROLES.has(role)
-      )
-        continue;
-      const name = node.name?.value ?? "";
-      if (name.trim().length === 0) unnamed.push(role);
-    }
+        const unnamed: string[] = [];
+        for (const node of nodes) {
+            const role = node.role?.value;
+            // A node the tree ignores is not a control the operator can meet.
+            if (role === undefined || node.ignored === true || !CONTROL_ROLES.has(role)) continue;
+            const name = node.name?.value ?? "";
+            if (name.trim().length === 0) unnamed.push(role);
+        }
 
-    expect(
-      unnamed,
-      `${path} renders ${String(unnamed.length)} control(s) with no accessible name`
-    ).toEqual([]);
-  });
+        expect(unnamed, `${path} renders ${String(unnamed.length)} control(s) with no accessible name`).toEqual([]);
+    });
 }

@@ -20,24 +20,20 @@ requiring an exact-pinned string of the resolved lock.
 */
 
 export const EXPECTED_SCIENTIFIC_LOCK = Object.freeze({
-  python: ">=3.12,<3.14",
-  numpy: "2.3.5",
-  scipy: "1.17.0",
-  statsmodels: "0.14.6"
+    python: ">=3.12,<3.14",
+    numpy: "2.3.5",
+    scipy: "1.17.0",
+    statsmodels: "0.14.6"
 });
 
 export const EXPECTED_LOCK_TAG = Object.freeze(
-  `scipy-${EXPECTED_SCIENTIFIC_LOCK.scipy}/numpy-${EXPECTED_SCIENTIFIC_LOCK.numpy}/statsmodels-${EXPECTED_SCIENTIFIC_LOCK.statsmodels}`
+    `scipy-${EXPECTED_SCIENTIFIC_LOCK.scipy}/numpy-${EXPECTED_SCIENTIFIC_LOCK.numpy}/statsmodels-${EXPECTED_SCIENTIFIC_LOCK.statsmodels}`
 );
 
 /**
 Library-version tokens the Runtime is willing to honour.
 */
-export const ACCEPTED_LIBRARY_TOKENS = Object.freeze([
-  "scipy",
-  "numpy",
-  "statsmodels"
-]);
+export const ACCEPTED_LIBRARY_TOKENS = Object.freeze(["scipy", "numpy", "statsmodels"]);
 
 /**
 Runtime-callable representation of the §4 worked A/B fixture. The
@@ -46,22 +42,22 @@ the orientation (positive == candidate wins) the same way for both the
 completion primary and the clarity guardrail.
 */
 export interface PlaytestStatisticFixture {
-  readonly schema: "autodev-playtest-statistic-fixture-v1";
-  readonly description: string;
-  readonly expectedLibraryVersion: string;
-  readonly expectedResamples: number;
-  readonly expectedConfidenceLevel: number;
-  readonly expectedSeed: number;
-  readonly expectedMethods: readonly string[];
-  readonly primary: PlaytestStatisticFixtureArm;
-  readonly guardrail: PlaytestStatisticFixtureArm;
+    readonly schema: "autodev-playtest-statistic-fixture-v1";
+    readonly description: string;
+    readonly expectedLibraryVersion: string;
+    readonly expectedResamples: number;
+    readonly expectedConfidenceLevel: number;
+    readonly expectedSeed: number;
+    readonly expectedMethods: readonly string[];
+    readonly primary: PlaytestStatisticFixtureArm;
+    readonly guardrail: PlaytestStatisticFixtureArm;
 }
 
 export interface PlaytestStatisticFixtureArm {
-  readonly metricId: string;
-  readonly pairedDifferences: readonly number[];
-  readonly expectedInterval: {
-    readonly lower: number;
-    readonly upper: number;
-  };
+    readonly metricId: string;
+    readonly pairedDifferences: readonly number[];
+    readonly expectedInterval: {
+        readonly lower: number;
+        readonly upper: number;
+    };
 }
