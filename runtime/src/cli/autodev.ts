@@ -26,6 +26,8 @@ import {
   EXTERNAL_SUBCOMMAND_USAGE,
   EXTERNAL_SUBCOMMANDS,
   GATEWAY_COMMANDS,
+  GOALS_SUBCOMMAND_USAGE,
+  GOALS_SUBCOMMANDS,
   type GatewayCommandBackend
 } from "./gateway.ts";
 import {
@@ -296,6 +298,9 @@ function usage(): void {
       "    check-tasks, check-tools, check-xacpx",
       ...EXTERNAL_SUBCOMMANDS.map(
         (subcommand) => `    ${EXTERNAL_SUBCOMMAND_USAGE[subcommand]}`
+      ),
+      ...GOALS_SUBCOMMANDS.map(
+        (subcommand) => `    ${GOALS_SUBCOMMAND_USAGE[subcommand]}`
       ),
       "",
       'XACPX recovery (after "xacpx"):',

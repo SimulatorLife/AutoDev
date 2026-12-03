@@ -67,6 +67,10 @@ import {
   controlApiWorkspacePatchRequestSchema,
   type ControlApiWorkspacePatchResponse,
   type ControlApiWorkspacesResponse,
+  CHATGPT_GOALS_CONTROL_PATH,
+  CHATGPT_GOALS_SCHEMA_ID,
+  chatgptGoalOperatorMutationSchema,
+  type ChatgptGoalsStatus,
   EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
   EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
   externalWorkspaceAdmissionMutationSchema,
@@ -167,6 +171,7 @@ import {
   WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
+import { createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
 import {
   admitExternalWorkspace,
   ExternalWorkspaceAdmissionError,
@@ -174,6 +179,7 @@ import {
   revokeExternalWorkspace,
   toBindingView
 } from "../mcp/external-workspace-admission.ts";
+import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
@@ -7246,6 +7252,166 @@ async function externalWorkspaceAdmissionsRoute(
   return true;
 }
 
+function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
+  const store = createChatgptGoalStore(
+    path.join(mcpGatewayDirectory(codexHome), "goals")
+  );
+  let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"] = [];
+  try {
+    bindings = readExternalWorkspaceState(codexHome).bindings;
+  } catch {
+    bindings = [];
+  }
+  const records = store.listOperatorGoals(bindings);
+  return {
+    schema: CHATGPT_GOALS_SCHEMA_ID,
+    observedAt: new Date().toISOString(),
+    automaticContinuationTransport: "unqualified",
+    userConfirmedContinuationTransport: "qualified",
+    goals: records.map((entry) => ({
+      recordKey: entry.recordKey,
+      recordVersion: entry.recordVersion,
+      orphaned: entry.orphaned,
+      conversationKey: entry.conversationKey,
+      role: entry.role,
+      workspace: entry.workspace,
+      workspaceLabel: entry.workspaceLabel,
+      revision: entry.revision,
+      id: entry.goal.id,
+      title: entry.goal.title,
+      description: entry.goal.description,
+      status: entry.goal.status,
+      acceptanceCriteria: entry.goal.acceptanceCriteria,
+      remainingWork: entry.goal.remainingWork,
+      requiredChecks: entry.goal.requiredChecks,
+      progressPercent: entry.goal.progressPercent,
+      progressSummary: entry.goal.progressSummary,
+      reportedEvidence: entry.goal.evidence,
+      verifiedChecks: entry.goal.verifiedChecks,
+      verification: entry.verification,
+      checkpoints: entry.goal.checkpoints,
+      budget: entry.goal.budget,
+      observedUsage: {
+        continuationsDispatched:
+          entry.goal.observedUsage.continuationsDispatched,
+        consecutiveNoProgress: entry.goal.observedUsage.consecutiveNoProgress,
+        consecutiveFailures: entry.goal.observedUsage.consecutiveFailures,
+        activeElapsedMs: entry.goal.observedUsage.activeElapsedMs,
+        lastResumedAt: entry.goal.observedUsage.lastResumedAt,
+        lastDispatchAt: entry.goal.observedUsage.lastDispatchAt
+      },
+      remainingBudget: entry.remainingBudget,
+      stopReason: entry.goal.stopReason,
+      inFlightDispatch: entry.goal.inFlightDispatch,
+      recentDispatches: entry.goal.recentDispatches,
+      createdAt: entry.goal.createdAt,
+      updatedAt: entry.goal.updatedAt
+    }))
+  };
+}
+
+async function chatgptGoalsRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  actor: ControlApiActor,
+  method: string,
+  options: ControlApiRequestOptions
+): Promise<boolean> {
+  const home = process.env.HOME?.trim() || homedir();
+  const codexHome =
+    options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
+  const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
+    auditMutation({
+      actor: actor.actor,
+      actorVerified: true,
+      role: actor.role,
+      action: "update_chatgpt_goals",
+      resource: CHATGPT_GOALS_CONTROL_PATH,
+      outcome,
+      changes: null,
+      ...(reason && { reason })
+    });
+  if (method === "GET") {
+    try {
+      sendJson(response, 200, chatgptGoalsView(codexHome), {
+        "cache-control": "no-store",
+        vary: CONTROL_VARY_HEADER
+      });
+    } catch {
+      sendControlError(
+        response,
+        503,
+        "autodev_chatgpt_goals_unavailable",
+        "ChatGPT goal state is unavailable or invalid."
+      );
+    }
+    return true;
+  }
+  if (method !== "POST") {
+    response.setHeader("allow", "GET, POST");
+    sendControlError(
+      response,
+      405,
+      "autodev_control_api_method_not_allowed",
+      "ChatGPT goal controls require POST."
+    );
+    return true;
+  }
+  if (actor.role !== "operator") {
+    audit("denied", "operator_required");
+    sendControlError(
+      response,
+      403,
+      "autodev_control_api_forbidden",
+      "ChatGPT goal controls require an operator."
+    );
+    return true;
+  }
+  const parsed = await readControlApiJsonObject(request, 32_768);
+  if (!parsed.ok) {
+    audit("error", parsed.code);
+    sendControlError(response, parsed.status, parsed.code, parsed.message);
+    return true;
+  }
+  const mutation = chatgptGoalOperatorMutationSchema.safeParse(parsed.body);
+  if (!mutation.success) {
+    audit("error", "invalid_body");
+    sendControlError(
+      response,
+      400,
+      "autodev_control_api_invalid_body",
+      "Invalid ChatGPT goal mutation."
+    );
+    return true;
+  }
+  try {
+    const store = createChatgptGoalStore(
+      path.join(mcpGatewayDirectory(codexHome), "goals")
+    );
+    const { reason, ...action } = mutation.data;
+    store.applyOperatorAction({
+      ...action,
+      ...(reason !== undefined && { reason })
+    });
+    audit("ok");
+    sendJson(response, 200, chatgptGoalsView(codexHome), {
+      "cache-control": "no-store",
+      vary: CONTROL_VARY_HEADER
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "ChatGPT goal update failed.";
+    const status = /revision changed|busy/u.test(message)
+      ? 409
+      : /not found/u.test(message)
+        ? 404
+        : 400;
+    audit("error", "goal_action_failed");
+    sendControlError(response, status, "autodev_chatgpt_goal_action_failed", message);
+  }
+  return true;
+}
+
 export async function handleControlApiRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -7266,6 +7432,8 @@ export async function handleControlApiRequest(
       method,
       options
     );
+  if (pathname === CHATGPT_GOALS_CONTROL_PATH)
+    return chatgptGoalsRoute(request, response, actor, method, options);
   if (
     (await workspaceVisualPlaytestTargetsRoute(
       request,

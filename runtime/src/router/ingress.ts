@@ -16,6 +16,12 @@ import { isControlApiPath } from "./control-plane-config.ts";
 import { SessionAffinityHistory } from "./session-affinity-history.ts";
 
 const DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS = 30_000;
+/**
+Upper bound on how long a retiring generation's running delegated executions
+may hold it past the ordinary drain deadline. Matches the Router's longest
+upstream turn, so a turn admitted just before cutover can finish.
+*/
+const DEFAULT_EXECUTION_DRAIN_CEILING_MS = 7_200_000;
 export const SESSION_GENERATION_LOST = Symbol("session_generation_lost");
 export const SESSION_AFFINITY_UNAVAILABLE = Symbol(
   "session_affinity_unavailable"
@@ -82,6 +88,12 @@ export type RouterIngressEvent =
       generationId: string;
       inFlight: number;
     }
+  | {
+      phase: "generation_drain_held";
+      generationId: string;
+      inFlight: number;
+      activeExecutions: number;
+    }
   | { phase: "successor_readiness_failed"; generationId: string }
   | {
       phase: "generation_worker_exited";
@@ -107,6 +119,13 @@ interface Generation {
   state: "active" | "retiring" | "retired";
   requests: Set<AbortController>;
   sessions: Set<string>;
+  /**
+  Delegated executions (XACPX worker turns) the worker reports as running.
+  They outlive any one RPC, so request accounting cannot see them.
+  */
+  activeExecutions: number;
+  drainStartedAt?: number;
+  isDrainDeadlinePassed: boolean;
   drainTimer?: NodeJS.Timeout;
   retired: Promise<void>;
   resolveRetired: () => void;
@@ -229,6 +248,7 @@ function extractSessionAffinity(
 export interface RouterIngressOptions {
   readinessTimeoutMs?: number;
   retirementDrainTimeoutMs?: number;
+  executionDrainCeilingMs?: number;
   onEvent?: (event: RouterIngressEvent) => void;
 }
 
@@ -247,6 +267,7 @@ export class RouterIngress {
   private readonly serialized = createSerialQueue();
   private readonly readinessTimeoutMs: number;
   private readonly retirementDrainTimeoutMs: number;
+  private readonly executionDrainCeilingMs: number;
   private readonly onEvent: (event: RouterIngressEvent) => void;
 
   constructor(options: RouterIngressOptions = {}) {
@@ -259,6 +280,15 @@ export class RouterIngress {
       this.retirementDrainTimeoutMs > 2_147_483_647
     ) {
       throw new Error("Invalid ingress retirement drain timeout");
+    }
+    this.executionDrainCeilingMs =
+      options.executionDrainCeilingMs ?? DEFAULT_EXECUTION_DRAIN_CEILING_MS;
+    if (
+      !Number.isSafeInteger(this.executionDrainCeilingMs) ||
+      this.executionDrainCeilingMs < this.retirementDrainTimeoutMs ||
+      this.executionDrainCeilingMs > 2_147_483_647
+    ) {
+      throw new Error("Invalid ingress execution drain ceiling");
     }
     this.onEvent = options.onEvent ?? (() => undefined);
     this.server = createServer((request, response) =>
@@ -308,6 +338,7 @@ export class RouterIngress {
       id: string;
       state: Generation["state"];
       inFlight: number;
+      activeExecutions: number;
     }>;
   } {
     return {
@@ -316,7 +347,8 @@ export class RouterIngress {
       generations: Array.from(this.generations.values(), (generation) => ({
         id: generation.endpoint.id,
         state: generation.state,
-        inFlight: generation.requests.size
+        inFlight: generation.requests.size,
+        activeExecutions: generation.activeExecutions
       }))
     };
   }
@@ -357,6 +389,8 @@ export class RouterIngress {
         state: "active",
         requests: new Set(),
         sessions: new Set(),
+        activeExecutions: 0,
+        isDrainDeadlinePassed: false,
         retired,
         resolveRetired
       };
@@ -400,20 +434,75 @@ export class RouterIngress {
 
   private beginRetirement(generation: Generation): void {
     generation.state = "retiring";
+    generation.drainStartedAt = performance.now();
     if (generation.requests.size > 0 || generation.sessions.size > 0) {
-      generation.drainTimer = setTimeout(() => {
-        this.report({
-          phase: "generation_drain_deadline_expired",
-          generationId: generation.endpoint.id,
-          inFlight: generation.requests.size
-        });
-        this.expireGenerationSessions(generation);
-        for (const request of generation.requests) request.abort();
-        this.finishRetirement(generation);
-      }, this.retirementDrainTimeoutMs);
+      generation.drainTimer = setTimeout(
+        () => this.onDrainDeadline(generation),
+        this.retirementDrainTimeoutMs
+      );
       generation.drainTimer.unref();
     }
     this.finishRetirement(generation);
+  }
+
+  /**
+  At the ordinary drain deadline a generation whose worker still runs
+  delegated executions keeps its sessions and requests: cancelling them
+  would destroy child work that a coordinator on this generation is
+  still watching. The hold ends when the executions settle or at the
+  execution ceiling, whichever comes first.
+  */
+  private onDrainDeadline(generation: Generation): void {
+    generation.isDrainDeadlinePassed = true;
+    const heldMs = performance.now() - (generation.drainStartedAt ?? 0);
+    const remainingMs = this.executionDrainCeilingMs - heldMs;
+    if (generation.activeExecutions > 0 && remainingMs > 0) {
+      this.report({
+        phase: "generation_drain_held",
+        generationId: generation.endpoint.id,
+        inFlight: generation.requests.size,
+        activeExecutions: generation.activeExecutions
+      });
+      generation.drainTimer = setTimeout(
+        () => this.expireDrain(generation),
+        remainingMs
+      );
+      generation.drainTimer.unref();
+      return;
+    }
+    this.expireDrain(generation);
+  }
+
+  private expireDrain(generation: Generation): void {
+    if (generation.state !== "retiring") return;
+    clearTimeout(generation.drainTimer);
+    this.report({
+      phase: "generation_drain_deadline_expired",
+      generationId: generation.endpoint.id,
+      inFlight: generation.requests.size
+    });
+    this.expireGenerationSessions(generation);
+    for (const request of generation.requests) request.abort();
+    this.finishRetirement(generation);
+  }
+
+  /**
+  The worker's report of its running delegated executions. Once a held
+  generation's executions settle after its drain deadline, it retires
+  through the ordinary expiry path at once.
+  */
+  setGenerationActiveExecutions(generationId: string, count: number): void {
+    const generation = this.generations.get(generationId);
+    if (!generation || generation.state === "retired") return;
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    generation.activeExecutions = count;
+    if (
+      count === 0 &&
+      generation.state === "retiring" &&
+      generation.isDrainDeadlinePassed
+    ) {
+      this.expireDrain(generation);
+    }
   }
 
   private expireGenerationSessions(generation: Generation): void {

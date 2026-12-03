@@ -72,7 +72,9 @@ import {
   externalMcpBackend,
   hasExternalMcpProfile
 } from "../mcp/chatgpt-filesystem-sandbox.ts";
+import { GOAL_UI_TOOL } from "../mcp/chatgpt-goal-ui.ts";
 import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
+import { verifyLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { readBridgeMcpCatalogue } from "../mcp/filesystem-server.ts";
 import {
@@ -87,10 +89,8 @@ import {
   publishedGatewayCallObservations,
   readMcpGatewayObservations
 } from "../mcp/gateway-observations.ts";
-import {
-  listPaginatedMcpTools,
-  probeLiveToolListing
-} from "../mcp/tool-discovery.ts";
+import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
+import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
   resolveCommandOnPath,
@@ -1406,19 +1406,11 @@ export async function verifyPublishedInventory(
         ...config,
         mcpServers: { [role]: surface }
       });
-      const listing = await probeLiveToolListing(endpoint, key);
-      if (listing.status !== "ok")
-        throw new Error(
-          `Live MCP inventory for '${role}' could not be listed (${listing.status})`
-        );
-      const actual = [...listing.tools].sort(compareStrings);
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-        const missing = expected.filter((tool) => !actual.includes(tool));
-        // Never log unknown upstream tool definitions or credentials.
-        throw new Error(
-          `Live MCP inventory mismatch for '${role}' (missing: ${missing.join(", ") || "none"}; unexpected or duplicate tools: ${actual.filter((tool, index) => !expected.includes(tool) || (index > 0 && actual[index - 1] === tool)).length})`
-        );
-      }
+      const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
+      const approvedUiTool = control?.tools.includes(GOAL_UI_TOOL)
+        ? control.toolPrefix + GOAL_UI_TOOL
+        : undefined;
+      await verifyLiveMcpInventory(endpoint, key, expected, approvedUiTool);
     })
   );
 }

@@ -4,10 +4,13 @@ import test from "node:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import {
+  GOAL_CONTINUE_BRIDGE_TOOL,
+  GOAL_CONTINUE_TOOL,
   GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_NAME,
+  GOAL_UI_STATUS_TOOL,
   GOAL_UI_TOOL,
   GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
@@ -91,6 +94,62 @@ test("installer inventory preserves the app-only diagnostic claim metadata", asy
       /claim metadata/u
     );
   }
+});
+
+test("installer inventory preserves the model-only read-only diagnostic status contract", async () => {
+  const name = "workspace__" + GOAL_UI_STATUS_TOOL;
+  const { tools } = await fixture().listTools();
+  const descriptor = {
+    name,
+    inputSchema: { type: "object" } as const,
+    outputSchema: { type: "object" } as const,
+    annotations: { readOnlyHint: true },
+    _meta: { ui: { visibility: ["model"] } }
+  };
+  const verify = (statusTool: typeof descriptor) =>
+    verifyApprovedMcpInventory(
+      fixture({ listTools: async () => ({ tools: [...tools, statusTool] }) }),
+      [...expectedTools, name],
+      toolName
+    );
+  await verify(descriptor);
+  await assert.rejects(
+    verify({ ...descriptor, _meta: { ui: { visibility: ["app"] } } }),
+    /status contract/u
+  );
+  await assert.rejects(
+    verify({ ...descriptor, annotations: { readOnlyHint: false } }),
+    /status contract/u
+  );
+});
+
+test("installer inventory requires the reviewed continuation widget and app-only bridge", async () => {
+  const { tools } = await fixture().listTools();
+  const request = {
+    name: "workspace__" + GOAL_CONTINUE_TOOL,
+    inputSchema: { type: "object" } as const,
+    _meta: { ui: { resourceUri: GOAL_UI_URI } }
+  };
+  const bridge = {
+    name: "workspace__" + GOAL_CONTINUE_BRIDGE_TOOL,
+    inputSchema: { type: "object" } as const,
+    _meta: { ui: { visibility: ["app"] } }
+  };
+  const verify = (toolsUnderTest: typeof tools) =>
+    verifyApprovedMcpInventory(
+      fixture({ listTools: async () => ({ tools: [...tools, ...toolsUnderTest] }) }),
+      [...expectedTools, request.name, bridge.name],
+      toolName
+    );
+  await verify([request, bridge]);
+  await assert.rejects(
+    verify([{ ...request, _meta: { ui: { resourceUri: "ui://other" } } }, bridge]),
+    /goal UI tool metadata/u
+  );
+  await assert.rejects(
+    verify([request, { ...bridge, _meta: { ui: { visibility: ["model", "app"] } } }]),
+    /claim metadata/u
+  );
 });
 
 test("installer inventory rejects resources on unapproved and local surfaces", async () => {

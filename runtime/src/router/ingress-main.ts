@@ -40,6 +40,8 @@ export async function startRouterIngressProcess(
   // setting cannot leave the supervisor's control socket open behind it.
   const controlListener = configuredControlApiListener(port, environment);
   const drainTimeout = environment.AUTODEV_ROUTER_INGRESS_DRAIN_MS;
+  const executionDrainCeiling =
+    environment.AUTODEV_ROUTER_INGRESS_EXECUTION_DRAIN_MS;
   const workerShutdownTimeout =
     environment.AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS;
   const configuredXacpx =
@@ -52,6 +54,9 @@ export async function startRouterIngressProcess(
     onEvent: recordRouterIngressEvent,
     ...(drainTimeout !== undefined && {
       retirementDrainTimeoutMs: Number(drainTimeout)
+    }),
+    ...(executionDrainCeiling !== undefined && {
+      executionDrainCeilingMs: Number(executionDrainCeiling)
     })
   });
   const supervisor = new RouterIngressSupervisor({

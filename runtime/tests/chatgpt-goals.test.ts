@@ -46,6 +46,81 @@ const setInput = chatgptGoalSetInputSchema.parse({
   evidence: ["Unit test plan recorded"]
 });
 
+test("ambiguous continuation requires operator reconciliation after restart", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-settlement-"));
+  const directory = path.join(root.path, "goals");
+  const store = createChatgptGoalStore(directory);
+  const goal = store.set(BINDING_A, setInput);
+  const context = {
+    expectedRevision: goal.revision,
+    mode: "user_confirmed",
+    transportState: "user_confirmed_only"
+  } as const;
+  const attempt = store.beginContinuationDispatch(BINDING_A, context);
+  assert.equal(attempt.dispatched, true);
+  if (!attempt.dispatched) return;
+  const settle = (outcome: "claimed" | "ambiguous" | "acknowledged") =>
+    store.settleContinuationDispatch(BINDING_A, { dispatchId: attempt.dispatchId, outcome });
+
+  assert.deepEqual(settle("acknowledged"), { settled: false, status: "pending" });
+  assert.equal(settle("claimed").settled, true);
+  assert.equal(settle("ambiguous").settled, true);
+  assert.deepEqual(settle("acknowledged"), { settled: false, status: "ambiguous" });
+
+  const restarted = createChatgptGoalStore(directory);
+  assert.partialDeepStrictEqual(restarted.beginContinuationDispatch(BINDING_A, context), {
+    dispatched: false,
+    requiresReconciliation: true
+  });
+  const [entry] = restarted.listOperatorGoals();
+  assert.ok(entry);
+  const reconciled = restarted.applyOperatorAction({
+    action: "reconcile_ambiguous",
+    recordKey: entry.recordKey,
+    expectedRevision: goal.revision,
+    dispatchId: attempt.dispatchId,
+    outcome: "cancelled"
+  });
+  assert.equal(reconciled.revision, goal.revision + 1);
+  assert.equal(restarted.get(BINDING_A).goal?.inFlightDispatch, null);
+  assert.equal(restarted.get(BINDING_A).goal?.recentDispatches.at(-1)?.status, "cancelled");
+
+  const next = restarted.beginContinuationDispatch(BINDING_A, {
+    ...context,
+    expectedRevision: reconciled.revision
+  });
+  assert.equal(next.dispatched, true);
+  if (!next.dispatched) return;
+  assert.equal(
+    restarted.settleContinuationDispatch(BINDING_A, {
+      dispatchId: next.dispatchId,
+      outcome: "claimed"
+    }).settled,
+    true
+  );
+  const paused = restarted.applyOperatorAction({
+    action: "pause",
+    recordKey: entry.recordKey,
+    expectedRevision: reconciled.revision
+  });
+  assert.equal(restarted.get(BINDING_A).goal?.inFlightDispatch?.status, "ambiguous");
+  assert.throws(
+    () => restarted.applyOperatorAction({
+      action: "clear",
+      recordKey: entry.recordKey,
+      expectedRevision: paused.revision
+    }),
+    /Reconcile the continuation dispatch/u
+  );
+  assert.throws(
+    () => restarted.clear(BINDING_A, {
+      expectedRevision: paused.revision,
+      idempotencyKey: "ambiguous-clear-0001"
+    }),
+    /Reconcile the continuation dispatch/u
+  );
+});
+
 test("durable goal lifecycle is conversation-and-workspace scoped and revision-idempotent", () => {
   using root = mkdtempDisposableSync(
     path.join(tmpdir(), "autodev-chatgpt-goals-")

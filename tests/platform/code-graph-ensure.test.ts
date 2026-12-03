@@ -710,6 +710,9 @@ def reset_singleton():
     FalkorDBManager._instance = None
     FalkorDBManager._failed_configurations.clear()
 
+# Under parallel test-suite load, starting FalkorDB Lite can exceed upstream's 5s default.
+FalkorDBManager._STARTUP_TIMEOUT_SEC = max(FalkorDBManager._STARTUP_TIMEOUT_SEC, 30)
+
 # 1. Start with a persisted RDB that has the upstream occurrence_index range index.
 mgr = FalkorDBManager(db_path=db_path, socket_path=sock_path)
 try:

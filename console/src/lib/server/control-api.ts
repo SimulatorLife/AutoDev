@@ -18,7 +18,11 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
+  CHATGPT_GOALS_CONTROL_PATH,
+  CHATGPT_GOALS_SCHEMA_ID,
   CHATGPT_TUNNEL_CONTROL_PATH,
+  type ChatgptGoalsStatus,
+  chatgptGoalsStatusSchema,
   type ChatgptTunnelStatus,
   chatgptTunnelStatusSchema,
   EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
@@ -2040,6 +2044,23 @@ export async function fetchExternalWorkspaceAdmissions(
       "ExternalWorkspaceAdmissions",
       "autodev-external-workspace-admissions-v1"
     );
+  }
+  return { kind: "ok", data: parsed.data };
+}
+
+export async function fetchChatgptGoals(
+  config: ControlApiConfig,
+  options?: FetchControlApiOptions
+): Promise<ControlApiResult<ChatgptGoalsStatus>> {
+  const result = await fetchControlApi<unknown>(
+    CHATGPT_GOALS_CONTROL_PATH,
+    config,
+    options
+  );
+  if (result.kind !== "ok") return result;
+  const parsed = chatgptGoalsStatusSchema.safeParse(result.data);
+  if (!parsed.success) {
+    return invalidResponse("ChatgptGoals", CHATGPT_GOALS_SCHEMA_ID);
   }
   return { kind: "ok", data: parsed.data };
 }

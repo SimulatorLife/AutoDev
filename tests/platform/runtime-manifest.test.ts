@@ -868,7 +868,7 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
     "install.ts",
     "provider-agent.ts",
     "provider.ts",
-    "repo.ts",
+    "repository.ts",
     "router-status-client.ts",
     "router-status.ts",
     "router.ts",

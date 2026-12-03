@@ -18,6 +18,7 @@ export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID =
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID =
   "autodev-external-workspace-admissions-v1" as const;
+export const CHATGPT_GOALS_SCHEMA_ID = "autodev-chatgpt-goals-v1" as const;
 
 const finiteNumberSchema = z.number().refine(Number.isFinite);
 const agentRoleSchema = z.custom<AgentRole>(
@@ -496,6 +497,175 @@ export const externalWorkspaceAdmissionMutationSchema = z.discriminatedUnion(
         expectedRevision: controlApiRevisionSchema,
         conversationKey: externalConversationDigestSchema,
         role: externalRoleSchema
+      })
+      .strict()
+  ]
+);
+
+const chatgptGoalRecordKeySchema = z.string().regex(/^[0-9a-f]{64}$/u);
+const chatgptGoalStatusViewSchema = z.enum([
+  "open",
+  "paused",
+  "blocked",
+  "completion_requested",
+  "completed",
+  "cancelled"
+]);
+const chatgptGoalVerificationStatusViewSchema = z.enum([
+  "verified",
+  "failed",
+  "stale",
+  "unverified"
+]);
+const chatgptGoalVerifiedCheckViewSchema = z
+  .object({
+    id: z.string().min(1),
+    source: z.enum(["gateway_command", "gateway_xacpx_validator"]),
+    name: z.string().min(1),
+    outcome: z.enum(["passed", "failed"]),
+    observedAt: z.string().min(1),
+    stale: z.boolean(),
+    invalidatedAt: z.string().min(1).nullable(),
+    detail: z.string().exactOptional()
+  })
+  .readonly();
+const chatgptGoalCheckpointViewSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    recordedAt: z.string().min(1),
+    status: chatgptGoalStatusViewSchema,
+    progressPercent: z.number().int().min(0).max(100),
+    progressSummary: z.string(),
+    remainingWorkCount: z.number().int().nonnegative(),
+    verifiedCheckCount: z.number().int().nonnegative(),
+    fingerprint: z.string().min(1)
+  })
+  .readonly();
+const chatgptGoalDispatchAttemptViewSchema = z
+  .object({
+    dispatchId: z.string().min(1),
+    revision: z.number().int().nonnegative(),
+    mode: z.enum(["user_confirmed", "automatic"]),
+    status: z.enum([
+      "pending",
+      "claimed",
+      "acknowledged",
+      "ambiguous",
+      "denied",
+      "expired",
+      "cancelled"
+    ]),
+    requestedAt: z.string().min(1),
+    claimedAt: z.string().min(1).nullable(),
+    settledAt: z.string().min(1).nullable(),
+    reason: z.string().nullable()
+  })
+  .readonly();
+const chatgptGoalStopReasonViewSchema = z
+  .object({
+    code: z.string().min(1),
+    message: z.string().min(1),
+    recordedAt: z.string().min(1)
+  })
+  .readonly();
+
+export const chatgptGoalOperatorViewSchema = z
+  .object({
+    recordKey: chatgptGoalRecordKeySchema,
+    recordVersion: z.union([z.literal(1), z.literal(2)]),
+    orphaned: z.boolean(),
+    conversationKey: externalConversationDigestSchema.nullable(),
+    role: externalRoleSchema.nullable(),
+    workspace: z.string().min(1).nullable(),
+    workspaceLabel: z.string().min(1).nullable(),
+    revision: z.number().int().nonnegative(),
+    id: z.string().min(1),
+    title: z.string().min(1),
+    description: z.string(),
+    status: chatgptGoalStatusViewSchema,
+    acceptanceCriteria: z.array(z.string()).readonly(),
+    remainingWork: z.array(z.string()).readonly(),
+    requiredChecks: z.array(z.string()).readonly(),
+    progressPercent: z.number().int().min(0).max(100),
+    progressSummary: z.string(),
+    reportedEvidence: z.array(z.string()).readonly(),
+    verifiedChecks: z.array(chatgptGoalVerifiedCheckViewSchema).readonly(),
+    verification: z
+      .object({
+        status: chatgptGoalVerificationStatusViewSchema,
+        passedChecks: z.array(z.string()).readonly(),
+        failedChecks: z.array(z.string()).readonly(),
+        staleChecks: z.array(z.string()).readonly(),
+        missingChecks: z.array(z.string()).readonly()
+      })
+      .readonly(),
+    checkpoints: z.array(chatgptGoalCheckpointViewSchema).readonly(),
+    budget: z
+      .object({
+        maxContinuations: z.number().int().positive(),
+        maxWallTimeMinutes: z.number().int().positive(),
+        maxNoProgressContinuations: z.number().int().positive()
+      })
+      .readonly(),
+    observedUsage: z
+      .object({
+        continuationsDispatched: z.number().int().nonnegative(),
+        consecutiveNoProgress: z.number().int().nonnegative(),
+        consecutiveFailures: z.number().int().nonnegative(),
+        activeElapsedMs: z.number().int().nonnegative(),
+        lastResumedAt: z.string().min(1).nullable(),
+        lastDispatchAt: z.string().min(1).nullable()
+      })
+      .readonly(),
+    remainingBudget: z
+      .object({
+        continuationsRemaining: z.number().int().nonnegative(),
+        activeElapsedMs: z.number().int().nonnegative(),
+        wallTimeMinutesRemaining: z.number().int().nonnegative(),
+        noProgressContinuationsRemaining: z.number().int().nonnegative()
+      })
+      .readonly(),
+    stopReason: chatgptGoalStopReasonViewSchema.nullable(),
+    inFlightDispatch: chatgptGoalDispatchAttemptViewSchema.nullable(),
+    recentDispatches: z.array(chatgptGoalDispatchAttemptViewSchema).readonly(),
+    createdAt: z.string().min(1),
+    updatedAt: z.string().min(1)
+  })
+  .readonly();
+
+export const chatgptGoalsStatusSchema = z
+  .object({
+    schema: z.literal(CHATGPT_GOALS_SCHEMA_ID),
+    observedAt: z.string().min(1),
+    automaticContinuationTransport: z.enum([
+      "unqualified",
+      "qualified",
+      "unavailable"
+    ]),
+    userConfirmedContinuationTransport: z.enum(["qualified", "unavailable"]),
+    goals: z.array(chatgptGoalOperatorViewSchema).readonly()
+  })
+  .readonly();
+
+export const chatgptGoalOperatorMutationSchema = z.discriminatedUnion(
+  "action",
+  [
+    z
+      .object({
+        action: z.enum(["pause", "resume", "cancel", "clear"]),
+        recordKey: chatgptGoalRecordKeySchema,
+        expectedRevision: z.number().int().nonnegative().safe(),
+        reason: z.string().trim().min(1).max(300).optional()
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal("reconcile_ambiguous"),
+        recordKey: chatgptGoalRecordKeySchema,
+        expectedRevision: z.number().int().nonnegative().safe(),
+        dispatchId: z.string().uuid(),
+        outcome: z.enum(["acknowledged", "cancelled"]),
+        reason: z.string().trim().min(1).max(240).optional()
       })
       .strict()
   ]

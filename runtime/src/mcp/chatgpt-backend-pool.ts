@@ -94,11 +94,13 @@ import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-sessi
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { xacpxRpcResponseSchema } from "../xacpx/orchestration-contracts.ts";
 import {
+  GOAL_CONTINUE_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_TOOL,
   GOAL_UI_URI
 } from "./chatgpt-goal-ui.ts";
+import type { ChatgptGoalScope } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
@@ -131,7 +133,8 @@ import {
   nominatedWorkspacePaths,
   WORKSPACE_CONTROL_SERVER,
   WORKSPACE_CONTROL_TOOLS,
-  type WorkspaceControl
+  type WorkspaceControl,
+  type WorkspaceScopeActivity
 } from "./workspace-control.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -445,6 +448,10 @@ export interface ChatgptBackendPoolOptions {
   Pool-owned switch fence and settlement verification.
   */
   readonly isExternalSwitching?: (key: string, role: string) => boolean;
+  readonly inspectScopeActivity?: (
+    scope: ChatgptGoalScope,
+    metadata: unknown
+  ) => Promise<WorkspaceScopeActivity> | WorkspaceScopeActivity;
   readonly changeExternalWorkspace?: (
     key: string,
     role: string,
@@ -642,6 +649,7 @@ function loadSharedTelemetry(): Promise<typeof import("./mcp-telemetry.ts")> {
 interface CachedInitialize {
   readonly serverInfo: unknown;
   readonly capabilities: JsonRecord;
+  readonly instructions?: string;
   readonly fetchRawTools: () => Promise<readonly unknown[]>;
 }
 
@@ -721,6 +729,7 @@ class PooledBackendController {
   private readonly workspaceControl: WorkspaceControl | undefined;
   private readonly changeExternalWorkspace: ChatgptBackendPoolOptions["changeExternalWorkspace"];
   private readonly isExternalSwitching: ChatgptBackendPoolOptions["isExternalSwitching"];
+  private readonly inspectScopeActivity: ChatgptBackendPoolOptions["inspectScopeActivity"];
   private readonly allowed: Set<string>;
   private readonly gatewayEnv: Record<string, string>;
   private readonly commandsScheduler: CommandScheduler | undefined;
@@ -743,6 +752,7 @@ class PooledBackendController {
   private cachedInitialize: {
     serverInfo: unknown;
     capabilities: JsonRecord;
+    instructions?: string;
   } | null = null;
   private cachedTools: unknown[] | null = null;
   private toolsRefreshInFlight: Promise<unknown[]> | null = null;
@@ -757,18 +767,22 @@ class PooledBackendController {
   // reap or admit more task creations on that backend until explicit close.
   private uncertainTaskBackend: LiveBackend | null = null;
   private readonly sessions = new Map<string, LogicalSession>();
+  private readonly resolveSession:
+    ((sessionId: string) => LogicalSession | undefined) | undefined;
 
   constructor(
     name: string,
     spec: PooledBackendSpec,
     options: ChatgptBackendPoolOptions,
-    discovery?: ControllerDiscoveryOptions
+    discovery?: ControllerDiscoveryOptions,
+    resolveSession?: (sessionId: string) => LogicalSession | undefined
   ) {
     this.name = name;
     this.spec = spec;
     this.workspaceControl = options.admission?.workspaceControl;
     this.changeExternalWorkspace = options.changeExternalWorkspace;
     this.isExternalSwitching = options.isExternalSwitching;
+    this.inspectScopeActivity = options.inspectScopeActivity;
     this.allowed = new Set(spec.tools);
     this.gatewayEnv = options.gatewayEnv;
     this.commandsScheduler = options.commandsScheduler;
@@ -788,6 +802,7 @@ class PooledBackendController {
     this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
     this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
     this.ensureCocoIndexDaemon = options.ensureCocoIndexDaemon;
+    this.resolveSession = resolveSession;
   }
 
   /**
@@ -1130,7 +1145,9 @@ class PooledBackendController {
     ) {
       return;
     }
-    const session = this.sessions.get(pending.sessionId);
+    const session = this.resolveSession
+      ? this.resolveSession(pending.sessionId)
+      : this.sessions.get(pending.sessionId);
     if (!session) return;
     this.sendNotification(session, {
       jsonrpc: "2.0",
@@ -1388,6 +1405,9 @@ class PooledBackendController {
         conversationKey: chatgptConversationKey,
         ...(this.isExternalSwitching && {
           isWorkspaceChanging: this.isExternalSwitching
+        }),
+        ...(this.inspectScopeActivity && {
+          inspectScopeActivity: this.inspectScopeActivity
         }),
         changeWorkspace:
           this.changeExternalWorkspace ??
@@ -1745,6 +1765,12 @@ class PooledBackendController {
         const rawCaps = isRecord(initResp.result.capabilities)
           ? initResp.result.capabilities
           : {};
+        const instructions =
+          this.spec.kind === "workspace-control" &&
+          typeof initResp.result.instructions === "string" &&
+          initResp.result.instructions.trim().length > 0
+            ? initResp.result.instructions
+            : undefined;
         this.cachedInitialize = {
           serverInfo: initResp.result.serverInfo ?? {
             name: this.name,
@@ -1755,12 +1781,16 @@ class PooledBackendController {
             ...(isRecord(rawCaps.tasks) && { tasks: rawCaps.tasks }),
             ...(this.hasApprovedUiResource() &&
               isRecord(rawCaps.resources) && { resources: {} })
-          }
+          },
+          ...(instructions !== undefined && { instructions })
         };
         if (this.discoveryCache && this.discoveryKey) {
           this.discoveryCache.publishInit(this.discoveryKey, {
             serverInfo: this.cachedInitialize.serverInfo,
             capabilities: this.cachedInitialize.capabilities,
+            ...(this.cachedInitialize.instructions !== undefined && {
+              instructions: this.cachedInitialize.instructions
+            }),
             fetchRawTools: async () =>
               this.fetchRawTools(await this.ensureStarted())
           });
@@ -1849,6 +1879,9 @@ class PooledBackendController {
         return {
           serverInfo: this.cachedInitialize!.serverInfo,
           capabilities: this.cachedInitialize!.capabilities,
+          ...(this.cachedInitialize!.instructions !== undefined && {
+            instructions: this.cachedInitialize!.instructions
+          }),
           fetchRawTools: async () =>
             this.fetchRawTools(await this.ensureStarted())
         };
@@ -1862,7 +1895,10 @@ class PooledBackendController {
       const init = await this.ensureSharedInitialize();
       this.cachedInitialize ??= {
         serverInfo: init.serverInfo,
-        capabilities: init.capabilities
+        capabilities: init.capabilities,
+        ...(init.instructions !== undefined && {
+          instructions: init.instructions
+        })
       };
       const rawTools = await this.discoveryCache.getOrComputeTools(
         this.discoveryKey,
@@ -1880,6 +1916,9 @@ class PooledBackendController {
         this.discoveryCache.publishInit(this.discoveryKey, {
           serverInfo: this.cachedInitialize.serverInfo,
           capabilities: this.cachedInitialize.capabilities,
+          ...(this.cachedInitialize.instructions !== undefined && {
+            instructions: this.cachedInitialize.instructions
+          }),
           fetchRawTools: async () =>
             this.fetchRawTools(await this.ensureStarted())
         });
@@ -1896,6 +1935,16 @@ class PooledBackendController {
     });
     this.toolsRefreshInFlight = tracked;
     return tracked;
+  }
+
+  matchingPendingCount(sessionId: string, requestId: JsonRpcId): number {
+    let count = 0;
+    for (const entry of this.pending.values()) {
+      if (entry.sessionId === sessionId && entry.clientId === requestId) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   handleCancellation(
@@ -1917,7 +1966,8 @@ class PooledBackendController {
 
   private hasApprovedUiResource(): boolean {
     return (
-      this.spec.kind === "workspace-control" && this.allowed.has(GOAL_UI_TOOL)
+      this.spec.kind === "workspace-control" &&
+      (this.allowed.has(GOAL_UI_TOOL) || this.allowed.has(GOAL_CONTINUE_TOOL))
     );
   }
 
@@ -1940,7 +1990,9 @@ class PooledBackendController {
     const approvedResourceMethod =
       this.hasApprovedUiResource() &&
       typeof method === "string" &&
-      ["resources/list", "resources/templates/list", "resources/read"].includes(method);
+      ["resources/list", "resources/templates/list", "resources/read"].includes(
+        method
+      );
     if (
       typeof method !== "string" ||
       (!approvedResourceMethod && !CLIENT_METHODS.has(method))
@@ -1998,7 +2050,10 @@ class PooledBackendController {
             const init = await this.ensureSharedInitialize();
             this.cachedInitialize = {
               serverInfo: init.serverInfo,
-              capabilities: init.capabilities
+              capabilities: init.capabilities,
+              ...(init.instructions !== undefined && {
+                instructions: init.instructions
+              })
             };
           } else {
             await this.ensureStarted();
@@ -2017,7 +2072,10 @@ class PooledBackendController {
         result: {
           protocolVersion: negotiatedProtocol,
           serverInfo: init.serverInfo,
-          capabilities: init.capabilities
+          capabilities: init.capabilities,
+          ...(init.instructions !== undefined && {
+            instructions: init.instructions
+          })
         }
       };
     }
@@ -2458,8 +2516,126 @@ type ScopeResolution =
       The verified admission facts the call's span carries.
       */
       readonly correlation?: McpToolCallCorrelation;
+      /**
+      Authenticated external goal scope for gateway-observed verification
+      evidence and workspace mutation staleness tracking.
+      */
+      readonly goalScope?: ChatgptGoalScope;
+      readonly server?: string;
       readonly message: JsonRecord;
     };
+
+const GOAL_VERIFICATION_COMMANDS = new Set([
+  "typecheck",
+  "test",
+  "lint",
+  "build",
+  "knip",
+  "knip_production",
+  "duplicates",
+  "duplicates_similar"
+]);
+const GOAL_MUTATING_COMMANDS = new Set([
+  "lint_fix",
+  "format_fix",
+  "install_dependencies"
+]);
+const GOAL_MUTATING_FILESYSTEM_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "append_file",
+  "create_directory",
+  "move_file",
+  "copy_file"
+]);
+
+function observeGoalToolOutcome(
+  workspaceControl: WorkspaceControl | undefined,
+  goalScope: ChatgptGoalScope | undefined,
+  server: string | undefined,
+  message: JsonRecord,
+  response: JsonRecord | null
+): void {
+  if (
+    !workspaceControl ||
+    !goalScope ||
+    !server ||
+    message.method !== "tools/call" ||
+    !response
+  ) {
+    return;
+  }
+  const parameters = isRecord(message.params) ? message.params : null;
+  const toolName =
+    typeof parameters?.name === "string" ? parameters.name : null;
+  if (!toolName) return;
+  const resultObject = isRecord(response.result) ? response.result : null;
+  const structured = isRecord(resultObject?.structuredContent)
+    ? resultObject.structuredContent
+    : null;
+  const failed = Boolean(response.error || resultObject?.isError === true);
+  try {
+    if (
+      server === MCP_SERVER_FILESYSTEM &&
+      GOAL_MUTATING_FILESYSTEM_TOOLS.has(toolName)
+    ) {
+      if (!failed) workspaceControl.goals.recordWorkspaceMutation(goalScope);
+      return;
+    }
+    if (server === MCP_SERVER_COMMANDS) {
+      if (GOAL_MUTATING_COMMANDS.has(toolName)) {
+        if (!failed) workspaceControl.goals.recordWorkspaceMutation(goalScope);
+        return;
+      }
+      if (GOAL_VERIFICATION_COMMANDS.has(toolName)) {
+        const exitCode =
+          typeof structured?.exitCode === "number"
+            ? structured.exitCode
+            : undefined;
+        const passed = !failed && (exitCode === undefined || exitCode === 0);
+        workspaceControl.goals.recordObservedCheck(goalScope, {
+          source: "gateway_command",
+          name: toolName,
+          outcome: passed ? "passed" : "failed",
+          ...(exitCode !== undefined && {
+            detail: `commands__${toolName} exited with code ${String(exitCode)}`
+          })
+        });
+        return;
+      }
+    }
+    if (
+      server === MCP_SERVER_XACPX &&
+      (toolName === "task_get" || toolName === "task_watch") &&
+      !failed &&
+      structured
+    ) {
+      const task = isRecord(structured.task) ? structured.task : structured;
+      const role = typeof task.role === "string" ? task.role : null;
+      const status = typeof task.status === "string" ? task.status : null;
+      const taskId =
+        typeof task.taskId === "string"
+          ? task.taskId
+          : typeof task.id === "string"
+            ? task.id
+            : null;
+      if (
+        role === "validator" &&
+        taskId &&
+        (status === "completed" || status === "failed")
+      ) {
+        workspaceControl.goals.recordObservedCheck(goalScope, {
+          source: "gateway_xacpx_validator",
+          name: `validator:${taskId}`,
+          outcome: status === "completed" ? "passed" : "failed",
+          detail: `xacpx validator task ${taskId} ${status}`
+        });
+      }
+    }
+  } catch {
+    // Observational evidence updates must never disrupt the primary tool reply.
+  }
+}
 
 /**
 A server whose tool calls and MCP task requests each run in a backend of
@@ -2476,6 +2652,7 @@ class ScopedController {
   private readonly catalogue: PooledBackendController;
   private readonly scopes = new Map<string, PooledBackendController>();
   private readonly activeOwners = new Map<string, number>();
+  private readonly allowUnscopedSessionCancellation: boolean;
   private readonly resolve: (
     message: JsonRecord,
     settlementProbe?: boolean
@@ -2490,11 +2667,13 @@ class ScopedController {
       settlementProbe?: boolean
     ) => ScopeResolution,
     options: ChatgptBackendPoolOptions,
-    catalogueDiscovery?: ControllerDiscoveryOptions
+    catalogueDiscovery?: ControllerDiscoveryOptions,
+    allowUnscopedSessionCancellation = false
   ) {
     this.name = name;
     this.resolve = resolve;
     this.options = options;
+    this.allowUnscopedSessionCancellation = allowUnscopedSessionCancellation;
     this.maxScopes = options.maxConversations ?? DEFAULT_MAX_CONVERSATIONS;
     const discoverySpec =
       catalogueSpec.kind === "stdio" &&
@@ -2538,7 +2717,9 @@ class ScopedController {
     const controller = new PooledBackendController(
       this.name,
       spec(),
-      this.options
+      this.options,
+      undefined,
+      (sessionId) => this.catalogue.getSession(sessionId)
     );
     this.scopes.set(key, controller);
     return controller;
@@ -2568,6 +2749,33 @@ class ScopedController {
   ): Promise<JsonRecord | null> {
     const method = message.method;
     if (method === "notifications/cancelled") {
+      // Supergateway strips/omits conversation metadata on MCP client
+      // cancellations; on external/conversation-scoped routes without
+      // metadata, allow cancelling only an unambiguous single pending RPC on
+      // the caller's own session. Local admitted routes always require grants.
+      const parameters = isRecord(message.params) ? message.params : {};
+      const meta = isRecord(parameters._meta) ? parameters._meta : {};
+      if (
+        this.allowUnscopedSessionCancellation &&
+        sessionId &&
+        !(CHATGPT_CONVERSATION_META_KEY in meta)
+      ) {
+        const parsed = CancelledNotificationSchema.safeParse(message);
+        if (parsed.success && parsed.data.params.requestId !== undefined) {
+          const requestId = parsed.data.params.requestId;
+          const matches = [...this.scopes.values()].filter(
+            (controller) =>
+              controller.matchingPendingCount(sessionId, requestId) > 0
+          );
+          if (
+            matches.length === 1 &&
+            matches[0]!.matchingPendingCount(sessionId, requestId) === 1
+          ) {
+            await matches[0]!.handleRequest(message, sessionId, signal);
+          }
+        }
+        return null;
+      }
       // Resolve the same scope and owner as the original invocation.
       // A cancellation never provisions a new backend or searches unrelated
       // scopes. Missing/expired grants and ambiguous identities fail closed.
@@ -2617,13 +2825,21 @@ class ScopedController {
     if (owner)
       this.activeOwners.set(owner, (this.activeOwners.get(owner) ?? 0) + 1);
     try {
-      return await controller.handleRequest(
+      const response = await controller.handleRequest(
         resolution.message,
         sessionId,
         signal,
         owner,
         resolution.correlation
       );
+      observeGoalToolOutcome(
+        this.options.admission?.workspaceControl,
+        resolution.goalScope,
+        resolution.server,
+        resolution.message,
+        response
+      );
+      return response;
     } finally {
       if (owner) {
         const remaining = (this.activeOwners.get(owner) ?? 1) - 1;
@@ -2725,7 +2941,9 @@ function conversationScoped(
         ? { key, spec: () => scoped(`conversation-${key}`), message }
         : `${name} acts for one ChatGPT conversation, and this request carries no conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
     },
-    options
+    options,
+    undefined,
+    true
   );
 }
 
@@ -2854,11 +3072,22 @@ function admitted(
           workspace: path.basename(workspace) || "workspace",
           sessionId: !isExternal && runtimeSession ? session : null
         },
+        ...(isExternal &&
+          conversationKey && {
+            goalScope: {
+              conversationKey,
+              role,
+              workspace,
+              session
+            },
+            server: spec.server
+          }),
         message: { ...message, params: { ...parameters, _meta: forwardedMeta } }
       };
     },
     options,
-    { cache: discoveryCache, shareDiscovery: true }
+    { cache: discoveryCache, shareDiscovery: true },
+    isExternal
   );
 }
 
@@ -3115,6 +3344,69 @@ export async function startChatgptBackendPool(
   const ensureCocoIndexDaemon =
     options.ensureCocoIndexDaemon ?? (() => cocoIndexDaemon!.ensureRunning());
 
+  async function inspectScopeActivity(
+    scope: ChatgptGoalScope,
+    metadata: unknown
+  ): Promise<WorkspaceScopeActivity> {
+    if (!idle(scope.conversationKey, scope.session)) {
+      return {
+        busy: true,
+        summary:
+          "Active commands or MCP tool calls are still in progress for this workspace scope."
+      };
+    }
+    const xacpxController = controllers.get(`${scope.role}.${MCP_SERVER_XACPX}`);
+    if (!(xacpxController instanceof ScopedController)) {
+      return { busy: false };
+    }
+    // Check live XACPX tasks only when a coordinator scope already exists for
+    // this binding; avoid cold-starting XACPX merely to check an unused scope.
+    const session = xacpxController.createSession();
+    try {
+      const reply = await xacpxController.handleRequest(
+        {
+          jsonrpc: "2.0",
+          id: "goal_task_list",
+          method: "tools/call",
+          params: { name: "task_list", arguments: {}, _meta: metadata }
+        },
+        session.id,
+        undefined,
+        true
+      );
+      const result = isRecord(reply?.result) ? reply.result : null;
+      const structured = isRecord(result?.structuredContent)
+        ? result.structuredContent
+        : null;
+      if (
+        result &&
+        result.isError !== true &&
+        structured &&
+        Array.isArray(structured.tasks)
+      ) {
+        const active = structured.tasks.filter(
+          (entry) =>
+            isRecord(entry) &&
+            typeof entry.status === "string" &&
+            !["completed", "failed", "cancelled", "rejected", "expired"].includes(
+              entry.status
+            )
+        );
+        if (active.length > 0) {
+          return {
+            busy: true,
+            summary: `${String(active.length)} delegated XACPX task(s) or approval(s) are still active.`
+          };
+        }
+      }
+    } catch {
+      // Unreachable optional XACPX inspection never fabricates idle or crashes.
+    } finally {
+      xacpxController.deleteSession(session.id);
+    }
+    return { busy: false };
+  }
+
   for (const [name, spec] of Object.entries(config.servers)) {
     controllers.set(
       name,
@@ -3126,6 +3418,7 @@ export async function startChatgptBackendPool(
           ensureCocoIndexDaemon,
           isExternalSwitching: (key, role) =>
             switching.has(switchKey(key, role)),
+          inspectScopeActivity,
           changeExternalWorkspace
         },
         discoveryCache

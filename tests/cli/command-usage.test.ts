@@ -127,12 +127,12 @@ test("a command invoked without its subcommand names the values it accepts", () 
     [
       "gateway",
       "gateway command",
-      "check-tasks, check-tools, check-xacpx, or external"
+      "check-tasks, check-tools, check-xacpx, external, or goals"
     ],
     [
       "xacpx",
       "xacpx recovery command",
-      "inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"
+      "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"
     ]
   ] as const) {
     assert.throws(
@@ -208,10 +208,10 @@ function acceptedList(command: string): string {
       return "list, or release";
     }
     case "gateway": {
-      return "check-tasks, check-tools, check-xacpx, or external";
+      return "check-tasks, check-tools, check-xacpx, external, or goals";
     }
     case "xacpx": {
-      return "inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
+      return "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
     }
     default: {
       throw new Error(`no accepted list for ${command}`);

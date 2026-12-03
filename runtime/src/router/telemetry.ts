@@ -1275,7 +1275,8 @@ const ROUTER_INGRESS_FAILURE_PHASES: ReadonlySet<RouterIngressEvent["phase"]> =
 
 /**
 One span per ingress generation transition (activation, readiness failure,
-worker exit, restart, rollback, drain expiry, retirement, client disconnect).
+worker exit, restart, rollback, drain hold, drain expiry, retirement, client
+disconnect).
 Generation IDs are installer- or operator-chosen release names matching the
 supervisor's 128-character pattern; request IDs are not attached, because a
 transition is about the generation, not about one request's identity.
@@ -1287,6 +1288,9 @@ export function recordRouterIngressEvent(event: RouterIngressEvent): void {
   };
   if ("inFlight" in event)
     attributes["autodev.router.generation.in_flight"] = event.inFlight;
+  if ("activeExecutions" in event)
+    attributes["autodev.router.generation.active_executions"] =
+      event.activeExecutions;
   if ("sourceGenerationId" in event)
     attributes["autodev.router.generation.source_id"] =
       event.sourceGenerationId;

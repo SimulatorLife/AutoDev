@@ -2,7 +2,7 @@
 targets: ["*"]
 description: Review and refresh one document in the codebase to ensure it is accurate, up-to-date, and useful.
 ---
-Review and improve **one documentation file** (README, guides, changelogs, onboarding notes, or usage instructions). Identify and fix **at least 5 distinct issues** across these categories:
+Review and improve **one documentation file** (README, guides, changelogs, onboarding notes, usage instructions, etc.). Identify and fix **at least 5 distinct issues** across these categories:
 
 1. **Verbosity:** Unnecessarily wordy content that can be simplified.
 2. **Missing details:** Important information needed for clarity, accuracy, or completeness.

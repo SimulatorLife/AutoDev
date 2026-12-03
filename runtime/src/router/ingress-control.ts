@@ -856,6 +856,21 @@ export class RouterIngressSupervisor {
   */
   private superviseWorker(id: string, child: ChildProcess): void {
     const startedAt = performance.now();
+    const onActivity = (message: unknown): void => {
+      if (
+        isRecord(message) &&
+        message.type === WORKER_EXECUTIONS_MESSAGE &&
+        message.generationId === id &&
+        typeof message.activeExecutions === "number"
+      ) {
+        this.ingress.setGenerationActiveExecutions(
+          id,
+          message.activeExecutions
+        );
+      }
+    };
+    child.on("message", onActivity);
+    child.once("exit", () => child.off("message", onActivity));
     child.once("exit", (exitCode, signal) => {
       if (this.stoppingWorkers.has(child)) return;
       this.workers.delete(id);

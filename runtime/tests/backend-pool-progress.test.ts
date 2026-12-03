@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -362,6 +362,202 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       await reader.cancel();
     } finally {
       disconnect.abort();
+      streamAbort.abort();
+      await pool?.close();
+      temporary.remove();
+    }
+  }
+);
+
+test(
+  "external-admitted scopes route progress and allow unambiguous session cancellations without metadata",
+  {
+    timeout: 30_000
+  },
+  async (t) => {
+    const temporary = mkdtempDisposableSync(
+      path.join(tmpdir(), "autodev-scoped-progress-cancel-")
+    );
+    const alpha = path.join(temporary.path, "alpha");
+    const beta = path.join(temporary.path, "beta");
+    mkdirSync(alpha);
+    mkdirSync(beta);
+    const script = path.join(temporary.path, "backend.mjs");
+    writeFileSync(
+      script,
+      String.raw`import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+const held = new Map();
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.method === "initialize") {
+    send({ id: request.id, result: {
+      protocolVersion: request.params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "scoped-fixture", version: "1" }
+    } });
+  } else if (request.method === "tools/call") {
+    const { action, label } = request.params.arguments;
+    if (action === "hold") {
+      held.set(request.id, label);
+      send({
+        method: "notifications/progress",
+        params: { progressToken: request.params._meta.progressToken, progress: 1, message: label }
+      });
+    } else if (action === "release") {
+      for (const [id, value] of held) {
+        if (value === label) {
+          held.delete(id);
+          send({ id, result: { content: [{ type: "text", text: value }] } });
+        }
+      }
+      send({ id: request.id, result: { content: [{ type: "text", text: "released" }] } });
+    }
+  } else if (request.method === "notifications/cancelled") {
+    held.delete(request.params.requestId);
+  }
+});
+`
+    );
+    const digest = (name: string) =>
+      createHash("sha256").update(name).digest("hex").slice(0, 24);
+    const bindings = new Map([
+      [digest("conv-alpha"), { workspace: alpha, session: "sess-alpha" }],
+      [digest("conv-beta"), { workspace: beta, session: "sess-beta" }]
+    ]);
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const streamAbort = new AbortController();
+    try {
+      pool = await startChatgptBackendPool(
+        {
+          version: 1,
+          servers: {
+            "orchestrator.fixture": {
+              kind: "external-admitted",
+              role: "orchestrator",
+              server: "fixture",
+              tools: ["hold"]
+            }
+          }
+        },
+        {
+          gatewayEnv: {},
+          idleTimeoutMs: 0,
+          toolCallTimeoutMs: 10_000,
+          admission: {
+            secret: Buffer.alloc(32, 7).toString("hex"),
+            catalogueWorkspace: temporary.path,
+            resolveExternal: (conversationKey, role) => {
+              const found = bindings.get(conversationKey);
+              return found
+                ? { ...found, role, expiresAt: Date.now() + 60_000 }
+                : null;
+            },
+            provision: (server, _role, workspace) => ({
+              server,
+              command: process.execPath,
+              args: [script],
+              cwd: workspace
+            })
+          }
+        }
+      );
+      const url = `http://127.0.0.1:${pool.port}/mcp/orchestrator.fixture`;
+      const headers = {
+        authorization: `Bearer ${pool.token}`,
+        "content-type": "application/json"
+      };
+      const post = (session: string | null, body: unknown) =>
+        fetch(url, {
+          method: "POST",
+          headers: session
+            ? { ...headers, "mcp-session-id": session }
+            : headers,
+          body: JSON.stringify(body),
+          signal: t.signal
+        });
+      const open = async () => {
+        const reply = await post(null, {
+          jsonrpc: "2.0",
+          id: 0,
+          method: "initialize",
+          params: { protocolVersion: "2025-03-26", capabilities: {} }
+        });
+        assert.ok((await reply.json()).result);
+        return reply.headers.get("mcp-session-id")!;
+      };
+      const [session, otherSession] = await Promise.all([open(), open()]);
+      const stream = await fetch(url, {
+        headers: {
+          ...headers,
+          "mcp-session-id": session,
+          accept: "text/event-stream"
+        },
+        signal: AbortSignal.any([streamAbort.signal, t.signal])
+      });
+      const reader = stream.body!.getReader();
+      const decoder = new TextDecoder();
+      const call = async (
+        conversation: string,
+        id: number,
+        action: string,
+        label: string
+      ) => {
+        const response = await post(session, {
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: {
+            name: "hold",
+            arguments: { action, label },
+            _meta: { "openai/session": conversation, progressToken: id }
+          }
+        });
+        return response.json();
+      };
+      const cancelUnscoped = async (
+        targetSession: string,
+        requestId: number
+      ) => {
+        const response = await post(targetSession, {
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId }
+        });
+        assert.equal(response.status, 202);
+        await response.text();
+      };
+
+      // 1. Unique pending request receives scoped SSE progress and cancels cleanly without metadata.
+      const heldUnique = call("conv-alpha", 11, "hold", "unique-progress");
+      void heldUnique.catch(() => undefined);
+      let sseText = "";
+      while (!sseText.includes("unique-progress")) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        sseText += decoder.decode(chunk.value, { stream: true });
+      }
+      await cancelUnscoped(otherSession, 11);
+      await cancelUnscoped(session, 11);
+      assert.match((await heldUnique).error.message, /cancelled/u);
+
+      // 2. Ambiguous duplicate requestId across two scopes on one session fails closed.
+      const heldA = call("conv-alpha", 42, "hold", "ambig-a");
+      const heldB = call("conv-beta", 42, "hold", "ambig-b");
+      void heldA.catch(() => undefined);
+      void heldB.catch(() => undefined);
+      while (!sseText.includes("ambig-a") || !sseText.includes("ambig-b")) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        sseText += decoder.decode(chunk.value, { stream: true });
+      }
+      await cancelUnscoped(session, 42);
+      await call("conv-alpha", 43, "release", "ambig-a");
+      await call("conv-beta", 43, "release", "ambig-b");
+      assert.equal((await heldA).result.content[0].text, "ambig-a");
+      assert.equal((await heldB).result.content[0].text, "ambig-b");
+      await reader.cancel();
+    } finally {
       streamAbort.abort();
       await pool?.close();
       temporary.remove();

@@ -3,7 +3,9 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 import {
+  createGoalContinuationPermits,
   createGoalProbePermits,
+  GOAL_CONTINUE_BRIDGE_TOOL,
   GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML
 } from "../src/mcp/chatgpt-goal-ui.ts";
@@ -354,6 +356,146 @@ test("settled message acknowledgments are not overwritten by timers or duplicate
   late.advance(15_000, false);
   late.receive({ id: 2, result: {} });
   assert.match(late.status.textContent, /delivery is unknown/u);
+});
+
+test("a contradictory claim reply never authorizes submission", () => {
+  for (const reply of [
+    { ...authorized, error: null },
+    { ...authorized, result: { ...authorized.result, isError: null } }
+  ]) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive(automaticReady);
+    host.receive(reply);
+    host.receive(authorized);
+    assert.match(host.status.textContent, /No message sent/u);
+    assert.equal(host.messages.length, 3);
+  }
+});
+
+test("malformed message replies leave delivery unknown and cannot be replayed", () => {
+  for (const result of [undefined, null, true, [], { isError: null }]) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive(automaticReady);
+    host.receive(authorized);
+    host.receive({ id: 2, result });
+    assert.match(host.status.textContent, /delivery is unknown/u);
+    host.receive({ id: 2, result: { isError: false } });
+    assert.match(host.status.textContent, /delivery is unknown/u);
+    assert.equal(host.messages.length, 4);
+  }
+});
+
+test("teardown and cancellation preserve whether a message was submitted or acknowledged", () => {
+  for (const method of ["ui/resource-teardown", "ui/notifications/tool-cancelled"]) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive(automaticReady);
+    host.receive(authorized);
+    host.receive({ method, id: 42 });
+    host.receive({ id: 2, result: {} });
+    assert.match(host.status.textContent, /delivery is unknown/u);
+
+    const acknowledged = createHostFixture();
+    acknowledged.receive(toolHost);
+    acknowledged.receive(automaticReady);
+    acknowledged.receive(authorized);
+    acknowledged.receive({ id: 2, result: { isError: false } });
+    assert.match(acknowledged.status.textContent, /acknowledged/u);
+    acknowledged.receive({ method, id: 42 });
+    assert.match(acknowledged.status.textContent, /acknowledged/u);
+  }
+});
+
+test("user-confirmed continuation reports unclear delivery as ambiguous", () => {
+  for (const reply of [
+    { id: 2, result: [] },
+    { method: "ui/resource-teardown", id: 42 }
+  ]) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive({
+      method: "ui/notifications/tool-result",
+      params: {
+        structuredContent: {
+          continuationReady: true,
+          dispatchId: "fixture-dispatch",
+          continuationPermit: "fixture-permit",
+          expectedRevision: 3
+        }
+      }
+    });
+    host.click();
+    host.receive({
+      id: 4,
+      result: { structuredContent: { continuationAuthorized: true, prompt: "Continue the goal." } }
+    });
+    host.receive(reply);
+    host.receive({ id: 2, result: {} });
+    const toolCalls = host.messages.filter((message) => message.method === "tools/call");
+    assert.equal(toolCalls.length, 2);
+    assert.partialDeepStrictEqual(toolCalls[1]?.params, {
+      name: "workspace__" + GOAL_CONTINUE_BRIDGE_TOOL,
+      arguments: {
+        action: "settle",
+        dispatchId: "fixture-dispatch",
+        outcome: "ambiguous"
+      }
+    });
+    assert.match(host.status.textContent, /delivery is unknown/u);
+  }
+});
+
+test("stale invalidations cannot revoke a newer continuation permit", () => {
+  const scope = {
+    conversationKey: "1234567890abcdef12345678",
+    role: "orchestrator",
+    workspace: "/projects/alpha",
+    session: "session-alpha"
+  };
+  const permits = createGoalContinuationPermits();
+  const current = permits.issue(scope, "current", 3, "Continue the goal.");
+  permits.invalidate(scope, { dispatchId: "old" });
+  permits.invalidate(scope, { revision: 2 });
+  permits.invalidate({ ...scope, session: "other-session" }, { revision: 3 });
+  assert.equal(permits.claim(scope, "current", current, 3)?.authorized, true);
+
+  const next = permits.issue(scope, "next", 4, "Continue the goal.");
+  permits.invalidate(scope, { dispatchId: "next" });
+  assert.equal(permits.claim(scope, "next", next, 4), null);
+});
+
+test("two widget mounts with the same server permit can submit at most one message", () => {
+  const scope = {
+    conversationKey: "1234567890abcdef12345678",
+    role: "orchestrator",
+    workspace: null,
+    session: null
+  };
+  const permits = createGoalProbePermits();
+  const probePermit = permits.issue(scope, null);
+
+  const submissions = Array.from({ length: 2 }, () => {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive({
+      method: "ui/notifications/tool-result",
+      params: { structuredContent: { probeReady: true, probeMode: "automatic", probePermit } }
+    });
+    const claim = host.messages.find((message) => message.method === "tools/call");
+    assert.deepEqual(claim?.params, {
+      name: "workspace__" + GOAL_UI_CLAIM_TOOL,
+      arguments: { permit: probePermit }
+    });
+    host.receive({
+      ...authorized,
+      result: { structuredContent: { probeAuthorized: permits.claim(scope, probePermit, null) } }
+    });
+    return host.messages.filter((message) => message.method === "ui/message").length;
+  });
+
+  assert.deepEqual(submissions, [1, 0]);
 });
 
 test("unbound diagnostic permits never confer workspace access or survive binding changes", () => {

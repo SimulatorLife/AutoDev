@@ -124,6 +124,10 @@ const architectureFiles = [
   { category: "console-entrypoint", pattern: "console/src/index.ts" },
   { category: "package-config", pattern: "console/next.config.ts" },
   {
+    category: "console-routes",
+    pattern: "console/src/lib/{provider-paths,workspace-paths,routes}.ts"
+  },
+  {
     category: "runtime-router-status",
     pattern: "runtime/src/router/status.ts"
   },
@@ -165,10 +169,6 @@ const architectureElements = [
   element("console-app", "console/app/**"),
   element("console-components", "console/src/components/**"),
   element("console-features", "console/src/features/**"),
-  element(
-    "console-routes",
-    "console/src/lib/{provider-paths,workspace-paths,routes}.ts"
-  ),
   element("console-lib", "console/src/lib/**"),
   element("test", "core/tests/**"),
   element("test", "data/tests/**"),
@@ -203,7 +203,6 @@ const allSourceElements = [
   "console-app",
   "console-components",
   "console-features",
-  "console-routes",
   "console-lib"
 ];
 
@@ -331,18 +330,26 @@ const architecturePolicies = [
     "core",
     "console-components",
     "console-features",
-    "console-routes",
     "console-lib"
   ]),
-  allowOnly("console-components", ["core", "console-routes", "console-lib"]),
+  allowOnly("console-components", ["core", "console-lib"]),
+  allowOnly("console-features", ["core", "console-components"]),
   // Route builders are pure shared contracts, not server-side data access.
-  allowOnly("console-features", [
-    "core",
-    "console-components",
-    "console-routes"
-  ]),
-  allowOnly("console-routes", ["core"]),
-  allowOnly("console-lib", ["core", "data", "console-routes"]),
+  {
+    from: { element: { type: "console-features" } },
+    allow: { to: { file: { categories: "console-routes" } } }
+  },
+  allowOnly("console-lib", ["core", "data"]),
+  {
+    from: { file: { categories: "console-routes" } },
+    disallow: {
+      to: {
+        element: {
+          types: { anyOf: allSourceElements.filter((type) => type !== "core") }
+        }
+      }
+    }
+  },
   allowFileOnly("runtime-router-status", []),
   allowFileOnly("runtime-router-events", ["runtime-shared"]),
   allowFileOnly("runtime-router-live-feed", []),
@@ -362,7 +369,6 @@ const architecturePolicies = [
     "console-app",
     "console-components",
     "console-features",
-    "console-routes",
     "console-lib"
   ]),
   {

@@ -480,6 +480,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       (tool) => tool.name === GOAL_UI_TOOL
     );
     assert.deepEqual(descriptor?._meta?.ui, { resourceUri: GOAL_UI_URI });
+    const statusDescriptor = (await workspace.listTools()).tools.find(
+      (tool) => tool.name === GOAL_UI_STATUS_TOOL
+    );
+    assert.deepEqual(statusDescriptor?._meta?.ui, { visibility: ["model"] });
+    assert.equal(statusDescriptor?.annotations?.readOnlyHint, true);
+    assert.ok(statusDescriptor?.outputSchema);
     assert.deepEqual(
       (await workspace.listResources()).resources.map(
         (resource) => resource.uri

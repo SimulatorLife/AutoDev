@@ -13,6 +13,11 @@ import {
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import {
+  type ChatgptGoalOperatorAction,
+  type ChatgptGoalOperatorRecord,
+  createChatgptGoalStore
+} from "../mcp/chatgpt-goals.ts";
+import {
   admitExternalWorkspace,
   type ExternalWorkspaceBindingView,
   type PendingExternalWorkspaceRequest,
@@ -20,14 +25,37 @@ import {
   revokeExternalWorkspace,
   toBindingView
 } from "../mcp/external-workspace-admission.ts";
+import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 
 export const GATEWAY_COMMANDS = [
   "check-tasks",
   "check-tools",
   "check-xacpx",
-  "external"
+  "external",
+  "goals"
 ] as const;
+
+export const GOALS_SUBCOMMANDS = [
+  "list",
+  "pause",
+  "resume",
+  "cancel",
+  "clear",
+  "reconcile"
+] as const;
+
+export const GOALS_SUBCOMMAND_USAGE: Readonly<
+  Record<(typeof GOALS_SUBCOMMANDS)[number], string>
+> = {
+  list: "goals list",
+  pause: "goals pause --record <64-hex> --revision <n> [--reason <text>]",
+  resume: "goals resume --record <64-hex> --revision <n>",
+  cancel: "goals cancel --record <64-hex> --revision <n> [--reason <text>]",
+  clear: "goals clear --record <64-hex> --revision <n>",
+  reconcile:
+    "goals reconcile --record <64-hex> --revision <n> --dispatch <uuid> --outcome <acknowledged|cancelled> [--reason <text>]"
+};
 
 /**
 The external family's own subcommands.
@@ -80,6 +108,12 @@ export interface GatewayCommandBackend {
     readonly revision: string;
     readonly revoked: boolean;
   };
+  goalsList?(): readonly ChatgptGoalOperatorRecord[];
+  goalsAction?(action: ChatgptGoalOperatorAction): {
+    readonly recordKey: string;
+    readonly revision: number;
+    readonly status: string;
+  };
 }
 
 function runtimeHome(): string {
@@ -114,7 +148,28 @@ const defaultGatewayBackend: GatewayCommandBackend = {
       codexHome: runtimeHome(),
       conversationKey: options.conversationKey,
       role: options.role
-    })
+    }),
+  goalsList: () => {
+    const codexHome = runtimeHome();
+    const store = createChatgptGoalStore(
+      path.join(mcpGatewayDirectory(codexHome), "goals")
+    );
+    let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"] =
+      [];
+    try {
+      bindings = readExternalWorkspaceState(codexHome).bindings;
+    } catch {
+      bindings = [];
+    }
+    return store.listOperatorGoals(bindings);
+  },
+  goalsAction: (action) => {
+    const codexHome = runtimeHome();
+    const store = createChatgptGoalStore(
+      path.join(mcpGatewayDirectory(codexHome), "goals")
+    );
+    return store.applyOperatorAction(action);
+  }
 };
 
 function parseExternalFlags(arguments_: readonly string[]): {
@@ -218,6 +273,121 @@ function dispatchExternalCommand(
   return 0;
 }
 
+function parseGoalFlags(arguments_: readonly string[]): {
+  record?: string;
+  revision?: number;
+  dispatch?: string;
+  outcome?: string;
+  reason?: string;
+} {
+  const parsed: {
+    record?: string;
+    revision?: number;
+    dispatch?: string;
+    outcome?: string;
+    reason?: string;
+  } = {};
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const token = arguments_[index];
+    const next = arguments_[index + 1];
+    if (token === "--record" && next !== undefined) {
+      parsed.record = next;
+      index += 1;
+      continue;
+    }
+    if (token === "--revision" && next !== undefined) {
+      const value = Number(next);
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new ConfigError(`Invalid --revision value: ${next}`);
+      }
+      parsed.revision = value;
+      index += 1;
+      continue;
+    }
+    if (token === "--dispatch" && next !== undefined) {
+      parsed.dispatch = next;
+      index += 1;
+      continue;
+    }
+    if (token === "--outcome" && next !== undefined) {
+      parsed.outcome = next;
+      index += 1;
+      continue;
+    }
+    if (token === "--reason" && next !== undefined) {
+      parsed.reason = next;
+      index += 1;
+      continue;
+    }
+    throw new ConfigError(
+      `Unsupported or incomplete flag for gateway goals: ${token ?? ""}`
+    );
+  }
+  return parsed;
+}
+
+function dispatchGoalsCommand(
+  arguments_: readonly string[],
+  backend: GatewayCommandBackend
+): number {
+  const [subcommand, ...rest] = arguments_;
+  if (!subcommand || !isChoice(subcommand, GOALS_SUBCOMMANDS)) {
+    throw unsupportedChoice(
+      "gateway goals subcommand",
+      subcommand ?? "",
+      GOALS_SUBCOMMANDS
+    );
+  }
+  if (subcommand === "list") {
+    if (rest.length > 0) {
+      throw new ConfigError("gateway goals list does not accept arguments");
+    }
+    const goals = (backend.goalsList ?? defaultGatewayBackend.goalsList!)();
+    writeLine(JSON.stringify({ ok: true, goals }, null, 2));
+    return 0;
+  }
+  const flags = parseGoalFlags(rest);
+  if (!flags.record || flags.revision === undefined) {
+    throw new ConfigError(
+      `gateway goals ${subcommand} requires --record <64-hex> and --revision <n>`
+    );
+  }
+  const apply = backend.goalsAction ?? defaultGatewayBackend.goalsAction!;
+  if (subcommand === "reconcile") {
+    if (
+      !flags.dispatch ||
+      (flags.outcome !== "acknowledged" && flags.outcome !== "cancelled")
+    ) {
+      throw new ConfigError(
+        "gateway goals reconcile requires --dispatch <uuid> and --outcome <acknowledged|cancelled>"
+      );
+    }
+    const result = apply({
+      action: "reconcile_ambiguous",
+      recordKey: flags.record,
+      expectedRevision: flags.revision,
+      dispatchId: flags.dispatch,
+      outcome: flags.outcome,
+      ...(flags.reason && { reason: flags.reason })
+    });
+    writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
+    return 0;
+  }
+  if (flags.dispatch || flags.outcome) {
+    throw new ConfigError(
+      `gateway goals ${subcommand} does not accept --dispatch or --outcome`
+    );
+  }
+  const result = apply({
+    action: subcommand,
+    recordKey: flags.record,
+    expectedRevision: flags.revision,
+    ...(flags.reason && { reason: flags.reason })
+  });
+  writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
+  return 0;
+}
+
 export function dispatchGatewayCommand(
   command: string,
   arguments_: readonly string[],
@@ -227,6 +397,9 @@ export function dispatchGatewayCommand(
     throw unsupportedChoice("gateway command", command, GATEWAY_COMMANDS);
   if (command === "external") {
     return Promise.resolve(dispatchExternalCommand(arguments_, backend));
+  }
+  if (command === "goals") {
+    return Promise.resolve(dispatchGoalsCommand(arguments_, backend));
   }
   if (arguments_.length > 0)
     throw new ConfigError(

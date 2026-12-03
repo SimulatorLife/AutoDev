@@ -29,16 +29,22 @@ import {
   startChatgptBackendPool
 } from "./chatgpt-backend-pool.ts";
 import {
+  GOAL_CONTINUE_BRIDGE_TOOL,
+  GOAL_CONTINUE_TOOL,
   GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_NAME,
+  GOAL_UI_STATUS_TOOL,
   GOAL_UI_TOOL,
   GOAL_UI_URI
 } from "./chatgpt-goal-ui.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
-import { listPaginatedMcpTools } from "./tool-discovery.ts";
+import {
+  closeToolDiscoverySession,
+  listPaginatedMcpTools
+} from "./tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
@@ -64,6 +70,9 @@ type InventoryClient = Pick<
   | "readResource"
 >;
 
+// Only locally constructed validation errors are safe to expose.
+class ApprovedMcpInventoryError extends Error {}
+
 /**
 Validate the actual negotiated surface, not just its tool names. The sole
 reviewed non-tool capability is the static goal UI on an external
@@ -81,38 +90,64 @@ export async function verifyApprovedMcpInventory(
     capabilities?.logging ||
     capabilities?.completions
   ) {
-    throw new Error("Unreviewed non-tool MCP capability is exposed");
+    throw new ApprovedMcpInventoryError(
+      "Unreviewed non-tool MCP capability is exposed"
+    );
   }
   const resources = capabilities?.resources;
   if (approvedUiTool === undefined) {
     if (resources !== undefined)
-      throw new Error("Unreviewed MCP resource capability is exposed");
+      throw new ApprovedMcpInventoryError(
+        "Unreviewed MCP resource capability is exposed"
+      );
   } else if (!isDeepStrictEqual(resources, {})) {
-    throw new Error(
+    throw new ApprovedMcpInventoryError(
       "Expected only the approved static MCP resource capability"
     );
   }
 
-  const approvedClaimTool = approvedUiTool?.endsWith(GOAL_UI_TOOL)
-    ? approvedUiTool.slice(0, -GOAL_UI_TOOL.length) + GOAL_UI_CLAIM_TOOL
+  const approvedUiPrefix = approvedUiTool?.endsWith(GOAL_UI_TOOL)
+    ? approvedUiTool.slice(0, -GOAL_UI_TOOL.length)
     : undefined;
+  const approvedClaimTool = approvedUiPrefix === undefined
+    ? undefined
+    : approvedUiPrefix + GOAL_UI_CLAIM_TOOL;
+  const approvedStatusTool = approvedUiPrefix === undefined
+    ? undefined
+    : approvedUiPrefix + GOAL_UI_STATUS_TOOL;
   const tools: string[] = [];
   await listPaginatedMcpTools(client, (tool) => {
     tools.push(tool.name);
     if (
       approvedUiTool !== undefined &&
-      tool.name === approvedUiTool &&
+      (tool.name === approvedUiTool ||
+        (approvedUiPrefix !== undefined &&
+          tool.name === approvedUiPrefix + GOAL_CONTINUE_TOOL)) &&
       !isDeepStrictEqual(tool._meta?.ui, { resourceUri: GOAL_UI_URI })
     ) {
-      throw new Error("Approved goal UI tool metadata is missing or invalid");
+      throw new ApprovedMcpInventoryError(
+        "Approved goal UI tool metadata is missing or invalid"
+      );
     }
     if (
-      approvedClaimTool !== undefined &&
-      tool.name === approvedClaimTool &&
+      approvedUiPrefix !== undefined &&
+      (tool.name === approvedClaimTool ||
+        tool.name === approvedUiPrefix + GOAL_CONTINUE_BRIDGE_TOOL) &&
       !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
     ) {
-      throw new Error(
+      throw new ApprovedMcpInventoryError(
         "Approved goal probe claim metadata is missing or invalid"
+      );
+    }
+    if (
+      approvedStatusTool !== undefined &&
+      tool.name === approvedStatusTool &&
+      (!isDeepStrictEqual(tool._meta?.ui, { visibility: ["model"] }) ||
+        tool.annotations?.readOnlyHint !== true ||
+        tool.outputSchema?.type !== "object")
+    ) {
+      throw new ApprovedMcpInventoryError(
+        "Approved goal probe status contract is missing or invalid"
       );
     }
   });
@@ -122,7 +157,10 @@ export async function verifyApprovedMcpInventory(
       [...expectedTools].sort(compareStrings)
     )
   ) {
-    throw new Error("Discovered MCP tools do not match reviewed grants");
+    const missing = expectedTools.filter((tool) => !tools.includes(tool));
+    throw new ApprovedMcpInventoryError(
+      `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`
+    );
   }
 
   if (approvedUiTool === undefined) return;
@@ -141,7 +179,7 @@ export async function verifyApprovedMcpInventory(
     templates.nextCursor !== undefined ||
     templates.resourceTemplates.length > 0
   ) {
-    throw new Error(
+    throw new ApprovedMcpInventoryError(
       "MCP resource catalogue does not match the approved static UI"
     );
   }
@@ -157,9 +195,36 @@ export async function verifyApprovedMcpInventory(
       csp: { connectDomains: [], resourceDomains: [] }
     })
   ) {
-    throw new Error(
+    throw new ApprovedMcpInventoryError(
       "MCP resource content does not match the approved static UI"
     );
+  }
+}
+
+export async function verifyLiveMcpInventory(
+  endpoint: URL,
+  key: string,
+  expectedTools: readonly string[],
+  approvedUiTool?: string
+): Promise<void> {
+  const client = new Client({ name: "autodev-install-check", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { Authorization: `Bearer ${key}` } }
+  });
+  try {
+    try {
+      await client.connect(transport, { timeout: 20_000 });
+    } catch {
+      throw new ApprovedMcpInventoryError("Live MCP initialization failed");
+    }
+    try {
+      await verifyApprovedMcpInventory(client, expectedTools, approvedUiTool);
+    } catch (error) {
+      if (error instanceof ApprovedMcpInventoryError) throw error;
+      throw new ApprovedMcpInventoryError("Live MCP inventory discovery failed");
+    }
+  } finally {
+    await closeToolDiscoverySession(client, transport);
   }
 }
 

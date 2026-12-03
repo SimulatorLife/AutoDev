@@ -110,7 +110,7 @@ test("a click asks for the destination's whole page and leaves in the same turn"
   assert.match(navigationLinkSource, /onClick:\s*handleClick/u);
   assert.match(
     navigationLinkSource,
-    /navigateToWholePage\(\s*router,\s*destination,\s*"push"/u,
+    /navigateToWholePage\(\s*router,\s*destination,\s*\{\s*mode:\s*"push"/u,
     "the click has to navigate through the whole-page owner"
   );
   assert.match(

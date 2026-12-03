@@ -252,3 +252,150 @@ export type ExternalWorkspaceAdmissionMutation =
       conversationKey: string;
       role: string;
     };
+
+/**
+Operator-visible view and recovery controls for durable ChatGPT web goals.
+Never carries raw platform session tokens, signed grants, or permit secrets.
+*/
+export const CHATGPT_GOALS_CONTROL_PATH = "/control/mcp-gateway/goals";
+
+export type ChatgptGoalStatusView =
+  | "open"
+  | "paused"
+  | "blocked"
+  | "completion_requested"
+  | "completed"
+  | "cancelled";
+
+export type ChatgptGoalVerificationStatusView =
+  | "verified"
+  | "failed"
+  | "stale"
+  | "unverified";
+
+export interface ChatgptGoalVerifiedCheckView {
+  readonly id: string;
+  readonly source: "gateway_command" | "gateway_xacpx_validator";
+  readonly name: string;
+  readonly outcome: "passed" | "failed";
+  readonly observedAt: string;
+  readonly stale: boolean;
+  readonly invalidatedAt: string | null;
+  readonly detail?: string | undefined;
+}
+
+export interface ChatgptGoalCheckpointView {
+  readonly revision: number;
+  readonly recordedAt: string;
+  readonly status: ChatgptGoalStatusView;
+  readonly progressPercent: number;
+  readonly progressSummary: string;
+  readonly remainingWorkCount: number;
+  readonly verifiedCheckCount: number;
+  readonly fingerprint: string;
+}
+
+export interface ChatgptGoalDispatchAttemptView {
+  readonly dispatchId: string;
+  readonly revision: number;
+  readonly mode: "user_confirmed" | "automatic";
+  readonly status:
+    | "pending"
+    | "claimed"
+    | "acknowledged"
+    | "ambiguous"
+    | "denied"
+    | "expired"
+    | "cancelled";
+  readonly requestedAt: string;
+  readonly claimedAt: string | null;
+  readonly settledAt: string | null;
+  readonly reason: string | null;
+}
+
+export interface ChatgptGoalStopReasonView {
+  readonly code: string;
+  readonly message: string;
+  readonly recordedAt: string;
+}
+
+export interface ChatgptGoalOperatorView {
+  readonly recordKey: string;
+  readonly recordVersion: 1 | 2;
+  readonly orphaned: boolean;
+  readonly conversationKey: string | null;
+  readonly role: string | null;
+  readonly workspace: string | null;
+  readonly workspaceLabel: string | null;
+  readonly revision: number;
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly status: ChatgptGoalStatusView;
+  readonly acceptanceCriteria: readonly string[];
+  readonly remainingWork: readonly string[];
+  readonly requiredChecks: readonly string[];
+  readonly progressPercent: number;
+  readonly progressSummary: string;
+  readonly reportedEvidence: readonly string[];
+  readonly verifiedChecks: readonly ChatgptGoalVerifiedCheckView[];
+  readonly verification: {
+    readonly status: ChatgptGoalVerificationStatusView;
+    readonly passedChecks: readonly string[];
+    readonly failedChecks: readonly string[];
+    readonly staleChecks: readonly string[];
+    readonly missingChecks: readonly string[];
+  };
+  readonly checkpoints: readonly ChatgptGoalCheckpointView[];
+  readonly budget: {
+    readonly maxContinuations: number;
+    readonly maxWallTimeMinutes: number;
+    readonly maxNoProgressContinuations: number;
+  };
+  readonly observedUsage: {
+    readonly continuationsDispatched: number;
+    readonly consecutiveNoProgress: number;
+    readonly consecutiveFailures: number;
+    readonly activeElapsedMs: number;
+    readonly lastResumedAt: string | null;
+    readonly lastDispatchAt: string | null;
+  };
+  readonly remainingBudget: {
+    readonly continuationsRemaining: number;
+    readonly activeElapsedMs: number;
+    readonly wallTimeMinutesRemaining: number;
+    readonly noProgressContinuationsRemaining: number;
+  };
+  readonly stopReason: ChatgptGoalStopReasonView | null;
+  readonly inFlightDispatch: ChatgptGoalDispatchAttemptView | null;
+  readonly recentDispatches: readonly ChatgptGoalDispatchAttemptView[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ChatgptGoalsStatus {
+  readonly schema: "autodev-chatgpt-goals-v1";
+  readonly observedAt: string;
+  readonly automaticContinuationTransport:
+    | "unqualified"
+    | "qualified"
+    | "unavailable";
+  readonly userConfirmedContinuationTransport: "qualified" | "unavailable";
+  readonly goals: readonly ChatgptGoalOperatorView[];
+}
+
+export type ChatgptGoalOperatorMutation =
+  | {
+      action: "pause" | "resume" | "cancel" | "clear";
+      recordKey: string;
+      expectedRevision: number;
+      reason?: string;
+    }
+  | {
+      action: "reconcile_ambiguous";
+      recordKey: string;
+      expectedRevision: number;
+      dispatchId: string;
+      outcome: "acknowledged" | "cancelled";
+      reason?: string;
+    };

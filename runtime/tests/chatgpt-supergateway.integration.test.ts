@@ -59,6 +59,7 @@ import {
   GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
+  GOAL_UI_STATUS_TOOL,
   GOAL_UI_TOOL,
   GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
@@ -442,6 +443,12 @@ test(
         })
       });
       assert.equal(unauth.status, 401);
+      await verifyPublishedInventory(
+        supergatewayConfigSchema.parse(
+          JSON.parse(readFileSync(config, "utf8"))
+        ),
+        localToken
+      );
 
       const authHeaders = { Authorization: `Bearer ${localToken}` };
       const transportA = new StreamableHTTPClientTransport(endpoint, {
@@ -508,14 +515,21 @@ test(
         arguments: {}
       });
       assert.deepEqual(unboundProbe.structuredContent, { probeReady: true });
-      const standaloneCall = inConversation(client, "supergateway-probe-unbound");
+      const standaloneCall = inConversation(
+        client,
+        "supergateway-probe-unbound"
+      );
       const standalone = await standaloneCall({
         name: "workspace__" + GOAL_UI_TOOL,
         arguments: { mode: "automatic" }
       });
       assert.equal(standalone.isError ?? false, false);
       const standalonePayload = standalone.structuredContent;
-      assert.ok(standalonePayload && typeof standalonePayload === "object" && "probePermit" in standalonePayload);
+      assert.ok(
+        standalonePayload &&
+          typeof standalonePayload === "object" &&
+          "probePermit" in standalonePayload
+      );
       const standalonePermit = standalonePayload.probePermit;
       assert.ok(typeof standalonePermit === "string");
       const standaloneClaim = {
@@ -523,16 +537,31 @@ test(
         arguments: { permit: standalonePermit }
       };
       assert.equal((await callFirst(standaloneClaim)).isError, true);
-      assert.deepEqual((await standaloneCall(standaloneClaim)).structuredContent, {
-        probeAuthorized: true
-      });
+      assert.deepEqual(
+        (await standaloneCall(standaloneClaim)).structuredContent,
+        {
+          probeAuthorized: true
+        }
+      );
       assert.equal((await standaloneCall(standaloneClaim)).isError, true);
-      assert.match(JSON.stringify(await standaloneCall({
-        name: "workspace__get_workspace", arguments: {}
-      })), /unbound/u);
-      assert.equal((await standaloneCall({
-        name: "workspace__get_goal", arguments: {}
-      })).isError, true);
+      assert.match(
+        JSON.stringify(
+          await standaloneCall({
+            name: "workspace__get_workspace",
+            arguments: {}
+          })
+        ),
+        /unbound/u
+      );
+      assert.equal(
+        (
+          await standaloneCall({
+            name: "workspace__get_goal",
+            arguments: {}
+          })
+        ).isError,
+        true
+      );
       const unbound = await callFirst({
         name: "workspace__get_workspace",
         arguments: {}
@@ -558,13 +587,24 @@ test(
         (tool) => tool.name === "workspace__" + GOAL_UI_CLAIM_TOOL
       );
       assert.deepEqual(claimTool?._meta?.ui, { visibility: ["app"] });
+      const statusTool = tools.tools.find(
+        (tool) => tool.name === "workspace__" + GOAL_UI_STATUS_TOOL
+      );
+      assert.deepEqual(statusTool?._meta?.ui, { visibility: ["model"] });
+      assert.equal(statusTool?.annotations?.readOnlyHint, true);
+      assert.ok(statusTool?.outputSchema);
       const automaticProbe = await callFirst({
         name: "workspace__" + GOAL_UI_TOOL,
         arguments: { mode: "automatic" }
       });
       assert.equal(automaticProbe.isError ?? false, false);
       const payload = automaticProbe.structuredContent;
-      assert.ok(payload && typeof payload === "object" && "probePermit" in payload && "probeMode" in payload);
+      assert.ok(
+        payload &&
+          typeof payload === "object" &&
+          "probePermit" in payload &&
+          "probeMode" in payload
+      );
       const permit = payload.probePermit;
       assert.ok(typeof permit === "string");
       assert.equal(payload.probeMode, "automatic");
@@ -1193,9 +1233,37 @@ test(
         }
       };
       writeFileSync(
+        path.join(path.dirname(config), "backend-pool.json"),
+        JSON.stringify(
+          {
+            version: 1,
+            servers: {
+              "orchestrator.stable": {
+                kind: "stdio",
+                server: "stable",
+                command: process.execPath,
+                args: [fixture, "stable", marker],
+                cwd: workspace,
+                tools: grants.stable
+              },
+              "orchestrator.conditional": {
+                kind: "stdio",
+                server: "conditional",
+                command: process.execPath,
+                args: [fixture, "conditional", marker],
+                cwd: workspace,
+                tools: grants.conditional
+              }
+            }
+          },
+          null,
+          2
+        ) + "\n",
+        { mode: 0o600 }
+      );
+      writeFileSync(
         config,
-        renderGatewayConfig(
-          path.dirname(config),
+        renderChatgptSupergatewayConfig(
           catalogue,
           [{ role: "orchestrator", grants: grants, reviewed: grants }],
           workspace,
@@ -1205,18 +1273,6 @@ test(
           }
         )
       );
-      const admission = createGatewayAdmission({
-        repositoryRoot: repository,
-        node: process.execPath,
-        home,
-        codexHome,
-        catalogueWorkspace: workspace,
-        runtimeSource: path.join(repository, "runtime", "src"),
-        backend: (server) => ({
-          command: process.execPath,
-          args: [fixture, server, marker]
-        })
-      });
       gateway = await startSupergatewayServer(
         executable,
         config,
@@ -1226,8 +1282,7 @@ test(
           PATH: process.env.PATH ?? "/usr/bin:/bin",
           CODEX_HOME: codexHome
         },
-        mcpPort,
-        { admission }
+        mcpPort
       );
       const endpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
       const connect = async () => {
@@ -3242,7 +3297,10 @@ test(
         {},
         { timeout: 45_000 }
       );
-      assert.equal(reconnectedTools.tools.length, 2);
+      assert.equal(
+        reconnectedTools.tools.length,
+        2 + workspaceToolNames.length
+      );
       const reconnectedRead = await reconnected.call({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
@@ -3273,7 +3331,10 @@ test(
         {},
         { timeout: 45_000 }
       );
-      assert.equal(postRestartTools.tools.length, 2);
+      assert.equal(
+        postRestartTools.tools.length,
+        2 + workspaceToolNames.length
+      );
       const postRestartRead = await postRestart.call({
         name: "filesystem__read_text_file",
         arguments: { path: inside }
@@ -3917,6 +3978,7 @@ test(
       role: string;
       cwd: string;
       systemPrompt: string;
+      systemPromptInjection: "cli_flag" | "initial_turn";
       permissions: Record<string, string>;
     }> = [];
 
@@ -3924,12 +3986,14 @@ test(
       role: string;
       cwd: string;
       systemPrompt: string;
+      isolation: { systemPromptInjection: "cli_flag" | "initial_turn" };
     }) => {
       const permissions: Record<string, string> = {};
       recordedLaunches.push({
         role: launch.role,
         cwd: launch.cwd,
         systemPrompt: launch.systemPrompt,
+        systemPromptInjection: launch.isolation.systemPromptInjection,
         permissions
       });
       let isCancelled = false;
@@ -4233,11 +4297,15 @@ test(
         ...workspaceToolNames
       ].sort(compareStrings);
       assert.deepEqual(
-        (await clientA.listTools()).tools.map((tool) => tool.name).sort(compareStrings),
+        (await clientA.listTools()).tools
+          .map((tool) => tool.name)
+          .sort(compareStrings),
         expectedTools
       );
       assert.deepEqual(
-        (await clientB.listTools()).tools.map((tool) => tool.name).sort(compareStrings),
+        (await clientB.listTools()).tools
+          .map((tool) => tool.name)
+          .sort(compareStrings),
         expectedTools
       );
 
@@ -4295,7 +4363,6 @@ test(
       });
       const workerGetText = JSON.stringify(workerGet);
       assert.match(workerGetText, /role=worker reply=/);
-      assert.match(workerGetText, /<system_instructions>/);
       assert.match(workerGetText, /implement-feature/);
 
       const explorerDelegate = await callA({
@@ -4346,6 +4413,11 @@ test(
       assert.ok(workerLaunch.systemPrompt.length > 0);
       assert.ok(explorerLaunch.systemPrompt.length > 0);
       assert.notEqual(workerLaunch.systemPrompt, explorerLaunch.systemPrompt);
+      if (workerLaunch.systemPromptInjection === "initial_turn") {
+        assert.match(workerGetText, /<system_instructions>/);
+      } else {
+        assert.doesNotMatch(workerGetText, /<system_instructions>/);
+      }
 
       // 2. Follow-up message to owned pinned child via agent_list + agent_send.
       const agentsA = await callA({

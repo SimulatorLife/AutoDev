@@ -22,7 +22,16 @@ const workspaceTools = [
   "list_workspaces",
   "get_workspace",
   "set_workspace",
-  "change_workspace"
+  "change_workspace",
+  "get_goal",
+  "set_goal",
+  "update_goal",
+  "clear_goal",
+  "request_goal_continuation",
+  "goal_continuation_bridge",
+  "render_goal_probe",
+  "claim_goal_probe",
+  "get_goal_probe_status"
 ];
 const workspaceMember = {
   url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.workspace",
