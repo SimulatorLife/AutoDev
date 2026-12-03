@@ -183,6 +183,7 @@ import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
 import { routerTelemetryTracer } from "../router/telemetry.ts";
 import { executionContractFile, getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
+import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { githubWorkflowsView } from "./github.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
@@ -426,34 +427,16 @@ key from the pair the catalog is indexed by.
 */
 const WORKSPACE_DETAIL_PATH = /^\/control\/workspaces\/([^/\s]+)\/([^/\s]+)$/u;
 const SKILL_CONTENT_PATH = /^\/control\/skills\/([a-z0-9-]{1,64})\/content$/u;
-const routerStateMutationTails = new Map<string, Promise<void>>();
 
 /**
-Shared serialization key for every Control API mutation that persists the
+The one serial queue for every Control API mutation that persists the
 Runtime's shared router state (provider role, provider enabled, provider
 limits, model enabled, agent enablement, runtime concurrency, and the
-providers reset). A single key rather than one per resource, because reset
+providers reset). One queue rather than one per resource, because reset
 spans multiple provider settings and must not interleave with a mutation
 whose failure rollback could otherwise overwrite part of that state.
 */
-const ROUTER_STATE_MUTATION_KEY = "router-state";
-
-async function serializeRouterStateMutation<T>(key: string, operation: () => Promise<T>): Promise<T> {
-    const previous = routerStateMutationTails.get(key) ?? Promise.resolve();
-    let release!: () => void;
-    const turn = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    const tail = previous.then(() => turn);
-    routerStateMutationTails.set(key, tail);
-    await previous;
-    try {
-        return await operation();
-    } finally {
-        release();
-        if (routerStateMutationTails.get(key) === tail) routerStateMutationTails.delete(key);
-    }
-}
+const serializeRouterStateMutation = createSerialQueue();
 
 /**
 The contract's digest, read without throwing.
@@ -3642,7 +3625,11 @@ interface EnablementMutation {
         readonly expectedRevision?: string | undefined;
     } | null;
     readonly revisionConflictCode?: string;
-    readonly serializeKey?: string;
+    /**
+  Run inside the shared router-state queue, because this enablement persists
+  the Runtime's shared router state.
+  */
+    readonly serializesRouterState?: boolean;
     readonly apply: (isEnabled: boolean) => (() => void) | void;
     /**
   The body minus `actor`, which `patchEnablement` stamps from the verified
@@ -3767,7 +3754,7 @@ async function patchEnablement(
         );
     };
 
-    if (mutation.serializeKey) await serializeRouterStateMutation(mutation.serializeKey, applyMutation);
+    if (mutation.serializesRouterState === true) await serializeRouterStateMutation(applyMutation);
     else await applyMutation();
 }
 
@@ -3872,7 +3859,7 @@ async function patchProviderRole(
     const effectiveReasoningEffort = isAgyFixed ? modelEffort(assignedModel ?? "") : (reasoningEffort ?? modelInfo?.defaultLevel ?? null);
     const isReasoningEffortInForce = !isAgyFixed || reasoningEffort === null || reasoningEffort === effectiveReasoningEffort;
 
-    await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
+    await serializeRouterStateMutation(async () => {
         // State-dependent checks belong inside the same serialized turn as the
         // write. Otherwise a role request accepted as "unchanged" can wait behind
         // Reset to defaults, then reintroduce a model that is no longer configured
@@ -4083,7 +4070,7 @@ async function patchProviderAgentModel(
     }
     const { body } = parsed;
     const model = body.model;
-    await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
+    await serializeRouterStateMutation(async () => {
         const previous = ROUTING_POLICY.agentModelFor(provider, role) ?? null;
         if (Object.keys(body).length !== 1 || (model !== null && (typeof model !== "string" || !isProviderModelChoice(provider, model, previous)))) {
             audit("error", null, "invalid_body");
@@ -4181,7 +4168,7 @@ the static `config/model-routing.json` defaults. Agent enablement,
 provider discovery snapshots, cooldown/health state, and concurrency
 limits are untouched: none of them are provider routing overrides.
 
-Runs inside `ROUTER_STATE_MUTATION_KEY`'s serialized queue alongside
+Runs inside `serializeRouterStateMutation`'s queue alongside
 every other mutation that persists the shared router state, so the
 snapshot taken for rollback and the reset itself can never interleave with
 a concurrent provider/model/agent/concurrency mutation. The body must be
@@ -4231,7 +4218,7 @@ async function resetProviders(request: IncomingMessage, response: ServerResponse
         return;
     }
 
-    await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
+    await serializeRouterStateMutation(async () => {
         const snapshot = ROUTING_POLICY.runtimeState();
         const cleared = ROUTING_POLICY.resetProviderOverrides();
         try {
@@ -4370,7 +4357,7 @@ async function patchProviderEnabled(
     }
     const disabled = body.disabled;
 
-    await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
+    await serializeRouterStateMutation(async () => {
         const previous = ROUTING_POLICY.isProviderDisabled(provider);
         try {
             ROUTING_POLICY.setProviderEnabled(provider, !disabled);
@@ -4468,7 +4455,7 @@ async function patchProviderLimits(request: IncomingMessage, response: ServerRes
         return;
     }
 
-    await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
+    await serializeRouterStateMutation(async () => {
         const previous = ROUTING_POLICY.limitsFor(provider) ?? null;
         const next = {
             perSession: body.perSession as number | null,
@@ -4576,7 +4563,7 @@ async function patchConcurrencyLimit(request: IncomingMessage, response: ServerR
     const nextLimit = resetToConfigFile === true ? undefined : (maxConcurrentThreadsPerSession ?? null);
     const expectedRevision = revision;
 
-    await serializeRouterStateMutation(ROUTER_STATE_MUTATION_KEY, async () => {
+    await serializeRouterStateMutation(async () => {
         const previousLimit = manager.effectivePerSessionLimit();
         const isRemote = manager.hasSharedMutator;
         const mutationResult =
@@ -4700,7 +4687,7 @@ function patchAgentEnablement(request: IncomingMessage, response: ServerResponse
             return current.kind === "observed" ? current.revision : null;
         },
         revisionConflictCode: "autodev_control_api_agent_enablement_conflict",
-        serializeKey: ROUTER_STATE_MUTATION_KEY,
+        serializesRouterState: true,
         apply: (next) => {
             if (!ROUTING_POLICY.setAgentEnabled(role, next)) throw new Error("Agent has no configured router alias.");
         },
@@ -4767,7 +4754,7 @@ function patchModel(request: IncomingMessage, response: ServerResponse, actor: C
             const parsed = controlApiModelEnablementPatchRequestSchema.safeParse(body);
             return parsed.success ? parsed.data : null;
         },
-        serializeKey: ROUTER_STATE_MUTATION_KEY,
+        serializesRouterState: true,
         apply: (enabled) => {
             const undo = ROUTING_POLICY.setModelEnabled(provider, model, enabled);
             if (!undo) throw new Error("Provider model is unavailable.");

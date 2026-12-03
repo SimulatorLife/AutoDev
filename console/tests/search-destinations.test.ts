@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     chatgptLookupResult,
+    executionLookupResults,
     isSearchDestinationMatch,
     searchDestinations,
     searchFailureMessage
@@ -62,4 +63,15 @@ test("a ChatGPT UUID or canonical URL links to the Usage session lookup, never a
 test("a foreign ChatGPT-like URL is rejected rather than searched", () => {
     const result = chatgptLookupResult("https://chat.openai.com/c/6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
     assert.equal(result?.kind, "rejected");
+});
+
+
+test("exact task and goal IDs produce distinct Usage destinations without guessing session identity", () => {
+    const taskId = "task-fc1d24ba-803";
+    const goalId = "03a18eb6-7f30-451d-9495-124c7495185c";
+    assert.equal(executionLookupResults(taskId)[0]?.path, "/usage?taskId=" + taskId);
+    assert.equal(executionLookupResults(goalId)[0]?.path, "/usage?goalId=" + goalId);
+    assert.equal(chatgptLookupResult(goalId)?.kind, "lookup");
+    assert.deepEqual(executionLookupResults("task-../secret"), []);
+    assert.deepEqual(executionLookupResults("https://chatgpt.com/c/" + goalId), []);
 });

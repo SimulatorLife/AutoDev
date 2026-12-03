@@ -324,6 +324,26 @@ test("the open palette is legible, whole and named", async ({ page }) => {
     expect(unnamed, "every control in the palette names itself").toEqual([]);
 });
 
+test("the palette looks up exact delegated task and goal IDs", async ({ page }) => {
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await (await paletteTrigger(page)).click();
+
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    const field = page.locator("#command-palette-input");
+    const taskId = "task-fc1d24ba-803";
+    await field.fill(taskId);
+    const task = dialog.getByRole("option", { name: /Look up delegated task/u });
+    await expect(task).toBeVisible();
+    await expect(task).toHaveAttribute("href", "/usage?taskId=" + taskId);
+
+    const goalId = "03a18eb6-7f30-451d-9495-124c7495185c";
+    await field.fill(goalId);
+    const goal = dialog.getByRole("option", { name: /Look up goal/u });
+    await expect(goal).toBeVisible();
+    await expect(goal).toHaveAttribute("href", "/usage?goalId=" + goalId);
+});
+
 test("partial record failures are announced and retried when Search is reopened", async ({ page }) => {
     let requests = 0;
     await page.route("**/api/console/search", async (route) => {

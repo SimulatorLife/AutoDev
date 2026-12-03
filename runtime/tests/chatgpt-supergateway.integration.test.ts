@@ -14,7 +14,14 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+    CallToolResultSchema,
+    CancelTaskResultSchema,
+    CreateTaskResultSchema,
+    GetTaskResultSchema,
+    ListTasksResultSchema,
+    ToolListChangedNotificationSchema
+} from "@modelcontextprotocol/sdk/types.js";
 import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
 import {
@@ -4104,7 +4111,7 @@ test("gateway supervisor retains signal handlers through asynchronous cleanup", 
 });
 
 test(
-    "combined gateway respects the approved command deadline beyond the ordinary MCP timeout",
+    "combined gateway preserves command deadlines and routes native tasks to their scoped owner",
     {
         skip: process.env.AUTODEV_TEST_SUPERGATEWAY !== "1" || process.platform !== "darwin",
         timeout: 60_000
@@ -4166,6 +4173,13 @@ test(
                 role: "orchestrator",
                 conversationId: "command-deadline-conv"
             });
+            admitExternalConversation({
+                home,
+                codexHome,
+                workspace,
+                role: "orchestrator",
+                conversationId: "unrelated-conversation"
+            });
             const admission = createGatewayAdmission({
                 repositoryRoot: repository,
                 node: process.execPath,
@@ -4221,6 +4235,58 @@ test(
             const followup = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
             assert.notEqual(followup.isError, true, JSON.stringify(followup));
             assert.match(JSON.stringify(followup), /approved-command-completed/u);
+
+            // Exercise native MCP through the same combined surface. Each
+            // connection is fresh, just as it can be across hosted requests.
+            assert.ok(primary.getServerCapabilities()?.tasks?.list);
+            const tools = await primary.listTools();
+            assert.equal(tools.tools.find((tool) => tool.name === "commands__test")?.execution?.taskSupport, "optional");
+            const identity = { "openai/session": "command-deadline-conv" };
+            const startTask = (client: Client) =>
+                client.request(
+                    {
+                        method: "tools/call",
+                        params: { name: "commands__test", arguments: {}, task: { ttl: 30_000 }, _meta: identity }
+                    },
+                    CreateTaskResultSchema,
+                    { timeout: 2000 }
+                );
+            const { task } = await startTask(primary);
+            assert.equal(task.status, "working");
+            await primary.close();
+            await assert.rejects(
+                inspector.request({ method: "tasks/list", params: {} }, ListTasksResultSchema),
+                /workspace|binding|identity|conversation|admission/iu
+            );
+            const wrongIdentity = { "openai/session": "unrelated-conversation" };
+            await assert.rejects(
+                inspector.request({ method: "tasks/get", params: { taskId: task.taskId, _meta: wrongIdentity } }, GetTaskResultSchema),
+                /task not found/iu
+            );
+            const otherTasks = await inspector.request({ method: "tasks/list", params: { _meta: wrongIdentity } }, ListTasksResultSchema);
+            assert.deepEqual(otherTasks.tasks, []);
+            const reconnected = await connect();
+            const observed = await reconnected.request(
+                { method: "tasks/get", params: { taskId: task.taskId, _meta: identity } },
+                GetTaskResultSchema
+            );
+            assert.equal(observed.taskId, task.taskId);
+            const listed = await inspector.request({ method: "tasks/list", params: { _meta: identity } }, ListTasksResultSchema);
+            assert.ok(listed.tasks.some((entry) => entry.taskId === task.taskId));
+            const completed = await reconnected.request(
+                { method: "tasks/result", params: { taskId: task.taskId, _meta: identity } },
+                CallToolResultSchema,
+                { timeout: 30_000 }
+            );
+            assert.equal(completed.structuredContent?.exitCode, 0, JSON.stringify(completed));
+            assert.match(JSON.stringify(completed), /approved-command-completed/u);
+
+            const pending = (await startTask(inspector)).task;
+            const cancelled = await inspector.request(
+                { method: "tasks/cancel", params: { taskId: pending.taskId, _meta: identity } },
+                CancelTaskResultSchema
+            );
+            assert.equal(cancelled.status, "cancelled");
         } finally {
             await Promise.allSettled(clients.map((client) => client.close()));
             await stopProcess(gateway);

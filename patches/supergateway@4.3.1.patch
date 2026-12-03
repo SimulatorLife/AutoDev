@@ -1,0 +1,143 @@
+diff --git a/dist/lib/combinedCatalog.js b/dist/lib/combinedCatalog.js
+index 459837ed14f465db36d58da07c0f4fd1ab6b56df..09c994039e008f384b34ed54d347f3bd076ffdfc 100644
+--- a/dist/lib/combinedCatalog.js
++++ b/dist/lib/combinedCatalog.js
+@@ -12,16 +12,18 @@ export class CombinedCatalog {
+     logger;
+     warned;
+     live;
++    taskBackend;
+     tables = new Map();
+     constructor(entry, logger, 
+     /** The clashes already warned about, for every session of the entry. */
+     warned, 
+     /** The servers still there. */
+-    live) {
++    live, taskBackend) {
+         this.entry = entry;
+         this.logger = logger;
+         this.warned = warned;
+         this.live = live;
++        this.taskBackend = taskBackend;
+     }
+     /** What the session knew is no longer so: the next call looks again. */
+     forget() {
+@@ -56,7 +58,14 @@ export class CombinedCatalog {
+             return [];
+         })));
+         const owners = new Map();
+-        const items = lists.flatMap((listed, i) => listed.filter((item) => {
++        const items = lists.flatMap((listed, i) => listed.flatMap((item) => {
++            if (method !== 'tools/list' || backends[i] === this.taskBackend() || !item?.execution?.taskSupport)
++                return [item];
++            if (item.execution.taskSupport === 'required')
++                return [];
++            const { taskSupport: _taskSupport, ...execution } = item.execution;
++            return [{ ...item, execution }];
++        }).filter((item) => {
+             const id = item?.[list.id];
+             if (typeof id !== 'string')
+                 return true;
+diff --git a/dist/lib/combinedPeer.js b/dist/lib/combinedPeer.js
+index 19d18e8bfce60a9062473aebe895ef1ea355c6cb..63488666d9ed70bf3433e039bb08e29c822198e0 100644
+--- a/dist/lib/combinedPeer.js
++++ b/dist/lib/combinedPeer.js
+@@ -3,7 +3,7 @@ import { ClientRequests } from './combinedClientRequests.js';
+ import { ServerRequests } from './combinedServerRequests.js';
+ import { CombinedServers } from './combinedServers.js';
+ import { getVersion } from './getVersion.js';
+-import { INTERNAL_ERROR, INVALID_REQUEST, LIST_CHANGED, RpcError, isList, union, } from './combinedRules.js';
++import { INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, LIST_CHANGED, METHOD_NOT_FOUND, RpcError, isList, isObject, union, } from './combinedRules.js';
+ /**
+  * Several servers as one, for one session.
+  *
+@@ -31,6 +31,9 @@ class Combined {
+     servers;
+     /** Who has what, as the last lists said. */
+     catalog;
++    // Select once per MCP session. If this member goes away, never route its
++    // handles to another member. The owner enforces logical caller authority.
++    taskBackend;
+     /** Settles when initialize has been answered; unset before it arrives. */
+     ready;
+     /** The client's requests a server has yet to answer. */
+@@ -47,7 +50,7 @@ class Combined {
+         this.owner = owner;
+         this.logger = logger;
+         this.servers = new CombinedServers(entry, members, logger, (backend) => this.ownerOf(backend));
+-        this.catalog = new CombinedCatalog(entry, logger, warned, () => this.servers.live());
++        this.catalog = new CombinedCatalog(entry, logger, warned, () => this.servers.live(), () => this.taskBackend);
+     }
+     get gone() {
+         return this.ended;
+@@ -119,7 +122,22 @@ class Combined {
+             return this.catalog.list(method, params);
+         if (method === 'logging/setLevel')
+             return this.setLevel(params);
+-        this.forward(await this.catalog.target(method, params), request);
++        if (method.startsWith('tasks/')) {
++            const backend = this.taskBackend;
++            const capability = backend?.capabilities.tasks;
++            const supported = method === 'tasks/get' || method === 'tasks/result' ||
++                (method === 'tasks/list' && isObject(capability?.list)) ||
++                (method === 'tasks/cancel' && isObject(capability?.cancel));
++            if (!backend || backend.gone || !supported)
++                throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
++            this.forward(backend, request);
++            return;
++        }
++        const backend = await this.catalog.target(method, params);
++        if (method === 'tools/call' && params?.task !== undefined &&
++            (backend !== this.taskBackend || !isObject(backend.capabilities.tasks.requests?.tools?.call)))
++            throw new RpcError(INVALID_PARAMS, 'Tool task execution is not available on this member');
++        this.forward(backend, request);
+     }
+     forward(backend, request) {
+         this.clientRequests.sent(request.id, backend);
+@@ -175,6 +193,12 @@ class Combined {
+                     jsonrpc: '2.0',
+                     method: 'notifications/initialized',
+                 });
++            const taskBackends = this.servers.live().filter(
++                (backend) => isObject(backend.capabilities.tasks));
++            // A single owner needs no ID translation, polling fan-out, or
++            // second store; multiple task owners are not routable.
++            if (version === '2025-11-25' && taskBackends.length === 1)
++                this.taskBackend = taskBackends[0];
+             this.initialized = true;
+             return this.asOneServer(version);
+         }
+@@ -193,7 +217,10 @@ class Combined {
+             protocolVersion: version,
+             capabilities: this.servers
+                 .live()
+-                .reduce((all, backend) => union(all, backend.capabilities), {}),
++                .reduce((all, backend) => {
++                    const { tasks, ...other } = backend.capabilities;
++                    return union(all, backend === this.taskBackend ? { ...other, tasks } : other);
++                }, {}),
+             serverInfo: {
+                 name: 'supergateway',
+                 title: this.entry,
+@@ -273,6 +300,8 @@ class Combined {
+             });
+             return;
+         }
++        if (method === 'notifications/tasks/status' && backend !== this.taskBackend)
++            return;
+         // What it lists has changed, and so may who has what.
+         if (LIST_CHANGED.test(method))
+             this.catalog.forget();
+diff --git a/dist/lib/combinedServers.js b/dist/lib/combinedServers.js
+index 1eae3daec2ee3ca46eedf8ef5f4a00e95fa7795f..08da40676d76ce8301a656eb6199eeb7163976af 100644
+--- a/dist/lib/combinedServers.js
++++ b/dist/lib/combinedServers.js
+@@ -75,8 +75,6 @@ export class CombinedServers {
+             backend.capabilities = isObject(result.capabilities)
+                 ? result.capabilities
+                 : {};
+-            // Not in 4.2: a task would outlive the request that routes it.
+-            delete backend.capabilities.tasks;
+             if (typeof result.instructions === 'string')
+                 backend.instructions = result.instructions;
+         }

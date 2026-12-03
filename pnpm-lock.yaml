@@ -228,6 +228,7 @@ patchedDependencies:
   '@ganglion/xacpx@0.24.10': 3db53dc62b219a1c71dd63970fa3af8283dbc3820e64a8a5a9f83c245155cfaf
   '@jackwener/opencli@2.0.3': 414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96
   quota-axi@0.1.70: 1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685
+  supergateway@4.3.1: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
 
 importers:
 
@@ -547,7 +548,7 @@ importers:
         version: 1.9.1
       supergateway:
         specifier: 4.3.1
-        version: 4.3.1(supports-color@7.2.0)
+        version: 4.3.1(patch_hash=c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856)(supports-color@7.2.0)
       typescript:
         specifier: catalog:typescript-api
         version: 6.0.3
@@ -9132,7 +9133,7 @@ snapshots:
       client-only: 0.0.1
       react: 19.3.1
 
-  supergateway@4.3.1(supports-color@7.2.0):
+  supergateway@4.3.1(patch_hash=c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856)(supports-color@7.2.0):
     dependencies:
       '@modelcontextprotocol/client': 2.4.0
       '@modelcontextprotocol/node': 2.1.2(@modelcontextprotocol/server@2.4.0)

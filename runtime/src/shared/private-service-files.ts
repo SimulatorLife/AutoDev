@@ -1,4 +1,5 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, type Stats } from "node:fs";
+import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
@@ -66,4 +67,34 @@ export function ensurePrivateDirectory(directory: string): void {
         throw new Error("Service directory must be an owned directory, not a symlink: " + directory);
     }
     chmodSync(directory, 0o700);
+}
+
+function assertPrivateOwnedFile(file: string, stat: Stats, label: string): void {
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()) {
+        throw new Error(label + " must be a private owned file: " + file);
+    }
+}
+
+/**
+Create (or verify) a private SQLite database file inside an owned service
+directory and return its path. The database file is created without following
+a leaf symlink, and it plus any existing journal/WAL/SHM sidecar must be a
+private, single-link regular file owned by this user. `label` names the store
+in refusal messages.
+*/
+export function ensurePrivateSqliteFile(directory: string, fileName: string, label: string): string {
+    ensurePrivateDirectory(directory);
+    const file = path.join(directory, fileName);
+    const descriptor = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    try {
+        assertPrivateOwnedFile(file, fstatSync(descriptor), label);
+    } finally {
+        closeSync(descriptor);
+    }
+    for (const suffix of ["-journal", "-wal", "-shm"]) {
+        const sidecar = file + suffix;
+        const stat = lstatSync(sidecar, { throwIfNoEntry: false });
+        if (stat) assertPrivateOwnedFile(sidecar, stat, label);
+    }
+    return file;
 }

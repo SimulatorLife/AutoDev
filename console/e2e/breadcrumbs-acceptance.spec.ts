@@ -268,3 +268,22 @@ test("the trail keeps its labels inside the page at a phone width", async ({ pag
     // still read which tool the page is about.
     await expect(trail.locator('[aria-current="page"]')).toHaveAttribute("title", MCP_TOOL_ID);
 });
+
+
+test("Usage detail breadcrumb lives in the header and returns to the fleet", async ({ page }) => {
+    const id = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
+    await page.goto("/usage?sessionId=" + id);
+    const trail = await visibleBreadcrumbTrail(page);
+    await expect(page.locator("header").getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+    await expect(trail.locator('[aria-current="page"]')).toHaveText(id);
+    await trail.getByRole("link", { name: "Usage", exact: true }).click();
+    await expect(page).toHaveURL(/\/usage$/u);
+    await expect(breadcrumbTrail(page)).toHaveCount(0);
+});
+
+test("the playtesting session detail uses the shared header", async ({ page }) => {
+    await page.goto("/playtesting/sessions/episode-17?workspaceId=fixture%2Fgame");
+    const trail = await visibleBreadcrumbTrail(page);
+    await expect(page.locator("header").getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+    await expect(trail.getByRole("link", { name: "Playtesting", exact: true })).toBeVisible();
+});

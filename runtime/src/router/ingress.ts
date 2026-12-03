@@ -3,8 +3,7 @@ import { realpathSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
-import PQueue from "p-queue";
-
+import { createSerialQueue } from "../shared/serial-queue.ts";
 import { isControlApiPath } from "./control-plane-config.ts";
 import { SessionAffinityHistory } from "./session-affinity-history.ts";
 
@@ -46,15 +45,6 @@ function endToEndHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
         .map((token) => token.trim().toLowerCase());
     for (const token of [...HOP_BY_HOP_HEADERS, ...connectionTokens]) delete result[token];
     return result;
-}
-
-/**
-Runs operations one at a time in call order; a failed operation does not
-block the ones queued after it.
-*/
-export function createSerialQueue(): <T>(operation: () => Promise<T>) => Promise<T> {
-    const queue = new PQueue({ concurrency: 1 });
-    return <T>(operation: () => Promise<T>): Promise<T> => queue.add(operation) as Promise<T>;
 }
 
 /**

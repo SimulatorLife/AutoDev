@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { createSerialQueue } from "../src/shared/serial-queue.ts";
+
+test("createSerialQueue runs operations one at a time in call order", async () => {
+    const serialize = createSerialQueue();
+    const events: string[] = [];
+    let active = 0;
+    let peak = 0;
+    const operation = (name: string, milliseconds: number) => async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        events.push(`start ${name}`);
+        await delay(milliseconds);
+        events.push(`end ${name}`);
+        active -= 1;
+        return name;
+    };
+
+    const results = await Promise.all([serialize(operation("a", 6)), serialize(operation("b", 1)), serialize(operation("c", 3))]);
+
+    assert.deepEqual(results, ["a", "b", "c"]);
+    assert.equal(peak, 1);
+    assert.deepEqual(events, ["start a", "end a", "start b", "end b", "start c", "end c"]);
+});
+
+test("createSerialQueue rejects only the failed caller and keeps serving the rest", async () => {
+    const serialize = createSerialQueue();
+    const failed = serialize(async () => {
+        await delay(1);
+        throw new Error("rollback restored the previous state");
+    });
+    const next = serialize(async () => "applied after the failure");
+
+    await assert.rejects(failed, /rollback restored the previous state/u);
+    assert.equal(await next, "applied after the failure");
+    assert.equal(await serialize(async () => 42), 42);
+});
+
+test("separate serial queues do not wait on each other", async () => {
+    const first = createSerialQueue();
+    const second = createSerialQueue();
+    const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+    const held = first(() => hold);
+
+    assert.equal(await second(async () => "independent"), "independent");
+    release();
+    await held;
+});

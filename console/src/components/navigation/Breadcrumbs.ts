@@ -88,7 +88,7 @@ export function Breadcrumbs({ items, ariaLabel, pageHeading = false }: Breadcrum
                         className: "flex min-w-0 max-w-full items-center"
                     },
                     pageHeading && index === 0
-                        ? React.createElement("h1", { className: "min-w-0 truncate text-base sm:text-lg font-bold", tabIndex: -1 }, renderItem(item, isCurrent))
+                        ? React.createElement("h1", { className: "min-w-0 truncate text-base sm:text-lg font-bold", title: item.label, tabIndex: -1 }, renderItem(item, isCurrent))
                         : renderItem(item, isCurrent),
                     isCurrent
                         ? null

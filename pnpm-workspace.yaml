@@ -43,6 +43,7 @@ patchedDependencies:
   "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
   "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
   quota-axi@0.1.70: patches/quota-axi@0.1.70.patch
+  supergateway@4.3.1: patches/supergateway@4.3.1.patch
 # The dependencies that ship agent skills (acpx, quota-axi, @jackwener/opencli,
 # @tanstack/react-table) are installed for their CLIs and libraries, not for
 # their skills. RuleSync owns every skill this repository distributes: it

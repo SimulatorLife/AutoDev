@@ -1678,7 +1678,7 @@ export async function fetchSessionDiagnostics(
     };
 }
 
-// Read the verified ChatGPT alias without exposing enrollment records.
+// Read a delegated task from retained coordinator checkpoints.
 export async function fetchDelegatedTaskLookup(
     taskId: string,
     config: ControlApiConfig,
@@ -1690,9 +1690,12 @@ export async function fetchDelegatedTaskLookup(
     });
     if (result.kind !== "ok") return result;
     const parsed = delegatedTaskLookupSchema.safeParse(result.data);
-    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("DelegatedTaskLookup", TASK_LOOKUP_PATH);
+    return parsed.success && (parsed.data.status !== "resolved" || parsed.data.task.taskId === taskId)
+        ? { kind: "ok", data: parsed.data }
+        : invalidResponse("DelegatedTaskLookup", TASK_LOOKUP_PATH);
 }
 
+// Read the verified ChatGPT alias without exposing enrollment records.
 export async function fetchChatgptConversationLookup(
     uuid: string,
     config: ControlApiConfig,

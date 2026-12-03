@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -25,7 +25,7 @@ import {
     type ChatgptTurnState,
     classifyChatgptTurn
 } from "../src/mcp/chatgpt-browser-turns.ts";
-import { type ChatgptGoalScope, chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { type ChatgptGoalScope, chatgptGoalSetInputSchema, createChatgptGoalStore, withGoalStoreWriteLock } from "../src/mcp/chatgpt-goals.ts";
 import type { WorkspaceScopeActivity } from "../src/mcp/workspace-control.ts";
 
 const BROWSER_A = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
@@ -115,10 +115,92 @@ test("a draft or recent composer input is human activity; old input is not", () 
     assert.equal(chatgptHumanActivity(turnState(), T0), null);
 });
 
-test("version-one enrollment records without page ids are rejected", () => {
+test("version-one enrollment records migrate their verified page identity and require re-enrollment when it is missing", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tab-enroll-v1-"));
-    writeFileSync(path.join(root.path, "browser-tabs.json"), JSON.stringify({ version: 1, enrollments: [] }));
-    assert.throws(() => createBrowserEnrollmentStore(root.path).list());
+    const store = createBrowserEnrollmentStore(root.path);
+    const identity = { conversationKey: SCOPE_A.conversationKey, role: "orchestrator", conversationIdentity: "conv-raw-a" };
+    const valid = store.begin({
+        browserConversationId: BROWSER_A,
+        openCliSession: "autodev-goal-000000000010",
+        contextId: null,
+        pageId: "PAGE-V1",
+        now: T0
+    });
+    const verified = store.confirm(valid.challenge, { ...identity, now: T0 + 1000 });
+    assert.ok(verified);
+    const revoked = store.begin({
+        browserConversationId: BROWSER_B,
+        openCliSession: "autodev-goal-000000000011",
+        contextId: null,
+        pageId: "PAGE-REVOKED",
+        now: T0
+    });
+    const revokedRecord = store.revoke(revoked.enrollment.id, "Operator revoked this enrollment.", T0 + 2000);
+    assert.ok(revokedRecord);
+    const missing = store.begin({
+        browserConversationId: "6b117da3-0001-83e8-950b-a11aa23bc2a2",
+        openCliSession: "autodev-goal-000000000012",
+        contextId: null,
+        pageId: "PAGE-LOST",
+        now: T0
+    });
+    const missingIdentity = store.confirm(missing.challenge, {
+        ...identity,
+        conversationKey: SCOPE_B.conversationKey,
+        conversationIdentity: "conv-raw-b",
+        now: T0 + 1000
+    });
+    assert.ok(missingIdentity);
+
+    const toLegacyRecord = (entry: NonNullable<typeof verified>, includeTabPage = true) => {
+        const { pageId, ...historical } = entry;
+        return { ...historical, ...(includeTabPage ? { tabPage: pageId } : {}) };
+    };
+    const legacyRecords = [
+        toLegacyRecord(verified),
+        toLegacyRecord(revokedRecord),
+        toLegacyRecord(missingIdentity, false)
+    ];
+    const file = path.join(root.path, "browser-tabs.json");
+    writeFileSync(file, JSON.stringify({ version: 1, enrollments: legacyRecords }), { mode: 0o600 });
+
+    const migrated = store.list();
+    const migratedVerified = migrated.find((entry) => entry.id === verified.id);
+    const migratedRevoked = migrated.find((entry) => entry.id === revokedRecord.id);
+    const migratedMissing = migrated.find((entry) => entry.id === missingIdentity.id);
+    assert.equal(migratedVerified?.status, "verified");
+    assert.equal(migratedVerified?.pageId, "PAGE-V1");
+    assert.equal(migratedRevoked?.status, "revoked");
+    assert.equal(migratedRevoked?.pageId, "PAGE-REVOKED");
+    assert.equal(migratedMissing?.status, "revoked");
+    assert.equal(migratedMissing?.pageId, null);
+    assert.equal(migratedMissing?.conversationIdentity, "conv-raw-b");
+    assert.match(migratedMissing?.revokedReason ?? "", /re-enrollment is required/u);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 2);
+
+    const migratedBytes = readFileSync(file);
+    const restarted = createBrowserEnrollmentStore(root.path).list();
+    assert.deepEqual(restarted, migrated);
+    assert.deepEqual(readFileSync(file), migratedBytes);
+});
+
+test("enrollment migration waits for the shared writer lease and preserves corrupt records", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tab-enroll-lock-"));
+    const file = path.join(root.path, "browser-tabs.json");
+    writeFileSync(file, JSON.stringify({ version: 1, enrollments: [] }), { mode: 0o600 });
+    const store = createBrowserEnrollmentStore(root.path);
+
+    withGoalStoreWriteLock(root.path, () => {
+        assert.throws(() => store.list(), /goal store is busy/u);
+        assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 1);
+    });
+    assert.deepEqual(store.list(), []);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 2);
+
+    const corrupt = "{ invalid json";
+    writeFileSync(file, corrupt, { mode: 0o600 });
+    assert.throws(() => store.list(), /contains invalid JSON.*file was left unchanged/u);
+    assert.equal(readFileSync(file, "utf8"), corrupt);
 });
 
 test("an enrollment is verified only by its own unexpired challenge, once", () => {

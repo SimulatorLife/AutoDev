@@ -53,13 +53,11 @@ const observationSchema = z.strictObject({
     observedAt: isoSchema
 });
 
-const enrollmentSchema = z.strictObject({
+const enrollmentFields = {
     id: z.string().uuid(),
     browserConversationId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u),
     openCliSession: z.string().regex(/^autodev-goal-[a-f0-9]{12}$/u),
     contextId: z.string().max(128).nullable(),
-    pageId: z.string().min(1).max(128),
-    status: z.enum(["challenging", "verified", "revoked"]),
     createdAt: isoSchema,
     challengeDigest: z
         .string()
@@ -78,12 +76,34 @@ const enrollmentSchema = z.strictObject({
     lastContinuedTurnKey: z.string().max(400).nullable(),
     inFlight: inFlightSchema.nullable(),
     observation: observationSchema.nullable()
+};
+
+const pageIdSchema = z.string().min(1).max(128);
+const liveEnrollmentSchema = z.strictObject({
+    ...enrollmentFields,
+    pageId: pageIdSchema,
+    status: z.enum(["challenging", "verified"])
 });
+const revokedEnrollmentSchema = z.strictObject({
+    ...enrollmentFields,
+    pageId: pageIdSchema.nullable(),
+    status: z.literal("revoked")
+});
+const enrollmentSchema = z.discriminatedUnion("status", [liveEnrollmentSchema, revokedEnrollmentSchema]);
 export type BrowserTabEnrollment = z.infer<typeof enrollmentSchema>;
 
 const fileSchema = z.strictObject({
     version: z.literal(2),
     enrollments: z.array(enrollmentSchema).max(MAX_ENROLLMENTS)
+});
+const versionOneEnrollmentSchema = z.strictObject({
+    ...enrollmentFields,
+    tabPage: z.unknown().optional(),
+    status: z.enum(["challenging", "verified", "revoked"])
+});
+const versionOneFileSchema = z.strictObject({
+    version: z.literal(1),
+    enrollments: z.array(versionOneEnrollmentSchema).max(MAX_ENROLLMENTS)
 });
 
 function digest(value: string): string {
@@ -143,16 +163,77 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
     const root = path.resolve(directory);
     const file = path.join(root, FILE_NAME);
 
-    function read(): BrowserTabEnrollment[] {
-        const raw = privateRead(file);
-        if (raw === "" && !lstatSync(file, { throwIfNoEntry: false })) return [];
-        if (Buffer.byteLength(raw, "utf8") > MAX_FILE_BYTES) {
-            throw new Error("The browser tab enrollment record exceeds its size limit.");
-        }
-        return fileSchema.parse(JSON.parse(raw)).enrollments;
+    function invalidStore(message: string, error?: z.ZodError): Error {
+        const fields = error
+            ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".") || "root"))].slice(0, 8).join(", ")
+            : "";
+        return new Error(
+            "Browser tab enrollment store " +
+                message +
+                "; the existing file was left unchanged." +
+                (fields ? " Invalid fields: " + fields + "." : "") +
+                " Restore a valid backup or re-enroll only after the record is repaired."
+        );
     }
 
-    function write(enrollments: readonly BrowserTabEnrollment[]): void {
+    function migrateVersionOne(entry: z.infer<typeof versionOneEnrollmentSchema>): BrowserTabEnrollment {
+        const { tabPage, ...historical } = entry;
+        const parsedPageId = pageIdSchema.safeParse(tabPage);
+        if (parsedPageId.success) return enrollmentSchema.parse({ ...historical, pageId: parsedPageId.data });
+        if (entry.status === "revoked") return enrollmentSchema.parse({ ...historical, pageId: null });
+
+        return revokedEnrollmentSchema.parse({
+            ...historical,
+            pageId: null,
+            status: "revoked",
+            challengeDigest: null,
+            challengeExpiresAt: null,
+            revokedAt: entry.verifiedAt ?? entry.createdAt,
+            revokedReason: "Legacy enrollment has no valid page identity; re-enrollment is required."
+        });
+    }
+
+    function readLocked(): BrowserTabEnrollment[] {
+        const stat = lstatSync(file, { throwIfNoEntry: false });
+        if (!stat) return [];
+        if (stat.size > MAX_FILE_BYTES) throw invalidStore("exceeds its size limit");
+        let raw: string;
+        try {
+            raw = privateRead(file, MAX_FILE_BYTES);
+        } catch (error) {
+            if (error instanceof Error && error.message.includes("exceeds read capacity")) {
+                throw invalidStore("exceeds its size limit");
+            }
+            throw error;
+        }
+        if (Buffer.byteLength(raw, "utf8") > MAX_FILE_BYTES) throw invalidStore("exceeds its size limit");
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw) as unknown;
+        } catch {
+            throw invalidStore("contains invalid JSON");
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            throw invalidStore("does not contain an object");
+        }
+
+        const version = (parsed as { readonly version?: unknown }).version;
+        if (version === 2) {
+            const current = fileSchema.safeParse(parsed);
+            if (!current.success) throw invalidStore("has an invalid version 2 record", current.error);
+            return current.data.enrollments;
+        }
+        if (version === 1) {
+            const legacy = versionOneFileSchema.safeParse(parsed);
+            if (!legacy.success) throw invalidStore("has an invalid version 1 record", legacy.error);
+            const migrated = legacy.data.enrollments.map(migrateVersionOne);
+            return write(migrated);
+        }
+        throw invalidStore("has an unsupported schema version");
+    }
+
+    function write(enrollments: readonly BrowserTabEnrollment[]): BrowserTabEnrollment[] {
         // Revoked history is kept for diagnostics but bounded; live records win.
         const live = enrollments.filter((entry) => entry.status !== "revoked");
         const revoked = enrollments.filter((entry) => entry.status === "revoked");
@@ -163,10 +244,11 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
             throw new Error("The browser tab enrollment record is full.");
         }
         privateWrite(file, encoded);
+        return kept;
     }
 
     return {
-        list: () => read(),
+        list: () => withGoalStoreWriteLock(root, () => readLocked()),
 
         begin({ browserConversationId, openCliSession, contextId, pageId, now = Date.now() }) {
             const nowIso = new Date(now).toISOString();
@@ -192,7 +274,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
                 observation: null
             });
             withGoalStoreWriteLock(root, () => {
-                const current = read();
+                const current = readLocked();
                 const blocking = current.find((entry) => entry.browserConversationId === browserConversationId && entry.inFlight !== null);
                 if (blocking) {
                     throw new Error("This conversation's enrolled tab has an unsettled continuation; reconcile it first.");
@@ -215,7 +297,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
             if (!BROWSER_ENROLLMENT_CHALLENGE_PATTERN.test(challenge)) return null;
             const nowIso = new Date(now).toISOString();
             return withGoalStoreWriteLock(root, () => {
-                const current = read();
+                const current = readLocked();
                 const target = current.find(
                     (entry) => entry.status === "challenging" && entry.challengeDigest !== null && isDigestMatch(entry.challengeDigest, challenge)
                 );
@@ -258,12 +340,16 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
         },
 
         verifiedFor(conversationKey, role) {
-            return read().find((entry) => entry.status === "verified" && entry.conversationKey === conversationKey && entry.role === role) ?? null;
+            return (
+                withGoalStoreWriteLock(root, () => readLocked()).find(
+                    (entry) => entry.status === "verified" && entry.conversationKey === conversationKey && entry.role === role
+                ) ?? null
+            );
         },
 
         update(id, change) {
             return withGoalStoreWriteLock(root, () => {
-                const current = read();
+                const current = readLocked();
                 const entry = current.find((candidate) => candidate.id === id);
                 if (!entry || entry.status === "revoked") return null;
                 const updated = enrollmentSchema.parse(change(entry));
@@ -278,7 +364,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
         revoke(id, reason, now = Date.now()) {
             const nowIso = new Date(now).toISOString();
             return withGoalStoreWriteLock(root, () => {
-                const current = read();
+                const current = readLocked();
                 const entry = current.find((candidate) => candidate.id === id);
                 if (!entry) return null;
                 if (entry.inFlight) {

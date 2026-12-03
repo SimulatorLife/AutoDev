@@ -135,6 +135,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/playtesting/statistics/python_script/library_versions.py",
     "runtime/src/shared/map-concurrent-ordered.ts",
     "runtime/src/shared/bounded-wait.ts",
+    "runtime/src/shared/serial-queue.ts",
     "runtime/src/shared/bundled-plugins.ts",
     "runtime/src/shared/codex-login.ts",
     "runtime/src/shared/provider-model-ids.ts",

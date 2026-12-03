@@ -27,6 +27,7 @@ import {
     type RuntimeWorkerRelease,
     verifyRuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
+import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { isUnixSocketListening, listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
@@ -36,7 +37,7 @@ import {
     xacpxCheckpointRequiredVersion,
     xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
-import { createSerialQueue, type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
+import { type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
 import { XacpxOrchestrationSocketRouter } from "./xacpx-ipc-proxy.ts";
 

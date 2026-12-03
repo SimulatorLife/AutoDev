@@ -5,7 +5,7 @@ import type { ChatgptGoalsStatus } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { ChatgptGoalsPanel } from "../src/features/mcps/ChatgptGoalsPanel.ts";
+import { ChatgptGoalDetail, ChatgptGoalsPanel } from "../src/features/mcps/ChatgptGoalsPanel.ts";
 import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 
 const STATUS: ChatgptGoalsStatus = {
@@ -148,7 +148,8 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
     assert.match(html, /Commands recovery/u);
     assert.match(html, /Command cleanup could not be verified/u);
     assert.match(html, /Configured for orchestrator\. Ordinary Chat delivery unverified/u);
-    assert.match(html, /explorer · waiting for human · task-9/u);
+    assert.match(html, /explorer · waiting for human · /u);
+    assert.match(html, /href="\/usage\?taskId=task-9"/u);
     assert.match(html, /action="\/api\/mcp-gateway\/goals"/u);
     assert.match(html, /Reconcile as delivered/u);
     assert.match(html, /Reconcile as not delivered/u);
@@ -336,4 +337,12 @@ test("fetchChatgptGoals validates schema and fails closed on invalid payloads", 
         fetchImpl: async () => Response.json({ ...STATUS, schema: "wrong-schema" })
     });
     assert.equal(bad.kind, "invalid-response");
+});
+
+
+test("Usage goal details render retained goal evidence without operator mutations", () => {
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalDetail, { goal: STATUS.goals[0]! }));
+    assert.match(html, /Harden ChatGPT goal lifecycle/u);
+    assert.match(html, /href="\/usage\?taskId=task-9"/u);
+    assert.doesNotMatch(html, /action="\/api\/mcp-gateway\/goals"/u);
 });

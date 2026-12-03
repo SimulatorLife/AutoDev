@@ -196,7 +196,7 @@ export default async function PlaytestingSessionPage({ params, searchParams }: P
             (await doesLiveRunOwnSession(scope.workspaceId, id, config));
         return React.createElement(
             ConsolePageShell,
-            { section },
+            { section, breadcrumbs: [{ label: section, href: playtestingInspectorBackHref(scope) }, { label: id }] },
             isPending ? sessionPendingContent(id) : sessionFailureContent(result, scope, scope.workspaceId)
         );
     }

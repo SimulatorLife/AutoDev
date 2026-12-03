@@ -759,3 +759,29 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         restore();
     }
 });
+
+
+test("typed and explicit delegated task lookups show an exact task in the shared header without fleet reads", async () => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    const taskId = "task-fc1d24ba-803";
+    try {
+        const requests: string[] = [];
+        globalThis.fetch = async (input) => {
+            requests.push(String(input));
+            return Response.json({ status: "resolved", task: { taskId, agent: "explorer", role: "explorer", state: "completed", createdAt: "2026-12-03T12:00:00.000Z", updatedAt: "2026-12-03T12:01:00.000Z" } });
+        };
+        for (const parameters of [{ taskId }, { sessionId: taskId, lookup: "1" }]) {
+            const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));
+            const header = markup.slice(markup.indexOf("<header"), markup.indexOf("</header>"));
+            assert.match(header, /aria-label="Breadcrumb"/u);
+            assert.match(header, /href="\/usage"/u);
+            assert.ok(header.includes(taskId));
+            assert.match(markup, /completed/u);
+        }
+        assert.deepEqual(requests, Array(2).fill("http://control.test/control/diagnostics/tasks/lookup?taskId=" + taskId));
+    } finally {
+        restoreControl();
+        restore();
+    }
+});

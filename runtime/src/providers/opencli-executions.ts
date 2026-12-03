@@ -10,13 +10,11 @@ ever fabricating settlement evidence or replaying an already-admitted turn.
 */
 
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, type Stats } from "node:fs";
-import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
 import { z } from "zod";
 
-import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
+import { ensurePrivateSqliteFile } from "../shared/private-service-files.ts";
 
 export const OPENCLI_EXECUTION_STATES = ["admitted", "running", "cancelling", "completed", "failed", "cancelled"] as const;
 export type OpencliExecutionState = (typeof OPENCLI_EXECUTION_STATES)[number];
@@ -78,12 +76,6 @@ export type OpencliExecutionAdmitOutcome =
 
 const DEFAULT_MAX_RECORDS = 500;
 const DEFAULT_RETENTION_MS = 24 * 60 * 60 * 1000;
-
-function assertPrivateFile(file: string, stat: Stats): void {
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()) {
-        throw new Error("OpenCLI execution store must be a private owned file: " + file);
-    }
-}
 
 export function opencliRequestDigest(input: {
     readonly role: string;
@@ -153,23 +145,7 @@ export class OpencliExecutionStore {
     constructor(directory?: string | null, serviceInstanceId: string = randomUUID()) {
         this.serviceInstanceId = serviceInstanceId;
         this.durable = Boolean(directory);
-        let target = ":memory:";
-        if (directory) {
-            ensurePrivateDirectory(directory);
-            const file = path.join(directory, "executions.sqlite");
-            const descriptor = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
-            try {
-                assertPrivateFile(file, fstatSync(descriptor));
-            } finally {
-                closeSync(descriptor);
-            }
-            for (const suffix of ["-journal", "-wal", "-shm"]) {
-                const sidecar = file + suffix;
-                const stat = lstatSync(sidecar, { throwIfNoEntry: false });
-                if (stat) assertPrivateFile(sidecar, stat);
-            }
-            target = file;
-        }
+        const target = directory ? ensurePrivateSqliteFile(directory, "executions.sqlite", "OpenCLI execution store") : ":memory:";
         this.database = new DatabaseSync(target);
         try {
             this.database.exec(`
